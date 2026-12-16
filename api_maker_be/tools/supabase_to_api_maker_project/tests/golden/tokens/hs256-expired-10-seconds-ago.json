@@ -1,0 +1,39 @@
+{
+  "auth": {
+    "body": {
+      "code": 403,
+      "error_code": "bad_jwt",
+      "msg": "invalid JWT: unable to parse or verify signature, token has invalid claims: token is expired"
+    },
+    "headers": {},
+    "status": 403
+  },
+  "function": {
+    "body": {
+      "code": "UNAUTHORIZED_JWT",
+      "message": "Invalid JWT",
+      "msg": "Invalid JWT"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "rest": {
+    "body": [
+      {
+        "id": "free"
+      }
+    ],
+    "headers": {},
+    "status": 200
+  },
+  "storage": {
+    "body": {
+      "code": "AccessDenied",
+      "error": "Unauthorized",
+      "message": "\"exp\" claim timestamp check failed",
+      "statusCode": "403"
+    },
+    "headers": {},
+    "status": 400
+  }
+}

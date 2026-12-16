@@ -1,0 +1,23 @@
+{
+  "data": {
+    "archivedAt": null,
+    "bucketId": "brand",
+    "cacheControl": "max-age=3600",
+    "contentEncoding": null,
+    "contentType": "image/png",
+    "createdAt": "<time>",
+    "etag": "<volatile>",
+    "id": "<uuid:1>",
+    "isDeleteMarker": false,
+    "isVersioned": false,
+    "lastModified": "<time>",
+    "metadata": {
+      "alt": "The TeamBoard logo",
+      "owner": "design"
+    },
+    "name": "logo.png",
+    "size": 100,
+    "version": "<volatile>"
+  },
+  "error": null
+}

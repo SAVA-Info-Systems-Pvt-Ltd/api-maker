@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "PGRST301",
+    "details": "None of the keys was able to decode the JWT",
+    "hint": null,
+    "message": "No suitable key or wrong key type"
+  },
+  "status": 401
+}

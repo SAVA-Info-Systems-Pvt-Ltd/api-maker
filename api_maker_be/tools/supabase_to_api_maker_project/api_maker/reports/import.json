@@ -2,8 +2,8 @@
   "project": "teamboard",
   "compatibility": {
     "percent": 100,
-    "works": 166,
-    "total": 166
+    "works": 178,
+    "total": 178
   },
   "migrations": [
     "supabase/migrations/20260101000000_types_and_tables.sql",
@@ -15,7 +15,8 @@
     "supabase/migrations/20260101000600_auth_hook.sql",
     "supabase/migrations/20260101000700_test_support.sql",
     "supabase/migrations/20260101000800_graphql_and_queues.sql",
-    "supabase/migrations/20260101000900_aggregates_and_own_sms.sql"
+    "supabase/migrations/20260101000900_aggregates_and_own_sms.sql",
+    "supabase/migrations/20260101001000_settings_of_the_project.sql"
   ],
   "objects": [
     {
@@ -1975,44 +1976,201 @@
       "became": "rights of the roles : the engine runs each request as its role"
     },
     {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 7,
+      "object": {
+        "kind": "table",
+        "name": "public.plans"
+      },
+      "outcome": "served",
+      "became": "kept as SQL ; served by /rest/v1 (PostgREST's grammar)"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 14,
+      "object": {
+        "kind": "row_level_security",
+        "table": "public.plans",
+        "enabled": true
+      },
+      "outcome": "served",
+      "became": "row level security : enforced by PostgreSQL for every role"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 15,
+      "object": {
+        "kind": "policy",
+        "name": "Anyone reads the plans",
+        "table": "public.plans",
+        "command": "select",
+        "roles": [
+          "anon",
+          "authenticated"
+        ],
+        "restrictive": false,
+        "using": "true",
+        "check": null
+      },
+      "outcome": "served",
+      "became": "a policy : enforced by PostgreSQL ([policies] mode = \"native\"), as PostgREST does"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 20,
+      "object": {
+        "kind": "table",
+        "name": "public.feedback"
+      },
+      "outcome": "served",
+      "became": "kept as SQL ; served by /rest/v1 (PostgREST's grammar)"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 26,
+      "object": {
+        "kind": "row_level_security",
+        "table": "public.feedback",
+        "enabled": true
+      },
+      "outcome": "served",
+      "became": "row level security : enforced by PostgreSQL for every role"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 27,
+      "object": {
+        "kind": "policy",
+        "name": "People read their own feedback",
+        "table": "public.feedback",
+        "command": "select",
+        "roles": [
+          "authenticated"
+        ],
+        "restrictive": false,
+        "using": "author = (select auth.jwt() ->> 'sub')",
+        "check": null
+      },
+      "outcome": "served",
+      "became": "a policy : enforced by PostgreSQL ([policies] mode = \"native\"), as PostgREST does"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 29,
+      "object": {
+        "kind": "policy",
+        "name": "People send feedback as themselves",
+        "table": "public.feedback",
+        "command": "insert",
+        "roles": [
+          "authenticated"
+        ],
+        "restrictive": false,
+        "using": null,
+        "check": "author = (select auth.jwt() ->> 'sub')"
+      },
+      "outcome": "served",
+      "became": "a policy : enforced by PostgreSQL ([policies] mode = \"native\"), as PostgREST does"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 32,
+      "object": {
+        "kind": "grant",
+        "text": "grant select, insert, update, delete on public.plans, public.feedback to anon, authenticated, service_role"
+      },
+      "outcome": "served",
+      "became": "rights of the roles : the engine runs each request as its role"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 36,
+      "object": {
+        "kind": "grant",
+        "text": "grant usage on schema reporting to teamboard_report"
+      },
+      "outcome": "served",
+      "became": "rights of the roles : the engine runs each request as its role"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 37,
+      "object": {
+        "kind": "grant",
+        "text": "grant select on reporting.team_stats, public.tasks to teamboard_report"
+      },
+      "outcome": "served",
+      "became": "rights of the roles : the engine runs each request as its role"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 38,
+      "object": {
+        "kind": "policy",
+        "name": "Reporting tools read every task",
+        "table": "public.tasks",
+        "command": "select",
+        "roles": [
+          "teamboard_report"
+        ],
+        "restrictive": false,
+        "using": "true",
+        "check": null
+      },
+      "outcome": "served",
+      "became": "a policy : enforced by PostgreSQL ([policies] mode = \"native\"), as PostgREST does"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 42,
+      "object": {
+        "kind": "function",
+        "name": "public.project_setup",
+        "webhook": false
+      },
+      "outcome": "served",
+      "became": "kept as SQL ; callable by /rest/v1/rpc"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 70,
+      "object": {
+        "kind": "grant",
+        "text": "revoke execute on function public.project_setup() from public, anon, authenticated"
+      },
+      "outcome": "served",
+      "became": "rights of the roles : the engine runs each request as its role"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 71,
+      "object": {
+        "kind": "grant",
+        "text": "grant execute on function public.project_setup() to service_role"
+      },
+      "outcome": "served",
+      "became": "rights of the roles : the engine runs each request as its role"
+    },
+    {
+      "file": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "line": 74,
+      "object": {
+        "kind": "function",
+        "name": "public.reset_sample_data",
+        "webhook": false
+      },
+      "outcome": "served",
+      "became": "kept as SQL ; callable by /rest/v1/rpc"
+    },
+    {
       "file": "supabase/seed.sql",
-      "line": 4,
+      "line": 5,
       "object": {
         "kind": "other",
         "begins": "select public"
       },
       "outcome": "kept",
       "became": "kept as SQL (select public)"
-    },
-    {
-      "file": "supabase/seed.sql",
-      "line": 7,
-      "object": {
-        "kind": "vault_secret",
-        "name": "project_url"
-      },
-      "outcome": "kept",
-      "became": "kept in Vault : the value stays in the database"
-    },
-    {
-      "file": "supabase/seed.sql",
-      "line": 8,
-      "object": {
-        "kind": "vault_secret",
-        "name": "webhook_secret"
-      },
-      "outcome": "kept",
-      "became": "kept in Vault : the value stays in the database"
-    },
-    {
-      "file": "supabase/seed.sql",
-      "line": 9,
-      "object": {
-        "kind": "vault_secret",
-        "name": "sample_api_key"
-      },
-      "outcome": "kept",
-      "became": "kept in Vault : the value stays in the database"
     }
   ],
   "functions": [
@@ -2065,7 +2223,7 @@
     {
       "path": "migrations/20260101000000_types_and_tables.sql",
       "source": "supabase/migrations/20260101000000_types_and_tables.sql",
-      "done": "written"
+      "done": "same"
     },
     {
       "path": "migrations/20260101000100_functions_and_triggers.sql",
@@ -2095,7 +2253,7 @@
     {
       "path": "migrations/20260101000600_auth_hook.sql",
       "source": "supabase/migrations/20260101000600_auth_hook.sql",
-      "done": "written"
+      "done": "same"
     },
     {
       "path": "migrations/20260101000700_test_support.sql",
@@ -2105,11 +2263,16 @@
     {
       "path": "migrations/20260101000800_graphql_and_queues.sql",
       "source": "supabase/migrations/20260101000800_graphql_and_queues.sql",
-      "done": "written"
+      "done": "same"
     },
     {
       "path": "migrations/20260101000900_aggregates_and_own_sms.sql",
       "source": "supabase/migrations/20260101000900_aggregates_and_own_sms.sql",
+      "done": "same"
+    },
+    {
+      "path": "migrations/20260101001000_settings_of_the_project.sql",
+      "source": "supabase/migrations/20260101001000_settings_of_the_project.sql",
       "done": "written"
     },
     {
@@ -2175,12 +2338,12 @@
     {
       "path": "edge_functions/admin-report/index.ts",
       "source": "supabase/functions/admin-report/index.ts",
-      "done": "written"
+      "done": "same"
     },
     {
       "path": "edge_functions/hello/index.ts",
       "source": "supabase/functions/hello/index.ts",
-      "done": "written"
+      "done": "same"
     },
     {
       "path": "edge_functions/live/index.ts",
@@ -2215,12 +2378,12 @@
     {
       "path": "AGENTS.md",
       "source": "api-maker",
-      "done": "written"
+      "done": "same"
     },
     {
       "path": "types/database.types.ts",
       "source": "the database",
-      "done": "same"
+      "done": "written"
     }
   ],
   "auth": [

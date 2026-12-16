@@ -1,0 +1,37 @@
+{
+  "auth": {
+    "body": {
+      "code": 403,
+      "error_code": "user_not_found",
+      "msg": "User from sub claim in JWT does not exist"
+    },
+    "headers": {},
+    "status": 403
+  },
+  "function": {
+    "body": {
+      "error": "Sign in first"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "rest": {
+    "body": [
+      {
+        "id": "free"
+      }
+    ],
+    "headers": {},
+    "status": 200
+  },
+  "storage": {
+    "body": {
+      "code": "NoSuchBucket",
+      "error": "Bucket not found",
+      "message": "Bucket not found",
+      "statusCode": "404"
+    },
+    "headers": {},
+    "status": 400
+  }
+}

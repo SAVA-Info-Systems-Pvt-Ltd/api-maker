@@ -1,0 +1,38 @@
+{
+  "auth": {
+    "body": {
+      "code": 403,
+      "error_code": "user_not_found",
+      "msg": "User from sub claim in JWT does not exist"
+    },
+    "headers": {},
+    "status": 403
+  },
+  "function": {
+    "body": {
+      "error": "Sign in first"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "rest": {
+    "body": {
+      "code": "PGRST301",
+      "details": "No suitable key was found to decode the JWT",
+      "hint": null,
+      "message": "No suitable key or wrong key type"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "storage": {
+    "body": {
+      "code": "NoSuchBucket",
+      "error": "Bucket not found",
+      "message": "Bucket not found",
+      "statusCode": "404"
+    },
+    "headers": {},
+    "status": 400
+  }
+}

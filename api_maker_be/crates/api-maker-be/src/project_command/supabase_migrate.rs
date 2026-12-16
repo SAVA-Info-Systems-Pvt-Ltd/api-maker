@@ -503,7 +503,7 @@ impl Facts {
             std::env::current_dir().unwrap_or_default().join(folder)
         };
         let parent = folder.parent().ok_or_else(|| format!("{} has no parent folder", folder.display()))?;
-        let app = std::fs::canonicalize(parent).map_err(|error| format!("{} : {error}", parent.display()))?;
+        let app = am_core::files::canonical(parent).map_err(|error| format!("{} : {error}", parent.display()))?;
         let folder = app.join(folder.file_name().unwrap_or_else(|| "api_maker".as_ref()));
         let environment = environment_of(&folder);
         let env = |name: &str| environment.get(name).cloned();
@@ -2382,7 +2382,7 @@ struct Restore {
 
 /// The path of `api_maker/` from the folder of the repository (`api_maker`, or `apps/web/api_maker` in a monorepo).
 fn api_maker_path(root: &Path, folder: &Path) -> String {
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = am_core::files::canonical(root).unwrap_or_else(|_| root.to_path_buf());
     folder.strip_prefix(&root).map_or_else(|_| "api_maker".to_owned(), |path| path.to_string_lossy().replace('\\', "/"))
 }
 

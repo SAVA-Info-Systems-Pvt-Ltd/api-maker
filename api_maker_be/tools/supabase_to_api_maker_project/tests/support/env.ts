@@ -50,6 +50,8 @@ export const env = {
     /** The web API of the mail catcher (Mailpit). */
     mailUrl: required('MAIL_URL').replace(/\/+$/, ''),
     signingSecret: valueOf('SIGNING_SECRET') ?? 'sample-signing-secret-not-real',
+    /** The JWT secret of the target : what its legacy keys and its HS256 tokens are signed with. */
+    jwtSecret: valueOf('JWT_SECRET') ?? '',
 }
 
 export const functionsUrl = `${env.apiUrl}/functions/v1`

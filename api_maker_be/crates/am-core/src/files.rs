@@ -661,6 +661,64 @@ fn entry_name(name: &str) -> Outcome<String> {
     Ok(rest.to_owned())
 }
 
+/// `std::fs::canonicalize`, with the path as Windows' own programs write it : `C:\app` rather than `\\?\C:\app`, and
+/// `\\server\share` rather than `\\?\UNC\server\share` ([`plain`]). The engine passes the paths of a project in its settings
+/// and shows them in its messages, where a `?` reads as the start of a query (`sqlite:<file>`) and `\\?\` puzzles people.
+/// Elsewhere than on Windows, `canonicalize` as it is.
+///
+/// # Errors
+///
+/// When the path is not there.
+pub fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(plain)
+}
+
+/// A path of `canonicalize` without its `\\?\` on Windows ([`canonical`]) ; elsewhere the same path.
+#[must_use]
+pub fn plain(path: PathBuf) -> PathBuf {
+    if !cfg!(windows) {
+        return path;
+    }
+    match path.to_str().and_then(plain_windows) {
+        Some(simpler) => PathBuf::from(simpler),
+        None => path,
+    }
+}
+
+/// The plain form of a verbatim path of Windows : a drive (`\\?\C:\x`) or a share (`\\?\UNC\server\share`). `None`
+/// for any other path, and for one of 260 characters or more, which Windows reads only in its verbatim form.
+fn plain_windows(text: &str) -> Option<String> {
+    let simpler = if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{share}")
+    } else {
+        let rest = text.strip_prefix(r"\\?\")?;
+        let bytes = rest.as_bytes();
+        if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+            return None;
+        }
+        rest.to_owned()
+    };
+    (simpler.len() < 260).then_some(simpler)
+}
+
+#[cfg(test)]
+mod canonical_tests {
+    use super::plain_windows;
+
+    #[test]
+    fn a_verbatim_path_of_windows_is_written_as_windows_writes_it() {
+        assert_eq!(plain_windows(r"\\?\C:\work\my-app").as_deref(), Some(r"C:\work\my-app"));
+        assert_eq!(plain_windows(r"\\?\d:\").as_deref(), Some(r"d:\"));
+        assert_eq!(plain_windows(r"\\?\UNC\server\share\app").as_deref(), Some(r"\\server\share\app"));
+        // Not a drive nor a share, not verbatim, too long : left as it is.
+        assert_eq!(plain_windows(r"\\?\Volume{0e1f}\app"), None);
+        assert_eq!(plain_windows(r"C:\work"), None);
+        assert_eq!(plain_windows("/srv/my-app"), None);
+        let long = format!(r"\\?\C:\{}", "a".repeat(258));
+        assert_eq!(plain_windows(&long), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Read as _;

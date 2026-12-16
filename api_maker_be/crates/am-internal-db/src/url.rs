@@ -48,7 +48,10 @@ pub fn parse(url: &str, app_root: Option<&Path>) -> Result<Target> {
         if rest == ":memory:" || rest == "memory" {
             return Ok(Target::Sqlite(SqliteLocation::Memory));
         }
-        let path = rest.split_once('?').map_or(rest, |(path, _)| path);
+        // A verbatim path of Windows (`\\?\C:\…`) holds a `?` which starts no query.
+        let (verbatim, rest) = rest.strip_prefix(r"\\?\").map_or(("", rest), |after| (r"\\?\", after));
+        let path = format!("{verbatim}{}", rest.split_once('?').map_or(rest, |(path, _)| path));
+        let path = path.as_str();
         if path.is_empty() {
             return Err(Error::url("A sqlite: store needs the path of its file, like sqlite:data/api_maker.db"));
         }
@@ -83,6 +86,18 @@ pub fn without_password(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_question_mark_of_a_verbatim_path_of_windows_starts_no_query() {
+        // What `canonicalize` gives on Windows. Elsewhere such a path is relative : it is still one file.
+        for (url, file) in [
+            (r"sqlite:\\?\C:\app\data\api_maker.db", r"\\?\C:\app\data\api_maker.db"),
+            (r"sqlite:\\?\C:\app\x.db?mode=rwc", r"\\?\C:\app\x.db"),
+        ] {
+            let Ok(Target::Sqlite(SqliteLocation::File(found))) = parse(url, None) else { panic!("{url} : no file") };
+            assert!(found.to_string_lossy().ends_with(file), "{url} : {}", found.display());
+        }
+    }
 
     #[test]
     fn urls_of_stores() {

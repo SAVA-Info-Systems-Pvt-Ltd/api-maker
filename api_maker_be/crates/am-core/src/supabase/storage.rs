@@ -252,11 +252,12 @@ async fn route(context: &Context, asked: &Asked, now: i64) -> Result<Reply> {
     if method == "OPTIONS" && (path == "/upload/resumable" || path.starts_with("/upload/resumable/")) {
         return Ok(super::resumable::capabilities());
     }
-    let caller = context.keys.caller(asked.header("apikey"), asked.header("authorization"), now).map_err(|error| {
-        let mut refused = StorageError::new(403, "Unauthorized", error.message, "AccessDenied");
-        refused.http = 400;
-        refused
-    })?;
+    let caller =
+        context.keys.caller_storage(asked.header("apikey"), asked.header("authorization"), now).map_err(|error| {
+            let mut refused = StorageError::new(403, "Unauthorized", error.message, "AccessDenied");
+            refused.http = 400;
+            refused
+        })?;
     if method == "PUT"
         && let Some(rest) = path.strip_prefix("/object/upload/sign/")
     {

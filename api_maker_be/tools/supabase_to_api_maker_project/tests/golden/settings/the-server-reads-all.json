@@ -1,0 +1,15 @@
+{
+  "count": null,
+  "data": [
+    {
+      "author": "directory|ada",
+      "body": "The board is great."
+    },
+    {
+      "author": "directory|grace",
+      "body": "Dark mode, please."
+    }
+  ],
+  "error": null,
+  "status": 200
+}

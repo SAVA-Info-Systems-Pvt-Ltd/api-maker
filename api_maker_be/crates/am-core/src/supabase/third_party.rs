@@ -110,6 +110,36 @@ impl ThirdPartyKeys {
         Some(Ok(claims))
     }
 
+    /// The keys as last read, each with its issuer.
+    pub fn with_keys<R>(&self, read: impl FnOnce(&[(String, Value)]) -> R) -> R {
+        read(&self.keys.read())
+    }
+
+    /// A token which names an issuer of the settings and a key id that issuer has not published yet : its keys are read
+    /// again behind the request (it may have rotated them since).
+    pub fn ask_again_for(self: &Arc<Self>, token: &str) {
+        if self.issuers.is_empty() {
+            return;
+        }
+        let Some((header, claims)) = am_crypto::jws::read_unchecked(token) else { return };
+        let (Some(kid), Some(said)) =
+            (header.get("kid").and_then(Value::as_str), claims.get("iss").and_then(Value::as_str))
+        else {
+            return;
+        };
+        let Some(issuer) = self.issuers.iter().find(|known| crate::oidc::same_issuer(&known.issuer, said)) else {
+            return;
+        };
+        let known = self
+            .keys
+            .read()
+            .iter()
+            .any(|(of, key)| *of == issuer.issuer && key.get("kid").and_then(Value::as_str) == Some(kid));
+        if !known {
+            self.read_again();
+        }
+    }
+
     /// Reads the keys again behind the request, not more often than once a minute.
     fn read_again(self: &Arc<Self>) {
         {

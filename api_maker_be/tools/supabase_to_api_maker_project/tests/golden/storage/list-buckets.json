@@ -27,6 +27,21 @@
       "type": "STANDARD",
       "updated_at": "<time>",
       "versioning_status": "DISABLED"
+    },
+    {
+      "allowed_mime_types": [
+        "image/png",
+        "text/plain"
+      ],
+      "created_at": "<time>",
+      "file_size_limit": 1048576,
+      "id": "brand",
+      "name": "brand",
+      "owner": "",
+      "public": true,
+      "type": "STANDARD",
+      "updated_at": "<time>",
+      "versioning_status": "DISABLED"
     }
   ],
   "error": null

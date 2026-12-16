@@ -1,0 +1,40 @@
+{
+  "auth": {
+    "body": {
+      "code": 403,
+      "error_code": "bad_jwt",
+      "msg": "invalid JWT: unable to parse or verify signature, token is unverifiable: signing method (alg) is unavailable"
+    },
+    "headers": {},
+    "status": 403
+  },
+  "function": {
+    "body": {
+      "code": "UNAUTHORIZED_UNSUPPORTED_TOKEN_ALGORITHM",
+      "message": "Unsupported JWT algorithm XYZ",
+      "msg": "Unsupported JWT algorithm XYZ"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "rest": {
+    "body": {
+      "code": "PGRST301",
+      "details": null,
+      "hint": null,
+      "message": "JWT cryptographic operation failed"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "storage": {
+    "body": {
+      "code": "AccessDenied",
+      "error": "Unauthorized",
+      "message": "\"alg\" (Algorithm) Header Parameter value not allowed",
+      "statusCode": "403"
+    },
+    "headers": {},
+    "status": 400
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "logo.png": { "alt": "The TeamBoard logo", "owner": "design" },
+  "emails/signature.txt": { "used_in": "every mail TeamBoard sends" }
+}

@@ -182,6 +182,8 @@ fn verify_jwt_refuses_as_supabase() {
         code(refused(&[("authorization", &format!("Bearer {publishable}"))])),
         Some((401, "UNAUTHORIZED_INVALID_JWT_FORMAT".to_owned()))
     );
+    // With the key in `apikey` too, the gateway gives the function the JWT the key stands for.
+    assert!(refused(&[("apikey", &publishable), ("authorization", &format!("Bearer {publishable}"))]).is_none());
     let claims = json!({ "role": "authenticated", "sub": "x", "exp": now - 100 });
     let expired = am_crypto::jws::sign_hs256(claims.as_object().unwrap(), context.keys.jwt_secret.as_bytes());
     assert_eq!(

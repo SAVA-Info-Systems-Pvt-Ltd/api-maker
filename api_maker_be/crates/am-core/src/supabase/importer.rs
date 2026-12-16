@@ -1074,8 +1074,9 @@ mod tests {
         std::fs::write(folder.join("config.toml"), SETTINGS).unwrap();
         let report = import(&folder, Options::default()).await.unwrap();
         assert_eq!(report.project, "teamboard");
-        // 10 : the ninth turns GraphQL (pg_graphql) and Queues (pgmq) on, the tenth aggregates and the hook of SMS.
-        assert_eq!(report.migrations.len(), 10);
+        // 11 : the ninth turns GraphQL (pg_graphql) and Queues (pgmq) on, the tenth aggregates and the hook of SMS, the
+        // eleventh what the settings serve (the plans of the seed, the feedback of the people of another sign-in service).
+        assert_eq!(report.migrations.len(), 11);
         let functions: Vec<&str> = report.functions.iter().map(|function| function.name.as_str()).collect();
         assert_eq!(functions, ["admin-report", "hello", "live", "on-comment", "signed-webhook", "task-digest"]);
         assert!(report.functions.iter().all(|function| function.unsupported.is_empty()));
@@ -1152,11 +1153,11 @@ mod tests {
         }
         // The files of the migrations are read from api_maker/migrations, then from supabase/migrations.
         let files = migration_files(&folder);
-        assert_eq!(files.len(), 10);
+        assert_eq!(files.len(), 11);
         assert!(files.iter().all(|file| file.starts_with(folder.join(MIGRATIONS))), "{files:?}");
         std::fs::write(app.path().join("supabase/migrations/20990101000000_later.sql"), "select 1;").unwrap();
         let files = migration_files(&folder);
-        assert_eq!(files.len(), 11);
+        assert_eq!(files.len(), 12);
         assert!(files.last().unwrap().ends_with("supabase/migrations/20990101000000_later.sql"));
         assert!(report.notes.iter().any(|note| note.contains("types/database.types.ts was not written")));
         let markdown = std::fs::read_to_string(folder.join("reports/import.md")).unwrap();

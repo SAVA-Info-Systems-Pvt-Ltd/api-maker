@@ -272,7 +272,7 @@ async fn install(folder: &Path) -> Result<PathBuf, String> {
         if version != VERSION {
             return Err(format!("it says that it is {version}"));
         }
-        if !program.is_file() && std::fs::rename(&making, folder).is_err() && !program.is_file() {
+        if !program.is_file() && !moved_in_place(&making, folder, MOVE_TRIES).await {
             return Err(format!("{} could not be written", folder.display()));
         }
         Ok(program)
@@ -282,9 +282,41 @@ async fn install(folder: &Path) -> Result<PathBuf, String> {
     made
 }
 
+/// How many times a finished download is moved in place, 200 ms apart.
+const MOVE_TRIES: u32 = 50;
+
+/// Puts a finished download in its place, or finds it there (another engine was first). On Windows the program which just
+/// said its version, and the scanner of viruses which looks at a new program, hold its folder a moment : the move is tried
+/// again, `tries` times at most.
+async fn moved_in_place(making: &Path, folder: &Path, tries: u32) -> bool {
+    for tried in 1..=tries {
+        if std::fs::rename(making, folder).is_ok() || folder.join(exe()).is_file() {
+            return true;
+        }
+        if tried < tries {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_finished_download_is_moved_in_place_or_found_there() {
+        let parent = tempfile::tempdir().unwrap();
+        let (making, folder) = (parent.path().join(".making-1"), parent.path().join("2.9.9"));
+        std::fs::create_dir_all(&making).unwrap();
+        std::fs::write(making.join(exe()), "deno").unwrap();
+        assert!(moved_in_place(&making, &folder, 2).await);
+        assert!(folder.join(exe()).is_file() && !making.exists());
+        // Another engine put it there first : nothing to move, it is there.
+        assert!(moved_in_place(&parent.path().join(".making-2"), &folder, 2).await);
+        // Nothing to move and nothing there : refused once the tries are spent.
+        assert!(!moved_in_place(&parent.path().join(".making-3"), &parent.path().join("other"), 2).await);
+    }
 
     #[test]
     fn every_platform_of_the_engine_has_a_deno() {

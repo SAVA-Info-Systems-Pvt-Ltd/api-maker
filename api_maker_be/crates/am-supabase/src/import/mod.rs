@@ -277,7 +277,7 @@ fn describe(object: &Object) -> String {
         Object::Trigger { name, table, .. } => format!("trigger `{name}` on `{table}`"),
         Object::Extension { name } => format!("extension `{name}`"),
         Object::RowLevelSecurity { table, enabled } => {
-            format!("row level security {} on `{table}`", if *enabled { "on" } else { "off" })
+            format!("row level security turned {} for `{table}`", if *enabled { "on" } else { "off" })
         }
         Object::Policy { name, table, command, .. } => format!("policy \"{name}\" ({command}) on `{table}`"),
         Object::Grant { text } => format!(

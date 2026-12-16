@@ -8,13 +8,16 @@
         "node": ">=22.0.0"
     },
     "scripts": {
-        "supabase:start": "supabase start",
-        "supabase:stop": "supabase stop --no-backup",
+        "supabase:start": "node scripts/write-env.mjs files && node scripts/issuer.mjs start && supabase start",
+        "supabase:stop": "supabase stop --no-backup && node scripts/issuer.mjs stop",
         "supabase:status": "supabase status",
         "db:reset": "supabase db reset",
         "gen:types": "supabase gen types typescript --schema public,reporting > src/database.types.ts",
+        "env:files": "node scripts/write-env.mjs files",
         "env:supabase": "node scripts/write-env.mjs supabase",
         "env:api-maker": "node scripts/write-env.mjs api-maker",
+        "issuer:start": "node scripts/issuer.mjs start",
+        "issuer:stop": "node scripts/issuer.mjs stop",
         "typecheck": "tsc --noEmit",
         "test": "node scripts/run-tests.mjs",
         "test:record": "node scripts/run-tests.mjs --target=supabase --record",

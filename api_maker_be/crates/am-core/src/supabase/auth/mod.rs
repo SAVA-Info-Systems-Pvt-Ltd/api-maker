@@ -440,13 +440,7 @@ fn address_of(asked: &Asked) -> String {
 /// The caller of a request : its key, and its user token when it carries one.
 fn caller_of(context: &Context, asked: &Asked, now: i64) -> Result<Caller> {
     context.keys.caller_own(asked.header("apikey"), asked.header("authorization"), now).map_err(|error| {
-        if error.code == "PGRST303" {
-            AuthError::new(
-                403,
-                "bad_jwt",
-                "invalid JWT: unable to parse or verify signature, token has invalid claims: token is expired",
-            )
-        } else if error.code.is_empty() {
+        if error.code.is_empty() {
             AuthError::new(401, "no_api_key", error.message)
         } else {
             AuthError::new(

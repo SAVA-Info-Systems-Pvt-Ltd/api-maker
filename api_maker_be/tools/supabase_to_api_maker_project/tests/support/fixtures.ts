@@ -7,6 +7,7 @@
 import type { TeamBoardClient } from '../../src/client'
 import { PASSWORD, adminClient, anonClient } from './clients'
 import { clearMail } from './mail'
+import { settings } from './settings'
 
 export type UserName = 'alice' | 'bob' | 'carol' | 'dave' | 'erin'
 
@@ -44,6 +45,9 @@ async function must<A extends Answer>(what: string, pending: PromiseLike<A>): Pr
 
 const BUCKETS = ['avatars', 'attachments']
 
+/** The buckets of the settings (storage.buckets of config.jsonc) : made at each start with their files, left as they are. */
+const OF_THE_SETTINGS = Object.keys(settings.storage.buckets ?? {})
+
 /** Every file of a bucket, folders walked. */
 async function filesOf(db: TeamBoardClient, bucket: string, prefix = ''): Promise<string[]> {
     const entries = await must(`list ${bucket}/${prefix}`, db.storage.from(bucket).list(prefix, { limit: 1000 }))
@@ -67,7 +71,7 @@ async function emptyStorage(db: TeamBoardClient): Promise<void> {
     // A bucket the storage tests make and remove : gone even when a run stopped half way.
     const { data: buckets } = await db.storage.listBuckets()
     for (const bucket of buckets ?? []) {
-        if (BUCKETS.includes(bucket.id)) continue
+        if (BUCKETS.includes(bucket.id) || OF_THE_SETTINGS.includes(bucket.id)) continue
         await db.storage.emptyBucket(bucket.id)
         await db.storage.deleteBucket(bucket.id)
     }

@@ -1,0 +1,8 @@
+[
+  {
+    "inherit": false,
+    "login": false,
+    "name": "teamboard_report",
+    "reads_team_stats": true
+  }
+]

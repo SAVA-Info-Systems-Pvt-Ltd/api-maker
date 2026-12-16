@@ -3,7 +3,10 @@
 //   node scripts/write-env.mjs supabase     ->  supabase status -o env
 //   node scripts/write-env.mjs api-maker    ->  api-maker supabase status -o env   (it prints the same names ;
 //                                               AM_ENGINE_PATH=<api_maker_be> runs that program instead of npx)
-// Also makes supabase/functions/.env from its example when it is missing (the secrets of the functions).
+//   node scripts/write-env.mjs files        ->  only the two files below (npm run supabase:start runs it first)
+// Also makes, from their examples, the files of a local run which are missing : supabase/.env (the values of the env(…)
+// of config.jsonc : the secrets of [db.vault], written when the database is made) and supabase/functions/.env (the
+// secrets of the functions).
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -11,16 +14,22 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const target = process.argv[2]
-if (target !== 'supabase' && target !== 'api-maker') {
-    console.error('Usage : node scripts/write-env.mjs supabase|api-maker')
+if (target !== 'supabase' && target !== 'api-maker' && target !== 'files') {
+    console.error('Usage : node scripts/write-env.mjs supabase|api-maker|files')
     process.exit(2)
 }
 
+const settingsEnv = path.join(ROOT, 'supabase', '.env')
 const functionsEnv = path.join(ROOT, 'supabase', 'functions', '.env')
-if (!existsSync(functionsEnv)) {
-    copyFileSync(`${functionsEnv}.example`, functionsEnv)
-    console.log('Made supabase/functions/.env from its example : restart the stack once, so the functions read it.')
+for (const [file, read] of [
+    [settingsEnv, 'the database is made again (npm run db:reset), so Vault gets its secrets'],
+    [functionsEnv, 'the stack starts again, so the functions read it'],
+]) {
+    if (existsSync(file)) continue
+    copyFileSync(`${file}.example`, file)
+    console.log(`Made ${path.relative(ROOT, file)} from its example : it is read when ${read}.`)
 }
+if (target === 'files') process.exit(0)
 
 const command = target === 'supabase' ? ['supabase', 'status', '-o', 'env'] : ['api-maker', 'supabase', 'status', '-o', 'env']
 // AM_ENGINE_PATH : an api_maker_be program (a build of API Maker's sources) instead of `npx api-maker`.

@@ -164,10 +164,13 @@ fn verify_jwt(context: &Context, asked: &Asked, now: i64) -> Result<(), Reply> {
             Some(key) => key.to_owned(),
         },
     };
-    if am_crypto::jws::read_unchecked(&token).is_none() {
-        return Err(refusal("UNAUTHORIZED_INVALID_JWT_FORMAT", "Invalid JWT format"));
+    // A key of the project in `Authorization`, with a key of the project in `apikey` : Supabase's gateway gives the
+    // function the JWT it stands for. Without `apikey` it passes the key on as it came, and the key is no JWT.
+    let opaque = |text: &str| context.keys.publishable.iter().chain(&context.keys.secret).any(|known| known == text);
+    if opaque(&token) && asked.header("apikey").map(str::trim).is_some_and(opaque) {
+        return Ok(());
     }
-    context.keys.verify(&token, now).map(|_| ()).map_err(|_| refusal("UNAUTHORIZED_JWT", "Invalid JWT"))
+    context.keys.function_claims(&token, now).map(|_| ()).map_err(|refused| refusal(refused.code(), &refused.message()))
 }
 
 /// The file a function starts from, when there is such a function.

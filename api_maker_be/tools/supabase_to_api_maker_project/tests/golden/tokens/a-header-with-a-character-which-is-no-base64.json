@@ -1,0 +1,40 @@
+{
+  "auth": {
+    "body": {
+      "code": 403,
+      "error_code": "bad_jwt",
+      "msg": "invalid JWT: unable to parse or verify signature, token is malformed: could not base64 decode header: illegal base64 data at input byte 2"
+    },
+    "headers": {},
+    "status": 403
+  },
+  "function": {
+    "body": {
+      "code": "UNAUTHORIZED_INVALID_JWT_FORMAT",
+      "message": "Invalid JWT format",
+      "msg": "Invalid JWT format"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "rest": {
+    "body": {
+      "code": "PGRST301",
+      "details": null,
+      "hint": null,
+      "message": "JWT cryptographic operation failed"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "storage": {
+    "body": {
+      "code": "AccessDenied",
+      "error": "Unauthorized",
+      "message": "JWS Protected Header is invalid",
+      "statusCode": "403"
+    },
+    "headers": {},
+    "status": 400
+  }
+}

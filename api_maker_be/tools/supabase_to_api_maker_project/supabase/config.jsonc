@@ -27,9 +27,19 @@
       "enabled": false
     },
 
+    // Written into Vault when the database is made, before the migrations : the address and the secret the database
+    // webhook sends (migration 20260101000500), and the secret public.sample_secret_length() reads. The values are in
+    // supabase/.env, which npm run env:supabase makes from supabase/.env.example.
+    "vault": {
+      "project_url": "env(TEAMBOARD_PROJECT_URL)",
+      "webhook_secret": "env(TEAMBOARD_WEBHOOK_SECRET)",
+      "sample_api_key": "env(TEAMBOARD_SAMPLE_API_KEY)"
+    },
+
     "seed": {
       "enabled": true,
-      "sql_paths": ["./seed.sql"]
+      // seed.sql first, then the files of seeds/ in the order of their names.
+      "sql_paths": ["./seed.sql", "./seeds/*.sql"]
     }
   },
 
@@ -51,7 +61,19 @@
 
   "storage": {
     "enabled": true,
-    "file_size_limit": "50MiB"
+    "file_size_limit": "50MiB",
+
+    // A bucket of the settings : made, or set again, at each start, with the files of supabase/brand/ and the metadata
+    // of supabase/brand.metadata.json. The buckets of the app's own code are made by migration 20260101000300.
+    "buckets": {
+      "brand": {
+        "public": true,
+        "file_size_limit": "1MiB",
+        "allowed_mime_types": ["image/png", "text/plain"],
+        "objects_path": "./brand",
+        "objects_metadata_path": "./brand.metadata.json"
+      }
+    }
   },
 
   "auth": {
@@ -163,6 +185,18 @@
         "client_id": "sample-github-client-id",
         "secret": "sample-github-secret-not-real",
         "redirect_uri": ""
+      }
+    },
+
+    "third_party": {
+      // Tokens of another sign-in service, as Firebase, Auth0, Cognito, Clerk or WorkOS give them : here the company
+      // directory of TeamBoard's customers, an OpenID Connect issuer of the suite (scripts/issuer.mjs). It must answer
+      // before the stack starts : npm run supabase:start starts it first.
+      "custom": {
+        "directory": {
+          "enabled": true,
+          "issuer_url": "http://127.0.0.1:54330/directory"
+        }
       }
     }
   },

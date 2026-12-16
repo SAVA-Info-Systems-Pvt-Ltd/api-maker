@@ -85,6 +85,10 @@
       "source": "supabase/migrations/20260101000900_aggregates_and_own_sms.sql",
       "hash": "e544f65e45f1faa2a20c97c78778ea4ac10f515a2da38da4ab1a93ad18c4cd6f"
     },
+    "migrations/20260101001000_settings_of_the_project.sql": {
+      "source": "supabase/migrations/20260101001000_settings_of_the_project.sql",
+      "hash": "faeec07342c4d6bc4ce890c7e261a955b7f08a4a972efe6df16571325ace2453"
+    },
     "src/auth_providers/supabase/supabase.ts": {
       "source": "supabase/config.jsonc",
       "hash": "1688914749a76f12cc8932f520fd0c75aed96cb86502696e6dd06fb43e6a6cfc"
@@ -127,7 +131,7 @@
     },
     "types/database.types.ts": {
       "source": "the database",
-      "hash": "87895a1e73fbb4b0a650bb106a1a495d7c583ba762605268f03851cd8106c174"
+      "hash": "8e25432e2a21fbefb0390924643898bf4fc648b1b0af54ca398d6e66029e256a"
     }
   }
 }

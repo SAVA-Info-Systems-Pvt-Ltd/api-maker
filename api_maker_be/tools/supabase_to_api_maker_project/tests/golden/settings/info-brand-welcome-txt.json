@@ -1,0 +1,20 @@
+{
+  "data": {
+    "archivedAt": null,
+    "bucketId": "brand",
+    "cacheControl": "max-age=3600",
+    "contentEncoding": null,
+    "contentType": "text/plain; charset=utf-8",
+    "createdAt": "<time>",
+    "etag": "<volatile>",
+    "id": "<uuid:1>",
+    "isDeleteMarker": false,
+    "isVersioned": false,
+    "lastModified": "<time>",
+    "metadata": {},
+    "name": "welcome.txt",
+    "size": 63,
+    "version": "<volatile>"
+  },
+  "error": null
+}

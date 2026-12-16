@@ -1,7 +1,7 @@
 //! `gen types typescript` against what the Supabase CLI wrote for the sample project : byte for byte.
 //!
 //! `data/teamboard_catalog.json` is the answer of the catalog statement on the sample's database (the image of
-//! Supabase, PostgreSQL 17, its ten migrations, 16 Dec 2026) ; the golden file is the one the conformance suite recorded
+//! Supabase, PostgreSQL 17, its eleven migrations, 16 Dec 2026) ; the golden file is the one the conformance suite recorded
 //! with `supabase gen types`.
 
 use am_supabase::rest::schema::SchemaCache;

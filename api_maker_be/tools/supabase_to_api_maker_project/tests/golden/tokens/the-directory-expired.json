@@ -1,0 +1,40 @@
+{
+  "auth": {
+    "body": {
+      "code": 403,
+      "error_code": "bad_jwt",
+      "msg": "invalid JWT: unable to parse or verify signature, token is unverifiable: error while executing keyfunc: unrecognized JWT kid directory-1 for algorithm RS256"
+    },
+    "headers": {},
+    "status": 403
+  },
+  "function": {
+    "body": {
+      "code": "UNAUTHORIZED_ASYMMETRIC_JWT",
+      "message": "Invalid JWT",
+      "msg": "Invalid JWT"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "rest": {
+    "body": {
+      "code": "PGRST303",
+      "details": null,
+      "hint": null,
+      "message": "JWT expired"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "storage": {
+    "body": {
+      "code": "AccessDenied",
+      "error": "Unauthorized",
+      "message": "\"exp\" claim timestamp check failed",
+      "statusCode": "403"
+    },
+    "headers": {},
+    "status": 400
+  }
+}

@@ -2,7 +2,7 @@
 // Runs the suite against a target, and records the golden answers on Supabase.
 //   node scripts/run-tests.mjs [--target=supabase|api-maker] [--record] [group …]
 // A group is the name of a test file : settings, rest, rpc, graphql, queues, auth, rls, storage, realtime, functions,
-// types, cron (SLOW=1).
+// types, tokens, cron (SLOW=1).
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'

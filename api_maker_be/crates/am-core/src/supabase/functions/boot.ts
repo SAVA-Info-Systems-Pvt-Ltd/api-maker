@@ -43,9 +43,12 @@ function firstLine(): string | undefined {
 const asked: Asked = JSON.parse(firstLine() ?? exit(0))
 // Deno reads whose certificates it trusts at its first connection : now, before the names which say it go.
 if (['DENO_CERT', 'DENO_TLS_CA_STORE', 'NODE_EXTRA_CA_CERTS'].some((name) => env.has(name))) Deno.createHttpClient({}).close()
-// What Deno itself needed to start is not the function's ; the way to the Internet is, where a proxy is in between.
+// What Deno itself needed to start is not the function's ; the way to the Internet is, where a proxy is in between. On Windows
+// the system reads three of them while the function runs : Winsock finds its providers under %SystemRoot% at the first socket
+// (without it : os error 10106), and a temporary file goes into %TMP% or %TEMP%. They name folders of the machine, no secret.
+const forWindows = (name: string) => Deno.build.os === 'windows' && /^(SystemRoot|TEMP|TMP)$/i.test(name)
 for (const name of Object.keys(env.toObject())) {
-    if (!asked.env.includes(name) && !/^(https?|no|all)_proxy$/i.test(name)) env.delete(name)
+    if (!asked.env.includes(name) && !/^(https?|no|all)_proxy$/i.test(name) && !forWindows(name)) env.delete(name)
 }
 
 // ---- What Supabase's runtime has ----------------------------------------------------------------------------------------

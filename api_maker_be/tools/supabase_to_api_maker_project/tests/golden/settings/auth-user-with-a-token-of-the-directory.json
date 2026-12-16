@@ -1,0 +1,9 @@
+{
+  "body": {
+    "code": 403,
+    "error_code": "bad_jwt",
+    "msg": "invalid JWT: unable to parse or verify signature, token is unverifiable: error while executing keyfunc: unrecognized JWT kid directory-1 for algorithm RS256"
+  },
+  "headers": {},
+  "status": 403
+}

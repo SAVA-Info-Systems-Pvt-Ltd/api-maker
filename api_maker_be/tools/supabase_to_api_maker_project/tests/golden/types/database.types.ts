@@ -65,6 +65,20 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"feedback": {
+                  Row: {
+                    "author": string,"body": string,"created_at": string,"id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "author"?: string,"body": string,"created_at"?: string,"id"?: never
+                  }
+                  Update: {
+                    "author"?: string,"body"?: string,"created_at"?: string,"id"?: never
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"labels": {
                   Row: {
                     "color": string,"id": number,"name": string
@@ -75,6 +89,20 @@ isOneToOne: false
                   }
                   Update: {
                     "color"?: string,"id"?: never,"name"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"plans": {
+                  Row: {
+                    "id": string,"name": string,"price_cents": number,"recommended": boolean,"seats": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "id": string,"name": string,"price_cents": number,"recommended"?: boolean,"seats": number
+                  }
+                  Update: {
+                    "id"?: string,"name"?: string,"price_cents"?: number,"recommended"?: boolean,"seats"?: number
                   }
                   Relationships: [
                     
@@ -300,6 +328,9 @@ isOneToOne: false
                            },
 "keep_sms":
 { Args: { "event": Json }; Returns: Json
+                           },
+"project_setup":
+{ Args: Record<PropertyKey, never>; Returns: Json
                            },
 "reset_sample_data":
 { Args: Record<PropertyKey, never>; Returns: undefined

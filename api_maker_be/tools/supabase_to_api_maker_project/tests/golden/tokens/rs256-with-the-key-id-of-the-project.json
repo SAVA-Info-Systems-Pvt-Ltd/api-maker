@@ -1,0 +1,40 @@
+{
+  "auth": {
+    "body": {
+      "code": 403,
+      "error_code": "bad_jwt",
+      "msg": "invalid JWT: unable to parse or verify signature, token signature is invalid: key is of invalid type: RSA verify expects *rsa.PublicKey"
+    },
+    "headers": {},
+    "status": 403
+  },
+  "function": {
+    "body": {
+      "code": "UNAUTHORIZED_ASYMMETRIC_JWT",
+      "message": "Invalid JWT",
+      "msg": "Invalid JWT"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "rest": {
+    "body": {
+      "code": "PGRST301",
+      "details": "No suitable key was found to decode the JWT",
+      "hint": null,
+      "message": "No suitable key or wrong key type"
+    },
+    "headers": {},
+    "status": 401
+  },
+  "storage": {
+    "body": {
+      "code": "AccessDenied",
+      "error": "Unauthorized",
+      "message": "Key for the RS256 algorithm must be one of type CryptoKey, KeyObject, or JSON Web Key. Received an instance of Uint8Array",
+      "statusCode": "403"
+    },
+    "headers": {},
+    "status": 400
+  }
+}

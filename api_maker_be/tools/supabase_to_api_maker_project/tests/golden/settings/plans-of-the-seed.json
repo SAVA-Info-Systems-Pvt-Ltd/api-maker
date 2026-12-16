@@ -1,0 +1,28 @@
+{
+  "count": null,
+  "data": [
+    {
+      "id": "free",
+      "name": "Free",
+      "price_cents": 0,
+      "recommended": false,
+      "seats": 3
+    },
+    {
+      "id": "team",
+      "name": "Team",
+      "price_cents": 900,
+      "recommended": true,
+      "seats": 25
+    },
+    {
+      "id": "business",
+      "name": "Business",
+      "price_cents": 2900,
+      "recommended": false,
+      "seats": 250
+    }
+  ],
+  "error": null,
+  "status": 200
+}

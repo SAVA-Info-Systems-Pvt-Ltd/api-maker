@@ -264,7 +264,7 @@ impl Options {
 
 /// The folder, made absolute.
 fn absolute(folder: &Path) -> Result<PathBuf, String> {
-    std::fs::canonicalize(folder)
+    am_core::files::canonical(folder)
         .map_err(|error| format!("{} : {error}. `api_maker_be project init` writes it.", folder.display()))
 }
 
@@ -304,8 +304,7 @@ fn init(options: &Options, supabase: bool) -> Result<(), Failure> {
         None => None,
     };
     let name = from.as_ref().map(|project| project.name.clone()).unwrap_or_else(|| {
-        folder
-            .canonicalize()
+        am_core::files::canonical(&folder)
             .ok()
             .and_then(|path| path.parent().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "api-maker".to_owned())
@@ -614,7 +613,7 @@ fn dev(options: &Options) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let root = folder.canonicalize().unwrap_or(folder).join("data");
+    let root = am_core::files::canonical(&folder).unwrap_or(folder).join("data");
     if let Err(error) = std::fs::create_dir_all(&root) {
         err(&format!("{} : {error}\n", root.display()));
         return ExitCode::from(2);
@@ -908,8 +907,7 @@ fn migration_up(options: &Options) -> Result<(), Failure> {
 /// The `supabase/` folder beside the api_maker folder.
 fn supabase_folder(options: &Options) -> Result<PathBuf, String> {
     let folder = options.folder();
-    let app = folder
-        .canonicalize()
+    let app = am_core::files::canonical(&folder)
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf))
         .or_else(|| folder.parent().map(Path::to_path_buf))
@@ -939,10 +937,11 @@ fn migration_new(options: &Options, name: &str) -> Result<(), Failure> {
 
 fn migration_list(options: &Options) -> Result<(), Failure> {
     let folder = options.folder();
-    let local: Vec<String> = am_core::supabase::importer::migration_files(&folder.canonicalize().unwrap_or(folder))
-        .iter()
-        .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
-        .collect();
+    let local: Vec<String> =
+        am_core::supabase::importer::migration_files(&am_core::files::canonical(&folder).unwrap_or(folder))
+            .iter()
+            .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+            .collect();
     let context = context_of(&options.folder())?;
     let applied: Vec<String> = runtime()?
         .block_on(context.sql("SELECT coalesce(json_agg(version ORDER BY version), '[]')::text FROM supabase_migrations.schema_migrations", &[]))

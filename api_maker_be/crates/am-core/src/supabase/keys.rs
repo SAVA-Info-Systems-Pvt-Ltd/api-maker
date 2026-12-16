@@ -50,8 +50,8 @@ pub struct ProjectKeys {
     pub third_party: Arc<super::third_party::ThirdPartyKeys>,
 }
 
-/// What checks a token : the claims it gives, or why it was refused.
-type Check<'a> = &'a dyn Fn(&str, i64) -> Result<Map<String, Value>, Refused>;
+/// What checks a token : the claims it gives, or the answer of the service which refused it.
+type Check<'a> = &'a dyn Fn(&str, i64) -> Result<Map<String, Value>, ApiError>;
 
 /// The kind of key a request came with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,23 +308,97 @@ impl ProjectKeys {
         None
     }
 
-    /// The caller of a request, from its `apikey` and `Authorization` headers : the user's token may be one of an issuer
-    /// of `[auth.third_party]`.
-    ///
-    /// # Errors
-    ///
-    /// 401 when there is no key, or a key or a token which is not the project's.
-    pub fn caller(&self, apikey: Option<&str>, authorization: Option<&str>, now: i64) -> Result<Caller, ApiError> {
-        self.caller_checked(apikey, authorization, now, &|token, now| self.verify(token, now))
+    /// The keys of [`super::tokens`] : the secret, the project's own public keys, the keys of the issuers.
+    fn token_keys<'a>(
+        &'a self,
+        own: &'a [(String, Vec<u8>)],
+        outside: &'a [(String, Value)],
+    ) -> super::tokens::Keys<'a> {
+        super::tokens::Keys {
+            secret: self.jwt_secret.as_bytes(),
+            own: own.iter().map(|(kid, public)| (kid.as_str(), public.as_slice())).collect(),
+            outside,
+        }
     }
 
-    /// [`Self::caller`] with the project's own tokens only : Supabase's Auth takes no token of another service.
+    /// The project's own public keys : the signing key, then the ones rotated out.
+    fn own_keys(&self) -> Vec<(String, Vec<u8>)> {
+        std::iter::once((self.signing.kid.clone(), self.signing.public_bytes()))
+            .chain(self.verifying.iter().cloned())
+            .collect()
+    }
+
+    /// Checks a user token as a service of Supabase does, with every key : the secret, the project's own, those of the
+    /// issuers of `[auth.third_party]`, which are read again for a key id one of them has not published yet.
+    fn checked_with_every_key<T, E>(
+        &self,
+        token: &str,
+        check: impl FnOnce(&super::tokens::Keys<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let own = self.own_keys();
+        let checked = self.third_party.with_keys(|outside| check(&self.token_keys(&own, outside)));
+        if checked.is_err() {
+            self.third_party.ask_again_for(token);
+        }
+        checked
+    }
+
+    /// The caller of a request, from its `apikey` and `Authorization` headers, as PostgREST takes it (`/rest/v1`,
+    /// `/graphql/v1`) : the user's token may be one of an issuer of `[auth.third_party]`.
     ///
     /// # Errors
     ///
-    /// 401 when there is no key, or a key or a token which is not the project's.
+    /// 401 when there is no key or a key which is not the project's ; PostgREST's answer to a token it refuses.
+    pub fn caller(&self, apikey: Option<&str>, authorization: Option<&str>, now: i64) -> Result<Caller, ApiError> {
+        self.caller_checked(apikey, authorization, now, &|token, now| {
+            self.checked_with_every_key(token, |keys| super::tokens::postgrest(token, keys, now))
+        })
+    }
+
+    /// [`Self::caller`] as Supabase's Auth takes it : the project's own tokens only.
+    ///
+    /// # Errors
+    ///
+    /// 401 when there is no key or a key which is not the project's ; for a token Auth refuses, code `bad_jwt` with
+    /// what Auth says after `invalid JWT: unable to parse or verify signature, `.
     pub fn caller_own(&self, apikey: Option<&str>, authorization: Option<&str>, now: i64) -> Result<Caller, ApiError> {
-        self.caller_checked(apikey, authorization, now, &|token, now| self.verify_own(token, now))
+        self.caller_checked(apikey, authorization, now, &|token, now| {
+            let own = self.own_keys();
+            super::tokens::gotrue(token, &self.token_keys(&own, &[]), now)
+                .map_err(|said| ApiError::new(403, "bad_jwt", said))
+        })
+    }
+
+    /// [`Self::caller`] as Storage takes it.
+    ///
+    /// # Errors
+    ///
+    /// 401 when there is no key or a key which is not the project's ; for a token Storage refuses, code `AccessDenied`
+    /// with Storage's words.
+    pub fn caller_storage(
+        &self,
+        apikey: Option<&str>,
+        authorization: Option<&str>,
+        now: i64,
+    ) -> Result<Caller, ApiError> {
+        self.caller_checked(apikey, authorization, now, &|token, now| {
+            self.checked_with_every_key(token, |keys| super::tokens::storage(token, keys, now))
+                .map_err(|said| ApiError::new(403, "AccessDenied", said))
+        })
+    }
+
+    /// The claims of the token of a request to a function with `verify_jwt`, as the Edge Runtime checks it.
+    ///
+    /// # Errors
+    ///
+    /// Why the Edge Runtime refuses it.
+    pub fn function_claims(&self, token: &str, now: i64) -> Result<Map<String, Value>, super::tokens::FunctionRefusal> {
+        self.checked_with_every_key(token, |keys| super::tokens::edge_runtime(token, keys, now))
+    }
+
+    /// Whether a text is an opaque key of the project (`sb_publishable_…`, `sb_secret_…`).
+    fn is_opaque_key(&self, text: &str) -> bool {
+        self.publishable.iter().chain(&self.secret).any(|key| key == text)
     }
 
     fn caller_checked(
@@ -347,8 +421,9 @@ impl ProjectKeys {
             return Err(ApiError::new(401, "", "Invalid API key")
                 .hint("Double check your Supabase `anon` or `service_role` API key."));
         };
-        // A user token in `Authorization` decides the role ; a key there is the key.
-        let token = bearer.filter(|token| *token != key && token.starts_with("eyJ"));
+        // A user token in `Authorization` decides the role ; a key there is the key. Anything else there is a token, which
+        // the service checks : Supabase's gateway passes it on as it came, a text which is no JWT too.
+        let token = bearer.filter(|token| *token != key && !self.is_opaque_key(token));
         match token {
             Some(token) => match verify(token, now) {
                 Ok(claims) => Ok(Caller {
@@ -357,10 +432,7 @@ impl ProjectKeys {
                     user_token: Some(token.to_owned()),
                     key: kind,
                 }),
-                Err(Refused::Expired) => Err(ApiError::jwt_claims("JWT expired")),
-                Err(refused) => Err(ApiError::jwt(
-                    refused.to_string().replace("invalid JWT: unable to parse or verify signature, ", ""),
-                )),
+                Err(refused) => Err(refused),
             },
             None => Ok(Caller {
                 role: key_claims.get("role").and_then(Value::as_str).unwrap_or("anon").to_owned(),

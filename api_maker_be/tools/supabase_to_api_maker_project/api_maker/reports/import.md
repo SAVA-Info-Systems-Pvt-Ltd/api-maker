@@ -1,6 +1,6 @@
 # Import of the Supabase project teamboard
 
-Compatibility : **100 %** (166 of 166 objects and functions work as they did on Supabase).
+Compatibility : **100 %** (178 of 178 objects and functions work as they did on Supabase).
 
 The engine answers Supabase's APIs on the database itself : the SQL of the migrations is applied as it is, the policies are enforced by PostgreSQL (`[policies] mode = "native"`).
 
@@ -13,20 +13,19 @@ The engine answers Supabase's APIs on the database itself : the SQL of the migra
 | Cron jobs | 2 | 0 |
 | Database webhooks | 1 | 0 |
 | Extensions | 4 | 0 |
-| Functions | 26 | 0 |
+| Functions | 28 | 0 |
 | Indexes | 8 | 0 |
 | Other statements | 4 | 0 |
-| Policies | 40 | 0 |
+| Policies | 44 | 0 |
 | Realtime publications | 1 | 0 |
-| Rights | 25 | 0 |
+| Rights | 30 | 0 |
 | Roles | 1 | 0 |
-| Row level security | 14 | 0 |
+| Row level security | 16 | 0 |
 | Schemas | 2 | 0 |
 | Storage buckets | 1 | 0 |
-| Tables | 12 | 0 |
+| Tables | 14 | 0 |
 | Triggers | 4 | 0 |
 | Types | 2 | 0 |
-| Vault secrets | 3 | 0 |
 | Views | 2 | 0 |
 | Edge Functions | 6 | 0 |
 
@@ -106,17 +105,17 @@ Served at `/functions/v1/<name>` from `edge_functions/<name>/`, run by Deno as t
 
 | Line | Object | Became |
 |---:|---|---|
-| 5 | row level security on on `public.profiles` | row level security : enforced by PostgreSQL for every role |
-| 6 | row level security on on `public.teams` | row level security : enforced by PostgreSQL for every role |
-| 7 | row level security on on `public.team_members` | row level security : enforced by PostgreSQL for every role |
-| 8 | row level security on on `public.projects` | row level security : enforced by PostgreSQL for every role |
-| 9 | row level security on on `public.tasks` | row level security : enforced by PostgreSQL for every role |
-| 10 | row level security on on `public.comments` | row level security : enforced by PostgreSQL for every role |
-| 11 | row level security on on `public.labels` | row level security : enforced by PostgreSQL for every role |
-| 12 | row level security on on `public.task_labels` | row level security : enforced by PostgreSQL for every role |
-| 13 | row level security on on `public.activity` | row level security : enforced by PostgreSQL for every role |
-| 14 | row level security on on `public.public_posts` | row level security : enforced by PostgreSQL for every role |
-| 15 | row level security on on `public.cron_heartbeat` | row level security : enforced by PostgreSQL for every role |
+| 5 | row level security turned on for `public.profiles` | row level security : enforced by PostgreSQL for every role |
+| 6 | row level security turned on for `public.teams` | row level security : enforced by PostgreSQL for every role |
+| 7 | row level security turned on for `public.team_members` | row level security : enforced by PostgreSQL for every role |
+| 8 | row level security turned on for `public.projects` | row level security : enforced by PostgreSQL for every role |
+| 9 | row level security turned on for `public.tasks` | row level security : enforced by PostgreSQL for every role |
+| 10 | row level security turned on for `public.comments` | row level security : enforced by PostgreSQL for every role |
+| 11 | row level security turned on for `public.labels` | row level security : enforced by PostgreSQL for every role |
+| 12 | row level security turned on for `public.task_labels` | row level security : enforced by PostgreSQL for every role |
+| 13 | row level security turned on for `public.activity` | row level security : enforced by PostgreSQL for every role |
+| 14 | row level security turned on for `public.public_posts` | row level security : enforced by PostgreSQL for every role |
+| 15 | row level security turned on for `public.cron_heartbeat` | row level security : enforced by PostgreSQL for every role |
 | 19 | function `public.uuid_or_null` | kept as SQL ; callable by /rest/v1/rpc |
 | 28 | function `public.is_team_member` | kept as SQL ; callable by /rest/v1/rpc |
 | 36 | function `public.team_role_of` | kept as SQL ; callable by /rest/v1/rpc |
@@ -258,8 +257,8 @@ end $$) |
 | 67 | default privileges | rights of the roles : the engine runs each request as its role |
 | 70 | `grant select, insert, update, delete on table pgmq.q_task_jobs to authenticated` | rights of the roles : the engine runs each request as its role |
 | 71 | `grant select, insert on table pgmq.a_task_jobs to authenticated` | rights of the roles : the engine runs each request as its role |
-| 72 | row level security on on `pgmq.q_task_jobs` | row level security : enforced by PostgreSQL for every role |
-| 73 | row level security on on `pgmq.a_task_jobs` | row level security : enforced by PostgreSQL for every role |
+| 72 | row level security turned on for `pgmq.q_task_jobs` | row level security : enforced by PostgreSQL for every role |
+| 73 | row level security turned on for `pgmq.a_task_jobs` | row level security : enforced by PostgreSQL for every role |
 | 74 | policy "Members use the jobs" (all) on `pgmq.q_task_jobs` | a policy : enforced by PostgreSQL ([policies] mode = "native"), as PostgREST does |
 | 75 | policy "Members archive the jobs" (all) on `pgmq.a_task_jobs` | a policy : enforced by PostgreSQL ([policies] mode = "native"), as PostgREST does |
 | 78 | function `public.reset_sample_data` | kept as SQL ; callable by /rest/v1/rpc |
@@ -271,34 +270,52 @@ end $$) |
 | 2 | setting `pgrst.db_aggregates_enabled` of the role `authenticator` | the setting pgrst.db_aggregates_enabled : read from the database by /rest/v1 |
 | 3 | `notify pgrst …` | kept as SQL (notify pgrst) |
 | 7 | table `public.sms_outbox` | kept as SQL ; served by /rest/v1 (PostgREST's grammar) |
-| 14 | row level security on on `public.sms_outbox` | row level security : enforced by PostgreSQL for every role |
+| 14 | row level security turned on for `public.sms_outbox` | row level security : enforced by PostgreSQL for every role |
 | 16 | function `public.keep_sms` | kept as SQL ; callable by /rest/v1/rpc |
 | 23 | `grant execute on function public.keep_sms(jsonb) to supabase_auth_admin` | rights of the roles : the engine runs each request as its role |
 | 24 | `revoke execute on function public.keep_sms(jsonb) from public, anon, authenticat…` | rights of the roles : the engine runs each request as its role |
+
+## supabase/migrations/20260101001000_settings_of_the_project.sql
+
+| Line | Object | Became |
+|---:|---|---|
+| 7 | table `public.plans` | kept as SQL ; served by /rest/v1 (PostgREST's grammar) |
+| 14 | row level security turned on for `public.plans` | row level security : enforced by PostgreSQL for every role |
+| 15 | policy "Anyone reads the plans" (select) on `public.plans` | a policy : enforced by PostgreSQL ([policies] mode = "native"), as PostgREST does |
+| 20 | table `public.feedback` | kept as SQL ; served by /rest/v1 (PostgREST's grammar) |
+| 26 | row level security turned on for `public.feedback` | row level security : enforced by PostgreSQL for every role |
+| 27 | policy "People read their own feedback" (select) on `public.feedback` | a policy : enforced by PostgreSQL ([policies] mode = "native"), as PostgREST does |
+| 29 | policy "People send feedback as themselves" (insert) on `public.feedback` | a policy : enforced by PostgreSQL ([policies] mode = "native"), as PostgREST does |
+| 32 | `grant select, insert, update, delete on public.plans, public.feedback to anon, a…` | rights of the roles : the engine runs each request as its role |
+| 36 | `grant usage on schema reporting to teamboard_report` | rights of the roles : the engine runs each request as its role |
+| 37 | `grant select on reporting.team_stats, public.tasks to teamboard_report` | rights of the roles : the engine runs each request as its role |
+| 38 | policy "Reporting tools read every task" (select) on `public.tasks` | a policy : enforced by PostgreSQL ([policies] mode = "native"), as PostgREST does |
+| 42 | function `public.project_setup` | kept as SQL ; callable by /rest/v1/rpc |
+| 70 | `revoke execute on function public.project_setup() from public, anon, authenticat…` | rights of the roles : the engine runs each request as its role |
+| 71 | `grant execute on function public.project_setup() to service_role` | rights of the roles : the engine runs each request as its role |
+| 74 | function `public.reset_sample_data` | kept as SQL ; callable by /rest/v1/rpc |
 
 ## supabase/seed.sql
 
 | Line | Object | Became |
 |---:|---|---|
-| 4 | `select public …` | kept as SQL (select public) |
-| 7 | Vault secret `project_url` | kept in Vault : the value stays in the database |
-| 8 | Vault secret `webhook_secret` | kept in Vault : the value stays in the database |
-| 9 | Vault secret `sample_api_key` | kept in Vault : the value stays in the database |
+| 5 | `select public …` | kept as SQL (select public) |
 
 ## Files
 
 | File | From | Done |
 |---|---|---|
-| `migrations/20260101000000_types_and_tables.sql` | supabase/migrations/20260101000000_types_and_tables.sql | written |
+| `migrations/20260101000000_types_and_tables.sql` | supabase/migrations/20260101000000_types_and_tables.sql | unchanged |
 | `migrations/20260101000100_functions_and_triggers.sql` | supabase/migrations/20260101000100_functions_and_triggers.sql | unchanged |
 | `migrations/20260101000200_policies.sql` | supabase/migrations/20260101000200_policies.sql | unchanged |
 | `migrations/20260101000300_storage.sql` | supabase/migrations/20260101000300_storage.sql | unchanged |
 | `migrations/20260101000400_realtime.sql` | supabase/migrations/20260101000400_realtime.sql | unchanged |
 | `migrations/20260101000500_cron_webhooks_vault.sql` | supabase/migrations/20260101000500_cron_webhooks_vault.sql | unchanged |
-| `migrations/20260101000600_auth_hook.sql` | supabase/migrations/20260101000600_auth_hook.sql | written |
+| `migrations/20260101000600_auth_hook.sql` | supabase/migrations/20260101000600_auth_hook.sql | unchanged |
 | `migrations/20260101000700_test_support.sql` | supabase/migrations/20260101000700_test_support.sql | unchanged |
-| `migrations/20260101000800_graphql_and_queues.sql` | supabase/migrations/20260101000800_graphql_and_queues.sql | written |
-| `migrations/20260101000900_aggregates_and_own_sms.sql` | supabase/migrations/20260101000900_aggregates_and_own_sms.sql | written |
+| `migrations/20260101000800_graphql_and_queues.sql` | supabase/migrations/20260101000800_graphql_and_queues.sql | unchanged |
+| `migrations/20260101000900_aggregates_and_own_sms.sql` | supabase/migrations/20260101000900_aggregates_and_own_sms.sql | unchanged |
+| `migrations/20260101001000_settings_of_the_project.sql` | supabase/migrations/20260101001000_settings_of_the_project.sql | written |
 | `src/instances/supabase/supabase.yaml` | supabase/config.jsonc | unchanged |
 | `src/auth_providers/supabase/supabase.yaml` | supabase/config.jsonc | unchanged |
 | `src/auth_providers/supabase/supabase.ts` | supabase/config.jsonc | unchanged |
@@ -311,13 +328,13 @@ end $$) |
 | `src/web_socket_events/supabaserealtimepubliccomments/supabaserealtimepubliccomments.ts` | supabase/migrations (alter publication supabase_realtime) | unchanged |
 | `edge_functions/_shared/cors.ts` | supabase/functions/_shared/cors.ts | unchanged |
 | `edge_functions/_shared/keys.ts` | supabase/functions/_shared/keys.ts | unchanged |
-| `edge_functions/admin-report/index.ts` | supabase/functions/admin-report/index.ts | written |
-| `edge_functions/hello/index.ts` | supabase/functions/hello/index.ts | written |
+| `edge_functions/admin-report/index.ts` | supabase/functions/admin-report/index.ts | unchanged |
+| `edge_functions/hello/index.ts` | supabase/functions/hello/index.ts | unchanged |
 | `edge_functions/live/index.ts` | supabase/functions/live/index.ts | unchanged |
 | `edge_functions/live/note.txt` | supabase/functions/live/note.txt | unchanged |
 | `edge_functions/on-comment/index.ts` | supabase/functions/on-comment/index.ts | unchanged |
 | `edge_functions/signed-webhook/index.ts` | supabase/functions/signed-webhook/index.ts | unchanged |
 | `edge_functions/task-digest/index.ts` | supabase/functions/task-digest/index.ts | unchanged |
 | `.gitignore` | api-maker | unchanged |
-| `AGENTS.md` | api-maker | written |
-| `types/database.types.ts` | the database | unchanged |
+| `AGENTS.md` | api-maker | unchanged |
+| `types/database.types.ts` | the database | written |

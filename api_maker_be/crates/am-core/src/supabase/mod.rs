@@ -25,6 +25,7 @@ pub mod storage;
 pub mod storage_backend;
 pub mod storage_pull;
 pub mod third_party;
+pub mod tokens;
 pub mod webhooks;
 
 #[cfg(test)]
@@ -643,7 +644,8 @@ pub async fn start(app: &Arc<App>) -> Result<(), String> {
     if folder.is_empty() {
         return Ok(());
     }
-    let folder = std::fs::canonicalize(folder).map_err(|error| format!("the project folder {folder} : {error}"))?;
+    let folder =
+        crate::files::canonical(Path::new(folder)).map_err(|error| format!("the project folder {folder} : {error}"))?;
     let environment = environment_of(&folder);
     let context = Arc::new(Context::of_folder(&folder, &|name| environment.get(name).cloned())?);
     // The keys of the issuers of `[auth.third_party]`, before the first request : the Supabase CLI reads them before it
