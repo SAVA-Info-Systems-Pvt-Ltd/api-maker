@@ -73,8 +73,8 @@ importers:
         specifier: 4.3.1
         version: 4.3.1
       '@types/jquery':
-        specifier: 3.5.29
-        version: 3.5.29
+        specifier: 3.5.34
+        version: 3.5.34
       '@types/lodash':
         specifier: 4.14.202
         version: 4.14.202
@@ -1184,8 +1184,8 @@ packages:
   '@types/http-proxy@1.17.17':
     resolution: {integrity: sha512-ED6LB+Z1AVylNTu7hdzuBqOgMnvG/ld6wGCG8wFnAzKX5uyW2K3WD52v0gnLCTK/VLpXtKckgWuyScYK6cSPaw==}
 
-  '@types/jquery@3.5.29':
-    resolution: {integrity: sha512-oXQQC9X9MOPRrMhPHHOsXqeQDnWeCDT3PelUIg/Oy8FAbzSZtFHRjc7IpbfFVmpLtJ+UOoywpRsuO5Jxjybyeg==}
+  '@types/jquery@3.5.34':
+    resolution: {integrity: sha512-3m3939S3erqmTLJANS/uy0B6V7BorKx7RorcGZVjZ62dF5PAGbKEDZK1CuLtKombJkFA2T1jl8LAIIs7IV6gBQ==}
 
   '@types/json-schema@7.0.15':
     resolution: {integrity: sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA==}
@@ -2585,6 +2585,7 @@ packages:
   image-size@0.5.5:
     resolution: {integrity: sha512-6TDAlDPZxUFCv+fuOkIoXT/V/f3Qbq8e37p+YOiYrUv3v9cc3/6x78VdfPgFVaB9dZYeLUfKgHRebpkm/oP2VQ==}
     engines: {node: '>=0.10.0'}
+    deprecated: Please migrate to image-size@2.x
     hasBin: true
 
   immutable@4.3.9:
@@ -4531,7 +4532,7 @@ snapshots:
     dependencies:
       '@ampproject/remapping': 2.2.1
       '@angular-devkit/architect': 0.1602.10(chokidar@3.5.3)
-      '@angular-devkit/build-webpack': 0.1602.10(chokidar@3.5.3)(webpack-dev-server@4.15.1(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31)))(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31))
+      '@angular-devkit/build-webpack': 0.1602.10(chokidar@3.5.3)(webpack-dev-server@4.15.1(webpack@5.88.2(postcss@8.4.31)))(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31))
       '@angular-devkit/core': 16.2.10(chokidar@3.5.3)
       '@angular/compiler-cli': 16.2.12(@angular/compiler@16.2.12(@angular/core@16.2.12(rxjs@7.8.1)(zone.js@0.13.3)))(typescript@4.9.5)
       '@babel/core': 7.22.9
@@ -4592,7 +4593,7 @@ snapshots:
       vite: 4.4.7(@types/node@18.15.3)(less@4.1.3)(sass@1.64.1)(terser@5.19.2)
       webpack: 5.88.2(esbuild@0.18.17)(postcss@8.4.31)
       webpack-dev-middleware: 6.1.1(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31))
-      webpack-dev-server: 4.15.1(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31))
+      webpack-dev-server: 4.15.1(webpack@5.88.2(postcss@8.4.31))
       webpack-merge: 5.9.0
       webpack-subresource-integrity: 5.1.0(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31))
     optionalDependencies:
@@ -4622,12 +4623,12 @@ snapshots:
       - utf-8-validate
       - webpack-cli
 
-  '@angular-devkit/build-webpack@0.1602.10(chokidar@3.5.3)(webpack-dev-server@4.15.1(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31)))(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31))':
+  '@angular-devkit/build-webpack@0.1602.10(chokidar@3.5.3)(webpack-dev-server@4.15.1(webpack@5.88.2(postcss@8.4.31)))(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31))':
     dependencies:
       '@angular-devkit/architect': 0.1602.10(chokidar@3.5.3)
       rxjs: 7.8.1
       webpack: 5.88.2(esbuild@0.18.17)(postcss@8.4.31)
-      webpack-dev-server: 4.15.1(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31))
+      webpack-dev-server: 4.15.1(webpack@5.88.2(postcss@8.4.31))
     transitivePeerDependencies:
       - chokidar
 
@@ -5823,7 +5824,7 @@ snapshots:
 
   '@types/bootstrap@4.3.1':
     dependencies:
-      '@types/jquery': 3.5.29
+      '@types/jquery': 3.5.34
       popper.js: 1.16.1
 
   '@types/connect-history-api-fallback@1.5.4':
@@ -5874,7 +5875,7 @@ snapshots:
     dependencies:
       '@types/node': 18.15.3
 
-  '@types/jquery@3.5.29':
+  '@types/jquery@3.5.34':
     dependencies:
       '@types/sizzle': 2.3.10
 
@@ -8214,7 +8215,8 @@ snapshots:
       node-gyp-build: 4.8.4
     optional: true
 
-  node-addon-api@3.2.1: {}
+  node-addon-api@3.2.1:
+    optional: true
 
   node-exports-info@1.6.2:
     dependencies:
@@ -8225,7 +8227,8 @@ snapshots:
 
   node-forge@1.4.0: {}
 
-  node-gyp-build@4.8.4: {}
+  node-gyp-build@4.8.4:
+    optional: true
 
   node-gyp@9.4.1:
     dependencies:
@@ -8848,7 +8851,8 @@ snapshots:
       immutable: 4.3.9
       source-map-js: 1.2.1
 
-  sax@1.6.1: {}
+  sax@1.6.1:
+    optional: true
 
   saxes@5.0.1:
     dependencies:
@@ -8874,7 +8878,8 @@ snapshots:
       '@types/node-forge': 1.3.14
       node-forge: 1.4.0
 
-  semver@5.7.2: {}
+  semver@5.7.2:
+    optional: true
 
   semver@6.3.1: {}
 
@@ -9187,7 +9192,7 @@ snapshots:
       mkdirp: 1.0.4
       yallist: 4.0.0
 
-  terser-webpack-plugin@5.6.1(esbuild@0.18.17)(postcss@8.4.31)(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31)):
+  terser-webpack-plugin@5.6.1(esbuild@0.18.17)(postcss@8.4.31)(webpack@5.88.2(postcss@8.4.31)):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       jest-worker: 27.5.1
@@ -9426,7 +9431,7 @@ snapshots:
 
   webidl-conversions@6.1.0: {}
 
-  webpack-dev-middleware@5.3.4(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31)):
+  webpack-dev-middleware@5.3.4(webpack@5.88.2(postcss@8.4.31)):
     dependencies:
       colorette: 2.0.20
       memfs: 3.5.3
@@ -9445,7 +9450,7 @@ snapshots:
     optionalDependencies:
       webpack: 5.88.2(esbuild@0.18.17)(postcss@8.4.31)
 
-  webpack-dev-server@4.15.1(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31)):
+  webpack-dev-server@4.15.1(webpack@5.88.2(postcss@8.4.31)):
     dependencies:
       '@types/bonjour': 3.5.13
       '@types/connect-history-api-fallback': 1.5.4
@@ -9475,7 +9480,7 @@ snapshots:
       serve-index: 1.9.2
       sockjs: 0.3.24
       spdy: 4.0.2
-      webpack-dev-middleware: 5.3.4(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31))
+      webpack-dev-middleware: 5.3.4(webpack@5.88.2(postcss@8.4.31))
       ws: 8.21.1
     optionalDependencies:
       webpack: 5.88.2(esbuild@0.18.17)(postcss@8.4.31)
@@ -9520,7 +9525,7 @@ snapshots:
       neo-async: 2.6.2
       schema-utils: 3.3.0
       tapable: 2.3.3
-      terser-webpack-plugin: 5.6.1(esbuild@0.18.17)(postcss@8.4.31)(webpack@5.88.2(esbuild@0.18.17)(postcss@8.4.31))
+      terser-webpack-plugin: 5.6.1(esbuild@0.18.17)(postcss@8.4.31)(webpack@5.88.2(postcss@8.4.31))
       watchpack: 2.5.2
       webpack-sources: 3.5.1
     transitivePeerDependencies:
