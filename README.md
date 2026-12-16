@@ -555,6 +555,7 @@ No. API Maker runs on your own computer or servers, in any cloud or your own dat
 
 ## License
 
+
 API Maker is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE).
 
 API Maker® is a trademark of SAVA Info Systems Private Limited. The license does not grant permission to use the name
