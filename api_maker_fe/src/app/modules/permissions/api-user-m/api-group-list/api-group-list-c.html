@@ -1,0 +1,57 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/api-group.svg' | themeIcon" alt="API Group Permissions" class="fa-fw mr-1"> Groups</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows?.length"
+              [pTooltip]="selectedRows?.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' groups'" tooltipPosition="right">
+            {{ selectedRows?.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+        <div class="float-right">
+            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-security/api-group-permission.html" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-3 mr-1 mt-n1" style="font-size: 25px">
+            </a>
+        </div>
+
+        <span *ngIf="eventCenterS.apiUser.selectedApiUsers.value.length" class="float-right cursor-pointer ml-3" pTooltip="Save" (click)="saveUserPermissions()"><i class="fas fa-save fa-fw text-success"></i> Save</span>
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <p-table *ngIf="eventCenterS.apiUser.selectedApiUsers.value.length"
+                 [selectionMode]="'multiple'"
+                 [metaKeySelection]="false"
+                 [(selection)]="selectedRows"
+                 styleClass="p-datatable-striped g-table"
+                 [dataKey]="gridKey"
+                 [scrollable]="true"
+                 scrollHeight="flex"
+                 (selectionChange)="apiGroupSelected()"
+                 [value]="rows">
+            <ng-template pTemplate="header">
+                <tr>
+                    <th style="width: 40px;"></th>
+                    <th>Name</th>
+                </tr>
+            </ng-template>
+            <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                <tr [pSelectableRow]="dataItem">
+                    <td *ngIf="showCheckbox">
+                        <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                    </td>
+                    <td>
+                        <span class="g-cell">
+                            <span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                            <i *ngIf="dataItem.name" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.name)" pTooltip="Copy name" tooltipPosition="top"></i>
+                        </span>
+                    </td>
+                </tr>
+            </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No groups to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+        </p-table>
+        <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </div>
+</div>

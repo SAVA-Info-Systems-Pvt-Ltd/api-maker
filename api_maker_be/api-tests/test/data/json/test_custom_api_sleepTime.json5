@@ -1,0 +1,15 @@
+{
+  "name": "sleepTime",
+  "label": "sleepTime",
+  "path": "/sleepTime",
+  "requestMethod": 'POST',
+  "functionCode": "import * as T from 'types';\n            function sleep(time: number) {\n                return new Promise((resolve) => {\n                    setTimeout(() => {\n                        resolve(\"\");\n                    }, time);\n                });\n            }\n            async function main(g: T.IAMGlobal) {\n                let sleepTime = g.req.query.sleep || 1000;\n                return await sleep(sleepTime);\n            };\n            module.exports = main;",
+  "functionBasicInfo": "import * as T from 'types';\n                let main: T.ICustomApiSettingsTypes = {\n                    name: 'sleepTime',\n                  label: 'sleepTime',\n                    path: '/sleepTime',\n                    enableCaching: false,\n                    requestMethod: T.ERequestMethod.POST,\n                    apiAccessType: T.EAPIAccessType.TOKEN_ACCESS,\n                    authProviders: [],\n                };\n                module.exports = main;",
+  "requestMethod": "POST",
+  "enableCaching": false,
+  "apiAccessType": "TOKEN_ACCESS",
+  "authProviders": [],
+  "apiDocs": "",
+  "user": "", // it will be added dynamically
+  "active": true
+}

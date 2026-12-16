@@ -1,0 +1,448 @@
+#!/usr/bin/env bash
+# The profiles of the runs of the Linux servers and of their agent libraries (profile-guided optimization), which a
+# release builds them with. Every release makes them : scripts/release/build.sh runs this for linux-x64 and linux-arm64
+# before it compiles them (not with release.sh --no-pgo). By hand :
+#
+#   scripts/release/pgo.sh [--platforms=linux-x64,linux-arm64] [--for=server,agents] [--seconds=4] [--sources=<folder>]
+#
+# Measured on a Mac (the requests of tools/bench) : the server takes 10 to 18 % fewer cycles of the processor for each
+# request (2026-11-07), routes it was not trained on included, and is 10 % smaller than the build of `release` ; the
+# runner of a custom API, with its agent library, 5 to 14 % fewer instructions (2026-11-09). What ran is laid out
+# together, what never ran is compiled for its size. macOS and Windows have none : they are no servers of production.
+#
+# For each platform it builds the server so that it counts what runs (the cargo profile `release` : with the profile of
+# its runs a server is built with every crate at opt-level 3, what never ran is compiled for its size all the same),
+# starts it on scratch databases, puts the load of tools/bench/pgo_train.mjs on it and stops it, on the store of API
+# Maker's own data : SQLite inside API Maker (the crates am-internal-db, am-docdb, rusqlite). What it counted goes into
+# <triple>.profdata, in
+# <rust>/pgo of linux-<arch> of the release cache (scripts/release/cache.sh : ../____release_cache, /target/<arch> in the
+# builder), where compile_linux.sh looks for it.
+#
+# The agent libraries go the same way into <triple>.agents.profdata (--for=agents) : the core, libam_agent.so, and the
+# door of Node.js and Bun to it, which the runners of the sandboxes and of the machine of the server load.
+# Built so that they count what runs, they are loaded by the runners of the machine of the server (runOnNativeProcess,
+# AM_NATIVE_CORE names them) : tools/bench/pgo_train_agents.mjs makes custom APIs of Node.js which run there,
+# whose agents answer what the code asks of `g.sys` themselves, and puts its load on them. The agent of a sandbox runs the
+# same code, and a runner of the machine needs no Docker : linux-x64 trains in the amd64 of Docker too, where the
+# sandboxes of a Mac would be arm64. A runner is never told to end, it is killed (SIGKILL), and a library which counts
+# writes what it counted when its process ends : so they count straight into their file (the continuous mode of LLVM,
+# `%c`, with `-runtime-counter-relocation`). That mode keeps the counts of the branches and no values (the targets of
+# the calls through a pointer, the sizes of the copies) : the libraries are built with `-disable-vp` when they count, and
+# when they are built with what they counted.
+#
+# The sources : with --sources, that folder as it is (build.sh names the copy the release compiles, so the profiles fit
+# it) ; else a copy of the working tree as a release makes it (target/am-release/pgo/src). Each profile keeps the print of
+# the sources it was made of (<profile>.sources) : the same sources again (a release run again, a sequential release
+# resumed) find their profiles made and are not trained again. A function which changed since a profile was made has no
+# profile and is built as usual.
+#
+# A profile is made for one target : it can not be made for a platform on another (the names of the functions carry the
+# target), so linux-x64 runs in the amd64 of Docker (`docker run --platform linux/amd64` has to work : on a Mac the
+# emulation of OrbStack). The servers run in node:22-bookworm of that processor (Node.js for the runners),
+# which a pull of another processor than this machine's would take the name of : it is kept as
+# am-pgo-trainer:<processor>, and the name gets back what it named. A platform which fails keeps the profiles it had,
+# the others go on, and the script ends with 1.
+#
+#   AM_RELEASE_MEMORY (16g)  the memory of the container which compiles. The thin LTO of the linux-arm64 server which
+#                            counts held 8.0 GB (6 min 19 s on 4 processors, 2 Dec 2026). Its fat LTO
+#                            (AM_RELEASE_PGO_LTO=fat) held 16.3 GB, all of a 16g container (7 min 52 s) : more than the
+#                            one of a release, and more than the 9.4 GB a machine of Docker of 16 GB had left beside its
+#                            databases (killed by the system of that machine, not by this limit). Stop what runs in
+#                            Docker, or give it more memory, for that one. linux-x64 fits either way.
+#   AM_RELEASE_JOBS (6)      how many crates are compiled at a time
+#   AM_RELEASE_PGO_LTO (thin) the LTO of the server which counts, the one compile_linux.sh links the server of the
+#                            release with (fat : as before 2 Dec 2026)
+#   AM_PGO_DATASET           the rows of the benchmark (default : tools/bench/benchmark_dataset.json)
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+# The release cache (its target folders, the packages of crates.io, the builder) : outside Docker.
+source "$root/scripts/release/cache.sh"
+platforms="linux-x64,linux-arm64"
+seconds=4
+only=""
+what="server,agents"
+sources_given=""
+stamp=""
+for argument in "$@"; do
+    case "$argument" in
+        --platforms=*) platforms="${argument#*=}" ;;
+        --for=*) what="${argument#*=}" ;;
+        --seconds=*) seconds="${argument#*=}" ;;
+        --sources=*) sources_given="${argument#*=}" ;;
+        # Inside : one platform and one profile, with the print of the sources (see the end of this file).
+        --only=*) only="${argument#*=}" ;;
+        --stamp=*) stamp="${argument#*=}" ;;
+        -h | --help) sed -n '2,/^set -euo pipefail$/{/^set -euo pipefail$/!p;}' "$0"; exit 0 ;;
+        *) echo "unknown argument : $argument (see --help)" >&2; exit 2 ;;
+    esac
+done
+for one in ${what//,/ }; do
+    case "$one" in
+        server | agents) ;;
+        *) echo "--for=$what : server, agents or both (server,agents)" >&2; exit 2 ;;
+    esac
+done
+for platform in ${platforms//,/ } $only; do
+    case "$platform" in
+        linux-x64 | linux-arm64) ;;
+        *) echo "no profile for $platform : linux-x64 or linux-arm64 (macOS and Windows are built without one)" >&2; exit 2 ;;
+    esac
+done
+
+work="$root/target/am-release/pgo"
+if [ -n "$sources_given" ]; then
+    copy="$(cd "$sources_given" && pwd)"
+else
+    copy="$work/src"
+fi
+jobs="${AM_RELEASE_JOBS:-6}"
+memory="${AM_RELEASE_MEMORY:-16g}"
+pgo_lto="${AM_RELEASE_PGO_LTO:-thin}"
+case "$pgo_lto" in thin | fat) ;; *) echo "AM_RELEASE_PGO_LTO : thin or fat, not $pgo_lto" >&2; exit 2 ;; esac
+port=48289
+network=am-pgo
+mongo=am_pgo_mongo redis_internal=am_pgo_redis_internal redis_external=am_pgo_redis_external mysql=am_pgo_mysql server=am_pgo_server
+mongo_port=27159 redis_internal_port=6559 redis_external_port=6560 mysql_port=33459
+# What the server is started with : only this run knows them.
+secret_communication=pgoTrainingCommunication1234567 secret_jwt=pgoTrainingJWT12345678901234567 secret_database=pgoTrainingDatabase1234567890123
+token=pgo_training_access_token
+# The folder of the container of the server the libraries which count write into : the same for every run, since cargo
+# does not see what lto_places.pl adds (a library built for another folder would look fresh to it).
+counts=/pgo-agents
+# What the libraries are built with when they count (see above) : the counts go straight into their file, no values ;
+# the code finds its counts in the file mapped wherever the system put it.
+agents_flags="-Cprofile-generate=$counts/%c -Cllvm-args=-runtime-counter-relocation -Cllvm-args=-disable-vp"
+
+say() { printf '\n── %s\n' "$*"; }
+
+# flags_folder <flags> : the end of the name of the target folder of a build with those flags (what lto_places.pl adds is
+# invisible to cargo : other flags, another folder, or cargo would take the files of the old ones as fresh).
+flags_folder() {
+    printf '%s' "$1" | shasum -a 256 | cut -c1-12
+}
+
+# The sources as a release builds them : the copy of snapshot.py, without what only nightly knows (release.sh).
+sources() {
+    local patched="Cargo.toml Cargo.lock .cargo/config.toml rust-toolchain.toml" before="$work/patched-before" file
+    mkdir -p "$work"
+    # As in release.sh : a patched file keeps its time when its text is the one of the last run, or every crate is compiled
+    # again (am-build watches these files).
+    rm -rf "$before"
+    for file in $patched; do
+        [ ! -f "$copy/$file" ] || { mkdir -p "$(dirname "$before/$file")" && cp -p "$copy/$file" "$before/$file"; }
+    done
+    python3 "$root/scripts/release/snapshot.py" "$root" "$copy" >/dev/null
+    perl -i -ne 'print unless /^\s*(cargo-features|codegen-backend)\s*=/' "$copy/Cargo.toml"
+    [ ! -f "$copy/.cargo/config.toml" ] || perl -i -ne 'print unless /^\s*rustflags\s*=.*"-Z"/' "$copy/.cargo/config.toml"
+    printf '[toolchain]\nchannel = "stable"\ncomponents = ["rustfmt", "clippy"]\n' >"$copy/rust-toolchain.toml"
+    for file in $patched; do
+        if [ -f "$before/$file" ] && cmp -s "$before/$file" "$copy/$file"; then mv -f "$before/$file" "$copy/$file"; fi
+    done
+    rm -rf "$before"
+}
+
+# sources_print <folder> : one SHA-256 of the paths and the bytes of every file of the sources, as release.sh prints its
+# copy (what cargo compiled from them, a target folder at their top, is no source : the work folder of this script is
+# there when the sources are the copy of a release).
+sources_print() {
+    python3 - "$1" <<'PYTHON'
+import hashlib
+import os
+import sys
+
+top = sys.argv[1]
+digest = hashlib.sha256()
+for folder, folders, files in os.walk(top):
+    folders[:] = sorted(entry for entry in folders if not (folder == top and entry == "target") and entry != "__pycache__")
+    for name in sorted(files):
+        if name == ".DS_Store":
+            continue
+        path = os.path.join(folder, name)
+        digest.update(os.path.relpath(path, top).encode("utf-8", "surrogateescape") + b"\0")
+        if os.path.islink(path):
+            digest.update(os.readlink(path).encode("utf-8", "surrogateescape"))
+        else:
+            with open(path, "rb") as file:
+                digest.update(hashlib.sha256(file.read()).digest())
+print(digest.hexdigest())
+PYTHON
+}
+
+# tools_folder : a tools/ whose scripts of the trainings (tools/bench) find their packages : the one of this tree when it
+# has them installed, else a copy of its scripts in the work folder, where its packages are installed (once for each
+# package-lock.json) : the copy of the sources a release builds has none, and it is not to change (release.sh checks the
+# copy it resumes). Said on its standard output.
+tools_folder() {
+    local tools="$work/tools"
+    if [ -d "$root/tools/node_modules" ]; then
+        echo "$root/tools"
+        return 0
+    fi
+    # (Each step says when it fails : `set -e` does not reach into a command substitution everywhere.)
+    mkdir -p "$tools/bench" || return 1
+    cp "$root/tools/package.json" "$root/tools/package-lock.json" "$tools/" || return 1
+    cp "$root"/tools/bench/*.mjs "$tools/bench/" || return 1
+    if ! cmp -s "$tools/package-lock.json" "$tools/node_modules/.installed-from" 2>/dev/null; then
+        (cd "$tools" && npm ci --no-audit --no-fund) >&2 || { echo "the packages of tools/ could not be installed in $tools" >&2; return 1; }
+        cp "$tools/package-lock.json" "$tools/node_modules/.installed-from" || return 1
+    fi
+    echo "$tools"
+}
+
+services_up() {
+    services_down
+    docker network create "$network" >/dev/null
+    docker run -d --rm --name "$mongo" --network "$network" -p "127.0.0.1:$mongo_port:27017" mongo:8.0 --replSet rs0 --bind_ip_all >/dev/null
+    docker run -d --rm --name "$redis_internal" --network "$network" -p "127.0.0.1:$redis_internal_port:6379" redis:7.0.9-alpine >/dev/null
+    docker run -d --rm --name "$redis_external" --network "$network" -p "127.0.0.1:$redis_external_port:6379" redis:7.0.9-alpine >/dev/null
+    docker run -d --rm --name "$mysql" --network "$network" -e MYSQL_ROOT_PASSWORD=training -p "127.0.0.1:$mysql_port:3306" mysql:8.4 >/dev/null
+    local tries
+    for tries in $(seq 1 60); do
+        docker exec "$mongo" mongosh --quiet --eval "rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27017'}]})" >/dev/null 2>&1 && break
+        sleep 1
+    done
+    for tries in $(seq 1 120); do
+        docker exec "$mysql" mysqladmin -uroot -ptraining ping >/dev/null 2>&1 && return 0
+        sleep 1
+    done
+    echo "MySQL does not answer" >&2
+    return 1
+}
+
+# The server runs in a container : removed with it, it takes its runners along.
+services_down() {
+    docker rm -f "$server" "$mongo" "$redis_internal" "$redis_external" "$mysql" >/dev/null 2>&1 || true
+    docker network rm "$network" >/dev/null 2>&1 || true
+}
+
+# trainer_image <processor of Docker : amd64, arm64> : the image the servers of the trainings run in, for that processor,
+# which it then says. node:22-bookworm has Node.js for the runners of the agents ; a pull of it for another
+# processor takes its name from the image of this machine, so it is kept under a name of its own, and the name gets back
+# what it named before (nothing, when it named nothing). Nothing when Docker does not run it.
+trainer_image() {
+    local machine=$1 base=node:22-bookworm image="am-pgo-trainer:$1" before
+    if ! docker image inspect "$image" >/dev/null 2>&1; then
+        before="$(docker image inspect "$base" --format '{{.Id}}' 2>/dev/null || true)"
+        docker pull -q --platform "linux/$machine" "$base" >/dev/null || return 1
+        docker tag "$base" "$image"
+        if [ -n "$before" ]; then
+            docker tag "$before" "$base"
+        else
+            docker rmi "$base" >/dev/null
+        fi
+    fi
+    docker run --rm --platform "linux/$machine" "$image" sh -c 'node --version' >/dev/null || return 1
+    echo "$image"
+}
+
+# write_env <folder> <store : sqlite> <MongoDB> <one Redis host> <its port> <the other Redis host> <its port> :
+# the settings of the server. API Maker keeps its own data and its logs in SQLite inside API Maker as every installation
+# does (scripts/release/npm/bin/api-maker.js), in files of the container of the server : on a disk of Linux, not in a
+# folder Docker shares from a Mac, and gone with the container.
+write_env() {
+    local data logs
+    case "$2" in
+        sqlite) data='am__dataStore="sqlite:/pgo-store/api_maker.db"' logs='am__logs__dataStore="sqlite:/pgo-store/api_maker_logs.db"' ;;
+        *) echo "unknown store : $2 (sqlite)" >&2; return 2 ;;
+    esac
+    mkdir -p "$1"
+    cat >"$1/.env" <<EOF
+NODE_ENV=production
+BE_HOST_PORT="http://127.0.0.1:$port"
+BE_WS_HOST_PORT="ws://127.0.0.1:$port"
+am__serverName=pgo_training
+am__port=$port
+$data
+$logs
+am__passCommunication=$secret_communication
+am__passJWT=$secret_jwt
+am__passDBEncryptDecrypt=$secret_database
+am__redisInternal='{"nodes": [{port:$5, host:"$4", pass: ""}]}'
+am__redisExternal='{"nodes": [{port:$7, host:"$6", pass: ""}], redisValueExpireInSeconds: 7200, maxCharsResToCache: 1000000}'
+EOF
+}
+
+# train <how the server reaches MongoDB> <how it reaches MySQL> <server|agents> : the accounts of the benchmark and the
+# load, on the server of $port : tools/bench/pgo_train.mjs for the server, pgo_train_agents.mjs for the agent libraries.
+train() {
+    local answered tries script=pgo_train.mjs tools dataset
+    [ "$3" = server ] || script=pgo_train_agents.mjs
+    tools="$(tools_folder)"
+    dataset="${AM_PGO_DATASET:-$root/tools/bench/benchmark_dataset.json}"
+    for tries in $(seq 1 120); do
+        answered="$(curl -s -m 2 "http://127.0.0.1:$port/ping" || true)"
+        [ -z "$answered" ] || break
+        sleep 1
+    done
+    [ -n "$answered" ] || { echo "the server does not answer on $port" >&2; return 1; }
+    # The first time it runs it sets its databases up : the admin routes answer once that is done.
+    sleep 15
+    (
+        export AMRS_RUN_DIR="$work/bench" BENCH_ADMIN_URL="http://127.0.0.1:$port" BENCH_ACCESS_TOKEN="$token" \
+            BENCH_PASS_COMMUNICATION="$secret_communication" BENCH_NO_SANDBOX=1 \
+            BENCH_MONGODB="mongodb://127.0.0.1:$mongo_port/admin?replicaSet=rs0&directConnection=true" \
+            BENCH_MYSQL="mysql://root:training@127.0.0.1:$mysql_port" BENCH_MONGODB_SERVER="$1" BENCH_MYSQL_SERVER="$2" \
+            PGO_SECONDS="$seconds"
+        mkdir -p "$AMRS_RUN_DIR"
+        node "$tools/bench/setup.mjs" "$dataset"
+        node "$tools/bench/$script" "http://127.0.0.1:$port"
+    )
+}
+
+# counted <folder> <log of the server> : whether the libraries wrote what they counted there : a file per library, the
+# core and the doors whose runtimes ran (a door alone : its runners did not load the core).
+counted() {
+    local files
+    files="$(find "$1" -maxdepth 1 -name '*.profraw' | wc -l | tr -d ' ')"
+    [ "$files" -ge 2 ] && return 0
+    echo "the agent libraries wrote $files files of counts, not the core's and a door's : did the runners load them ? (the log of the server : $2)" >&2
+    return 1
+}
+
+# linux <arch> <server|agents> : the build in the builder of the releases, its runs in a container of that processor.
+linux() {
+    local arch=$1 what=$2 triple machine rust_version image trainer toolchain volume run built libs registry
+    local runs=() mounted=() profile made
+    case "$arch" in
+        x64) triple=x86_64-unknown-linux-gnu machine=amd64 ;;
+        arm64) triple=aarch64-unknown-linux-gnu machine=arm64 ;;
+        *) echo "unknown architecture : $arch" >&2; return 2 ;;
+    esac
+    rust_version="$(cd "$copy" && rustc --version | awk '{print $2}')"
+    image="am-release-builder:$rust_version-$(shasum -a 256 "$copy/scripts/release/Dockerfile.builder" | cut -c1-12)"
+    builder_image "$image" "$rust_version" "$copy/scripts/release" || return 1
+    # The target folder of this processor and the packages of crates.io, in the release cache (cache.sh), where
+    # compile_linux.sh finds the profiles.
+    volume="$(cache_folder "linux-$arch" "am-release-target-$arch" "$image")" || return 1
+    registry="$(cache_folder cargo-registry am-release-registry "$image")" || return 1
+    toolchain="$rust_version"
+    profile="$triple.profdata"
+    [ "$what" = server ] || profile="$triple.agents.profdata"
+    # Made of these sources already (a release run again, or resumed) : as it is.
+    if [ -n "$stamp" ]; then
+        made="$(docker run --rm -v "$volume:/target/$arch" "$image" sh -c \
+            "test -f /target/$arch/$toolchain/pgo/$profile && cat /target/$arch/$toolchain/pgo/$profile.sources" 2>/dev/null || true)"
+        if [ "$made" = "$stamp" ]; then
+            say "linux-$arch : $profile is the profile of these sources already : not made again"
+            return 0
+        fi
+    fi
+    trainer="$(trainer_image "$machine")" || {
+        echo "Docker does not run linux/$machine here : no profile for linux-$arch" >&2
+        return 1
+    }
+    run="$work/run/linux-$arch"
+    [ "$what" = server ] || run="$run-agents"
+    # Docker on a Mac (OrbStack) still sees, for minutes, what was deleted from a folder it was given : a folder made
+    # again at the same place would hand the containers the files of the run before (what was counted then). So each run
+    # has a folder of its own, and the ones before go.
+    rm -rf "$run" "$run".*
+    run="$run.$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$run/bin" "$run/libs"
+    # The server which counts (the one of the agents too : any server of these sources would do, this one is built),
+    # linked by the LTO the server of the release gets (AM_RELEASE_PGO_LTO, compile_linux.sh). What it counts is the same
+    # either way : each crate is given its counters when it is compiled, before any LTO (cargo compiles them alike for
+    # both), so the program of the other LTO, which cargo takes for fresh in the same folder, counts the same.
+    built="AM_RELEASE_LTO=$pgo_lto cargo build --locked --profile release --target $triple --target-dir /target/$arch/$toolchain/pgo-server -p api-maker-be --bin api_maker_be \
+        && AM_RELEASE_RUSTC_FLAGS= cargo build --locked --profile dist --target $triple --target-dir /target/$arch/$toolchain/tools -p am-tools --bin am_tools \
+        && cp /target/$arch/$toolchain/pgo-server/$triple/release/api_maker_be /target/$arch/$toolchain/tools/$triple/dist/am_tools /bin-out/"
+    if [ "$what" = agents ]; then
+        # In a folder of their flags ; the builds of other flags never serve again.
+        libs="/target/$arch/$toolchain/pgo-libs-$(flags_folder "$agents_flags")"
+        built="$built && for old in /target/$arch/$toolchain/pgo-libs*; do [ \"\$old\" = $libs ] || rm -rf \"\$old\"; done \
+            && AM_RELEASE_RUSTC_FLAGS='$agents_flags' cargo build --locked --profile release --target $triple \
+                --target-dir $libs -p am-napi -p am-ffi \
+            && cp $libs/$triple/release/libam_napi.so $libs/$triple/release/libam_ffi.so /libs-out/"
+        say "linux-$arch : the server and the agent libraries which count what they run"
+    else
+        say "linux-$arch : the server which counts what it runs"
+    fi
+    docker run --rm --init --memory="$memory" -e CARGO_BUILD_JOBS="$jobs" \
+        -e RUSTC_WRAPPER=/src/scripts/release/lto_places.pl -e AM_RELEASE_RUSTC_FLAGS=-Cprofile-generate=/pgo-data \
+        -v "$copy:/src:ro" -w /src -v "$registry:/usr/local/cargo/registry" -v "$volume:/target/$arch" \
+        -v "$run/bin:/bin-out" -v "$run/libs:/libs-out" "$image" bash -c "$built"
+    # A training which fails is made once more, on a server and databases started afresh : under the emulation of amd64
+    # (linux-x64 on a Mac) the custom APIs of a run now and then answered no request well (2026-11-22, 0 good of 66631 ;
+    # the same sources passed when trained again). Each try counts into folders of its own : what a failed try counted is
+    # no profile, and a folder made again at the same place would hand the containers its files (see above).
+    # The server and the agent libraries are trained on the store of API Maker's own data, on databases started afresh.
+    local stores=(sqlite) store try trained
+    for store in "${stores[@]}"; do
+        trained=""
+        for try in 1 2; do
+            say "linux-$arch : its runs on $store (try $try)"
+            mkdir -p "$run/profiles.$store.$try" "$run/agents.$store.$try"
+            services_up
+            write_env "$run/root.$store.$try" "$store" "$mongo:27017" "$redis_internal" 6379 "$redis_external" 6379
+            # What the server counts goes to /pgo-data : for the agents that is no profile of anything, the folder of the
+            # run keeps it. Their runners load the libraries which count, from /agents, and those count into $counts.
+            runs=()
+            [ "$what" = server ] || runs=(-v "$run/libs:/agents:ro" -e AM_NATIVE_CORE=/agents -v "$run/agents.$store.$try:$counts")
+            docker run -d --rm --platform "linux/$machine" --name "$server" --network "$network" -p "127.0.0.1:$port:$port" \
+                -v "$run/bin:/app:ro" -v "$run/root.$store.$try:/work" -v "$run/profiles.$store.$try:/pgo-data" ${runs[@]+"${runs[@]}"} \
+                -e uniqueServerId=PGO -e uniqueProcessId=PGO -e am__sandbox__imageName__sandboxNode=am/sandbox-pgo-node \
+                "$trainer" /app/api_maker_be --appRoot=/work "--am__port=$port" "--am__BE_HOST_PORT=http://127.0.0.1:$port" "--ACCESS_TOKEN=$token" >/dev/null
+            # A training which fails keeps the log of the server too : what it answered is said there.
+            if train "mongodb://$mongo:27017/admin?replicaSet=rs0&directConnection=true" "mysql://root:training@$mysql:3306" "$what"; then
+                trained=yes
+                break
+            fi
+            docker logs "$server" >"$run/server.$store.$try.log" 2>&1 || true
+            echo "linux-$arch : the training on $store failed (try $try) ; the log of the server : $run/server.$store.$try.log" >&2
+            docker stop -t 60 "$server" >/dev/null 2>&1 || true
+        done
+        [ -n "$trained" ] || return 1
+        docker logs "$server" >"$run/server.$store.log" 2>&1 || true
+        # It writes what it counted when it ends ; its runners are killed with it, theirs is written already.
+        docker stop -t 60 "$server" >/dev/null
+        # The folders of the try which passed are the ones the profile is made of.
+        if [ "$what" = server ]; then
+            mounted+=(-v "$run/profiles.$store.$try:/counted/$store:ro")
+        else
+            counted "$run/agents.$store.$try" "$run/server.$store.log"
+            mounted+=(-v "$run/agents.$store.$try:/counted/$store:ro")
+        fi
+    done
+    if [ "$what" = server ]; then
+        say "linux-$arch : its profile, of its runs on ${stores[*]}"
+    else
+        say "linux-$arch : the profile of the agent libraries"
+    fi
+    # Merged where the release reads it, with the print of the sources it was made of.
+    docker run --rm "${mounted[@]}" -v "$volume:/target/$arch" -e STAMP="$stamp" "$image" bash -c "
+        set -e
+        profdata=\"\$(echo \"\$(rustc --print sysroot)\"/lib/rustlib/*/bin/llvm-profdata)\"
+        if [ $what = agents ]; then
+            for raw in /counted/*/*.profraw; do echo \"\$raw :\"; \"\$profdata\" show \"\$raw\" | grep -E 'Total functions|Maximum function count'; done
+        fi
+        mkdir -p /target/$arch/$toolchain/pgo
+        \"\$profdata\" merge -o /target/$arch/$toolchain/pgo/$profile.new /counted/*
+        mv /target/$arch/$toolchain/pgo/$profile.new /target/$arch/$toolchain/pgo/$profile
+        printf '%s\n' \"\$STAMP\" >/target/$arch/$toolchain/pgo/$profile.sources
+        ls -la /target/$arch/$toolchain/pgo/$profile"
+    services_down
+}
+
+# One platform and one profile, in a process of its own : `set -e` holds there, whatever becomes of it.
+if [ -n "$only" ]; then
+    trap services_down EXIT
+    linux "${only#linux-}" "$what"
+    exit 0
+fi
+
+trap services_down EXIT
+[ -n "$sources_given" ] || sources
+stamp="$(sources_print "$copy")"
+say "the sources : $copy (print ${stamp:0:12})"
+failed=""
+for platform in ${platforms//,/ }; do
+    for one in ${what//,/ }; do
+        bash "$0" "--only=$platform" "--for=$one" "--seconds=$seconds" "--sources=$copy" "--stamp=$stamp" || {
+            echo "no new profile of the $one for $platform" >&2
+            failed="$failed $platform ($one)"
+        }
+    done
+done
+[ -z "$failed" ] || { echo "failed :$failed" >&2; exit 1; }
+say "done : the next release builds these with their profiles"

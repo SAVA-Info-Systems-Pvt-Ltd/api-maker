@@ -1,0 +1,12 @@
+<svg width="420" height="400" viewBox="20 50 420 400" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- the stages of a pipeline : run, then check, on one line -->
+<rect x="30" y="60" width="120" height="120" rx="24" fill="#FFFFFF" stroke="url(#amBrandDeep)" stroke-width="9"/>
+<rect x="200" y="60" width="120" height="120" rx="24" fill="#FFFFFF" stroke="url(#amBrandDeep)" stroke-width="9"/>
+<rect x="154" y="111" width="42" height="18" rx="9" fill="url(#amBrandDeep)"/>
+<path d="M76 92L120 120L76 148Z" fill="url(#amBrandGradient)"/>
+<path d="M232 122L252 142L290 100" stroke="url(#amBrandGradient)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+<!-- then the deployment : what they built goes up and out -->
+<rect x="251" y="184" width="18" height="70" rx="9" fill="url(#amBrandDeep)"/>
+<circle cx="330" cy="340" r="100" fill="url(#amBrandGradient)"/>
+<path d="M330 280L378 330H348V396H312V330H282Z" fill="#FFFFFF"/>
+<defs><linearGradient id="amBrandGradient" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0C53A4"/><stop offset="0.55" stop-color="#0A6A5F"/><stop offset="1" stop-color="#00893F"/></linearGradient><linearGradient id="amBrandDeep" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0C3E78"/><stop offset="0.55" stop-color="#0A4F47"/><stop offset="1" stop-color="#00632D"/></linearGradient></defs></svg>

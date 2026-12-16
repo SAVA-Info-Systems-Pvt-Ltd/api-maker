@@ -1,0 +1,46 @@
+<div class="position-relative pb-1">
+    <div class="row ml-0 mr-0 mt-1">
+        <div class="col-3 pl-2 pr-0 pt-2 small">Instance</div>
+        <div class="col-9 pl-0 pr-1">
+            <p-dropdown [options]="model.instances"
+                        [(ngModel)]="selection.instance"
+                        (onChange)="instanceSelected($event)"
+                        optionLabel="name"
+                        optionValue="_id"
+                        filterBy="name"
+                        appendTo="body"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+            </p-dropdown>
+        </div>
+    </div>
+    <div class="row ml-0 mr-0 mt-1">
+        <div class="col-3 pl-2 pr-0 pt-2 small">Database</div>
+        <div class="col-9 pl-0 pr-1">
+            <p-dropdown [options]="model.databases"
+                        [(ngModel)]="selection.database"
+                        (onChange)="databaseSelected($event)"
+                        optionLabel="db"
+                        optionValue="db"
+                        appendTo="body"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+            </p-dropdown>
+        </div>
+    </div>
+    <div class="row ml-0 mr-0 mt-1">
+        <div class="col-3 pl-2 pr-0 pt-2 small">Collection</div>
+        <div class="col-9 pl-0 pr-1">
+            <p-dropdown [options]="model.collections"
+                        [(ngModel)]="selection.collection"
+                        (onChange)="collectionSelected()"
+                        optionLabel="name"
+                        optionValue="name"
+                        appendTo="body"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+            </p-dropdown>
+        </div>
+    </div>
+    <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+</div>

@@ -1,0 +1,22 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "PGRST201",
+    "details": [
+      {
+        "cardinality": "many-to-one",
+        "embedding": "tasks with profiles",
+        "relationship": "tasks_assignee_id_fkey using tasks(assignee_id) and profiles(id)"
+      },
+      {
+        "cardinality": "many-to-one",
+        "embedding": "tasks with profiles",
+        "relationship": "tasks_created_by_fkey using tasks(created_by) and profiles(id)"
+      }
+    ],
+    "hint": "Try changing 'profiles' to one of the following: 'profiles!tasks_assignee_id_fkey', 'profiles!tasks_created_by_fkey'. Find the desired relationship in the 'details' key.",
+    "message": "Could not embed because more than one relationship was found for 'tasks' and 'profiles'"
+  },
+  "status": 300
+}

@@ -1,0 +1,107 @@
+[
+    {
+        "slug": "getting-started",
+        "title": "Getting started",
+        "pages": [
+            {
+                "slug": "introduction",
+                "title": "Introduction",
+                "summary": "What the product is, and what you build with it.",
+                "blocks": [
+                    { "type": "p", "text": "This is the documentation of the product. Each page is a list of blocks in `data/docs.json` : change one, save, and the preview shows it." },
+                    { "type": "h2", "text": "What you get" },
+                    { "type": "list", "items": ["APIs for every table, with access rules.", "Pages rendered on the server, in TSX.", "Sign-in with the providers you already use."] },
+                    { "type": "note", "text": "New here ? Start with the page Install, then Your first page." }
+                ]
+            },
+            {
+                "slug": "install",
+                "title": "Install",
+                "summary": "Run the server, open the panel, make an account.",
+                "blocks": [
+                    { "type": "p", "text": "The server runs in Docker. One command starts it with its database." },
+                    { "type": "code", "lang": "bash", "text": "docker compose up -d\ndocker compose logs -f api-maker" },
+                    { "type": "h2", "text": "Open the panel" },
+                    { "type": "p", "text": "The panel answers on its own port. Sign in with the account the logs print the first time." },
+                    { "type": "warning", "text": "Change the first password at once : the logs are read by more people than you think." }
+                ]
+            },
+            {
+                "slug": "first-page",
+                "title": "Your first page",
+                "summary": "A file of pages/ is a route.",
+                "blocks": [
+                    { "type": "p", "text": "Make `pages/hello.tsx` : it answers `/hello`." },
+                    { "type": "code", "lang": "tsx", "text": "export const config = { title: 'Hello' };\n\nexport default function Hello({ ctx }) {\n    return <h1>Hello {ctx.query.name ?? 'world'}</h1>;\n}" },
+                    { "type": "h2", "text": "With data" },
+                    { "type": "p", "text": "A `loader` reads the data on the server ; the page gets it as `data`." },
+                    { "type": "code", "lang": "tsx", "text": "export async function loader(ctx) {\n    return { items: await ctx.db.query({ instance: 'mongodb', database: 'shop', table: 'products', limit: 5 }) };\n}" }
+                ]
+            }
+        ]
+    },
+    {
+        "slug": "guides",
+        "title": "Guides",
+        "pages": [
+            {
+                "slug": "routing",
+                "title": "Routing",
+                "summary": "Files, folders, parts which take values.",
+                "blocks": [
+                    { "type": "p", "text": "The path of a file in `pages/` is its address. A part between brackets takes a value." },
+                    { "type": "h2", "text": "The kinds of parts" },
+                    { "type": "list", "items": ["`about.tsx` is /about.", "`blog/[slug].tsx` takes one part : /blog/hello.", "`docs/[...slug].tsx` takes one part or more.", "`(shop)/` gathers pages without being part of their path."] },
+                    { "type": "h2", "text": "Layouts" },
+                    { "type": "p", "text": "`_layout.tsx` wraps the pages of its folder and of the folders below it." },
+                    { "type": "note", "text": "This very page is `pages/docs/[...slug].tsx` : one file for every page of the docs." }
+                ]
+            },
+            {
+                "slug": "forms",
+                "title": "Forms",
+                "summary": "Actions, checks, and the redirect after a post.",
+                "blocks": [
+                    { "type": "p", "text": "A page which takes a form exports an `action`. The server checks the CSRF token before it runs." },
+                    { "type": "code", "lang": "tsx", "text": "export async function action(ctx) {\n    if (!ctx.form.email) return { error: 'Your email, please.' };\n    redirect('/thanks', 303);\n}" },
+                    { "type": "warning", "text": "Check every field on the server : what a browser checks, a visitor can skip." }
+                ]
+            },
+            {
+                "slug": "security",
+                "title": "Security",
+                "summary": "What is safe by default, and how to keep it so.",
+                "blocks": [
+                    { "type": "list", "items": ["Every value is escaped where it is written.", "A page reads the tables the website lists, and the rows its rules give.", "Forms carry a CSRF token ; scripts carry the nonce of the CSP.", "Sessions are sealed cookies, HttpOnly."] },
+                    { "type": "h2", "text": "HTML which is not escaped" },
+                    { "type": "p", "text": "`raw()` writes HTML as it is. Give it HTML the website wrote, never what a visitor sent." }
+                ]
+            }
+        ]
+    },
+    {
+        "slug": "reference",
+        "title": "Reference",
+        "pages": [
+            {
+                "slug": "context",
+                "title": "The context of a page",
+                "summary": "ctx : the request, the visitor, the data.",
+                "blocks": [
+                    { "type": "p", "text": "Every loader, action, page and endpoint gets `ctx`, one per request." },
+                    { "type": "list", "items": ["`ctx.query`, `ctx.params`, `ctx.form` : what the request holds.", "`ctx.user`, `ctx.auth` : the visitor.", "`ctx.db`, `ctx.api` : the data.", "`ctx.cookies`, `ctx.cache`, `ctx.flash()` : what is kept."] },
+                    { "type": "warning", "text": "Never keep `ctx` in a variable of a module : the next request would see it." }
+                ]
+            },
+            {
+                "slug": "settings",
+                "title": "Settings",
+                "summary": "site.config.ts, every setting.",
+                "blocks": [
+                    { "type": "p", "text": "`site.config.ts` gives the settings of the website as values : the server reads them when the file is saved." },
+                    { "type": "code", "lang": "ts", "text": "export default defineSite({\n    title: 'My docs',\n    cache: { maxAge: 3600, scope: 'public' },\n});" }
+                ]
+            }
+        ]
+    }
+]

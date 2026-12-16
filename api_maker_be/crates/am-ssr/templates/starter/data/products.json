@@ -1,0 +1,12 @@
+[
+    { "id": 1, "name": "Aurora desk lamp", "category": "Lighting", "price": 49.9, "stock": 14, "description": "A warm, dimmable lamp with a weighted base and a fabric cord." },
+    { "id": 2, "name": "Basalt mug", "category": "Kitchen", "price": 18, "stock": 120, "description": "Stoneware, 350 ml, glazed inside, matte outside." },
+    { "id": 3, "name": "Cedar notebook", "category": "Paper", "price": 12.5, "stock": 0, "description": "A5, 192 dotted pages, lies flat when open." },
+    { "id": 4, "name": "Drift wall clock", "category": "Home", "price": 64, "stock": 6, "description": "A silent sweep movement in a solid oak frame." },
+    { "id": 5, "name": "Ember candle", "category": "Home", "price": 22, "stock": 40, "description": "Soy wax, cedar and amber, about fifty hours." },
+    { "id": 6, "name": "Fjord throw", "category": "Home", "price": 89, "stock": 9, "description": "Merino wool, woven in Norway, 130 by 170 cm." },
+    { "id": 7, "name": "Glow strip", "category": "Lighting", "price": 35, "stock": 22, "description": "Two metres of warm light for shelves and desks." },
+    { "id": 8, "name": "Harbor pen", "category": "Paper", "price": 29, "stock": 31, "description": "Brass, refillable, a fine black ink cartridge." },
+    { "id": 9, "name": "Iris teapot", "category": "Kitchen", "price": 42, "stock": 3, "description": "Glass, 900 ml, a steel infuser for loose leaves." },
+    { "id": 10, "name": "Juniper planter", "category": "Home", "price": 27, "stock": 0, "description": "Terracotta with a saucer, for herbs on a sill." }
+]

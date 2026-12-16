@@ -1,0 +1,104 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/event.svg' | themeIcon" alt="Events" class="fa-fw mr-1"> Events</span>
+
+        <div class="float-right">
+            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/events/user-created-events-api.html" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-3 mr-1 mt-n1" style="font-size: 25px">
+            </a>
+        </div>
+
+        <span *ngIf="!isReadOnly">
+
+            <!-- add -->
+            <span data-tour="event-add" (click)="add()" class="float-right cursor-pointer ml-3" pTooltip="Add New">
+                <i class="fas fa-plus text-success fa-fw"></i>
+            </span>
+
+            <!-- Tree view -->
+            <span (click)="openEventsGridPage()" class="float-right cursor-pointer ml-3">
+                <i class="fas fa-table text-yellow fa-fw" pTooltip="Grid View"></i>
+            </span>
+
+            <!-- collapse all -->
+            <span (click)="collapseAll()" class="float-right cursor-pointer ml-3" pTooltip="Collapse All" tooltipPosition="left">
+                <i class="fas fa-compress-alt text-light fa-fw"></i>
+            </span>
+
+            <!-- expand all -->
+            <span (click)="expandAll()" class="float-right cursor-pointer ml-3" pTooltip="Expand All" tooltipPosition="left">
+                <i class="fas fa-expand-alt text-light fa-fw"></i>
+            </span>
+
+            <!-- edit -->
+            <span (click)="edit()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Edit">
+                <i class="fas fa-pencil-alt text-light fa-fw"></i>
+            </span>
+
+            <!-- clone -->
+            <span *ngIf="selectedRows.length" (click)="clone()" class="float-right cursor-pointer ml-3" pTooltip="Clone">
+                <i class="fas fa-copy text-warning fa-fw"></i>
+            </span>
+
+            <!-- permanent delete (single or bulk) -->
+            <span (click)="removePermanentDialog()" *ngIf="selectedRows.length || getSelectedLeafRows().length > 1" class="float-right cursor-pointer ml-3" tooltipPosition="left" [pTooltip]="getSelectedLeafRows().length > 1 ? 'Permanent Delete (' + getSelectedLeafRows().length + ' selected)' : 'Permanent Delete'">
+                <i class="far fa-trash-alt fa-fw text-danger"></i>
+            </span>
+
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div *ngIf="eventCenterS.group.apisRegex.allEvents || eventCenterS.filterInLog.apisRegex.allEvents">
+            <div class="g-note g-note--success">{{ constantsS.group.allAmEventsPermitted }}</div>
+        </div>
+        <div class="h-100">
+            <p-tree [value]="treeNodes"
+                    class="w-full"
+                    styleClass="g-tree"
+                    [(selection)]="selectedRows"
+                    scrollHeight="calc(100vh - 88px)"
+                    (dblclick)="dblClickEvent()"
+                    (selectionChange)="functionSelected()"
+                    selectionMode="multiple">
+                <ng-template let-node pTemplate="default">
+                    <div class="w-100 prevent-text-selection cursor-pointer">
+
+                        <!-- folder node : an event grouping its listeners -->
+                        <div *ngIf="node.children?.length" class="g-folder">
+                            <i class="fas" [ngClass]="node.expanded ? 'fa-folder-open' : 'fa-folder'"></i>
+                            <span>{{ node.label }}</span>
+                            <span class="g-folder-count" [pTooltip]="node.children.length + ' listener(s)'" tooltipPosition="right">{{ node.children.length }}</span>
+                        </div>
+
+                        <!-- leaf node : one event -->
+                        <div *ngIf="!node.children?.length" class="g-node">
+                            <p-checkbox [ngModel]="isNodeSelected(node)" [binary]="true"></p-checkbox>
+                            <div class="g-cell g-node-name">
+                                <span class="g-name" [title]="node.data.name || node.data.text">{{ node.data.text }}</span>
+                                <i *ngIf="node.data.name" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, node.data.name)" pTooltip="Copy full event name" tooltipPosition="top"></i>
+                            </div>
+                            <div class="g-node-right">
+                                <!-- run time and runs of the event : a click opens its details -->
+                                <span class="g-chips">
+                                    <span *ngIf="listenerCountMap[node.data._id]" class="g-chip g-chip--violet"
+                                          [pTooltip]="listenerCountMap[node.data._id] + ' event listener(s)'" tooltipPosition="left">
+                                        <i class="fas fa-headphones"></i>{{ listenerCountMap[node.data._id] }}
+                                    </span>
+                                    <span *ngIf="!listenerCountMap[node.data._id]" class="g-chip g-chip--muted"
+                                          pTooltip="No event listeners yet — triggering this event does nothing" tooltipPosition="left">
+                                        <i class="fas fa-headphones"></i>0
+                                    </span>
+                                </span>
+                                <span class="g-slot"><app-log-link kind="EVENT" [name]="node.data.name"></app-log-link></span>
+                            </div>
+                        </div>
+                    </div>
+                </ng-template>
+            </p-tree>
+
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-w-event-man-form #eventManFormC [id]="'idEventFormTree'" [data]="data"></app-w-event-man-form>

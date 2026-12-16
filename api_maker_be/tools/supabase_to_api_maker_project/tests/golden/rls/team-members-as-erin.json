@@ -1,0 +1,22 @@
+{
+  "count": null,
+  "data": [
+    {
+      "role": "owner",
+      "team": "Comet",
+      "user": "carol"
+    },
+    {
+      "role": "owner",
+      "team": "Rocket",
+      "user": "alice"
+    },
+    {
+      "role": "member",
+      "team": "Rocket",
+      "user": "bob"
+    }
+  ],
+  "error": null,
+  "status": 200
+}

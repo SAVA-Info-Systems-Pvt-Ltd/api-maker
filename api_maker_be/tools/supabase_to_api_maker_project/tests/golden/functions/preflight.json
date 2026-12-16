@@ -1,0 +1,9 @@
+{
+  "body": "",
+  "headers": {
+    "access-control-allow-headers": "authorization, content-type",
+    "access-control-allow-methods": "GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS,TRACE,CONNECT",
+    "access-control-allow-origin": "*"
+  },
+  "status": 200
+}

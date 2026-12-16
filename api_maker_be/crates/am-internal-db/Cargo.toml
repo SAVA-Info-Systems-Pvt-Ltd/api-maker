@@ -1,0 +1,39 @@
+[package]
+name = "am-internal-db"
+description = "The one door to API Maker's own data : MongoDB, an embedded SQLite file, or the server of an agent, behind the API of the MongoDB driver."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[features]
+default = []
+# The embedded store : a SQLite file inside the process. Only the server enables it (crate api-maker-be) : the
+# libraries of the agents ask their server instead (the `Remote` backend).
+sqlite = ["dep:rusqlite", "dep:am-docdb", "dep:am-memory"]
+
+[dependencies]
+am-docdb = { workspace = true, optional = true }
+# What the threads of an embedded store give back when they have nothing to do.
+am-memory = { workspace = true, optional = true }
+bson = { workspace = true }
+futures-util = { workspace = true }
+mongodb = { workspace = true }
+parking_lot = { workspace = true }
+rusqlite = { workspace = true, optional = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+am-docdb = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

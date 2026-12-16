@@ -1,0 +1,22 @@
+[package]
+name = "am-agent-c"
+description = "The functions of C of the agent of a sandbox, as a library of Rust : what the library am-ffi gives the runners, and the tests call without loading anything."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+am-embed = { workspace = true }
+
+[dev-dependencies]
+# The locks of the workspace, for what a test keeps of what it heard.
+parking_lot = { workspace = true }
+
+[lints]
+workspace = true

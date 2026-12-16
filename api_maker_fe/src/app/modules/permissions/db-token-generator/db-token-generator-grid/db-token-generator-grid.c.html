@@ -1,0 +1,137 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/db-token-generator.svg' | themeIcon" alt="Auth Providers" class="fa-fw mr-1"> Auth Providers</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows?.length"
+              [pTooltip]="selectedRows?.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' auth providers'" tooltipPosition="right">
+            {{ selectedRows?.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+        <!-- add (dropdown) -->
+        <span class="float-right ml-3 dropdown">
+            <span class="cursor-pointer" data-toggle="dropdown" tooltipPosition="left" pTooltip="Add">
+                <i class="fas fa-plus text-success fa-fw"></i><i class="fas fa-caret-down text-muted fa-fw small"></i>
+            </span>
+            <div class="dropdown-menu dropdown-menu-right">
+                <a class="dropdown-item" href="javascript:" (click)="addDBTokenGenerator()">
+                    <img [src]="'/assets/images/icons/db-token-generator.svg' | themeIcon" alt="" class="fa-fw mr-1"> DB Token Generator
+                </a>
+                <a class="dropdown-item" href="javascript:" (click)="addCustomTokenGenerator()">
+                    <i class="fas fa-code fa-fw mr-1 text-success"></i> Custom Token Generator
+                </a>
+                <a class="dropdown-item" href="javascript:" (click)="addAWSTokenGenerator()">
+                    <i class="fab fa-aws fa-fw mr-1 text-warning"></i> AWS
+                </a>
+                <a class="dropdown-item" href="javascript:" (click)="addAzureTokenGenerator()">
+                    <i class="fab fa-microsoft fa-fw mr-1 text-info"></i> Azure AD
+                </a>
+                <a class="dropdown-item" href="javascript:" (click)="addGoogleTokenGenerator()">
+                    <i class="fab fa-google fa-fw mr-1 text-danger"></i> Google
+                </a>
+            </div>
+        </span>
+
+        <!-- edit -->
+        <span (click)="edit()" *ngIf="selectedRows?.length === 1" class="float-right cursor-pointer ml-3" tooltipPosition="left" pTooltip="Edit">
+            <i class="fas fa-pencil-alt text-light fa-fw"></i>
+        </span>
+
+        <!-- clone -->
+        <span *ngIf="selectedRows?.length === 1" (click)="clone()" class="float-right cursor-pointer ml-3" tooltipPosition="left" pTooltip="Clone">
+            <i class="fas fa-copy text-light fa-fw"></i>
+        </span>
+
+        <!-- permanent delete -->
+        <span (click)="removePermanentDialog()" *ngIf="selectedRows?.length === 1" class="float-right cursor-pointer ml-3" tooltipPosition="left" pTooltip="Permanent Delete">
+            <i class="far fa-trash-alt fa-fw text-danger"></i>
+        </span>
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <p-table [selectionMode]="'multiple'"
+                 [metaKeySelection]="true"
+                 [(selection)]="selectedRows"
+                 styleClass="p-datatable-striped g-table"
+                 [dataKey]="gridKey"
+                 [scrollable]="true"
+                 scrollHeight="calc(100vh - 84px)"
+                 (dblclick)="dblClickGrid()"
+                 [value]="rows">
+            <ng-template pTemplate="header">
+                <tr>
+                    <th style="width: 45px;">
+                        <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                    </th>
+                    <th class="g-col-index"></th>
+                    <th>Name</th>
+                    <th style="width: 120px;">Type</th>
+                    <!-- instance / database / collection collapsed into one breadcrumb -->
+                    <th>Source</th>
+                    <th style="width: 60px;"></th>
+                </tr>
+            </ng-template>
+            <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                <tr [pSelectableRow]="dataItem">
+                    <td>
+                        <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                    </td>
+                    <td class="g-col-index">
+                        <span class="g-index">{{ rowIndex + 1 }}</span>
+                    </td>
+                    <td>
+                        <span class="g-cell">
+                            <app-code-language-badge class="mr-1" [language]="dataItem.codeLanguage" [runtime]="dataItem.codeRuntime" [compact]="true" [size]="14"></app-code-language-badge><span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                            <i *ngIf="dataItem.name"
+                               class="fas fa-copy fa-fw g-copy"
+                               (click)="copyValue($event, dataItem.name)"
+                               pTooltip="Copy name"
+                               tooltipPosition="top"></i>
+                            <span *ngIf="dataItem.runOnNativeProcess"
+                                  tooltipPosition="left"
+                                  pTooltip="Running on native process. console.log will not be visible in logs, use g.logger.log instead."
+                                  class="g-chip g-chip--danger">Native</span>
+                        </span>
+                    </td>
+                    <td>
+                        <span *ngIf="dataItem.generatorType === ETokenGeneratorType.CUSTOM_TOKEN_GENERATOR" class="g-chip g-chip--info">Custom</span>
+                        <span *ngIf="dataItem.generatorType === ETokenGeneratorType.AWS" class="g-chip g-chip--warn">AWS</span>
+                        <span *ngIf="dataItem.generatorType === ETokenGeneratorType.AZURE" class="g-chip g-chip--info">Azure</span>
+                        <span *ngIf="dataItem.generatorType === ETokenGeneratorType.GOOGLE" class="g-chip g-chip--danger">Google</span>
+                        <span *ngIf="dataItem.generatorType === ETokenGeneratorType.SUPABASE" class="g-chip g-chip--success" data-test="provider-supabase">Supabase</span>
+                        <span *ngIf="!dataItem.generatorType || dataItem.generatorType === ETokenGeneratorType.DB_TOKEN_GENERATOR" class="g-chip g-chip--success">DB</span>
+                    </td>
+                    <td>
+                        <div class="g-trail" [pTooltip]="dataItem.instance + ' → ' + dataItem.database + ' → ' + (dataItem.collection || dataItem.table || '')" tooltipPosition="left">
+                            <span>{{ dataItem.instance }}</span>
+                            <i *ngIf="dataItem.database" class="fas fa-chevron-right g-trail-sep"></i>
+                            <span>{{ dataItem.database }}</span>
+                            <i *ngIf="dataItem.collection || dataItem.table" class="fas fa-chevron-right g-trail-sep"></i>
+                            <span>{{ dataItem.collection || dataItem.table }}</span>
+                            <i *ngIf="dataItem.instance" class="fas fa-copy fa-fw g-copy"
+                               (click)="copyValue($event, dataItem.instance + ' → ' + dataItem.database + ' → ' + (dataItem.collection || dataItem.table || ''))"
+                               pTooltip="Copy source" tooltipPosition="top"></i>
+                        </div>
+                    </td>
+                    <td>
+                        <div class="g-actions">
+                            <a *ngIf="dataItem.generatorType === ETokenGeneratorType.DB_TOKEN_GENERATOR || dataItem.generatorType === ETokenGeneratorType.CUSTOM_TOKEN_GENERATOR"
+                               class="g-action" href="javascript:" [routerLink]="['/api-info/api-testing/testing']" (click)="$event.stopPropagation();"
+                               [queryParams]="{at_category: EAPICategory.TOKEN_GENERATORS, at_user: this.authCS.getUserId(), at_api: dataItem._id}"
+                               pTooltip="Test" tooltipPosition="left">
+                                <i class="fas fa-vial"></i>
+                            </a>
+                        </div>
+                    </td>
+                </tr>
+            </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No auth providers to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+        </p-table>
+        <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </div>
+</div>
+<app-db-token-generator-form #dbTokenGeneratorFormC [data]="data"></app-db-token-generator-form>
+<app-custom-token-generator-form #customTokenGeneratorFormC [data]="data"></app-custom-token-generator-form>

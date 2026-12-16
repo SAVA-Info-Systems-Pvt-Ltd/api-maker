@@ -1,0 +1,417 @@
+<div aria-hidden="true" class="modal" [id]="modalId" [attr.aria-labelledby]="modalId + 'Title'" role="dialog" data-backdrop="static" data-keyboard="false" style="z-index: 1052;" appDlg>
+    <div class="modal-dialog" [ngClass]="fills ? 'modal-full dlg-fill' : 'modal-lg'" role="document">
+        <div class="modal-content" *ngIf="action && finding">
+
+            <!-- Header : the action ; the finding beside it when no headline names it (the dialogs of code) -->
+            <div class="modal-header">
+                <span class="fx-title" [id]="modalId + 'Title'">
+                    <i class="fa-fw mr-1" [ngClass]="actionIcon + (isSkip ? ' text-warning' : ' text-light')"></i> {{ action.label }}
+                    <span class="dlg-head-note fx-head-note" *ngIf="fills" [title]="finding.title">{{ finding.title }}</span>
+                </span>
+                <div class="float-right">
+                    <button aria-label="Close" class="close" type="button" (click)="hide()"><span aria-hidden="true"><i class="fas fa-window-close"></i></span></button>
+                    <a [href]="docsUrl" target="_blank" rel="noopener" pTooltip="Documentation" tooltipPosition="bottom">
+                        <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" alt="Docs" class="fa-fw ml-2 mr-1 mt-n2" style="font-size: 25px">
+                    </a>
+                </div>
+            </div>
+
+            <div class="modal-body dlg-body">
+
+                <!-- What the action is about : the finding, where it is, how grave. What the action does is behind its help. -->
+                <div class="dlg-hero fx-hero" *ngIf="!fills">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i [ngClass]="actionIcon"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">{{ finding.title }}</div>
+                        <div class="dlg-hero__sub" *ngIf="isSkip">Marks the finding as acceptable. It no longer counts in the score.</div>
+                        <div class="dlg-hero__sub" *ngIf="!isSkip && (trail.length || targetLabel)">
+                            <span class="dlg-trail" *ngIf="trail.length"><ng-container *ngFor="let p of trail; let last = last"><span>{{ p }}</span><i *ngIf="!last" class="fas fa-chevron-right"></i></ng-container></span>
+                            <span *ngIf="!trail.length && targetLabel">{{ targetLabel.kind }} <b>{{ targetLabel.value }}</b></span>
+                        </div>
+                    </div>
+                    <div class="dlg-hero__side">
+                        <span class="dlg-pill" [ngClass]="severityPill">{{ severityLabel }}</span>
+                        <i class="far fa-question-circle fx-help" *ngIf="!isSkip && action.description" tabindex="0" role="img" aria-label="What this action does"
+                           [pTooltip]="action.description" tooltipPosition="left" tooltipStyleClass="p-tooltip-pre-line"></i>
+                    </div>
+                </div>
+
+                <!-- ADD_ROW_SCOPE_HOOK : the settings on a tab, the code (and its language) on the other -->
+                <p-tabView class="dlg-tabs fx-tabs" *ngIf="isRowScope" [(activeIndex)]="tabIndex">
+                    <p-tabPanel>
+                        <ng-template pTemplate="header">
+                            <span class="fx-tab" data-tab="settings">
+                                <i class="fas fa-sliders-h fx-tab-ico"></i>Settings
+                                <span class="fx-tab-badge" *ngIf="missingFields.length" [pTooltip]="'Fill in : ' + missingFields.join(', ')" tooltipPosition="bottom">{{ missingFields.length }}</span>
+                            </span>
+                        </ng-template>
+                        <div class="dlg-tab fx-settings" data-pane="settings">
+                            <!-- the hook which is made : its name follows the form -->
+                            <div class="dlg-hero">
+                                <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-code-branch"></i></span>
+                                <div class="dlg-hero__text">
+                                    <div class="dlg-hero__title">
+                                        <span class="dlg-hero__name" [class.dlg-hero__name--empty]="!(params.hookName || '').trim()">{{ (params.hookName || '').trim() || 'New row scoping hook' }}</span>
+                                    </div>
+                                    <div class="dlg-hero__sub">Pre-hook of <span class="dlg-trail"><ng-container *ngFor="let p of trail; let last = last"><span>{{ p }}</span><i *ngIf="!last" class="fas fa-chevron-right"></i></ng-container></span></div>
+                                </div>
+                                <div class="dlg-hero__side">
+                                    <span class="dlg-pill dlg-pill--info">{{ params.level === ESecurityHookLevel.DATABASE ? 'Database level' : 'Collection level' }}</span>
+                                    <i class="far fa-question-circle fx-help" *ngIf="action.description" tabindex="0" role="img" aria-label="What this action does"
+                                       [pTooltip]="action.description" tooltipPosition="left" tooltipStyleClass="p-tooltip-pre-line"></i>
+                                </div>
+                            </div>
+
+                            <!-- Who a row belongs to -->
+                            <section class="fx-section" data-section="owner">
+                                <div class="dlg-title"><span class="dlg-title__ico"><i class="fas fa-user-lock"></i></span> Who a row of "{{ finding.target?.collectionName }}" belongs to</div>
+                                <div class="dlg-form fx-form">
+                                    <!-- A collection whose rows hang on rows persons own : the way to them, as the report found it -->
+                                    <div class="dlg-row" *ngIf="through.length" data-row="through">
+                                        <span class="dlg-label">Rows of the person
+                                            <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : rows of the person" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                               [pTooltip]="'Nothing of &quot;' + finding.target?.collectionName + '&quot; says whose a row is : the hook reads the keys of the rows of the caller in these tables (g.sys.db, without their hooks), each found by the column in brackets, and keeps every request to the rows which hang on them.'"></i>
+                                        </span>
+                                        <div class="dlg-field"><code class="fx-way">{{ throughLabel }}</code></div>
+                                    </div>
+                                    <div class="dlg-row">
+                                        <label class="dlg-label" [for]="modalId + 'Owner'">{{ ownerColumnLabel }} <span class="dlg-req">*</span>
+                                            <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : owner column" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                               [pTooltip]="ownerColumnHelp"></i>
+                                        </label>
+                                        <div class="dlg-field">
+                                            <p-dropdown [options]="ownerOptions" [group]="true" optionLabel="label" optionValue="value" optionGroupLabel="label" optionGroupChildren="items" [inputId]="modalId + 'Owner'"
+                                                        [(ngModel)]="params.ownerColumn" (ngModelChange)="paramsChanged()" [filter]="ownerColumnCount > 8" filterBy="label" filterPlaceholder="Find a column"
+                                                        [autoDisplayFirst]="false" placeholder="Choose a column" appendTo="body" styleClass="w-100" panelStyleClass="fx-dd-panel" ariaLabel="Owner column"
+                                                        emptyMessage="This collection has no columns"></p-dropdown>
+                                        </div>
+                                    </div>
+                                    <div class="dlg-row">
+                                        <label class="dlg-label" [for]="modalId + 'Identity'">Identity in the token <span class="dlg-req">*</span>
+                                            <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : identity" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                               [pTooltip]="identityHelp"></i>
+                                        </label>
+                                        <div class="dlg-field">
+                                            <p-dropdown [options]="identityOptions" optionLabel="label" [(ngModel)]="identityChoice" (ngModelChange)="paramsChanged()" [inputId]="modalId + 'Identity'"
+                                                        [autoDisplayFirst]="false" placeholder="Choose an identity" appendTo="body" styleClass="w-100" panelStyleClass="fx-dd-panel" ariaLabel="Identity of the person in the token"
+                                                        emptyMessage="No auth provider gives an identity"></p-dropdown>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <!-- The hook : its name, where it sits, for whom it runs -->
+                            <section class="fx-section" data-section="hook">
+                                <div class="dlg-title"><span class="dlg-title__ico"><i class="fas fa-plug"></i></span> The hook</div>
+                                <div class="dlg-form fx-form">
+                                    <div class="dlg-row">
+                                        <label class="dlg-label" [for]="modalId + 'HookName'">Name <span class="dlg-req">*</span>
+                                            <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : hook name" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                               pTooltip="Also the file name of the hook in git."></i>
+                                        </label>
+                                        <div class="dlg-field">
+                                            <input type="text" class="form-control form-control-sm" [id]="modalId + 'HookName'" [(ngModel)]="params.hookName" spellcheck="false" aria-label="Hook name" placeholder="Row scope - {{ finding.target?.collectionName }}">
+                                        </div>
+                                    </div>
+                                    <div class="dlg-row">
+                                        <label class="dlg-label" [for]="modalId + 'Level'">Level
+                                            <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : level" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                               pTooltip="Collection : a hook of this collection only. Database : one hook of the database, which picks this collection by its name."></i>
+                                        </label>
+                                        <div class="dlg-field">
+                                            <p-dropdown [options]="levelOptions" optionLabel="label" optionValue="value" [(ngModel)]="params.level" (ngModelChange)="paramsChanged()" [inputId]="modalId + 'Level'"
+                                                        [autoDisplayFirst]="false" appendTo="body" styleClass="w-100" panelStyleClass="fx-dd-panel" ariaLabel="Level"></p-dropdown>
+                                        </div>
+                                    </div>
+                                    <div class="dlg-row">
+                                        <label class="dlg-label" [for]="modalId + 'Groups'">Runs for
+                                            <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : groups" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                               [pTooltip]="'The hook runs for the API users of the chosen groups only. Empty : every caller is scoped.\nName only the application groups when a supervisor group must see every row. The groups which reach &quot;' + finding.target?.collectionName + '&quot; are listed first.'"></i>
+                                        </label>
+                                        <div class="dlg-field">
+                                            <p-multiSelect [options]="groupOptions" optionLabel="label" optionValue="value" [(ngModel)]="params.groupNames" placeholder="All API users" [inputId]="modalId + 'Groups'" [style]="{'width': '100%'}" styleClass="p-multiselect-sm" appendTo="body" [showClear]="true" [filter]="groupOptions.length > 6" ariaLabel="Groups of API users"></p-multiSelect>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <!-- Behaviour : three on / off choices, the safe side on -->
+                            <section class="fx-section" data-section="behaviour">
+                                <div class="dlg-title"><span class="dlg-title__ico"><i class="fas fa-shield-alt"></i></span> Behaviour</div>
+                                <div class="dlg-opts">
+                                    <label class="dlg-opt" [class.is-on]="params.stampOwnerOnWrites">
+                                        <i class="fas fa-stamp dlg-opt__ico" aria-hidden="true"></i>
+                                        <span class="dlg-opt__text"><span class="dlg-opt__name">{{ through.length ? 'Check the parent of every write' : 'Stamp the owner on every write' }}
+                                            <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : stamp the owner" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line" (click)="$event.preventDefault()"
+                                               [pTooltip]="through.length ? 'A write which names a row of &quot;' + parentTable + '&quot; must name one of the caller\'s : it is refused otherwise. The body is never trusted.' : 'Inserts, updates and saves get the owner column set to the caller, whatever the body says : the body is never trusted.'"></i></span></span>
+                                        <p-inputSwitch [(ngModel)]="params.stampOwnerOnWrites" (onChange)="paramsChanged()" [ariaLabel]="through.length ? 'Check the parent of every write' : 'Stamp the owner on every write'"></p-inputSwitch>
+                                    </label>
+                                    <label class="dlg-opt" [class.is-on]="params.denyUnscopableApis">
+                                        <i class="fas fa-ban dlg-opt__ico" aria-hidden="true"></i>
+                                        <span class="dlg-opt__text"><span class="dlg-opt__name">Refuse aggregate / distinct
+                                            <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : refuse aggregate" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line" (click)="$event.preventDefault()"
+                                               pTooltip="Aggregate and distinct can not be limited to the rows of the caller : they are refused (fail closed)."></i></span></span>
+                                        <p-inputSwitch [(ngModel)]="params.denyUnscopableApis" (onChange)="paramsChanged()" ariaLabel="Refuse aggregate / distinct"></p-inputSwitch>
+                                    </label>
+                                    <label class="dlg-opt" [class.is-on]="params.guardInternalCalls">
+                                        <i class="fas fa-door-open dlg-opt__ico" aria-hidden="true"></i>
+                                        <span class="dlg-opt__text"><span class="dlg-opt__name">Let internal calls through unscoped
+                                            <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : internal calls" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line" (click)="$event.preventDefault()"
+                                               pTooltip="Custom APIs, schedulers and events which call g.sys.db have no person : the hook lets them through instead of scoping them."></i></span></span>
+                                        <p-inputSwitch [(ngModel)]="params.guardInternalCalls" (onChange)="paramsChanged()" ariaLabel="Let internal calls through unscoped"></p-inputSwitch>
+                                    </label>
+                                </div>
+                            </section>
+                        </div>
+                    </p-tabPanel>
+
+                    <p-tabPanel>
+                        <ng-template pTemplate="header">
+                            <span class="fx-tab" data-tab="code">
+                                <i class="fas fa-code fx-tab-ico"></i>Code <span class="fx-tab-note">{{ languageLabel }}</span>
+                                <i class="fas fa-spinner fa-spin fx-tab-state" *ngIf="previewing"></i>
+                                <ng-container *ngIf="!previewing && preview && !preview.refused">
+                                    <span class="fx-tab-state v-bad" *ngIf="preview.parseError" pTooltip="The code does not parse" tooltipPosition="bottom"><i class="fas fa-exclamation-circle"></i></span>
+                                    <span class="fx-tab-state" *ngIf="!preview.parseError && verdict" [ngClass]="'v-' + verdict.tone" [pTooltip]="verdict.label" tooltipPosition="bottom"><i [class]="verdict.icon"></i></span>
+                                </ng-container>
+                                <span class="fx-tab-state v-edited" *ngIf="codeEdited" pTooltip="Edited : it is installed as is" tooltipPosition="bottom"><i class="fas fa-pen"></i></span>
+                            </span>
+                        </ng-template>
+                        <!-- Code : its language, its state and what the report reads on the tool strip, the editor under it -->
+                        <div class="dlg-grow fx-pane--code" data-pane="code">
+                            <div class="dlg-bar fx-code-head">
+                                <label class="fx-cap" [for]="modalId + 'Language'">Language
+                                    <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : language" tooltipPosition="bottom" tooltipStyleClass="p-tooltip-pre-line"
+                                       [pTooltip]="languageHelp"></i>
+                                </label>
+                                <p-dropdown [options]="languageOptions" optionLabel="label" optionValue="value" [(ngModel)]="params.codeLanguage" (ngModelChange)="languageChanged()" [inputId]="modalId + 'Language'"
+                                            [disabled]="languageLocked" [autoDisplayFirst]="false" appendTo="body" styleClass="fx-lang-dd" panelStyleClass="fx-dd-panel" ariaLabel="Language"></p-dropdown>
+                                <span class="fx-locked" *ngIf="languageLocked"><i class="fas fa-lock"></i> locked</span>
+                                <span class="fx-sep" aria-hidden="true"></span>
+                                <span class="fx-state" [class.dlg-bar__grow]="!(preview && !preview.refused && !preview.unchanged)" *ngIf="!codeEdited"><i class="fas fa-link"></i> Follows the settings</span>
+                                <span class="fx-state is-edited" [class.dlg-bar__grow]="!(preview && !preview.refused && !preview.unchanged)" *ngIf="codeEdited"><i class="fas fa-pen"></i> Edited : installed as is
+                                    <button type="button" class="dlg-link" (click)="regenerate()"><i class="fas fa-redo"></i> Regenerate</button>
+                                </span>
+                                <span class="fx-code-read" *ngIf="preview && !preview.refused && !preview.unchanged">
+                                    <ng-container *ngTemplateOutlet="readTpl"></ng-container>
+                                </span>
+                            </div>
+                            <div class="dlg-editor fx-editor">
+                                <app-monaco-editor [isSchemaEditor]="true" [editorOptions]="editorOptions" (editorGenerated)="editorGenerated($event)"></app-monaco-editor>
+                            </div>
+                        </div>
+                    </p-tabPanel>
+                </p-tabView>
+
+                <!-- The change of the code : before and after (REPLACE_HOOK_CODE, ADD_INTERNAL_GUARD, APPLY_CODE_FIX, REQUIRE_TOKEN_ACCESS, ADD_TOKEN_FIELD) -->
+                <div class="dlg-grow" *ngIf="showsDiff">
+                    <!-- REPLACE_HOOK_CODE : what the new code is written from, on one band above it -->
+                    <div class="dlg-strip fx-strip" *ngIf="isReplace" data-section="replace">
+                        <span class="dlg-hero__ico" aria-hidden="true"><i [ngClass]="actionIcon"></i></span>
+                        <div class="dlg-strip__field dlg-strip__field--grow">
+                            <label class="dlg-cap" [for]="modalId + 'ReplaceOwner'">{{ through.length ? ownerColumnLabel : 'Owner column of "' + finding.target?.collectionName + '"' }}
+                                <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : owner column" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                   [pTooltip]="ownerColumnHelp"></i>
+                            </label>
+                            <p-dropdown [options]="ownerOptions" [group]="true" optionLabel="label" optionValue="value" optionGroupLabel="label" optionGroupChildren="items" [inputId]="modalId + 'ReplaceOwner'"
+                                        [(ngModel)]="params.ownerColumn" (ngModelChange)="paramsChanged()" [filter]="ownerColumnCount > 8" filterBy="label" filterPlaceholder="Find a column"
+                                        [autoDisplayFirst]="false" placeholder="Choose a column" appendTo="body" styleClass="w-100" panelStyleClass="fx-dd-panel" ariaLabel="Owner column"
+                                        emptyMessage="This collection has no columns"></p-dropdown>
+                        </div>
+                        <div class="dlg-strip__field dlg-strip__field--grow">
+                            <label class="dlg-cap" [for]="modalId + 'ReplaceIdentity'">Identity in the token
+                                <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : identity" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                   [pTooltip]="identityHelp"></i>
+                            </label>
+                            <p-dropdown [options]="identityOptions" optionLabel="label" [(ngModel)]="identityChoice" (ngModelChange)="paramsChanged()" [inputId]="modalId + 'ReplaceIdentity'"
+                                        [autoDisplayFirst]="false" placeholder="Choose an identity" appendTo="body" styleClass="w-100" panelStyleClass="fx-dd-panel" ariaLabel="Identity of the person in the token"
+                                        emptyMessage="No auth provider gives an identity"></p-dropdown>
+                        </div>
+                        <div class="dlg-strip__field">
+                            <span class="dlg-cap">Behaviour</span>
+                            <div class="fx-switches">
+                                <label class="dlg-strip__switch">
+                                    <p-inputSwitch [(ngModel)]="params.stampOwnerOnWrites" (onChange)="paramsChanged()" ariaLabel="Stamp the owner on every write"></p-inputSwitch> Stamp the owner
+                                    <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : stamp the owner" tooltipPosition="bottom" tooltipStyleClass="p-tooltip-pre-line" (click)="$event.preventDefault()"
+                                       pTooltip="Inserts, updates and saves get the owner column set to the caller, whatever the body says : the body is never trusted."></i>
+                                </label>
+                                <label class="dlg-strip__switch">
+                                    <p-inputSwitch [(ngModel)]="params.denyUnscopableApis" (onChange)="paramsChanged()" ariaLabel="Refuse aggregate / distinct"></p-inputSwitch> Refuse aggregate / distinct
+                                    <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : refuse aggregate" tooltipPosition="bottom" tooltipStyleClass="p-tooltip-pre-line" (click)="$event.preventDefault()"
+                                       pTooltip="Aggregate and distinct can not be limited to the rows of the caller : they are refused (fail closed)."></i>
+                                </label>
+                                <label class="dlg-strip__switch">
+                                    <p-inputSwitch [(ngModel)]="params.guardInternalCalls" (onChange)="paramsChanged()" ariaLabel="Let internal calls through unscoped"></p-inputSwitch> Internal calls unscoped
+                                    <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : internal calls" tooltipPosition="bottom" tooltipStyleClass="p-tooltip-pre-line" (click)="$event.preventDefault()"
+                                       pTooltip="Custom APIs, schedulers and events which call g.sys.db have no person : the hook lets them through instead of scoping them."></i>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- no change to show : being prepared, refused, or nothing to change -->
+                    <div class="dlg-empty dlg-empty--center fx-wait" *ngIf="previewing && !preview">
+                        <span class="dlg-empty__ico"><i class="fas fa-spinner fa-spin"></i></span>
+                        <span class="dlg-empty__title">Preparing the change…</span>
+                    </div>
+                    <div class="dlg-empty dlg-empty--center fx-refused" *ngIf="preview?.refused">
+                        <span class="dlg-empty__ico"><i class="fas fa-exclamation-triangle"></i></span>
+                        <span class="dlg-empty__title">The change can not be made</span>
+                        <span class="dlg-empty__sub">{{ preview.refused }}</span>
+                    </div>
+                    <div class="dlg-empty dlg-empty--center fx-unchanged" *ngIf="preview?.unchanged">
+                        <span class="dlg-empty__ico"><i class="fas fa-check"></i></span>
+                        <span class="dlg-empty__title">Nothing to change</span>
+                        <span class="dlg-empty__sub">{{ preview.message }}</span>
+                    </div>
+
+                    <div class="dlg-frame dlg-grow fx-diff" *ngIf="preview && !preview.refused && !preview.unchanged">
+                        <div class="dlg-frame__head fx-what">
+                            <i class="fas fa-file-code"></i><span class="fx-what__name">{{ preview.what }}</span><span class="dlg-pill">{{ languageLabel }}</span>
+                            <span class="dlg-frame__note fx-what__line" *ngIf="preview.line">first change on line {{ preview.line }}</span>
+                            <ng-container *ngTemplateOutlet="readTpl"></ng-container>
+                            <i class="far fa-question-circle fx-help fx-what__help" tabindex="0" role="img" aria-label="How the change is saved" tooltipPosition="left" tooltipStyleClass="p-tooltip-pre-line"
+                               [pTooltip]="(action.description ? action.description + '\n\n' : '') + SAVE_NOTE"></i>
+                        </div>
+                        <div class="dlg-sides fx-sides">
+                            <span class="dlg-sides__one dlg-sides__one--warn">Now</span>
+                            <span class="dlg-sides__one dlg-sides__one--ok">After the fix{{ isReplace ? ' : you can change it here' : '' }}</span>
+                        </div>
+                        <div class="dlg-editor fx-editor diff">
+                            <app-monaco-editor #diffEditorC [isSchemaEditor]="true" [editorOptions]="diffEditorOptions" (editorGenerated)="diffReady(diffEditorC)"></app-monaco-editor>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- What the report reads in a hook after the change -->
+                <ng-template #readTpl>
+                    <span class="fx-read" *ngIf="preview && !preview.refused && !preview.unchanged">
+                        <span class="dlg-pill dlg-pill--bad fx-verdict v-bad" *ngIf="preview.parseError" [pTooltip]="preview.parseError" tooltipPosition="top"><i class="fas fa-exclamation-circle"></i> does not parse</span>
+                        <ng-container *ngIf="!preview.parseError && verdict">
+                            <span class="dlg-pill fx-verdict" [ngClass]="verdictPill + ' v-' + verdict.tone" [pTooltip]="verdict.hint" tooltipPosition="top"><i [class]="verdict.icon"></i> {{ verdict.label }}</span>
+                            <span class="fx-chip" *ngFor="let c of coveredLabels">{{ c }}</span>
+                            <span class="fx-chip" *ngIf="preview.guardsInternalCalls">internal calls go through</span>
+                        </ng-container>
+                        <i class="fas fa-spinner fa-spin fx-read__wait" *ngIf="previewing"></i>
+                    </span>
+                </ng-template>
+
+                <!-- REQUIRE_PERSON_TOKEN -->
+                <div class="dlg-form dlg-form--wide" *ngIf="action.kind === ESecurityActionKind.REQUIRE_PERSON_TOKEN">
+                    <div class="dlg-row">
+                        <label class="dlg-label" [for]="modalId + 'Providers'">Auth providers <span class="dlg-req">*</span>
+                            <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : auth providers" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                               [pTooltip]="'The token of a person of these providers becomes mandatory on every API of &quot;' + finding.target?.collectionName + '&quot;, next to the API user token. The collection settings are written (or updated) with them, and the pre-hooks get g.req.auth to scope rows with.'"></i>
+                        </label>
+                        <div class="dlg-field">
+                            <p-multiSelect [options]="action.choices?.providers || []" optionLabel="name" optionValue="name" [(ngModel)]="params.providerNames" [inputId]="modalId + 'Providers'"
+                                           placeholder="Choose the auth providers" [style]="{'width': '100%'}" styleClass="p-multiselect-sm" appendTo="body" ariaLabel="Auth providers"></p-multiSelect>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- NARROW_GROUP -->
+                <ng-container *ngIf="action.kind === ESecurityActionKind.NARROW_GROUP">
+                    <div class="dlg-note dlg-note--warn fx-impact"><i class="fas fa-exclamation-triangle"></i><span>Every API user of group <b>"{{ finding.target?.groupName }}"</b> is affected at once. Test the application afterwards.</span></div>
+                    <div class="dlg-form dlg-form--wide">
+                        <div class="dlg-row">
+                            <span class="dlg-label">Flag of the group</span>
+                            <div class="dlg-field">
+                                <div class="dlg-static fx-flag"><span>{{ flagLabel(params.flag) }}</span><code class="dlg-code">apisRegex.{{ params.flag }}</code></div>
+                            </div>
+                        </div>
+                        <div class="dlg-row">
+                            <span class="dlg-label">What happens
+                                <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : what happens" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                   pTooltip="Freeze : what the group reaches today is written as explicit grants, then the flag is turned off. Nothing added later is reachable through this group.&#10;&#10;Turn the flag off only : the explicit grants the group already has remain, nothing is added."></i>
+                            </span>
+                            <div class="dlg-field">
+                                <div class="dlg-tiles fx-modes" role="radiogroup" aria-label="What happens">
+                                    <button type="button" class="dlg-tile" role="radio" data-mode="freeze" [class.is-on]="params.mode === 'freeze'" [attr.aria-checked]="params.mode === 'freeze'"
+                                            [disabled]="!canFreeze()" (click)="pickMode('freeze')" [pTooltip]="canFreeze() ? '' : 'This flag can not be written as explicit grants : it can only be turned off.'" tooltipPosition="top">
+                                        <span class="dlg-tile__ico"><i class="fas fa-snowflake"></i></span>
+                                        <span class="dlg-tile__text">
+                                            <span class="dlg-tile__name">Freeze</span>
+                                            <span class="dlg-tile__sub">Today's reach becomes explicit grants</span>
+                                        </span>
+                                    </button>
+                                    <button type="button" class="dlg-tile" role="radio" data-mode="off" [class.is-on]="params.mode === 'off'" [attr.aria-checked]="params.mode === 'off'" (click)="pickMode('off')">
+                                        <span class="dlg-tile__ico"><i class="fas fa-toggle-off"></i></span>
+                                        <span class="dlg-tile__text">
+                                            <span class="dlg-tile__name">Turn the flag off only</span>
+                                            <span class="dlg-tile__sub">The explicit grants stay as they are</span>
+                                        </span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </ng-container>
+
+                <!-- REVOKE_GRANT -->
+                <ng-container *ngIf="action.kind === ESecurityActionKind.REVOKE_GRANT">
+                    <div class="dlg-note dlg-note--warn fx-impact"><i class="fas fa-exclamation-triangle"></i><span>The API users of group <b>"{{ finding.target?.groupName }}"</b> lose the checked grants at once. The group keeps every other grant.</span></div>
+                    <div class="dlg-frame fx-grants">
+                        <div class="dlg-frame__head">
+                            <i class="fas fa-minus-circle"></i> {{ grantFieldLabel() }} taken away
+                            <span class="dlg-frame__note">{{ checkedGrantCount }} of {{ grantRows.length }} checked</span>
+                            <button type="button" class="dlg-link fx-grants__all" *ngIf="grantRows.length > 1" (click)="toggleAllGrants()">
+                                <i class="far" [ngClass]="checkedGrantCount === grantRows.length ? 'fa-square' : 'fa-check-square'"></i> {{ checkedGrantCount === grantRows.length ? 'Uncheck all' : 'Check all' }}
+                            </button>
+                        </div>
+                        <div class="dlg-list">
+                            <button type="button" class="dlg-item fx-grant" *ngFor="let g of grantRows" role="checkbox" [attr.aria-checked]="isGrantChecked(g.value)"
+                                    [class.off]="!isGrantChecked(g.value)" (click)="toggleGrant(g.value)" [pTooltip]="g.value" tooltipPosition="left" [showDelay]="500">
+                                <span class="p-checkbox p-component" aria-hidden="true"><span class="p-checkbox-box" [class.p-highlight]="isGrantChecked(g.value)"><i class="fas fa-check fx-check" *ngIf="isGrantChecked(g.value)"></i></span></span>
+                                <span class="m" *ngIf="g.method" [ngClass]="'m-' + g.method">{{ g.method === 'DELETE' ? 'DEL' : g.method }}</span>
+                                <span class="dlg-item__text"><span class="dlg-item__name">{{ g.label }}</span></span>
+                                <span class="fx-grant__detail">{{ g.detail }}</span>
+                            </button>
+                        </div>
+                    </div>
+                </ng-container>
+
+                <!-- ACTIVATE_HOOK -->
+                <div class="dlg-note" *ngIf="action.kind === ESecurityActionKind.ACTIVATE_HOOK"><i class="fas fa-toggle-on"></i><span>The pre-hook is switched on again. Nothing else changes.</span></div>
+
+                <!-- SKIP -->
+                <ng-container *ngIf="isSkip">
+                    <div class="dlg-form">
+                        <div class="dlg-row">
+                            <label class="dlg-label" [for]="modalId + 'Reason'">Reason <span class="dlg-req">*</span>
+                                <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : reason" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                   pTooltip="Why this finding is acceptable. Anyone reading the report, or an AI assistant working on the repository, sees it.&#10;&#10;The reason is committed to git with the report (actions.yaml). The finding comes back if you open it again."></i>
+                            </label>
+                            <div class="dlg-field">
+                                <textarea class="form-control form-control-sm" rows="4" [id]="modalId + 'Reason'" [(ngModel)]="params.reason" placeholder="ex : countries is reference data, every person may read every row." data-dlg-focus></textarea>
+                                <div class="fx-quick" *ngIf="skipReasons.length">
+                                    <span class="fx-quick__label">Quick reasons</span>
+                                    <button type="button" class="fx-quick__btn" *ngFor="let r of skipReasons" [class.is-on]="params.reason === r" (click)="params.reason = r">
+                                        <i class="fas" [ngClass]="params.reason === r ? 'fa-check' : 'fa-plus'"></i>{{ r }}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </ng-container>
+
+                <div class="dlg-note dlg-note--bad" *ngIf="isRowScope && preview?.refused && !missingFields.length"><i class="fas fa-exclamation-circle"></i><span>{{ preview.refused }}</span></div>
+                <div class="dlg-note dlg-note--bad" *ngIf="error"><i class="fas fa-exclamation-circle"></i><span>{{ error }}</span></div>
+            </div>
+
+            <!-- Footer : what is still missing, then the buttons -->
+            <div class="modal-footer">
+                <div class="dlg-foot-side">
+                    <span class="dlg-foot dlg-foot--todo" role="status" *ngIf="footTodo"><i class="fas fa-fw fa-pen"></i> <span>{{ footTodo }}</span></span>
+                    <span class="dlg-foot" role="status" *ngIf="!footTodo && previewing && showsDiff"><i class="fas fa-fw fa-spinner fa-spin"></i> <span>Preparing the change…</span></span>
+                </div>
+                <button class="btn btn-sm btn-secondary" type="button" (click)="hide()" [disabled]="loading.apply"><i class="fas fa-times text-danger fa-fw"></i> Cancel</button>
+                <button class="btn btn-sm btn-primary" type="button" [disabled]="!canApply() || loading.apply" (click)="submit()" data-dlg-default>
+                    <i class="fa-fw mr-1" [ngClass]="loading.apply ? 'fas fa-spinner fa-spin' : (isSkip ? 'fas fa-forward text-warning' : 'fas fa-check text-success')"></i>
+                    {{ isSkip ? 'Skip the finding' : 'Apply and scan again' }}
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.apply" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

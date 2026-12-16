@@ -1,0 +1,94 @@
+{
+    "websites": [
+        {
+            "id": "starter",
+            "title": "Starter : every feature",
+            "description": "A website with one example page per feature : loaders, dynamic routes, forms and actions, components, a grid of a table, a form which inserts rows, a sign-in and private pages, the cache, cookies, scripts, UI libraries, partials and endpoints. The best place to learn, for people and for AI.",
+            "category": "Start",
+            "features": ["Examples of every feature", "Forms with checks", "A grid of a table : search, sort, pages", "A form which inserts rows", "Sign-in and private pages", "Cache with tags", "Endpoints", "Chart.js on one page"],
+            "libraries": ["chartjs"],
+            "needs": "Nothing : it runs as it is. The grid and the form use the table contacts, the sign-in an auth provider `customers` (see README.md) : until then those pages say what is missing.",
+            "try": ["/examples", "/examples/products/1", "/examples/docs/guide/install", "/examples/form", "/examples/components", "/examples/database", "/examples/login"]
+        },
+        {
+            "id": "blank",
+            "title": "Blank",
+            "description": "A layout, a home page and a page for 404 : the least a website is.",
+            "category": "Start",
+            "features": ["Layout", "Home page", "404 page"],
+            "libraries": [],
+            "needs": "Nothing : it runs as it is.",
+            "try": ["/"]
+        },
+        {
+            "id": "blog",
+            "title": "Blog",
+            "description": "Posts with tags and authors, a search, pagination, an RSS feed, and pages made for search engines and social networks (Open Graph, canonical, sitemap).",
+            "category": "Content",
+            "features": ["Posts from JSON or a table", "Tags and authors", "Search", "RSS feed", "Open Graph and SEO", "Cache dropped on publish"],
+            "libraries": ["highlightjs"],
+            "needs": "Nothing : the posts are in data/posts.json. lib/posts.ts says how to read them from a table.",
+            "try": ["/posts/why-render-on-the-server", "/tags/ssr", "/authors/ann", "/rss.xml", "/sitemap.xml"]
+        },
+        {
+            "id": "shop",
+            "title": "Shop",
+            "description": "A store : products with filters and pages, a cart in a cookie, sign-in and sign-up of customers, a checkout which saves orders, and the orders of each customer, which nobody else reaches (row rules).",
+            "category": "Commerce",
+            "features": ["Product list with filters", "Cart in a cookie", "Sign-in, sign-up, sign-out", "Checkout saving orders", "Each customer reaches its own orders", "Bootstrap 5"],
+            "libraries": ["bootstrap", "bootstrap-icons"],
+            "needs": "It runs on sample products. To take orders : the tables products, customers and orders, and an auth provider `customers` (see README.md).",
+            "try": ["/products", "/products/aurora-desk-lamp", "/cart", "/login"]
+        },
+        {
+            "id": "dashboard",
+            "title": "Dashboard",
+            "description": "A support desk behind a sign-in : numbers and charts, tickets with a search as you type (htmx), forms to create and change them, removing for the group admin, and pages only that group opens.",
+            "category": "App",
+            "features": ["Everything behind a sign-in", "Pages for a group", "Charts", "Create, edit, remove tickets", "htmx partials", "Bootstrap 5"],
+            "libraries": ["bootstrap", "bootstrap-icons", "chartjs", "htmx"],
+            "needs": "An auth provider `staff` to sign in, and the table `tickets` to save (see README.md). It shows sample tickets until then.",
+            "try": ["/login", "/", "/tickets", "/tickets/new", "/tickets/t001", "/reports", "/admin"]
+        },
+        {
+            "id": "landing",
+            "title": "Landing page",
+            "description": "A product page made with Tailwind CSS : a hero, features, prices, questions, and a form for the newsletter which saves addresses.",
+            "category": "Marketing",
+            "features": ["Tailwind CSS", "Pricing and FAQ", "Newsletter form", "Open Graph image"],
+            "libraries": ["tailwindcss"],
+            "needs": "Nothing to show it. To keep the addresses of the newsletter : a table, listed in site.config.ts.",
+            "try": ["/", "/pricing"]
+        },
+        {
+            "id": "docs",
+            "title": "Documentation",
+            "description": "A website of docs : pages from JSON, a navigation in sections, a search, the page before and after, and code with colours.",
+            "category": "Content",
+            "features": ["Navigation from data", "Catch-all route", "Search", "Previous and next", "Code highlighting"],
+            "libraries": ["highlightjs"],
+            "needs": "Nothing : the pages are in data/docs.json.",
+            "try": ["/docs/getting-started/install", "/docs/guides/routing", "/search", "/sitemap.xml"]
+        }
+    ],
+    "pages": [
+        { "id": "page", "title": "Page", "description": "A page with its title and description.", "kind": "Page", "file": "page.tsx", "suggested": "pages/new-page.tsx" },
+        { "id": "data-page", "title": "Page with data", "description": "A loader which reads a table with ctx.db, and a list.", "kind": "Page", "file": "data-page.tsx", "suggested": "pages/items/index.tsx" },
+        { "id": "dynamic-page", "title": "Page of a record", "description": "[id] in the path, the record read by its id, notFound().", "kind": "Page", "file": "dynamic-page.tsx", "suggested": "pages/items/[id].tsx" },
+        { "id": "form-page", "title": "Form", "description": "A form, the action which takes it, its checks, the message after it.", "kind": "Page", "file": "form-page.tsx", "suggested": "pages/contact.tsx" },
+        { "id": "private-page", "title": "Page for signed-in visitors", "description": "access : who may open the page, decided before its code runs.", "kind": "Page", "file": "private-page.tsx", "suggested": "pages/account.tsx" },
+        { "id": "cached-page", "title": "Cached page", "description": "A page the server keeps, dropped by a tag.", "kind": "Page", "file": "cached-page.tsx", "suggested": "pages/news.tsx" },
+        { "id": "login-page", "title": "Sign-in page", "description": "A form which signs the visitor in with an auth provider of the account.", "kind": "Page", "file": "login-page.tsx", "suggested": "pages/login.tsx" },
+        { "id": "layout", "title": "Layout", "description": "The HTML around the pages of a folder.", "kind": "Layout", "file": "layout.tsx", "suggested": "pages/_layout.tsx" },
+        { "id": "middleware", "title": "Middleware", "description": "Code which runs before the pages and endpoints of a folder.", "kind": "Layout", "file": "middleware.ts", "suggested": "pages/_middleware.ts" },
+        { "id": "not-found", "title": "Page for 404", "description": "What a path no page answers shows.", "kind": "Layout", "file": "not-found.tsx", "suggested": "pages/_404.tsx" },
+        { "id": "error-page", "title": "Page for errors", "description": "What a page which failed shows.", "kind": "Layout", "file": "error-page.tsx", "suggested": "pages/_error.tsx" },
+        { "id": "endpoint", "title": "JSON endpoint", "description": "Functions named after the methods they answer.", "kind": "Endpoint", "file": "endpoint.ts", "suggested": "pages/api/hello.ts" },
+        { "id": "table-endpoint", "title": "Endpoint of a table", "description": "GET a list, POST a new record : ctx.db with the rules of the website.", "kind": "Endpoint", "file": "table-endpoint.ts", "suggested": "pages/api/items.ts" },
+        { "id": "logout", "title": "Sign-out endpoint", "description": "Signs the visitor out, then goes home.", "kind": "Endpoint", "file": "logout.ts", "suggested": "pages/logout.ts" },
+        { "id": "partial", "title": "HTML partial", "description": "The HTML of a component without the layout, for htmx or a script.", "kind": "Endpoint", "file": "partial.ts", "suggested": "pages/partials/item.ts" },
+        { "id": "feed", "title": "RSS feed", "description": "An XML feed of the latest items.", "kind": "Endpoint", "file": "feed.ts", "suggested": "pages/feed.xml.ts" },
+        { "id": "component", "title": "Component", "description": "A component with its props and children.", "kind": "Component", "file": "component.tsx", "suggested": "components/__NAME__.tsx" },
+        { "id": "module", "title": "Code module", "description": "Functions the pages share.", "kind": "Code", "file": "module.ts", "suggested": "lib/__NAME__.ts" }
+    ]
+}

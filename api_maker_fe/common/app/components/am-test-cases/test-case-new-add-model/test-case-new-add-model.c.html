@@ -1,0 +1,106 @@
+<div aria-hidden="true" aria-labelledby="exampleModalLabel" class="modal" id="idAddTestCase" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-xl" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span *ngIf="mode === EFormMode.ADD"><i class="fas fa-plus text-success text-success fa-fw mr-1"></i> Add Test Case</span>
+                <span *ngIf="mode === EFormMode.EDIT"> <i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Test Case</span>
+                <button aria-label="Close" class="close" type="button" (click)="hideModal()">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body" [ngClass]="{'overflow-auto': requestTab.index === tabIndexReq.basicInfo}">
+                    <p-tabView class="w-100" [(activeIndex)]="activeTabIndex">
+
+                        <!-- Basic Info -->
+                        <p-tabPanel header="Basic Info">
+                            <div class="container pt-3">
+                                <!--name-->
+                                <div class="form-group row">
+                                    <label class="col-4 col-form-label col-form-label-sm text-right">Name</label>
+                                    <div class="col-6">
+                                        <input class="form-control form-control-sm" [(ngModel)]="model.name" name="name" spellcheck="false" type="text" placeholder="Please provide name"/>
+                                    </div>
+                                </div>
+                                <!-- Test Case Type -->
+                                <div class="form-group row">
+                                    <label class="col-4 col-form-label col-form-label-sm text-right pt-3">Test Case Type</label>
+                                    <div class="col-6 mt-3">
+                                        <p-dropdown [options]="testCaseTypes"
+                                                    [(ngModel)]="model.testCaseType"
+                                                    (ngModelChange)="loadTestItems()"
+                                                    optionLabel="name"
+                                                    optionValue="id"
+                                                    filterBy="name"
+                                                    appendTo="body"
+                                                    styleClass="w-100 p-input-filled"
+                                                    [filter]="true">
+                                        </p-dropdown>
+
+                                    </div>
+                                </div>
+
+                                <!-- Test Item -->
+                                <div class="form-group row">
+                                    <label class="col-4 col-form-label col-form-label-sm text-right pt-3">Test Item</label>
+                                    <div class="col-6 mt-3">
+                                        <p-dropdown [options]="testItems"
+                                                    [(ngModel)]="model.dropdownTestItem"
+                                                    optionLabel="name"
+                                                    optionValue="name"
+                                                    filterBy="name"
+                                                    appendTo="body"
+                                                    styleClass="w-100 p-input-filled font-monospaced"
+                                                    [filter]="true">
+                                            <!-- the language of the item (and the runtime of a custom API) before its name -->
+                                            <ng-template let-dataItem pTemplate="item">
+                                                <ng-container *ngTemplateOutlet="testItemTemplate; context: { $implicit: dataItem }"></ng-container>
+                                            </ng-template>
+                                            <ng-template let-dataItem pTemplate="selectedItem">
+                                                <ng-container *ngTemplateOutlet="testItemTemplate; context: { $implicit: dataItem }"></ng-container>
+                                            </ng-template>
+                                        </p-dropdown>
+                                        <ng-template #testItemTemplate let-dataItem>
+                                            <span *ngIf="dataItem" class="d-inline-flex align-items-center mw-100">
+                                                <app-code-language-badge class="mr-2" [language]="dataItem.codeLanguage" [runtime]="dataItem.codeRuntime"
+                                                                         [showRuntime]="model?.testCaseType === ETestCaseType.CUSTOM_APIS"
+                                                                         [compact]="true" [size]="14" tooltipPosition="right"></app-code-language-badge>
+                                                <span *ngIf="model?.testCaseType === ETestCaseType.UTILITY_CLASS && dataItem.path" class="text-muted">{{ dataItem.path.endsWith('/') ? dataItem.path : dataItem.path + '/' }}</span>
+                                                <span class="text-truncate">{{ dataItem.name }}</span>
+                                                <span *ngIf="model?.testCaseType === ETestCaseType.CUSTOM_APIS && dataItem.path" class="text-muted ml-3 text-truncate">{{ dataItem.path }}</span>
+                                            </span>
+                                        </ng-template>
+                                    </div>
+                                </div>
+                            </div>
+                        </p-tabPanel>
+
+                        <!-- Mocks : the calls of g.sys the test answers itself, edited in place -->
+                        <p-tabPanel [header]="mocksTabHeader">
+                            <div class="pt-2 pb-1" style="height: calc(100vh - 206px); min-height: 440px;">
+                                <app-test-case-mocks-editor #mocksEditorC></app-test-case-mocks-editor>
+                            </div>
+                        </p-tabPanel>
+
+                        <!-- Description -->
+                        <p-tabPanel header="Description">
+                            <app-quill-editor #QuillEditorC></app-quill-editor>
+                        </p-tabPanel>
+                    </p-tabView>
+                </div>
+            <div class="modal-footer">
+                <a *ngIf="lastErrorAddTestCase" href="javascript:;" class="text-danger" (click)="viewError()">View error</a>
+                <button class="btn btn-sm btn-secondary" type="button" (click)="hideModal()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <!--<button (click)="save()" [disabled]="!model.name || !model.testCaseType || !model.testItemId || !model.testItemVersion" class="btn btn-primary btn-sm" sava-no-dbl-click type="button">-->
+                <button (click)="save()" [disabled]="!model.name || !model.testCaseType || !model.dropdownTestItem" class="btn btn-primary btn-sm" sava-no-dbl-click type="button">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="mode === EFormMode.ADD">Save</span>
+                    <span *ngIf="mode ===  EFormMode.EDIT">Update</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-monaco-editor-modal #viewDockerfileModelC [modalId]="'idMonacoEditorModalInAddNewTestCase'"
+                         [editorOptionsMonacoEditorModal]="editorOptionsMonacoEditorModalInAddNewTestcase"
+                         [modalTitle]="'Error info'"></app-monaco-editor-modal>

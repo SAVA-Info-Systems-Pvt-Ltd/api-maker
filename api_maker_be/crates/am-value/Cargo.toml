@@ -1,0 +1,31 @@
+[package]
+name = "am-value"
+description = "Dynamic values of API Maker and the JavaScript semantics its APIs are defined by."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+bson = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+iana-time-zone = { workspace = true }
+itoa = { workspace = true }
+json5 = { workspace = true }
+regress = { workspace = true }
+saphyr-parser = { workspace = true }
+ryu-js = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# The tests compare what this crate writes with what the MongoDB driver reads documents into (serde).
+bson = { workspace = true, features = ["serde"] }
+hex = { workspace = true }
+
+[lints]
+workspace = true

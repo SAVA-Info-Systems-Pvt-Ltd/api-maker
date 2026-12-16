@@ -1,0 +1,69 @@
+<div aria-hidden="true" aria-labelledby="idBulkSchemaCreationModalTitle" class="modal" id="idBulkSchemaCreationModal" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idBulkSchemaCreationModalTitle"><i class="fas fa-plus text-success fa-fw mr-1"></i> Bulk Schemas Create</span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- what Generate does, and which collections are offered -->
+                <div class="dlg-note">
+                    <i class="fas fa-magic"></i>
+                    <div>A schema is written for each collection / table you tick, from what it holds today. Only the ones without a schema are listed.</div>
+                </div>
+
+                <div class="dlg-frame">
+                    <p-table [selectionMode]="'multiple'"
+                             [(selection)]="selectedRows"
+                             styleClass="p-datatable-striped g-table"
+                             [dataKey]="gridKey"
+                             [scrollable]="true"
+                             scrollHeight="calc(100vh - 250px)"
+                             [value]="rows">
+                        <ng-template pTemplate="header">
+                            <tr>
+                                <th style="width: 45px;">
+                                    <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                                </th>
+                                <th>Collection/Table name</th>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                            <tr [pSelectableRow]="dataItem">
+                                <td>
+                                    <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                                </td>
+                                <td>
+                            <div class="g-cell"><span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span></div>
+                        </td>
+                            </tr>
+                        </ng-template>
+                    <ng-template pTemplate="emptymessage">
+                        <tr>
+                            <td colspan="100">
+                                <div class="g-empty">{{ loading.grid ? 'Loading collections…' : 'No collection is waiting for a schema.' }}</div>
+                            </td>
+                        </tr>
+                    </ng-template>
+                    </p-table>
+                </div>
+                <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+            <div class="modal-footer">
+                <span *ngIf="rows.length" class="dlg-foot" [class.dlg-foot--todo]="!selectedRows.length" role="status">
+                    <i class="fas fa-fw" [ngClass]="selectedRows.length ? 'fa-check-square' : 'fa-pen'"></i>
+                    <span>{{ selectedRows.length ? selectedRows.length + ' of ' + rows.length + ' selected' : 'Tick one or more' }}</span>
+                </span>
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button (click)="generateSchemas()" [disabled]="!selectedRows.length" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-tour="bulk-schema-generate">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span>Generate Schemas</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

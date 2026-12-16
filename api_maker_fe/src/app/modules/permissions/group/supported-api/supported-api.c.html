@@ -1,0 +1,85 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><i class="fas fa-stream text-warning fa-fw mr-1"></i> Supported APIs</span>
+
+        <!-- all checkbox group -->
+        <span *ngIf="isDependentOnGroup" class="float-right cursor-pointer ml-3" tooltipPosition="left" pTooltip="All APIs">
+            <p-checkbox [(ngModel)]="eventCenterS.group.apisRegex.allInstanceApis" [binary]="true"></p-checkbox>
+        </span>
+
+        <!-- collapse all -->
+        <span (click)="collapseAll()" class="float-right cursor-pointer ml-3" pTooltip="Collapse All" tooltipPosition="left">
+            <i class="fas fa-compress-alt text-light fa-fw"></i>
+        </span>
+
+        <!-- expand all -->
+        <span (click)="expandAll()" class="float-right cursor-pointer ml-3" pTooltip="Expand All" tooltipPosition="left">
+            <i class="fas fa-expand-alt text-light fa-fw"></i>
+        </span>
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div class="position-relative border-top h-100">
+            <div *ngIf="eventCenterS.group.apisRegex.allInstances
+             || eventCenterS.filterInLog.apisRegex.allInstances
+             || eventCenterS.group.apisRegex.allDatabases
+             || eventCenterS.group.apisRegex.allCollections
+             || eventCenterS.group.apisRegex.allInstanceApis">
+                <div class="g-note g-note--success">{{ constantsS.group.allApisPermitted }}</div>
+            </div>
+            <div class="h-100" *ngIf="!(eventCenterS.group.apisRegex.allInstances || eventCenterS.filterInLog.apisRegex.allInstances
+             || eventCenterS.group.apisRegex.allDatabases
+             || eventCenterS.group.apisRegex.allCollections
+             || eventCenterS.group.apisRegex.allInstanceApis)">
+                <p-tree [value]="supportedApiGroups"
+                        [(selection)]="selectedRows"
+                        class="w-full"
+                        styleClass="g-tree"
+                        scrollHeight="flex"
+                        (selectionChange)="checkedChange()"
+                        [metaKeySelection]="false"
+                        selectionMode="checkbox">
+                    <ng-template let-dataItem pTemplate="default">
+                        <div class="w-100 prevent-text-selection cursor-pointer g-node">
+                            <div class="g-cell g-node-name">
+                                <span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                            </div>
+
+                            <div class="g-node-right">
+                                <!-- pre and post hook counts read as one pair, like every other grid -->
+                                <div *ngIf="!dataItem.level1" class="g-hooks">
+                                    <span class="g-hooks-n cursor-pointer" [class.g-hooks-n--zero]="!dataItem.preHookCount"
+                                          [pTooltip]="dataItem.preHookCount ? dataItem.preHookCount + ' pre hook(s) — click to view' : 'Add pre hook'" tooltipPosition="top"
+                                          (click)="openHookViewer($event, dataItem, 'pre')">{{ dataItem.preHookCount || 0 }}</span>
+                                    <span class="g-dash">/</span>
+                                    <span class="g-hooks-n cursor-pointer" [class.g-hooks-n--zero]="!dataItem.postHookCount"
+                                          [pTooltip]="dataItem.postHookCount ? dataItem.postHookCount + ' post hook(s) — click to view' : 'Add post hook'" tooltipPosition="top"
+                                          (click)="openHookViewer($event, dataItem, 'post')">{{ dataItem.postHookCount || 0 }}</span>
+                                </div>
+                                <span class="g-chip g-chip--muted" *ngIf="!dataItem.level1 && dataItem.category">{{ dataItem.category }}</span>
+                            </div>
+
+                            <span
+                                    *ngIf="dataItem.level2
+                                    && isLPM && selectedRows.indexOf(dataItem) >= 0
+                                    && dataItem.id !== EAPIId.GEN_GET_ALL_STREAM
+                                    && dataItem.id !== EAPIId.SCHEMA_GET_ALL_STREAM
+                                    && dataItem.id !== EAPIId.GEN_POST_QUERY_STREAM
+                                    && dataItem.id !== EAPIId.SCHEMA_POST_QUERY_STREAM"
+                                    class="g-lpm-toggle" pTooltip="Save this API's response in the log" tooltipPosition="left">
+                                <p-checkbox
+                                        [(ngModel)]="dataItem.saveResponseInLog"
+                                        (click)="generalS.stopPropagation($event)"
+                                        label="Log Response" [binary]="true"></p-checkbox>
+                            </span>
+                        </div>
+                    </ng-template>
+                </p-tree>
+
+                <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+<app-hook-viewer-dialog #hookViewerDialogC></app-hook-viewer-dialog>

@@ -1,0 +1,64 @@
+<div aria-hidden="true" aria-labelledby="idGroupsFormTitle" class="modal" id="idGroupsForm" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+
+                <span id="idGroupsFormTitle">
+                    <ng-container *ngIf="data.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add Group</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.VIEW"><i class="far fa-eye text-info fa-fw mr-1"></i> View Group</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.EDIT"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Group</ng-container>
+                </span>
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+
+                    <app-git-history-btn [gitSyncType]="EGitSyncType.GROUPS" [itemId]="data?.formData?._id"
+                                         [name]="data?.formData?.name"></app-git-history-btn>
+                </div>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- what a group is : its name follows the form as it is typed -->
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-users"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">
+                            <span class="dlg-hero__name" [class.dlg-hero__name--empty]="!form.get('name').value">{{ form.get('name').value || 'New group' }}</span>
+                            <span *ngIf="data.mode === EFormMode.VIEW" class="dlg-pill"><i class="fas fa-lock"></i> Read only</span>
+                        </div>
+                        <div class="dlg-hero__sub">What its members may call : tables, fields and APIs.</div>
+                    </div>
+                </div>
+
+                <form [formGroup]="form" class="dlg-form dlg-form--short" [class.is-view]="data.mode === EFormMode.VIEW" autocomplete="off">
+
+                    <!-- name -->
+                    <div class="dlg-row">
+                        <label class="dlg-label" for="idGroupsFormName">Name <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm" formControlName="name" id="idGroupsFormName" name="name" spellcheck="false" type="text" placeholder="Please provide name" data-dlg-focus/>
+                            <small class="dlg-hint dlg-hint--error">Name is required.</small>
+                            <small class="dlg-hint">Unique. The groups column of your users refers to it.</small>
+                        </div>
+                    </div>
+
+                </form>
+
+            </div>
+            <div class="modal-footer">
+                <app-dlg-status [form]="form" [mode]="data.mode" [labels]="{ name: 'Name' }"></app-dlg-status>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button *ngIf="data.mode !== EFormMode.VIEW" (click)="save()" [disabled]="form.invalid" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default>
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="data.mode === EFormMode.ADD">Save Group</span>
+                    <span *ngIf="data.mode ===  EFormMode.EDIT">Update Group</span>
+                </button>
+
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,28 @@
+[package]
+name = "am-jslib"
+description = "JavaScript run by QuickJS, in the process : the settings of the accounts, which the server runs when they are saved, and lean code, run where its request is answered."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+# The version am-tsc runs the compiler of TypeScript with.
+rquickjs = { version = "=0.14.0", default-features = false }
+tracing = { workspace = true }
+# What the settings of the accounts get of `crypto` : random bytes and the usual hashes.
+am-crypto = { workspace = true }
+getrandom = { workspace = true }
+hex = { workspace = true }
+# What the engine of lean code knows by a number (the forms of requests, the pieces of a run) is found by a hash.
+foldhash = { workspace = true }
+parking_lot = { workspace = true }
+# How long the thread of a run of lean code ran : a run which waited for a processor is not taken for code which does
+# not end.
+rustix = { workspace = true, features = ["time"] }
+
+[lints]
+workspace = true

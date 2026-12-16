@@ -1,0 +1,65 @@
+<div *ngIf="redisOverview">
+    <div>
+        <h4 class="m-0 pt-2 pl-4">Internal Redis</h4>
+    </div>
+    <div class="row m-0 pt-3 pl-2 pr-2">
+        <div class="col-4">
+            <div class="card shadow-sm rounded text-center">
+                <div class="card-block pt-2">
+                    <div class="card-title">Total Keys</div>
+                    <div class="card-title">{{redisOverview.internalTotalRedisKeys}}</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-4">
+            <div class="card shadow-sm rounded text-center">
+                <div class="card-block pt-2">
+                    <div class="card-title">{{redisOverview.internalTotalUsedCatch}} (Used)</div>
+                    <hr>
+                    <div class="card-title">{{redisOverview.internalTotalRedisCatchAvailable}} (Total)</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-4">
+            <div class="card shadow-sm rounded text-center">
+                <div class="card-block pt-2">
+                    <div class="card-title">Avg. Latency<br/>Get & Set</div>
+                    <div class="card-title">{{redisOverview.internalAvgLatency}}ms</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <hr/>
+
+    <div>
+        <h4 class="m-0 pt-2 pl-4">External Redis</h4>
+    </div>
+    <div class="row m-0 pt-3 pl-2 pr-2">
+        <div class="col-4">
+            <div class="card shadow-sm rounded text-center">
+                <div class="card-block pt-2">
+                    <div class="card-title">Total Keys</div>
+                    <div class="card-title">{{redisOverview.externalTotalRedisKeys}}</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-4">
+            <div class="card shadow-sm rounded text-center">
+                <div class="card-block pt-2">
+                    <div class="card-title">{{redisOverview.externalTotalUsedCatch}} (Used)</div>
+                    <hr>
+                    <div class="card-title">{{redisOverview.externalTotalRedisCatchAvailable}} (Total)</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-4">
+            <div class="card shadow-sm rounded text-center">
+                <div class="card-block pt-2">
+                    <div class="card-title">Avg. Latency<br/>Get & Set</div>
+                    <div class="card-title">{{redisOverview.externalAvgLatency}}ms</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

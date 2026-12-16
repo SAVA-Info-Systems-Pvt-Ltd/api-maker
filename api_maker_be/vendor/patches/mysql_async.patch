@@ -1,0 +1,179 @@
+# mysql_async 0.37.1 : what vendor/mysql_async changes of the crate as it was published.
+# Made by scripts/dev/vendored-drivers.sh write ; applied to the published sources with
+#   patch -p1 -d mysql_async-0.37.1 < vendor/patches/mysql_async.patch
+#
+# Left out of the copy :
+#   .cargo_vcs_info.json
+#   Cargo.toml.orig
+# Added to the copy :
+
+diff -ru a/src/conn/mod.rs b/src/conn/mod.rs
+--- a/src/conn/mod.rs
++++ b/src/conn/mod.rs
+@@ -113,6 +113,9 @@
+     opts: Opts,
+     ttl_deadline: Option<Instant>,
+     last_io: Instant,
++    /// The column definitions of the last result set, as their packets were and as they were read (added for
++    /// API Maker, see `vendor/README.md`).
++    last_columns: Option<(Vec<Vec<u8>>, Arc<[crate::Column]>)>,
+     wait_timeout: Duration,
+     stmt_cache: StmtCache,
+     nonce: Vec<u8>,
+@@ -164,6 +167,7 @@
+             pool: None,
+             tx_status: TxStatus::None,
+             last_io: Instant::now(),
++            last_columns: None,
+             wait_timeout: Duration::from_secs(0),
+             stmt_cache: StmtCache::new(opts.stmt_cache_size()),
+             socket: opts.socket().map(Into::into),
+@@ -940,7 +944,41 @@
+         Ok(packets)
+     }
+ 
++    /// [`crate::Conn::read_column_defs`], shared : a result set with the same column packets as the last one of
++    /// this connection gets the columns which were read then, without reading them again (added for API Maker,
++    /// see `vendor/README.md`).
++    pub(crate) async fn read_column_defs_shared(&mut self, num: usize) -> Result<Arc<[crate::Column]>> {
++        debug_assert!(num > 0);
++        let packets = self.read_packets(num).await?;
++        let same = self.inner.last_columns.as_ref().filter(|(bytes, _)| {
++            bytes.len() == packets.len() && bytes.iter().zip(&packets).all(|(before, now)| before[..] == now[..])
++        });
++        let defs = match same {
++            Some((_, defs)) => Arc::clone(defs),
++            None => {
++                let defs = packets
++                    .iter()
++                    .map(|x| ParseBuf(x).parse(()))
++                    .collect::<std::result::Result<Vec<crate::Column>, _>>()
++                    .map_err(Error::from)?;
++                let defs: Arc<[crate::Column]> = Arc::from(defs.into_boxed_slice());
++                let bytes = packets.iter().map(|packet| packet[..].to_vec()).collect();
++                self.inner.last_columns = Some((bytes, Arc::clone(&defs)));
++                defs
++            }
++        };
++
++        if !self.has_capabilities(CapabilityFlags::CLIENT_DEPRECATE_EOF) {
++            self.read_packet().await?;
++        }
++
++        Ok(defs)
++    }
++
+     pub(crate) async fn write_packet(&mut self, data: PooledBuf) -> Result<()> {
++        // The time of the last exchange with the server is taken when something is sent, not for every packet
++        // which arrives (see `vendor/README.md`).
++        self.touch();
+         crate::io::WritePacket::new(&mut *self, data)
+             .await
+             .map_err(|io_err| {
+diff -ru a/src/conn/routines/helpers.rs b/src/conn/routines/helpers.rs
+--- a/src/conn/routines/helpers.rs
++++ b/src/conn/routines/helpers.rs
+@@ -135,12 +135,12 @@
+         // Reading 1st byte only if metadata skip is not possible, otherwise it can be a part of the first column definition.
+         // Reading column metadata only if it is not skipped - if skip is not possible or if metadata is present.
+         let meta = if !(P::metadata_skip_possible(self) && packet.first() == Some(&0x00)) {
+-            let columns = self.read_column_defs(column_count as usize).await?;
++            let columns = self.read_column_defs_shared(column_count as usize).await?;
+             // Statement must have latest version of the metadata.
+             if let Some(stmt) = stmt {
+-                stmt.update_columns_metadata(columns.clone());
++                stmt.update_columns_metadata(columns.to_vec());
+             }
+-            P::result_set_meta(Arc::from(columns.into_boxed_slice()))
++            P::result_set_meta(columns)
+         } else {
+             // Since metadata is skipped, stmt must be present.
+             P::result_set_meta(stmt.unwrap().columns())
+diff -ru a/src/io/read_packet.rs b/src/io/read_packet.rs
+--- a/src/io/read_packet.rs
++++ b/src/io/read_packet.rs
+@@ -44,10 +44,7 @@
+         };
+ 
+         match packet_opt {
+-            Some(packet) => {
+-                self.0.as_mut().touch();
+-                Poll::Ready(Ok(packet))
+-            }
++            Some(packet) => Poll::Ready(Ok(packet)),
+             None => Poll::Ready(Err(Error::new(
+                 ErrorKind::UnexpectedEof,
+                 "connection closed",
+diff -ru a/src/opts/mod.rs b/src/opts/mod.rs
+--- a/src/opts/mod.rs
++++ b/src/opts/mod.rs
+@@ -1154,8 +1154,9 @@
+             | CapabilityFlags::CLIENT_SECURE_CONNECTION
+             | CapabilityFlags::CLIENT_LONG_PASSWORD
+             | CapabilityFlags::CLIENT_TRANSACTIONS
+-            | CapabilityFlags::CLIENT_LOCAL_FILES
+-            | CapabilityFlags::CLIENT_MULTI_STATEMENTS
++            // API Maker : `CLIENT_MULTI_STATEMENTS` and `CLIENT_LOCAL_FILES` are not asked for. A statement is one
++            // statement, as with the driver of the Node.js backend (mysql2, `multipleStatements: false`) : text
++            // after a `;` is a syntax error for the server, not a second statement. See vendor/README.md.
+             | CapabilityFlags::CLIENT_MULTI_RESULTS
+             | CapabilityFlags::CLIENT_PS_MULTI_RESULTS
+             | CapabilityFlags::CLIENT_DEPRECATE_EOF
+diff -ru a/src/queryable/query_result/mod.rs b/src/queryable/query_result/mod.rs
+--- a/src/queryable/query_result/mod.rs
++++ b/src/queryable/query_result/mod.rs
+@@ -190,6 +190,42 @@
+         Ok(())
+     }
+ 
++    /// The next row of the current result set as the bytes of its packet, handed to `take` : no `Row` is made of
++    /// it. With the text protocol every value is a length coded text, or the byte `0xFB` for `NULL`. `None` once
++    /// the result set is over (the next one is then the current one, as with [`QueryResult::next`]).
++    ///
++    /// Added to the vendored copy for API Maker (see `vendor/README.md`).
++    pub async fn next_raw<T>(&mut self, take: impl FnOnce(&[u8]) -> T) -> Result<Option<T>> {
++        loop {
++            match self.conn.as_mut().use_pending_result()?.cloned() {
++                Some(PendingResult::Pending(meta)) => {
++                    if meta.columns().is_empty() {
++                        // Empty, but not yet consumed result set.
++                        self.conn.as_mut().set_pending_result(None)?;
++                        self.next_set().await?;
++                        return Ok(None);
++                    }
++                    let packet = match self.conn.as_mut().read_packet().await {
++                        Ok(packet) => packet,
++                        Err(err) => {
++                            // Next row contained an error. No more data will follow.
++                            self.conn.as_mut().set_pending_result(None)?;
++                            return Err(err);
++                        }
++                    };
++                    if P::is_last_result_set_packet(self.conn.capabilities(), &packet) {
++                        self.conn.as_mut().set_pending_result(None)?;
++                        self.next_set().await?;
++                        return Ok(None);
++                    }
++                    return Ok(Some(take(&packet)));
++                }
++                Some(PendingResult::Taken(meta)) => self.skip_taken(meta).await?,
++                None => return Ok(None),
++            }
++        }
++    }
++
+     #[doc(hidden)]
+     pub async fn next(&mut self) -> Result<Option<Row>> {
+         loop {
+@@ -219,6 +255,11 @@
+     /// Number of warnings as reported by the server, or `0`.
+     pub fn warnings(&self) -> u16 {
+         self.conn.get_warnings()
++    }
++
++    /// The status of the server as its last answer reported it (`serverStatus` of other drivers).
++    pub fn status(&self) -> u16 {
++        self.conn.status().bits()
+     }
+ 
+     /// Collects the current result set of this query result.

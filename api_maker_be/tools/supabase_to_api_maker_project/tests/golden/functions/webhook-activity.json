@@ -1,0 +1,12 @@
+[
+  {
+    "actor_id": "<bob>",
+    "details": {
+      "body": "Webhook, please.",
+      "comment_id": 4,
+      "task_id": 1
+    },
+    "kind": "comment_webhook",
+    "team_id": "<team:rocket>"
+  }
+]

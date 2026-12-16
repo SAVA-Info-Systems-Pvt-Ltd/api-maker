@@ -1,0 +1,2 @@
+DROP DATABASE IF EXISTS `inventory`;
+DROP DATABASE IF EXISTS `mask_db`;

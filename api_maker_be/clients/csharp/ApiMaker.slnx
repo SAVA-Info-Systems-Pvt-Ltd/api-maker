@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="ApiMaker/ApiMaker.csproj" />
+  <Project Path="ApiMaker.Tests/ApiMaker.Tests.csproj" />
+</Solution>

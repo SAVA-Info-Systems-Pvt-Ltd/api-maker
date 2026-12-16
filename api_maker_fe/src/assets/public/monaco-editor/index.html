@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Monaco Editor</title>
+    <!--
+        This page opens in two ways :
+        - by its own address, exactly as written here;
+        - "packed" by MonacoFrameCS (common/app/services/monaco-frame-c.s.ts) : the admin panel reads this page,
+          index.js, root-styles.css and the font once, and hands every editor iframe a copy in which those
+          addresses point at what it already holds. Opening an editor then asks the server for nothing.
+        MonacoFrameCS finds them by their text, so these addresses must stay spelled exactly like this :
+            /assets/public/monaco-editor/index.js
+            /assets/public/monaco-editor/recorded-changes.js
+            /assets/styles/root-styles.css
+            /assets/styles/fonts/JetBrainsMonoRegular.woff2
+        The packed copy is made once per page load of the admin panel : a change to this page, to index.js or to
+        recorded-changes.js shows in the editors after the admin panel is reloaded.
+    -->
+    <style>
+        /* swap : the code shows at once in the fallback font when the file is late (the default would keep the
+           text invisible for up to 3 seconds). index.js measures the editor again when the font arrives.
+           MonacoFrameCS keeps the .woff2 in localStorage : when the file is replaced, raise its FONT_VERSION. */
+        @font-face {
+            font-family: 'JetBrains Mono';
+            src: url('/assets/styles/fonts/JetBrainsMonoRegular.woff2') format('woff2'),
+                 url('/assets/styles/fonts/JetBrainsMonoRegular.ttf') format('truetype');
+            font-display: swap;
+        }
+    </style>
+    <script>
+        (function () {
+            // A packed copy that stays silent is replaced by the plain address (MonacoEditorC waits for this).
+            try { window.parent.postMessage({ type: 'FRAME_BOOT' }, '*'); } catch (e) {}
+
+            // Apply app theme (shared localStorage, same origin); live-switch via SET_THEME message.
+            function apply(t) { document.documentElement.classList.toggle('light', t === 'LIGHT'); }
+            try { apply(localStorage.getItem('THEME')); } catch (e) {}
+            window.addEventListener('message', function (ev) {
+                var m = ev.data;
+                if (m && m.type === 'SET_THEME') apply(m.payload && m.payload.theme);
+            });
+
+            // The font is asked for now, while Monaco loads. A font is only fetched once some text uses it,
+            // which used to be after the editor existed : Monaco had then measured the fallback font.
+            try { document.fonts.load('14px "JetBrains Mono"').catch(function () {}); } catch (e) {}
+        }());
+    </script>
+    <!-- Asked for at once, not one after the other : each of these used to wait for the one before it.
+         Never add a <link> of any kind for editor.main.css here : Monaco's loader takes any <link> with that
+         address for the style sheet itself and then does not add it, which leaves the editor without its styles. -->
+    <link rel="preload" as="script" href="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs/editor/editor.main.js">
+    <link rel="preload" as="script" href="/assets/public/monaco-editor/index.js">
+    <link rel="preload" as="font" type="font/woff2" href="/assets/styles/fonts/JetBrainsMonoRegular.woff2" crossorigin>
+    <!-- Above the style sheet on purpose : a script placed after a style sheet waits for it. -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs/loader.min.js"></script>
+    <!-- The list of recorded changes of a migration script : its statements coloured as SQL, the tables offered in
+         them, what became of each change on this server (window.AmRecordedChanges). Handed Monaco by index.js too. -->
+    <script src="/assets/public/monaco-editor/recorded-changes.js"></script>
+    <script>
+        require.config({
+            paths: { vs: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs' },
+        });
+        require(['vs/editor/editor.main'], function() {
+            const s = document.createElement('script');
+            s.src = '/assets/public/monaco-editor/index.js';
+            document.head.appendChild(s);
+        });
+    </script>
+    <!-- Design tokens — every colour/gradient below comes from this file. -->
+    <link rel="stylesheet" href="/assets/styles/root-styles.css">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        /* Loading background = the editor's own brand surface, so the blank
+           area shown while Monaco loads matches the editor that replaces it
+           (no flash). Dark = brand navy #0E1726, light = cool-white #FBFCFE. */
+        html, body { width: 100%; height: 100%; overflow: hidden; background: var(--am-slate-10); }
+        html.light, html.light body { background: var(--am-slate-100); }
+        #editor { width: 100%; height: 100%; }
+        .highlightMatchedWord {
+            background: var(--am-yellow-50) !important;
+            color: var(--am-slate-00) !important;
+            font-weight: 700 !important;
+        }
+        .highlightLineHavingError {
+            border-bottom: 1px dashed var(--am-red-61) !important;
+        }
+        /* Code coverage of the test cases : a line which ran, a line which did not (the gutter stripe carries the colour,
+           the line a faint wash so the code stays readable). */
+        .amCovHit { background: rgba(var(--am-green-44-rgb), .09) !important; }
+        .amCovMiss { background: rgba(var(--am-red-61-rgb), .12) !important; }
+        .amCovGutterHit { border-left: 4px solid var(--am-green-44) !important; margin-left: 3px; }
+        .amCovGutterMiss { border-left: 4px solid var(--am-red-61) !important; margin-left: 3px; }
+        html.light .amCovHit { background: rgba(var(--am-green-27-rgb), .1) !important; }
+        html.light .amCovMiss { background: rgba(var(--am-red-46-rgb), .12) !important; }
+        html.light .amCovGutterHit { border-left-color: var(--am-green-27) !important; }
+        html.light .amCovGutterMiss { border-left-color: var(--am-red-46) !important; }
+        /* The script of the table designer : the line a statement failed on, and what ran. */
+        .amSqlErrLine { background: rgba(var(--am-red-61-rgb), .14) !important; }
+        .amSqlErrGutter { border-left: 4px solid var(--am-red-61) !important; margin-left: 3px; }
+        .amSqlOkGutter { border-left: 4px solid var(--am-green-44) !important; margin-left: 3px; }
+        .amSqlSkipGutter { border-left: 4px dotted var(--am-slate-59) !important; margin-left: 3px; }
+        html.light .amSqlErrLine { background: rgba(var(--am-red-46-rgb), .12) !important; }
+        html.light .amSqlErrGutter { border-left-color: var(--am-red-46) !important; }
+        html.light .amSqlOkGutter { border-left-color: var(--am-green-27) !important; }
+        /* The recorded changes of a migration script (recorded-changes.js) : the backslash of an escape which only
+           quotes (the \` of a name of MySQL) is faint ; a bar beside each change and a note after its id say what
+           became of it on this server. */
+        .amRcFaint { opacity: .4; }
+        .amRcBar { margin-left: 3px; border-left: 3px solid transparent; }
+        .amRcBar--on, .amRcBar--info { border-left-color: var(--am-green-44) !important; }
+        .amRcBar--warn { border-left-color: var(--am-amber-50) !important; }
+        .amRcBar--bad { border-left-color: var(--am-red-61) !important; }
+        .amRcNote { font-style: italic; opacity: .85; }
+        .amRcNote--on, .amRcNote--info { color: var(--am-green-44) !important; }
+        .amRcNote--warn { color: var(--am-amber-50) !important; }
+        .amRcNote--bad { color: var(--am-red-61) !important; }
+        html.light .amRcBar--on, html.light .amRcBar--info { border-left-color: var(--am-green-27) !important; }
+        html.light .amRcBar--warn { border-left-color: var(--am-amber-35) !important; }
+        html.light .amRcBar--bad { border-left-color: var(--am-red-46) !important; }
+        html.light .amRcNote--on, html.light .amRcNote--info { color: var(--am-green-27) !important; }
+        html.light .amRcNote--warn { color: var(--am-amber-35) !important; }
+        html.light .amRcNote--bad { color: var(--am-red-46) !important; }
+        /* The "Types" button which asks for every type again is the editor's (MonacoEditorC), beside its other buttons :
+           RELOAD_TYPES. */
+
+        /* The context menu is drawn in the page, not in a shadow root (useShadowDOM: false in index.js, so the rules
+           below reach it). Monaco gives the menu its font only inside a shadow root : without this rule the page's
+           default serif font shows. Same font list as Monaco's own. */
+        .monaco-menu-container {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", "HelveticaNeue-Light", system-ui, "Ubuntu", "Droid Sans", sans-serif;
+            outline: 0;
+        }
+
+        /* Context-menu selected / hovered item — brand blue -> green diagonal
+           gradient, matching the app's active nav/menu item. Monaco moves the
+           `.focused` class onto the row under the mouse, but we also match
+           `.action-item:hover` directly so a plain mouse-over is covered even
+           when focus hasn't synced. Monaco's theme colors only accept flat hex,
+           so the gradient is applied here as real CSS; the menu.* theme keys in
+           index.js still drive the surface/unselected text colors. */
+        .monaco-menu .action-item.focused > .action-menu-item,
+        .monaco-menu .action-item > .action-menu-item:hover,
+        .monaco-menu .action-item:hover > .action-menu-item {
+            background: linear-gradient(135deg, var(--am-blue-35) 0%, var(--am-bridge-23) 55%, var(--am-accent-27) 100%) !important;
+            color: var(--am-slate-100) !important;
+        }
+        /* Keep all text / icons / shortcut labels in the active row white. */
+        .monaco-menu .action-item.focused > .action-menu-item .action-label,
+        .monaco-menu .action-item.focused > .action-menu-item .keybinding,
+        .monaco-menu .action-item.focused > .action-menu-item .menu-item-check,
+        .monaco-menu .action-item.focused > .action-menu-item .submenu-indicator,
+        .monaco-menu .action-item:hover > .action-menu-item .action-label,
+        .monaco-menu .action-item:hover > .action-menu-item .keybinding,
+        .monaco-menu .action-item:hover > .action-menu-item .menu-item-check,
+        .monaco-menu .action-item:hover > .action-menu-item .submenu-indicator,
+        .monaco-menu .action-item > .action-menu-item:hover .action-label,
+        .monaco-menu .action-item > .action-menu-item:hover .keybinding,
+        .monaco-menu .action-item > .action-menu-item:hover .menu-item-check,
+        .monaco-menu .action-item > .action-menu-item:hover .submenu-indicator {
+            color: var(--am-slate-100) !important;
+        }
+
+        /* Scrollbar — brand blue -> green gradient thumb, matching the app's
+           brand scrollbar standard (colors-dark.scss / colors-light.scss).
+           Monaco renders its own scrollbar DOM (not native ::-webkit-scrollbar)
+           and its theme colors only accept flat hex, so the gradient is applied
+           here as real CSS on the slider element. */
+        .monaco-scrollable-element > .scrollbar > .slider {
+            background: linear-gradient(180deg, var(--am-blue-19) 0%, var(--am-bridge-19) 55%, var(--am-accent-20) 100%) !important;
+            border-radius: 6px !important;
+        }
+        .monaco-scrollable-element > .scrollbar > .slider:hover,
+        .monaco-scrollable-element > .scrollbar > .slider.active {
+            background: linear-gradient(180deg, var(--am-blue-39) 0%, var(--am-bridge-23) 55%, var(--am-accent-28) 100%) !important;
+        }
+        /* LIGHT mode scrollbar thumb — soft brand gradient on light track. */
+        html.light .monaco-scrollable-element > .scrollbar > .slider {
+            background: linear-gradient(180deg, var(--am-slate-74) 0%, var(--am-green-69) 100%) !important;
+        }
+        html.light .monaco-scrollable-element > .scrollbar > .slider:hover,
+        html.light .monaco-scrollable-element > .scrollbar > .slider.active {
+            background: linear-gradient(180deg, var(--am-blue-60) 0%, var(--am-accent-38) 100%) !important;
+        }
+
+        /* Popup lists of the editor : command palette / quick open (.quick-input-widget), autocomplete
+           (.suggest-widget), code actions / quick fix (.action-widget) and the list of a peek (.peekview-widget).
+           Monaco paints their focused row with a flat theme colour (quickInputList.focusBackground,
+           editorSuggestWidget.selectedBackground...), which takes no gradient : the panel's standards are set here.
+             - focused / selected row = the context menu's row and the panel's btn-primary : brand blue -> teal ->
+               green, white text ;
+             - hovered row = the panel's .dropdown-item hover (colors-dark.scss / colors-light.scss) : a brand tint. */
+        .quick-input-widget .monaco-list .monaco-list-row.focused,
+        .monaco-editor .suggest-widget .monaco-list .monaco-list-row.focused,
+        .action-widget .monaco-list .monaco-list-row.focused,
+        .monaco-editor .peekview-widget .monaco-list .monaco-list-row.focused,
+        .monaco-editor .peekview-widget .monaco-list .monaco-list-row.selected {
+            background-color: var(--am-blue-35) !important;
+            background-image: linear-gradient(135deg, var(--am-blue-35) 0%, var(--am-bridge-23) 55%, var(--am-accent-27) 100%) !important;
+            color: var(--am-slate-100) !important;
+            outline-color: transparent !important;
+        }
+        .quick-input-widget .monaco-list .monaco-list-row.focused :is(.label-name, .label-description, .monaco-icon-label, .codicon),
+        .monaco-editor .suggest-widget .monaco-list .monaco-list-row.focused :is(.label-name, .details-label, .label-description, .codicon),
+        .action-widget .monaco-list .monaco-list-row.focused :is(.title, .codicon, .action-label),
+        .monaco-editor .peekview-widget .monaco-list .monaco-list-row:is(.focused, .selected) :is(.label-name, .label-description, .codicon, .reference) {
+            color: var(--am-slate-100) !important;
+        }
+        /* LIGHT mode : matched letters (what was typed) on the focused row are bold and underlined (their colour is
+           set with the light focused row below). Dark mode keeps Monaco's own look. */
+        html.light .quick-input-widget .monaco-list .monaco-list-row.focused .highlight,
+        html.light .monaco-editor .suggest-widget .monaco-list .monaco-list-row.focused .highlight,
+        html.light .monaco-editor .peekview-widget .monaco-list .monaco-list-row:is(.focused, .selected) .highlight {
+            font-weight: 700 !important;
+            text-decoration: underline !important;
+            text-decoration-thickness: 2px !important;
+            text-underline-offset: 3px !important;
+        }
+        /* LIGHT mode : matched letters on the other rows are bold too, so the typed part reads at a glance. */
+        html.light .quick-input-widget .monaco-list .monaco-list-row .highlight,
+        html.light .monaco-editor .suggest-widget .monaco-list .monaco-list-row .highlight {
+            font-weight: 700 !important;
+        }
+        .quick-input-widget .monaco-list .monaco-list-row:hover:not(.focused),
+        .monaco-editor .suggest-widget .monaco-list .monaco-list-row:hover:not(.focused),
+        .action-widget .monaco-list .monaco-list-row:hover:not(.focused),
+        .monaco-editor .peekview-widget .monaco-list .monaco-list-row:hover:not(.focused):not(.selected) {
+            background-color: var(--am-slate-17) !important;
+            background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .45) 0%, rgba(var(--am-bridge-23-rgb), .3) 55%, rgba(var(--am-accent-27-rgb), .3) 100%) !important;
+        }
+        html.light .quick-input-widget .monaco-list .monaco-list-row:hover:not(.focused),
+        html.light .monaco-editor .suggest-widget .monaco-list .monaco-list-row:hover:not(.focused),
+        html.light .action-widget .monaco-list .monaco-list-row:hover:not(.focused),
+        html.light .monaco-editor .peekview-widget .monaco-list .monaco-list-row:hover:not(.focused):not(.selected) {
+            background-color: transparent !important;
+            background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .07) 0%, rgba(var(--am-accent-27-rgb), .05) 100%) !important;
+        }
+        /* LIGHT mode focused / selected row : the strong gradient with white text is the dark-mode look. On a white
+           popup it is heavy and the row text fights it, so light mode uses a soft brand tint, a thin brand-blue
+           ring, dark navy text and brand-blue typed letters. The hovered row above is a fainter tint of the same. */
+        html.light .quick-input-widget .monaco-list .monaco-list-row.focused,
+        html.light .monaco-editor .suggest-widget .monaco-list .monaco-list-row.focused,
+        html.light .action-widget .monaco-list .monaco-list-row.focused,
+        html.light .monaco-editor .peekview-widget .monaco-list .monaco-list-row.focused,
+        html.light .monaco-editor .peekview-widget .monaco-list .monaco-list-row.selected {
+            background-color: var(--am-slate-100) !important;
+            background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .16) 0%, rgba(var(--am-bridge-23-rgb), .11) 55%, rgba(var(--am-accent-27-rgb), .11) 100%) !important;
+            box-shadow: inset 0 0 0 1px rgba(var(--am-blue-35-rgb), .45) !important;
+            color: var(--am-slate-12c) !important;
+        }
+        html.light .quick-input-widget .monaco-list .monaco-list-row.focused :is(.label-name, .monaco-icon-label),
+        html.light .monaco-editor .suggest-widget .monaco-list .monaco-list-row.focused .label-name,
+        html.light .action-widget .monaco-list .monaco-list-row.focused :is(.title, .action-label),
+        html.light .monaco-editor .peekview-widget .monaco-list .monaco-list-row:is(.focused, .selected) :is(.label-name, .reference) {
+            color: var(--am-slate-12c) !important;
+        }
+        html.light .quick-input-widget .monaco-list .monaco-list-row.focused .label-description,
+        html.light .monaco-editor .suggest-widget .monaco-list .monaco-list-row.focused :is(.details-label, .label-description),
+        html.light .monaco-editor .peekview-widget .monaco-list .monaco-list-row:is(.focused, .selected) .label-description {
+            color: var(--am-slate-37) !important;
+        }
+        html.light .quick-input-widget .monaco-list .monaco-list-row.focused .codicon,
+        html.light .monaco-editor .suggest-widget .monaco-list .monaco-list-row.focused .codicon,
+        html.light .action-widget .monaco-list .monaco-list-row.focused .codicon,
+        html.light .monaco-editor .peekview-widget .monaco-list .monaco-list-row:is(.focused, .selected) .codicon {
+            color: var(--am-blue-35) !important;
+        }
+        html.light .quick-input-widget .monaco-list .monaco-list-row.focused .highlight,
+        html.light .monaco-editor .suggest-widget .monaco-list .monaco-list-row.focused .highlight,
+        html.light .monaco-editor .peekview-widget .monaco-list .monaco-list-row:is(.focused, .selected) .highlight {
+            color: var(--am-blue-35) !important;
+        }
+    </style>
+</head>
+<body>
+    <div id="editor"></div>
+</body>
+</html>

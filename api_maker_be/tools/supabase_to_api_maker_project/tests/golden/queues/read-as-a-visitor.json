@@ -1,0 +1,9 @@
+{
+  "count": 0,
+  "error": {
+    "code": "42501",
+    "message": "permission denied for table q_task_jobs"
+  },
+  "rows": [],
+  "status": 401
+}

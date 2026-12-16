@@ -1,0 +1,12 @@
+{
+  "data": {
+    "users": []
+  },
+  "error": {
+    "code": "not_admin",
+    "message": "User not allowed",
+    "name": "AuthApiError",
+    "status": 403,
+    "statusCode": null
+  }
+}

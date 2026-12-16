@@ -1,0 +1,22 @@
+{
+  "count": null,
+  "data": [
+    {
+      "count": 3,
+      "status": "todo",
+      "sum": 10
+    },
+    {
+      "count": 2,
+      "status": "doing",
+      "sum": 3
+    },
+    {
+      "count": 1,
+      "status": "done",
+      "sum": 1
+    }
+  ],
+  "error": null,
+  "status": 200
+}

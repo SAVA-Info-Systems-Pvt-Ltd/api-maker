@@ -1,0 +1,13 @@
+{
+  "data": {
+    "session": null,
+    "user": null
+  },
+  "error": {
+    "code": "otp_expired",
+    "message": "Token has expired or is invalid",
+    "name": "AuthApiError",
+    "status": 403,
+    "statusCode": null
+  }
+}

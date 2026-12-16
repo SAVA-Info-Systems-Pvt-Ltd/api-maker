@@ -1,0 +1,178 @@
+//! Which settings file of a Supabase project is read, and the project each one gives : `config.jsonc` as the Supabase
+//! CLI writes it today, `config.toml` as its older versions did.
+
+use super::*;
+
+/// The settings of the sample, in both forms.
+const TODAY: &str = include_str!("../../../../tools/supabase_to_api_maker_project/supabase/config.jsonc");
+const OLDER: &str = include_str!("../../../am-supabase/tests/data/teamboard_config.toml");
+
+/// An app with these files, and its api_maker folder (not there yet).
+fn app(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
+    let app = tempfile::tempdir().unwrap();
+    for (path, text) in files {
+        let path = app.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let folder = app.path().join("api_maker");
+    (app, folder)
+}
+
+/// The project of a folder, with its `.env` files as the engine reads them.
+fn context(folder: &Path) -> Context {
+    let environment = environment_of(folder);
+    Context::of_folder(folder, &|name| environment.get(name).cloned()).unwrap()
+}
+
+#[test]
+fn the_settings_file_is_the_one_the_supabase_cli_takes() {
+    let (toml, jsonc, json) =
+        (("supabase/config.toml", "toml"), ("supabase/config.jsonc", "jsonc"), ("supabase/config.json", "json"));
+    for (files, expected) in [
+        (vec![], None),
+        // A folder without settings : what `supabase config convert` leaves behind is none.
+        (vec![("supabase/config.toml.bak", "x"), ("supabase/config.jsonc.bak", "x")], None),
+        (vec![toml], Some(("config.toml", "toml"))),
+        (vec![jsonc], Some(("config.jsonc", "jsonc"))),
+        (vec![json], Some(("config.json", "json"))),
+        // A JSON file wins over `config.toml`.
+        (vec![toml, jsonc], Some(("config.jsonc", "jsonc"))),
+        (vec![toml, json], Some(("config.json", "json"))),
+    ] {
+        let (_app, folder) = app(&files);
+        let (own, settings) = read_settings(&folder).unwrap();
+        assert_eq!(own, None, "{files:?}");
+        assert_eq!(settings.as_ref().map(|file| (file.name, file.text.as_str())), expected, "{files:?}");
+    }
+    // The settings of API Maker beside them.
+    let (_app, folder) = app(&[("api_maker/config.toml", "own"), jsonc]);
+    let (own, settings) = read_settings(&folder).unwrap();
+    assert_eq!((own.as_deref(), settings.map(|file| file.name)), (Some("own"), Some("config.jsonc")));
+}
+
+#[test]
+fn two_json_files_are_refused_as_by_the_supabase_cli() {
+    for others in [vec![], vec![("supabase/config.toml", "project_id = \"c\"\n")]] {
+        let mut files = vec![
+            ("supabase/config.json", "{ \"project_id\": \"a\" }"),
+            ("supabase/config.jsonc", "{ \"project_id\": \"b\" }"),
+        ];
+        files.extend(others);
+        let (app, folder) = app(&files);
+        let expected = format!(
+            "{} has a config.json and a config.jsonc : keep the one you use, delete the other",
+            app.path().join("supabase").display()
+        );
+        assert_eq!(read_settings(&folder).unwrap_err(), expected);
+        assert_eq!(Context::of_folder(&folder, &|_| None).map(|_| ()).unwrap_err(), expected);
+    }
+}
+
+#[test]
+fn the_engine_runs_the_same_project_of_both_files() {
+    let (_first, today) = app(&[("supabase/config.jsonc", TODAY)]);
+    let (_second, older) = app(&[("supabase/config.toml", OLDER)]);
+    let (today, older) = (context(&today), context(&older));
+    assert_eq!(today.project, older.project);
+    assert_eq!(today.project.name, "teamboard");
+    // The ports, the keys and the database of a local Supabase : the `.env` of the app stays as it is.
+    assert_eq!((today.project.port, today.project.panel_port, today.project.mail_port), (54321, 54323, 54324));
+    assert_eq!(today.db_url, "postgresql://postgres:postgres@127.0.0.1:54322/postgres");
+    assert_eq!(today.db_url, older.db_url);
+    assert_eq!(today.keys.anon_key, older.keys.anon_key);
+    assert_eq!(today.keys.publishable, [keys::LOCAL_PUBLISHABLE_KEY]);
+    assert_eq!(*today.schemas(), ["public", "graphql_public", "reporting", "pgmq_public"]);
+    // Every setting of Auth : sign-in, codes, templates of SMS, hooks, providers.
+    let settings = auth::Settings::of(&today);
+    assert_eq!(format!("{settings:?}"), format!("{:?}", auth::Settings::of(&older)));
+    assert!(settings.email && settings.email_confirmations && settings.anonymous && settings.sms);
+    assert_eq!(settings.password_length, 8);
+    assert_eq!(settings.sms_provider.as_deref(), Some("twilio"));
+    assert_eq!(settings.sms_template, "Your TeamBoard code is {{ .Code }}");
+    assert_eq!(settings.test_otp.get("15550001111").map(String::as_str), Some("123456"));
+    assert_eq!(settings.redirect_urls, ["http://localhost:3000/welcome"]);
+    assert_eq!(settings.providers.keys().collect::<Vec<_>>(), ["github"]);
+    assert_eq!(settings.hooks.iter().count(), 2);
+}
+
+#[test]
+fn a_value_of_config_jsonc_comes_from_the_env_files_of_the_project() {
+    let settings = r#"{
+        "project_id": "demo",
+        "api": { "port": "env(MY_API_PORT)", "max_rows": 50 }, // a port of this machine
+        "auth": {
+            "enable_signup": "env(OPEN_TO_ALL)",
+            "external": {
+                "github": { "enabled": "env(WITH_GITHUB)", "client_id": "env(GITHUB_ID)", "secret": "env(NOT_SET)" },
+                "google": { "enabled": false, "client_id": "g" },
+            },
+        },
+        "edge_runtime": { "secrets": { "FROM_CONFIG": "env(GITHUB_ID)" } },
+    }"#;
+    let (_app, folder) = app(&[
+        ("supabase/config.jsonc", settings),
+        ("supabase/.env", "MY_API_PORT=54399\nOPEN_TO_ALL=false\nWITH_GITHUB=true\nGITHUB_ID=12345\n"),
+    ]);
+    let context = context(&folder);
+    assert_eq!((context.project.port, context.project.max_rows), (54399, Some(50)));
+    assert_eq!(context.project.external_url, "http://127.0.0.1:54399");
+    let settings = auth::Settings::of(&context);
+    assert!(!settings.signup);
+    assert_eq!(settings.providers.keys().collect::<Vec<_>>(), ["github"]);
+    // A text stays a text, whatever it looks like.
+    assert_eq!(
+        (settings.providers["github"].client_id.as_str(), settings.providers["github"].secret.as_str()),
+        ("12345", "")
+    );
+    let secret = functions::secrets(&context).into_iter().find(|secret| secret.name == "FROM_CONFIG").unwrap();
+    assert_eq!((secret.value.as_str(), secret.source.as_str()), ("12345", functions::source::CONFIG));
+}
+
+#[test]
+fn a_settings_file_with_a_mistake_is_said_with_its_place() {
+    let (_app, folder) =
+        app(&[("supabase/config.jsonc", "{\n  \"project_id\": \"demo\",\n  \"api\": { \"port\": }\n}\n")]);
+    let said = Context::of_folder(&folder, &|_| None).map(|_| ()).unwrap_err();
+    assert_eq!(said, "supabase/config.jsonc : expected value at line 3 column 20");
+}
+
+/// A request of a client of Supabase, with the project's publishable key.
+fn asked(context: &Context, path: &str) -> Asked {
+    Asked {
+        method: "GET".to_owned(),
+        path: path.to_owned(),
+        query: String::new(),
+        headers: vec![("apikey".to_owned(), context.keys.publishable[0].clone())],
+        body: Bytes::new(),
+        remote: std::net::IpAddr::from([127, 0, 0, 1]),
+    }
+}
+
+#[tokio::test]
+async fn the_data_api_answers_as_supabase_s_gateway_when_it_is_off() {
+    // A database nobody answers at : the gateway answers before any database is asked.
+    let own = "[db]\nurl = \"postgresql://postgres:postgres@127.0.0.1:1/postgres\"\n";
+    let now = chrono::Utc::now().timestamp();
+    let (_off, folder) = app(&[
+        ("api_maker/config.toml", own),
+        ("supabase/config.jsonc", r#"{ "project_id": "off", "api": { "enabled": false } }"#),
+    ]);
+    let off = Arc::new(context(&folder));
+    assert!(!off.project.api_enabled);
+    for path in ["/rest/v1/todos", "/rest/v1/", "/rest/v1", "/rest/v1/rpc/who", "/graphql/v1"] {
+        let reply = handle_whole(&off, &asked(&off, path), path, now).await;
+        assert_eq!(reply.status, 503, "{path}");
+        assert_eq!(String::from_utf8_lossy(&reply.body), r#"{"message":"name resolution failed"}"#, "{path}");
+        assert_eq!(reply.headers, [("content-type".to_owned(), "application/json; charset=utf-8".to_owned())]);
+    }
+    // Auth, Storage and the rest stay : only the Data API is off.
+    let settings = handle_whole(&off, &asked(&off, "/auth/v1/settings"), "/auth/v1/settings", now).await;
+    assert_eq!(settings.status, 200, "{}", String::from_utf8_lossy(&settings.body));
+    // On, as in a project which says nothing : PostgREST's answer, which asks the database.
+    let (_on, folder) = app(&[("api_maker/config.toml", own), ("supabase/config.jsonc", r#"{ "project_id": "on" }"#)]);
+    let on = Arc::new(context(&folder));
+    assert!(on.project.api_enabled);
+    let reply = handle_whole(&on, &asked(&on, "/rest/v1/todos"), "/rest/v1/todos", now).await;
+    assert_ne!(String::from_utf8_lossy(&reply.body), r#"{"message":"name resolution failed"}"#);
+}

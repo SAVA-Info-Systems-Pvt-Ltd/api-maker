@@ -1,0 +1,112 @@
+[
+    {
+        "customer_id": 1,
+        "ages": [
+            {
+                "age": 20,
+                "birth_year": 1989,
+                "country_id": "63340fae2d89e4540e230b48"
+            },
+            {
+                "age": 21,
+                "birth_year": 1989,
+                "country_id": ""
+            },
+            {
+                "age": 22,
+                "birth_year": 1989,
+                "country_id": ""
+            }
+        ],
+        "hobbies": ["cricket", "football", "traveling", "riding"],
+        "distances" : [ 73.28, 9.67, 124.36 ],
+        "address": "Surat"
+    },
+    {
+        "customer_id": 2,
+        "ages": [
+            {
+                "age": 5,
+                "birth_year": 1989,
+                "country_id": "63340fae2d89e4540e230b48"
+            },
+            {
+                "age": 6,
+                "birth_year": 1989,
+                "country_id": ""
+            },
+            {
+                "age": 8,
+                "birth_year": 1989,
+                "country_id": ""
+            }
+        ],
+        "hobbies": ["tracking"],
+        "distances" : [ 16.04, 3.25, 6.82 ],
+        "address": "Delhi"
+    },
+    {
+        "customer_id": 3,
+        "ages": [
+            {
+                "age": 5,
+                "birth_year": 1989,
+                "country_id": "63340fae2d89e4540e230b48"
+            },
+            {
+                "age": 16,
+                "birth_year": 1989,
+                "country_id": ""
+            },
+            {
+                "age": 18,
+                "birth_year": 1989,
+                "country_id": ""
+            }
+        ],
+        "hobbies": ["cricket", "football", "tracking", "riding"],
+        "distances" : [ 89.04, 44.25, 7987.82 ],
+        "address": "Indore"
+    },
+    {
+        "customer_id": 4,
+        "ages": [
+            {
+                "age": 15,
+                "birth_year": 1989,
+                "country_id": "63340fae2d89e4540e230b48"
+            },
+            {
+                "age": 98,
+                "birth_year": 1989,
+                "country_id": ""
+            },
+            {
+                "age": 31,
+                "birth_year": 1989,
+                "country_id": ""
+            }
+        ],
+        "hobbies": ["biking", "traveling", "riding"],
+        "distances" : [ 34.57, 81.96, 44.24 ],
+        "address": "Ahmedabad"
+    },
+    {
+        "customer_id": 5,
+        "ages": [
+            {
+                "age": 39,
+                "birth_year": 2001,
+                "country_id": "63340fae2d89e4540e230b48"
+            },
+            {
+                "age": 98,
+                "birth_year": 1961,
+                "country_id": ""
+            }
+        ],
+        "hobbies": ["biking", "traveling", "riding"],
+        "distances" : [ 34.57, 81.96, 44.24 ],
+        "address": "Ahmedabad"
+    }
+]

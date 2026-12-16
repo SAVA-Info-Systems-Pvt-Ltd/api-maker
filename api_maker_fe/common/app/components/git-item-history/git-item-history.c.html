@@ -1,0 +1,230 @@
+<div aria-hidden="true" class="modal" [id]="modalId" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog gih-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span>
+                    <i class="fab fa-git-square text-success fa-fw mr-1"></i> History
+                    <span *ngIf="config?.name || history?.name" class="dlg-name" pTooltip="Item" tooltipPosition="bottom">{{ config?.name || history?.name }}</span>
+                    <span *ngIf="history?.branch" class="dlg-trail"><span pTooltip="Branch" tooltipPosition="bottom"><i class="fas fa-code-branch fa-fw"></i> {{ history.branch }}</span></span>
+                </span>
+
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button" (click)="closeByButton()">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+
+                    <span (click)="refresh()" class="cursor-pointer mr-1 gih-refresh" pTooltip="Reload the history" tooltipPosition="left" sava-no-dbl-click>
+                        <i class="fas fa-sync text-info fa-fw"></i>
+                    </span>
+                </div>
+            </div>
+
+            <div class="modal-body p-0 gih-layout" style="position: relative;">
+                <div class="gih-body">
+
+                    <!-- ───────── Versions ───────── -->
+                    <div class="gih-list">
+                        <div class="gih-list-head">
+                            <div class="input-group input-group-sm">
+                                <input type="text" class="form-control" placeholder="Filter by message, author, sha..."
+                                       [(ngModel)]="filterText" (ngModelChange)="applyFilter()">
+                                <div class="input-group-append" *ngIf="filterText">
+                                    <button aria-label="Clear the filter" class="btn btn-outline-secondary" type="button" (click)="clearFilter()">
+                                        <i class="fas fa-times" style="font-size: 10px;"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            <small class="text-muted d-block mt-1">
+                                <span class="font-weight-bold">{{ visibleItems.length }}</span> version{{ visibleItems.length === 1 ? '' : 's' }}
+                                <span *ngIf="history?.commitsScanned" class="ml-1">· {{ history.commitsScanned }} commit{{ history.commitsScanned === 1 ? '' : 's' }} scanned</span>
+                            </small>
+                        </div>
+
+                        <div class="gih-list-body">
+                            <div *ngFor="let item of visibleItems; trackBy: trackByIndex"
+                                 class="gih-item" [class.gih-selected]="selected === item"
+                                 (click)="select(item)">
+                                <span class="gih-dot" [class.gih-dot-db]="item.isDatabase" [class.gih-dot-deleted]="item.isDeleted"></span>
+
+                                <div class="d-flex align-items-start">
+                                    <div class="flex-grow-1" style="min-width: 0;">
+                                        <div class="gih-item-title" [class.text-success]="item.isDatabase"
+                                             [pTooltip]="item.fullMessage" tooltipStyleClass="p-tooltip-commit-message"
+                                             tooltipPosition="right" [showDelay]="300">{{ item.title }}</div>
+                                        <div class="gih-item-meta text-truncate">
+                                            <span *ngIf="item.shortOid" class="gih-oid text-info mr-1">{{ item.shortOid }}</span>
+                                            <span *ngIf="item.subTitle">{{ item.subTitle }}</span>
+                                            <span *ngIf="item.date" [pTooltip]="item.date | moment" tooltipPosition="right"> · {{ getRelativeTime(item.date) }}</span>
+                                        </div>
+                                        <div class="gih-item-meta mt-1">
+                                            <span *ngIf="item.isDatabase && history?.isGitConfigured && history?.hasUncommittedChanges" class="gih-badge gih-badge-warning mr-1">UNCOMMITTED</span>
+                                            <span *ngIf="item.isDatabase && history?.isGitConfigured && !history?.hasUncommittedChanges" class="gih-badge mr-1">IN SYNC</span>
+                                            <span *ngIf="item.isDeleted" class="gih-badge gih-badge-danger mr-1">DELETED</span>
+                                            <span *ngIf="item.isMerge" class="gih-badge mr-1">MERGE</span>
+                                            <span *ngIf="pinned === item" class="gih-badge mr-1">BASE</span>
+                                            <span *ngIf="item.stats?.additions" class="text-success mr-1">+{{ item.stats.additions }}</span>
+                                            <span *ngIf="item.stats?.deletions" class="text-danger">-{{ item.stats.deletions }}</span>
+                                        </div>
+                                    </div>
+
+                                    <div class="gih-item-actions ml-1">
+                                        <i class="fas fa-thumbtack fa-fw cursor-pointer"
+                                           [ngClass]="pinned === item ? 'text-warning' : 'text-muted'"
+                                           [pTooltip]="pinned === item ? 'Stop comparing against this version' : 'Compare the other versions against this one'"
+                                           tooltipPosition="left"
+                                           (click)="pin($event, item)"></i>
+
+                                        <i *ngIf="isRevertAvailable(item)"
+                                           class="fas fa-history fa-fw fa-rotate-90 text-warning cursor-pointer ml-1"
+                                           pTooltip="Revert the database to this version" tooltipPosition="left"
+                                           sava-no-dbl-click
+                                           (click)="revertToVersion($event, item)"></i>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div *ngIf="!visibleItems.length && !loading.form" class="text-center text-muted p-3">
+                                <small><i class="fas fa-search fa-fw mr-1"></i>No version matches the filter.</small>
+                            </div>
+
+                            <div *ngIf="history && !history.isHistoryComplete" class="p-2 text-center">
+                                <button class="btn btn-sm btn-outline-secondary" type="button" (click)="loadMore()" sava-no-dbl-click>
+                                    <i class="fas fa-angle-double-down fa-fw mr-1"></i>Load older versions
+                                </button>
+                                <small class="text-muted d-block mt-1">Last {{ history.depth }} commits of the branch were read.</small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ───────── Selected version ───────── -->
+                    <div class="gih-detail">
+                        <!-- One tab per file the item is stored as, whatever the kind of the item happens to be. -->
+                        <div class="gih-files" *ngIf="visibleFiles.length">
+                            <span *ngFor="let file of visibleFiles" class="gih-file"
+                                  [class.gih-file-active]="filePath === file.path"
+                                  [pTooltip]="file.path" tooltipPosition="bottom" [showDelay]="400"
+                                  (click)="setFilePath(file.path)">
+                                <i class="fa-fw mr-1" [ngClass]="file.isRow ? 'fas fa-file-alt' : 'fas fa-file-code'"></i>{{ file.isRow ? 'Row' : file.label }}
+                                <i *ngIf="visibleFiles.length > 1" class="fas fa-times gih-file-close ml-2"
+                                   pTooltip="Close this tab" tooltipPosition="bottom" [showDelay]="400"
+                                   (click)="closeFile($event, file)"></i>
+                            </span>
+                        </div>
+
+                        <div class="gih-toolbar">
+                            <div class="btn-group btn-group-sm" role="group">
+                                <button type="button" class="btn" [ngClass]="view === EGitHistoryView.DIFF ? 'btn-primary' : 'btn-outline-secondary'"
+                                        (click)="setView(EGitHistoryView.DIFF)">
+                                    <i class="fas fa-not-equal fa-fw mr-1"></i>Changes
+                                </button>
+                                <button type="button" class="btn" [ngClass]="view === EGitHistoryView.CONTENT ? 'btn-primary' : 'btn-outline-secondary'"
+                                        (click)="setView(EGitHistoryView.CONTENT)">
+                                    <i class="fas fa-align-left fa-fw mr-1"></i>Full version
+                                </button>
+                            </div>
+
+                            <ng-container *ngIf="view === EGitHistoryView.DIFF">
+                                <small class="text-muted">Compare with</small>
+                                <div class="btn-group btn-group-sm" role="group">
+                                    <button type="button" class="btn" [ngClass]="compareBase === EGitHistoryCompareBase.PREVIOUS ? 'btn-primary' : 'btn-outline-secondary'"
+                                            pTooltip="The version right below the selected one" (click)="setCompareBase(EGitHistoryCompareBase.PREVIOUS)">Previous</button>
+                                    <button type="button" class="btn" [ngClass]="compareBase === EGitHistoryCompareBase.DATABASE ? 'btn-primary' : 'btn-outline-secondary'"
+                                            pTooltip="The version which is live in the database" (click)="setCompareBase(EGitHistoryCompareBase.DATABASE)">Database</button>
+                                    <button *ngIf="pinned" type="button" class="btn" [ngClass]="compareBase === EGitHistoryCompareBase.PINNED ? 'btn-primary' : 'btn-outline-secondary'"
+                                            pTooltip="The version pinned in the list" (click)="setCompareBase(EGitHistoryCompareBase.PINNED)">{{ getLabel(pinned) }}</button>
+                                </div>
+                                <button class="btn btn-sm btn-outline-secondary" type="button"
+                                        [pTooltip]="isSideBySide ? 'Show the changes inlined in one editor' : 'Show the changes side by side'"
+                                        (click)="toggleDiffLayout()">
+                                    <i class="fas fa-fw" [ngClass]="isSideBySide ? 'fa-grip-lines' : 'fa-columns'"></i>
+                                </button>
+
+                                <small class="text-muted mr-auto">
+                                    <span class="gih-oid">{{ getLabel(baseItem) }}</span> ▸ <span class="gih-oid">{{ getLabel(selected) }}</span>
+                                </small>
+                            </ng-container>
+                            <span *ngIf="view === EGitHistoryView.CONTENT" class="mr-auto"></span>
+
+                            <button class="btn btn-sm btn-outline-secondary" type="button" pTooltip="Copy this version" tooltipPosition="left"
+                                    [disabled]="!selected" (click)="copyContent()">
+                                <i class="far fa-copy fa-fw"></i>
+                            </button>
+                            <button *ngIf="config?.onRestore" class="btn btn-sm btn-outline-secondary" type="button"
+                                    pTooltip="Load this version into the editor without saving" tooltipPosition="left"
+                                    [disabled]="!isRestoreAvailable" (click)="restoreIntoEditor()" sava-no-dbl-click>
+                                <i class="fas fa-file-import fa-fw"></i>
+                            </button>
+                            <button class="btn btn-sm btn-warning" type="button"
+                                    pTooltip="Revert the database to this version. It is written into the database only — review it and push it to git when you are happy with it."
+                                    tooltipPosition="left"
+                                    [disabled]="!isRevertAvailable(selected)" (click)="revertToVersion($event, selected)" sava-no-dbl-click>
+                                <i class="fas fa-history fa-fw fa-rotate-90 mr-1"></i>Revert
+                            </button>
+                        </div>
+
+                        <!-- Commit details of the selected version -->
+                        <div class="gih-commit-bar" *ngIf="selected">
+                            <div class="d-flex align-items-start">
+                                <div class="flex-grow-1" style="min-width: 0;">
+                                    <div class="gih-commit-message"
+                                         [pTooltip]="selected.fullMessage" tooltipStyleClass="p-tooltip-commit-message"
+                                         tooltipPosition="bottom" [showDelay]="300">{{ selected.title }}</div>
+                                    <div class="text-muted mt-1">
+                                        <ng-container *ngIf="!selected.isDatabase">
+                                            <span class="gih-oid text-info">{{ selected.version.oid }}</span>
+                                            <span *ngIf="selected.subTitle"> · {{ selected.subTitle }}</span>
+                                            <span *ngIf="selected.version.authorEmail"> &lt;{{ selected.version.authorEmail }}&gt;</span>
+                                            <span *ngIf="selected.date"> · {{ selected.date | moment }}</span>
+                                        </ng-container>
+                                        <ng-container *ngIf="selected.isDatabase">
+                                            The version which is live in the database right now.
+                                        </ng-container>
+                                    </div>
+                                </div>
+                                <small class="text-muted gih-oid ml-2" style="flex-shrink: 0;"
+                                       [pTooltip]="history?.folderPath + '/' + filePath" tooltipPosition="left">
+                                    {{ history?.folderPath }}/{{ filePath }}
+                                </small>
+                            </div>
+                        </div>
+
+                        <div *ngIf="history && !history.isGitConfigured" class="gih-empty text-muted">
+                            <i class="fas fa-exclamation-triangle fa-fw mr-1 text-warning"></i>
+                            No git repository is configured, so only the database version is shown here.
+                        </div>
+
+                        <div *ngIf="history?.isGitConfigured && !history?.versions?.length" class="gih-empty text-muted">
+                            <i class="fas fa-info-circle fa-fw mr-1"></i>
+                            This item is not in the last {{ history.depth }} commit(s) of
+                            <span class="text-info">{{ history.branch }}</span>. Push it to git, or load the older versions to look further back.
+                        </div>
+
+                        <div *ngIf="selected?.isDeleted" class="gih-empty text-muted">
+                            <i class="fas fa-trash-alt fa-fw mr-1 text-danger"></i>
+                            The item was deleted by this commit, so it has no files here.
+                        </div>
+
+                        <div *ngIf="selected?.isContentOmitted" class="gih-empty text-muted">
+                            <i class="fas fa-exclamation-triangle fa-fw mr-1 text-warning"></i>
+                            The history of this item grew past what fits in one response, so this version was listed without its
+                            content. Read it with a smaller depth to bring it back.
+                        </div>
+
+                        <div *ngIf="selected && !selected.isDeleted && !selected.isContentOmitted && !isFileInVersion(selected)" class="gih-empty text-muted">
+                            <i class="fas fa-info-circle fa-fw mr-1"></i>
+                            <span class="gih-oid">{{ filePath }}</span> is not part of this version.
+                        </div>
+
+                        <div class="gih-editor">
+                            <app-monaco-editor *ngIf="isEditorLoaded" #editorC
+                                               [editorOptions]="editorOptions"
+                                               (editorGenerated)="editorGenerated()"></app-monaco-editor>
+                        </div>
+                    </div>
+                </div>
+
+                <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+        </div>
+    </div>
+</div>

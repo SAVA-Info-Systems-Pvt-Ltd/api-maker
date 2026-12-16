@@ -1,0 +1,1108 @@
+{
+ "sorted": [
+  {
+   "input": {},
+   "sorted": {},
+   "sortedJson": "{}",
+   "withoutValues": {},
+   "withoutValuesJson": "{}",
+   "hashWithoutValues": "3938",
+   "hashWithValues": "3938"
+  },
+  {
+   "input": {
+    "b": 1,
+    "a": 2
+   },
+   "sorted": {
+    "a": 2,
+    "b": 1
+   },
+   "sortedJson": "{\"a\":2,\"b\":1}",
+   "withoutValues": {
+    "a": "",
+    "b": ""
+   },
+   "withoutValuesJson": "{\"a\":\"\",\"b\":\"\"}",
+   "hashWithoutValues": "-96270197",
+   "hashWithValues": "-529368944"
+  },
+  {
+   "input": {
+    "a": [
+     3,
+     1,
+     2
+    ]
+   },
+   "sorted": {
+    "a": [
+     1,
+     2,
+     3
+    ]
+   },
+   "sortedJson": "{\"a\":[1,2,3]}",
+   "withoutValues": {
+    "a": ""
+   },
+   "withoutValuesJson": "{\"a\":\"\"}",
+   "hashWithoutValues": "-1757117717",
+   "hashWithValues": "-683982315"
+  },
+  {
+   "input": {
+    "a": [
+     10,
+     9,
+     1,
+     100
+    ]
+   },
+   "sorted": {
+    "a": [
+     1,
+     10,
+     100,
+     9
+    ]
+   },
+   "sortedJson": "{\"a\":[1,10,100,9]}",
+   "withoutValues": {
+    "a": ""
+   },
+   "withoutValuesJson": "{\"a\":\"\"}",
+   "hashWithoutValues": "-1757117717",
+   "hashWithValues": "826604415"
+  },
+  {
+   "input": {
+    "a": [
+     "b",
+     "a",
+     "B"
+    ]
+   },
+   "sorted": {
+    "a": [
+     "B",
+     "a",
+     "b"
+    ]
+   },
+   "sortedJson": "{\"a\":[\"B\",\"a\",\"b\"]}",
+   "withoutValues": {
+    "a": ""
+   },
+   "withoutValuesJson": "{\"a\":\"\"}",
+   "hashWithoutValues": "-1757117717",
+   "hashWithValues": "-620940762"
+  },
+  {
+   "input": {
+    "a": [
+     true,
+     false,
+     null,
+     1,
+     "x"
+    ]
+   },
+   "sorted": {
+    "a": [
+     1,
+     false,
+     null,
+     true,
+     "x"
+    ]
+   },
+   "sortedJson": "{\"a\":[1,false,null,true,\"x\"]}",
+   "withoutValues": {
+    "a": ""
+   },
+   "withoutValuesJson": "{\"a\":\"\"}",
+   "hashWithoutValues": "-1757117717",
+   "hashWithValues": "445483210"
+  },
+  {
+   "input": {
+    "x": {
+     "b": 1,
+     "a": 2
+    }
+   },
+   "sorted": {
+    "x": {
+     "a": 2,
+     "b": 1
+    }
+   },
+   "sortedJson": "{\"x\":{\"a\":2,\"b\":1}}",
+   "withoutValues": {
+    "x": {
+     "a": "",
+     "b": ""
+    }
+   },
+   "withoutValuesJson": "{\"x\":{\"a\":\"\",\"b\":\"\"}}",
+   "hashWithoutValues": "-388719173",
+   "hashWithValues": "986657942"
+  },
+  {
+   "input": {
+    "$or": [
+     {
+      "b": 1
+     },
+     {
+      "a": 2
+     }
+    ],
+    "z": 1
+   },
+   "sorted": {
+    "$or": [
+     {
+      "b": 1
+     },
+     {
+      "a": 2
+     }
+    ],
+    "z": 1
+   },
+   "sortedJson": "{\"$or\":[{\"b\":1},{\"a\":2}],\"z\":1}",
+   "withoutValues": {
+    "$or": [
+     {
+      "b": ""
+     },
+     {
+      "a": ""
+     }
+    ],
+    "z": ""
+   },
+   "withoutValuesJson": "{\"$or\":[{\"b\":\"\"},{\"a\":\"\"}],\"z\":\"\"}",
+   "hashWithoutValues": "1511607668",
+   "hashWithValues": "-1591361864"
+  },
+  {
+   "input": {
+    "$and": [
+     {
+      "y": [
+       2,
+       1
+      ]
+     }
+    ],
+    "k": "v"
+   },
+   "sorted": {
+    "$and": [
+     {
+      "y": [
+       1,
+       2
+      ]
+     }
+    ],
+    "k": "v"
+   },
+   "sortedJson": "{\"$and\":[{\"y\":[1,2]}],\"k\":\"v\"}",
+   "withoutValues": {
+    "$and": [
+     {
+      "y": ""
+     }
+    ],
+    "k": ""
+   },
+   "withoutValuesJson": "{\"$and\":[{\"y\":\"\"}],\"k\":\"\"}",
+   "hashWithoutValues": "-1218353071",
+   "hashWithValues": "1749159740"
+  },
+  {
+   "input": {
+    "a": {
+     "$oid": "608ea15e890e0c4d20101a4d"
+    }
+   },
+   "sorted": {
+    "a": {
+     "$oid": "608ea15e890e0c4d20101a4d"
+    }
+   },
+   "sortedJson": "{\"a\":\"608ea15e890e0c4d20101a4d\"}",
+   "withoutValues": {
+    "a": ""
+   },
+   "withoutValuesJson": "{\"a\":\"\"}",
+   "hashWithoutValues": "-1757117717",
+   "hashWithValues": "-611310392"
+  },
+  {
+   "input": {
+    "a": {
+     "$date": "2026-10-06T10:00:00.000Z"
+    }
+   },
+   "sorted": {
+    "a": {
+     "$date": "2026-10-06T10:00:00.000Z"
+    }
+   },
+   "sortedJson": "{\"a\":\"2026-10-06T10:00:00.000Z\"}",
+   "withoutValues": {
+    "a": ""
+   },
+   "withoutValuesJson": "{\"a\":\"\"}",
+   "hashWithoutValues": "-1757117717",
+   "hashWithValues": "332430297"
+  },
+  {
+   "input": {
+    "a": {}
+   },
+   "sorted": {
+    "a": {}
+   },
+   "sortedJson": "{\"a\":{}}",
+   "withoutValues": {
+    "a": ""
+   },
+   "withoutValuesJson": "{\"a\":\"\"}",
+   "hashWithoutValues": "-1757117717",
+   "hashWithValues": "-1757029367"
+  },
+  {
+   "input": {
+    "a": ""
+   },
+   "sorted": {
+    "a": ""
+   },
+   "sortedJson": "{\"a\":\"\"}",
+   "withoutValues": {
+    "a": ""
+   },
+   "withoutValuesJson": "{\"a\":\"\"}",
+   "hashWithoutValues": "-1757117717",
+   "hashWithValues": "-1757117717"
+  },
+  {
+   "input": {
+    "a": 0
+   },
+   "sorted": {
+    "a": 0
+   },
+   "sortedJson": "{\"a\":0}",
+   "withoutValues": {
+    "a": ""
+   },
+   "withoutValuesJson": "{\"a\":\"\"}",
+   "hashWithoutValues": "-1757117717",
+   "hashWithValues": "-1442154017"
+  },
+  {
+   "input": {
+    "a": null
+   },
+   "sorted": {
+    "a": null
+   },
+   "sortedJson": "{\"a\":null}",
+   "withoutValues": {
+    "a": ""
+   },
+   "withoutValuesJson": "{\"a\":\"\"}",
+   "hashWithoutValues": "-1757117717",
+   "hashWithValues": "-595331324"
+  },
+  {
+   "input": {
+    "9": 2,
+    "10": 1,
+    "b": 3,
+    "a": 4
+   },
+   "sorted": {
+    "9": 2,
+    "10": 1,
+    "a": 4,
+    "b": 3
+   },
+   "sortedJson": "{\"9\":2,\"10\":1,\"a\":4,\"b\":3}",
+   "withoutValues": {
+    "9": "",
+    "10": "",
+    "a": "",
+    "b": ""
+   },
+   "withoutValuesJson": "{\"9\":\"\",\"10\":\"\",\"a\":\"\",\"b\":\"\"}",
+   "hashWithoutValues": "-1211077179",
+   "hashWithValues": "-612942303"
+  },
+  {
+   "input": {
+    "é": 1,
+    "z": 2,
+    "Z": 3
+   },
+   "sorted": {
+    "Z": 3,
+    "z": 2,
+    "é": 1
+   },
+   "sortedJson": "{\"Z\":3,\"z\":2,\"é\":1}",
+   "withoutValues": {
+    "Z": "",
+    "z": "",
+    "é": ""
+   },
+   "withoutValuesJson": "{\"Z\":\"\",\"z\":\"\",\"é\":\"\"}",
+   "hashWithoutValues": "-1278547389",
+   "hashWithValues": "-2041318951"
+  },
+  {
+   "input": [
+    {
+     "b": 1,
+     "a": 2
+    },
+    "text",
+    5
+   ],
+   "sorted": [
+    {
+     "a": 2,
+     "b": 1
+    },
+    "text",
+    5
+   ],
+   "sortedJson": "[{\"a\":2,\"b\":1},\"text\",5]",
+   "withoutValues": [
+    {
+     "a": "",
+     "b": ""
+    },
+    "text",
+    5
+   ],
+   "withoutValuesJson": "[{\"a\":\"\",\"b\":\"\"},\"text\",5]",
+   "hashWithoutValues": "1515379077",
+   "hashWithValues": "1958413450"
+  },
+  {
+   "input": {
+    "status": "paid",
+    "customer_id": 7
+   },
+   "sorted": {
+    "customer_id": 7,
+    "status": "paid"
+   },
+   "sortedJson": "{\"customer_id\":7,\"status\":\"paid\"}",
+   "withoutValues": {
+    "customer_id": "",
+    "status": ""
+   },
+   "withoutValuesJson": "{\"customer_id\":\"\",\"status\":\"\"}",
+   "hashWithoutValues": "206356048",
+   "hashWithValues": "-1112491009"
+  }
+ ],
+ "conditions": [
+  {
+   "criteria": {
+    "status": "x",
+    "count": 1
+   },
+   "row": {
+    "status": "a",
+    "count": 5,
+    "other": 1
+   },
+   "output": {
+    "status": "a",
+    "count": 5
+   },
+   "outputJson": "{\"status\":\"a\",\"count\":5}",
+   "hash": "713797831"
+  },
+  {
+   "criteria": {
+    "status": "x",
+    "missing": 1
+   },
+   "row": {
+    "status": "a"
+   },
+   "output": {
+    "status": "a"
+   },
+   "outputJson": "{\"status\":\"a\"}",
+   "hash": "1490570411"
+  },
+  {
+   "criteria": {
+    "tags": ""
+   },
+   "row": {
+    "tags": [
+     "b",
+     "a",
+     "c"
+    ]
+   },
+   "output": {
+    "tags": [
+     "a",
+     "b",
+     "c"
+    ]
+   },
+   "outputJson": "{\"tags\":[\"a\",\"b\",\"c\"]}",
+   "hash": "1125630795"
+  },
+  {
+   "criteria": {
+    "status": "x"
+   },
+   "row": null,
+   "output": {},
+   "outputJson": "{}",
+   "hash": "3938"
+  },
+  {
+   "criteria": {},
+   "row": {
+    "a": 1
+   },
+   "output": {},
+   "outputJson": "{}",
+   "hash": "3938"
+  },
+  {
+   "criteria": {
+    "id": ""
+   },
+   "row": {
+    "id": {
+     "$oid": "608ea15e890e0c4d20101a4d"
+    }
+   },
+   "output": {
+    "id": {
+     "$oid": "608ea15e890e0c4d20101a4d"
+    }
+   },
+   "outputJson": "{\"id\":\"608ea15e890e0c4d20101a4d\"}",
+   "hash": "-939077216"
+  },
+  {
+   "criteria": {
+    "n": 0,
+    "s": "z"
+   },
+   "row": {
+    "s": "q",
+    "n": 3
+   },
+   "output": {
+    "n": 3,
+    "s": "q"
+   },
+   "outputJson": "{\"n\":3,\"s\":\"q\"}",
+   "hash": "1553367307"
+  }
+ ],
+ "keys": [
+  {
+   "event": {
+    "eventType": "INSTANCES",
+    "instance": "mongodb",
+    "database": "inventory",
+    "collection": "customers",
+    "apiName": "SCHEMA_POST"
+   },
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST"
+  },
+  {
+   "event": {
+    "eventType": "INSTANCES",
+    "instance": "mongodb",
+    "database": "inventory",
+    "collection": "customers",
+    "apiName": "SCHEMA_POST"
+   },
+   "without": "-12",
+   "withValues": "345",
+   "guid": "g1",
+   "eventId": "e1",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:-12:345:g1:e1",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:-12:345:g1:e1"
+  },
+  {
+   "event": {
+    "eventType": "INSTANCES",
+    "instance": "mongodb",
+    "database": "inventory",
+    "collection": "customers",
+    "apiName": "SCHEMA_POST"
+   },
+   "without": "0",
+   "withValues": "",
+   "eventId": "e2",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:0:e2",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:0:e2"
+  },
+  {
+   "event": {
+    "eventType": "CUSTOM_APIS",
+    "apiName": "getOrders"
+   },
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-api:getOrders",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-api:getOrders"
+  },
+  {
+   "event": {
+    "eventType": "CUSTOM_APIS",
+    "apiName": "getOrders"
+   },
+   "without": "-12",
+   "withValues": "345",
+   "guid": "g1",
+   "eventId": "e1",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-api:getOrders:-12:345:g1:e1",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-api:getOrders:-12:345:g1:e1"
+  },
+  {
+   "event": {
+    "eventType": "CUSTOM_APIS",
+    "apiName": "getOrders"
+   },
+   "without": "0",
+   "withValues": "",
+   "eventId": "e2",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-api:getOrders:0:e2",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-api:getOrders:0:e2"
+  },
+  {
+   "event": {
+    "eventType": "SYSTEM_APIS",
+    "apiName": "HASH_DATA"
+   },
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:system-api:HASH_DATA",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:system-api:HASH_DATA"
+  },
+  {
+   "event": {
+    "eventType": "SYSTEM_APIS",
+    "apiName": "HASH_DATA"
+   },
+   "without": "-12",
+   "withValues": "345",
+   "guid": "g1",
+   "eventId": "e1",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:system-api:HASH_DATA:-12:345:g1:e1",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:system-api:HASH_DATA:-12:345:g1:e1"
+  },
+  {
+   "event": {
+    "eventType": "SYSTEM_APIS",
+    "apiName": "HASH_DATA"
+   },
+   "without": "0",
+   "withValues": "",
+   "eventId": "e2",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:system-api:HASH_DATA:0:e2",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:system-api:HASH_DATA:0:e2"
+  },
+  {
+   "event": {
+    "eventType": "CUSTOM_WS_EVENTS",
+    "apiName": "orderPlaced"
+   },
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-ws-event:orderPlaced",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-ws-event:orderPlaced"
+  },
+  {
+   "event": {
+    "eventType": "CUSTOM_WS_EVENTS",
+    "apiName": "orderPlaced"
+   },
+   "without": "-12",
+   "withValues": "345",
+   "guid": "g1",
+   "eventId": "e1",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-ws-event:orderPlaced:-12:345:g1:e1",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-ws-event:orderPlaced:-12:345:g1:e1"
+  },
+  {
+   "event": {
+    "eventType": "CUSTOM_WS_EVENTS",
+    "apiName": "orderPlaced"
+   },
+   "without": "0",
+   "withValues": "",
+   "eventId": "e2",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-ws-event:orderPlaced:0:e2",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-ws-event:orderPlaced:0:e2"
+  },
+  {
+   "event": {
+    "eventType": "LOCAL_CLIENT_SYNC_EVENTS"
+   },
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:ws-local-client-sync",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:ws-local-client-sync"
+  },
+  {
+   "event": {
+    "eventType": "LOCAL_CLIENT_SYNC_EVENTS"
+   },
+   "without": "-12",
+   "withValues": "345",
+   "guid": "g1",
+   "eventId": "e1",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:ws-local-client-sync:g1",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:ws-local-client-sync:g1"
+  },
+  {
+   "event": {
+    "eventType": "LOCAL_CLIENT_SYNC_EVENTS"
+   },
+   "without": "0",
+   "withValues": "",
+   "eventId": "e2",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:ws-local-client-sync",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:ws-local-client-sync"
+  },
+  {
+   "event": {
+    "eventType": "BROWSER_CLIENT_SYNC_EVENTS"
+   },
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:ws-browser-client-sync",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:ws-browser-client-sync"
+  },
+  {
+   "event": {
+    "eventType": "BROWSER_CLIENT_SYNC_EVENTS"
+   },
+   "without": "-12",
+   "withValues": "345",
+   "guid": "g1",
+   "eventId": "e1",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:ws-browser-client-sync:g1",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:ws-browser-client-sync:g1"
+  },
+  {
+   "event": {
+    "eventType": "BROWSER_CLIENT_SYNC_EVENTS"
+   },
+   "without": "0",
+   "withValues": "",
+   "eventId": "e2",
+   "clients": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:ws-browser-client-sync",
+   "conditions": "AM:important:ws:con:608ea15e890e0c4d20101a4d:ws-browser-client-sync"
+  }
+ ],
+ "cases": [
+  {
+   "name": "a table with a condition and a select",
+   "registrations": [
+    {
+     "onEvent": {
+      "eventType": "INSTANCES",
+      "instance": "mongodb",
+      "database": "inventory",
+      "collection": "customers",
+      "apiName": "SCHEMA_POST",
+      "condition": {
+       "criteria": {
+        "status": "paid"
+       }
+      },
+      "select": "name,-_id",
+      "getEventData": true
+     },
+     "guid": "g1",
+     "eventId": "e1",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:1710649036:403361304:g1:e1",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:1710649036"
+    },
+    {
+     "onEvent": {
+      "eventType": "INSTANCES",
+      "instance": "mongodb",
+      "database": "inventory",
+      "collection": "customers",
+      "apiName": "SCHEMA_POST",
+      "condition": {
+       "criteria": {
+        "status": "new"
+       }
+      },
+      "getEventData": true
+     },
+     "guid": "g2",
+     "eventId": "e2",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:1710649036:-2066914710:g2:e2",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:1710649036"
+    },
+    {
+     "onEvent": {
+      "eventType": "INSTANCES",
+      "instance": "mongodb",
+      "database": "inventory",
+      "collection": "customers",
+      "apiName": "SCHEMA_POST"
+     },
+     "guid": "g3",
+     "eventId": "e3",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:3938:3938:g3:e3",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:3938"
+    }
+   ],
+   "hit": {
+    "apiCategory": "INSTANCES",
+    "instance": "mongodb",
+    "database": "inventory",
+    "collection": "customers",
+    "apiId": "SCHEMA_POST",
+    "data": [
+     {
+      "_id": 1,
+      "name": "A",
+      "status": "paid",
+      "tags": [
+       "b",
+       "a"
+      ]
+     },
+     {
+      "_id": 2,
+      "name": "B",
+      "status": "new"
+     }
+    ]
+   },
+   "listeners": 3,
+   "published": [
+    {
+     "channel": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:1710649036:403361304:g1:e1",
+     "message": "{\"type\":\"NOTIFICATION\",\"response\":{\"eventId\":\"e1\",\"eventData\":[{\"name\":\"A\"},{\"name\":\"B\"}]}}"
+    },
+    {
+     "channel": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:1710649036:-2066914710:g2:e2",
+     "message": "{\"type\":\"NOTIFICATION\",\"response\":{\"eventId\":\"e2\",\"eventData\":[{\"_id\":1,\"name\":\"A\",\"status\":\"paid\",\"tags\":[\"b\",\"a\"]},{\"_id\":2,\"name\":\"B\",\"status\":\"new\"}]}}"
+    },
+    {
+     "channel": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_POST:3938:3938:g3:e3",
+     "message": "{\"type\":\"NOTIFICATION\",\"response\":{\"eventId\":\"e3\"}}"
+    }
+   ]
+  },
+  {
+   "name": "select excluding fields",
+   "registrations": [
+    {
+     "onEvent": {
+      "eventType": "INSTANCES",
+      "instance": "mongodb",
+      "database": "inventory",
+      "collection": "customers",
+      "apiName": "SCHEMA_PUT",
+      "select": {
+       "name": -1,
+       "status": 0,
+       "x": 0
+      },
+      "getEventData": true
+     },
+     "guid": "g1",
+     "eventId": "e1",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_PUT:3938:3938:g1:e1",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_PUT:3938"
+    },
+    {
+     "onEvent": {
+      "eventType": "INSTANCES",
+      "instance": "mongodb",
+      "database": "inventory",
+      "collection": "customers",
+      "apiName": "SCHEMA_PUT",
+      "select": {
+       "name": 1,
+       "status": 0
+      },
+      "getEventData": true
+     },
+     "guid": "g2",
+     "eventId": "e2",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_PUT:3938:3938:g2:e2",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_PUT:3938"
+    }
+   ],
+   "hit": {
+    "apiCategory": "INSTANCES",
+    "instance": "mongodb",
+    "database": "inventory",
+    "collection": "customers",
+    "apiId": "SCHEMA_PUT",
+    "data": {
+     "_id": 1,
+     "name": "A",
+     "status": "paid",
+     "x": 9
+    }
+   },
+   "listeners": 2,
+   "published": [
+    {
+     "channel": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_PUT:3938:3938:g1:e1",
+     "message": "{\"type\":\"NOTIFICATION\",\"response\":{\"eventId\":\"e1\",\"eventData\":{\"_id\":1,\"name\":\"A\"}}}"
+    },
+    {
+     "channel": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_PUT:3938:3938:g2:e2",
+     "message": "{\"type\":\"NOTIFICATION\",\"response\":{\"eventId\":\"e2\",\"eventData\":{\"name\":\"A\"}}}"
+    }
+   ]
+  },
+  {
+   "name": "an empty answer notifies the clients without a condition",
+   "registrations": [
+    {
+     "onEvent": {
+      "eventType": "INSTANCES",
+      "instance": "mongodb",
+      "database": "inventory",
+      "collection": "customers",
+      "apiName": "SCHEMA_GET_ALL",
+      "getEventData": true
+     },
+     "guid": "g1",
+     "eventId": "e1",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_GET_ALL:3938:3938:g1:e1",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_GET_ALL:3938"
+    },
+    {
+     "onEvent": {
+      "eventType": "INSTANCES",
+      "instance": "mongodb",
+      "database": "inventory",
+      "collection": "customers",
+      "apiName": "SCHEMA_GET_ALL",
+      "condition": {
+       "criteria": {
+        "a": 1
+       }
+      },
+      "getEventData": true
+     },
+     "guid": "g2",
+     "eventId": "e2",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_GET_ALL:-1757117717:-1442153986:g2:e2",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_GET_ALL:-1757117717"
+    }
+   ],
+   "hit": {
+    "apiCategory": "INSTANCES",
+    "instance": "mongodb",
+    "database": "inventory",
+    "collection": "customers",
+    "apiId": "SCHEMA_GET_ALL",
+    "data": []
+   },
+   "listeners": 1,
+   "published": [
+    {
+     "channel": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:instance-api:mongodb:inventory:customers:SCHEMA_GET_ALL:3938:3938:g1:e1",
+     "message": "{\"type\":\"NOTIFICATION\",\"response\":{\"eventId\":\"e1\",\"eventData\":[{}]}}"
+    }
+   ]
+  },
+  {
+   "name": "a custom API",
+   "registrations": [
+    {
+     "onEvent": {
+      "eventType": "CUSTOM_APIS",
+      "apiName": "getOrders",
+      "condition": {
+       "criteria": {
+        "region": [
+         "b",
+         "a"
+        ]
+       }
+      },
+      "getEventData": true
+     },
+     "guid": "g1",
+     "eventId": "e1",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-api:getOrders:1036265738:-131723247:g1:e1",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-api:getOrders:1036265738"
+    },
+    {
+     "onEvent": {
+      "eventType": "CUSTOM_APIS",
+      "apiName": "getOrders"
+     },
+     "guid": "g2",
+     "eventId": "e2",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-api:getOrders:3938:3938:g2:e2",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-api:getOrders:3938"
+    }
+   ],
+   "hit": {
+    "apiCategory": "CUSTOM_APIS",
+    "apiName": "getOrders",
+    "data": {
+     "region": [
+      "a",
+      "b"
+     ],
+     "total": 3
+    }
+   },
+   "listeners": 2,
+   "published": [
+    {
+     "channel": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-api:getOrders:1036265738:-131723247:g1:e1",
+     "message": "{\"type\":\"NOTIFICATION\",\"response\":{\"eventId\":\"e1\",\"eventData\":{\"region\":[\"a\",\"b\"],\"total\":3}}}"
+    },
+    {
+     "channel": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-api:getOrders:3938:3938:g2:e2",
+     "message": "{\"type\":\"NOTIFICATION\",\"response\":{\"eventId\":\"e2\"}}"
+    }
+   ]
+  },
+  {
+   "name": "a system API",
+   "registrations": [
+    {
+     "onEvent": {
+      "eventType": "SYSTEM_APIS",
+      "apiName": "HASH_DATA",
+      "getEventData": true
+     },
+     "guid": "g1",
+     "eventId": "e1",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:system-api:HASH_DATA:3938:3938:g1:e1",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:system-api:HASH_DATA:3938"
+    }
+   ],
+   "hit": {
+    "apiCategory": "SYSTEM_APIS",
+    "apiId": "HASH_DATA",
+    "data": "abc"
+   },
+   "listeners": 1,
+   "published": [
+    {
+     "channel": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:system-api:HASH_DATA:3938:3938:g1:e1",
+     "message": "{\"type\":\"NOTIFICATION\",\"response\":{\"eventId\":\"e1\",\"eventData\":\"abc\"}}"
+    }
+   ]
+  },
+  {
+   "name": "a custom web socket event",
+   "registrations": [
+    {
+     "onEvent": {
+      "eventType": "CUSTOM_WS_EVENTS",
+      "apiName": "orderPlaced",
+      "condition": {
+       "criteria": {
+        "orderId": 5
+       }
+      },
+      "getEventData": true
+     },
+     "guid": "g1",
+     "eventId": "e1",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-ws-event:orderPlaced:-955218429:-307907486:g1:e1",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-ws-event:orderPlaced:-955218429"
+    },
+    {
+     "onEvent": {
+      "eventType": "CUSTOM_WS_EVENTS",
+      "apiName": "orderPlaced",
+      "condition": {
+       "criteria": {
+        "orderId": 6
+       }
+      },
+      "getEventData": true
+     },
+     "guid": "g2",
+     "eventId": "e2",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-ws-event:orderPlaced:-955218429:-307907455:g2:e2",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-ws-event:orderPlaced:-955218429"
+    }
+   ],
+   "hit": {
+    "apiCategory": "WEB_SOCKET_EVENT",
+    "apiId": "orderPlaced",
+    "data": {
+     "orderId": 5,
+     "items": 2
+    }
+   },
+   "listeners": 1,
+   "published": [
+    {
+     "channel": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-ws-event:orderPlaced:-955218429:-307907486:g1:e1",
+     "message": "{\"type\":\"NOTIFICATION\",\"response\":{\"eventId\":\"e1\",\"eventData\":{\"orderId\":5,\"items\":2}}}"
+    }
+   ]
+  },
+  {
+   "name": "a kept answer",
+   "registrations": [
+    {
+     "onEvent": {
+      "eventType": "CUSTOM_APIS",
+      "apiName": "cached",
+      "getEventData": true
+     },
+     "guid": "g1",
+     "eventId": "e1",
+     "key": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-api:cached:3938:3938:g1:e1",
+     "conditionKey": "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-api:cached:3938"
+    }
+   ],
+   "hit": {
+    "apiCategory": "CUSTOM_APIS",
+    "apiName": "cached",
+    "kept": "{\"success\":true,\"data\":[{\"x\":1}]}"
+   },
+   "listeners": 1,
+   "published": [
+    {
+     "channel": "AM:important:ws:cli:608ea15e890e0c4d20101a4d:custom-api:cached:3938:3938:g1:e1",
+     "message": "{\"type\":\"NOTIFICATION\",\"response\":{\"eventId\":\"e1\",\"eventData\":[{\"x\":1}]}}"
+    }
+   ]
+  },
+  {
+   "name": "no condition registered",
+   "registrations": [],
+   "hit": {
+    "apiCategory": "CUSTOM_APIS",
+    "apiName": "nobody",
+    "data": {
+     "x": 1
+    }
+   },
+   "listeners": 0,
+   "published": []
+  }
+ ]
+}

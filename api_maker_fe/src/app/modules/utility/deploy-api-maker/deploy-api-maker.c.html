@@ -1,0 +1,261 @@
+<div class="deploy-page" [class.is-running]="started">
+
+    <!-- Header -->
+    <div class="deploy-header">
+        <img [src]="icon('/assets/images/icons/api-maker-deployment.svg')" alt="Upgrade/Downgrade Engine" class="deploy-header-icon"/>
+        <h3 class="deploy-title">Upgrade/Downgrade Engine</h3>
+        <span class="version-badge" title="Currently installed version">
+            <i class="fas fa-check-circle mr-1"></i> Current Version: {{ version }}
+        </span>
+    </div>
+
+    <!-- A container of an image (Docker Hub, or API Maker Launchpad) : the version is the one of the image. The page
+         says how to change it ; the engine refuses an upload there anyway. -->
+    <div *ngIf="selfUpdateRefusal" class="deploy-methods" data-test="deploy-docker">
+        <div class="deploy-card deploy-docker">
+            <div class="deploy-card-head">
+                <span class="deploy-card-badge"><i class="fab fa-docker"></i></span>
+                <div>
+                    <div class="deploy-card-title">{{ updatedByLaunchpad ? 'API Maker Launchpad runs this engine' : 'This engine runs in Docker' }}</div>
+                    <div class="deploy-card-sub" *ngIf="dockerImage">Image <code>{{ dockerImage }}</code></div>
+                </div>
+            </div>
+            <div class="deploy-card-body">
+                <ng-container *ngIf="updatedByLaunchpad; else dockerSteps">
+                    <p class="deploy-docker-text">The version is the version of the image. Choose another version in API Maker Launchpad. Launchpad pulls its image and starts it.</p>
+                </ng-container>
+                <ng-template #dockerSteps>
+                    <p class="deploy-docker-text">The version is the version of the image. To upgrade, pull the new image and start the container again. Your data stays as it is.</p>
+                    <pre class="deploy-docker-cmd" data-test="deploy-docker-cmd">{{ dockerUpgradeCommand }}</pre>
+                </ng-template>
+                <div class="deploy-card-hint">
+                    <i class="fas fa-info-circle mr-1"></i>
+                    <a [href]="dockerDocs" target="_blank" rel="noopener">How to upgrade API Maker in Docker</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Two deployment methods -->
+    <div class="deploy-methods" *ngIf="!selfUpdateRefusal">
+
+        <!-- Method 1: upload a .tgz bundle -->
+        <div class="deploy-card">
+            <div class="deploy-card-head">
+                <span class="deploy-card-badge"><i class="fas fa-file-archive"></i></span>
+                <div>
+                    <div class="deploy-card-title">Upload a bundle</div>
+                    <div class="deploy-card-sub">Install from a local <code>.tgz</code> file.</div>
+                </div>
+            </div>
+
+            <div class="deploy-card-body">
+                <!-- On Upload, uploadBundle sends the file in pieces of 4 MiB, a request each, then asks for its
+                     deployment : no request carries the whole bundle, so its size is only what a server takes. Pieces
+                     the servers have already are not sent again. The deployId ties the live progress below to this upload. -->
+                <p-fileUpload
+                        #bundleUpload
+                        name="files"
+                        [id]="'id_api_maker_deploy_file_upload'"
+                        styleClass="am-fileupload"
+                        chooseIcon="pi pi-upload"
+                        accept=".tgz,.gz,.tar.gz"
+                        [maxFileSize]="maxBundleBytes"
+                        [customUpload]="true"
+                        [multiple]="false"
+                        [disabled]="loading.grid"
+                        (uploadHandler)="uploadBundle($event)"
+                        (onSelect)="tarFileSelected($event)"
+                        chooseLabel="Select .tgz file">
+                </p-fileUpload>
+                <div class="deploy-card-hint"><i class="fas fa-info-circle mr-1"></i> Max size {{ maxBundleMB }}&nbsp;MB · .tgz, .tar.gz · goes on where it stopped</div>
+            </div>
+        </div>
+
+        <!-- divider -->
+        <div class="deploy-or"><span>OR</span></div>
+
+        <!-- Method 2: deploy a published version from NPM -->
+        <div class="deploy-card">
+            <div class="deploy-card-head">
+                <span class="deploy-card-badge"><i class="fab fa-npm"></i></span>
+                <div>
+                    <div class="deploy-card-title">Deploy from NPM</div>
+                    <div class="deploy-card-sub">Pick a published version to install.</div>
+                </div>
+            </div>
+
+            <div class="deploy-card-body">
+                <div class="deploy-npm-row">
+                    <p-dropdown
+                            [options]="versions"
+                            [(ngModel)]="selectedVersion"
+                            appendTo="body"
+                            styleClass="am-version-dropdown"
+                            [style]="{ width: '100%' }"
+                            optionLabel="name"
+                            filterBy="name"
+                            [filter]="true"
+                            [disabled]="loading.grid"
+                            [emptyMessage]="versionsEmpty"
+                            placeholder="Select a version" />
+
+                    <button data-tour="engine-deploy" (click)="deployAPIMakerVersionFromNPM()"
+                            class="btn btn-deploy"
+                            [disabled]="loading.grid || !selectedVersion"
+                            sava-no-dbl-click type="button">
+                        <i class="fas fa-cloud-download-alt mr-1"></i> Deploy
+                    </button>
+                </div>
+                <div class="deploy-card-hint"><i class="fas fa-info-circle mr-1"></i> Installs from the official npm registry.</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ Live deployment panel ══════════════
+         Stays mounted once a deployment has started, so the log is still readable after it ends. -->
+    <div *ngIf="started" class="deploy-live" #livePanel>
+
+        <div class="live-head">
+            <span class="live-head-icon" [class.is-failed]="phase === 'FAILED'">
+                <i class="fas" [ngClass]="{
+                    'fa-cloud-download-alt fa-fw': phase === 'DEPLOYING',
+                    'fa-sync-alt fa-fw fa-spin': phase === 'RESTARTING',
+                    'fa-check fa-fw': phase === 'DONE',
+                    'fa-exclamation-triangle fa-fw': phase === 'FAILED'
+                }"></i>
+            </span>
+            <div class="live-head-text">
+                <div class="live-head-title">{{ headline }}</div>
+                <div class="live-head-sub" [title]="subHeadline">{{ subHeadline }}</div>
+            </div>
+            <div class="live-head-meta">
+                <div class="live-head-pct">{{ overallPercent }}%</div>
+                <div>{{ elapsedLabel }} elapsed</div>
+            </div>
+        </div>
+
+        <div class="live-bar">
+            <div class="live-bar-fill"
+                 [class.is-working]="isBarWorking"
+                 [class.is-failed]="phase === 'FAILED'"
+                 [style.width.%]="overallPercent"></div>
+        </div>
+
+        <!-- The websocket is the only source of live progress; say so rather than looking frozen. -->
+        <div *ngIf="liveFeedMissing" class="live-result is-failed">
+            <i class="fas fa-plug mt-1"></i>
+            <div>
+                No live updates are reaching this page — the websocket connection looks to be down.
+                <b>The deployment is still running</b> and the page will report the result when it finishes.
+            </div>
+        </div>
+
+        <!-- One card per server. They all install in parallel, so they all move at once. -->
+        <div class="live-servers" *ngIf="servers.length">
+            <div class="srv" *ngFor="let srv of servers"
+                 [class.is-running]="srv.status === 'RUNNING'"
+                 [class.is-done]="srv.status === 'DONE'"
+                 [class.is-failed]="srv.status === 'FAILED'">
+                <div class="srv-head">
+                    <span class="srv-dot"></span>
+                    <span class="srv-name" [title]="srv.serverId">{{ srv.serverName }}</span>
+                    <span class="srv-pct">{{ srv.percent }}%</span>
+                </div>
+                <div class="srv-stage" [class.is-error]="srv.status === 'FAILED'"
+                     [title]="srv.error || srv.message">
+                    {{ srv.status === 'FAILED' ? (srv.error || 'Failed') : (srv.message || srv.stageLabel) }}
+                </div>
+                <div class="srv-bar">
+                    <div class="srv-bar-fill" [style.width.%]="srv.percent"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Outcome, once there is one. -->
+        <div *ngIf="phase === 'RESTARTING'" class="live-result is-ok">
+            <i class="fas fa-check-circle mt-1"></i>
+            <div>
+                <b>{{ deployedVersion ? 'Version ' + deployedVersion + ' is installed on every server.' : 'The bundle is installed on every server.' }}</b>
+                <div>
+                    Every backend process is restarting. This page reloads on its own the moment they answer
+                    on the new version — there is no need to refresh it yourself.
+                </div>
+            </div>
+        </div>
+
+        <div *ngIf="phase === 'FAILED'" class="live-result is-failed">
+            <i class="fas fa-times-circle mt-1"></i>
+            <div>
+                <b>{{ resultMessage }}</b>
+                <div *ngIf="resultError">{{ resultError }}</div>
+                <div class="mt-2">
+                    Nothing was restarted. The log below is the full output of the attempt.
+                    <button class="btn btn-sm btn-outline-secondary ml-2" type="button" (click)="dismissPanel()">Close</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Console : streamed deployment output, or the raw server log of that same window ── -->
+        <div class="live-console">
+            <div class="console-bar">
+                <button type="button" class="console-tab" [class.is-active]="consoleTab === 'DEPLOY'"
+                        (click)="selectConsoleTab('DEPLOY')">
+                    <i class="fas fa-stream mr-1"></i> Deployment output
+                </button>
+                <button type="button" class="console-tab" [class.is-active]="consoleTab === 'SERVER'"
+                        (click)="selectConsoleTab('SERVER')">
+                    <i class="fas fa-terminal mr-1"></i> Server logs
+                </button>
+
+                <p-dropdown *ngIf="consoleTab === 'SERVER'"
+                            [options]="serverLogOptions"
+                            [(ngModel)]="selectedLogServerId"
+                            (onChange)="onLogServerChanged()"
+                            appendTo="body"
+                            styleClass="am-log-server-dropdown"
+                            optionLabel="name"
+                            optionValue="value"
+                            placeholder="Select a server"></p-dropdown>
+
+                <i *ngIf="consoleTab === 'SERVER' && loadingServerLog" class="fas fa-circle-notch fa-spin" title="Refreshing"></i>
+                <span *ngIf="consoleTab === 'SERVER' && serverLogNote" class="console-note" [title]="serverLogNote">
+                    <i class="fas fa-info-circle mr-1"></i>{{ serverLogNote }}
+                </span>
+
+                <div class="console-spacer"></div>
+                <label class="console-toggle" title="Keeps the newest output in view. Scrolling up turns it off, scrolling back to the bottom turns it on again.">
+                    <p-inputSwitch [(ngModel)]="follow" (onChange)="onFollowToggled()" styleClass="mr-1"></p-inputSwitch>
+                    Follow output
+                </label>
+            </div>
+
+            <!-- Plain scrollable list rather than an editor : append-only rows keyed by id, so streaming
+                 output never re-creates what is already on screen and the browser keeps the scroll
+                 position steady while the user reads. -->
+            <div class="log-view" #logView>
+                <div class="log-line" *ngFor="let line of logLines; trackBy: trackLogLine"
+                     [class.is-err]="line.err">
+                    <span class="log-time" *ngIf="line.time">{{ line.time }}</span>
+                    <span class="log-src" *ngIf="line.src" [title]="line.src">{{ line.src }}</span>
+                    <span class="log-text">{{ line.text }}</span>
+                </div>
+                <div class="log-empty" *ngIf="!logLines.length">
+                    {{ consoleTab === 'DEPLOY' ? 'Waiting for output…' : (serverLogNote || 'No output yet.') }}
+                </div>
+            </div>
+
+            <!-- Only shown once the user has scrolled away from the newest line. -->
+            <div class="log-jump-wrap" *ngIf="!follow">
+                <button type="button" class="log-jump" (click)="jumpToLatest()">
+                    <i class="fas fa-arrow-down mr-1"></i>
+                    <span *ngIf="unseenLines">{{ unseenLines }} new {{ unseenLines === 1 ? 'line' : 'lines' }} · </span>Jump to latest
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- A pipeline upgrades or downgrades the engine with one call. -->
+    <app-engine-hooks></app-engine-hooks>
+
+</div>

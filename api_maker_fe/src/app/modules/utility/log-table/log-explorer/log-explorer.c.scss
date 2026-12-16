@@ -1,0 +1,1039 @@
+@import './shared';
+
+/* ════════════════════════════════════════════════════════════════
+   Log Explorer page.
+
+   The whole screen is one flex column that owns the viewport height,
+   so the event table is the only thing that scrolls — the toolbar,
+   the filters and the histogram stay put while someone reads.
+   ════════════════════════════════════════════════════════════════ */
+
+:host {
+    display: block;
+}
+
+.lx-page {
+    height: calc(100vh - 44px);
+    display: flex;
+    flex-direction: column;
+    padding: 8px 12px 12px;
+    gap: 8px;
+    overflow: hidden;
+}
+
+/* ── toolbar ── */
+.lx-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    flex: 0 0 auto;
+
+    .lx-title {
+        font-size: 1.05rem;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+
+        i { color: $lx-info; }
+    }
+
+    /* The logs of one item : what it is, its name (the part which may be long gives way), where it lives. */
+    .lx-focus {
+        min-width: 0;
+        flex: 0 1 auto;
+
+        > i { color: var(--g-teal); }
+
+        .lx-focus-kind {
+            flex: 0 0 auto;
+            color: $lx-muted;
+            font-size: 0.78rem;
+            font-weight: 500;
+            white-space: nowrap;
+        }
+
+        .lx-focus-name {
+            min-width: 0;
+            max-width: 42vw;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .lx-focus-trail {
+            flex: 0 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            padding: 1px 8px;
+            border: 1px solid $lx-border;
+            border-radius: 20px;
+            color: $lx-muted;
+            font-size: 0.72rem;
+            font-weight: 500;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+
+            i {
+                margin: 0 5px;
+                color: inherit;
+                font-size: 0.55rem;
+                opacity: 0.6;
+            }
+        }
+
+        .lx-btn { flex: 0 0 auto; margin-left: 4px; font-weight: 400; }
+    }
+}
+
+/* The preset dropdown and the exact-range picker read as one control rather than two loose fields:
+   one frame around both, a hairline between them, and the frame itself takes the hover and focus
+   states so the whole group answers to either child. */
+.lx-range {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    /* Matches the toolbar buttons, but as a floor rather than a cap: a PrimeNG control that comes out
+       taller than expected should push the frame out, not spill past it. */
+    min-height: 28px;
+    padding: 0 4px 0 9px;
+    border: 1px solid $lx-border;
+    border-radius: 8px;
+    background-color: rgba(var(--am-blue-66-rgb), .06);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+
+    &:hover { border-color: rgba(var(--am-blue-66-rgb), .4); }
+    &:focus-within { border-color: rgba(var(--am-blue-66-rgb), .6); }
+
+    /* An exact start–end window is a state worth seeing at a glance — otherwise "why am I not seeing
+       today's events" is only answerable by reading the dates. */
+    &.custom {
+        border-color: rgba(var(--am-blue-66-rgb), .5);
+        background-color: rgba(var(--am-blue-66-rgb), .12);
+    }
+
+    > i { color: $lx-muted; font-size: 0.78rem; }
+}
+
+.lx-range-sep {
+    flex: 0 0 auto;
+    width: 1px;
+    height: 15px;
+    background-color: $lx-border;
+}
+
+.lx-inline-field {
+    font-size: 0.76rem;
+    color: $lx-muted;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0;
+
+    input {
+        width: 48px;
+        background: transparent;
+        border: 1px solid $lx-border;
+        border-radius: 4px;
+        color: inherit;
+        padding: 2px 5px;
+        font-size: 0.76rem;
+    }
+}
+
+/* ── the "View" popover ── */
+.lx-menu-host { position: relative; }
+
+.lx-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 30;
+    min-width: 230px;
+    padding: 8px;
+    @include lx-card-surface;
+    box-shadow: 0 8px 24px rgba(var(--am-slate-00-rgb), .35);
+
+    .lx-menu-head {
+        font-size: 0.68rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--am-blue-77);
+        padding: 4px 6px;
+    }
+
+    .lx-menu-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 4px 6px;
+        border-radius: 5px;
+        font-size: 0.79rem;
+        font-weight: 400;
+        margin: 0;
+        cursor: pointer;
+        color: inherit;
+
+        &:hover { background-color: rgba(var(--am-blue-66-rgb), .1); }
+        &.disabled { opacity: 0.6; cursor: default; }
+        &.as-button { background: none; border: none; text-align: left; }
+
+        .lx-muted { margin-left: auto; font-size: 0.68rem; }
+    }
+
+    .lx-menu-sep {
+        height: 1px;
+        background: $lx-border;
+        margin: 6px 2px;
+    }
+
+    .lx-menu-pills { display: flex; gap: 6px; padding: 4px 6px; flex-wrap: wrap; }
+}
+
+.lx-duration-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+
+    input {
+        width: 74px;
+        background: transparent;
+        border: 1px solid $lx-border;
+        border-radius: 4px;
+        color: inherit;
+        padding: 3px 6px;
+        font-size: 0.78rem;
+    }
+}
+
+.lx-pill {
+    border: 1px solid $lx-border;
+    background: transparent;
+    color: inherit;
+    border-radius: 20px;
+    padding: 2px 12px;
+    font-size: 0.74rem;
+    cursor: pointer;
+
+    &.active {
+        background-color: rgba(var(--am-blue-66-rgb), .22);
+        border-color: rgba(var(--am-blue-66-rgb), .6);
+    }
+}
+
+/* ── search bar ── */
+.lx-searchbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+}
+
+.lx-search {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    border: 1px solid $lx-border;
+    border-radius: 8px;
+    background-color: rgba(var(--am-blue-66-rgb), .06);
+
+    &:focus-within { border-color: rgba(var(--am-blue-66-rgb), .55); }
+
+    > i { color: $lx-muted; font-size: 0.8rem; }
+
+    input {
+        flex: 1 1 auto;
+        background: transparent;
+        border: none;
+        outline: none;
+        color: inherit;
+        font-size: 0.82rem;
+
+        &::placeholder { color: $lx-muted; opacity: 0.75; }
+    }
+
+    .lx-clear { cursor: pointer; &:hover { color: $lx-crit; } }
+}
+
+/* ── saved searches ── */
+.lx-saved {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 0.74rem;
+    flex: 0 0 auto;
+}
+
+.lx-saved-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 220px;
+    padding: 2px 8px;
+    border-radius: 20px;
+    border: 1px solid $lx-border;
+    background: transparent;
+    color: inherit;
+    font-size: 0.74rem;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+
+    &:hover { background-color: rgba(var(--am-blue-66-rgb), .12); }
+    i { color: $lx-muted; &:hover { color: $lx-crit; } }
+}
+
+/* ── active filter chips ── */
+.lx-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    flex: 0 0 auto;
+}
+
+.lx-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 0.74rem;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .4);
+    background-color: rgba(var(--am-blue-66-rgb), .12);
+
+    /* An excluded value reads as struck through as well as tinted, so the difference does not
+       depend on noticing a colour change. */
+    &.negated {
+        border-color: rgba(var(--am-red-61-rgb), .45);
+        background-color: rgba(var(--am-red-61-rgb), .1);
+
+        .op { text-decoration: line-through; }
+    }
+
+    .k { color: $lx-muted; }
+    .op { font-style: italic; opacity: 0.8; }
+    .v { font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+
+    .x, .invert {
+        cursor: pointer;
+        color: $lx-muted;
+        font-size: 0.7rem;
+
+        &:hover { color: var(--am-slate-95); }
+        &.sm { font-size: 0.62rem; }
+    }
+
+    .x:hover { color: $lx-crit; }
+}
+
+/* ── body ── */
+.lx-main {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    gap: 10px;
+}
+
+/* ── facet sidebar ── */
+.lx-facets {
+    flex: 0 0 248px;
+    width: 248px;
+    overflow-y: auto;
+    @include lx-card-surface;
+    padding: 10px 10px 12px;
+
+    /* A quieter scrollbar : the sidebar is a long list and the default track competes with the bars. */
+    scrollbar-width: thin;
+    scrollbar-color: rgba(var(--am-blue-66-rgb), .25) transparent;
+
+    &::-webkit-scrollbar { width: 8px; }
+    &::-webkit-scrollbar-track { background: transparent; }
+    &::-webkit-scrollbar-thumb {
+        background-color: rgba(var(--am-blue-66-rgb), .22);
+        border-radius: 4px;
+        border: 2px solid transparent;
+        background-clip: content-box;
+    }
+    &:hover::-webkit-scrollbar-thumb { background-color: rgba(var(--am-blue-66-rgb), .4); }
+}
+
+.lx-facets-head {
+    /* Sticky so the title and the collapse control stay reachable while scrolling a long facet list.
+       The background is opaque rather than tinted : the rows scrolling under it must not show through. */
+    position: sticky;
+    top: -10px; // cancels the container's top padding, so nothing peeks above it.
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    margin: -10px -10px 8px;
+    padding: 10px;
+    // The top stop of the card's gradient, so the sticky bar matches the surface it sits on. It has to be
+    // an opaque colour rather than the gradient itself : rows scrolling underneath must not show through.
+    background-color: var(--am-slate-16);
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .14);
+
+    i { color: var(--am-blue-77); }
+
+    > span {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+    }
+}
+
+.lx-facets-hint {
+    font-size: 0.68rem;
+    color: $lx-muted;
+    line-height: 1.4;
+    padding: 4px 6px 8px;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .1);
+    margin-bottom: 6px;
+}
+
+.lx-facet {
+    /* A rule between groups rather than plain spacing : the sidebar is a stack of short lists, and without
+       a divider "Scheduler / Custom / Instance" and the group heading under it read as one run of rows. */
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .08);
+
+    &:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+
+    .lx-facet-head {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+        background: none;
+        border: none;
+        color: inherit;
+        padding: 4px 5px;
+        margin-bottom: 3px;
+        font-size: 0.7rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        cursor: pointer;
+        border-radius: 5px;
+
+        &:hover { background-color: rgba(var(--am-blue-66-rgb), .08); }
+
+        i { color: var(--am-blue-77); font-size: 0.7rem; width: 12px; text-align: center; }
+        .name { flex: 1 1 auto; text-align: left; color: var(--am-slate-80); }
+        .caret {
+            color: $lx-muted;
+            font-size: 0.62rem;
+            opacity: 0.7;
+            transition: opacity 0.15s ease;
+        }
+
+        &:hover .caret { opacity: 1; }
+    }
+}
+
+.lx-facet-value {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 5px;
+    padding: 2px 2px;
+    /* Room for the proportion bar, which is painted inside the row rather than under it. */
+    overflow: hidden;
+
+    &:hover { background-color: rgba(var(--am-blue-66-rgb), .08); }
+    &:hover .exclude { opacity: 1; }
+
+    /* Selected and excluded are marked by a left rule and a tint *and* by the icon state of the
+       exclude button, so neither reading depends on colour alone. */
+    &.active { background-color: rgba(var(--am-blue-66-rgb), .16); box-shadow: inset 2px 0 0 $lx-info; }
+    &.excluded {
+        background-color: rgba(var(--am-red-61-rgb), .12);
+        box-shadow: inset 2px 0 0 $lx-crit;
+
+        .text { text-decoration: line-through; opacity: 0.75; }
+        .exclude { opacity: 1; color: $lx-crit; }
+    }
+
+    .label {
+        position: relative;
+        z-index: 1; // above the proportion bar behind it.
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        background: none;
+        border: none;
+        color: inherit;
+        font-size: 0.76rem;
+        padding: 3px 5px;
+        cursor: pointer;
+        text-align: left;
+
+        .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            flex: 0 0 auto;
+        }
+
+        .text {
+            flex: 1 1 auto;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* Right-aligned on its own tab stop so the numbers form a column instead of floating at the end of
+           labels of different lengths — `tabular-nums` keeps that column steady as the counts tick. */
+        .count {
+            flex: 0 0 auto;
+            min-width: 26px;
+            text-align: right;
+            color: $lx-muted;
+            font-size: 0.7rem;
+            font-variant-numeric: tabular-nums;
+        }
+    }
+
+    /* The share of events this value accounts for, drawn as a tint filling the row from the left rather
+       than as a rule under it. A 2px underline at the bottom edge of a row reads as a divider between two
+       rows, not as a measure of the row above it, which is exactly how it looked in the sidebar. Behind the
+       text (`z-index: 0` against the label's `1`) and deliberately faint, so it stays a background. */
+    .bar {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 100%;
+        z-index: 0;
+        pointer-events: none;
+        border-radius: 5px;
+        overflow: hidden;
+
+        > span {
+            display: block;
+            height: 100%;
+            border-radius: 5px 0 0 5px;
+            background-color: rgba(var(--am-blue-66-rgb), .14);
+        }
+    }
+
+    .exclude {
+        position: relative;
+        z-index: 1; // above the proportion bar behind it.
+        opacity: 0;
+        flex: 0 0 auto;
+        background: none;
+        border: none;
+        color: $lx-muted;
+        cursor: pointer;
+        font-size: 0.66rem;
+        padding: 2px 4px;
+        border-radius: 4px;
+
+        &:hover { color: $lx-crit; background-color: rgba(var(--am-red-61-rgb), .12); }
+        /* Keyboard users never trigger the row hover that reveals this, so focus has to reveal it too. */
+        &:focus-visible { opacity: 1; }
+    }
+}
+
+.lx-facet-more {
+    background: none;
+    border: none;
+    color: $lx-info;
+    font-size: 0.71rem;
+    cursor: pointer;
+    padding: 3px 6px;
+    margin-top: 2px;
+    border-radius: 4px;
+
+    &:hover { text-decoration: underline; background-color: rgba(var(--am-blue-66-rgb), .08); }
+}
+
+/* ── content column ── */
+.lx-content {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+/* ── summary tiles ── */
+.lx-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(146px, 1fr));
+    gap: 8px;
+    flex: 0 0 auto;
+}
+
+.lx-tile {
+    @include lx-card-surface;
+    padding: 7px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+
+    --accent-rgb: var(--am-blue-66-rgb);
+    background-image:
+        linear-gradient(160deg, rgba(var(--accent-rgb), 0.13) 0%, rgba(var(--accent-rgb), 0) 60%),
+        $lx-surface;
+    border-color: rgba(var(--accent-rgb), 0.32);
+
+    &.good { --accent-rgb: var(--am-green-44-rgb); }
+    &.warn { --accent-rgb: var(--am-amber-60-rgb); }
+    &.crit { --accent-rgb: var(--am-red-61-rgb); }
+
+    .label {
+        font-size: 0.66rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: $lx-muted;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+    }
+
+    .value {
+        font-size: 1.14rem;
+        font-weight: 700;
+        color: var(--am-slate-95);
+        line-height: 1.2;
+    }
+
+    .sub { font-size: 0.68rem; color: $lx-muted; }
+
+    /* Marks a tile whose number comes from a sample rather than from everything — the tooltip on the
+       tile explains it, this is just the "there is something to know here" mark. */
+    .sampled {
+        font-size: 0.5rem;
+        opacity: 0.75;
+        margin-left: 1px;
+    }
+}
+
+/* ── cards ── */
+.lx-card {
+    @include lx-card-surface;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.lx-card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .12);
+
+    > i { color: var(--am-blue-77); }
+
+    .lx-hint { font-weight: 400; font-size: 0.7rem; }
+}
+
+.lx-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.68rem;
+    font-weight: 400;
+    color: $lx-muted;
+
+    .sw {
+        width: 9px;
+        height: 9px;
+        border-radius: 2px;
+
+        &.good { background: $lx-good; }
+        &.crit { background: $lx-crit; }
+    }
+}
+
+.lx-histogram-card { flex: 0 0 auto; }
+
+.lx-histogram {
+    width: 100%;
+    min-height: 132px;
+    /* ApexCharts draws its own selection cursor; this keeps the drag from selecting text instead. */
+    user-select: none;
+}
+
+/* ── results ── */
+.lx-results {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.lx-table-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.lx-error-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    font-size: 0.78rem;
+    color: var(--am-red-85);
+    background-color: rgba(var(--am-red-61-rgb), .1);
+    border-bottom: 1px solid rgba(var(--am-red-61-rgb), .3);
+}
+
+/* Indeterminate progress line — a refresh must not blank the rows already on screen. */
+.lx-loading-bar {
+    height: 2px;
+    overflow: hidden;
+    background-color: rgba(var(--am-blue-66-rgb), .12);
+
+    > span {
+        display: block;
+        height: 100%;
+        width: 30%;
+        background-color: $lx-info;
+        animation: lx-slide 1.1s ease-in-out infinite;
+    }
+}
+
+@keyframes lx-slide {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(400%); }
+}
+
+.lx-results-foot {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 5px;
+    font-size: 0.73rem;
+    border-top: 1px solid rgba(var(--am-blue-66-rgb), .12);
+}
+
+/* ── the event table ── */
+:host ::ng-deep .lx-table {
+    .p-datatable-thead > tr > th {
+        background: transparent;
+        border: none;
+        border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .2);
+        color: var(--am-blue-77);
+        font-size: 0.67rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        padding: 5px 8px;
+        white-space: nowrap;
+    }
+
+    .p-datatable-tbody > tr {
+        background: transparent;
+
+        > td {
+            border: none;
+            border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .08);
+            padding: 3px 8px;
+            font-size: 0.78rem;
+            height: 30px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        &:hover > td { background-color: rgba(var(--am-blue-66-rgb), .08); }
+    }
+
+    .ta-r { text-align: right; }
+}
+
+/* Cosy density. `virtualScrollItemSize` in the template is bound to the same two numbers, so the
+   virtualiser and the CSS never disagree about how tall a row is. */
+.lx-page.cosy ::ng-deep .lx-table .p-datatable-tbody > tr > td {
+    height: 40px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+}
+
+:host ::ng-deep .lx-row {
+    cursor: pointer;
+
+    /* A failed call is marked by a red left rule, not only by the status text colour. */
+    &.failed > td:first-child { box-shadow: inset 2px 0 0 $lx-crit; }
+
+    /* A row that just arrived through the live tail fades in from a highlight. */
+    &.fresh > td { animation: lx-flash 2.4s ease-out 1; }
+}
+
+@keyframes lx-flash {
+    0% { background-color: rgba(var(--am-blue-66-rgb), .28); }
+    100% { background-color: transparent; }
+}
+
+.lx-time {
+    font-variant-numeric: tabular-nums;
+    font-size: 0.76rem;
+}
+
+.lx-ago {
+    color: $lx-muted;
+    font-size: 0.68rem;
+    margin-left: 6px;
+}
+
+.lx-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+
+    &.ok { color: $lx-good; }
+    &.bad { color: $lx-crit; }
+}
+
+.lx-cat {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    font-size: 0.75rem;
+
+    .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+    }
+}
+
+/* The other windows to try, when the one on screen has no log of the item. */
+.lx-empty-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 12px;
+}
+
+/* Every row of the focused view is the same API, so its main cell is one value and may take the width. */
+.lx-api-cell.lx-api-cell--focus .name {
+    max-width: 100%;
+}
+
+/* The cell takes the width the other columns leave : its texts are cut there, they never widen the table (a flex
+   cell would : its texts, all on one line, were the least width of the table). */
+.lx-api-cell {
+    width: 100%;
+    max-width: 0;
+
+    .lx-api-line {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+    }
+
+    .name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 46%;
+    }
+
+    .lx-row-filter {
+        opacity: 0;
+        color: $lx-muted;
+        font-size: 0.68rem;
+        cursor: pointer;
+
+        &:hover { color: $lx-info; }
+    }
+
+    .lx-tag {
+        color: $lx-muted;
+        font-size: 0.66rem;
+    }
+
+    .lx-err {
+        color: $lx-crit;
+        font-size: 0.71rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        opacity: 0.9;
+    }
+}
+
+:host ::ng-deep .lx-row:hover .lx-row-filter { opacity: 1; }
+
+.lx-clickable {
+    cursor: pointer;
+
+    &:hover { color: $lx-info; text-decoration: underline; }
+}
+
+.mt-2 { margin-top: 10px; }
+
+/* ── PrimeNG control sizing inside the toolbar ── */
+:host ::ng-deep {
+    /* The app-wide PrimeNG overrides give every dropdown and text input its own filled, bordered box.
+       That is right on a form and wrong here, where both controls already sit inside one frame — left
+       alone they draw a box inside a box. Those rules carry !important, so undoing them takes the same. */
+    .lx-dd.p-dropdown, .lx-cal .p-inputtext {
+        background: transparent !important;
+        background-image: none !important;
+        border: none !important;
+        box-shadow: none !important;
+        color: var(--am-slate-92) !important;
+        font-size: 0.78rem !important;
+        line-height: 1.5 !important;
+    }
+
+    .lx-dd.p-dropdown { cursor: pointer; }
+
+    /* Matched insets either side of the divider, so the two values read as one line of text rather
+       than as two fields that happen to be adjacent. */
+    .lx-dd .p-dropdown-label {
+        padding: 3px 9px !important;
+        font-size: 0.78rem !important;
+        line-height: 1.5 !important;
+        color: inherit !important;
+    }
+
+    .lx-dd .p-dropdown-trigger { width: 22px; }
+
+    .lx-dd .p-dropdown-label.p-placeholder,
+    .lx-cal .p-inputtext::placeholder { color: $lx-muted !important; }
+
+    /* Wide enough for a whole "07-Jul-2026 19:35 - 23-Jul-2026 19:35" *and* its padding — the field is
+       read-only, so a clipped value cannot be scrolled into view and the window is simply unreadable. */
+    .lx-cal .p-inputtext {
+        box-sizing: border-box;
+        width: 292px;
+        padding: 3px 9px !important;
+        cursor: pointer;
+        font-variant-numeric: tabular-nums;
+    }
+
+    /* With a preset in force the picker holds only its placeholder, so it gives the space back. */
+    .lx-range:not(.custom) .lx-cal .p-inputtext { width: 116px; }
+}
+
+/* ════════════════════════════ LIGHT THEME ════════════════════════════ */
+:host-context(html.LIGHT) {
+    .lx-card, .lx-tile, .lx-facets, .lx-menu {
+        background-image: $lx-surface-light;
+        border-color: $lx-border-light;
+        box-shadow: 0 1px 6px rgba(var(--am-blue-35-rgb), .08);
+    }
+
+    .lx-tile {
+        background-image:
+            linear-gradient(160deg, rgba(var(--accent-rgb), 0.12) 0%, rgba(var(--accent-rgb), 0) 60%),
+            $lx-surface-light;
+        border-color: rgba(var(--accent-rgb), 0.32);
+
+        .value { color: var(--am-slate-12); }
+        .label, .sub { color: var(--am-slate-43); }
+    }
+
+    .lx-range, .lx-search, .lx-saved-chip, .lx-pill, .lx-focus-trail { border-color: $lx-border-light; }
+    .lx-search { background-color: rgba(var(--am-blue-35-rgb), .04); }
+
+    .lx-range {
+        background-color: rgba(var(--am-blue-35-rgb), .04);
+
+        &:hover { border-color: rgba(var(--am-blue-35-rgb), .35); }
+        &:focus-within { border-color: rgba(var(--am-blue-35-rgb), .5); }
+        &.custom { border-color: rgba(var(--am-blue-35-rgb), .4); background-color: rgba(var(--am-blue-35-rgb), .1); }
+    }
+
+    .lx-range-sep { background-color: $lx-border-light; }
+
+    ::ng-deep {
+        .lx-dd.p-dropdown, .lx-cal .p-inputtext { color: var(--am-blue-19) !important; }
+
+        .lx-dd .p-dropdown-label.p-placeholder,
+        .lx-cal .p-inputtext::placeholder { color: var(--am-slate-43) !important; }
+    }
+
+    .lx-card-head { border-bottom-color: rgba(var(--am-blue-35-rgb), .12); }
+    .lx-facets-hint, .lx-facet-value .count, .lx-ago, .lx-api-cell .lx-tag { color: var(--am-slate-43); }
+
+    /* ── facet sidebar ── */
+    .lx-facets {
+        scrollbar-color: rgba(var(--am-blue-35-rgb), .25) transparent;
+
+        &::-webkit-scrollbar-thumb { background-color: rgba(var(--am-blue-35-rgb), .2); }
+        &:hover::-webkit-scrollbar-thumb { background-color: rgba(var(--am-blue-35-rgb), .35); }
+    }
+
+    /* Opaque, and the top stop of the light gradient — the sticky bar has rows scrolling under it. */
+    .lx-facets-head {
+        background-color: var(--am-slate-100);
+        border-bottom-color: rgba(var(--am-blue-35-rgb), .14);
+    }
+
+    .lx-facet {
+        border-bottom-color: rgba(var(--am-blue-35-rgb), .08);
+
+        .lx-facet-head {
+            .name { color: var(--am-slate-24); }
+            &:hover { background-color: rgba(var(--am-blue-35-rgb), .08); }
+        }
+    }
+
+    .lx-facet-value {
+        &:hover { background-color: rgba(var(--am-blue-35-rgb), .08); }
+
+        // Darker than the dark theme's fill : the same alpha over white reads as almost nothing.
+        .bar > span { background-color: rgba(var(--am-blue-35-rgb), .12); }
+
+        &.active { background-color: rgba(var(--am-blue-35-rgb), .14); }
+        &.excluded { background-color: rgba(var(--am-red-61-rgb), .1); }
+    }
+
+    .lx-facet-more:hover { background-color: rgba(var(--am-blue-35-rgb), .08); }
+
+    .lx-chip {
+        border-color: rgba(var(--am-blue-35-rgb), .35);
+        background-color: rgba(var(--am-blue-35-rgb), .08);
+
+        &.negated { border-color: rgba(var(--am-red-61-rgb), .4); background-color: rgba(var(--am-red-61-rgb), .08); }
+    }
+
+    ::ng-deep .lx-table {
+        .p-datatable-thead > tr > th { color: var(--am-blue-39); border-bottom-color: rgba(var(--am-blue-35-rgb), .2); }
+        .p-datatable-tbody > tr > td { color: var(--am-slate-21); border-bottom-color: rgba(var(--am-blue-35-rgb), .08); }
+        .p-datatable-tbody > tr:hover > td { background-color: rgba(var(--am-blue-35-rgb), .06); }
+    }
+
+    /* The menu takes the light surface above, so its heading cannot keep a colour picked to sit on navy —
+       `#8cc6ff` on white is barely a shade off the background. */
+    .lx-menu .lx-menu-head { color: var(--am-blue-39); }
+
+    /* Same for the error strip: pale pink on a 10% red wash over white is the least legible thing on the
+       page, and it is the one line that has to be read. */
+    .lx-error-banner { color: var(--am-red-44); }
+}

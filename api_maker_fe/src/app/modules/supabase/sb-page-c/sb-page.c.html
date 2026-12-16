@@ -1,0 +1,433 @@
+<div class="kit-page sb-page" data-test="sb-page" [attr.data-page]="key">
+    <div class="kit-bar">
+        <div class="kit-bar__title">
+            <a class="sb-back" routerLink="/supabase/home" pTooltip="All pages of Supabase" tooltipPosition="bottom" data-test="sb-back">
+                <img class="kit-bar__ico" [src]="'/assets/images/icons/supabase.svg' | themeIcon" alt="Supabase"/>
+                <span>Supabase</span>
+            </a>
+            <i class="fas fa-angle-right sb-crumb" aria-hidden="true"></i>
+            <span data-test="sb-page-title"><i class="fa-fw" [ngClass]="def?.faIcon || 'fas fa-question'"></i> {{ def?.label || 'No such page' }}</span>
+        </div>
+        <div class="kit-bar__tools">
+            <button type="button" class="btn btn-outline-secondary btn-sm" (click)="load()" [disabled]="loading || !def" data-test="sb-refresh">
+                <i class="fas fa-sync-alt text-info fa-fw"></i> Refresh
+            </button>
+        </div>
+    </div>
+
+    <div class="dlg-note dlg-note--warn" *ngIf="!def" data-test="sb-no-page">
+        <i class="fas fa-question-circle fa-fw"></i>
+        <span>The section has no such page. <a routerLink="/supabase/home">See its pages</a>.</span>
+    </div>
+
+    <div class="dlg-note dlg-note--bad" *ngIf="problem" data-test="sb-problem">
+        <i class="fas fa-exclamation-triangle fa-fw"></i><span>{{ problem }}</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary ml-2" (click)="load()"><i class="fas fa-sync-alt fa-fw"></i> Try again</button>
+    </div>
+
+    <div class="sb-body" *ngIf="def">
+        <p-progressSpinner *ngIf="loading" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+
+        <ng-container *ngIf="data" [ngSwitch]="key">
+            <!-- Overview : addresses, keys, how the project runs -->
+            <ng-container *ngSwitchCase="'overview'">
+                <div class="kit-intro">
+                    <div class="kit-intro__text">
+                        <div class="kit-intro__title">{{ data.name }}</div>
+                        <div>Folder : <span class="kit-mono">{{ data.folder }}</span></div>
+                        <div>Account : <span class="kit-mono">{{ data.adminPath }}</span><span *ngIf="data.fromSupabase"> · moved from Supabase</span></div>
+                    </div>
+                </div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-globe text-info fa-fw"></i> Addresses</span></div>
+                    <p-table [value]="data.urls | keyvalue" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-urls">
+                        <ng-template pTemplate="body" let-url>
+                            <tr class="g-row--still">
+                                <td class="g-cell sb-col-name"><span class="g-name">{{ url.key }}</span></td>
+                                <td class="g-cell"><span class="g-mono">{{ url.value }}</span></td>
+                                <td class="g-cell g-actions"><button type="button" class="g-action" (click)="copy(url.value, 'The address')" pTooltip="Copy"><i class="far fa-copy"></i></button></td>
+                            </tr>
+                        </ng-template>
+                    </p-table>
+                </div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-key text-warning fa-fw"></i> Keys</span></div>
+                    <div class="card-body">
+                        <div class="dlg-form">
+                            <div class="dlg-row">
+                                <label class="dlg-label">Anon key</label>
+                                <div class="dlg-field sb-key"><span class="g-mono sb-ellipsis">{{ data.keys.anon }}</span>
+                                    <button type="button" class="g-action" (click)="copy(data.keys.anon, 'The anon key')" pTooltip="Copy"><i class="far fa-copy"></i></button></div>
+                            </div>
+                            <div class="dlg-row" *ngFor="let key of data.keys.publishable">
+                                <label class="dlg-label">Publishable key</label>
+                                <div class="dlg-field sb-key"><span class="g-mono sb-ellipsis">{{ key }}</span>
+                                    <button type="button" class="g-action" (click)="copy(key, 'The publishable key')" pTooltip="Copy"><i class="far fa-copy"></i></button></div>
+                            </div>
+                            <div class="dlg-row">
+                                <label class="dlg-label">Service role key</label>
+                                <div class="dlg-field"><span class="g-mono">{{ data.keys.serviceRole }}</span> <span class="kit-muted">: shown in part. Read it with <span class="kit-mono">npx api-maker supabase status</span>.</span></div>
+                            </div>
+                            <div class="dlg-row" *ngFor="let key of data.keys.secret">
+                                <label class="dlg-label">Secret key</label>
+                                <div class="dlg-field"><span class="g-mono">{{ key }}</span></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-cogs text-info fa-fw"></i> How it runs</span></div>
+                    <div class="card-body sb-facts">
+                        <span class="kit-fact"><i class="fas fa-database fa-fw text-info"></i> {{ data.database }}</span>
+                        <span class="kit-fact"><i class="fas fa-layer-group fa-fw text-info"></i> Schemas : {{ data.schemas?.join(', ') }}</span>
+                        <span class="kit-fact"><i class="fas fa-shield-alt fa-fw text-info"></i> Policies : applied by PostgreSQL</span>
+                        <span class="kit-fact"><i class="fas fa-link fa-fw text-info"></i> Webhooks : {{ data.webhooks }}</span>
+                        <span class="kit-fact"><i class="fas fa-stream fa-fw text-info"></i> Changes : {{ data.changes }}</span>
+                    </div>
+                </div>
+                <div class="card kit-card-wrap" *ngIf="data.files">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-folder-open text-info fa-fw"></i> Files of api_maker/src</span></div>
+                    <div class="card-body">
+                        <div class="sb-facts">
+                            <span class="kit-fact" data-test="sb-files-watching"><i class="fas fa-fw" [ngClass]="data.files.watching ? 'fa-eye text-success' : 'fa-eye-slash text-warning'"></i> {{ data.files.watching ? 'Changes are read as you save' : 'Not watched' }}</span>
+                            <span class="kit-fact" *ngIf="data.files.loadedAt"><i class="fas fa-clock fa-fw text-info"></i> Read {{ whenText(data.files.loadedAt) }}</span>
+                            <span class="kit-fact" *ngFor="let part of data.files.saved | keyvalue"><i class="fas fa-file-code fa-fw text-info"></i> {{ part.key }} : {{ part.value }}</span>
+                        </div>
+                        <div class="dlg-note dlg-note--bad" *ngFor="let error of data.files.errors"><i class="fas fa-exclamation-triangle fa-fw"></i><span>{{ error }}</span></div>
+                    </div>
+                </div>
+            </ng-container>
+
+            <!-- Auth : how people sign in, the users -->
+            <ng-container *ngSwitchCase="'auth'">
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-sign-in-alt text-info fa-fw"></i> How people sign in</span></div>
+                    <div class="card-body sb-facts" data-test="sb-sign-in">
+                        <span class="kit-fact"><i class="fas fa-fw" [ngClass]="data.signIn.email ? 'fa-check-circle text-success' : 'fa-minus-circle kit-muted'"></i> Email</span>
+                        <span class="kit-fact"><i class="fas fa-fw" [ngClass]="data.signIn.phone ? 'fa-check-circle text-success' : 'fa-minus-circle kit-muted'"></i> Phone</span>
+                        <span class="kit-fact"><i class="fas fa-fw" [ngClass]="data.signIn.anonymous ? 'fa-check-circle text-success' : 'fa-minus-circle kit-muted'"></i> Anonymous</span>
+                        <span class="kit-fact"><i class="fas fa-fw" [ngClass]="data.signIn.passkeys ? 'fa-check-circle text-success' : 'fa-minus-circle kit-muted'"></i> Passkeys</span>
+                        <span class="kit-fact"><i class="fas fa-fw" [ngClass]="data.signIn.saml ? 'fa-check-circle text-success' : 'fa-minus-circle kit-muted'"></i> SSO (SAML)</span>
+                        <span class="kit-fact"><i class="fas fa-fw" [ngClass]="data.signIn.totp ? 'fa-check-circle text-success' : 'fa-minus-circle kit-muted'"></i> Codes of an app (TOTP)</span>
+                        <span class="kit-fact"><i class="fas fa-fw" [ngClass]="data.signIn.webauthn ? 'fa-check-circle text-success' : 'fa-minus-circle kit-muted'"></i> Security keys (WebAuthn)</span>
+                        <span class="kit-fact" *ngFor="let provider of data.signIn.providers"><i class="fas fa-check-circle text-success fa-fw"></i> {{ provider }}</span>
+                    </div>
+                    <div class="card-body sb-sub">
+                        New people {{ data.signIn.signup ? 'may' : 'may not' }} sign up.
+                        {{ data.signIn.emailConfirmations ? 'They confirm their email first.' : 'Their email needs no confirmation.' }}
+                        Sessions last {{ data.signIn.jwtExpiry }} seconds. Pages after sign-in : <span class="kit-mono">{{ data.signIn.siteUrl }}</span>.
+                    </div>
+                </div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header">
+                        <span><i class="fas fa-users text-info fa-fw"></i> Users <span class="dlg-seg__count">{{ data.total }}</span></span>
+                        <div class="input-group input-group-sm sb-search">
+                            <input type="text" class="form-control form-control-sm" placeholder="Email or phone" [(ngModel)]="search" (keyup.enter)="findUsers()" data-test="sb-user-search">
+                            <div class="input-group-append"><button type="button" class="btn btn-outline-secondary" (click)="findUsers()" aria-label="Find users" title="Find users"><i class="fas fa-search fa-fw"></i></button></div>
+                        </div>
+                    </div>
+                    <p-table [value]="data.users" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-users">
+                        <ng-template pTemplate="header">
+                            <tr><th>User</th><th class="sb-col-sm">Sign in with</th><th class="sb-col-when">Made</th><th class="sb-col-when">Last sign-in</th><th class="g-col-toggle"></th></tr>
+                        </ng-template>
+                        <ng-template pTemplate="body" let-user>
+                            <tr class="g-row--still">
+                                <td class="g-cell">
+                                    <span class="g-dot" [ngClass]="user.banned ? 'g-dot--danger' : user.confirmed ? 'g-dot--on' : 'g-dot--warn'"></span>
+                                    <span class="g-name">{{ user.email || user.phone || (user.anonymous ? 'Anonymous' : user.id) }}</span>
+                                    <span class="g-chip--muted sb-chip" *ngIf="user.sso">SSO</span>
+                                    <span class="g-chip--warn sb-chip" *ngIf="!user.confirmed && !user.anonymous">Not confirmed</span>
+                                </td>
+                                <td class="g-cell"><span class="g-chip--info sb-chip" *ngFor="let provider of user.providers">{{ provider }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ whenText(user.createdAt) }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ whenText(user.lastSignInAt) }}</span></td>
+                                <td class="g-cell g-actions"><button type="button" class="g-action g-action--danger" (click)="removeUser(user)" pTooltip="Remove the user" [attr.data-test]="'sb-user-remove-' + user.id"><i class="fas fa-trash-alt"></i></button></td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="5" class="g-empty">No user {{ search ? 'matches' : 'yet' }}.</td></tr></ng-template>
+                    </p-table>
+                    <div class="sb-pager" *ngIf="lastUserPage > 0">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="turnUserPage(-1)" [disabled]="userPage === 0" aria-label="Earlier users" title="Earlier users"><i class="fas fa-angle-left fa-fw"></i></button>
+                        <span class="g-meta">Page {{ userPage + 1 }} of {{ lastUserPage + 1 }}</span>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="turnUserPage(1)" [disabled]="userPage >= lastUserPage" aria-label="Later users" title="Later users"><i class="fas fa-angle-right fa-fw"></i></button>
+                    </div>
+                </div>
+                <div class="card kit-card-wrap" *ngIf="data.sso?.length">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-building text-info fa-fw"></i> SSO providers</span></div>
+                    <p-table [value]="data.sso" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-sso">
+                        <ng-template pTemplate="body" let-provider>
+                            <tr class="g-row--still"><td class="g-cell"><span class="g-mono">{{ provider.entityId }}</span></td><td class="g-cell"><span class="g-chip--info sb-chip" *ngFor="let domain of provider.domains">{{ domain }}</span></td></tr>
+                        </ng-template>
+                    </p-table>
+                </div>
+            </ng-container>
+
+            <!-- Storage : buckets, the S3 protocol -->
+            <ng-container *ngSwitchCase="'storage'">
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-archive text-info fa-fw"></i> Buckets <span class="dlg-seg__count">{{ data.buckets.length }}</span></span></div>
+                    <p-table [value]="data.buckets" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-buckets">
+                        <ng-template pTemplate="header"><tr><th>Bucket</th><th class="sb-col-sm">Files</th><th class="sb-col-sm">Size</th><th class="sb-col-sm">Largest file</th></tr></ng-template>
+                        <ng-template pTemplate="body" let-bucket>
+                            <tr class="g-row--still">
+                                <td class="g-cell"><span class="g-name">{{ bucket.name }}</span> <span class="sb-chip" [ngClass]="bucket.public ? 'g-chip--warn' : 'g-chip--muted'">{{ bucket.public ? 'Public' : 'Private' }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ bucket.files }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ bytesText(bucket.bytes) }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ bucket.fileSizeLimit ? bytesText(bucket.fileSizeLimit) : data.fileSizeLimit }}</span></td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="4" class="g-empty">No bucket yet.</td></tr></ng-template>
+                    </p-table>
+                </div>
+                <div class="card kit-card-wrap" *ngIf="data.backend" data-test="sb-storage-backend">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-hdd text-info fa-fw"></i> Where the files are kept</span></div>
+                    <div class="card-body">
+                        <div class="dlg-form">
+                            <ng-container *ngIf="data.backend.kind === 's3'; else inFolder">
+                                <div class="dlg-row"><label class="dlg-label">Bucket</label><div class="dlg-field"><span class="g-mono">{{ data.backend.bucket }}</span> <span class="sb-chip g-chip--info">S3</span></div></div>
+                                <div class="dlg-row"><label class="dlg-label">Endpoint</label><div class="dlg-field"><span class="g-mono">{{ data.backend.endpoint }}</span></div></div>
+                                <div class="dlg-row"><label class="dlg-label">Region</label><div class="dlg-field"><span class="g-mono">{{ data.backend.region }}</span></div></div>
+                                <div class="dlg-row" *ngIf="data.backend.prefix"><label class="dlg-label">Folder in the bucket</label><div class="dlg-field"><span class="g-mono">{{ data.backend.prefix }}</span></div></div>
+                            </ng-container>
+                            <ng-template #inFolder>
+                                <div class="dlg-row"><label class="dlg-label">Folder</label><div class="dlg-field"><span class="g-mono">{{ data.backend.folder }}</span></div></div>
+                            </ng-template>
+                        </div>
+                        <small class="dlg-hint">Files of your Supabase project come over with <span class="kit-mono">npx api-maker supabase storage pull</span>.</small>
+                    </div>
+                </div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-plug text-info fa-fw"></i> How apps reach it</span></div>
+                    <div class="card-body">
+                        <div class="dlg-form">
+                            <div class="dlg-row"><label class="dlg-label">Storage</label><div class="dlg-field"><span class="g-mono">{{ data.url }}</span></div></div>
+                            <div class="dlg-row"><label class="dlg-label">S3 address</label><div class="dlg-field sb-key"><span class="g-mono">{{ data.s3.url }}</span>
+                                <button type="button" class="g-action" (click)="copy(data.s3.url, 'The S3 address')" pTooltip="Copy"><i class="far fa-copy"></i></button></div></div>
+                            <div class="dlg-row"><label class="dlg-label">S3 region</label><div class="dlg-field"><span class="g-mono">{{ data.s3.region }}</span></div></div>
+                            <div class="dlg-row"><label class="dlg-label">Access key id</label><div class="dlg-field sb-key"><span class="g-mono">{{ data.s3.accessKeyId }}</span>
+                                <button type="button" class="g-action" (click)="copy(data.s3.accessKeyId, 'The access key id')" pTooltip="Copy"><i class="far fa-copy"></i></button></div></div>
+                            <div class="dlg-row"><label class="dlg-label">Secret access key</label><div class="dlg-field"><span class="g-mono">{{ data.s3.secretAccessKey }}</span></div></div>
+                            <div class="dlg-row"><label class="dlg-label">Resumable uploads</label><div class="dlg-field"><span class="g-mono">{{ data.resumable }}</span></div></div>
+                            <div class="dlg-row"><label class="dlg-label">Image transforms</label><div class="dlg-field">{{ data.transforms ? 'On' : 'Off' }}</div></div>
+                        </div>
+                    </div>
+                </div>
+            </ng-container>
+
+            <!-- Edge Functions -->
+            <ng-container *ngSwitchCase="'functions'">
+                <div class="dlg-note"><i class="fas fa-info-circle fa-fw"></i><span>Functions live in <span class="kit-mono">api_maker/{{ data.folder }}</span>. They are not Custom APIs.</span></div>
+                <div class="dlg-note" [ngClass]="data.runtime?.problem ? 'dlg-note--bad' : ''" data-test="sb-functions-runtime">
+                    <i class="fas fa-fw" [ngClass]="data.runtime?.problem ? 'fa-exclamation-triangle' : 'fa-microchip'"></i>
+                    <span *ngIf="data.runtime?.problem">{{ data.runtime.problem }}</span>
+                    <span *ngIf="!data.runtime?.problem && data.runtime?.missing">They run in Deno. The engine downloads it when a function needs it.</span>
+                    <span *ngIf="!data.runtime?.problem && !data.runtime?.missing">They run in Deno, each in a process of its own. <span class="g-mono g-sub">{{ data.runtime?.program }}</span></span>
+                </div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-bolt text-warning fa-fw"></i> Functions <span class="dlg-seg__count">{{ data.functions.length }}</span></span></div>
+                    <p-table [value]="data.functions" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-functions">
+                        <ng-template pTemplate="header"><tr><th class="sb-col-md">Function</th><th>Address</th><th class="sb-col-sm">State</th><th class="sb-col-sm">Who may call</th><th class="g-col-toggle"></th></tr></ng-template>
+                        <ng-template pTemplate="body" let-fn>
+                            <tr class="g-row--still">
+                                <td class="g-cell"><span class="g-name">{{ fn.name }}</span><div class="g-sub g-mono" *ngIf="fn.entry">{{ fn.entry }}</div></td>
+                                <td class="g-cell"><span class="g-mono">{{ fn.url }}</span><pre class="sb-fn-problem" *ngIf="fn.problem" [attr.data-test]="'sb-function-problem-' + fn.name">{{ fn.problem }}</pre></td>
+                                <td class="g-cell"><span class="sb-chip" [ngClass]="functionState(fn).chip" [pTooltip]="functionState(fn).tip">{{ functionState(fn).label }}</span></td>
+                                <td class="g-cell"><span class="sb-chip" [ngClass]="fn.verifyJwt ? 'g-chip--info' : 'g-chip--warn'">{{ fn.verifyJwt ? 'Signed-in users' : 'Anyone' }}</span></td>
+                                <td class="g-cell g-actions"><button type="button" class="g-action" (click)="copy(fn.url, 'The address')" pTooltip="Copy"><i class="far fa-copy"></i></button></td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="5" class="g-empty">No function yet.</td></tr></ng-template>
+                    </p-table>
+                </div>
+                <div class="card kit-card-wrap" *ngIf="data.functions.length" data-test="sb-function-lines">
+                    <div class="card-header kit-card-header">
+                        <span><i class="fas fa-terminal text-info fa-fw"></i> What they wrote</span>
+                        <p-dropdown class="sb-lines-of" [options]="lineChoices" [(ngModel)]="linesOf" optionLabel="label" optionValue="value" appendTo="body" ariaLabel="Function" data-test="sb-function-lines-of"></p-dropdown>
+                    </div>
+                    <div class="sb-lines">
+                        <div class="sb-line" *ngFor="let line of functionLines" [class.text-danger]="line.error"><span class="g-sub g-mono">{{ line.at | date:'HH:mm:ss' }}</span> <span class="g-sub g-mono">{{ line.function }}</span> <span class="g-mono">{{ line.text }}</span></div>
+                        <div class="g-empty" *ngIf="!functionLines.length">Nothing yet. What a function prints with console.log shows here.</div>
+                    </div>
+                </div>
+            </ng-container>
+
+            <!-- Realtime -->
+            <ng-container *ngSwitchCase="'realtime'">
+                <div class="card kit-card-wrap">
+                    <div class="card-body sb-facts">
+                        <span class="kit-fact"><i class="fas fa-broadcast-tower fa-fw text-info"></i> <span class="kit-mono">{{ data.url }}</span></span>
+                        <span class="kit-fact"><i class="fas fa-user-friends fa-fw text-info"></i> {{ data.clients }} client{{ data.clients === 1 ? '' : 's' }} now</span>
+                        <span class="kit-fact"><i class="fas fa-fw" [ngClass]="data.alwaysOn ? 'fa-check-circle text-success' : 'fa-pause-circle kit-muted'"></i> {{ data.alwaysOn ? 'Changes are read for events and webhooks' : 'Changes are read while clients listen' }}</span>
+                    </div>
+                </div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-table text-info fa-fw"></i> Tables that send their changes <span class="dlg-seg__count">{{ data.tables.length }}</span></span></div>
+                    <p-table [value]="data.tables" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-realtime-tables">
+                        <ng-template pTemplate="header"><tr><th>Table</th><th>WebSocket event of API Maker</th></tr></ng-template>
+                        <ng-template pTemplate="body" let-table>
+                            <tr class="g-row--still"><td class="g-cell"><span class="g-name">{{ table.schema }}.{{ table.table }}</span></td><td class="g-cell"><span class="g-mono">{{ table.event }}</span></td></tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="2" class="g-empty">No table sends its changes.</td></tr></ng-template>
+                    </p-table>
+                </div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-comments text-info fa-fw"></i> Live channels</span></div>
+                    <p-table [value]="data.channels" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-realtime-channels">
+                        <ng-template pTemplate="body" let-channel>
+                            <tr class="g-row--still"><td class="g-cell"><span class="g-mono">{{ channel.topic }}</span></td><td class="g-cell sb-col-sm"><span class="g-meta">{{ channel.clients }}</span></td></tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="2" class="g-empty">No client listens now.</td></tr></ng-template>
+                    </p-table>
+                </div>
+            </ng-container>
+
+            <!-- Secrets : read only -->
+            <ng-container *ngSwitchCase="'secrets'">
+                <div class="dlg-note"><i class="fas fa-lock fa-fw"></i><span>These secrets are read only. Change them in their files : {{ data.files?.join(', ') }}. Values are never shown.</span></div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-key text-warning fa-fw"></i> Secrets <span class="dlg-seg__count">{{ data.items.length }}</span></span></div>
+                    <p-table [value]="data.items" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-secrets">
+                        <ng-template pTemplate="header"><tr><th>Name</th><th>Where it comes from</th><th class="sb-col-md">Digest</th></tr></ng-template>
+                        <ng-template pTemplate="body" let-item>
+                            <tr class="g-row--still"><td class="g-cell"><span class="g-mono">{{ item.name }}</span></td><td class="g-cell"><span class="g-meta">{{ item.source }}</span></td><td class="g-cell"><span class="g-mono g-sub">{{ item.digest | slice:0:16 }}</span></td></tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="3" class="g-empty">No secret yet.</td></tr></ng-template>
+                    </p-table>
+                </div>
+            </ng-container>
+
+            <!-- Import report -->
+            <ng-container *ngSwitchCase="'import-report'">
+                <div class="dlg-note dlg-note--warn" *ngIf="!data.found"><i class="fas fa-file-import fa-fw"></i><span>No report yet. Run <span class="kit-mono">{{ data.command }}</span> in your app.</span></div>
+                <ng-container *ngIf="data.found">
+                    <div class="kit-intro">
+                        <div class="kit-intro__text">
+                            <div class="kit-intro__title" data-test="sb-import-percent">{{ data.report.compatibility?.percent }} % works as on Supabase</div>
+                            <div>{{ data.report.compatibility?.works }} of {{ data.report.compatibility?.total }} objects and functions. {{ needsLook.length === 1 ? '1 needs a look.' : needsLook.length ? needsLook.length + ' need a look.' : 'Nothing needs a look.' }}</div>
+                        </div>
+                    </div>
+                    <div class="card kit-card-wrap" *ngIf="needsLook.length">
+                        <div class="card-header kit-card-header"><span><i class="fas fa-eye text-warning fa-fw"></i> Look at these first</span></div>
+                        <p-table [value]="needsLook" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-import-look">
+                            <ng-template pTemplate="body" let-item>
+                                <tr class="g-row--still"><td class="g-cell sb-col-md"><span class="g-name">{{ kindText(item.object) }}</span><div class="g-sub">{{ nameOf(item.object) }}</div></td><td class="g-cell">{{ item.became }}<div class="g-sub g-mono">{{ item.file }}:{{ item.line }}</div></td></tr>
+                            </ng-template>
+                        </p-table>
+                    </div>
+                    <div class="card kit-card-wrap" *ngIf="data.report.auth?.length" data-test="sb-import-auth">
+                        <div class="card-header kit-card-header"><span><i class="fas fa-envelope text-info fa-fw"></i> Mails, SMS and the hooks of Auth</span></div>
+                        <div class="card-body"><div class="sb-note-line" *ngFor="let note of data.report.auth">{{ note.split('`').join('') }}</div></div>
+                    </div>
+                    <div class="card kit-card-wrap">
+                        <div class="card-header kit-card-header"><span><i class="fas fa-list text-info fa-fw"></i> Everything found <span class="dlg-seg__count">{{ data.report.objects?.length }}</span></span></div>
+                        <p-table [value]="data.report.objects" styleClass="p-datatable-striped g-table g-table--fixed" [paginator]="data.report.objects?.length > 50" [rows]="50" data-test="sb-import-objects">
+                            <ng-template pTemplate="body" let-item>
+                                <tr class="g-row--still">
+                                    <td class="g-cell sb-col-md"><span class="g-name">{{ kindText(item.object) }}</span><div class="g-sub">{{ nameOf(item.object) }}</div></td>
+                                    <td class="g-cell sb-col-sm"><span class="sb-chip" [ngClass]="item.outcome === 'needs_look' ? 'g-chip--warn' : 'g-chip--info'">{{ item.outcome === 'needs_look' ? 'Needs a look' : 'Works' }}</span></td>
+                                    <td class="g-cell">{{ item.became }}</td>
+                                </tr>
+                            </ng-template>
+                        </p-table>
+                    </div>
+                    <div class="card kit-card-wrap" *ngIf="data.report.notes?.length">
+                        <div class="card-header kit-card-header"><span><i class="fas fa-sticky-note text-info fa-fw"></i> Notes</span></div>
+                        <div class="card-body"><div class="sb-note-line" *ngFor="let note of data.report.notes">{{ note }}</div></div>
+                    </div>
+                </ng-container>
+            </ng-container>
+
+            <!-- Policies -->
+            <ng-container *ngSwitchCase="'policies'">
+                <div class="dlg-note"><i class="fas fa-shield-alt fa-fw"></i><span>PostgreSQL applies the policies. Each request runs as the role of its caller.</span></div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-table text-info fa-fw"></i> Tables <span class="dlg-seg__count">{{ data.tables.length }}</span></span></div>
+                    <p-table [value]="data.tables" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-policy-tables">
+                        <ng-template pTemplate="body" let-table>
+                            <tr class="g-row--still">
+                                <td class="g-cell"><span class="g-dot" [ngClass]="table.rls ? 'g-dot--on' : 'g-dot--warn'"></span><span class="g-name">{{ table.schema }}.{{ table.table }}</span></td>
+                                <td class="g-cell sb-col-md"><span class="sb-chip" [ngClass]="table.rls ? 'g-chip--info' : 'g-chip--warn'">{{ table.rls ? 'Row level security on' : 'Open to every role' }}</span></td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="2" class="g-empty">No table yet.</td></tr></ng-template>
+                    </p-table>
+                </div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-scroll text-info fa-fw"></i> Policies <span class="dlg-seg__count">{{ data.policies.length }}</span></span></div>
+                    <p-table [value]="data.policies" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-policies">
+                        <ng-template pTemplate="header"><tr><th class="sb-col-md">Policy</th><th class="sb-col-sm">For</th><th>Rows it lets through</th></tr></ng-template>
+                        <ng-template pTemplate="body" let-policy>
+                            <tr class="g-row--still">
+                                <td class="g-cell"><span class="g-name">{{ policy.name }}</span><div class="g-sub">{{ policy.schema }}.{{ policy.table }}</div></td>
+                                <td class="g-cell"><span class="g-chip--info sb-chip">{{ policy.command }}</span><div class="g-sub">{{ policy.roles?.join(', ') }}</div></td>
+                                <td class="g-cell"><span class="g-mono" *ngIf="policy.using">using {{ policy.using }}</span><div class="g-mono" *ngIf="policy.check">check {{ policy.check }}</div></td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="3" class="g-empty">No policy yet.</td></tr></ng-template>
+                    </p-table>
+                </div>
+            </ng-container>
+
+            <!-- Webhooks -->
+            <ng-container *ngSwitchCase="'webhooks'">
+                <div class="dlg-note"><i class="fas fa-link fa-fw"></i><span>{{ data.mode === 'events' ? 'The engine sends them, and tells each change as a WebSocket event too.' : 'The database sends them with its triggers.' }}</span></div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-link text-info fa-fw"></i> Webhooks <span class="dlg-seg__count">{{ data.webhooks.length }}</span></span></div>
+                    <p-table [value]="data.webhooks" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-webhooks">
+                        <ng-template pTemplate="header"><tr><th class="sb-col-md">Webhook</th><th class="sb-col-sm">On</th><th>Sends to</th></tr></ng-template>
+                        <ng-template pTemplate="body" let-hook>
+                            <tr class="g-row--still">
+                                <td class="g-cell"><span class="g-name">{{ hook.name }}</span><div class="g-sub">{{ hook.table }}</div></td>
+                                <td class="g-cell"><span class="g-chip--info sb-chip" *ngFor="let event of hook.events">{{ event }}</span></td>
+                                <td class="g-cell"><span class="g-mono">{{ hook.method }} {{ hook.url }}</span><div class="g-sub g-mono">{{ hook.event }}</div></td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="3" class="g-empty">No webhook yet.</td></tr></ng-template>
+                    </p-table>
+                </div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-paper-plane text-info fa-fw"></i> Last deliveries</span></div>
+                    <p-table [value]="data.deliveries" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-deliveries">
+                        <ng-template pTemplate="body" let-sent>
+                            <tr class="g-row--still">
+                                <td class="g-cell sb-col-md"><span class="g-meta">{{ whenText(sent.at) }}</span><div class="g-sub">{{ sent.webhook }}</div></td>
+                                <td class="g-cell sb-col-sm"><span class="sb-chip" [ngClass]="sent.status >= 200 && sent.status < 300 ? 'g-chip--info' : 'g-chip--warn'">{{ sent.status || 'failed' }}</span><div class="g-sub">{{ sent.ms }} ms</div></td>
+                                <td class="g-cell"><span class="g-mono">{{ sent.error || sent.answer }}</span></td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="3" class="g-empty">Nothing was sent yet.</td></tr></ng-template>
+                    </p-table>
+                </div>
+            </ng-container>
+
+            <!-- Shadow mode -->
+            <ng-container *ngSwitchCase="'shadow'">
+                <div class="kit-intro">
+                    <div class="kit-intro__text">
+                        <div class="kit-intro__title">Try the engine while Supabase still runs</div>
+                        <div>Set <span class="kit-mono">API_MAKER_SHADOW=1</span> where your app runs. Supabase answers your app as before.</div>
+                        <div>Each read goes to this engine too. What differs is listed here.</div>
+                    </div>
+                </div>
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header">
+                        <span><i class="fas fa-clone text-info fa-fw"></i> Differences <span class="dlg-seg__count">{{ data.total }}</span></span>
+                        <button type="button" class="btn btn-sm btn-outline-warning" (click)="clearShadow()" [disabled]="!data.total" data-test="sb-shadow-clear"><i class="fas fa-eraser fa-fw"></i> Forget all</button>
+                    </div>
+                    <p-table [value]="data.entries" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-shadow">
+                        <ng-template pTemplate="header"><tr><th class="sb-col-md">When</th><th>Request</th><th class="sb-col-sm">Supabase / engine</th><th>First difference</th></tr></ng-template>
+                        <ng-template pTemplate="body" let-entry>
+                            <tr class="g-row--still">
+                                <td class="g-cell"><span class="g-meta">{{ whenText(entry.at) }}</span></td>
+                                <td class="g-cell"><span class="g-mono">{{ entry.method }} {{ entry.path }}{{ entry.query ? '?' + entry.query : '' }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ statusText(entry.status) }}</span></td>
+                                <td class="g-cell"><span class="g-mono">{{ entry.difference || '—' }}</span></td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="4" class="g-empty">No difference seen yet.</td></tr></ng-template>
+                    </p-table>
+                </div>
+            </ng-container>
+        </ng-container>
+    </div>
+</div>

@@ -1,0 +1,22 @@
+<svg width="482" height="477" viewBox="0 0 482 477" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M0.867188 48.2773H481.831V451.014C481.831 464.821 470.638 476.014 456.831 476.014H25.8672C12.06 476.014 0.867188 464.821 0.867188 451.014V48.2773Z" fill="#FFFFFF" stroke="url(#amBrandDeep)" stroke-width="9" stroke-linejoin="round"/>
+<path d="M0.867188 48.7734H481.831V25.6771C481.831 11.87 470.638 0.677094 456.831 0.677094H25.8672C12.06 0.677094 0.867188 11.87 0.867188 25.6771V48.7734Z" fill="#FFFFFF" stroke="url(#amBrandDeep)" stroke-width="9" stroke-linejoin="round"/>
+<circle cx="25.3914" cy="25.1922" r="6.56332" fill="#FF4D4D"/>
+<circle cx="44.0868" cy="25.1922" r="6.56332" fill="#F7BB26"/>
+<circle cx="63.1805" cy="25.1922" r="6.56332" fill="#25E572"/>
+<!-- two vials : the left one full, the right one with the level of a passing run -->
+<path d="M118 118 H178 V120 A10 10 0 0 1 168 130 H166 V318 A38 38 0 1 1 90 318 V130 H88 A10 10 0 0 1 78 120 V118 Z M104 130 V318 A24 24 0 1 0 152 318 V130 Z" fill="url(#amBrandGradient)"/>
+<path d="M104 226 H152 V318 A24 24 0 1 1 104 318 Z" fill="url(#amBrandGradient)" opacity="0.55"/>
+<path d="M254 118 H314 V120 A10 10 0 0 1 304 130 H302 V318 A38 38 0 1 1 226 318 V130 H224 A10 10 0 0 1 214 120 V118 Z M240 130 V318 A24 24 0 1 0 288 318 V130 Z" fill="url(#amBrandGradient)"/>
+<path d="M240 190 H288 V318 A24 24 0 1 1 240 318 Z" fill="url(#amBrandGradient)" opacity="0.55"/>
+<!-- the check of a passing run -->
+<circle cx="386" cy="332" r="66" fill="url(#amBrandGradient)"/>
+<path d="M352 334 L374 356 L422 306" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<!-- the gutter of the coverage : three covered lines, one missed -->
+<rect x="330" y="118" width="14" height="30" rx="4" fill="url(#amBrandGradient)"/>
+<rect x="352" y="118" width="86" height="30" rx="4" fill="url(#amBrandGradient)" opacity="0.35"/>
+<rect x="330" y="160" width="14" height="30" rx="4" fill="url(#amBrandGradient)"/>
+<rect x="352" y="160" width="60" height="30" rx="4" fill="url(#amBrandGradient)" opacity="0.35"/>
+<rect x="330" y="202" width="14" height="30" rx="4" fill="#FF4D4D"/>
+<rect x="352" y="202" width="74" height="30" rx="4" fill="#FF4D4D" opacity="0.35"/>
+<defs><linearGradient id="amBrandDeep" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0C53A4"/><stop offset="0.55" stop-color="#0A6A5F"/><stop offset="1" stop-color="#00893F"/></linearGradient><linearGradient id="amBrandGradient" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0C53A4"/><stop offset="0.55" stop-color="#0A6A5F"/><stop offset="1" stop-color="#00893F"/></linearGradient></defs></svg>

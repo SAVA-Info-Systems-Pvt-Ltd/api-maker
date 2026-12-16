@@ -1,0 +1,17 @@
+<div class="h-100" *ngIf="tab">
+    <div class="custom-tab-title border-bottom">
+        <span>&nbsp; &nbsp;</span>
+        <i (click)="clearResponse(tab)" class="fas fa-ban text-danger fa-fw float-right cursor-pointer line-height-1-3 mr-1" tooltipPosition="left" pTooltip="Clear"></i>
+        <i (click)="copyToClipboard(tab, 'log')" class="fas fa-copy text-warning fa-fw float-right cursor-pointer line-height-1-3 mr-2" tooltipPosition="left" pTooltip="Copy"></i>
+        <i (click)="downloadResponse(tab, 'log')" class="fas fa-file-download text-success fa-fw float-right cursor-pointer line-height-1-3 mr-2" tooltipPosition="left" pTooltip="Download"></i>
+        <span class="mr-3 line-height-1-3 float-right" *ngIf="tab.duration"><i class="far fa-clock fa-fw line-height-1-3"></i> {{ tab.duration }}</span>
+
+        <!-- status code -->
+        <span class="bold float-right mr-3" [ngClass]="{'text-success': (tab?.axiosResponse?.data?.statusCode || '').toString().startsWith('2'),
+        'text-danger': (tab?.axiosResponse?.data?.statusCode || '').toString().startsWith('4') || (tab?.axiosResponse?.data?.statusCode || '').toString().startsWith('5')}"
+              *ngIf="tab?.axiosResponse">{{ (tab.axiosResponse?.data?.statusCode || '') }} {{ '' + (tab.axiosResponse?.statusText || '') }}</span>
+    </div>
+    <div class="overflow-hidden monaco-code-h">
+        <app-monaco-editor (editorGenerated)="editorGenerated($event)" [editorOptions]="editorOptionsLogs"></app-monaco-editor>
+    </div>
+</div>

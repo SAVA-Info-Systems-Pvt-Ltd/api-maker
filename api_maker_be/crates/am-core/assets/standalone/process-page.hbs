@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Service status</title>
+    <style>
+        :root { --bg: #f4f6f9; --card: #ffffff; --text: #1d2330; --muted: #5d6779; --line: #e3e6eb; --good: #1c8a52; --good-soft: #e3f4ea; --button: #eef1f5; --button-hover: #e3e7ee; }
+        @media (prefers-color-scheme: dark) {
+            :root { --bg: #11141a; --card: #191d25; --text: #e7eaf0; --muted: #98a2b3; --line: #2a303b; --good: #4cc38a; --good-soft: #17301f; --button: #232833; --button-hover: #2c3340; }
+        }
+        * { box-sizing: border-box; }
+        html, body { height: 100%; }
+        body { margin: 0; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+        main { width: 100%; max-width: 440px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 36px 32px 28px; text-align: center; box-shadow: 0 8px 30px rgba(16, 24, 40, .06); }
+        .badge { position: relative; width: 72px; height: 72px; margin: 0 auto 20px; border-radius: 50%; background: var(--good-soft); display: grid; place-items: center; }
+        .badge::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--good); opacity: .25; animation: pulse 2.4s ease-out infinite; }
+        .badge svg { position: relative; width: 34px; height: 34px; color: var(--good); }
+        @keyframes pulse { 0% { transform: scale(.85); opacity: .35; } 100% { transform: scale(1.35); opacity: 0; } }
+        @media (prefers-reduced-motion: reduce) { .badge::before { animation: none; opacity: 0; } }
+        h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; }
+        p { margin: 0; color: var(--muted); }
+        .checks { margin: 24px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); text-align: left; }
+        .checks li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--line); }
+        .checks span:first-child { color: var(--muted); }
+        .ok { color: var(--good); font-weight: 600; }
+        .value { font-variant-numeric: tabular-nums; }
+        button { margin-top: 22px; padding: 9px 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--button); color: var(--text); font: inherit; font-weight: 500; cursor: pointer; }
+        button:hover { background: var(--button-hover); }
+        button:focus-visible { outline: 2px solid var(--good); outline-offset: 2px; }
+    </style>
+</head>
+<body>
+<main>
+    <div class="badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+    </div>
+    <h1>All systems running</h1>
+    <p>The service is up and answering requests.</p>
+    <ul class="checks">
+        <li><span>Status</span><span class="ok" id="status">Healthy</span></li>
+        <li><span>Response time</span><span class="value" id="latency">checking…</span></li>
+        <li><span>Last checked</span><span class="value" id="checked">now</span></li>
+    </ul>
+    <button type="button" id="again">Check again</button>
+</main>
+<script>
+    (function () {
+        var latency = document.getElementById('latency');
+        var checked = document.getElementById('checked');
+        var button = document.getElementById('again');
+        var status = document.getElementById('status');
+        function check() {
+            button.disabled = true;
+            latency.textContent = 'checking…';
+            var start = performance.now();
+            fetch(location.pathname, { method: 'HEAD', cache: 'no-store' })
+                .then(function (response) {
+                    if (!response.ok) { throw new Error(); }
+                    latency.textContent = Math.max(1, Math.round(performance.now() - start)) + ' ms';
+                    status.textContent = 'Healthy';
+                })
+                .catch(function () { latency.textContent = 'no answer'; status.textContent = 'Not reachable'; })
+                .then(function () {
+                    checked.textContent = new Date().toLocaleTimeString();
+                    button.disabled = false;
+                });
+        }
+        button.addEventListener('click', check);
+        check();
+    })();
+</script>
+</body>
+</html>

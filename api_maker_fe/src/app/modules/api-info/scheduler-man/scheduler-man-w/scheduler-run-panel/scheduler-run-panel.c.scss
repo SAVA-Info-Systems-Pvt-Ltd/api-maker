@@ -1,0 +1,599 @@
+/* ════════════════════════════════════════════════════════════════
+   Schedule panel of the scheduler form.
+
+   Colours are the tokens of the grid design system (assets/styles/grids.scss) :
+   they are declared for both themes there, so nothing here is themed twice
+   except the two washes which need a different strength on a white card.
+   ════════════════════════════════════════════════════════════════ */
+
+$sr-mono: "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+:host {
+    display: block;
+    min-width: 0;
+
+    --sr-tone: var(--g-blue);
+    --sr-tone-rgb: var(--am-blue-66-rgb);
+    --sr-wash: .16;
+}
+
+:host-context(html.LIGHT) {
+    --sr-tone-rgb: var(--am-blue-35-rgb);
+    --sr-wash: .09;
+}
+
+.sr {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.sr-sep {
+    opacity: 0.5;
+}
+
+/* ── hero : the countdown ─────────────────────────────────────── */
+.sr-hero {
+    position: relative;
+    padding: 12px 14px 14px;
+    border: 1px solid rgba(var(--sr-tone-rgb), .28);
+    border-radius: 10px;
+    background:
+        radial-gradient(120% 150% at 0% 0%, rgba(var(--sr-tone-rgb), var(--sr-wash)) 0%, transparent 62%),
+        var(--am-grad-surface-1);
+    overflow: hidden;
+
+    &.is-switchedOff,
+    &.is-noInterval {
+        --sr-tone: var(--g-muted);
+        --sr-tone-rgb: var(--am-slate-59-rgb);
+    }
+
+    &.is-allOff,
+    &.is-invalid {
+        --sr-tone: var(--g-amber);
+        --sr-tone-rgb: var(--am-amber-50-rgb);
+    }
+}
+
+.sr-hero-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 22px;
+}
+
+.sr-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    color: var(--sr-tone);
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.sr-chips {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-width: 0;
+}
+
+.sr-refresh {
+    flex: 0 0 auto;
+}
+
+.sr-clock {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 10px 0 10px;
+}
+
+.sr-unit {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 62px;
+    padding: 6px 8px 5px;
+    border: 1px solid rgba(var(--sr-tone-rgb), .26);
+    border-radius: 8px;
+    background: rgba(var(--sr-tone-rgb), .08);
+
+    b {
+        color: var(--g-strong);
+        font-family: $sr-mono;
+        font-size: 1.85rem;
+        font-weight: 700;
+        line-height: 1.1;
+        font-variant-numeric: tabular-nums;
+    }
+
+    i {
+        color: var(--g-muted);
+        font-size: 0.58rem;
+        font-style: normal;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+    }
+}
+
+/* The seconds are the part which moves : they carry the tone, the rest stays quiet. */
+.sr-unit--seconds b {
+    color: var(--sr-tone);
+}
+
+.sr-colon {
+    align-self: flex-start;
+    min-width: 4px;
+    padding-top: 8px;
+    color: var(--g-faint);
+    font-family: $sr-mono;
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.1;
+}
+
+.sr-when {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    color: var(--g-muted);
+    font-size: 0.76rem;
+
+    i {
+        margin-right: 5px;
+        opacity: 0.8;
+        font-size: 0.7rem;
+    }
+}
+
+.sr-when-main {
+    color: var(--g-strong);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.sr-when-zone {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.sr-when-by {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+
+.sr-progress {
+    height: 3px;
+    margin-top: 11px;
+    border-radius: 2px;
+    background: rgba(var(--sr-tone-rgb), .16);
+    overflow: hidden;
+
+    i {
+        display: block;
+        height: 100%;
+        border-radius: 2px;
+        background: var(--am-grad-brand-bright);
+        transition: width 1s linear;
+    }
+}
+
+.sr--off .sr-progress i {
+    background: var(--g-faint);
+}
+
+.sr-hero-empty {
+    padding: 16px 0 6px;
+    color: var(--g-muted);
+    font-size: 0.8rem;
+
+    i {
+        margin-right: 6px;
+        color: var(--sr-tone);
+    }
+}
+
+.sr-alert {
+    margin-top: 10px;
+    color: var(--g-muted);
+    font-size: 0.78rem;
+
+    i {
+        margin-right: 6px;
+        color: var(--g-red);
+    }
+}
+
+/* Nothing above it when the very first request failed : it sits where the countdown would. */
+.sr-hero-head + .sr-alert {
+    padding: 6px 0;
+}
+
+/* ── the two lists ────────────────────────────────────────────── */
+.sr-cols {
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.sr-col {
+    flex: 1 1 300px;
+    min-width: 0;
+}
+
+/* Several intervals need the width more than the recent runs do : their cards go side by side. */
+.sr-cols--many .sr-col--upcoming {
+    flex-grow: 1.9;
+}
+
+.sr-sub {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 18px;
+    margin-bottom: 6px;
+    color: var(--g-muted);
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    white-space: nowrap;
+
+    i {
+        margin-right: 6px;
+        color: var(--g-blue);
+    }
+}
+
+.sr-sub-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.sr-sub-note {
+    overflow: hidden;
+    color: var(--g-faint);
+    font-size: 0.7rem;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-overflow: ellipsis;
+    text-transform: none;
+}
+
+.sr-bad {
+    color: var(--g-red);
+    font-weight: 600;
+}
+
+.sr-empty {
+    padding: 14px 12px;
+    border: 1px dashed var(--g-line);
+    border-radius: 8px;
+    color: var(--g-faint);
+    font-size: 0.78rem;
+    text-align: center;
+}
+
+.sr-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+    gap: 8px;
+}
+
+.sr-card {
+    min-width: 0;
+    padding: 8px 10px 6px;
+    border: 1px solid var(--g-line);
+    border-radius: 8px;
+    background: var(--g-fill);
+
+    &.is-off {
+        border-style: dashed;
+        background: transparent;
+
+        .sr-card-name,
+        .sr-run-time,
+        .sr-run-day {
+            color: var(--g-muted);
+        }
+    }
+
+    &.is-invalid {
+        border-color: rgba(var(--am-red-61-rgb), .4);
+    }
+}
+
+.sr-card-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.sr-card-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--g-strong);
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The time zone takes what the name leaves : on a narrow card it is the zone which is shortened, not the name. */
+.sr-card-zone {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-align: right;
+    color: var(--g-muted);
+    font-size: 0.7rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    i {
+        margin-right: 4px;
+        font-size: 0.64rem;
+        opacity: 0.75;
+    }
+
+    small {
+        margin-left: 5px;
+        color: var(--g-faint);
+        font-size: 0.64rem;
+        font-variant-numeric: tabular-nums;
+    }
+}
+
+.sr-card-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 3px 0 5px 23px; /* under the name, past the badge */
+
+    code {
+        min-width: 0;
+        overflow: hidden;
+        padding: 0;
+        background: none;
+        color: var(--g-teal);
+        font-family: $sr-mono;
+        font-size: 0.68rem;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+.sr-cadence {
+    flex: 0 0 auto;
+    color: var(--g-muted);
+    font-size: 0.68rem;
+    white-space: nowrap;
+
+    i {
+        margin-right: 4px;
+        font-size: 0.6rem;
+        opacity: 0.7;
+    }
+}
+
+.sr-card-error {
+    margin: 4px 0;
+    color: var(--g-red);
+    font-size: 0.74rem;
+    line-height: 1.4;
+}
+
+.sr-runs {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--g-line);
+}
+
+.sr-run {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 4px 3px 0;
+    font-size: 0.76rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+
+    & + & {
+        border-top: 1px solid rgba(var(--am-blue-66-rgb), .07);
+    }
+
+    /* The run the countdown counts to. */
+    &.is-next {
+        margin: 0 -10px;
+        padding-left: 10px;
+        padding-right: 14px;
+        background: rgba(var(--am-green-44-rgb), .1);
+        box-shadow: inset 2px 0 0 var(--g-green);
+
+        .sr-run-rel,
+        .sr-run-n {
+            color: var(--g-green);
+        }
+
+        .sr-run-rel {
+            font-weight: 600;
+        }
+    }
+}
+
+/* A scheduler which is switched off has no next run : the row keeps its place, not its green. */
+.sr--off .sr-run.is-next {
+    background: var(--g-fill);
+    box-shadow: inset 2px 0 0 var(--g-faint);
+
+    .sr-run-rel,
+    .sr-run-n {
+        color: var(--g-muted);
+    }
+}
+
+.sr-run-n {
+    flex: 0 0 15px;
+    color: var(--g-faint);
+    font-size: 0.66rem;
+    text-align: right;
+}
+
+.sr-run-day {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--g-muted);
+    text-overflow: ellipsis;
+}
+
+.sr-run-time {
+    flex: 0 0 auto;
+    color: var(--g-strong);
+}
+
+.sr-run-rel {
+    flex: 0 0 auto;
+    margin-left: auto;
+    color: var(--g-muted);
+    font-size: 0.72rem;
+}
+
+/* ── recent runs ──────────────────────────────────────────────── */
+.sr-list {
+    border: 1px solid var(--g-line);
+    border-radius: 8px;
+    background: var(--g-fill);
+    overflow: hidden;
+
+    .sr-empty {
+        border: 0;
+    }
+}
+
+.sr-past {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 5px 10px;
+    font-size: 0.76rem;
+
+    & + & {
+        border-top: 1px solid rgba(var(--am-blue-66-rgb), .08);
+    }
+
+    &.is-failed {
+        background: rgba(var(--am-red-61-rgb), .06);
+
+        .sr-past-icon {
+            color: var(--g-red);
+        }
+    }
+}
+
+.sr-past--now {
+    background: rgba(var(--am-blue-66-rgb), .1);
+
+    .sr-past-icon,
+    .sr-past-when {
+        color: var(--g-blue);
+    }
+}
+
+.sr-past-icon {
+    flex: 0 0 auto;
+    color: var(--g-green);
+    font-size: 0.82rem;
+}
+
+.sr-past-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    line-height: 1.3;
+}
+
+.sr-past-when {
+    color: var(--g-strong);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.sr-past-note {
+    overflow: hidden;
+    color: var(--g-muted);
+    font-size: 0.7rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sr-past-note--error {
+    color: var(--g-red);
+}
+
+// The server and the runner of a run of a scheduler of every server : a line of its own, so neither is cut.
+.sr-past-where {
+    overflow: hidden;
+    color: var(--g-blue);
+    font-size: 0.7rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    i {
+        margin-right: 5px;
+        font-size: 0.62rem;
+        opacity: .85;
+    }
+}
+
+.sr-past-dur {
+    flex: 0 0 auto;
+    color: var(--g-muted);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.sr-link {
+    padding: 0 4px;
+    border: 0;
+    background: none;
+    color: var(--content-link);
+    cursor: pointer;
+    font-size: 0.74rem;
+
+    &:hover {
+        text-decoration: underline;
+    }
+}
+
+.sr-more {
+    display: block;
+    width: 100%;
+    padding: 5px 0;
+    border-top: 1px solid rgba(var(--am-blue-66-rgb), .08);
+    text-align: center;
+}

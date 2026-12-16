@@ -1,0 +1,41 @@
+// The look of CI/CD Integration : the page kit (bar, facts, tone chips) and the tables of the panel (g-table). A tone
+// is an icon chip tinted with it, never a stripe on one side.
+@import '../../../../shared/styles/page-kit';
+
+// The repository : its host, its address and the branch a call pulls, on one line.
+.cicd-repo {
+    &__row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+    }
+
+    &__names {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    &__name {
+        overflow: hidden;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__sub {
+        font-size: .8rem;
+    }
+}
+
+.cicd-hooks {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+
+    &__about {
+        font-size: .82rem;
+    }
+}

@@ -1,0 +1,6 @@
+<svg width="452" height="348" viewBox="3 56 452 348" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- a bolt : the project moved from Supabase -->
+<path d="M262 74L116 258H222L190 386L342 196H236L262 74Z" fill="#E6E6E6" stroke="url(#amBrandMid)" stroke-width="22" stroke-linejoin="round"/>
+<!-- the engine which runs it now -->
+<path d="M362 116H424M380 176H440M356 236H418" stroke="url(#amBrandMid)" stroke-width="24" stroke-linecap="round"/>
+<defs><linearGradient id="amBrandMid" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2E78CC"/><stop offset="0.55" stop-color="#138575"/><stop offset="1" stop-color="#149A54"/></linearGradient></defs></svg>

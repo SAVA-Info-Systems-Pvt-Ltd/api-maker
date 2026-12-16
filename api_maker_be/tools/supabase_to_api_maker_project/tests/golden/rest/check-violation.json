@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "23514",
+    "details": "Failing row contains (8, 1, <team:rocket>, Too urgent, null, todo, 9, {}, null, {}, null, null, <alice>, f, 'urgent':2, <time>, <time>).",
+    "hint": null,
+    "message": "new row for relation \"tasks\" violates check constraint \"tasks_priority_check\""
+  },
+  "status": 400
+}

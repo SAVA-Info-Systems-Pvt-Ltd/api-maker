@@ -1,0 +1,27 @@
+{
+  "count": null,
+  "data": [
+    {
+      "color": "#d73a4a",
+      "id": 1,
+      "name": "bug"
+    },
+    {
+      "color": "#0e8a16",
+      "id": 2,
+      "name": "feature"
+    },
+    {
+      "color": "#0075ca",
+      "id": 3,
+      "name": "docs"
+    },
+    {
+      "color": "#b60205",
+      "id": 4,
+      "name": "urgent"
+    }
+  ],
+  "error": null,
+  "status": 200
+}

@@ -1,0 +1,41 @@
+API Maker®
+Copyright 2026 SAVA Info Systems Private Limited
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+API Maker® is a trademark of SAVA Info Systems Private Limited. The license does not grant permission to use the
+trade names, trademarks, service marks or product names of the licensor (section 6 of the license). This covers the
+API Maker® name and its logos (api_maker_fe/src/assets/brand/). A changed version of this product must not be called
+API Maker or carry its logos in a way that suggests it comes from SAVA Info Systems Private Limited.
+
+
+This product includes software developed by third parties, each under its own license
+-------------------------------------------------------------------------------------
+
+  - The crates of crates.io named in api_maker_be/Cargo.lock, and the npm packages named in the lock files of this
+    repository (api_maker_fe/pnpm-lock.yaml and the package-lock.json files of api_maker_be/).
+  - Patched copies of two Rust crates, under their own licenses (api_maker_be/vendor/README.md says what changed):
+      api_maker_be/vendor/mongodb      : the MongoDB Rust driver, Apache License 2.0, Copyright MongoDB, Inc.
+      api_maker_be/vendor/mysql_async  : MIT License or Apache License 2.0 (LICENSE-MIT, LICENSE-APACHE)
+  - Copies of chokidar and readdirp in api_maker_be/local-client/local_client_utils/, under the MIT License (the
+    LICENSE file next to each).
+  - Bundles of npm packages, compressed with Brotli and built into the engine, each under its own license:
+      api_maker_be/crates/am-tsc/assets/          : TypeScript and its library declarations, Apache License 2.0,
+                                                    Copyright Microsoft Corporation
+      api_maker_be/crates/am-tools/assets/        : quicktype-core (Apache License 2.0) and postman-code-generators
+                                                    (Apache License 2.0)
+      api_maker_be/crates/am-core/assets/standalone/editor-types.json.br : declarations of @types/node (MIT License)
+  - Fonts of the admin panel, in api_maker_fe/src/assets/styles/fonts/:
+      JetBrains Mono : SIL Open Font License, Version 1.1 (OFL-JetBrainsMono.txt in the same folder),
+                       Copyright 2020 The JetBrains Mono Project Authors
+      Roboto         : Apache License, Version 2.0, Copyright Google LLC
+
+
+Marks of other companies and products
+-------------------------------------
+
+The logos of databases, runtimes, languages and services in the admin panel (for example
+api_maker_fe/src/assets/images/svg/ and api_maker_fe/src/assets/images/runtimes/, and supabase*.svg and typescript*.svg
+of api_maker_fe/src/assets/images/icons/) belong to their owners. They are shown only to say that API Maker works with
+that product. SAVA Info Systems Private Limited has no claim on them, and the license of this repository does not
+cover them.

@@ -1,0 +1,3376 @@
+{
+  "MONGO_DB": {
+    "kind": "MONGO_DB",
+    "label": "MongoDB",
+    "sql": false,
+    "types": [
+      {
+        "name": "string",
+        "group": "text",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A text",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "int",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A 32-bit whole number",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "long",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A 64-bit whole number",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "double",
+        "group": "float",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A floating point number",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "decimal",
+        "group": "decimal",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A 128-bit decimal number, exact",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "number",
+        "group": "float",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Any number : int, long, double or decimal",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "bool",
+        "group": "boolean",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "true or false",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "date",
+        "group": "datetime",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A moment, to the millisecond",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "timestamp",
+        "group": "datetime",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A timestamp of MongoDB itself",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "objectId",
+        "group": "identifier",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "An ObjectId",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "binData",
+        "group": "binary",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Bytes, or a UUID",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "object",
+        "group": "document",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "An embedded document",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "array",
+        "group": "document",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A list",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "regex",
+        "group": "other",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A regular expression",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "javascript",
+        "group": "other",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Code of JavaScript",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "null",
+        "group": "other",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Only null",
+        "since": null,
+        "deprecated": false
+      }
+    ],
+    "groups": [
+      {
+        "name": "integer",
+        "label": "Whole numbers"
+      },
+      {
+        "name": "decimal",
+        "label": "Exact decimals"
+      },
+      {
+        "name": "float",
+        "label": "Floating point"
+      },
+      {
+        "name": "boolean",
+        "label": "True or false"
+      },
+      {
+        "name": "text",
+        "label": "Text"
+      },
+      {
+        "name": "binary",
+        "label": "Binary"
+      },
+      {
+        "name": "datetime",
+        "label": "Date and time"
+      },
+      {
+        "name": "document",
+        "label": "JSON, XML and documents"
+      },
+      {
+        "name": "spatial",
+        "label": "Spatial"
+      },
+      {
+        "name": "network",
+        "label": "Network"
+      },
+      {
+        "name": "identifier",
+        "label": "Identifiers"
+      },
+      {
+        "name": "range",
+        "label": "Ranges"
+      },
+      {
+        "name": "other",
+        "label": "Other"
+      }
+    ],
+    "aliases": {
+      "boolean": "bool",
+      "objectid": "objectId",
+      "bindata": "binData"
+    },
+    "indexMethods": [
+      "1",
+      "text",
+      "hashed",
+      "2dsphere",
+      "2d"
+    ],
+    "onDelete": [],
+    "onUpdate": [],
+    "defaultExpressions": [],
+    "suggestions": {
+      "engines": [],
+      "charsets": [],
+      "collations": [
+        "simple",
+        "en",
+        "fr",
+        "de",
+        "es",
+        "hi",
+        "zh"
+      ]
+    },
+    "features": {
+      "primaryKey": false,
+      "autoIncrement": false,
+      "identityAlways": false,
+      "identityIncrement": false,
+      "unsigned": false,
+      "arrays": false,
+      "defaults": false,
+      "onUpdateCurrentTimestamp": false,
+      "computed": false,
+      "computedStored": false,
+      "computedWithoutType": false,
+      "checks": false,
+      "foreignKeys": false,
+      "onUpdateActions": false,
+      "comments": true,
+      "charset": false,
+      "collation": false,
+      "lengthUnit": false,
+      "partialIndexes": false,
+      "indexPrefix": false,
+      "engine": false,
+      "tablespace": false,
+      "unlogged": false,
+      "ifNotExists": false,
+      "primaryKeyName": false,
+      "fieldLimits": true,
+      "collectionOptions": true,
+      "transactions": false
+    },
+    "databaseOptions": [
+      "firstCollection"
+    ],
+    "longestName": 255,
+    "nameInBytes": true,
+    "defaultSchema": null,
+    "language": "javascript",
+    "example": "// Customers and their orders : two collections which check their documents, and their indexes.\ndb.createCollection(\"customers\", {\n  validator: {\n    $jsonSchema: {\n      bsonType: \"object\",\n      required: [\"email\", \"name\", \"createdAt\"],\n      properties: {\n        email: { bsonType: \"string\", pattern: \"^.+@.+$\" },\n        name: { bsonType: \"string\", maxLength: 100 },\n        createdAt: { bsonType: \"date\" }\n      }\n    }\n  }\n});\ndb.customers.createIndex({ email: 1 }, { unique: true });\n\ndb.createCollection(\"orders\", {\n  validator: {\n    $jsonSchema: {\n      bsonType: \"object\",\n      required: [\"customerId\", \"status\", \"total\"],\n      properties: {\n        customerId: { bsonType: \"objectId\" },\n        status: { enum: [\"new\", \"paid\", \"shipped\"] },\n        total: { bsonType: [\"double\", \"int\", \"decimal\"], minimum: 0 }\n      }\n    }\n  }\n});\ndb.orders.createIndex({ customerId: 1, orderedAt: -1 });\n",
+    "batchSeparator": ";"
+  },
+  "MYSQL_DB": {
+    "kind": "MYSQL_DB",
+    "label": "MySQL",
+    "sql": true,
+    "types": [
+      {
+        "name": "TINYINT",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": true,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "-128 to 127, or 0 to 255 unsigned",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "SMALLINT",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": true,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "-32,768 to 32,767, or 0 to 65,535 unsigned",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MEDIUMINT",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": true,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "-8,388,608 to 8,388,607, or 0 to 16,777,215 unsigned",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "INT",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": true,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "-2,147,483,648 to 2,147,483,647, or 0 to 4,294,967,295 unsigned",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "BIGINT",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": true,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "About ±9.2 × 10¹⁸, or 0 to 1.8 × 10¹⁹ unsigned",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "BIT",
+        "group": "integer",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 1,
+            "max": 64,
+            "default": 1
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A field of 1 to 64 bits",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "BOOLEAN",
+        "group": "boolean",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "TINYINT(1) : 0 is false, anything else true",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "DECIMAL",
+        "group": "decimal",
+        "params": {
+          "kind": "decimal",
+          "precision": {
+            "min": 1,
+            "max": 65,
+            "default": 10
+          },
+          "scale": {
+            "min": 0,
+            "max": 30,
+            "default": 0
+          }
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Exact : up to 65 digits, 30 of them after the point",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "FLOAT",
+        "group": "float",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "4 bytes, about 7 significant digits",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "DOUBLE",
+        "group": "float",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "8 bytes, about 15 significant digits",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "DATE",
+        "group": "datetime",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A day : 1000-01-01 to 9999-12-31",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "DATETIME",
+        "group": "datetime",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 0,
+            "max": 6,
+            "default": 0
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A day and a time, without a time zone",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "TIMESTAMP",
+        "group": "datetime",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 0,
+            "max": 6,
+            "default": 0
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A moment, kept in UTC : 1970 to 2038",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "TIME",
+        "group": "datetime",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 0,
+            "max": 6,
+            "default": 0
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A time of day, or a duration up to ±838 hours",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "YEAR",
+        "group": "datetime",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A year : 1901 to 2155",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "CHAR",
+        "group": "text",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 0,
+            "max": 255,
+            "default": 1
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A text of a fixed length, padded with spaces",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "VARCHAR",
+        "group": "text",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 0,
+            "max": 65535,
+            "default": null
+          },
+          "required": true
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A text up to a length, 65,535 bytes for the whole row",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "TINYTEXT",
+        "group": "text",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "A text up to 255 bytes",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "TEXT",
+        "group": "text",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "A text up to 64 KB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MEDIUMTEXT",
+        "group": "text",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "A text up to 16 MB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "LONGTEXT",
+        "group": "text",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "A text up to 4 GB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "ENUM",
+        "group": "text",
+        "params": {
+          "kind": "values",
+          "most": 65535
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "One value of a list",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "SET",
+        "group": "text",
+        "params": {
+          "kind": "values",
+          "most": 64
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Any of the values of a list of up to 64",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "BINARY",
+        "group": "binary",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 0,
+            "max": 255,
+            "default": 1
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Bytes of a fixed length",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "VARBINARY",
+        "group": "binary",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 0,
+            "max": 65535,
+            "default": null
+          },
+          "required": true
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Bytes up to a length",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "TINYBLOB",
+        "group": "binary",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "Up to 255 bytes",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "BLOB",
+        "group": "binary",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "Up to 64 KB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MEDIUMBLOB",
+        "group": "binary",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "Up to 16 MB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "LONGBLOB",
+        "group": "binary",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "Up to 4 GB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "GEOMETRY",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "Any shape",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "POINT",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "A point",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "LINESTRING",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "A line of points",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "POLYGON",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "A closed shape",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MULTIPOINT",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "Several points",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MULTILINESTRING",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "Several lines",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MULTIPOLYGON",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "Several shapes",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "GEOMETRYCOLLECTION",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "Shapes of any kind",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "JSON",
+        "group": "document",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "A JSON document, checked and kept in a binary form",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "VECTOR",
+        "group": "other",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 1,
+            "max": 16383,
+            "default": null
+          },
+          "required": true
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "A list of 4-byte floats, for searches by similarity",
+        "since": "MySQL 9.0",
+        "deprecated": false
+      }
+    ],
+    "groups": [
+      {
+        "name": "integer",
+        "label": "Whole numbers"
+      },
+      {
+        "name": "decimal",
+        "label": "Exact decimals"
+      },
+      {
+        "name": "float",
+        "label": "Floating point"
+      },
+      {
+        "name": "boolean",
+        "label": "True or false"
+      },
+      {
+        "name": "text",
+        "label": "Text"
+      },
+      {
+        "name": "binary",
+        "label": "Binary"
+      },
+      {
+        "name": "datetime",
+        "label": "Date and time"
+      },
+      {
+        "name": "document",
+        "label": "JSON, XML and documents"
+      },
+      {
+        "name": "spatial",
+        "label": "Spatial"
+      },
+      {
+        "name": "network",
+        "label": "Network"
+      },
+      {
+        "name": "identifier",
+        "label": "Identifiers"
+      },
+      {
+        "name": "range",
+        "label": "Ranges"
+      },
+      {
+        "name": "other",
+        "label": "Other"
+      }
+    ],
+    "aliases": {
+      "INTEGER": "INT",
+      "BOOL": "BOOLEAN",
+      "NUMERIC": "DECIMAL",
+      "DEC": "DECIMAL",
+      "REAL": "DOUBLE",
+      "DOUBLE PRECISION": "DOUBLE"
+    },
+    "indexMethods": [
+      "BTREE",
+      "HASH",
+      "FULLTEXT",
+      "SPATIAL"
+    ],
+    "onDelete": [
+      "NO ACTION",
+      "RESTRICT",
+      "CASCADE",
+      "SET NULL"
+    ],
+    "onUpdate": [
+      "NO ACTION",
+      "RESTRICT",
+      "CASCADE",
+      "SET NULL"
+    ],
+    "defaultExpressions": [
+      "CURRENT_TIMESTAMP",
+      "CURRENT_TIMESTAMP(6)",
+      "(UUID())",
+      "(CURRENT_DATE)",
+      "(UUID_TO_BIN(UUID()))"
+    ],
+    "suggestions": {
+      "engines": [
+        "InnoDB",
+        "MyISAM",
+        "MEMORY",
+        "ARCHIVE",
+        "CSV"
+      ],
+      "charsets": [
+        "utf8mb4",
+        "utf8mb3",
+        "latin1",
+        "ascii",
+        "binary",
+        "utf16",
+        "utf32"
+      ],
+      "collations": [
+        "utf8mb4_0900_ai_ci",
+        "utf8mb4_0900_as_cs",
+        "utf8mb4_unicode_ci",
+        "utf8mb4_general_ci",
+        "utf8mb4_bin"
+      ]
+    },
+    "features": {
+      "primaryKey": true,
+      "autoIncrement": true,
+      "identityAlways": false,
+      "identityIncrement": false,
+      "unsigned": true,
+      "arrays": false,
+      "defaults": true,
+      "onUpdateCurrentTimestamp": true,
+      "computed": true,
+      "computedStored": true,
+      "computedWithoutType": false,
+      "checks": true,
+      "foreignKeys": true,
+      "onUpdateActions": true,
+      "comments": true,
+      "charset": true,
+      "collation": true,
+      "lengthUnit": false,
+      "partialIndexes": false,
+      "indexPrefix": true,
+      "engine": true,
+      "tablespace": false,
+      "unlogged": false,
+      "ifNotExists": true,
+      "primaryKeyName": false,
+      "fieldLimits": false,
+      "collectionOptions": false,
+      "transactions": false
+    },
+    "databaseOptions": [
+      "ifNotExists",
+      "charset",
+      "collation"
+    ],
+    "longestName": 64,
+    "nameInBytes": false,
+    "defaultSchema": null,
+    "language": "mysql",
+    "example": "-- Customers and their orders : two tables, a key between them and an index.\nCREATE TABLE IF NOT EXISTS `customers` (\n    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,\n    `email` VARCHAR(255) NOT NULL,\n    `name` VARCHAR(100) NOT NULL,\n    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    PRIMARY KEY (`id`),\n    CONSTRAINT `uq_customers_email` UNIQUE (`email`)\n) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;\n\nCREATE TABLE IF NOT EXISTS `orders` (\n    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,\n    `customer_id` BIGINT UNSIGNED NOT NULL,\n    `status` ENUM('new', 'paid', 'shipped') NOT NULL DEFAULT 'new',\n    `total` DECIMAL(12, 2) NOT NULL DEFAULT 0,\n    `ordered_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    PRIMARY KEY (`id`),\n    INDEX `ix_orders_ordered_at` (`ordered_at`),\n    CONSTRAINT `fk_orders_customer_id` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`) ON DELETE CASCADE\n) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;\n",
+    "batchSeparator": ";"
+  },
+  "MARIA_DB": {
+    "kind": "MARIA_DB",
+    "label": "MariaDB",
+    "sql": true,
+    "types": [
+      {
+        "name": "TINYINT",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": true,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "-128 to 127, or 0 to 255 unsigned",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "SMALLINT",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": true,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "-32,768 to 32,767, or 0 to 65,535 unsigned",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MEDIUMINT",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": true,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "-8,388,608 to 8,388,607, or 0 to 16,777,215 unsigned",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "INT",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": true,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "-2,147,483,648 to 2,147,483,647, or 0 to 4,294,967,295 unsigned",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "BIGINT",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": true,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "About ±9.2 × 10¹⁸, or 0 to 1.8 × 10¹⁹ unsigned",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "BIT",
+        "group": "integer",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 1,
+            "max": 64,
+            "default": 1
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A field of 1 to 64 bits",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "BOOLEAN",
+        "group": "boolean",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "TINYINT(1) : 0 is false, anything else true",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "DECIMAL",
+        "group": "decimal",
+        "params": {
+          "kind": "decimal",
+          "precision": {
+            "min": 1,
+            "max": 65,
+            "default": 10
+          },
+          "scale": {
+            "min": 0,
+            "max": 30,
+            "default": 0
+          }
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Exact : up to 65 digits, 30 of them after the point",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "FLOAT",
+        "group": "float",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "4 bytes, about 7 significant digits",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "DOUBLE",
+        "group": "float",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "8 bytes, about 15 significant digits",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "DATE",
+        "group": "datetime",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A day : 1000-01-01 to 9999-12-31",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "DATETIME",
+        "group": "datetime",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 0,
+            "max": 6,
+            "default": 0
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A day and a time, without a time zone",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "TIMESTAMP",
+        "group": "datetime",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 0,
+            "max": 6,
+            "default": 0
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A moment, kept in UTC : 1970 to 2038",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "TIME",
+        "group": "datetime",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 0,
+            "max": 6,
+            "default": 0
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A time of day, or a duration up to ±838 hours",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "YEAR",
+        "group": "datetime",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A year : 1901 to 2155",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "CHAR",
+        "group": "text",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 0,
+            "max": 255,
+            "default": 1
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A text of a fixed length, padded with spaces",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "VARCHAR",
+        "group": "text",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 0,
+            "max": 65535,
+            "default": null
+          },
+          "required": true
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A text up to a length, 65,535 bytes for the whole row",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "TINYTEXT",
+        "group": "text",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "A text up to 255 bytes",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "TEXT",
+        "group": "text",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "A text up to 64 KB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MEDIUMTEXT",
+        "group": "text",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "A text up to 16 MB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "LONGTEXT",
+        "group": "text",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "A text up to 4 GB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "ENUM",
+        "group": "text",
+        "params": {
+          "kind": "values",
+          "most": 65535
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "One value of a list",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "SET",
+        "group": "text",
+        "params": {
+          "kind": "values",
+          "most": 64
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Any of the values of a list of up to 64",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "BINARY",
+        "group": "binary",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 0,
+            "max": 255,
+            "default": 1
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Bytes of a fixed length",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "VARBINARY",
+        "group": "binary",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 0,
+            "max": 65535,
+            "default": null
+          },
+          "required": true
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Bytes up to a length",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "TINYBLOB",
+        "group": "binary",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "Up to 255 bytes",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "BLOB",
+        "group": "binary",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "Up to 64 KB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MEDIUMBLOB",
+        "group": "binary",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "Up to 16 MB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "LONGBLOB",
+        "group": "binary",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "Up to 4 GB",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "GEOMETRY",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "Any shape",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "POINT",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "A point",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "LINESTRING",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "A line of points",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "POLYGON",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "A closed shape",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MULTIPOINT",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "Several points",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MULTILINESTRING",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "Several lines",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "MULTIPOLYGON",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "Several shapes",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "GEOMETRYCOLLECTION",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "Shapes of any kind",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "JSON",
+        "group": "document",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "prefix",
+        "note": "A LONGTEXT checked to hold JSON",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "UUID",
+        "group": "identifier",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A UUID, kept in 16 bytes",
+        "since": "MariaDB 10.7",
+        "deprecated": false
+      },
+      {
+        "name": "INET4",
+        "group": "network",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "An IPv4 address",
+        "since": "MariaDB 10.10",
+        "deprecated": false
+      },
+      {
+        "name": "INET6",
+        "group": "network",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "An IPv6 address, or an IPv4 one",
+        "since": "MariaDB 10.5",
+        "deprecated": false
+      },
+      {
+        "name": "VECTOR",
+        "group": "other",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 1,
+            "max": 65532,
+            "default": null
+          },
+          "required": true
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "A list of floats, for searches by similarity",
+        "since": "MariaDB 11.7",
+        "deprecated": false
+      }
+    ],
+    "groups": [
+      {
+        "name": "integer",
+        "label": "Whole numbers"
+      },
+      {
+        "name": "decimal",
+        "label": "Exact decimals"
+      },
+      {
+        "name": "float",
+        "label": "Floating point"
+      },
+      {
+        "name": "boolean",
+        "label": "True or false"
+      },
+      {
+        "name": "text",
+        "label": "Text"
+      },
+      {
+        "name": "binary",
+        "label": "Binary"
+      },
+      {
+        "name": "datetime",
+        "label": "Date and time"
+      },
+      {
+        "name": "document",
+        "label": "JSON, XML and documents"
+      },
+      {
+        "name": "spatial",
+        "label": "Spatial"
+      },
+      {
+        "name": "network",
+        "label": "Network"
+      },
+      {
+        "name": "identifier",
+        "label": "Identifiers"
+      },
+      {
+        "name": "range",
+        "label": "Ranges"
+      },
+      {
+        "name": "other",
+        "label": "Other"
+      }
+    ],
+    "aliases": {
+      "INTEGER": "INT",
+      "BOOL": "BOOLEAN",
+      "NUMERIC": "DECIMAL",
+      "DEC": "DECIMAL",
+      "REAL": "DOUBLE",
+      "DOUBLE PRECISION": "DOUBLE"
+    },
+    "indexMethods": [
+      "BTREE",
+      "HASH",
+      "FULLTEXT",
+      "SPATIAL"
+    ],
+    "onDelete": [
+      "NO ACTION",
+      "RESTRICT",
+      "CASCADE",
+      "SET NULL"
+    ],
+    "onUpdate": [
+      "NO ACTION",
+      "RESTRICT",
+      "CASCADE",
+      "SET NULL"
+    ],
+    "defaultExpressions": [
+      "CURRENT_TIMESTAMP",
+      "CURRENT_TIMESTAMP(6)",
+      "UUID()",
+      "CURDATE()"
+    ],
+    "suggestions": {
+      "engines": [
+        "InnoDB",
+        "Aria",
+        "MyISAM",
+        "MEMORY",
+        "ARCHIVE",
+        "CSV"
+      ],
+      "charsets": [
+        "utf8mb4",
+        "utf8mb3",
+        "latin1",
+        "ascii",
+        "binary",
+        "utf16",
+        "utf32"
+      ],
+      "collations": [
+        "utf8mb4_uca1400_ai_ci",
+        "utf8mb4_unicode_ci",
+        "utf8mb4_general_ci",
+        "utf8mb4_bin"
+      ]
+    },
+    "features": {
+      "primaryKey": true,
+      "autoIncrement": true,
+      "identityAlways": false,
+      "identityIncrement": false,
+      "unsigned": true,
+      "arrays": false,
+      "defaults": true,
+      "onUpdateCurrentTimestamp": true,
+      "computed": true,
+      "computedStored": true,
+      "computedWithoutType": false,
+      "checks": true,
+      "foreignKeys": true,
+      "onUpdateActions": true,
+      "comments": true,
+      "charset": true,
+      "collation": true,
+      "lengthUnit": false,
+      "partialIndexes": false,
+      "indexPrefix": true,
+      "engine": true,
+      "tablespace": false,
+      "unlogged": false,
+      "ifNotExists": true,
+      "primaryKeyName": false,
+      "fieldLimits": false,
+      "collectionOptions": false,
+      "transactions": false
+    },
+    "databaseOptions": [
+      "ifNotExists",
+      "charset",
+      "collation"
+    ],
+    "longestName": 64,
+    "nameInBytes": false,
+    "defaultSchema": null,
+    "language": "mysql",
+    "example": "-- Customers and their orders : two tables, a key between them and an index.\nCREATE TABLE IF NOT EXISTS `customers` (\n    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,\n    `email` VARCHAR(255) NOT NULL,\n    `name` VARCHAR(100) NOT NULL,\n    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    PRIMARY KEY (`id`),\n    CONSTRAINT `uq_customers_email` UNIQUE (`email`)\n) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;\n\nCREATE TABLE IF NOT EXISTS `orders` (\n    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,\n    `customer_id` BIGINT UNSIGNED NOT NULL,\n    `status` ENUM('new', 'paid', 'shipped') NOT NULL DEFAULT 'new',\n    `total` DECIMAL(12, 2) NOT NULL DEFAULT 0,\n    `ordered_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,\n    PRIMARY KEY (`id`),\n    INDEX `ix_orders_ordered_at` (`ordered_at`),\n    CONSTRAINT `fk_orders_customer_id` FOREIGN KEY (`customer_id`) REFERENCES `customers` (`id`) ON DELETE CASCADE\n) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;\n",
+    "batchSeparator": ";"
+  },
+  "POSTGRE_SQL_DB": {
+    "kind": "POSTGRE_SQL_DB",
+    "label": "PostgreSQL",
+    "sql": true,
+    "types": [
+      {
+        "name": "smallint",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "-32,768 to 32,767",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "integer",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "-2,147,483,648 to 2,147,483,647",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "bigint",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": true,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "About ±9.2 × 10¹⁸",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "smallserial",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": true,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A smallint the database numbers itself",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "serial",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": true,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "An integer the database numbers itself",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "bigserial",
+        "group": "integer",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": true,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A bigint the database numbers itself",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "numeric",
+        "group": "decimal",
+        "params": {
+          "kind": "decimal",
+          "precision": {
+            "min": 1,
+            "max": 1000,
+            "default": null
+          },
+          "scale": {
+            "min": 0,
+            "max": 1000,
+            "default": 0
+          }
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Exact : up to 131,072 digits before the point",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "money",
+        "group": "decimal",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "An amount of money, written with the currency of the server",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "real",
+        "group": "float",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "4 bytes, 6 significant digits",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "double precision",
+        "group": "float",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "8 bytes, 15 significant digits",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "boolean",
+        "group": "boolean",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "true, false or null",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "character varying",
+        "group": "text",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 1,
+            "max": 10485760,
+            "default": null
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A text up to a length, of any length without one",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "character",
+        "group": "text",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 1,
+            "max": 10485760,
+            "default": 1
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A text of a fixed length, padded with spaces",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "text",
+        "group": "text",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": true,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A text of any length",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "bytea",
+        "group": "binary",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Bytes of any length",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "bit",
+        "group": "binary",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 1,
+            "max": 83886080,
+            "default": 1
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A fixed number of bits",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "bit varying",
+        "group": "binary",
+        "params": {
+          "kind": "length",
+          "length": {
+            "min": 1,
+            "max": 83886080,
+            "default": null
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Bits up to a number",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "date",
+        "group": "datetime",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A day",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "time",
+        "group": "datetime",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 0,
+            "max": 6,
+            "default": 6
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A time of day, without a time zone",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "time with time zone",
+        "group": "datetime",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 0,
+            "max": 6,
+            "default": 6
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A time of day with a time zone",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "timestamp",
+        "group": "datetime",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 0,
+            "max": 6,
+            "default": 6
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A day and a time, without a time zone",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "timestamp with time zone",
+        "group": "datetime",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 0,
+            "max": 6,
+            "default": 6
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A moment, kept in UTC (timestamptz)",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "interval",
+        "group": "datetime",
+        "params": {
+          "kind": "precision",
+          "precision": {
+            "min": 0,
+            "max": 6,
+            "default": 6
+          },
+          "required": false
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A duration",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "json",
+        "group": "document",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "A JSON document, kept as it was written",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "jsonb",
+        "group": "document",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A JSON document in a binary form, which GIN indexes",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "xml",
+        "group": "document",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "An XML document",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "uuid",
+        "group": "identifier",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A UUID",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "inet",
+        "group": "network",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "An IPv4 or IPv6 host, with its network",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "cidr",
+        "group": "network",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "An IPv4 or IPv6 network",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "macaddr",
+        "group": "network",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A MAC address",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "macaddr8",
+        "group": "network",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A MAC address in EUI-64 form",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "point",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A point of a plane",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "line",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "An infinite line",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "lseg",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A segment of a line",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "box",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A rectangle",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "path",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "An open or closed path",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "polygon",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A polygon",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "circle",
+        "group": "spatial",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A circle",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "int4range",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A range of integer",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "int8range",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A range of bigint",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "numrange",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A range of numeric",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "tsrange",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A range of timestamp",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "tstzrange",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A range of timestamp with time zone",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "daterange",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A range of date",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "int4multirange",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Ranges of integer",
+        "since": "PostgreSQL 14",
+        "deprecated": false
+      },
+      {
+        "name": "int8multirange",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Ranges of bigint",
+        "since": "PostgreSQL 14",
+        "deprecated": false
+      },
+      {
+        "name": "nummultirange",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Ranges of numeric",
+        "since": "PostgreSQL 14",
+        "deprecated": false
+      },
+      {
+        "name": "tsmultirange",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Ranges of timestamp",
+        "since": "PostgreSQL 14",
+        "deprecated": false
+      },
+      {
+        "name": "tstzmultirange",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Ranges of timestamp with time zone",
+        "since": "PostgreSQL 14",
+        "deprecated": false
+      },
+      {
+        "name": "datemultirange",
+        "group": "range",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "Ranges of date",
+        "since": "PostgreSQL 14",
+        "deprecated": false
+      },
+      {
+        "name": "tsvector",
+        "group": "other",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A document prepared for a full text search",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "tsquery",
+        "group": "other",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A query of a full text search",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "pg_lsn",
+        "group": "other",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "yes",
+        "note": "A position in the write-ahead log",
+        "since": null,
+        "deprecated": false
+      },
+      {
+        "name": "pg_snapshot",
+        "group": "other",
+        "params": {
+          "kind": "none"
+        },
+        "autoIncrement": false,
+        "serial": false,
+        "unsigned": false,
+        "collatable": false,
+        "maxLength": false,
+        "lengthUnit": false,
+        "keyed": "no",
+        "note": "A snapshot of the ids of transactions",
+        "since": "PostgreSQL 13",
+        "deprecated": false
+      }
+    ],
+    "groups": [
+      {
+        "name": "integer",
+        "label": "Whole numbers"
+      },
+      {
+        "name": "decimal",
+        "label": "Exact decimals"
+      },
+      {
+        "name": "float",
+        "label": "Floating point"
+      },
+      {
+        "name": "boolean",
+        "label": "True or false"
+      },
+      {
+        "name": "text",
+        "label": "Text"
+      },
+      {
+        "name": "binary",
+        "label": "Binary"
+      },
+      {
+        "name": "datetime",
+        "label": "Date and time"
+      },
+      {
+        "name": "document",
+        "label": "JSON, XML and documents"
+      },
+      {
+        "name": "spatial",
+        "label": "Spatial"
+      },
+      {
+        "name": "network",
+        "label": "Network"
+      },
+      {
+        "name": "identifier",
+        "label": "Identifiers"
+      },
+      {
+        "name": "range",
+        "label": "Ranges"
+      },
+      {
+        "name": "other",
+        "label": "Other"
+      }
+    ],
+    "aliases": {
+      "int2": "smallint",
+      "int": "integer",
+      "int4": "integer",
+      "int8": "bigint",
+      "serial2": "smallserial",
+      "serial4": "serial",
+      "serial8": "bigserial",
+      "decimal": "numeric",
+      "float4": "real",
+      "float8": "double precision",
+      "bool": "boolean",
+      "varchar": "character varying",
+      "char": "character",
+      "varbit": "bit varying",
+      "timestamptz": "timestamp with time zone",
+      "timestamp without time zone": "timestamp",
+      "timetz": "time with time zone",
+      "time without time zone": "time"
+    },
+    "indexMethods": [
+      "btree",
+      "hash",
+      "gist",
+      "spgist",
+      "gin",
+      "brin"
+    ],
+    "onDelete": [
+      "NO ACTION",
+      "RESTRICT",
+      "CASCADE",
+      "SET NULL",
+      "SET DEFAULT"
+    ],
+    "onUpdate": [
+      "NO ACTION",
+      "RESTRICT",
+      "CASCADE",
+      "SET NULL",
+      "SET DEFAULT"
+    ],
+    "defaultExpressions": [
+      "now()",
+      "CURRENT_TIMESTAMP",
+      "CURRENT_DATE",
+      "gen_random_uuid()",
+      "clock_timestamp()",
+      "'{}'::jsonb",
+      "CURRENT_USER"
+    ],
+    "suggestions": {
+      "engines": [],
+      "charsets": [],
+      "collations": [
+        "C",
+        "POSIX",
+        "en_US",
+        "und-x-icu"
+      ]
+    },
+    "features": {
+      "primaryKey": true,
+      "autoIncrement": true,
+      "identityAlways": true,
+      "identityIncrement": true,
+      "unsigned": false,
+      "arrays": true,
+      "defaults": true,
+      "onUpdateCurrentTimestamp": false,
+      "computed": true,
+      "computedStored": true,
+      "computedWithoutType": false,
+      "checks": true,
+      "foreignKeys": true,
+      "onUpdateActions": true,
+      "comments": true,
+      "charset": false,
+      "collation": true,
+      "lengthUnit": false,
+      "partialIndexes": true,
+      "indexPrefix": false,
+      "engine": false,
+      "tablespace": true,
+      "unlogged": true,
+      "ifNotExists": true,
+      "primaryKeyName": true,
+      "fieldLimits": false,
+      "collectionOptions": false,
+      "transactions": true
+    },
+    "databaseOptions": [
+      "owner",
+      "template",
+      "encoding",
+      "locale"
+    ],
+    "longestName": 63,
+    "nameInBytes": true,
+    "defaultSchema": "public",
+    "language": "pgsql",
+    "example": "-- Customers and their orders : two tables, a key between them and an index.\nCREATE TABLE IF NOT EXISTS public.customers (\n    id bigint GENERATED BY DEFAULT AS IDENTITY NOT NULL,\n    email character varying(255) NOT NULL,\n    name character varying(100) NOT NULL,\n    created_at timestamp with time zone NOT NULL DEFAULT now(),\n    CONSTRAINT pk_customers PRIMARY KEY (id),\n    CONSTRAINT uq_customers_email UNIQUE (email)\n);\n\nCREATE TABLE IF NOT EXISTS public.orders (\n    id bigint GENERATED BY DEFAULT AS IDENTITY NOT NULL,\n    customer_id bigint NOT NULL,\n    status text NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'paid', 'shipped')),\n    total numeric(12, 2) NOT NULL DEFAULT 0,\n    ordered_at timestamp with time zone NOT NULL DEFAULT now(),\n    CONSTRAINT pk_orders PRIMARY KEY (id),\n    CONSTRAINT fk_orders_customer_id FOREIGN KEY (customer_id) REFERENCES public.customers (id) ON DELETE CASCADE\n);\n\nCREATE INDEX IF NOT EXISTS ix_orders_ordered_at ON public.orders (ordered_at DESC);\n\nCOMMENT ON TABLE public.orders IS 'The orders of the customers';\n",
+    "batchSeparator": ";"
+  }
+}

@@ -1,0 +1,190 @@
+<div aria-hidden="true" aria-labelledby="idEngineHookFormTitle" class="modal" id="idEngineHookForm" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content" *ngIf="form">
+            <div class="modal-header">
+                <span id="idEngineHookFormTitle">
+                    <i class="fas fa-fw mr-1" [ngClass]="mode === EFormMode.ADD ? 'fa-plus text-success' : 'fa-pencil-alt text-light'"></i>
+                    {{ mode === EFormMode.ADD ? 'New' : 'Edit' }} Engine Webhook
+                </span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- what it does, and whether it answers -->
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-plug"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">{{ form.get('name').value || 'Engine webhook' }}</div>
+                        <div class="dlg-hero__sub">A call to this address installs a version of the engine on every server. The webhook stays on this server. Git does not commit, pull or push it.</div>
+                    </div>
+                    <div class="dlg-hero__side">
+                        <span class="dlg-pill" [class.dlg-pill--on]="form.get('active').value">{{ form.get('active').value ? 'Active' : 'Not active' }}</span>
+                    </div>
+                </div>
+
+                <form [formGroup]="form" class="dlg-form dlg-form--wide" autocomplete="off">
+
+                    <!-- ===== The address and what protects it ===== -->
+                    <section class="dlg-section">
+                        <div class="dlg-title">
+                            <span class="dlg-title__ico"><i class="fas fa-link"></i></span>
+                            <span>Address</span>
+                            <span *ngIf="mode === EFormMode.ADD" class="dlg-title__note">The three values are random : keep them, or type your own</span>
+                        </div>
+
+                        <!-- name -->
+                        <div class="dlg-row">
+                            <label class="dlg-label" for="idEngineHookName">Name <span class="dlg-req">*</span></label>
+                            <div class="dlg-field">
+                                <input class="form-control form-control-sm" formControlName="name" id="idEngineHookName" name="name" spellcheck="false" type="text" placeholder="Who calls it : the release pipeline, for example" data-dlg-focus/>
+                                <small class="dlg-hint dlg-hint--error">Name is required.</small>
+                            </div>
+                        </div>
+
+                        <!-- hook url -->
+                        <div class="dlg-row">
+                            <label class="dlg-label" for="idEngineHookUrl">Hook URL <span class="dlg-req">*</span></label>
+                            <div class="dlg-field">
+                                <input class="form-control form-control-sm font-monospaced" formControlName="hookUrl" id="idEngineHookUrl" name="hookUrl" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide hook url"/>
+                                <small class="dlg-hint dlg-hint--error">{{ form.get('hookUrl').hasError('pattern') ? 'Letters, digits and _ only.' : 'Hook URL is required.' }}</small>
+                                <small class="dlg-hint">The last part of the address. Letters, digits and _ only.</small>
+                            </div>
+                        </div>
+
+                        <!-- access token -->
+                        <div class="dlg-row">
+                            <label class="dlg-label" for="idEngineHookToken">Access Token <span class="dlg-req">*</span></label>
+                            <div class="dlg-field">
+                                <input class="form-control form-control-sm font-monospaced" formControlName="hookAccessToken" id="idEngineHookToken" name="hookAccessToken" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide access token"/>
+                                <small class="dlg-hint dlg-hint--error">{{ form.get('hookAccessToken').hasError('pattern') ? 'Letters, digits and _ only.' : 'Access token is required.' }}</small>
+                                <small class="dlg-hint">Sent as <span class="dlg-mono">token</span>. Letters, digits and _ only.</small>
+                            </div>
+                        </div>
+
+                        <!-- secret -->
+                        <div class="dlg-row">
+                            <label class="dlg-label" for="idEngineHookSecret">Secret <span *ngIf="mode === EFormMode.ADD" class="dlg-req">*</span></label>
+                            <div class="dlg-field">
+                                <div *ngIf="!showSecretField" class="dlg-static">
+                                    <span class="dlg-dots" aria-hidden="true">••••••••••</span>
+                                    <a (click)="showSecretField = true" class="dlg-link" href="javascript:"><i class="fas fa-key"></i> Replace the secret</a>
+                                </div>
+                                <div *ngIf="showSecretField" class="input-group input-group-sm">
+                                    <input [type]="showSecret ? 'text' : 'password'" class="form-control form-control-sm font-monospaced" formControlName="hookSecret" id="idEngineHookSecret" name="hookSecret" autocomplete="new-password" spellcheck="false" placeholder="Please provide secret"/>
+                                    <span (click)="showSecret = !showSecret" (keydown.enter)="showSecret = !showSecret"
+                                          class="input-group-text input-pwd-toggle pl-3 pr-3 pt-0 pb-0 cursor-pointer" role="button" tabindex="0"
+                                          [pTooltip]="showSecret ? 'Hide the secret' : 'Show the secret'" tooltipPosition="top">
+                                        <i class="fas fa-fw" [ngClass]="showSecret ? 'fa-eye-slash' : 'fa-eye'"></i>
+                                    </span>
+                                </div>
+                                <small class="dlg-hint dlg-hint--error">Secret is required.</small>
+                                <small *ngIf="showSecretField && mode === EFormMode.ADD" class="dlg-hint dlg-hint--warn">
+                                    <i class="fas fa-exclamation-triangle fa-fw"></i> Copy it now : once saved, it can only be replaced, not read.
+                                </small>
+                                <small *ngIf="showSecretField && mode !== EFormMode.ADD" class="dlg-hint">Leave blank to keep the current secret.</small>
+                                <small *ngIf="!showSecretField" class="dlg-hint">Sent as <span class="dlg-mono">secret</span>. It is kept encrypted, and can not be read back.</small>
+                            </div>
+                        </div>
+
+                        <!-- the address -->
+                        <div class="dlg-row">
+                            <span class="dlg-label">Final URL</span>
+                            <div class="dlg-field">
+                                <div class="dlg-url dlg-url--wrap">
+                                    <span class="dlg-url__text" data-test="engine-hook-address">{{ address }}</span>
+                                    <button type="button" class="dlg-btn" [class.is-copied]="copied" (click)="copyAddress()" aria-label="Copy the address" pTooltip="Copy the address" tooltipPosition="left">
+                                        <i class="fas" [ngClass]="copied ? 'fa-check' : 'fa-copy'"></i>
+                                    </button>
+                                </div>
+                                <small class="dlg-hint">A <b>POST</b> to it, with <span class="dlg-mono">token</span>, <span class="dlg-mono">secret</span> and <span class="dlg-mono">version</span> in its JSON body, installs that version.</small>
+                            </div>
+                        </div>
+
+                        <!-- switches -->
+                        <div class="dlg-row">
+                            <span class="dlg-label"></span>
+                            <div class="dlg-field">
+                                <label class="dlg-opt dlg-opt--solo">
+                                    <span class="dlg-opt__ico"><i class="fas fa-history"></i></span>
+                                    <span class="dlg-opt__text">
+                                        <span class="dlg-opt__name">Allow downgrades</span>
+                                        <span class="dlg-opt__why">Off : a call for a version older than the one which runs is refused.</span>
+                                    </span>
+                                    <p-inputSwitch formControlName="allowDowngrade" inputId="idEngineHookDowngrade"></p-inputSwitch>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="dlg-row">
+                            <span class="dlg-label"></span>
+                            <div class="dlg-field">
+                                <label class="dlg-opt dlg-opt--solo">
+                                    <span class="dlg-opt__ico"><i class="fas fa-power-off"></i></span>
+                                    <span class="dlg-opt__text">
+                                        <span class="dlg-opt__name">Active</span>
+                                        <span class="dlg-opt__why">Off : every call is refused, and the webhook stays as it is.</span>
+                                    </span>
+                                    <p-inputSwitch formControlName="active" inputId="idEngineHookActive"></p-inputSwitch>
+                                </label>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- ===== Who may call it ===== -->
+                    <section class="dlg-section">
+                        <div class="dlg-title">
+                            <span class="dlg-title__ico"><i class="fas fa-shield-alt"></i></span>
+                            <span>Allowed IP</span>
+                            <span *ngIf="allowedIPs.length" class="g-count">{{ allowedIPs.length }}</span>
+                            <span class="dlg-title__note">{{ allowedIPs.length ? 'Only these callers are answered' : 'Any caller with the token and the secret is answered' }}</span>
+                            <button type="button" class="btn btn-sm btn-outline-success" (click)="addIP()" pTooltip="Add New IP" tooltipPosition="left" data-test="engine-hook-add-ip">
+                                <i class="fas fa-plus fa-fw"></i> Add
+                            </button>
+                        </div>
+
+                        <div *ngIf="allowedIPs.length" class="dlg-frame">
+                            <p-table styleClass="p-datatable-striped g-table" [value]="allowedIPs" [scrollable]="true" scrollHeight="150px">
+                                <ng-template pTemplate="header">
+                                    <tr>
+                                        <th>Hook Allowed IP</th>
+                                        <th style="width: 56px;"></th>
+                                    </tr>
+                                </ng-template>
+                                <ng-template pTemplate="body" let-allowed>
+                                    <tr class="g-row--still">
+                                        <td><div class="g-cell"><span class="g-name g-mono" [title]="allowed.hookAllowedIP">{{ allowed.hookAllowedIP }}</span></div></td>
+                                        <td>
+                                            <div class="g-actions">
+                                                <button type="button" class="g-action g-action--danger" (click)="removeIP(allowed)" tooltipPosition="left" pTooltip="Remove">
+                                                    <i class="far fa-trash-alt"></i>
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </ng-template>
+                            </p-table>
+                        </div>
+
+                        <div *ngIf="!allowedIPs.length" class="dlg-empty">
+                            <span class="dlg-empty__ico"><i class="fas fa-globe"></i></span>
+                            <div>
+                                <div class="dlg-empty__title">No allowed IP</div>
+                                <div class="dlg-empty__sub">The webhook answers calls from any IP. Add the IP of your pipeline to allow only it. Each call of the webhook shows its IP.</div>
+                            </div>
+                        </div>
+                    </section>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <app-dlg-status [form]="form" [mode]="mode" [labels]="{ name: 'Name', hookUrl: 'Hook URL', hookAccessToken: 'Access Token', hookSecret: 'Secret' }"></app-dlg-status>
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button (click)="save()" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default data-test="engine-hook-save">
+                    <span><i class="fas fa-save text-success fa-fw"></i> {{ mode === EFormMode.ADD ? 'Save' : 'Update' }}</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-add-ip-model #addIpModelC></app-add-ip-model>

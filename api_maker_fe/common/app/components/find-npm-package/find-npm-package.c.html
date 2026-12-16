@@ -1,0 +1,90 @@
+<div aria-hidden="true" [attr.aria-labelledby]="modalId + 'Title'" class="modal" id="{{ modalId }}" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="{{ modalId }}Title"><ng-container *ngIf="data.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Find And Add Library</ng-container></span>
+
+                <button aria-label="Close" class="close" (click)="hideModal()" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- search section -->
+                <div class="dlg-title">
+                    <span class="dlg-title__ico"><i class="fab fa-npm"></i></span>
+                    <span>Find NPM Packages</span>
+                    <span class="dlg-title__note">Pick one package : its version is chosen next</span>
+                </div>
+
+                <div class="input-group input-group-sm">
+                    <input type="text" class="form-control"
+                           placeholder="Search Package"
+                           aria-label="Search Package"
+                           name="nameSearchText"
+                           spellcheck="false"
+                           autocapitalize="none"
+                           [(ngModel)]="searchText"
+                           (keyup.enter)="findLibraries()" data-dlg-focus>
+                    <div class="input-group-append">
+                        <button class="btn btn-primary" (click)="findLibraries()" type="button" id="button-addon2"><i class="fas fa-search fa-fw"></i> Search</button>
+                    </div>
+                </div>
+
+                <div class="dlg-frame" style="margin-top: 0.75rem;">
+                    <p-table [selectionMode]="'multiple'"
+                             [metaKeySelection]="true"
+                             [(selection)]="selectedRows"
+                             styleClass="p-datatable-striped g-table"
+                             [dataKey]="gridKey"
+                             [scrollable]="true"
+                             scrollHeight="calc(100vh - 314px)"
+                             [value]="rows">
+                        <ng-template pTemplate="header">
+                            <tr>
+                                <th style="width: 30%;">Name</th>
+                                <th>Description</th>
+                                <th style="width: 140px;">Links</th>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                            <tr [pSelectableRow]="dataItem">
+                                <td><div class="g-cell"><span class="g-name g-mono" [title]="dataItem.name">{{ dataItem.name }}</span></div></td>
+                                <td><span class="g-sub">{{ dataItem.description }}</span></td>
+                                <td>
+                                    <!-- where the package lives : each one opens in a new tab -->
+                                    <div class="g-actions">
+                                        <a *ngIf="dataItem.npmLink" class="g-action" target="_blank" rel="noopener" [href]="dataItem.npmLink" pTooltip="Npm" tooltipPosition="top" (click)="$event.stopPropagation()"><i class="fab fa-npm"></i></a>
+                                        <a *ngIf="dataItem.homePageLink" class="g-action" target="_blank" rel="noopener" [href]="dataItem.homePageLink" pTooltip="Home Page" tooltipPosition="top" (click)="$event.stopPropagation()"><i class="fas fa-home"></i></a>
+                                        <a *ngIf="dataItem.repoLink" class="g-action" target="_blank" rel="noopener" [href]="dataItem.repoLink" pTooltip="Repository" tooltipPosition="top" (click)="$event.stopPropagation()"><i class="fas fa-code-branch"></i></a>
+                                        <a *ngIf="dataItem.bugsLink" class="g-action" target="_blank" rel="noopener" [href]="dataItem.bugsLink" pTooltip="Bugs" tooltipPosition="top" (click)="$event.stopPropagation()"><i class="fas fa-bug"></i></a>
+                                    </div>
+                                </td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage">
+                            <tr>
+                                <td colspan="3">
+                                    <div class="g-empty">{{ loading.grid ? 'Searching…' : 'Type a name and press Enter : the packages found are listed here.' }}</div>
+                                </td>
+                            </tr>
+                        </ng-template>
+                    </p-table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <span *ngIf="rows.length" class="dlg-foot" [class.dlg-foot--todo]="!selectedRows.length" role="status">
+                    <i class="fas fa-fw" [ngClass]="selectedRows.length ? 'fa-check' : 'fa-mouse-pointer'"></i>
+                    <span>{{ selectedRows.length ? selectedRows[0].name : 'Select a package' }}</span>
+                </span>
+                <button class="btn btn-sm btn-secondary" type="button" (click)="hideModal()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button *ngIf="data.mode !== EFormMode.VIEW" [disabled]="!selectedRows.length" (click)="save()" class="btn btn-primary btn-sm" sava-no-dbl-click type="button">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="data.mode === EFormMode.ADD">Add</span>
+                    <span *ngIf="data.mode ===  EFormMode.EDIT">Update</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

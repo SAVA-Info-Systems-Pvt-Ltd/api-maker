@@ -1,0 +1,172 @@
+<div class="kit-page sb-queues" data-test="sb-queues">
+    <div class="kit-bar">
+        <div class="kit-bar__title">
+            <a class="sb-back" routerLink="/supabase/home" pTooltip="All pages of Supabase" tooltipPosition="bottom" data-test="sb-back">
+                <img class="kit-bar__ico" [src]="'/assets/images/icons/supabase.svg' | themeIcon" alt="Supabase"/>
+                <span>Supabase</span>
+            </a>
+            <i class="fas fa-angle-right sb-crumb" aria-hidden="true"></i>
+            <span><i class="fas fa-stream fa-fw"></i> Queues</span>
+        </div>
+        <span class="kit-fact" *ngIf="page" data-test="sb-queues-chip">
+            <i class="fas fa-fw" [ngClass]="page.installed ? 'fa-check-circle text-success' : 'fa-minus-circle text-warning'"></i> {{ page.installed ? 'pgmq ' + page.installed : 'pgmq is off' }}
+        </span>
+        <div class="kit-bar__tools">
+            <button type="button" class="btn btn-outline-secondary btn-sm" (click)="load()" [disabled]="loading" data-test="sb-queues-refresh">
+                <i class="fas fa-sync-alt text-info fa-fw"></i> Refresh
+            </button>
+        </div>
+    </div>
+
+    <div class="dlg-note dlg-note--bad" *ngIf="problem && !page" data-test="sb-queues-problem">
+        <i class="fas fa-exclamation-triangle fa-fw"></i><span>{{ problem }}</span>
+    </div>
+
+    <div class="sb-body">
+        <p-progressSpinner *ngIf="loading && !page" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+
+        <ng-container *ngIf="page">
+            <div class="card kit-card-wrap" data-test="sb-queues-state">
+                <div class="card-header kit-card-header"><span><i class="fas fa-plug text-info fa-fw"></i> Queues of the database (pgmq)</span></div>
+                <div class="card-body">
+                    <div class="dlg-form">
+                        <div class="dlg-row"><label class="dlg-label">pgmq</label>
+                            <div class="dlg-field" data-test="sb-queues-extension">
+                                <span *ngIf="page.installed"><i class="fas fa-check-circle text-success fa-fw"></i> On, version {{ page.installed }}.</span>
+                                <ng-container *ngIf="!page.installed && page.available">
+                                    <span><i class="fas fa-minus-circle text-warning fa-fw"></i> Off. Your database has it (version {{ page.available }}).</span>
+                                    <button type="button" class="btn btn-sm btn-success ml-2" (click)="turnOn()" [disabled]="busy" data-test="sb-queues-on"><i class="fas fa-power-off fa-fw"></i> Turn it on</button>
+                                </ng-container>
+                                <span *ngIf="!page.installed && !page.available"><i class="fas fa-times-circle text-danger fa-fw"></i> Your database has no pgmq. Use the image supabase/postgres.</span>
+                            </div>
+                        </div>
+                        <div class="dlg-row" *ngIf="page.installed"><label class="dlg-label sb-label--help">Apps
+                            <app-help-tip-c label="How apps use the queues">supabase-js calls the functions of <b>pgmq_public</b> : <b>send</b>, <b>send_batch</b>, <b>read</b>, <b>pop</b>, <b>archive</b>, <b>delete</b>. The grants and policies of a queue decide who may.</app-help-tip-c></label>
+                            <div class="dlg-field" data-test="sb-queues-api">
+                                <span *ngIf="page.exposed"><i class="fas fa-check-circle text-success fa-fw"></i> Apps reach the queues : <span class="kit-mono">supabase.schema('pgmq_public').rpc('send', …)</span></span>
+                                <ng-container *ngIf="!page.exposed">
+                                    <span><i class="fas fa-minus-circle text-warning fa-fw"></i> Apps do not reach the queues yet.</span>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary ml-2" (click)="expose()" [disabled]="busy" data-test="sb-queues-expose"><i class="fas fa-share-alt text-info fa-fw"></i> Expose to the API</button>
+                                    <small class="dlg-hint">It makes the functions of <span class="kit-mono">pgmq_public</span>, as Supabase does, and adds the schema to <span class="kit-mono">[api] schemas</span> of config.toml.</small>
+                                </ng-container>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <ng-container *ngIf="page.installed">
+                <div class="card kit-card-wrap">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-stream text-info fa-fw"></i> Queues <span class="dlg-seg__count">{{ page.queues.length }}</span></span></div>
+                    <p-table [value]="page.queues" [rowTrackBy]="trackByName" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-queues-list">
+                        <ng-template pTemplate="header"><tr><th>Queue</th><th class="sb-col-sm">Waiting</th><th class="sb-col-sm">Sent in all</th><th class="sb-col-sm">Oldest</th><th class="sb-col-act"></th></tr></ng-template>
+                        <ng-template pTemplate="body" let-queue>
+                            <tr class="g-row--still" [class.is-open]="open?.name === queue.name">
+                                <td class="g-cell">
+                                    <span class="g-name">{{ queue.name }}</span>
+                                    <span class="sb-chip g-chip--info" *ngIf="queue.rls">RLS</span>
+                                    <span class="sb-chip g-chip--muted" *ngIf="queue.unlogged">Unlogged</span>
+                                    <span class="sb-chip g-chip--muted" *ngIf="queue.partitioned">Partitioned</span>
+                                </td>
+                                <td class="g-cell"><span class="g-meta">{{ queue.length ?? 0 }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ queue.total ?? 0 }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ ageText(queue.oldest) }}</span></td>
+                                <td class="g-cell g-actions">
+                                    <button type="button" class="g-action" (click)="show(queue)" pTooltip="Messages" [attr.data-test]="'sb-queue-open-' + queue.name"><i class="fas fa-envelope-open-text"></i></button>
+                                    <button type="button" class="g-action" (click)="purge(queue)" pTooltip="Empty" [attr.data-test]="'sb-queue-purge-' + queue.name"><i class="fas fa-broom"></i></button>
+                                    <button type="button" class="g-action g-action--danger" (click)="drop(queue)" pTooltip="Drop" [attr.data-test]="'sb-queue-drop-' + queue.name"><i class="fas fa-trash-alt"></i></button>
+                                </td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td colspan="5" class="g-empty">No queue yet. Make one below.</td></tr></ng-template>
+                    </p-table>
+                </div>
+
+                <div class="card kit-card-wrap" data-test="sb-queue-new">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-plus text-info fa-fw"></i> New queue</span></div>
+                    <div class="card-body">
+                        <div class="dlg-form">
+                            <div class="dlg-row">
+                                <label class="dlg-label" for="idSbQueueName">Name</label>
+                                <div class="dlg-field">
+                                    <input id="idSbQueueName" class="form-control form-control-sm dlg-mono" [(ngModel)]="name" spellcheck="false" autocomplete="off" placeholder="emails" maxlength="47" data-test="sb-queue-name">
+                                    <small class="dlg-hint text-warning" *ngIf="nameProblem" data-test="sb-queue-name-problem">{{ nameProblem }}</small>
+                                </div>
+                            </div>
+                            <div class="dlg-row">
+                                <label class="dlg-label"></label>
+                                <div class="dlg-field sb-options">
+                                    <label class="dlg-opt" data-test="sb-queue-rls">
+                                        <p-checkbox [(ngModel)]="rls" [binary]="true"></p-checkbox>
+                                        <span class="dlg-opt__name">Row level security</span>
+                                        <span class="dlg-opt__why">Only what policies allow. Recommended.</span>
+                                    </label>
+                                    <label class="dlg-opt" data-test="sb-queue-signed-in">
+                                        <p-checkbox [(ngModel)]="signedIn" [binary]="true"></p-checkbox>
+                                        <span class="dlg-opt__name">Signed-in users may use it</span>
+                                        <span class="dlg-opt__why">Send and read from apps, as a signed-in user.</span>
+                                    </label>
+                                    <label class="dlg-opt" data-test="sb-queue-unlogged">
+                                        <p-checkbox [(ngModel)]="unlogged" [binary]="true"></p-checkbox>
+                                        <span class="dlg-opt__name">Unlogged</span>
+                                        <span class="dlg-opt__why">Faster. Its messages are lost if the database crashes.</span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="sb-actions">
+                            <button type="button" class="btn btn-success btn-sm" (click)="create()" [disabled]="busy || !name || !!nameProblem" data-test="sb-queue-create"><i class="fas fa-plus fa-fw"></i> Make the queue</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card kit-card-wrap" *ngIf="open" data-test="sb-queue-messages">
+                    <div class="card-header kit-card-header">
+                        <span><i class="fas fa-envelope-open-text text-info fa-fw"></i> {{ open.name }} <span class="dlg-seg__count">{{ messages?.total ?? 0 }}</span></span>
+                        <div class="dlg-seg dlg-seg--tabs" role="tablist">
+                            <button type="button" class="dlg-seg__btn" role="tab" [class.is-on]="view === 'queue'" [attr.aria-selected]="view === 'queue'" (click)="show(open, 'queue')" data-test="sb-queue-tab-queue">Waiting</button>
+                            <button type="button" class="dlg-seg__btn" role="tab" [class.is-on]="view === 'archive'" [attr.aria-selected]="view === 'archive'" (click)="show(open, 'archive')" data-test="sb-queue-tab-archive">Archive</button>
+                        </div>
+                    </div>
+                    <p-table [value]="messages?.messages || []" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-queue-message-list">
+                        <ng-template pTemplate="header"><tr><th class="sb-col-xs">Id</th><th>Message</th><th class="sb-col-xs">Reads</th><th class="sb-col-md">Came</th><th class="sb-col-act" *ngIf="view === 'queue'"></th></tr></ng-template>
+                        <ng-template pTemplate="body" let-message>
+                            <tr class="g-row--still">
+                                <td class="g-cell"><span class="g-meta">{{ message.msg_id }}</span></td>
+                                <td class="g-cell"><span class="g-mono sb-ellipsis" [pTooltip]="messageText(message.message)">{{ messageText(message.message) }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ message.read_ct }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ whenText(message.enqueued_at) }}</span></td>
+                                <td class="g-cell g-actions" *ngIf="view === 'queue'">
+                                    <button type="button" class="g-action" (click)="settle(message, true)" pTooltip="Archive" [attr.data-test]="'sb-message-archive-' + message.msg_id"><i class="fas fa-archive"></i></button>
+                                    <button type="button" class="g-action g-action--danger" (click)="settle(message, false)" pTooltip="Delete" [attr.data-test]="'sb-message-delete-' + message.msg_id"><i class="fas fa-trash-alt"></i></button>
+                                </td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage"><tr><td [attr.colspan]="view === 'queue' ? 5 : 4" class="g-empty">{{ view === 'queue' ? 'No message waiting.' : 'Nothing archived.' }}</td></tr></ng-template>
+                    </p-table>
+                    <div class="card-body sb-send" *ngIf="view === 'queue'">
+                        <div class="dlg-form">
+                            <div class="dlg-row">
+                                <label class="dlg-label" for="idSbMessage">Message</label>
+                                <div class="dlg-field"><textarea id="idSbMessage" class="form-control form-control-sm dlg-mono sb-code" rows="3" spellcheck="false" [(ngModel)]="message" data-test="sb-queue-message"></textarea></div>
+                            </div>
+                            <div class="dlg-row dlg-row--aux">
+                                <label class="dlg-label" for="idSbDelay">Delay</label>
+                                <div class="dlg-field">
+                                    <div class="input-group input-group-sm sb-delay">
+                                        <input id="idSbDelay" type="number" min="0" class="form-control" [(ngModel)]="delay" data-test="sb-queue-delay">
+                                        <div class="input-group-append"><span class="input-group-text">seconds</span></div>
+                                    </div>
+                                </div>
+                                <div class="dlg-aux">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" (click)="send()" [disabled]="busy || !!messageProblem" data-test="sb-queue-send"><i class="fas fa-paper-plane fa-fw text-info"></i> Send</button>
+                                </div>
+                            </div>
+                        </div>
+                        <small class="dlg-hint text-warning" *ngIf="messageProblem" data-test="sb-queue-message-problem">{{ messageProblem }}</small>
+                    </div>
+                </div>
+            </ng-container>
+        </ng-container>
+    </div>
+</div>

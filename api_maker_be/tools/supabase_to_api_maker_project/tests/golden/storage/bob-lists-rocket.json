@@ -1,0 +1,25 @@
+{
+  "data": [
+    {
+      "archived_at": null,
+      "created_at": "<time>",
+      "id": "<uuid:1>",
+      "is_delete_marker": false,
+      "is_versioned": false,
+      "last_accessed_at": "<time>",
+      "metadata": {
+        "cacheControl": "max-age=3600",
+        "contentLength": 15,
+        "eTag": "<volatile>",
+        "httpStatusCode": 200,
+        "lastModified": "<time>",
+        "mimetype": "text/plain",
+        "size": 15
+      },
+      "name": "plan.txt",
+      "updated_at": "<time>",
+      "version": "<volatile>"
+    }
+  ],
+  "error": null
+}

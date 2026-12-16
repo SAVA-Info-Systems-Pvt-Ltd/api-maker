@@ -1,0 +1,739 @@
+{
+    "groups": [
+        {
+            "key": "logs",
+            "label": "Logging",
+            "icon": "fas fa-stream",
+            "description": "The logs of the calls of your APIs, where they are kept and their clean up."
+        },
+        {
+            "key": "database",
+            "label": "Databases",
+            "icon": "fas fa-database",
+            "description": "How the server reaches the databases of your instances."
+        },
+        {
+            "key": "redis",
+            "label": "Redis",
+            "icon": "fas fa-bolt",
+            "description": "The Redis of the server, and the Redis of the cached answers of your APIs and of the keys your code keeps."
+        },
+        {
+            "key": "security",
+            "label": "Server",
+            "icon": "fas fa-shield-alt",
+            "description": "The security of the server itself : the sign in to its admin panel, and the secrets of the installation, the same on every server."
+        },
+        {
+            "key": "apiSecurity",
+            "label": "Your APIs",
+            "icon": "fas fa-user-shield",
+            "description": "The tokens the server signs for the users of your APIs and of your databases, and the encrypted data your apps send. The tokens of the admin panel are made the same way."
+        },
+        {
+            "key": "sandboxes",
+            "label": "Sandboxes",
+            "icon": "fas fa-cubes",
+            "description": "Where the code of the accounts runs : its time and its memory. The sandbox count of each account is in its Sandbox settings (automatic by default : one sandbox of each language, whose runners grow to the cores of the server), and a sandbox opens as many runners of a language as the machine has cores."
+        },
+        {
+            "key": "ssr",
+            "label": "SSR websites",
+            "icon": "fas fa-globe",
+            "description": "The websites your accounts write in TSX, rendered by the server at /ssr/<apiPath>/<website> : the threads which render their pages, what one render may take, and the cache of their pages."
+        },
+        {
+            "key": "limits",
+            "label": "Requests and limits",
+            "icon": "fas fa-tachometer-alt",
+            "description": "Sizes, counts and caches of the requests a server answers."
+        },
+        {
+            "key": "jobs",
+            "label": "Uploads",
+            "icon": "fas fa-file-upload",
+            "description": "The clean up of the files sent to your APIs."
+        }
+    ],
+    "settings": [
+        {
+            "path": "logs.enableLogs",
+            "group": "logs",
+            "label": "Log the calls",
+            "type": "boolean",
+            "default": true,
+            "scope": "installation",
+            "level": "basic",
+            "description": "Whether calls are logged, as the log profile of each account says. Off : no call is logged."
+        },
+        {
+            "path": "cron_job_time_zone",
+            "group": "logs",
+            "label": "Time zone of the log clean up",
+            "type": "timezone",
+            "default": "",
+            "defaultText": "the zone of the server",
+            "scope": "installation",
+            "level": "advanced",
+            "example": "Asia/Kolkata",
+            "description": "The time zone the clock which removes old logs reads its cron expression in. Your schedulers have a zone each."
+        },
+        {
+            "path": "db.common.cleanPoolInMinutes",
+            "group": "database",
+            "label": "Unused connections close after",
+            "type": "integer",
+            "min": 1,
+            "default": 10,
+            "unit": "minutes",
+            "scope": "installation",
+            "level": "advanced",
+            "hidden": true,
+            "description": "A pool of connections to a database of an instance which nothing used for this many minutes is closed."
+        },
+        {
+            "path": "db.mongo.admin_db_name",
+            "group": "database",
+            "label": "Database the databases are listed from",
+            "type": "text",
+            "default": "admin",
+            "scope": "installation",
+            "level": "advanced",
+            "hidden": true,
+            "description": "The database from which the databases of a MongoDB instance are listed (listDatabases), when the instance names no database of its own."
+        },
+        {
+            "path": "db.mongo.default_first_collection_name",
+            "group": "database",
+            "label": "First collection of a new database",
+            "type": "text",
+            "default": "default",
+            "scope": "installation",
+            "level": "advanced",
+            "hidden": true,
+            "description": "MongoDB keeps a database once it has a collection : a database created from the admin panel is given this one."
+        },
+        {
+            "path": "db.mongo.default_port",
+            "group": "database",
+            "label": "Port of a host without one",
+            "type": "integer",
+            "min": 1,
+            "max": 65535,
+            "default": 27017,
+            "scope": "installation",
+            "level": "advanced",
+            "hidden": true,
+            "description": "The port the agent of a sandbox reaches the MongoDB of the logs at, from its container, when the connection string names a host without a port."
+        },
+        {
+            "path": "storeOptions.cacheKb",
+            "group": "database",
+            "label": "Page cache of the embedded store",
+            "type": "integer",
+            "min": 256,
+            "max": 1048576,
+            "default": 4096,
+            "unit": "KB",
+            "scope": "server",
+            "level": "advanced",
+            "description": "The memory the writing connection of an embedded store (SQLite) keeps of its file. Each reading connection keeps 2 MB."
+        },
+        {
+            "path": "storeOptions.busyTimeoutMs",
+            "group": "database",
+            "label": "Wait for the file of the embedded store",
+            "type": "integer",
+            "min": 100,
+            "max": 600000,
+            "default": 5000,
+            "unit": "ms",
+            "scope": "server",
+            "level": "advanced",
+            "description": "How long a write of an embedded store (SQLite) waits while another process holds its file, before it fails."
+        },
+        {
+            "path": "storeOptions.readers",
+            "group": "database",
+            "label": "Reading connections of the embedded store",
+            "type": "integer",
+            "min": 1,
+            "max": 64,
+            "default": 3,
+            "scope": "server",
+            "level": "advanced",
+            "description": "How many reads an embedded store (SQLite) runs at the same time. Writes go one after the other."
+        },
+        {
+            "path": "redisInternal.nodes",
+            "group": "redis",
+            "label": "Redis of the server",
+            "type": "redisNodes",
+            "required": true,
+            "secret": true,
+            "default": [],
+            "scope": "installation",
+            "level": "basic",
+            "hidden": true,
+            "description": "The Redis of the server : what the servers tell each other (a change saved on one server reaches the others), counters, locks, the consoles of the code and the spread of the schedulers. Required.",
+            "notes": [
+                "Only the first node is used."
+            ]
+        },
+        {
+            "path": "redisInternal.maxCharsToStoreInConsoleLogs",
+            "group": "redis",
+            "label": "Console kept per account",
+            "type": "integer",
+            "min": 0,
+            "default": 15000000,
+            "unit": "characters",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "What the code of an account prints is kept on the Redis of the server, for its console, up to this many characters : then it is emptied. 0 : 15,000,000."
+        },
+        {
+            "path": "passCommunication",
+            "group": "security",
+            "label": "Communication secret",
+            "type": "secret",
+            "required": true,
+            "secret": true,
+            "default": "",
+            "scope": "installation",
+            "level": "basic",
+            "description": "The secret of the values the admin panel and the server exchange outside the encrypted channel of the panel : passwords and code sent by an older panel, by the API of Operate using API, and by a git pull. Required, the same on every server."
+        },
+        {
+            "path": "passJWT",
+            "group": "security",
+            "label": "Secret of the admin panel's tokens",
+            "type": "secret",
+            "required": true,
+            "secret": true,
+            "default": "",
+            "scope": "installation",
+            "level": "basic",
+            "description": "The secret the tokens of the people of the admin panel are signed with, and the key of the tickets of its encrypted channel. Required, the same on every server.",
+            "notes": [
+                "A new value signs everybody out of the admin panel."
+            ]
+        },
+        {
+            "path": "sealedSecrets",
+            "group": "security",
+            "label": "Sealed secrets in the database",
+            "type": "boolean",
+            "default": false,
+            "scope": "installation",
+            "level": "advanced",
+            "description": "On : what the server encrypts for its own database with passDBEncryptDecrypt (the passwords of the people and of the API users, the secrets and their code, the second factors, git addresses with their credentials, the secrets of the deployment settings) is written sealed : AES-256-GCM with a key derived from that secret, so a value which was changed in the database is refused where it would be read as something else. Off : written as the Node.js backend writes it. Both are read, whatever this says, and a value is written anew when it is saved the next time.",
+            "notes": [
+                "A Node.js backend does not read sealed values : turn it on once no Node.js backend shares the installation.",
+                "People, and the tokens of API users, sign in once more after their password was saved sealed for the first time."
+            ]
+        },
+        {
+            "path": "refreshTokenValidForS",
+            "group": "apiSecurity",
+            "label": "Refresh token extra lifetime",
+            "type": "integer",
+            "min": 0,
+            "default": 900,
+            "unit": "seconds",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "A refresh token stays valid this many seconds longer than the token it came with."
+        },
+        {
+            "path": "jwtOptions.issuer",
+            "group": "apiSecurity",
+            "label": "Token issuer",
+            "type": "text",
+            "default": "AM_JWT",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "Written into every token the server signs (the admin panel and the API users), and checked when a token is read. Empty : none."
+        },
+        {
+            "path": "jwtOptions.algorithm",
+            "group": "apiSecurity",
+            "label": "Token algorithm",
+            "type": "enum",
+            "options": [
+                "HS256",
+                "HS384",
+                "HS512"
+            ],
+            "default": null,
+            "defaultText": "HS256",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "The HMAC the tokens are signed with."
+        },
+        {
+            "path": "jwtOptions.audience",
+            "group": "apiSecurity",
+            "label": "Token audience",
+            "type": "audience",
+            "default": null,
+            "defaultText": "none",
+            "scope": "installation",
+            "level": "advanced",
+            "example": "my-app, my-mobile-app",
+            "description": "Written into every token the server signs (aud), and checked when a token is read : a token signed for another audience is refused. One value or several."
+        },
+        {
+            "path": "jwtOptions.subject",
+            "group": "apiSecurity",
+            "label": "Token subject",
+            "type": "text",
+            "default": null,
+            "defaultText": "none",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "Written into every token the server signs (sub), and checked when a token is read."
+        },
+        {
+            "path": "jwtOptions.keyid",
+            "group": "apiSecurity",
+            "label": "Token key id",
+            "type": "text",
+            "default": null,
+            "defaultText": "none",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "The kid of the header of every token the server signs."
+        },
+        {
+            "path": "feTransferDataValidityInSecondsDefault",
+            "group": "apiSecurity",
+            "label": "Encrypted payloads valid for",
+            "type": "integer",
+            "min": 0,
+            "default": 15,
+            "unit": "seconds",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "Seconds encrypted data sent by a web or mobile app stays valid, when the secret of the account sets no feTransferDataValidityInSeconds."
+        },
+        {
+            "path": "sandbox.sandboxReqTimeout",
+            "group": "sandboxes",
+            "label": "Code timeout",
+            "type": "integer",
+            "min": 1,
+            "default": 13000,
+            "unit": "milliseconds",
+            "scope": "installation",
+            "level": "basic",
+            "description": "Milliseconds a run of code may take when the item it belongs to names no time of its own (customApiTimeoutInSeconds, the timeout in minutes of a scheduler, a listener, a migration script or a process initializer). The header x-am-sandbox-timeout changes it for one request."
+        },
+        {
+            "path": "sandbox.removeSandboxInactiveSinceMinutes",
+            "group": "sandboxes",
+            "label": "Idle sandboxes stop after",
+            "type": "number",
+            "min": 0,
+            "default": 0,
+            "unit": "minutes",
+            "scope": "installation",
+            "level": "basic",
+            "description": "A sandbox nothing used for this many minutes is stopped; the next request starts it again. 0, the default : idle sandboxes are never stopped. Fractions are allowed, half a minute at the least. The default of the accounts : each can set its own in its Sandbox settings, for every server or for one."
+        },
+        {
+            "path": "sandbox.sandboxMaxOldSpaceMB",
+            "group": "sandboxes",
+            "label": "Heap of a Node.js runner",
+            "type": "integer",
+            "min": 0,
+            "default": null,
+            "defaultText": "the memory of the machine ÷ its cores, at least 2500",
+            "unit": "MB",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "The heap of a runner of Node.js in a sandbox (--max-old-space-size). Empty or 0 : the memory of the machine divided by its cores, at least 2500."
+        },
+        {
+            "path": "sandbox.codeInServer",
+            "group": "sandboxes",
+            "label": "Code in the server",
+            "type": "boolean",
+            "default": null,
+            "defaultText": "on",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "Code in TypeScript which needs nothing of a sandbox (a hook which only reads and changes its request) runs inside the server. Off : every piece of code runs in its sandbox."
+        },
+        {
+            "path": "sandbox.imageName.sandboxNode",
+            "group": "sandboxes",
+            "label": "Name of the sandbox images",
+            "type": "text",
+            "required": true,
+            "default": "am/sandbox-node",
+            "scope": "installation",
+            "level": "advanced",
+            "hidden": true,
+            "description": "The name the images of the sandboxes are kept under, -node at its end becoming -rs : am/sandbox-node gives am/sandbox-rs:<a hash of what the image is made of>."
+        },
+        {
+            "path": "ssr.threads",
+            "group": "ssr",
+            "label": "Render threads",
+            "type": "integer",
+            "min": 0,
+            "max": 256,
+            "default": 0,
+            "defaultText": "one per core",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "Threads which render the pages of the websites, each with the engines of the websites it renders. 0 : one per core of the machine."
+        },
+        {
+            "path": "ssr.memoryMb",
+            "group": "ssr",
+            "label": "Memory of a website",
+            "type": "integer",
+            "min": 8,
+            "max": 4096,
+            "default": 64,
+            "unit": "MB",
+            "scope": "installation",
+            "level": "basic",
+            "description": "The memory of the server of one website on one render thread. A page which takes more fails alone, and its engine is made anew."
+        },
+        {
+            "path": "ssr.cpuMs",
+            "group": "ssr",
+            "label": "Time of the code of a page",
+            "type": "integer",
+            "min": 10,
+            "max": 600000,
+            "default": 2000,
+            "unit": "milliseconds",
+            "scope": "installation",
+            "level": "basic",
+            "description": "The time the code of one render may run. The waits for the databases and the APIs do not count."
+        },
+        {
+            "path": "ssr.timeoutMs",
+            "group": "ssr",
+            "label": "Time of a page",
+            "type": "integer",
+            "min": 100,
+            "max": 3600000,
+            "default": 30000,
+            "unit": "milliseconds",
+            "scope": "installation",
+            "level": "basic",
+            "description": "The time one render may take in all, the waits for the databases and the APIs counted."
+        },
+        {
+            "path": "ssr.cacheMb",
+            "group": "ssr",
+            "label": "Cache of the pages",
+            "type": "integer",
+            "min": 0,
+            "max": 65536,
+            "default": 64,
+            "unit": "MB",
+            "scope": "installation",
+            "level": "basic",
+            "description": "The memory of the answers of pages each server keeps (the pages which say config.cache). 0 : none is kept."
+        },
+        {
+            "path": "ssr.enginesPerThread",
+            "group": "ssr",
+            "label": "Engines per thread",
+            "type": "integer",
+            "min": 1,
+            "max": 10000,
+            "default": 64,
+            "scope": "installation",
+            "level": "advanced",
+            "description": "The engines of websites one render thread keeps : the one used longest ago goes for a new one."
+        },
+        {
+            "path": "bodyLimit",
+            "group": "limits",
+            "label": "Largest request body",
+            "type": "integer",
+            "min": 0,
+            "default": 16777216,
+            "unit": "bytes",
+            "scope": "installation",
+            "level": "basic",
+            "description": "A body is kept in memory while its request is answered (JSON, a text, a form without files) : a request whose body is longer is refused before it is read. The text fields of a form are kept in memory too : one of them, or all of them together, hold no more than this. Files are sent in a form, which has a limit of its own (uploadLimit). 0 : 536,870,912 (512 MiB), what the Node.js backend takes.",
+            "notes": [
+                "Where the setting is not given, the Node.js backend takes 512 MiB and this server 16 MiB : give it where the APIs are sent more in one body."
+            ]
+        },
+        {
+            "path": "uploadLimit",
+            "group": "limits",
+            "label": "Largest form with files",
+            "type": "integer",
+            "min": 0,
+            "default": 536870912,
+            "unit": "bytes",
+            "scope": "installation",
+            "level": "basic",
+            "description": "The longest form of several parts (multipart) a request may send. Its files are written to the folder of the uploads while they arrive, never kept in memory. A form which takes more than 5 minutes to arrive goes on while it keeps coming : 128 KiB a second at least, and no pause longer than a minute. 0 : 536,870,912 (512 MiB)."
+        },
+        {
+            "path": "uploadMaxFiles",
+            "group": "limits",
+            "label": "Most files of a form",
+            "type": "integer",
+            "min": 0,
+            "default": 1000,
+            "unit": "files",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "A form with more files is refused, and what it wrote is removed. 0 : 1,000."
+        },
+        {
+            "path": "bodyMemoryLimit",
+            "group": "limits",
+            "label": "Memory of all request bodies",
+            "type": "integer",
+            "min": 0,
+            "default": 1073741824,
+            "unit": "bytes",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "The memory the bodies which are read at the same time may take together. A body which finds none waits for the others, then is answered 503. Never less than the largest body one request may send (bodyLimit, uploadLimit). 0 : no limit."
+        },
+        {
+            "path": "maxConnections",
+            "group": "limits",
+            "label": "Most open connections",
+            "type": "integer",
+            "min": 0,
+            "default": 0,
+            "unit": "connections",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "The most connections a server holds open at the same time, the web sockets among them : one more waits until one closes. 0 : as many as the process may have open files (ulimit -n), less what it keeps for its own files and databases. The web sockets take no more than their share of them : a sixteenth of the connections (64 at the least, 4,096 at the most) is kept for the calls of the APIs, and one more web socket is answered 503 with Retry-After."
+        },
+        {
+            "path": "tcpMemoryPercent",
+            "group": "limits",
+            "label": "Memory of the network, at most",
+            "type": "integer",
+            "min": 0,
+            "max": 50,
+            "default": 25,
+            "unit": "% of the memory",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "Linux gives all its TCP connections together a part of the memory of the machine (net.ipv4.tcp_mem), and slows every one of them down past it. A server which holds tens of thousands of connections raises that part as they come, two pages for each connection, never above this share of the memory, and never lowers it. 0 : the kernel is left as it is."
+        },
+        {
+            "path": "compressThreshold",
+            "group": "limits",
+            "label": "Compress answers from",
+            "type": "integer",
+            "min": 0,
+            "default": 51200,
+            "unit": "bytes",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "Answers longer than this many bytes are compressed, when the client accepts it."
+        },
+        {
+            "path": "maximum_test_user_count",
+            "group": "limits",
+            "label": "Test users read",
+            "type": "integer",
+            "min": 0,
+            "default": 1000,
+            "unit": "users",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "The most test users read from a table when its schema gives no count : the tokens the API Testing page and the test cases sign in with."
+        },
+        {
+            "path": "dbTokenCache.ttlSeconds",
+            "group": "limits",
+            "label": "Database token users kept for",
+            "type": "integer",
+            "min": 0,
+            "default": 60,
+            "unit": "seconds",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "How long the person behind a database token is trusted without reading the table again. 0 : the table is read on every call."
+        },
+        {
+            "path": "dbTokenCache.maxEntries",
+            "group": "limits",
+            "label": "Database token users kept",
+            "type": "integer",
+            "min": 1,
+            "default": 100000,
+            "unit": "users",
+            "scope": "installation",
+            "level": "advanced",
+            "description": "The most people behind database tokens a server keeps in memory."
+        },
+        {
+            "path": "uploadedFileCleaningSchedulerCron",
+            "group": "jobs",
+            "label": "Uploads cleaned at",
+            "type": "cron",
+            "default": "0 */30 * * * *",
+            "scope": "installation",
+            "level": "basic",
+            "description": "When each server removes old uploaded files from its uploads folder : a cron expression of six fields, the first one being the seconds."
+        },
+        {
+            "path": "uploadedFileRemoveOlderThanThisTimeInSeconds",
+            "group": "jobs",
+            "label": "Uploads kept for",
+            "type": "integer",
+            "min": 60,
+            "max": 864000,
+            "default": 1800,
+            "unit": "seconds",
+            "scope": "installation",
+            "level": "basic",
+            "description": "Uploaded files older than this are removed when the clock above ticks. From 60 to 864000 (10 days)."
+        },
+        {
+            "path": "importDefaultUsers",
+            "group": "jobs",
+            "label": "Users of a new installation",
+            "type": "path",
+            "default": "",
+            "defaultText": "the root user and the administrator built into the server",
+            "scope": "installation",
+            "level": "advanced",
+            "hidden": true,
+            "example": "default-users.json",
+            "description": "A JSON file of the users added to an installation which has no root user or no administrator. A path which is not whole is one of the folder the server runs in. Empty : root@root.com and admin@admin.com, whose passwords the installer prints."
+        },
+        {
+            "path": "defaultCreation.apiUserPass",
+            "group": "jobs",
+            "label": "Password of the default API user",
+            "type": "secret",
+            "secret": true,
+            "default": "",
+            "scope": "installation",
+            "level": "advanced",
+            "hidden": true,
+            "description": "The password written into the default secret of every new account (common.apiUserPasswords.default), which its default API user signs in with."
+        }
+    ],
+    "environment": [
+        {
+            "name": "uniqueServerId",
+            "label": "Server id",
+            "readFrom": "env",
+            "defaultText": "the name of the machine and the port : machine:48246",
+            "description": "What tells this server from the others of the installation, the same after a restart. Servers which share a .env file are told apart by their machine and port when it is not set."
+        },
+        {
+            "name": "AM_SANDBOX_HOST",
+            "label": "Sandboxes on the machine",
+            "readFrom": "env",
+            "example": "local",
+            "description": "local : the sandboxes are processes of the machine instead of Docker containers. Node.js and Bun have to be installed, and nothing keeps the code of an account apart from the machine : for development and for a machine of one account."
+        },
+        {
+            "name": "AM_SANDBOX_UNIX",
+            "label": "Sockets of the sandboxes",
+            "readFrom": "env",
+            "example": "0",
+            "description": "0 : the sandboxes are reached by their ports only. The absolute path of a folder : the Unix sockets of the sandboxes are made there (for a server in a container which has that folder of the machine at the same path)."
+        },
+        {
+            "name": "AM_SANDBOX_DIRECT",
+            "label": "Sandboxes on their ports",
+            "readFrom": "env",
+            "example": "0",
+            "description": "0 : every sandbox is reached on its published port, without a Unix socket."
+        },
+        {
+            "name": "AM_SANDBOX_CORE",
+            "label": "Core of the agents",
+            "readFrom": "env",
+            "aliases": [
+                "--sandboxCore"
+            ],
+            "description": "The library the agents of the sandboxes load, or the folder of those libraries. Unset : next to the program of the server, as the releases deliver it."
+        },
+        {
+            "name": "AM_SANDBOX_CORE_ANY",
+            "label": "Core of another build",
+            "readFrom": "env",
+            "example": "1",
+            "description": "Set (and not 0) : the agents use a core of another build than the one of the server. For who builds the two apart and knows that they match."
+        },
+        {
+            "name": "AM_NATIVE_CORE",
+            "label": "Core of the native process",
+            "readFrom": "env",
+            "aliases": [
+                "--nativeCore"
+            ],
+            "description": "The library the runners of the native process load (code with runOnNativeProcess : true), built for the machine of the server, or the folder of those libraries. Unset : the libraries of the sandboxes when they are built for this machine (a release on Linux), else the ones cargo built next to the program of the server."
+        },
+        {
+            "name": "AM_NATIVE_LANGUAGES_FOLDER",
+            "label": "Folder of the native languages",
+            "readFrom": "env",
+            "example": "/srv/api-maker-languages",
+            "description": "The folder the versions of the languages the admins install for their native code are installed in (Sandbox Settings, native languages). Unset : __native_languages_installed next to the program of the server (the folder of the installation in the installer's layout, the folder the server runs in for the package of npm)."
+        },
+        {
+            "name": "AM_SANDBOX_AGENT",
+            "label": "Agent of the sandboxes",
+            "readFrom": "env",
+            "aliases": [
+                "--sandboxAgent"
+            ],
+            "description": "The program put into the containers of the sandboxes. Unset : the one next to the program of the server, else one built inside Docker once."
+        },
+        {
+            "name": "AM_SANDBOX_AGENT_BUILDER",
+            "label": "Image the agent is built in",
+            "readFrom": "env",
+            "defaultText": "rust:1-alpine",
+            "description": "The image of Docker the agent of the sandboxes is compiled in, when it has to be built."
+        },
+        {
+            "name": "AM_TOOLS_PROGRAM",
+            "label": "Program of the tools",
+            "readFrom": "env",
+            "aliases": [
+                "--toolsProgram"
+            ],
+            "description": "The program am_tools : the compiler of TypeScript and its declarations, quicktype, postman, the audit of packages and the encoders of images, which the server starts when code is saved or a page asks for one. Unset : the one next to the program of the server, as the releases deliver it."
+        },
+        {
+            "name": "AM_TOOLS_IDLE_SECONDS",
+            "label": "Idle time of the tools",
+            "readFrom": "env",
+            "defaultText": "30, and 300 once it loaded the compiler of TypeScript or a library",
+            "example": "120",
+            "description": "am_tools ends when nothing was asked of it for this many seconds, and what its compilers and libraries took goes back to the system ; the next save starts it again. Unset : 30 seconds, and 300 once it loaded what takes seconds to load (the compiler of TypeScript of the declarations, quicktype, postman, the audit)."
+        },
+        {
+            "name": "AM_DENO_PATH",
+            "label": "Deno of the Edge Functions",
+            "readFrom": "env",
+            "example": "/opt/deno/deno",
+            "description": "The program of Deno which runs the Edge Functions of a Supabase app : for a server without Internet, or a version of your own. Unset : the one API Maker downloads for itself, once for the machine, when a project has Edge Functions."
+        },
+        {
+            "name": "AM_LOCAL_RUN_TOKEN",
+            "label": "Token of Launchpad",
+            "readFrom": "env",
+            "secret": true,
+            "description": "Enables the API of Launchpad when it has at least 24 characters : the app sets it when it starts the server on a computer."
+        }
+    ]
+}

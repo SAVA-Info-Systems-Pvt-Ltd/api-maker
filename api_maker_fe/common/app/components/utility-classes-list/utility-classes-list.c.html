@@ -1,0 +1,307 @@
+<div class="card shadow-sm" [ngClass]="{'card-height-in-modal': isFromModal, 'h-100': !isFromModal, 'uc-panel': !isFromModal}">
+    <!-- the page : the header of the files panel of the SSR websites, a row which never wraps (the title gives its room) -->
+    <div *ngIf="!isFromModal" class="card-header uc-panel-head">
+        <span class="uc-title"><img [src]="'/assets/images/icons/utility.svg' | themeIcon" alt="Utility Classes" class="fa-fw mr-1"> Classes</span>
+        <span *ngIf="rows.length" class="g-count" [pTooltip]="countTitle" tooltipPosition="right" data-test="uc-count">{{ shownFamily ? shownCount + '/' + rows.length : rows.length }}</span>
+        <span class="uc-head-spacer"></span>
+
+        <!-- permanently delete -->
+        <span (click)="removePermanentDialog()" *ngIf="isTreeView ? leafSelected : selectedRows.length"
+              class="cursor-pointer" tooltipPosition="bottom" pTooltip="Permanent Delete">
+            <i class="far fa-trash-alt fa-fw text-danger"></i>
+        </span>
+
+        <!-- edit -->
+        <span (click)="editModal()" *ngIf="isTreeView ? leafSelected : selectedRows.length" class="cursor-pointer" tooltipPosition="bottom" pTooltip="Edit">
+            <i class="fas fa-pencil-alt text-light fa-fw"></i>
+        </span>
+
+        <!-- add -->
+        <span (click)="add()" class="cursor-pointer" tooltipPosition="bottom" pTooltip="Add New">
+            <i class="fas fa-plus text-success fa-fw"></i>
+        </span>
+
+        <!-- secondary actions, and the docs -->
+        <span class="dropdown g-more">
+            <span class="cursor-pointer" data-toggle="dropdown" tooltipPosition="bottom" pTooltip="More Actions">
+                <i class="fas fa-ellipsis-v text-light fa-fw"></i>
+            </span>
+            <div class="dropdown-menu dropdown-menu-right">
+                <a class="dropdown-item" href="javascript:" *ngIf="isTreeView" (click)="toggleTreeView()">
+                    <i class="fas fa-table text-yellow"></i> Grid View
+                </a>
+                <a class="dropdown-item" href="javascript:" *ngIf="!isTreeView" (click)="toggleTreeView()">
+                    <i class="fas fa-sitemap text-yellow fa-rotate-270"></i> Tree View
+                </a>
+                <div class="dropdown-divider" *ngIf="isTreeView"></div>
+                <a class="dropdown-item" href="javascript:" *ngIf="isTreeView" (click)="expandAll()">
+                    <i class="fas fa-expand-alt"></i> Expand All
+                </a>
+                <a class="dropdown-item" href="javascript:" *ngIf="isTreeView" (click)="collapseAll()">
+                    <i class="fas fa-compress-alt"></i> Collapse All
+                </a>
+                <div class="dropdown-divider"></div>
+                <a class="dropdown-item" href="https://docs.apimaker.dev/v4/docs/utility-class/utility-class.html" target="_blank" rel="noopener">
+                    <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw uc-docs-logo" alt=""> Documentation
+                </a>
+            </div>
+        </span>
+
+        <!-- hide the panel : the editor takes its room (» in the tabs brings it back) -->
+        <span class="cursor-pointer" (click)="hide.emit()" [pTooltip]="'Hide the classes (' + shortcutHide + ')'" tooltipPosition="bottom" data-test="uc-hide">
+            <i class="fas fa-angle-double-left text-light fa-fw"></i>
+        </span>
+    </div>
+
+    <!-- the dialog : the header of the page (one row which never wraps, the docs in the three-dot menu), its count the classes picked -->
+    <div *ngIf="isFromModal" class="card-header uc-panel-head">
+        <span class="uc-title"><img [src]="'/assets/images/icons/utility.svg' | themeIcon" alt="Utility Classes" class="fa-fw mr-1"> Classes</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows.length"
+              [pTooltip]="selectedRows.length ? selectedRows.length + ' of ' + rows.length + ' selected' : countTitle" tooltipPosition="right" data-test="uc-count">
+            {{ selectedRows.length ? selectedRows.length + '/' + rows.length : (shownFamily ? shownCount + '/' + rows.length : rows.length) }}
+        </span>
+        <span class="uc-head-spacer"></span>
+
+        <!-- permanently delete -->
+        <span (click)="removePermanentDialog()" *ngIf="isTreeView ? leafSelected : selectedRows.length"
+              class="cursor-pointer" tooltipPosition="bottom" pTooltip="Permanent Delete">
+            <i class="far fa-trash-alt fa-fw text-danger"></i>
+        </span>
+
+        <!-- edit -->
+        <span (click)="editModal()" *ngIf="isTreeView ? leafSelected : selectedRows.length" class="cursor-pointer" tooltipPosition="bottom" pTooltip="Edit">
+            <i class="fas fa-pencil-alt text-light fa-fw"></i>
+        </span>
+
+        <!-- add -->
+        <span (click)="add()" class="cursor-pointer" tooltipPosition="bottom" pTooltip="Add New">
+            <i class="fas fa-plus text-success fa-fw"></i>
+        </span>
+
+        <!-- secondary actions, and the docs -->
+        <span class="dropdown g-more">
+            <span class="cursor-pointer" data-toggle="dropdown" tooltipPosition="bottom" pTooltip="More Actions">
+                <i class="fas fa-ellipsis-v text-light fa-fw"></i>
+            </span>
+            <div class="dropdown-menu dropdown-menu-right">
+                <ng-container *ngIf="rows.length">
+                    <a class="dropdown-item" href="javascript:" *ngIf="isTreeView" (click)="toggleTreeView()">
+                        <i class="fas fa-table text-yellow"></i> Grid View
+                    </a>
+                    <a class="dropdown-item" href="javascript:" *ngIf="!isTreeView" (click)="toggleTreeView()">
+                        <i class="fas fa-sitemap text-yellow fa-rotate-270"></i> Tree View
+                    </a>
+                    <div class="dropdown-divider" *ngIf="isTreeView"></div>
+                    <a class="dropdown-item" href="javascript:" *ngIf="isTreeView" (click)="expandAll()">
+                        <i class="fas fa-expand-alt"></i> Expand All
+                    </a>
+                    <a class="dropdown-item" href="javascript:" *ngIf="isTreeView" (click)="collapseAll()">
+                        <i class="fas fa-compress-alt"></i> Collapse All
+                    </a>
+                    <div class="dropdown-divider"></div>
+                </ng-container>
+                <a class="dropdown-item" href="https://docs.apimaker.dev/v4/docs/utility-class/utility-class.html" target="_blank" rel="noopener">
+                    <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw uc-docs-logo" alt=""> Documentation
+                </a>
+            </div>
+        </span>
+    </div>
+
+    <!-- the page : a part of the path of a class finds it, in the tree and in the grid ; the language shows the classes its code uses -->
+    <div *ngIf="!isFromModal" class="uc-search">
+        <i class="fas fa-search"></i>
+        <input type="search" [(ngModel)]="search" placeholder="Find a class" aria-label="Find a class" spellcheck="false" autocomplete="off" data-test="uc-search">
+        <ng-container *ngTemplateOutlet="languageFilterTemplate"></ng-container>
+    </div>
+
+    <!-- the dialog : the classes of the language of the code it was opened for, another language at will -->
+    <div *ngIf="isFromModal && languages.length" class="uc-search uc-search--language">
+        <span class="uc-language-caption">Classes of</span>
+        <ng-container *ngTemplateOutlet="languageFilterTemplate"></ng-container>
+    </div>
+
+    <div class="card-body p-0 overflow-hidden uc-fill" *ngIf="!isTreeView">
+        <p-table [selectionMode]="'multiple'"
+                 [metaKeySelection]="true"
+                 [(selection)]="selectedRows"
+                 styleClass="p-datatable-striped utility-classes-grid-height g-table"
+                 [dataKey]="gridKey"
+                 [scrollable]="true"
+                 scrollHeight="flex"
+                 (selectionChange)="itemSelected()"
+                 [value]="shownRows">
+            <ng-template pTemplate="header">
+                <tr>
+                    <th>Name</th>
+                </tr>
+            </ng-template>
+            <ng-template pTemplate="body" let-dataItem>
+                <!-- the page : a double click keeps the class open in a tab, Ctrl+click (⌘+click) opens it in a new tab of the browser -->
+                <tr [pSelectableRow]="dataItem" (dblclick)="!isFromModal && openClass(dataItem._id, true)">
+                    <td (click)="gridCellClick($event, dataItem)">
+                        <!-- name and folder share one line; the folder is the only thing that tells two same-named classes apart -->
+                        <div class="g-cell">
+                            <!-- the language of the class : the code of that language uses it -->
+                            <app-code-language-badge class="mr-1" [language]="dataItem.codeLanguage" [showRuntime]="false" [compact]="true" [size]="14"></app-code-language-badge>
+                            <span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                            <i *ngIf="dataItem.name" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.folderPath + dataItem.name)" pTooltip="Copy full path" tooltipPosition="top"></i>
+                            <span *ngIf="dataItem.folderPath" class="g-path" [title]="dataItem.folderPath">{{ dataItem.folderPath }}</span>
+                            <span class="g-actions ml-auto">
+                                <span *ngIf="dataItem.hasStackError" class="g-chip g-chip--danger" pTooltip="This class has an error" tooltipPosition="left">
+                                    <i class="fas fa-exclamation-triangle"></i>
+                                </span>
+                                <button *ngIf="dataItem.isEdited" class="g-action g-action--muted" (click)="revertChange($event, dataItem, 'fromGrid')" pTooltip="Revert unsaved changes" tooltipPosition="left">
+                                    <i class="fas fa-history fa-rotate-90"></i>
+                                </button>
+                                <button *ngIf="dataItem.isEdited" class="g-action g-action--success" (click)="saveChange($event, dataItem, 'fromGrid')" pTooltip="Save changes" tooltipPosition="left">
+                                    <i class="fas fa-save"></i>
+                                </button>
+                            </span>
+                        </div>
+                    </td>
+                </tr>
+            </ng-template>
+            <ng-template pTemplate="emptymessage">
+                <tr>
+                    <td colspan="100">
+                        <div class="g-empty">No utility classes to show.</div>
+                    </td>
+                </tr>
+            </ng-template>
+        </p-table>
+        <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </div>
+    <!-- the page : the tree of the files panel of the SSR websites -->
+    <div *ngIf="isTreeView && !isFromModal" class="uc-tree" role="tree" aria-label="The utility classes" data-test="uc-tree">
+        <ng-container *ngTemplateOutlet="branch; context: { $implicit: shownNodes }"></ng-container>
+        <div *ngIf="searching && !shownNodes.length" class="uc-tree-note">No class matches “{{ search.trim() }}”{{ shownFamily ? ' in ' + languageChoice?.label : '' }}.</div>
+        <div *ngIf="!searching && shownFamily && treeNodes.length && !shownNodes.length" class="uc-tree-note" data-test="uc-none-of-language">No utility class is written in {{ languageChoice?.label }}.</div>
+        <div *ngIf="!treeNodes.length && !loading.grid && !loading.tree" class="g-empty">No utility classes to show.</div>
+        <div *ngIf="treeNodes.length" class="uc-tree-tip">
+            A click shows a class, a double click keeps it open in a tab. <kbd>{{ mac ? '⌘' : 'Ctrl' }}</kbd>+click opens it in a new tab of the browser.
+        </div>
+        <p-progressSpinner *ngIf="loading.grid || loading.tree" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </div>
+
+    <div *ngIf="isTreeView && isFromModal" [ngClass]="{'grid-height-in-modal': isFromModal, 'tree-height-without-modal': !isFromModal}" [class.with-language]="languages.length">
+        <!-- treeview -->
+        <p-tree [value]="shownNodes"
+                class="w-full"
+                styleClass="g-tree"
+                [(selection)]="selectedRowsTree"
+                scrollHeight="flex"
+                (selectionChange)="selectedKeysChange()"
+                selectionMode="multiple">
+            <ng-template let-node pTemplate="default">
+                <div class="w-100 prevent-text-selection cursor-pointer">
+
+                    <!-- folder node : a folder path segment, carrying the number of items below it -->
+                    <div *ngIf="node.children?.length" class="g-folder">
+                        <i class="fas" [ngClass]="node.expanded ? 'fa-folder-open' : 'fa-folder'"></i>
+                        <span>{{ node.label }}</span>
+                        <span class="g-folder-count" [pTooltip]="node.children.length + ' item(s)'" tooltipPosition="right">{{ node.children.length }}</span>
+                    </div>
+
+                    <!-- leaf node : one utility class -->
+                    <div *ngIf="!node.children?.length" class="g-node">
+                        <div class="g-cell g-node-name">
+                            <app-code-language-badge class="mr-1" [language]="rowsMap[node.data?._id]?.codeLanguage" [showRuntime]="false" [compact]="true" [size]="14"></app-code-language-badge>
+                            <span class="g-name" [title]="node.data?.label">{{ node.data?.label }}</span>
+                            <i *ngIf="node.data?.label" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, node._id)" pTooltip="Copy full path" tooltipPosition="top"></i>
+                        </div>
+                        <div class="g-actions ml-auto">
+                            <span *ngIf="node.hasStackError" class="g-chip g-chip--danger" pTooltip="This class has an error" tooltipPosition="left">
+                                <i class="fas fa-exclamation-triangle"></i>
+                            </span>
+                            <button *ngIf="node.isEdited" class="g-action g-action--muted" (click)="revertChange($event, node, 'fromTree')" pTooltip="Revert unsaved changes" tooltipPosition="left">
+                                <i class="fas fa-history fa-rotate-90"></i>
+                            </button>
+                            <button *ngIf="node.isEdited" class="g-action g-action--success" (click)="saveChange($event, node, 'fromTree')" pTooltip="Save changes" tooltipPosition="left">
+                                <i class="fas fa-save"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </ng-template>
+        </p-tree>
+
+        <div *ngIf="!treeNodes.length && !loading.grid && !loading.tree" class="g-empty">No utility classes to show.</div>
+        <div *ngIf="treeNodes.length && shownFamily && !shownNodes.length" class="g-empty" data-test="uc-none-of-language">No utility class is written in {{ languageChoice?.label }}.</div>
+
+        <p-progressSpinner *ngIf="loading.grid || loading.tree" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+
+    </div>
+</div>
+<!-- The language : every class, or the classes the code of a language on one of its runtimes uses (with how many there are). -->
+<ng-template #languageFilterTemplate>
+    <p-dropdown *ngIf="languages.length" class="uc-language" styleClass="uc-language-dd" panelStyleClass="uc-language-panel"
+                [options]="languageChoices" optionLabel="label" optionValue="value"
+                [ngModel]="languageFilter" (ngModelChange)="chooseLanguage($event)"
+                appendTo="body" scrollHeight="360px" ariaLabel="The language of the classes shown"
+                [title]="languageTitle" [attr.data-value]="languageFilter" data-test="uc-language">
+        <ng-template pTemplate="selectedItem" let-item>
+            <span class="uc-lang" [attr.data-value]="item.value">
+                <i *ngIf="!item.family" class="fas fa-layer-group uc-lang-all"></i>
+                <app-code-logo *ngIf="item.family" class="uc-lang-logo" [name]="item.language" [size]="14"></app-code-logo>
+                <span class="uc-lang-name">{{ item.family ? item.label : 'All' }}</span>
+                <span *ngIf="item.runtimeLabel" class="uc-lang-runtime">{{ item.runtimeLabel }}</span>
+            </span>
+        </ng-template>
+        <ng-template pTemplate="item" let-item>
+            <span class="uc-lang" [attr.data-value]="item.value" [class.is-empty]="item.family && !item.count">
+                <i *ngIf="!item.family" class="fas fa-layer-group uc-lang-all"></i>
+                <app-code-logo *ngIf="item.family" class="uc-lang-logo" [name]="item.language" [size]="15"></app-code-logo>
+                <span class="uc-lang-name">{{ item.label }}</span>
+                <span *ngIf="item.runtimeLabel" class="uc-lang-runtime">
+                    <app-code-logo class="uc-lang-logo" [name]="item.runtime" [size]="12"></app-code-logo>{{ item.runtimeLabel }}
+                </span>
+                <span class="uc-lang-count" [title]="item.count + ' utility classes'">{{ item.count }}</span>
+            </span>
+        </ng-template>
+    </p-dropdown>
+</ng-template>
+
+<!-- A level of the tree : the lines of the docs join each node to its folder. -->
+<ng-template #branch let-nodes>
+    <ul class="uc-branch" role="group">
+        <li *ngFor="let node of nodes; trackBy: trackNode" class="uc-item" role="treeitem" [class.on-path]="isOnPath(node)"
+            [attr.aria-expanded]="node.children?.length ? isExpanded(node) : null"
+            [attr.aria-selected]="node.children?.length ? null : node.data?._id === activeClassId">
+
+            <!-- a folder : a click opens or closes it -->
+            <div *ngIf="node.children?.length; else leaf" class="uc-row is-folder" [title]="node._id" (click)="toggleNode(node)">
+                <i class="uc-icon fas" [ngClass]="isExpanded(node) ? 'fa-folder-open' : 'fa-folder'"></i>
+                <span class="uc-name">{{ node.label }}</span>
+                <span class="uc-tag" [pTooltip]="node.children.length + ' item(s)'" tooltipPosition="right">{{ node.children.length }}</span>
+            </div>
+
+            <!-- a class : a click shows it, a double click keeps its tab, Ctrl+click (⌘+click) opens it in a new tab of the browser -->
+            <ng-template #leaf>
+                <div class="uc-row" [class.current]="node.data?._id === activeClassId" [title]="node._id"
+                     (click)="rowClick($event, node)" (dblclick)="openClass(node.data?._id, true)">
+                    <!-- the logo of the language of the class is its icon -->
+                    <app-code-language-badge class="uc-icon uc-lang-icon" [language]="rowsMap[node.data?._id]?.codeLanguage" [showRuntime]="false" [compact]="true" [size]="14" tooltipPosition="right"></app-code-language-badge>
+                    <a class="g-name uc-name" [href]="classUrl(node.data?._id)" draggable="false" (click)="nameClick($event)">{{ node.data?.label || node.label }}</a>
+                    <i *ngIf="node.hasStackError" class="fas fa-exclamation-triangle uc-bad" pTooltip="This class has an error" tooltipPosition="left"></i>
+                    <span class="uc-row-tools">
+                        <i class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, node._id)" pTooltip="Copy full path" tooltipPosition="top"></i>
+                    </span>
+                    <span *ngIf="node.isEdited" class="g-actions" (dblclick)="$event.stopPropagation()">
+                        <button class="g-action g-action--muted" (click)="revertChange($event, node, 'fromTree')" pTooltip="Revert unsaved changes" tooltipPosition="left">
+                            <i class="fas fa-history fa-rotate-90"></i>
+                        </button>
+                        <button class="g-action g-action--success" (click)="saveChange($event, node, 'fromTree')" pTooltip="Save changes" tooltipPosition="left">
+                            <i class="fas fa-save"></i>
+                        </button>
+                    </span>
+                </div>
+            </ng-template>
+
+            <ng-container *ngIf="node.children?.length && isExpanded(node)">
+                <ng-container *ngTemplateOutlet="branch; context: { $implicit: node.children }"></ng-container>
+            </ng-container>
+        </li>
+    </ul>
+</ng-template>
+
+<app-utility-classes-new-add-model #utilityClassesNewAddModelC [hostAndPort]="hostAndPort" [projectType]="projectType" [data]="dataItem" [modalId]="'IdUtilityClassesAdd'"></app-utility-classes-new-add-model>

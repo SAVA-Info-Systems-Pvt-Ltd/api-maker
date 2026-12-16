@@ -1,0 +1,74 @@
+[package]
+name = "api-maker-be"
+description = "The API Maker backend : the server. The sandboxes run the launcher am_agent (crate am-agent), never this program."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "api_maker_be"
+path = "src/main.rs"
+
+[dependencies]
+# The name of the sources this program was built from, and the core of its sandboxes : what a server run from its
+# sources builds (src/sources.rs).
+am-build = { workspace = true }
+# A new version a deployment put in place : its files switched as this process starts again, and its start watched
+# (`am_core::self_update`).
+am-core = { workspace = true }
+# API Maker's own data : the server alone links the embedded store (SQLite) ; `api_maker_be store …` works on its files.
+am-internal-db = { workspace = true, features = ["sqlite"] }
+# The listening sockets kept across a restart (`am_edge::handoff`).
+am-edge = { workspace = true }
+# `store dump|restore` : the layout of mongodump (its Extended JSON, its `--gzip` files).
+bson = { workspace = true, features = ["serde_json-1"] }
+flate2 = { workspace = true }
+futures-util = { workspace = true }
+am-sandbox = { workspace = true }
+am-server = { workspace = true }
+# `project …` : the settings of a project folder (`api_maker/config.toml` over `supabase/config.toml`).
+am-supabase = { workspace = true }
+# `project supabase migration new` : the time a migration is named after.
+chrono = { workspace = true }
+am-settings = { workspace = true }
+# `api_maker_be edge apply|check --json` : the answer written as JSON.
+am-value = { workspace = true }
+mimalloc = { workspace = true }
+serde_json = { workspace = true }
+# `project supabase migrate` : its restore points (JSON), the SHA-256 of the archive of a database.
+serde = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+# The key of Vault of a database in Docker : made, and put into its container (`docker cp`).
+getrandom = { workspace = true }
+tar = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+# Transparent huge pages off for the process and what it starts (`huge_pages_off` of src/main.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["thread"] }
+
+[dev-dependencies]
+# The locks of the workspace, for what a test keeps of what was logged.
+parking_lot = { workspace = true }
+# tests/deploy_in_place.rs : the scratch database of a server the test starts, the answers of its API, its folders.
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+# tests/deploy_in_place.rs : the secret of an engine webhook as a request sends it, the registry of npm of the test.
+am-crypto = { workspace = true }
+am-value = { workspace = true }
+sha2 = { workspace = true }
+
+[features]
+# The allocator of the system instead of mimalloc : for the tools which tell what holds the memory of a process
+# (`MallocStackLogging` and `malloc_history` of macOS, heaptrack of Linux), which see only what malloc gives. Never
+# released.
+system-allocator = []
+
+[lints]
+workspace = true

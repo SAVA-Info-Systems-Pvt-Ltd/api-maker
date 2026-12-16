@@ -1,0 +1,323 @@
+// "Install a database" : the brand language of the dialogs of the panel (shared/c/_dev-modal.scss) : a headline card,
+// titled sections, pills, quiet notes. The form rows keep the left-label / right-input standard.
+// Its own overlay : it opens above the Add Instance dialog (z-index 1049) and the secret dialog.
+@import '../dev-modal';
+
+.amdb-modal {
+    z-index: 1062;
+    overflow-y: auto;
+}
+
+.amdb-backdrop { z-index: 1061; }
+
+@media (min-width: 992px) {
+    .modal-dialog.amdb-dialog { max-width: 760px; }
+}
+
+.modal-content { position: relative; }
+
+.amdb {
+    position: relative;
+    min-height: 220px;
+
+    &.is-loading > :not(p-progressspinner) { visibility: hidden; }
+
+    --amdb-plate: rgba(var(--am-slate-95-rgb), .92);
+    --amdb-plate-line: rgba(var(--dm-accent-rgb), .22);
+}
+
+// ---- the headline ----
+.amdb-hero {
+    &--bad {
+        border-color: rgba(var(--dm-bad-rgb), .45);
+        background-color: rgba(var(--dm-bad-rgb), .07);
+    }
+}
+
+.amdb-logo {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 11px;
+    background-color: var(--amdb-plate);
+    border: 1px solid var(--amdb-plate-line);
+
+    img { max-width: 28px; max-height: 28px; }
+}
+
+.amdb-facts {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.2rem;
+    font-size: 0.75rem;
+    color: var(--dm-text-2);
+    white-space: nowrap;
+}
+
+.amdb-pill--bad {
+    color: var(--dm-bad);
+    border-color: rgba(var(--dm-bad-rgb), .45);
+    background-color: rgba(var(--dm-bad-rgb), .12);
+}
+
+// ---- the engines : one radio group of tiles ----
+.amdb-engines {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-bottom: 0.9rem;
+}
+
+.amdb-engine {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    min-width: 0;
+    min-height: 76px;
+    padding: 0.5rem 0.4rem;
+    border-radius: 10px;
+    cursor: pointer;
+    color: var(--dm-text-2);
+    border: 1px solid var(--dm-line);
+    background-color: var(--dm-surface);
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+
+    &__logo {
+        width: 34px;
+        height: 34px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 9px;
+        background-color: var(--amdb-plate);
+        border: 1px solid var(--amdb-plate-line);
+
+        img { max-width: 22px; max-height: 22px; }
+    }
+
+    &__name { font-size: 0.84rem; font-weight: 600; white-space: nowrap; }
+
+    &__tick {
+        position: absolute;
+        top: -6px;
+        right: -6px;
+        width: 17px;
+        height: 17px;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        font-size: 0.55rem;
+        color: var(--am-slate-100);
+        background-color: var(--dm-ok);
+    }
+
+    &:hover:not([disabled]) {
+        color: var(--dm-text);
+        border-color: rgba(var(--dm-accent-rgb), .45);
+    }
+
+    &.is-on {
+        color: var(--dm-text);
+        border-color: rgba(var(--dm-accent-rgb), .7);
+        background-color: rgba(var(--dm-accent-rgb), .14);
+
+        .amdb-engine__tick { display: inline-flex; }
+    }
+
+    &[disabled] { cursor: default; opacity: 0.7; }
+}
+
+// ---- the form rows ----
+.amdb-label {
+    flex: 0 0 132px;
+    max-width: 132px;
+    color: var(--dm-text-2);
+}
+
+.amdb-hint {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 0.72rem;
+    line-height: 1.4;
+    color: var(--dm-text-3);
+
+    &--bad { color: var(--dm-bad); }
+}
+
+.amdb-inline {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+
+    .amdb-hint { margin-top: 0; }
+}
+
+.amdb-port { width: 110px; }
+
+// ---- the instance : the whole card is its switch ----
+.amdb-attach {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.4rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 10px;
+    cursor: pointer;
+    border: 1px solid var(--dm-line);
+    background-color: var(--dm-surface);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+
+    &__ico {
+        width: 30px;
+        height: 30px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 8px;
+        font-size: 0.8rem;
+        color: var(--dm-accent);
+        background-color: rgba(var(--dm-accent-rgb), .12);
+        border: 1px solid rgba(var(--dm-accent-rgb), .3);
+    }
+
+    &__text { flex: 1 1 auto; min-width: 0; }
+    &__title { font-size: 0.86rem; font-weight: 600; color: var(--dm-text); }
+    &__sub { font-size: 0.75rem; color: var(--dm-text-2); }
+
+    &.is-on {
+        border-color: rgba(var(--dm-ok-rgb), .45);
+        background-color: rgba(var(--dm-ok-rgb), .07);
+
+        .amdb-attach__ico {
+            color: var(--dm-ok);
+            background-color: rgba(var(--dm-ok-rgb), .14);
+            border-color: rgba(var(--dm-ok-rgb), .4);
+        }
+    }
+}
+
+// The default data : a card under the one of the instance, which it belongs to.
+// ---- "Advanced", "What it did" ----
+.amdb-more {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.85rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 0.8rem;
+    color: var(--dm-accent);
+    cursor: pointer;
+
+    &:hover { text-decoration: underline; }
+}
+
+.amdb-advanced {
+    margin-top: 0.6rem;
+    padding: 0.75rem 0.85rem 0.1rem;
+    border-radius: 10px;
+    border: 1px solid var(--dm-line);
+}
+
+// ---- the steps of an install ----
+.amdb-steps {
+    list-style: none;
+    margin: 1rem 0 0.4rem;
+    padding: 0;
+
+    > li {
+        display: flex;
+        align-items: baseline;
+        gap: 0.55rem;
+        padding: 0.28rem 0;
+        font-size: 0.84rem;
+        color: var(--dm-text-2);
+
+        &[data-state='running'] { color: var(--dm-text); font-weight: 600; }
+        &[data-state='done'] { color: var(--dm-text); }
+    }
+
+    &__ico {
+        width: 18px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        align-self: center;
+    }
+
+    &__label { flex: 0 0 auto; }
+
+    &__detail {
+        flex: 1 1 auto;
+        min-width: 0;
+        font-size: 0.74rem;
+        font-weight: 400;
+        color: var(--dm-text-3);
+        overflow-wrap: anywhere;
+    }
+}
+
+::ng-deep .amdb-bar.p-progressbar { height: 1.1rem; }
+
+.amdb-ok {
+    margin-top: 0.6rem;
+    border-color: rgba(var(--dm-ok-rgb), .4);
+    background-color: rgba(var(--dm-ok-rgb), .08);
+
+    i { color: var(--dm-ok); }
+}
+
+// ---- its connection strings ----
+.amdb-conn {
+    margin-top: 0.65rem;
+
+    &__label { font-size: 0.75rem; color: var(--dm-text-2); margin-bottom: 0.2rem; }
+
+    &__row {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+    }
+
+    &__value {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow-x: auto;
+        white-space: nowrap;
+    }
+}
+
+.amdb-log {
+    max-height: 220px;
+    margin-top: 0.5rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    font-size: 0.72rem;
+}
+
+.amdb-foot {
+    margin-right: auto;
+    font-size: 0.78rem;
+    color: var(--am-slate-59);
+}
+
+:host-context(html.LIGHT) {
+    .amdb {
+        --amdb-plate: var(--am-slate-100);
+    }
+}
+
+// The logo of MySQL is light on its own : darker, as on the tiles of the instance dialog.
+img[src*='MYSQL_DB'] { filter: brightness(0.58) saturate(1.7); }

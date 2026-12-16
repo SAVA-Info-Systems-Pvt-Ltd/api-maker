@@ -1,0 +1,48 @@
+<figure class="pv" [class.pv--dark]="dark" [class.pv--light]="!dark" [attr.data-test]="'ap-preview-' + scheme" [attr.aria-label]="(dark ? 'Dark' : 'Light') + ' theme'">
+    <figcaption class="pv__caption"><i class="fas fa-fw" [ngClass]="dark ? 'fa-moon' : 'fa-sun'"></i> {{ dark ? 'Dark' : 'Light' }}</figcaption>
+    <div class="pv__window" aria-hidden="true">
+        <!-- The top bar -->
+        <div class="pv__bar">
+            <img class="pv__logo" *ngIf="logo" [src]="logo" alt="">
+            <span class="pv__nav is-on">Development</span>
+            <span class="pv__nav">Testing</span>
+            <span class="pv__nav">Security</span>
+            <span class="pv__space"></span>
+            <span class="pv__avatar">Me</span>
+        </div>
+        <!-- A panel -->
+        <div class="pv__body">
+            <div class="pv__card">
+                <div class="pv__head">
+                    <span class="pv__title"><i class="fas fa-bolt"></i> Orders API</span>
+                    <span class="pv__chip">3 new</span>
+                </div>
+                <div class="pv__row">
+                    <span class="pv__dot pv__dot--ok"></span>
+                    <span class="pv__verb">GET</span>
+                    <span class="pv__name">/orders</span>
+                    <span class="pv__num">12 ms</span>
+                </div>
+                <div class="pv__row is-picked">
+                    <span class="pv__dot pv__dot--ok"></span>
+                    <span class="pv__verb">POST</span>
+                    <span class="pv__name">/orders</span>
+                    <span class="pv__num">18 ms</span>
+                </div>
+                <div class="pv__row">
+                    <span class="pv__dot pv__dot--warn"></span>
+                    <span class="pv__verb">PUT</span>
+                    <span class="pv__name">/orders/:id</span>
+                    <span class="pv__num">240 ms</span>
+                </div>
+                <div class="pv__foot">
+                    <span class="pv__btn pv__btn--brand"><i class="fas fa-paper-plane"></i> Send</span>
+                    <span class="pv__btn pv__btn--ok"><i class="fas fa-save"></i> Save</span>
+                    <span class="pv__btn pv__btn--quiet">Cancel</span>
+                    <span class="pv__toggle is-on"><span></span></span>
+                </div>
+            </div>
+            <p class="pv__text">Text reads like this. <span class="pv__link">A link</span> stands out.</p>
+        </div>
+    </div>
+</figure>

@@ -1,0 +1,53 @@
+<p-table [selectionMode]="'multiple'"
+         [metaKeySelection]="true"
+         [(selection)]="selectedRows"
+         styleClass="p-datatable-striped g-table"
+         [dataKey]="gridKey"
+         [scrollable]="scrollable"
+         [ngStyle]="{'height': '100%'}"
+         [scrollHeight]="scrollable ? 'calc(100vh - 100px)' : undefined"
+         [value]="rows">
+    <ng-template pTemplate="header">
+        <tr>
+            <th style="width: 140px;">API Category</th>
+            <!-- instance / database / collection and bundle / version were two sparse columns; one source column carries both -->
+            <th>Source</th>
+            <th style="width: 300px;">API Name</th>
+            <th style="width: 56px;"> </th>
+        </tr>
+    </ng-template>
+    <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+        <tr [pSelectableRow]="dataItem">
+            <td><span class="g-chip g-chip--muted">{{ EAPICategoryNames[dataItem.apiCategory] }}</span></td>
+            <td>
+                <div class="g-trail" *ngIf="dataItem?.instanceName">
+                    <span>{{ dataItem.instanceName }}</span>
+                    <i class="fas fa-chevron-right g-trail-sep"></i>
+                    <span>{{ dataItem.databaseName }}</span>
+                    <i class="fas fa-chevron-right g-trail-sep"></i>
+                    <span>{{ dataItem.collectionName }}</span>
+                </div>
+                <span class="g-dash" *ngIf="!dataItem?.instanceName">—</span>
+            </td>
+            <td>
+                <div class="g-cell">
+                    <span class="g-name">{{ EAPIIdToName[dataItem?.instanceApiName] || dataItem?.customApiName || EAPIIdToName[dataItem?.systemApiName] }}</span>
+                </div>
+            </td>
+            <td>
+                <div class="g-actions">
+                    <button class="g-action g-action--danger" pTooltip="Delete" tooltipPosition="left" (click)="unSelectApi($event,dataItem)">
+                        <i class="far fa-trash-alt"></i>
+                    </button>
+                </div>
+            </td>
+        </tr>
+    </ng-template>
+    <ng-template pTemplate="emptymessage">
+        <tr>
+            <td colspan="4">
+                <div class="g-empty">No APIs to show.</div>
+            </td>
+        </tr>
+    </ng-template>
+</p-table>

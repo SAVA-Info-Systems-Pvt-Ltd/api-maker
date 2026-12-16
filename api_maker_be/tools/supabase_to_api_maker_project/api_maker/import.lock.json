@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "files": {
+    ".gitignore": {
+      "source": "api-maker",
+      "hash": "c40cb5a052c3790e91c0260064ecc48338792240bb2a29579293517c086587ee"
+    },
+    "AGENTS.md": {
+      "source": "api-maker",
+      "hash": "30ce266e55259d75725888017185a0e3c5a25eb027a01373a782b4d9cb103c2e"
+    },
+    "edge_functions/_shared/cors.ts": {
+      "source": "supabase/functions/_shared/cors.ts",
+      "hash": "787ea7283513c07a0c80c4c9491d1fbf537c6e75f8c8d8286bdf94306e847520"
+    },
+    "edge_functions/_shared/keys.ts": {
+      "source": "supabase/functions/_shared/keys.ts",
+      "hash": "f683df65ce56ce62a2f1c7fea3832b3e211ad1f9fd20578d163e6f2948fdd77a"
+    },
+    "edge_functions/admin-report/index.ts": {
+      "source": "supabase/functions/admin-report/index.ts",
+      "hash": "7a79ebc7555a56dabdd4ad1e9b4c0ad6d4c985a370b22bea99ae39bec6d0aafb"
+    },
+    "edge_functions/hello/index.ts": {
+      "source": "supabase/functions/hello/index.ts",
+      "hash": "01ef20698e3d5e427b08934705bdf5ff052416b426ae384c922d6583d27838d4"
+    },
+    "edge_functions/live/index.ts": {
+      "source": "supabase/functions/live/index.ts",
+      "hash": "22c593c2915080e43bcec9a30344b0501031b887a5420a2cd616d55db51e820b"
+    },
+    "edge_functions/live/note.txt": {
+      "source": "supabase/functions/live/note.txt",
+      "hash": "c7738cbd0b91143435b57867d75ff5e0f9f2b6c2af77d729565702d8cc3027ce"
+    },
+    "edge_functions/on-comment/index.ts": {
+      "source": "supabase/functions/on-comment/index.ts",
+      "hash": "742acf5c58ae62b90725817b101af001c085f8d7f7aa1ca359379f6ef2063529"
+    },
+    "edge_functions/signed-webhook/index.ts": {
+      "source": "supabase/functions/signed-webhook/index.ts",
+      "hash": "9b23c37a6baf530249ce5e36f537b3926ea6e32e4edcb58cb6ae5d03b71e015c"
+    },
+    "edge_functions/task-digest/index.ts": {
+      "source": "supabase/functions/task-digest/index.ts",
+      "hash": "bd47fbbf3d73ddf5a44af51e7648f1f32fc1166ae5b65ee3b4de63e8af621a28"
+    },
+    "migrations/20260101000000_types_and_tables.sql": {
+      "source": "supabase/migrations/20260101000000_types_and_tables.sql",
+      "hash": "eb43f0e5b89a96a1569e11c33a91ef45e4e9d6e0af865a84a1aabf9d75fbc3b6"
+    },
+    "migrations/20260101000100_functions_and_triggers.sql": {
+      "source": "supabase/migrations/20260101000100_functions_and_triggers.sql",
+      "hash": "b14db0748666f1120f9d1e68f04aee56374554353e87906143237e4594e490bd"
+    },
+    "migrations/20260101000200_policies.sql": {
+      "source": "supabase/migrations/20260101000200_policies.sql",
+      "hash": "211e03786ddc11d4da48361a84afa83b5f5ebc03ddb4d2ebb9c38a7fd424ed8a"
+    },
+    "migrations/20260101000300_storage.sql": {
+      "source": "supabase/migrations/20260101000300_storage.sql",
+      "hash": "190abb2e11688eab9a698640943373e42b79a44f9912aaaeb3677b142839a17b"
+    },
+    "migrations/20260101000400_realtime.sql": {
+      "source": "supabase/migrations/20260101000400_realtime.sql",
+      "hash": "a4a706f34c083646a8f35c7f2b7754ba5339360f01898e3249de17fdd49d98e6"
+    },
+    "migrations/20260101000500_cron_webhooks_vault.sql": {
+      "source": "supabase/migrations/20260101000500_cron_webhooks_vault.sql",
+      "hash": "63edb68b46e5a274d805dfa2f10aebaefdad0c69d910a32fcd7d786366512908"
+    },
+    "migrations/20260101000600_auth_hook.sql": {
+      "source": "supabase/migrations/20260101000600_auth_hook.sql",
+      "hash": "9d40414655998dbf6c9e3d311576fc314747cfb7890f65ffb17cdabe5453cee4"
+    },
+    "migrations/20260101000700_test_support.sql": {
+      "source": "supabase/migrations/20260101000700_test_support.sql",
+      "hash": "2fdb60ef3c23df1e74a9ebf12e9b1ae1282dbbfee5b2929dcf8d8d1b92116c21"
+    },
+    "migrations/20260101000800_graphql_and_queues.sql": {
+      "source": "supabase/migrations/20260101000800_graphql_and_queues.sql",
+      "hash": "d2615dbb83063bc9b26ac27df24e7173dee0f80b563536e0a74281bb4e3b308e"
+    },
+    "migrations/20260101000900_aggregates_and_own_sms.sql": {
+      "source": "supabase/migrations/20260101000900_aggregates_and_own_sms.sql",
+      "hash": "e544f65e45f1faa2a20c97c78778ea4ac10f515a2da38da4ab1a93ad18c4cd6f"
+    },
+    "src/auth_providers/supabase/supabase.ts": {
+      "source": "supabase/config.jsonc",
+      "hash": "1688914749a76f12cc8932f520fd0c75aed96cb86502696e6dd06fb43e6a6cfc"
+    },
+    "src/auth_providers/supabase/supabase.yaml": {
+      "source": "supabase/config.jsonc",
+      "hash": "0bd0e4d07bbe267f03f51401ae461b1f5f05f21e1b609b40e38dfa372c143bce"
+    },
+    "src/groups/anon/anon.yaml": {
+      "source": "the roles of Supabase",
+      "hash": "56a52e466acd3103b83f8d043436d20bbe1b992d4ce7f37063b5ea662d413d8f"
+    },
+    "src/groups/authenticated/authenticated.yaml": {
+      "source": "the roles of Supabase",
+      "hash": "531d29de3154b123f2f6f5f72cbdc8c3313de13e77e7a3569eafe24ff51127c1"
+    },
+    "src/groups/service_role/service_role.yaml": {
+      "source": "the roles of Supabase",
+      "hash": "aeeb97df72e13bbe7519cc4b3770a2109f54718acec570bf7f1d210f5fdb63a7"
+    },
+    "src/instances/supabase/supabase.yaml": {
+      "source": "supabase/config.jsonc",
+      "hash": "6c7af04ff878532ac5caacfd1bd650795be1199d2e84bfcb26bbe4c47f9d1fe1"
+    },
+    "src/web_socket_events/supabaserealtimepubliccomments/supabaserealtimepubliccomments.ts": {
+      "source": "supabase/migrations (alter publication supabase_realtime)",
+      "hash": "aed19ca10a5ece1c0932a7e475b460bc5f2ed1cd19b39e82518c7cd14e35c3f9"
+    },
+    "src/web_socket_events/supabaserealtimepubliccomments/supabaserealtimepubliccomments.yaml": {
+      "source": "supabase/migrations (alter publication supabase_realtime)",
+      "hash": "4a258f3f8ba41d19d7308692c4100e214a2d2b1522f3b2b877b305a644fb5d87"
+    },
+    "src/web_socket_events/supabaserealtimepublictasks/supabaserealtimepublictasks.ts": {
+      "source": "supabase/migrations (alter publication supabase_realtime)",
+      "hash": "f005fc0a9c7a4f55bd6b61794c4fbd735b6f3923fc9a62846f9c6dce3941c5ff"
+    },
+    "src/web_socket_events/supabaserealtimepublictasks/supabaserealtimepublictasks.yaml": {
+      "source": "supabase/migrations (alter publication supabase_realtime)",
+      "hash": "5ecded2fcfa3f2bd53aa3ae6f4653c84bf234058538b4aebc80d13c0c5fa740f"
+    },
+    "types/database.types.ts": {
+      "source": "the database",
+      "hash": "87895a1e73fbb4b0a650bb106a1a495d7c583ba762605268f03851cd8106c174"
+    }
+  }
+}

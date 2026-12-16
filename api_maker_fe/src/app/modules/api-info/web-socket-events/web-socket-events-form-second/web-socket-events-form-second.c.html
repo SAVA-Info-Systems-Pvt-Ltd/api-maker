@@ -1,0 +1,83 @@
+<div>
+    <div class="dlg-cols" style="--dlg-cols: repeat(3, minmax(0, 1fr));">
+        <div class="dlg-stack">
+            <span class="dlg-cap">API Category <span class="dlg-req">*</span></span>
+            <p-dropdown [options]="apiCategories"
+                        [ngModel]="tab.apiCategory"
+                        (onChange)="tab.apiCategory = $event.value; apiCategoryChangedEvent(true)"
+                        optionLabel="name"
+                        filterBy="name"
+                        appendTo="body"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+            </p-dropdown>
+        </div>
+    </div>
+    <div class="dlg-cols" style="--dlg-cols: repeat(3, minmax(0, 1fr));" *ngIf="tab.apiCategory?.id === EAPICategory.INSTANCES">
+        <div class="dlg-stack">
+            <span class="dlg-cap">Instances <span class="dlg-req">*</span></span>
+            <p-dropdown [options]="tab.allInstances"
+                        [ngModel]="tab.instance"
+                        (onChange)="tab.instance = $event.value; loadDatabases(true);"
+                        optionLabel="name"
+                        filterBy="name"
+                        appendTo="body"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+            </p-dropdown>
+        </div>
+        <div class="dlg-stack" *ngIf="tab.apiCategory?.id === EAPICategory.INSTANCES">
+            <span class="dlg-cap">Database <span class="dlg-req">*</span></span>
+            <p-dropdown [options]="tab.allDatabases"
+                        [ngModel]="tab.database"
+                        (onChange)="tab.database = $event.value; loadCollections(true)"
+                        optionLabel="db"
+                        filterBy="db"
+                        appendTo="body"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+            </p-dropdown>
+        </div>
+        <div class="dlg-stack" *ngIf="tab.apiCategory?.id === EAPICategory.INSTANCES">
+            <span class="dlg-cap">Collections <span class="dlg-req">*</span></span>
+            <p-dropdown [options]="tab.allCollections"
+                        [ngModel]="tab.collection"
+                        (onChange)="tab.collection = $event.value; loadInstanceAPIs(true)"
+                        optionLabel="name"
+                        filterBy="name"
+                        appendTo="body"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+            </p-dropdown>
+        </div>
+    </div>
+    <div class="dlg-cols" style="--dlg-cols: repeat(3, minmax(0, 1fr));" *ngIf="tab.apiCategory?.id !== EAPICategory.WEB_SOCKET_EVENT">
+        <div class="dlg-stack" style="grid-column: span 2;">
+            <span class="dlg-cap">APIs <span class="dlg-req">*</span></span>
+            <p-dropdown [options]="tab.apiList"
+                        [ngModel]="tab.api"
+                        (onChange)="tab.api = $event.value; apiSelected.emit();"
+                        optionLabel="name"
+                        filterBy="name"
+                        appendTo="body"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+                <ng-template let-dataItem pTemplate="item">
+                    <div *ngIf="dataItem">
+                        <span>{{ dataItem.name }}</span>
+                        <span class="small text-success italic" *ngIf="dataItem.category === 'SCHEMA'"> - {{ dataItem.category.toLowerCase() }}</span>
+                        <span class="small text-info italic" *ngIf="dataItem.category === 'GEN'"> - {{ dataItem.category.toLowerCase() }}</span>
+                    </div>
+                </ng-template>
+                <ng-template let-dataItem pTemplate="selectedItem">
+                    <div *ngIf="dataItem">
+                        <span>{{ dataItem.name }}</span>
+                        <span class="small text-success italic" *ngIf="dataItem.category === 'SCHEMA'"> - {{ dataItem.category.toLowerCase() }}</span>
+                        <span class="small text-info italic" *ngIf="dataItem.category === 'GEN'"> - {{ dataItem.category.toLowerCase() }}</span>
+                    </div>
+                </ng-template>
+            </p-dropdown>
+        </div>
+    </div>
+    <p-progressSpinner *ngIf="loading.dropdown" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+</div>

@@ -1,0 +1,14 @@
+{
+  "count": 1,
+  "error": null,
+  "rows": [
+    {
+      "message": {
+        "kind": "mail",
+        "task": 1
+      },
+      "read_ct": 1
+    }
+  ],
+  "status": 200
+}

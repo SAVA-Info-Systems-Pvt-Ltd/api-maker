@@ -1,0 +1,16 @@
+export enum EComponentNames {
+    TestCaseFormC = 'TestCaseFormC',
+    UtilityClassesFormC = 'UtilityClassesFormC',
+    EventListenerFormC = 'EventListenerFormC',
+    ApiListC = 'ApiListC',
+    HookFormC = 'HookFormC',
+    CreateSchemaFormC = 'CreateSchemaFormC',
+    InstanceApiSettingsC = 'InstanceApiSettingsC',
+    FunManFormC = 'FunManFormC',
+    SchedulerManFormC = 'SchedulerManFormC',
+    WebSocketFormC = 'WebSocketFormC',
+    SystemApiFormC = 'SystemApiFormC',
+    DatabasesMigrationFormC = 'DatabasesMigrationFormC',
+    ProcessInitializersFormC = 'ProcessInitializersFormC',
+    SecManFormC = 'SecManFormC',
+}

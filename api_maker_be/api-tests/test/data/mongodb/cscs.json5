@@ -1,0 +1,17 @@
+[
+    {"_id": "6033dcb8731126001956644c", "id": 1, "name": 'RANIP', "branch_id":  1, "cp_id": 1},
+    {"_id": "6044dcb8732226001956655c", "id": 2, "name": 'CHANDKHEDA', "branch_id":  1, "cp_id": 1},
+    {"_id": "6055dcb8733326001956666c", "id": 3, "name": 'VADAJ', "branch_id":  2, "cp_id": 2},
+
+    {"_id": "6066dcb8734426001956677c", "id": 4, "name": 'AKOTA', "branch_id":  2, "cp_id": 3},
+    {"_id": "6077dcb8735526001956677c", "id": 5, "name": 'GOTARI', "branch_id":  2, "cp_id": 4},
+    {"_id": "6088dcb8736626001956677c", "id": 6, "name": 'ALKAPURI', "branch_id": 2, "cp_id": 4},
+
+    {"_id": "6099dcb8737726001956677c", "id": 7, "name": 'MAVDI', "branch_id": 3, "cp_id": 5},
+    {"_id": "6011dcb8738826001956677c", "id": 8, "name": 'MADHAPAR', "branch_id": 3, "cp_id": 5},
+
+    {"_id": "6011dcb8739926001956677c", "id": 9, "name": 'PALSANA', "branch_id": 4, "cp_id": 7},
+    {"_id": "6011dcb8731226001956677c", "id": 10, "name": 'MAHUVA', "branch_id": 4, "cp_id": 7},
+    {"_id": "6011dcb8731326001956677c", "id": 11, "name": 'OLPAD', "branch_id": 4, "cp_id": 8},
+    {"_id": "6011dcb8731426001956677c", "id": 12, "name": 'KAMREJ', "branch_id": 4, "cp_id": 8},
+]

@@ -1,0 +1,27 @@
+[
+    {
+        _id: "1",
+        first_name: "Tom",
+        last_name: "Cruise"
+    },
+    {
+        _id: "2",
+        first_name: "James",
+        last_name: "Bond"
+    },
+    {
+        _id: 1,
+        first_name: "Tom",
+        last_name: "Cruise"
+    },
+    {
+        _id: 2,
+        first_name: "PENELOPE",
+        last_name: "Kadiya"
+    },
+    {
+        _id: 3,
+        first_name: "JOHNNY",
+        last_name: "Patel"
+    }
+]

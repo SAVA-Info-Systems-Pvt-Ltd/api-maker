@@ -1,0 +1,60 @@
+{"f":"baseName","a":["customers"],"r":"customers"}
+{"f":"normalize","a":["_id"],"r":"_id"}
+{"f":"singulars","a":["customers"],"r":["customer","customers"]}
+{"f":"normalize","a":["customer_id"],"r":"customer_id"}
+{"f":"isAuditColumn","a":["customer_id"],"r":false}
+{"f":"normalize","a":["total"],"r":"total"}
+{"f":"normalize","a":["email"],"r":"email"}
+{"f":"normalize","a":["password"],"r":"password"}
+{"f":"normalize","a":["groups"],"r":"groups"}
+{"f":"normalize","a":["passwordChangedAt"],"r":"password_changed_at"}
+{"f":"suggest","a":[{"columns":["_id","customer_id","total"],"relations":[],"usersCollections":["customers"],"usersColumns":{"customers":["_id","customer_id","email","password","groups","passwordChangedAt"]}}],"r":[{"name":"customer_id","score":90,"reason":"Named after the users table \"customers\" of an auth provider."}]}
+{"f":"normalize","a":["name"],"r":"name"}
+{"f":"normalize","a":["code"],"r":"code"}
+{"f":"suggest","a":[{"columns":["_id","name","code"],"relations":[],"usersCollections":["customers"],"usersColumns":{"customers":["_id","customer_id","email","password","groups","passwordChangedAt"]}}],"r":[]}
+{"f":"suggest","a":[{"columns":["_id","customer_id"],"relations":[],"usersCollections":["customers"],"usersColumns":{"customers":["_id","customer_id","email"]}}],"r":[{"name":"customer_id","score":90,"reason":"Named after the users table \"customers\" of an auth provider."}]}
+{"f":"isAuditColumn","a":["email"],"r":true}
+{"f":"isAuditColumn","a":["password"],"r":true}
+{"f":"isAuditColumn","a":["groups"],"r":false}
+{"f":"isAuditColumn","a":["password_changed_at"],"r":false}
+{"f":"suggest","a":[{"columns":["_id","customer_id","email","password","groups","passwordChangedAt"],"relations":[],"usersCollections":["customers"],"usersColumns":{"customers":["_id","customer_id","email","password","groups","passwordChangedAt"]}}],"r":[{"name":"customer_id","score":90,"reason":"Named after the users table \"customers\" of an auth provider."},{"name":"groups","score":70,"reason":"Also a column of the users table \"customers\"."},{"name":"passwordChangedAt","score":70,"reason":"Also a column of the users table \"customers\"."}]}
+{"f":"suggest","a":[{"columns":["customer_id"],"usersCollections":["customers"]}],"r":[{"name":"customer_id","score":90,"reason":"Named after the users table \"customers\" of an auth provider."}]}
+{"f":"baseName","a":["staff"],"r":"staff"}
+{"f":"singulars","a":["staff"],"r":["staff"]}
+{"f":"suggest","a":[{"columns":["_id","customer_id","total"],"relations":[],"usersCollections":["customers","staff","customers"],"usersColumns":{"customers":["_id","customer_id","email","password","groups","passwordChangedAt"]}}],"r":[{"name":"customer_id","score":90,"reason":"Named after the users table \"customers\" of an auth provider."}]}
+{"f":"suggest","a":[{"columns":["customer_id"],"usersCollections":["staff"]}],"r":[{"name":"customer_id","score":73,"reason":"A common name for the owner of a row."}]}
+{"f":"normalize","a":["buyer"],"r":"buyer"}
+{"f":"suggest","a":[{"columns":["buyer"],"usersCollections":["customers"]}],"r":[]}
+{"f":"suggest","a":[{"columns":["_id","customer_id"],"relations":[],"usersCollections":["customers"],"usersColumns":{"customers":["_id","email","password"]}}],"r":[{"name":"customer_id","score":90,"reason":"Named after the users table \"customers\" of an auth provider."}]}
+{"f":"baseName","a":["products"],"r":"products"}
+{"f":"normalize","a":["product_id"],"r":"product_id"}
+{"f":"suggest","a":[{"columns":["_id","total","buyer","product_id"],"relations":[{"column":"buyer","targetCollection":"customers"},{"column":"product_id","targetCollection":"products"}],"usersCollections":["customers"]}],"r":[{"name":"buyer","score":100,"reason":"References the users table \"customers\" of an auth provider."},{"name":"product_id","score":30,"reason":"References \"products\"."}]}
+{"f":"normalize","a":["id"],"r":"id"}
+{"f":"normalize","a":["pincode"],"r":"pincode"}
+{"f":"suggest","a":[{"columns":["id","customer_id","total","pincode"],"usersCollections":["customers"]}],"r":[{"name":"customer_id","score":90,"reason":"Named after the users table \"customers\" of an auth provider."}]}
+{"f":"best","a":[{"columns":["id","customer_id","total","pincode"],"usersCollections":["customers"]}],"r":{"name":"customer_id","score":90,"reason":"Named after the users table \"customers\" of an auth provider."}}
+{"f":"normalize","a":["createdBy"],"r":"created_by"}
+{"f":"normalize","a":["title"],"r":"title"}
+{"f":"normalize","a":["categoryId"],"r":"category_id"}
+{"f":"suggest","a":[{"columns":["id","createdBy","title","categoryId"]}],"r":[{"name":"createdBy","score":75,"reason":"A common name for the owner of a row."}]}
+{"f":"baseName","a":["users"],"r":"users"}
+{"f":"singulars","a":["users"],"r":["user","users"]}
+{"f":"normalize","a":["account_no"],"r":"account_no"}
+{"f":"isAuditColumn","a":["account_no"],"r":false}
+{"f":"normalize","a":["created_at"],"r":"created_at"}
+{"f":"isAuditColumn","a":["created_at"],"r":true}
+{"f":"normalize","a":["amount"],"r":"amount"}
+{"f":"suggest","a":[{"columns":["id","account_no","email","created_at","amount"],"usersCollections":["users"],"usersColumns":{"users":["id","account_no","email","created_at","password"]}}],"r":[{"name":"account_no","score":70,"reason":"Also a column of the users table \"users\"."}]}
+{"f":"normalize","a":["country_name"],"r":"country_name"}
+{"f":"suggest","a":[{"columns":["id","country_name","code"]}],"r":[]}
+{"f":"best","a":[{"columns":["id","country_name","code"]}],"r":{"$u":1}}
+{"f":"normalize","a":["price"],"r":"price"}
+{"f":"normalize","a":["category_id"],"r":"category_id"}
+{"f":"suggest","a":[{"columns":["id","name","price","category_id"]}],"r":[]}
+{"f":"best","a":[{"columns":["id","name","price","category_id"]}],"r":{"$u":1}}
+{"f":"looksUserOwned","a":[{"columns":["id","name","price","category_id"]}],"r":false}
+{"f":"baseName","a":["dbo.employees"],"r":"employees"}
+{"f":"singulars","a":["employees"],"r":["employee","employees"]}
+{"f":"normalize","a":["employee_id"],"r":"employee_id"}
+{"f":"suggest","a":[{"columns":["id","employee_id","amount"],"usersCollections":["dbo.employees"]}],"r":[{"name":"employee_id","score":90,"reason":"Named after the users table \"employees\" of an auth provider."}]}
+{"f":"best","a":[{"columns":["id","employee_id","amount"],"usersCollections":["dbo.employees"]}],"r":{"name":"employee_id","score":90,"reason":"Named after the users table \"employees\" of an auth provider."}}

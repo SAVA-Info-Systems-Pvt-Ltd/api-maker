@@ -1,0 +1,291 @@
+<main class="login-form login-split">
+
+    <!-- ===== LEFT: branding panel (60%) ===== -->
+    <section class="login-brand">
+        <!-- Slow drifting light sweep for subtle ambient motion -->
+        <span class="login-brand__sheen" aria-hidden="true"></span>
+        <!-- Decorative animated security emblem: shield + lock with a rotating scan-ring and orbiting dots. -->
+        <div class="security-emblem" aria-hidden="true">
+            <span class="se-ring se-ring--outer"></span>
+            <span class="se-ring se-ring--inner"></span>
+            <span class="se-orbit"><span class="se-dot se-dot--1"><i class="fas fa-key"></i></span></span>
+            <span class="se-orbit se-orbit--rev"><span class="se-dot se-dot--2"><i class="fas fa-fingerprint"></i></span></span>
+            <span class="se-shield"><i class="fas fa-shield-alt"></i><i class="fas fa-lock se-shield__lock"></i></span>
+        </div>
+
+        <div class="login-brand__inner">
+            <img [src]="themeS.theme.value === EThemeType.LIGHT ? 'assets/brand/logo-light.svg' : 'assets/brand/logo-dark.svg'"
+                 alt="Logo" class="login-brand__logo">
+
+            <h1 class="login-brand__tagline">The backend engine for the <span class="lbt-accent">AI era</span></h1>
+            <p class="login-brand__subtitle">
+                <span class="lbs-word">Build Faster.</span>
+                <span class="lbs-word">Spend Smarter.</span>
+                <span class="lbs-word">Deliver Better.</span>
+            </p>
+
+            <ul class="login-brand__features">
+                <li style="--fi: 1"><span class="feat-ico"><i class="fas fa-bolt fa-fw"></i></span>
+                    <span class="feat-text"><span class="feat-title">30+ APIs per table. Zero boilerplate.</span>
+                        <span class="feat-sub">CRUD, bulk, filters, joins and pagination</span></span></li>
+                <li style="--fi: 2"><span class="feat-ico"><i class="fas fa-plug fa-fw"></i></span>
+                    <span class="feat-text"><span class="feat-title">Realtime WebSockets, built in.</span>
+                        <span class="feat-sub">Live events and pub/sub, no extra service</span></span></li>
+                <li style="--fi: 3"><span class="feat-ico"><i class="fas fa-tachometer-alt fa-fw"></i></span>
+                    <span class="feat-text"><span class="feat-title">~2,400 requests/sec on a single CPU core.</span>
+                        <span class="feat-sub">Rust engine, tiny memory footprint</span></span></li>
+                <li style="--fi: 4"><span class="feat-ico"><i class="fas fa-code fa-fw"></i></span>
+                    <span class="feat-text"><span class="feat-title">Custom logic in TypeScript. Sandboxed.</span>
+                        <span class="feat-runtimes">
+                            <span *ngFor="let r of runtimes" class="feat-runtime" [title]="r.name">
+                                <img [src]="'assets/images/runtimes/' + r.icon + '.svg'" [alt]="r.name">{{ r.name }}
+                            </span>
+                        </span></span></li>
+                <li style="--fi: 5"><span class="feat-ico"><i class="fas fa-vial fa-fw"></i></span>
+                    <span class="feat-text"><span class="feat-title">API testing and test cases, built in.</span>
+                        <span class="feat-sub">Try any API from the panel and keep its test cases</span></span></li>
+                <li style="--fi: 6"><span class="feat-ico"><i class="fas fa-shield-alt fa-fw"></i></span>
+                    <span class="feat-text"><span class="feat-title">Secure by default.</span>
+                        <span class="feat-sub">Auth, roles, access control and encrypted secrets</span></span></li>
+            </ul>
+        </div>
+    </section>
+
+    <!-- ===== RIGHT: login controls (40%) ===== -->
+    <section class="login-panel">
+        <div class="card auth-card">
+            <div class="card-header">
+                <span *ngIf="mode === 'LOGIN' && !mfaChallenge && !issuedRecoveryCodes && !firstPasswordUser"><i class="fas fa-user-lock text-info fa-fw mr-2"></i> Login</span>
+                <span *ngIf="firstPasswordUser"><i class="fas fa-key text-warning fa-fw"></i> Choose Your Password</span>
+                <span *ngIf="mfaChallenge && mfaChallenge.stage === EMfaStage.VERIFY"><i class="fas fa-shield-alt text-info fa-fw"></i> Two-Factor Verification</span>
+                <span *ngIf="mfaChallenge && mfaChallenge.stage === EMfaStage.ENROLL_TOTP"><i class="fas fa-mobile-alt text-info fa-fw"></i> Set Up Authenticator</span>
+                <span *ngIf="issuedRecoveryCodes"><i class="fas fa-key text-warning fa-fw"></i> Save Your Recovery Codes</span>
+                <span *ngIf="mode === 'FORGOT_PASSWORD'"><i class="fas fa-lock text-warning fa-fw"></i> Forgot Password</span>
+                <a *ngIf="mode === 'FORGOT_PASSWORD'" [routerLink]="'/login'" [state]="{ mode: 'LOGIN' }" class="float-right"><i class="fas fa-user-lock text-info"></i> Login</a>
+                <a href="javascript:" class="float-right ml-2" tooltipPosition="left" [pTooltip]="themeS.theme.value === EThemeType.DARK ? 'Switch to light mode' : 'Switch to dark mode'" (click)="toggleTheme()">
+                    <i class="fas fa-fw" [ngClass]="themeS.theme.value === EThemeType.DARK ? 'fa-sun text-warning' : 'fa-moon text-info'"></i>
+                </a>
+                <span class="float-right">{{ version }}</span>
+            </div>
+            <div class="card-body">
+
+                <!-- compact logo (mobile / small screens show this instead of the left panel) -->
+                <div class="login-panel__logo-wrap">
+                    <img [src]="themeS.theme.value === EThemeType.LIGHT ? 'assets/brand/logo-light.svg' : 'assets/brand/logo-dark.svg'"
+                         alt="Logo" class="login-panel__logo">
+                </div>
+
+                <!-- The session was signed out somewhere else (Active Sessions) : said once, above the form. -->
+                <div class="dlg-note dlg-note--warn mb-3" *ngIf="signedOutNotice && !mfaChallenge && !firstPasswordUser" role="status" data-test="login-signed-out">
+                    <i class="fas fa-sign-out-alt fa-fw"></i><span>{{ signedOutNotice }}</span>
+                </div>
+
+                <!-- ============================================================= -->
+                <!-- SECOND FACTOR — replaces the credentials form once /login    -->
+                <!-- accepted the password but withheld the tokens.               -->
+                <!-- ============================================================= -->
+                <ng-container *ngIf="mfaChallenge">
+
+                    <!-- ---- Authenticator enrolment (policy requires it, user has none yet) ---- -->
+                    <div *ngIf="mfaChallenge.stage === EMfaStage.ENROLL_TOTP" class="mfa-block">
+                        <p class="mfa-intro">
+                            Your administrator requires an authenticator app. Scan this code with
+                            Google&nbsp;Authenticator, Microsoft&nbsp;Authenticator, Authy or 1Password,
+                            then enter the 6&nbsp;digit code it shows.
+                        </p>
+
+                        <div class="mfa-qr-wrap">
+                            <div class="mfa-qr" [innerHTML]="mfaQrSvg"></div>
+                        </div>
+
+                        <div class="mfa-secret-toggle">
+                            <a href="javascript:" (click)="showTotpSecret = !showTotpSecret">
+                                <i class="fas fa-fw" [ngClass]="showTotpSecret ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
+                                Can't scan it?
+                            </a>
+                        </div>
+                        <div *ngIf="showTotpSecret" class="mfa-secret">
+                            <span class="mfa-secret__value">{{ mfaChallenge.totpSecret }}</span>
+                            <a href="javascript:" (click)="copyTotpSecret()" pTooltip="Copy secret"><i class="fas fa-copy fa-fw"></i></a>
+                        </div>
+                    </div>
+
+                    <!-- ---- Verification (user already has their factors) ---- -->
+                    <div *ngIf="mfaChallenge.stage === EMfaStage.VERIFY" class="mfa-block">
+                        <p class="mfa-intro" [ngSwitch]="selectedMfaMethod">
+                            <ng-container *ngSwitchCase="EMfaMethod.TOTP">
+                                Enter the 6 digit code from your authenticator app.
+                            </ng-container>
+                            <ng-container *ngSwitchCase="EMfaMethod.RECOVERY_CODE">
+                                Enter one of your recovery codes. Each code works only once.
+                            </ng-container>
+                        </p>
+
+                        <!-- method switcher, only when there is actually a choice -->
+                        <div *ngIf="mfaChallenge.availableMethods.length > 1" class="mfa-methods">
+                            <button *ngFor="let method of mfaChallenge.availableMethods"
+                                    type="button"
+                                    class="mfa-method"
+                                    [class.mfa-method--active]="selectedMfaMethod === method"
+                                    (click)="selectMfaMethod(method)">
+                                <i class="fas fa-fw"
+                                   [ngClass]="{
+                                       'fa-mobile-alt': method === EMfaMethod.TOTP,
+                                       'fa-key': method === EMfaMethod.RECOVERY_CODE
+                                   }"></i>
+                                <span *ngIf="method === EMfaMethod.TOTP">App</span>
+                                <span *ngIf="method === EMfaMethod.RECOVERY_CODE">Recovery</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- ---- code input (shared by both stages) ---- -->
+                    <div class="form-group">
+                        <label class="login-label"><i class="fas fa-shield-alt fa-fw mr-1"></i> Verification Code</label>
+                        <input class="form-control form-control-sm mfa-code-input"
+                               [(ngModel)]="mfaCode"
+                               [ngModelOptions]="{ standalone: true }"
+                               [maxlength]="mfaCodeMaxLength"
+                               [placeholder]="mfaCodePlaceholder"
+                               (keyup.enter)="verifyMfa()"
+                               autocomplete="one-time-code"
+                               inputmode="text"
+                               spellcheck="false"
+                               autofocus
+                               type="text"/>
+                    </div>
+
+                    <div class="form-group mb-0 pt-1">
+                        <button (click)="verifyMfa()" [disabled]="!mfaCode" class="btn btn-primary btn-sm btn-block text-white login-submit-btn" sava-no-dbl-click type="button">
+                            <i class="fas fa-check text-white fa-fw"></i> Verify &amp; Continue
+                        </button>
+                    </div>
+
+                    <div class="mfa-actions">
+                        <span class="mfa-actions__spacer"></span>
+                        <span class="mfa-expiry" [class.mfa-expiry--urgent]="challengeSecondsLeft < 60">
+                            <i class="fas fa-clock fa-fw"></i> {{ challengeTimeLeftLabel }}
+                        </span>
+                    </div>
+
+                    <div class="mfa-actions mfa-actions--center">
+                        <a href="javascript:" (click)="cancelMfa()"><i class="fas fa-arrow-left fa-fw"></i> Back to sign in</a>
+                    </div>
+                </ng-container>
+
+                <!-- ============================================================= -->
+                <!-- RECOVERY CODES — shown once, right after they are minted.     -->
+                <!-- The backend keeps only hashes, so this is the only chance.    -->
+                <!-- ============================================================= -->
+                <ng-container *ngIf="issuedRecoveryCodes">
+                    <div class="mfa-block">
+                        <div class="mfa-warning">
+                            <i class="fas fa-exclamation-triangle fa-fw"></i>
+                            <span>These codes are shown <strong>once</strong> and cannot be retrieved later. Save them somewhere you can reach without this account.</span>
+                        </div>
+
+                        <div class="recovery-grid">
+                            <span *ngFor="let code of issuedRecoveryCodes" class="recovery-code">{{ code }}</span>
+                        </div>
+
+                        <div class="recovery-actions">
+                            <button type="button" class="btn btn-outline-info btn-sm" (click)="copyRecoveryCodes()">
+                                <i class="fas fa-copy fa-fw"></i> Copy
+                            </button>
+                            <button type="button" class="btn btn-outline-info btn-sm" (click)="downloadRecoveryCodes()">
+                                <i class="fas fa-download fa-fw"></i> Download
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="form-group mb-0 pt-1">
+                        <button (click)="acknowledgeRecoveryCodes()" class="btn btn-success btn-sm btn-block text-white login-submit-btn" sava-no-dbl-click type="button">
+                            <i class="fas fa-check text-white fa-fw"></i> I've saved them — continue
+                        </button>
+                    </div>
+                </ng-container>
+
+                <!-- ============================================================= -->
+                <!-- FIRST PASSWORD — the person signed in with the first password -->
+                <!-- of this server, which works once : its own password first.    -->
+                <!-- ============================================================= -->
+                <ng-container *ngIf="firstPasswordUser">
+                    <div class="mfa-block">
+                        <p class="mfa-intro" data-test="first-password-intro">
+                            You signed in with the first password of this server. It works only once.
+                            Choose your own password for <strong>{{ firstPasswordUser.email }}</strong> to go on.
+                        </p>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="login-label" for="ownPassword"><i class="fas fa-key fa-fw mr-1"></i> New Password</label>
+                        <input class="form-control form-control-sm" id="ownPassword" name="ownPassword" type="password" autocomplete="new-password"
+                               [(ngModel)]="ownPassword" [ngModelOptions]="{ standalone: true }" [maxlength]="OWN_PASSWORD_MAX"
+                               [placeholder]="OWN_PASSWORD_MIN + ' characters or more'" data-test="own-password" autofocus/>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="login-label" for="ownPasswordAgain"><i class="fas fa-key fa-fw mr-1"></i> New Password Again</label>
+                        <input class="form-control form-control-sm" id="ownPasswordAgain" name="ownPasswordAgain" type="password" autocomplete="new-password"
+                               [(ngModel)]="ownPasswordAgain" [ngModelOptions]="{ standalone: true }" [maxlength]="OWN_PASSWORD_MAX"
+                               (keyup.enter)="saveOwnPassword()" placeholder="The same password" data-test="own-password-again"/>
+                        <small class="form-text text-muted" *ngIf="ownPassword && ownPasswordProblem" data-test="own-password-problem">{{ ownPasswordProblem }}</small>
+                    </div>
+
+                    <div class="form-group mb-0 pt-1">
+                        <button (click)="saveOwnPassword()" [disabled]="!!ownPasswordProblem || loading.form" class="btn btn-primary btn-sm btn-block text-white login-submit-btn" sava-no-dbl-click type="button" data-test="own-password-save">
+                            <i class="fas fa-check text-white fa-fw"></i> Save My Password
+                        </button>
+                    </div>
+
+                    <div class="mfa-actions mfa-actions--center">
+                        <a href="javascript:" (click)="cancelFirstPassword()" data-test="own-password-cancel"><i class="fas fa-arrow-left fa-fw"></i> Back to sign in</a>
+                    </div>
+                </ng-container>
+
+                <form [formGroup]="form" *ngIf="!mfaChallenge && !issuedRecoveryCodes && !firstPasswordUser" [attr.data-captcha]="captchaOff ? 'off' : null">
+
+                    <!-- email -->
+                    <div class="form-group">
+                        <label class="login-label" for="email"><i class="fas fa-envelope fa-fw mr-1"></i> E-Mail Address</label>
+                        <input class="form-control form-control-sm" formControlName="email" id="email" name="email_address" spellcheck="false" type="email" (keyup.enter)="mode === 'LOGIN' ? save() : ''" placeholder="Please provide email"/>
+                    </div>
+
+                    <!-- password -->
+                    <div *ngIf="mode === 'LOGIN'" class="form-group">
+                        <label class="login-label"><i class="fas fa-key fa-fw mr-1"></i> Password</label>
+                        <input class="form-control form-control-sm" formControlName="password" name="password" type="password" (keyup.enter)="mode === 'LOGIN' ? save() : ''" placeholder="Please provide password"/>
+                    </div>
+
+                    <!-- captcha : asked on sign in, hidden when the server asks for none (debug build) -->
+                    <div *ngIf="mode === 'LOGIN' && !captchaOff" class="form-group">
+                        <label class="login-label"><i class="fas fa-shield-alt fa-fw mr-1"></i> Captcha</label>
+                        <div id="idSvg" class="captcha-img mb-2"></div>
+                        <div class="input-group input-group-sm">
+                            <input class="form-control form-control-sm" formControlName="captcha" name="captcha" type="text" (keyup.enter)="save()" placeholder="Please provide captcha"/>
+                            <span class="input-group-text pl-3 pr-3 pt-0 pb-0 text-white cursor-pointer captcha-reload-btn" (click)="loadCaptcha()">
+                                <i class="fas fa-redo fa-fw text-white"></i>
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="form-group mb-0 pt-1">
+                        <button (click)="save()" [disabled]="form.invalid" class="btn btn-primary btn-sm btn-block text-white login-submit-btn" sava-no-dbl-click type="button">
+                            <span *ngIf="mode === 'LOGIN'"><i class="fas fa-sign-in-alt text-white fa-fw"></i> Login</span>
+                            <span *ngIf="mode === 'FORGOT_PASSWORD'"><i class="fas fa-retweet text-white fa-fw"></i> Recover</span>
+                        </button>
+                    </div>
+
+                    <!-- security reassurance line -->
+                    <div class="secure-note">
+                        <i class="fas fa-lock se-pulse-ico"></i>
+                        <span>256-bit encrypted</span>
+                    </div>
+
+                </form>
+                <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+        </div>
+    </section>
+
+</main>

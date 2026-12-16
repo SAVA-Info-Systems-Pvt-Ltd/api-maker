@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker/security/policy
+    about: Do not open a public issue for a security problem. Read the policy and report it in private.
+  - name: Read the documentation
+    url: https://docs.apimaker.dev
+    about: How to install, set up and use API Maker, with an example for every API.
+  - name: Ask a question
+    url: https://apimaker.dev/contact
+    about: For help with your own setup, write to us from the contact page.

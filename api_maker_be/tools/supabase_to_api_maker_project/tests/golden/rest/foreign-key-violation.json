@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "23503",
+    "details": "Key (label_id)=(999) is not present in table \"labels\".",
+    "hint": null,
+    "message": "insert or update on table \"task_labels\" violates foreign key constraint \"task_labels_label_id_fkey\""
+  },
+  "status": 409
+}

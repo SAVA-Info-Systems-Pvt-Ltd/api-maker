@@ -1,0 +1,17 @@
+{
+  "data": {
+    "currentAuthenticationMethods": [
+      {
+        "method": "password",
+        "timestamp": "<volatile>"
+      },
+      {
+        "method": "totp",
+        "timestamp": "<volatile>"
+      }
+    ],
+    "currentLevel": "aal2",
+    "nextLevel": "aal2"
+  },
+  "error": null
+}

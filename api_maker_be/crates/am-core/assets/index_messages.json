@@ -1,0 +1,150 @@
+[
+ {
+  "index": "apiPath_users_index_2",
+  "message": "This api path is already used in the system."
+ },
+ {
+  "index": "deployment_hook_url_users",
+  "message": "This deployment URL is already used in the system."
+ },
+ {
+  "index": "engine_hook_url_users",
+  "message": "This engine webhook address is already used in the system."
+ },
+ {
+  "index": "email_users_index_1",
+  "message": "This email is already used in the system."
+ },
+ {
+  "index": "id_original_user_instance_i2",
+  "message": "Instance already added for this user."
+ },
+ {
+  "index": "ins_db_col_schemas_i1",
+  "message": "Schema already exists."
+ },
+ {
+  "index": "instance_db_col_apiId_ins_api_hooks_i1",
+  "message": "API Hooks already exists."
+ },
+ {
+  "index": "instance_db_col_apiId_ins_api_sett_i1",
+  "message": "API Settings already exists."
+ },
+ {
+  "index": "instance_db_col_collection_hooks_i1",
+  "message": "Collection hook already exists for this collection."
+ },
+ {
+  "index": "instance_db_database_hooks_i1",
+  "message": "Database hook already exists for this database."
+ },
+ {
+  "index": "instance_ins_hooks_i1",
+  "message": "Instance hook already exists for this instance."
+ },
+ {
+  "index": "isDefault_user_secrets_i2",
+  "message": "Only one secret can be default."
+ },
+ {
+  "index": "name_user_active_instance_i1",
+  "message": "Please provide unique instance name."
+ },
+ {
+  "index": "name_user_am_event_index_1",
+  "message": "Please provide unique event name."
+ },
+ {
+  "index": "name_user_am_test_case_index_1",
+  "message": "Please provide unique test case name."
+ },
+ {
+  "index": "name_user_db_migrations_index_1",
+  "message": "Please provide unique name."
+ },
+ {
+  "index": "name_user_db_migrations_index_2",
+  "message": "Please provide unique order."
+ },
+ {
+  "index": "name_user_functions_index1",
+  "message": "Please provide unique [name]."
+ },
+ {
+  "index": "name_user_groups_i1",
+  "message": "Please provide unique group name."
+ },
+ {
+  "index": "name_user_log_profile_i1",
+  "message": "Please provide unique Log Profile name."
+ },
+ {
+  "index": "name_user_process_initializers_index_1",
+  "message": "Please provide unique name."
+ },
+ {
+  "index": "name_user_process_initializers_index_2",
+  "message": "Please provide unique order."
+ },
+ {
+  "index": "name_user_schedulers_i1",
+  "message": "Please provide unique name."
+ },
+ {
+  "index": "name_user_secrets_i1",
+  "message": "Please provide unique style name."
+ },
+ {
+  "index": "name_user_utility_classes_index_1",
+  "message": "Please provide unique utility class name."
+ },
+ {
+  "index": "name_user_web_socket_events_i1",
+  "message": "Please provide unique websocket events name."
+ },
+ {
+  "index": "path_requestMethod_user_index_1",
+  "message": "Please provide unique [path] and [requestMethod]."
+ },
+ {
+  "index": "user_AdminDashboards",
+  "message": "We can save one dashboard per admin."
+ },
+ {
+  "index": "user_apiID_system_api_sett_i1",
+  "message": "System API Settings already exists."
+ },
+ {
+  "index": "user_isDefault_log_profile_i2",
+  "message": "Only one log profile can be active."
+ },
+ {
+  "index": "username_api_users",
+  "message": "This username is already used in the system."
+ },
+ {
+  "index": "wse_custom_apis",
+  "message": "You have already added this custom API."
+ },
+ {
+  "index": "wse_custom_ws_event",
+  "message": "You have already added this custom websocket event."
+ },
+ {
+  "index": "wse_instance_apis",
+  "message": "You have already added this instance API."
+ },
+ {
+  "index": "wse_system_apis",
+  "message": "You have already added this system API."
+ },
+ {
+  "index": "user_name_ssr_websites_i3",
+  "message": "The account has a website of this name already : the names of the SSR websites are unique in an account."
+ },
+ {
+  "index": "website_path_ssr_files_i1",
+  "message": "The website has a file of this path already."
+ }
+]

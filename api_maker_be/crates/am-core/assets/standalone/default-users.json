@@ -1,0 +1,18 @@
+[
+    {
+        "email": "root@root.com",
+        "name": "Root",
+        "password": "R00t_123456789",
+        "userType": "ROOT",
+        "apiPath": "root",
+        "active": true
+    },
+    {
+        "email": "admin@admin.com",
+        "name": "Admin",
+        "password": "Admin_123456789",
+        "userType": "ADMIN",
+        "apiPath": "admin",
+        "active": true
+    }
+]

@@ -1,0 +1,77 @@
+<div class="pt-1 pl-1 pr-1">
+    <div class="full-body overflow-hidden">
+        <div class="card">
+            <div class="card-header">
+                <span>
+                    <img [src]="'/assets/images/icons/diagram.svg' | themeIcon" alt="Diagram icon"
+                         style="vertical-align: text-top;"
+                         class="fa-fw mr-1">
+                    Entity Relationship Diagram
+                </span>
+                <div class="float-right">
+
+                    <i class="fas fa-window-maximize text-warning fa-fw fa-rotate-90 cursor-pointer mr-3" (click)="showLeftPanel = !showLeftPanel; fitDiagram()"></i>
+
+                    <i *ngIf="showLeftPanel" class="fas fa-expand-alt text-light fa-fw cursor-pointer mr-3" (click)="expandAll()" pTooltip="Expand All" tooltipPosition="left"></i>
+
+                    <i *ngIf="showLeftPanel" class="fas fa-compress-alt text-light fa-fw cursor-pointer mr-3" (click)="collapseAll()" pTooltip="Collapse All" tooltipPosition="left"></i>
+
+                    <button data-tour="er-load" class="btn btn-success btn-sm mr-3"
+                            style="padding: 0 10px; vertical-align: top;"
+                            (click)="loadDiagram(selectedSchemaIdArr)"
+                            type="button">
+                        <i class="fas fa-check fa-fw"></i>
+                        Apply Selection
+                    </button>
+
+                    <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/dashboard/diagram.html" target="_blank">
+                        <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-2 mr-1 mt-n1" style="font-size: 25px">
+                    </a>
+                </div>
+            </div>
+            <div class="card-body p-0 overflow-hidden text-center" style="height: calc(100vh - 84px);">
+                <!--<img id="diagramImage" src="" alt="ER Diagram Image">-->
+
+                <!-- left panel -->
+                <div style="width: 400px; float: left;" [ngStyle]="{ 'display' : showLeftPanel ? 'block' : 'none' }">
+                    <div style="height: calc(100vh - 86px);">
+                        <p-tree [value]="allSchemasTree"
+                                selectionMode="checkbox"
+                                class="w-full"
+                                styleClass="g-tree"
+                                [filter]="true"
+                                scrollHeight="flex"
+                                (selectionChange)="selectedKeysChange()"
+                                [(selection)]="selectedTreeItems">
+                            <ng-template let-node pTemplate="default">
+                                <div class="text-left g-node">
+                                    <span *ngIf="node.children?.length" class="g-folder">
+                                        <i class="fas" [ngClass]="node.expanded ? 'fa-folder-open' : 'fa-folder'"></i>
+                                        <span>{{ node.label }}</span>
+                                        <span class="g-folder-count">{{ node.children.length }}</span>
+                                    </span>
+                                    <span *ngIf="!node.children?.length" class="g-cell g-node-name">
+                                        <span class="g-name" [title]="node.label">{{ node.label }}</span>
+                                    </span>
+                                </div>
+                            </ng-template>
+                        </p-tree>
+                    </div>
+                </div>
+
+                <!-- right panel -->
+                <div [ngStyle]="isFullscreen
+                        ? { position: 'fixed', inset: '0', zIndex: '9999', width: '100vw', height: '100vh' }
+                        : { float: 'left', overflow: 'hidden', width: showLeftPanel ? 'calc(100vw - 412px)' : '100%' }">
+                    <iframe #diagramIframe
+                            src="/assets/public/diagram-viewer/index.html"
+                            [ngStyle]="{ width: '100%', height: isFullscreen ? '100vh' : 'calc(100vh - 86px)', border: 'none', display: 'block', backgroundColor: 'var(--am-slate-07)' }"
+                            frameborder="0"></iframe>
+                </div>
+
+                <p-progressSpinner *ngIf="loading" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+        </div>
+    </div>
+</div>
+

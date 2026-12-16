@@ -1,0 +1,97 @@
+<div class="pt-1 pl-1 pr-1" *ngIf="isExternalRedisSetupDoneByRoot !== undefined">
+    <div class="overflow-hidden" style="height: calc(100vh - 52px);">
+        <span class="text-center" *ngIf="!isExternalRedisSetupDoneByRoot">
+            <h4 class="mt-5 pt-5">{{constantsS.redis.setupExternalRedis}}</h4>
+        </span>
+
+        <p-splitter [panelSizes]="[30, 70]" styleClass="am-page-bottom" [style]="{ height: '100%' }" *ngIf="isExternalRedisSetupDoneByRoot">
+            <ng-template pTemplate>
+                <div class="card shadow-sm h-100 w-100">
+                    <div class="card-header">
+                        <span><i class="fas fa-server text-success fa-fw mr-1"></i> Redis Dashboard</span>
+                        <span>
+                        <!-- show inactive -->
+                        <div class="float-right">
+                            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/dashboard/redis-dashboard.html" target="_blank">
+                                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-3 mr-1 mt-n1" style="font-size: 25px">
+                            </a>
+                        </div>
+                        <!-- add -->
+                        <span class="float-right cursor-pointer ml-3" data-tour="redis-add" (click)="add()" pTooltip="Add New Key"><i class="fas fa-plus text-success fa-fw"></i></span>
+
+                        <!-- refresh -->
+                        <span (click)="loadRedisDataList()" class="float-right cursor-pointer ml-3" pTooltip="Refresh"><i class="fas fa-sync-alt text-info fa-fw"></i></span>
+
+                        <!-- collapse all -->
+                        <span (click)="collapseAll()" class="float-right cursor-pointer ml-3" pTooltip="Collapse All" tooltipPosition="left"><i class="fas fa-compress-alt text-light fa-fw"></i></span>
+
+                        <!-- expand all -->
+                        <span (click)="expandAll()" class="float-right cursor-pointer ml-3" pTooltip="Expand All" tooltipPosition="left"><i class="fas fa-expand-alt text-light fa-fw"></i></span>
+
+                        <!-- delete -->
+                        <span *ngIf="selectedKeys?.length" class="float-right cursor-pointer ml-3" pTooltip="Delete" (click)="keyDelete()"><i class="far fa-trash-alt text-danger fa-fw"></i></span>
+
+                        <!-- flush redis database -->
+                        <span class="float-right cursor-pointer ml-3" (click)="flushAll()" pTooltip="Flush redis database"><i class="far fa-trash-alt fa-fw text-warning"></i></span>
+                    </span>
+                    </div>
+                    <div class="card-body p-0">
+                        <p-tree [value]="parsedData"
+                                class="w-full"
+                                styleClass="g-tree"
+                                [(selection)]="selectedKeys"
+                                [filter]="true"
+                                selectionMode="multiple"
+                                scrollHeight="calc(100vh - 134px)"
+                                [metaKeySelection]="true"
+                                (selectionChange)="selectedKeysChange()">
+                            <ng-template let-node pTemplate="default">
+                                <div class="w-100 prevent-text-selection cursor-pointer g-node">
+                                    <span *ngIf="node.children?.length" class="g-folder">
+                                        <i class="fas" [ngClass]="node.expanded ? 'fa-folder-open' : 'fa-folder'"></i>
+                                        <span>{{ node.label }}</span>
+                                        <span class="g-folder-count">{{ node.children.length }}</span>
+                                    </span>
+                                    <span *ngIf="!node.children?.length" class="g-cell g-node-name">
+                                        <i class="fas fa-key g-dash"></i>
+                                        <span class="g-path" [title]="node.label">{{ shortLabel(node.label) }}</span>
+                                    </span>
+                                </div>
+                            </ng-template>
+                        </p-tree>
+
+                        <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+                    </div>
+                </div>
+            </ng-template>
+            <ng-template pTemplate>
+                <div class="card shadow-sm h-100 w-100">
+                    <!-- One line : a long key is cut (all of it on hover), its TTL and the buttons stay in sight. -->
+                    <div class="card-header d-flex align-items-center">
+                        <span class="flex-shrink-0"><i class="fas fa-cog text-danger fa-fw mr-1"></i> Redis </span>
+                        <span class="ml-2 rd-key" [title]="selectedKeys?.[0]?.key || ''">{{selectedKeys?.[0]?.key}}</span>
+                        <!-- TTL -->
+                        <span *ngIf="selectedKeys?.[0]?.key && ttlValue > 0" class="flex-shrink-0 text-info ml-3" pTooltip="Seconds before the key expires" tooltipPosition="bottom">
+                            <i class="far fa-clock fa-fw mr-1"></i>{{ttlValue}}
+                        </span>
+                        <!-- update TTL -->
+                        <span *ngIf="selectedKeys?.[0]?.key" (click)="updateTTL()" class="flex-shrink-0 cursor-pointer ml-3">
+                            <i class="fas fa-save text-success fa-fw mr-1"></i>
+                            <span>UpdateTTL</span>
+                        </span>
+                        <!-- update -->
+                        <span *ngIf="selectedKeys?.[0]?.key" (click)="update()" class="flex-shrink-0 cursor-pointer ml-3">
+                            <i class="fas fa-save text-success fa-fw mr-1"></i>
+                            <span>Update</span>
+                        </span>
+                    </div>
+                    <!-- monaco editor -->
+                    <div class="overflow-hidden" style="height: calc(100vh - 90px);">
+                        <app-monaco-editor [isSchemaEditor]="false" (editorGenerated)="editorGenerated($event)" [editorOptions]="editorOptionsSchema"></app-monaco-editor>
+                    </div>
+                </div>
+            </ng-template>
+        </p-splitter>
+    </div>
+</div>
+<app-redis-new-key-form #redisNewKeyFormC [data]="data"></app-redis-new-key-form>

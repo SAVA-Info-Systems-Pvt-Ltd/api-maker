@@ -1,0 +1,162 @@
+<div aria-hidden="true" aria-labelledby="idEventTriggerModalTitle" class="modal" id="idEventTriggerModal" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-xl dlg-fill" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span>
+                    <span id="idEventTriggerModalTitle"><i class="fas fa-plus text-success fa-fw mr-1"></i> Event Trigger</span>
+                    <span class="dlg-head-note">A successful call of any chosen API emits the event</span>
+                </span>
+                <div class="float-right">
+                    <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/events/user-created-events-api.html#triggers" target="_blank">
+                        <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw mr-1 mt-n1" style="font-size: 25px">
+                    </a>
+                    <button aria-label="Close" class="close" type="button" (click)="hideModal()">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+                </div>
+            </div>
+            <div class="modal-body dlg-body" *ngIf="tab">
+
+                <!-- ===== Which kind of API : one click ===== -->
+                <div class="dlg-tiles" role="radiogroup" aria-label="API Category">
+                    <button *ngFor="let cat of apiCategories" type="button" class="dlg-tile" role="radio"
+                            [class.is-on]="tab.apiCategory?.id === cat.id" [attr.aria-checked]="tab.apiCategory?.id === cat.id"
+                            (click)="pickCategory(cat)">
+                        <span class="dlg-tile__ico"><i [class]="categoryLook[cat.id]?.icon || 'fas fa-plug'"></i></span>
+                        <span class="dlg-tile__text">
+                            <span class="dlg-tile__name">{{ cat.name }}</span>
+                            <span class="dlg-tile__sub">{{ categoryLook[cat.id]?.sub }}</span>
+                        </span>
+                        <span *ngIf="chosenCount(cat.id)" class="g-count g-count--selected ml-auto" pTooltip="Chosen from here" tooltipPosition="top">{{ chosenCount(cat.id) }}</span>
+                    </button>
+                </div>
+
+                <!-- ===== Where they live : only for the kinds which need it ===== -->
+                <div class="dlg-cols mt-3" style="--dlg-cols: repeat(3, minmax(0, 1fr));" *ngIf="tab.apiCategory?.id === EAPICategory.INSTANCES">
+                    <div class="dlg-stack mb-0">
+                        <span class="dlg-cap">Instance</span>
+                        <p-dropdown [options]="tab.allInstances"
+                                    [ngModel]="tab.instance"
+                                    (onChange)="tab.instance = $event.value; loadDatabases(true);"
+                                    optionLabel="name"
+                                    filterBy="name"
+                                    appendTo="body"
+                                    styleClass="w-100 p-input-filled"
+                                    [filter]="true">
+                        </p-dropdown>
+                    </div>
+                    <div class="dlg-stack mb-0">
+                        <span class="dlg-cap">Database</span>
+                        <p-dropdown [options]="tab.allDatabases"
+                                    [ngModel]="tab.database"
+                                    (onChange)="tab.database = $event.value; loadCollections(true)"
+                                    optionLabel="db"
+                                    filterBy="db"
+                                    appendTo="body"
+                                    styleClass="w-100 p-input-filled"
+                                    [filter]="true">
+                        </p-dropdown>
+                    </div>
+                    <div class="dlg-stack mb-0">
+                        <span class="dlg-cap">Collection</span>
+                        <p-dropdown [options]="tab.allCollections"
+                                    [ngModel]="tab.collection"
+                                    (onChange)="tab.collection = $event.value; loadInstanceAPIs(true)"
+                                    optionLabel="name"
+                                    filterBy="name"
+                                    appendTo="body"
+                                    styleClass="w-100 p-input-filled"
+                                    [filter]="true">
+                        </p-dropdown>
+                    </div>
+                </div>
+
+                <!-- ===== What can be chosen, what is chosen : both fill the dialog ===== -->
+                <div class="dlg-panes dlg-grow mt-3">
+
+                    <section class="dlg-frame" aria-label="APIs to choose from">
+                        <div class="dlg-frame__head">
+                            <i class="fas fa-stream"></i> APIs
+                            <span *ngIf="tab.apiList?.length" class="g-count">{{ tab.apiList.length }}</span>
+                            <label class="dlg-search mb-0">
+                                <i class="fas fa-search"></i>
+                                <input class="form-control form-control-sm" type="text" placeholder="Filter" spellcheck="false" autocomplete="off"
+                                       aria-label="Filter the APIs" [(ngModel)]="filterText" (keydown.enter)="addFirstVisible()" data-dlg-focus>
+                            </label>
+                            <button type="button" class="dlg-link" [disabled]="!visibleApis.length" (click)="addVisible()"
+                                    [pTooltip]="filterText ? 'Choose the APIs the filter shows' : 'Choose every API of the list'" tooltipPosition="top">
+                                <i class="fas fa-angle-double-right"></i> All
+                            </button>
+                        </div>
+
+                        <div class="dlg-list" role="list">
+                            <button *ngFor="let api of visibleApis; trackBy: trackApi" type="button" class="dlg-item" role="listitem" (click)="addApi(api)">
+                                <span *ngIf="api.requestMethod" class="g-method g-method--{{ api.requestMethod }}">{{ api.requestMethod }}</span>
+                                <span class="dlg-item__text">
+                                    <span class="dlg-item__name">{{ api.name }}
+                                        <span *ngIf="api.category === 'SCHEMA'" class="g-chip g-chip--success ml-1">schema</span>
+                                        <span *ngIf="api.category === 'GEN'" class="g-chip g-chip--info ml-1">gen</span>
+                                    </span>
+                                    <span *ngIf="api.url || api.path" class="dlg-item__sub">{{ api.url || api.path }}</span>
+                                </span>
+                                <span class="dlg-btn dlg-item__act" aria-hidden="true"><i class="fas fa-plus"></i></span>
+                            </button>
+
+                            <div *ngIf="loading.dropdown" class="dlg-empty dlg-empty--center">
+                                <span class="dlg-empty__ico"><i class="fas fa-circle-notch fa-spin"></i></span>
+                                <span class="dlg-empty__title">Loading the APIs…</span>
+                            </div>
+                            <div *ngIf="!loading.dropdown && !visibleApis.length" class="dlg-empty dlg-empty--center">
+                                <span class="dlg-empty__ico"><i class="fas" [class.fa-search]="filterText" [class.fa-check-double]="!filterText && pickedHere" [class.fa-inbox]="!filterText && !pickedHere"></i></span>
+                                <span class="dlg-empty__title">{{ filterText ? 'No API matches "' + filterText + '"' : (pickedHere ? 'All of them are chosen' : 'No APIs here') }}</span>
+                                <span *ngIf="!filterText && !pickedHere" class="dlg-empty__sub">Pick another {{ tab.apiCategory?.id === EAPICategory.INSTANCES ? 'collection' : 'kind of API' }} above.</span>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="dlg-frame" aria-label="Chosen APIs">
+                        <div class="dlg-frame__head">
+                            <i class="fas fa-bolt"></i> Chosen
+                            <span *ngIf="apiGridsRows.length" class="g-count g-count--selected">{{ apiGridsRows.length }}</span>
+                            <button *ngIf="apiGridsRows.length" type="button" class="dlg-link dlg-link--danger" (click)="removeAll()">
+                                <i class="fas fa-times"></i> Clear
+                            </button>
+                        </div>
+
+                        <div class="dlg-list" role="list">
+                            <div *ngFor="let row of apiGridsRows; trackBy: trackApi" class="dlg-item" role="listitem">
+                                <span class="dlg-tile__ico" [pTooltip]="EAPICategoryNames[row.apiCategory]" tooltipPosition="left"><i [class]="categoryLook[row.apiCategory]?.icon || 'fas fa-plug'"></i></span>
+                                <span class="dlg-item__text">
+                                    <span class="dlg-item__name">{{ row.name }}</span>
+                                    <span class="dlg-item__sub">
+                                        <ng-container *ngIf="row.instanceName">{{ row.instanceName }} › {{ row.databaseName }} › {{ row.collectionName }}</ng-container>
+                                        <ng-container *ngIf="!row.instanceName">{{ EAPICategoryNames[row.apiCategory] }}</ng-container>
+                                    </span>
+                                </span>
+                                <button type="button" class="dlg-btn dlg-item__act" (click)="removeApi(row)" pTooltip="Remove" tooltipPosition="left" aria-label="Remove">
+                                    <i class="fas fa-times"></i>
+                                </button>
+                            </div>
+
+                            <div *ngIf="!apiGridsRows.length" class="dlg-empty dlg-empty--center">
+                                <span class="dlg-empty__ico"><i class="fas fa-mouse-pointer"></i></span>
+                                <span class="dlg-empty__title">Nothing chosen yet</span>
+                                <span class="dlg-empty__sub">Click an API on the left to choose it. You can choose from several kinds and collections, they are all added at once.</span>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <span *ngIf="!apiGridsRows.length" class="dlg-foot dlg-foot--todo" role="status"><i class="fas fa-pen fa-fw"></i> <span>Choose at least one API</span></span>
+                <span *ngIf="apiGridsRows.length" class="dlg-foot dlg-foot--ok" role="status"><i class="fas fa-check fa-fw"></i> <span>{{ apiGridsRows.length }} {{ apiGridsRows.length === 1 ? 'API' : 'APIs' }} will be added to the event</span></span>
+                <button class="btn btn-sm btn-secondary" type="button" (click)="hideModal()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button class="btn btn-primary btn-sm" [disabled]="!apiGridsRows.length" sava-no-dbl-click (click)="apiGridSend();" type="button">
+                    <i class="fas fa-plus text-success fa-fw mr-1"></i>
+                    <span>Add to the event</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>

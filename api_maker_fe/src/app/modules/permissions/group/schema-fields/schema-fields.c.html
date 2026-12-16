@@ -1,0 +1,78 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><i class="fas fa-indent text-success fa-fw mr-1"></i> Schema Fields</span>
+
+        <!-- all checkbox -->
+        <span class="float-right cursor-pointer ml-3" pTooltip="All Fields">
+            <p-checkbox
+                    [(ngModel)]="eventCenterS.group.apisRegex.allFields"
+                    [binary]="true"></p-checkbox>
+        </span>
+
+        <!-- collapse all -->
+        <span (click)="collapseAll()" class="float-right cursor-pointer ml-3" pTooltip="Collapse All" tooltipPosition="left">
+            <i class="fas fa-compress-alt text-light fa-fw"></i>
+        </span>
+
+        <!-- expand all -->
+        <span (click)="expandAll()" class="float-right cursor-pointer ml-3" pTooltip="Expand All" tooltipPosition="left">
+            <i class="fas fa-expand-alt text-light fa-fw"></i>
+        </span>
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div class="position-relative border-top h-100">
+
+            <div *ngIf="eventCenterS.group.apisRegex.allInstances || eventCenterS.group.apisRegex.allDatabases || eventCenterS.group.apisRegex.allCollections || eventCenterS.group.apisRegex.allFields">
+                <div class="g-note g-note--success">{{ constantsS.group.allFieldsPermitted }}</div>
+            </div>
+            <div class="h-100" *ngIf="!(eventCenterS.group.apisRegex.allInstances || eventCenterS.group.apisRegex.allDatabases || eventCenterS.group.apisRegex.allCollections || eventCenterS.group.apisRegex.allFields)">
+                <p-tree [value]="propertiesListData"
+                        [(selection)]="selectedRows"
+                        class="w-full"
+                        styleClass="g-tree"
+                        scrollHeight="flex"
+                        (selectionChange)="checkedChange()"
+                        (onNodeSelect)="nodeSelected($event)"
+                        (onNodeUnselect)="nodeUnSelected($event)"
+                        [metaKeySelection]="false"
+                        selectionMode="checkbox">
+                    <ng-template let-dataItem pTemplate="default">
+                        <div class="w-100 prevent-text-selection cursor-pointer">
+                            {{dataItem.label || dataItem.name}}
+                            <!-- instance + database collapsed into one breadcrumb -->
+                            <span class="g-trail float-right mr-1" *ngIf="dataItem.level1"
+                                  [pTooltip]="dataItem.instanceName + ' → ' + dataItem.databaseName" tooltipPosition="left">
+                                <span class="g-mono">{{dataItem.instanceName.substr(0, 3).toUpperCase()}}</span>
+                                <i class="fas fa-chevron-right g-trail-sep"></i>
+                                <span class="g-mono">{{dataItem.databaseName.substr(0, 3).toUpperCase()}}</span>
+                            </span>
+                        <span class="float-right small mr-2"
+                              *ngIf="!dataItem.level1
+                              && (!dataItem.children || dataItem.children.length === 0)
+                              && selectedRows.indexOf(dataItem) >= 0
+                                ">
+                            <label class="align-middle mb-0 mr-2">
+                                <p-checkbox
+                                        [(ngModel)]="dataItem.allowRead"
+                                        (click)="generalS.stopPropagation($event); removeDataItemFromSelectedRows(dataItem);"
+                                        label="R" [binary]="true"></p-checkbox>
+                            </label>
+                            <label class="align-middle mb-0">
+                                <p-checkbox
+                                        [(ngModel)]="dataItem.allowWrite"
+                                        (click)="generalS.stopPropagation($event); removeDataItemFromSelectedRows(dataItem);"
+                                        label="W" [binary]="true"></p-checkbox>
+                            </label>
+                        </span>
+                        </div>
+                    </ng-template>
+                </p-tree>
+                <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+
+        </div>
+
+    </div>
+</div>
+
+

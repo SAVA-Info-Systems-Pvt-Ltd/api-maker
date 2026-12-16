@@ -1,0 +1,11 @@
+# Written by `api-maker supabase import` : the changes of public.comments, as Supabase Realtime sends them. API Maker's own
+# WebSocket clients hear them too ; the code beside this file says who may.
+name: supabase/realtime/public/comments
+guid: 01M9V4SKJ9QEMQY7HRFN6C10DT
+apiCategory: WEB_SOCKET_EVENT
+authProviders:
+  - supabase
+versions:
+  - name: Original
+    version: "-1"
+    isActive: true

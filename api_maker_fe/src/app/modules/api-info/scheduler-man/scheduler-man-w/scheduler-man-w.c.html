@@ -1,0 +1,233 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/schedulers.svg' | themeIcon" alt="Schedulers" class="fa-fw mr-1"> Scheduler List</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows?.length"
+              [pTooltip]="selectedRows?.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' scheduler list'" tooltipPosition="right">
+            {{ selectedRows?.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+        <div class="float-right">
+            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/schedulers/user-created-schedulers-api.html" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-3 mr-1 mt-n1" style="font-size: 25px">
+            </a>
+        </div>
+
+        <span *ngIf="!isReadOnly">
+            <!-- add -->
+            <span data-tour="scheduler-add" (click)="add()" class="float-right cursor-pointer ml-3" pTooltip="Add New">
+                <i class="fas fa-plus text-success fa-fw"></i>
+            </span>
+
+            <!-- view -->
+            <!--<span (click)="view()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="View">
+                <i class="far fa-eye text-info fa-fw"></i>
+            </span>-->
+
+            <!-- edit -->
+            <span (click)="edit()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Edit">
+                <i class="fas fa-pencil-alt text-light fa-fw"></i>
+            </span>
+
+            <!-- clone -->
+            <span *ngIf="selectedRows.length" (click)="clone()" class="float-right cursor-pointer ml-3" pTooltip="Clone">
+                <i class="fas fa-copy text-warning fa-fw"></i>
+            </span>
+
+            <!-- permanent delete (single or bulk) -->
+            <span (click)="removePermanentDialog()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" [pTooltip]="selectedRows.length > 1 ? 'Permanent Delete (' + selectedRows.length + ' selected)' : 'Permanent Delete'">
+                <i class="far fa-trash-alt fa-fw text-danger"></i>
+            </span>
+        </span>
+
+        <span *ngIf="isDependentOnGroup" class="float-right cursor-pointer" tooltipPosition="left" pTooltip="All Schedulers">
+            <p-checkbox [(ngModel)]="eventCenterS.group.apisRegex.allSchedulers"
+                        [binary]="true"></p-checkbox>
+        </span>
+
+        <!-- all checkbox log filter -->
+        <span *ngIf="isFilterLogTable" class="float-right cursor-pointer" tooltipPosition="left" pTooltip="All Schedulers">
+            <p-checkbox [(ngModel)]="eventCenterS.filterInLog.apisRegex.allSchedulers"
+                        [binary]="true"></p-checkbox>
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div *ngIf="eventCenterS.group.apisRegex.allSchedulers || eventCenterS.filterInLog.apisRegex.allSchedulers">
+            <div class="g-note g-note--success">{{ constantsS.group.allSchedulersPermitted }}</div>
+        </div>
+        <div class="h-100" *ngIf="!(eventCenterS.group.apisRegex.allSchedulers || eventCenterS.filterInLog.apisRegex.allSchedulers)">
+            <p-table [selectionMode]="'multiple'"
+                     [metaKeySelection]="metaKeySelection"
+                     [(selection)]="selectedRows"
+                     [styleClass]="'p-datatable-striped schedulers-grid-height g-table ' + (isFullView ? 'g-table--fixed' : '')"
+                     [dataKey]="gridKey"
+                     [scrollable]="true"
+                     scrollHeight="flex"
+                     (selectionChange)="selectionChange()"
+                     (dblclick)="dblClickSchedulerList()"
+                     [value]="rows">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <!-- 45px : 21px are left between the paddings, the checkbox takes 20px -->
+                        <th *ngIf="isMultiSelect || showCheckbox" style="width: 45px;">
+                            <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                        </th>
+                        <th *ngIf="isFullView" class="g-col-index">#</th>
+                        <th class="text-center" style="width: 46px;">On</th>
+                        <th>Name</th>
+                        <!-- Schedule and Server leave the name its room : at 1440 pixels wide it had 160 of them, and a name
+                             next to its Running chip showed three letters -->
+                        <th *ngIf="isFullView" style="width: 16rem;">Schedule</th>
+                        <th *ngIf="isFullView" style="width: 14rem;">Server</th>
+                        <th *ngIf="isFullView" class="text-center" style="width: 96px;">Timeout</th>
+                        <th *ngIf="isFullView" style="width: 160px;">Updated</th>
+                        <!-- run time and runs in one column (the page has many) : each label sorts, the slowest / busiest first -->
+                        <th *ngIf="isLPM" class="g-lpm"></th>
+                        <!-- 84px : the log button and the test button side by side -->
+                        <th *ngIf="isFullView" style="width: 84px;"></th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                    <tr [pSelectableRow]="dataItem">
+                        <td *ngIf="isMultiSelect || showCheckbox">
+                            <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                        </td>
+                        <td *ngIf="isFullView" class="g-col-index">
+                            <span class="g-index">{{ rowIndex + 1 }}</span>
+                        </td>
+                        <td>
+                            <div class="g-actions">
+                                <span class="g-dot" [class.g-dot--on]="dataItem.isActive" [class.g-dot--off]="!dataItem.isActive"
+                                      [pTooltip]="dataItem.isActive ? 'Scheduler is active' : 'Scheduler is inactive'" tooltipPosition="right"></span>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="g-cell">
+                                <app-code-language-badge class="mr-1" [language]="dataItem.codeLanguage" [runtime]="dataItem.codeRuntime" [compact]="true" [size]="14"></app-code-language-badge><span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                                <i *ngIf="dataItem.name" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.name)" pTooltip="Copy name" tooltipPosition="top"></i>
+                                <!-- the name keeps its room first : a chip which does not fit drops out whole (as in the custom API grid) -->
+                                <span class="g-chips g-chips--fit">
+                                    <span *ngIf="runningOnMap[dataItem._id]" class="g-chip g-chip--success"
+                                          [pTooltip]="runningOnTip(dataItem._id)" tooltipPosition="top">
+                                        <i class="fas fa-play"></i>Running
+                                    </span>
+                                    <!-- where it runs : in the Server column of the full view, here when that column is not shown -->
+                                    <ng-container *ngIf="!isFullView">
+                                        <ng-container *ngTemplateOutlet="runOnChip; context: { $implicit: dataItem }"></ng-container>
+                                    </ng-container>
+                                    <span *ngIf="dataItem.runOnNativeProcess" class="g-chip g-chip--danger" pTooltip="Runs on the native process" tooltipPosition="top">
+                                        <i class="fas fa-microchip"></i>Native
+                                    </span>
+                                    <span *ngIf="dataItem.isDevUserItem" class="g-chip g-chip--info" pTooltip="Created inside the dev user" tooltipPosition="top">
+                                        <i class="fas fa-code"></i>Dev
+                                    </span>
+                                </span>
+                            </div>
+                        </td>
+
+                        <!-- when it fires: first switched-on interval, the rest folded into a "+n" chip -->
+                        <td *ngIf="isFullView">
+                            <div class="g-cell" [pTooltip]="scheduleMap[dataItem._id]?.tooltip" tooltipPosition="top">
+                                <span *ngIf="!scheduleMap[dataItem._id]?.total" class="g-dash">No interval</span>
+                                <ng-container *ngIf="scheduleMap[dataItem._id]?.total">
+                                    <i class="fas fa-stopwatch fa-fw g-dash"></i>
+                                    <span class="g-sub">{{ scheduleMap[dataItem._id].text }}</span>
+                                    <span class="g-chips">
+                                        <span *ngIf="scheduleMap[dataItem._id].isCustom" class="g-chip g-chip--muted">CRON</span>
+                                        <span *ngIf="scheduleMap[dataItem._id].more" class="g-chip g-chip--info"
+                                              [pTooltip]="scheduleMap[dataItem._id].total + ' intervals in total'" tooltipPosition="top">
+                                            +{{ scheduleMap[dataItem._id].more }}
+                                        </span>
+                                        <span *ngIf="!scheduleMap[dataItem._id].activeCount" class="g-chip g-chip--warn" pTooltip="Every interval is switched off" tooltipPosition="top">
+                                            <i class="fas fa-pause"></i>Off
+                                        </span>
+                                    </span>
+                                    <span *ngIf="scheduleMap[dataItem._id].timeZone" class="g-meta-item">
+                                        <i class="fas fa-globe"></i>{{ scheduleMap[dataItem._id].timeZone }}
+                                    </span>
+                                </ng-container>
+                            </div>
+                        </td>
+
+                        <!-- the server which runs it : the servers share the schedulers -->
+                        <td *ngIf="isFullView">
+                            <div class="g-cell">
+                                <!-- on every server : how many runs each server starts, before the servers which run it -->
+                                <ng-container *ngTemplateOutlet="runOnChip; context: { $implicit: dataItem }"></ng-container>
+                                <span class="g-cell" *ngIf="runningOnMap[dataItem._id] as server" data-test="sch-running-on"
+                                      [pTooltip]="runningOnTip(dataItem._id)" tooltipPosition="top">
+                                    <i class="fas fa-fw g-dash" [ngClass]="server.servers?.length ? 'fa-network-wired' : 'fa-server'"></i>
+                                    <span class="g-sub">{{ runningOnText(dataItem._id) }}</span>
+                                </span>
+                                <span *ngIf="!runningOnMap[dataItem._id] && dataItem.isActive && !dataItem.isDevUserItem" class="g-dash"
+                                      pTooltip="No server runs it right now. A server takes it within a few seconds." tooltipPosition="top">Starting…</span>
+                                <span *ngIf="!runningOnMap[dataItem._id] && !(dataItem.isActive && !dataItem.isDevUserItem)" class="g-dash">—</span>
+                            </div>
+                        </td>
+
+                        <td *ngIf="isFullView" class="text-center">
+                            <span *ngIf="dataItem.schedulerTimeoutInMinutes" class="g-num"
+                                  [pTooltip]="'Killed after ' + dataItem.schedulerTimeoutInMinutes + ' minute(s)'" tooltipPosition="top">
+                                {{ dataItem.schedulerTimeoutInMinutes }} min
+                            </span>
+                            <span *ngIf="!dataItem.schedulerTimeoutInMinutes" class="g-dash" pTooltip="System default" tooltipPosition="top">—</span>
+                        </td>
+
+                        <td *ngIf="isFullView">
+                            <span *ngIf="updatedAtMap[dataItem._id]" class="g-date">{{ updatedAtMap[dataItem._id] }}</span>
+                            <span *ngIf="!updatedAtMap[dataItem._id]" class="g-dash">—</span>
+                        </td>
+
+
+                        <td *ngIf="isLPM" class="g-lpm">
+                            <label *ngIf="selectedRows.indexOf(dataItem) >= 0" class="g-lpm-toggle"
+                                   pTooltip="Save this scheduler's response in the log" tooltipPosition="left">
+                                <p-checkbox
+                                        [(ngModel)]="dataItem.saveResponseInLog"
+                                        (click)="generalS.stopPropagation($event)"
+                                        label="Log Response" [binary]="true"></p-checkbox>
+                            </label>
+                        </td>
+                        <td *ngIf="isFullView">
+                            <div class="g-actions g-actions--end">
+                                <app-log-link kind="SCHEDULER" [name]="dataItem.name"></app-log-link>
+                                <a class="g-action" href="javascript:" [routerLink]="['/api-info/api-testing/testing']" (click)="$event.stopPropagation();" tooltipPosition="left" pTooltip="Test API"
+                                   [queryParams]="{
+                                    at_category: 'SCHEDULERS',
+                                    at_user:this.authCS.getUserId(),
+                                    at_api: dataItem._id
+                                   }">
+                                    <i class="fas fa-vial"></i>
+                                </a>
+                                <!--<button class="g-action" pTooltip="Test API" (click)="redirectToApiTestingPage($event, dataItem)">
+                                    <i class="fas fa-vial fa-fw"></i>
+                                </button>-->
+                            </div>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td [attr.colspan]="emptyColSpan">
+                            <div class="g-empty">No schedulers to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+            </p-table>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-w-scheduler-man-form #schedulerManFormC [data]="data"></app-w-scheduler-man-form>
+
+<!-- Where a scheduler of every server runs : once on each server, or once in each runner of each -->
+<ng-template #runOnChip let-dataItem>
+    <span *ngIf="dataItem.runOn === ESchedulerRunOn.EVERY_SERVER" class="g-chip g-chip--info" data-test="sch-chip-every-server"
+          pTooltip="Runs on every server, once on each" tooltipPosition="top">
+        <i class="fas fa-network-wired"></i>Every server
+    </span>
+    <span *ngIf="dataItem.runOn === ESchedulerRunOn.EVERY_RUNNER" class="g-chip g-chip--info" data-test="sch-chip-every-runner"
+          pTooltip="Runs on every server, once in each runner of the sandbox of its language" tooltipPosition="top">
+        <i class="fas fa-layer-group"></i>Every runner
+    </span>
+</ng-template>

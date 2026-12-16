@@ -1,0 +1,165 @@
+<!-- 56/58 is not working in case of log profile table filter -->
+<!-- g-capi : the header separator and the narrow header follow the Custom APIs views (custom-api-views.scss) -->
+<div class="card shadow-sm h-100 g-capi">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/web.svg' | themeIcon" alt="WebSocket Events" class="fa-fw mr-1"> WebSocket Events</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows?.length"
+              [pTooltip]="selectedRows?.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' websocket events'" tooltipPosition="right">
+            {{ selectedRows?.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+        <div class="float-right">
+            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/pages/web-socket-event-page.html" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px">
+            </a>
+        </div>
+
+        <span *ngIf="!isDependentOnGroup && !isLPM && !isFilterLogTable">
+
+            <!-- Tree view -->
+            <ng-container *ngIf="rows.length">
+                <span (click)="navigateToTreeView()" class="float-right cursor-pointer ml-3" role="button" tabindex="0" tooltipPosition="left" pTooltip="Tree View">
+                    <i class="fas fa-sitemap text-yellow fa-fw fa-rotate-270"></i>
+                </span>
+                <!-- the view action on one side, the ones on the events on the other -->
+                <span class="float-right ml-3 g-head-sep" aria-hidden="true"></span>
+            </ng-container>
+
+            <!-- add -->
+            <span data-tour="websocket-add" (click)="add()" class="float-right cursor-pointer ml-3" pTooltip="Add New">
+                <i class="fas fa-plus text-success fa-fw"></i>
+            </span>
+
+            <!-- edit -->
+            <span (click)="edit()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Edit">
+                <i class="fas fa-pencil-alt text-light fa-fw"></i>
+            </span>
+
+            <!-- permanent delete (single or bulk) -->
+            <span (click)="removePermanentDialog()" *ngIf="selectedRows.length >= 1" class="float-right cursor-pointer ml-3" [pTooltip]="selectedRows.length > 1 ? 'Permanent Delete (' + selectedRows.length + ' selected)' : 'Permanent Delete'">
+                <i class="far fa-trash-alt fa-fw text-danger"></i>
+            </span>
+
+        </span>
+
+        <!-- all checkbox group -->
+        <span *ngIf="isDependentOnGroup" class="float-right cursor-pointer" tooltipPosition="left" pTooltip="All WebSocket Events">
+            <p-checkbox [(ngModel)]="eventCenterS.group.apisRegex.allWebSocketEvents" [binary]="true"></p-checkbox>
+        </span>
+
+        <!-- all checkbox log filter -->
+        <span *ngIf="isFilterLogTable" class="float-right cursor-pointer" tooltipPosition="left" pTooltip="All WebSocket Events">
+            <p-checkbox [(ngModel)]="eventCenterS.filterInLog.apisRegex.allWebSocketEvents" [binary]="true"></p-checkbox>
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div *ngIf="eventCenterS.group.apisRegex.allWebSocketEvents || eventCenterS.filterInLog.apisRegex.allWebSocketEvents">
+            <div class="g-note g-note--success">{{ constantsS.group.allWebSocketEventsPermitted }}</div>
+        </div>
+        <div class="h-100" *ngIf="!(eventCenterS.group.apisRegex.allWebSocketEvents || eventCenterS.filterInLog.apisRegex.allWebSocketEvents)">
+
+            <p-table [selectionMode]="'multiple'"
+                     [metaKeySelection]="metaKeySelection"
+                     [(selection)]="selectedRows"
+                     styleClass="p-datatable-striped ws-events-grid-height g-table"
+                     [dataKey]="gridKey"
+                     [scrollable]="true"
+                     scrollHeight="flex"
+                     (selectionChange)="webSocketEventSelected()"
+                     (dblclick)="dblClickWebSocketEvent()"
+                     [value]="rows">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th *ngIf="showCheckbox" style="width: 45px;">
+                            <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                        </th>
+                        <th *ngIf="!isDependentOnGroup && !isLPM && !isFilterLogTable" class="g-col-index"></th>
+                        <th style="width: 170px;">API Category</th>
+                        <th>Target API</th>
+                        <th style="width: 240px;">Auth Providers</th>
+                        <!-- delivery time & deliveries : sortable -->
+                        <th *ngIf="isLPM" class="g-lpm"></th>
+                        <th *ngIf="!isDependentOnGroup && !isLPM && !isFilterLogTable" style="width: 50px;"></th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                    <tr [pSelectableRow]="dataItem">
+                        <td *ngIf="showCheckbox">
+                            <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                        </td>
+                        <td *ngIf="!isDependentOnGroup && !isLPM && !isFilterLogTable" class="g-col-index">
+                            <span class="g-index">{{ rowIndex + 1 }}</span>
+                        </td>
+                        <td>
+                            <span class="g-cell">
+                                <span class="g-sub" [title]="dataItem.categoryUI">{{ dataItem.categoryUI }}</span>
+                                <i *ngIf="dataItem.categoryUI" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.categoryUI)" pTooltip="Copy category" tooltipPosition="top"></i>
+                            </span>
+                        </td>
+                        <td>
+                            <!-- instance / database / collection / api collapsed into one breadcrumb -->
+                            <div class="g-trail" *ngIf="dataItem.apiCategory === EAPICategory.INSTANCES">
+                                <span>{{ dataItem.instanceNameUI }}</span>
+                                <i class="fas fa-chevron-right g-trail-sep"></i>
+                                <span>{{ dataItem.databaseName }}</span>
+                                <i class="fas fa-chevron-right g-trail-sep"></i>
+                                <span>{{ dataItem.collectionName }}</span>
+                                <i class="fas fa-chevron-right g-trail-sep"></i>
+                                <span>{{ dataItem.apiNameUI }}</span>
+                                <i class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.instanceNameUI + ' → ' + dataItem.databaseName + ' → ' + dataItem.collectionName + ' → ' + dataItem.apiNameUI)" pTooltip="Copy name" tooltipPosition="top"></i>
+                            </div>
+
+                            <div class="g-cell" *ngIf="dataItem.apiCategory === EAPICategory.SYSTEM_APIS || dataItem.apiCategory === EAPICategory.CUSTOM_APIS || dataItem.apiCategory === EAPICategory.WEB_SOCKET_EVENT">
+                                <span class="g-name" [title]="dataItem.apiNameUI">{{ dataItem.apiNameUI }}</span>
+                                <i *ngIf="dataItem.apiNameUI" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.apiNameUI)" pTooltip="Copy name" tooltipPosition="top"></i>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="g-chips">
+                                <!-- a client may register for this event with the token of any one of these -->
+                                <span *ngFor="let authProviderName of dataItem.authProviders" class="g-chip g-chip--info"
+                                      tooltipPosition="left"
+                                      [pTooltip]="'Clients can connect with the token of auth provider [' + authProviderName + '] to register for this event.'">
+                                    <i class="fas fa-shield-alt"></i>{{ authProviderName }}
+                                </span>
+                                <span *ngIf="!dataItem.authProviders?.length" class="g-chip g-chip--warn"
+                                      tooltipPosition="left"
+                                      pTooltip="Auth provider is not selected for this websocket event, so the first auth provider is used. Please edit it and select the auth providers whose token clients have to provide.">
+                                    <i class="fas fa-exclamation-triangle"></i>Auth Provider
+                                </span>
+                            </div>
+                        </td>
+                        <!-- the numbers of a WebSocket event are kept under its id ("Custom APIs:Hello World"), as its logs -->
+                        <td *ngIf="isLPM" class="g-lpm">
+                            <label *ngIf="selectedRows.indexOf(dataItem) >= 0" class="g-lpm-toggle"
+                                   pTooltip="Save this event's response in the log" tooltipPosition="left">
+                                <p-checkbox
+                                        label="Log Response"
+                                        (ngModelChange)="checkedChangeGridItem(dataItem)"
+                                        [(ngModel)]="dataItem.saveResponseInLog" [binary]="true"></p-checkbox>
+                            </label>
+                        </td>
+                        <td *ngIf="!isDependentOnGroup && !isLPM && !isFilterLogTable">
+                            <div class="g-actions">
+                                <!-- the log of a WebSocket event is filed under its id ("Custom APIs:Hello World") -->
+                                <app-log-link kind="WEB_SOCKET_EVENT" [name]="dataItem.id"></app-log-link>
+                            </div>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No websocket events to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+            </p-table>
+
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+
+        </div>
+    </div>
+</div>
+<app-web-socket-events-man-form #webSocketEventsManFormC [data]="data"></app-web-socket-events-man-form>

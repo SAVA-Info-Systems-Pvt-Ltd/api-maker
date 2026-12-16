@@ -1,0 +1,94 @@
+<div aria-hidden="true" class="modal" id="{{modalId}}" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span *ngIf="data.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add Class</span>
+                <span *ngIf="data.mode === EFormMode.EDIT"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Class</span>
+                <button aria-label="Close" class="close" type="button" (click)="hideModal()">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- what the class will be : follows the form as it is typed -->
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-toolbox"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">
+                            <span class="dlg-hero__name dlg-mono" [class.dlg-hero__name--empty]="!form.get('name').value">{{ form.get('name').value || 'New class' }}</span>
+                        </div>
+                        <div class="dlg-hero__sub">Code shared between all your APIs.</div>
+                    </div>
+                    <div *ngIf="projectType === 'AM'" class="dlg-hero__side">
+                        <div class="dlg-fact">
+                            <span class="dlg-fact__label">{{ ['php', 'csharp', 'java', 'kotlin'].includes(language) ? 'The code names' : 'You import it as' }}</span>
+                            <span class="dlg-fact__value" id="idUtilityClassImport_{{ modalId }}">{{ importHint }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <form [formGroup]="form" class="dlg-form dlg-form--short" autocomplete="off">
+                    <!-- Path -->
+                    <div class="dlg-row">
+                        <label class="dlg-label" for="idUtilityClassPath_{{ modalId }}">Path <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm font-monospaced" formControlName="folderPath"
+                                   (blur)="folderPathBlur()"
+                                   id="idUtilityClassPath_{{ modalId }}" name="folderPath" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide path"/>
+                            <small class="dlg-hint dlg-hint--error">Path is required.</small>
+                            <small class="dlg-hint">A folder to group your classes, e.g. <span class="dlg-mono">utils/</span></small>
+                        </div>
+                    </div>
+
+                    <!-- Language : the code of that language uses the class -->
+                    <div class="dlg-row" *ngIf="projectType === 'AM' && languages.length > 1">
+                        <label class="dlg-label" for="idUtilityClassLanguage_{{ modalId }}">Language</label>
+                        <div class="dlg-field">
+                            <p-dropdown [options]="languages" optionLabel="label" optionValue="language" formControlName="codeLanguage" inputId="idUtilityClassLanguage_{{ modalId }}"
+                                        [autoDisplayFirst]="false" appendTo="body" styleClass="w-100 p-input-filled" panelStyleClass="uc-language-panel" ariaLabel="Language"
+                                        [attr.data-language]="language">
+                                <ng-template pTemplate="selectedItem" let-item>
+                                    <span *ngIf="item" class="d-inline-flex align-items-center"><app-code-logo class="mr-2" [name]="item.language" [size]="14"></app-code-logo><span class="clp-name">{{ item.label }}</span></span>
+                                </ng-template>
+                                <ng-template pTemplate="item" let-item>
+                                    <span class="d-inline-flex align-items-center" [attr.data-language]="item.language"><app-code-logo class="mr-2" [name]="item.language" [size]="15"></app-code-logo><span class="clp-name">{{ item.label }}</span></span>
+                                </ng-template>
+                            </p-dropdown>
+                            <small class="dlg-hint" *ngIf="data.mode === EFormMode.ADD">The code written in this language uses the class.</small>
+                            <small class="dlg-hint" *ngIf="data.mode === EFormMode.EDIT">The language of a class is chosen when it is added.</small>
+                        </div>
+                    </div>
+
+                    <!-- Name -->
+                    <div class="dlg-row">
+                        <label class="dlg-label" for="idUtilityClassName_{{ modalId }}">Name <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm font-monospaced" formControlName="name" id="idUtilityClassName_{{ modalId }}" name="name" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide name" data-dlg-focus/>
+                            <small class="dlg-hint dlg-hint--error">Name is required.</small>
+                            <small class="dlg-hint">{{ nameHint }}</small>
+                        </div>
+                    </div>
+
+                    <!--<div *ngIf="data.mode === EFormMode.EDIT" class="form-group row"> &lt;!&ndash; Name change Hint &ndash;&gt;
+                        <label class="col-3 col-form-label col-form-label-sm text-right"></label>
+                        <div class="col-6">
+                            <label class="col-form-label col-form-label-sm text-warning font-monospaced small">
+                                If you change name in this form, please change class name in code also, otherwise it will not work.
+                            </label>
+                        </div>
+                    </div>-->
+
+                </form>
+            </div>
+            <div class="modal-footer">
+                <app-dlg-status [form]="form" [mode]="data.mode" [labels]="{ folderPath: 'Path', name: 'Name' }"></app-dlg-status>
+
+                <button class="btn btn-sm btn-secondary" type="button" (click)="hideModal()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button *ngIf="data.mode === EFormMode.ADD || EFormMode.EDIT" (click)="save()" [disabled]="form.invalid" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default>
+                    <i class="fas fa-save text-success fa-fw mr-1"></i> Save
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

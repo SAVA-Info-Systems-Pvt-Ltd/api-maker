@@ -1,0 +1,487 @@
+// ==== Bootstrap modified classes ====
+@import "variables";
+
+.card-body {
+    padding: 1rem;
+    position: relative; // for loader.
+}
+
+// A panel has rounded corners, and what fills a corner is rounded with it : a menu of a panel hangs out of it, so nothing clips.
+.card {
+    border-radius: var(--am-panel-radius) !important;
+
+    > :first-child {
+        border-top-left-radius: calc(var(--am-panel-radius) - 1px);
+        border-top-right-radius: calc(var(--am-panel-radius) - 1px);
+    }
+    > :last-child {
+        border-bottom-left-radius: calc(var(--am-panel-radius) - 1px);
+        border-bottom-right-radius: calc(var(--am-panel-radius) - 1px);
+    }
+}
+
+.card-header {
+    padding: .25rem 1rem;
+    font-weight: bold;
+    border-radius: 0 !important;
+}
+.card > .card-header:first-child {
+    border-top-left-radius: calc(var(--am-panel-radius) - 1px) !important;
+    border-top-right-radius: calc(var(--am-panel-radius) - 1px) !important;
+}
+.card > .card-header:last-child {
+    border-bottom-left-radius: calc(var(--am-panel-radius) - 1px) !important;
+    border-bottom-right-radius: calc(var(--am-panel-radius) - 1px) !important;
+}
+
+// New UI standard: every panel header has the same height. It used to be as tall as its tallest
+// child, so a header with a switch, a tall title icon or a dropdown stood 2-7px above its
+// neighbours and the grids under them started on different lines.
+// (`:where` keeps the specificity of a plain `.card-header`. Left out: the headers which are a
+// toolbar of their own — auto index, console logs — and the login card.)
+.card-header:where(:not(.kit-head, .logs-header)) {
+    box-sizing: border-box;
+    height: $panel-header-height;
+    flex-shrink: 0;     // a card is a column : a tall body would take a pixel of its header
+    line-height: $panel-header-line;
+
+    // A title icon which is an image: `fa-fw` gives it a width only, so a tall SVG grew the row.
+    > span:not(.float-right) > img {
+        max-height: $panel-header-line - 3px;
+        object-fit: contain;
+    }
+
+    // The icon and the words of a title on one axis : on a line of text an icon hangs from the baseline, which left a
+    // logo 2 or 3 px above the words. (A wrapper which holds floated actions stays a line : a float inside a flex box
+    // is no float.)
+    > span:where(:not(.float-right, .g-count, :has(.float-right))) {
+        display: inline-flex;
+        align-items: center;
+        height: $panel-header-line;
+        vertical-align: top;
+    }
+
+    // The count beside the title, on the same axis : `vertical-align: middle` of a pill left it 2 px below the words.
+    // (Top and bottom margins, so that a head which is a flex row keeps it in the middle as well.)
+    > .g-count {
+        box-sizing: border-box;
+        height: 18px;
+        margin-top: ($panel-header-line - 18px) * 0.5;
+        margin-bottom: ($panel-header-line - 18px) * 0.5;
+        vertical-align: top;
+    }
+
+    // The recorder beside the title : its pill stands on the line, not on the letters.
+    > app-migration-recorder {
+        display: inline-flex;
+        align-items: center;
+        height: $panel-header-line;
+        vertical-align: top;
+    }
+
+    // A control in the title flow (the tenant dropdown of Databases, the filters of API Testing) stays inside the line.
+    > p-dropdown > .p-dropdown,
+    > app-filter-section-in-panel p-dropdown > .p-dropdown {
+        height: $panel-header-line;
+        vertical-align: top;
+        align-items: center;
+    }
+
+    // The icons between those filters.
+    > app-filter-section-in-panel span.cursor-pointer {
+        display: inline-flex;
+        align-items: center;
+        height: $panel-header-line;
+        vertical-align: top;
+    }
+
+    // A switch : as a line of text its host hung the switch from a baseline, 3 px above the middle of a flex row.
+    p-inputswitch { display: inline-flex; }
+}
+.auth-card .card-header { height: auto; line-height: inherit; }
+
+// New UI standard: card-header actions (save / delete / insert-code / git history / docs logo).
+// A card header lays them out as a row of individually `float-right` elements, and floats align on
+// their TOP edge — so every action sat at the top of a box as tall as its own content: 1.5em for a
+// plain 1em glyph, but ~2.1em for the 1.4em git-history glyph, which left it hanging below the row.
+// Give every action the line box of the header itself and centre its glyph inside it, so the whole
+// strip lines up. `min-height` (not `height`) keeps the odd header which floats a button intact.
+.card-header {
+    // (The Instances header keeps its actions inside one wrapper span: `> span >` covers those.)
+    > span.float-right,
+    > a.float-right,
+    > div.float-right,
+    > span > span.float-right,
+    > app-git-history-btn {
+        display: inline-flex;
+        align-items: center;
+        height: $panel-header-line;     // a taller control (switch, checkbox) is centred over the line, it does not grow the header
+        line-height: 1;
+    }
+
+    // Docs wordmark logo — the same fixed height as in a modal header (the SVG is 235×145, so
+    // `width: auto` keeps the ratio). It is sized through `fa-fw` + an inline `font-size: 25px` in
+    // the templates and nudged onto the row with mt-n1/mt-n2; pin the height and drop the nudges,
+    // the row is centred now. Horizontal margins are left alone — they space the row.
+    > img.float-right,
+    > a > img,
+    > div.float-right img {
+        height: $header-logo-height !important;
+        width: auto !important;
+    }
+
+    // Action glyphs. A card header only ever got layout treatment here, never a
+    // size, so each icon rendered at whatever the template happened to carry —
+    // inherited 0.875rem in most headers, an inline 1.4em on the git-history one.
+    // Put them all on the same scale the modal header uses, so the two kinds of
+    // header read as one system. `!important` beats the inline font-size.
+    > span.float-right > i,
+    > a.float-right > i,
+    > div.float-right > span > i,
+    > div.float-right > a > i,
+    > app-git-history-btn > span > i {
+        font-size: $header-icon-size !important;
+        line-height: 1;
+    }
+
+    // The row is centred now, so the mt-n1/mt-n2/margin-bottom nudges the templates carry to fake
+    // that on a baseline only push their icon back off the line.
+    > img.float-right,
+    > a > img,
+    > div.float-right img,
+    > span.float-right img {
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+    }
+
+    // A logo which floats by itself has no row to centre it : it hung from the top of the line, 1 px high. Inside the
+    // wrapper span or the link some headers keep it in, it was not even given its height.
+    img.float-right {
+        height: $header-logo-height !important;
+        width: auto !important;
+        margin-top: ($panel-header-line - $header-logo-height) * 0.5 !important;
+        margin-bottom: ($panel-header-line - $header-logo-height) * 0.5 !important;
+    }
+}
+
+.navbar, .card-header { font-size: $font-size;}
+
+.btn:active {
+    margin-bottom: -2px;
+    margin-top: 2px;
+}
+
+.btn:active:disabled {
+    margin-bottom: 0;
+    margin-top: 0;
+}
+
+.alert {
+    padding: 0.2rem 0.5rem;
+    font-size: $font-size;
+}
+
+.alert-dismissible .close { padding: .1rem 0.5rem;}
+
+.dropdown-menu {
+    font-size: $font-size;
+    //box-shadow: $shadow-sm;
+}
+
+.modal-footer, .modal-header, .modal-body { padding: .25rem .5rem;}
+
+.modal-header {
+    line-height: 1.5rem; // to keep header text in vertically center.
+    font-weight: bold;
+    align-items: center; // vertically centre the title + close button (Bootstrap defaults to flex-start)
+    // the same header height in every modal, whatever chips or actions it carries
+    box-sizing: border-box;
+    height: $modal-header-height;
+    min-height: $modal-header-height;
+}
+
+// New UI standard: round close button. Geometry here is theme-agnostic (same in
+// dark & light); the surface/border/hover colours live in colors-dark/-light.scss.
+// Covers both the in-header close button AND the absolutely-positioned close that
+// some full-screen modals (e.g. the test-case layout) drop straight into .modal-content.
+.modal-header .close,
+.modal-content > .close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    vertical-align: middle;     // centre against sibling inline content (some headers wrap it in a float-right div)
+    border-radius: 50%;
+    line-height: 1;
+    opacity: 1;                 // Bootstrap dims .close to 0.5 by default
+    position: relative;         // the glyph's span below covers the circle (the corner variant stays absolute)
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+
+    // the X glyph sits centred; sized to the round button, on the one header-icon
+    // scale ($header-icon-size) every other action in the row uses.
+    // Its span covers the whole circle, border included: a template which puts its (click) on
+    // that span instead of the button still closes from anywhere inside the circle.
+    span {
+        position: absolute;
+        inset: -1px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+    }
+    i { font-size: $header-icon-size; line-height: 1; }
+
+    // Normalise the close glyph app-wide. Modals use three different close icons:
+    //   fa-window-close (\f410, boxy square) · fa-times-circle (\f057, circled X)
+    //   · fa-times (\f00d, plain X). The first two read as a "box/circle inside the
+    // round button". Force them all to a clean plain X (\f00d) so every modal's
+    // round close button is identical, without editing each template.
+    // (Font Awesome 5 Free, solid weight 900.)
+    i.fa-window-close::before,
+    i.fa-times-circle::before { content: "\f00d"; }
+}
+// Flush-right only when it's a flex child of the header (not the absolutely-positioned variant).
+.modal-header .close { margin: 0 0 0 auto; }
+// Absolutely-positioned corner close (test-case / system-logs full-screen modals): its sibling
+// action icons sit at the same inline `top: 0.25rem` but on a 1.3rem (`line-height-1-3`) line, so
+// their centre is at 0.9rem; the 1.75rem round button pinned at the same top centres at 1.125rem —
+// ~0.225rem lower. Pull it up by exactly that half-height difference so it lines up with the icons.
+.modal-content > .close { margin-top: -0.225rem; }
+.modal-header .close:hover,
+.modal-header .close:focus { opacity: 1; outline: none; }
+
+// The round close of a card header : the modal's button (colours in colors-dark/-light.scss), sized to the
+// line of a panel header, so it does not make the header taller than the others.
+.card-header > .close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    float: right;
+    width: $panel-header-line;
+    height: $panel-header-line;
+    padding: 0;
+    margin: 0;
+    border-radius: 50%;
+    line-height: 1;
+    opacity: 1;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    i { font-size: 0.75rem; line-height: 1; }
+}
+.card-header > .close:hover,
+.card-header > .close:focus { opacity: 1; outline: none; }
+
+// Some modals group the close button with a docs link / info icon in a
+// `float-right` wrapper. Those children have different heights (e.g. the 25px
+// docs logo), so on a shared inline baseline the round close button reads as
+// off-centre. Lay the wrapper out as a centred flex row so every action—incl.
+// the close button—sits on one vertically-centred line. Order keeps Close last.
+.modal-header > .float-right {
+    float: none !important;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;               // even, comfortable spacing between header actions (docs / info / close)
+    margin-left: auto;          // push the action group to the right edge…
+    padding-left: 1rem;         // …but never let it crowd the title text
+}
+.modal-header > .float-right .close { margin: 0; order: 1; }
+
+// New UI standard: header action icons (docs logo + info / help glyphs) share a
+// consistent size and sit centred next to the round close button. Drop the ad-hoc
+// inline sizing/margins (font-size:25px, ml-2/3, mt-n1/n2) the templates carry.
+.modal-header > .float-right {
+    // Docs wordmark logo — fixed height (the SVG is 235×145, so width auto keeps ratio),
+    // a touch recessed, brightening on hover like a link.
+    // Child selectors throughout: an action of this row can be a component which carries its own
+    // dialog markup with it (the git-history icon does), and that markup must be left alone.
+    > a {
+        display: inline-flex;
+        align-items: center;
+        margin: 0 !important;
+    }
+    > a > img,
+    > img {
+        height: $header-logo-height !important;
+        width: auto !important;
+        margin: 0 !important;        // neutralise mt-n1/n2 + ml/mr that skewed centring
+        opacity: 0.9;
+        transition: opacity 0.15s ease;
+    }
+    > a:hover > img { opacity: 1; }
+
+    // Info / help action — normalise the inline font-size:1.4em + harsh text-info to
+    // a consistent glyph that matches the close button's scale and brand colour.
+    > span {
+        font-size: $header-icon-size !important;
+        display: inline-flex;
+        align-items: center;
+        margin: 0 !important;
+    }
+    > span i { font-size: $header-icon-size; line-height: 1; transition: color 0.15s ease; }
+
+    // Git history icon — same treatment, on the icon span the component renders (its own margin
+    // would fight the gap of the row) and never on the dialog it carries inside itself.
+    > app-git-history-btn { margin: 0 !important; }
+    > app-git-history-btn > span {
+        font-size: $header-icon-size !important;
+        margin: 0 !important;
+    }
+    > app-git-history-btn > span > i { font-size: $header-icon-size; line-height: 1; }
+}
+
+// The leading icon of a modal / card TITLE is a label, not a control: it names the
+// screen and must not out-weigh the action glyphs on the other side of the row.
+// Templates size it by inheritance, so it drifted with whatever `font-size` the
+// header carried. Pin it just under the action scale and give it a consistent gap.
+// (`:not(.float-right)` keeps this off the action spans a card header floats to
+// the right — those are controls and take the action scale below.)
+.modal-header > span:not(.float-right) > i,
+.modal-header > span:not(.float-right) > img,
+.card-header > span:not(.float-right) > i,
+.card-header > span:not(.float-right) > img {
+    font-size: $font-size;
+    line-height: 1;
+    vertical-align: -0.05em;
+}
+
+.nav-link { padding: 0.5rem 1rem !important;}
+
+// Pin navbar item metrics so swapping bootswatch themes (slate <-> cerulean) can't reflow the
+// navbar (prevents the menu "dancing" on dark/light toggle). Theme-agnostic — same in both modes.
+.navbar { min-height: 44px; }
+.navbar-nav .nav-link {
+    padding: 0.5rem 1rem !important;
+    line-height: 1.5 !important;
+    font-size: $font-size !important;
+    font-weight: 400 !important;
+}
+.navbar-nav .nav-link.active,
+.navbar-nav .nav-item.show > .nav-link { font-weight: 400 !important; } // no bold jump on active
+
+// Menu (dropdown) separator — brand-tinted hairline, visible in both themes.
+.dropdown-divider {
+    border-top: 1px solid rgba(var(--am-blue-66-rgb), .2);
+    margin: 0.3rem 0.5rem;
+}
+
+// Pin heading sizes so the bootswatch slate/cerulean swap renders them identically (same in dark & light).
+h1, .h1 { font-size: 2.5rem !important; }
+h2, .h2 { font-size: 2rem !important; }
+h3, .h3 { font-size: 1.75rem !important; }
+h4, .h4 { font-size: 1.40625rem !important; }
+h5, .h5 { font-size: 1.171875rem !important; }
+h6, .h6 { font-size: 0.9375rem !important; }
+
+// Heading standard (theme-agnostic) — spacing/weight/line-height. Color is set per theme.
+h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 {
+    margin-bottom: 0.5rem;
+    font-weight: 500;
+    line-height: 1.2;
+}
+
+.nav-pills .nav-link, .nav-tabs .nav-link, .nav-tabs .nav-link:hover {color: var(--content-primary--shade--four);}
+
+.navbar-brand {
+    //padding-top: 0.3125rem !important;
+    padding-top: 0 !important;
+    padding-bottom: 0.3125rem !important;
+    font-size: 1.25rem !important;
+}
+
+// To view form-control in disable mode
+.form-control:disabled, .form-control[readonly] {
+    background-color: transparent !important;
+    border: none !important;
+}
+
+// ==== Consistent input HEIGHT across both themes ====
+// bootswatch slate (dark) and cerulean (light) ship DIFFERENT .form-control padding +
+// font-size, and since the height is calc(1.5em + padding + 2px) (em-based) the inputs
+// render at different heights per theme. Pin font-size + padding + line-height + border
+// so every input is identical in dark & light, everywhere in the app.
+.form-control {
+    font-size: $font-size !important;          // 0.875rem
+    padding: 0.375rem 0.75rem !important;
+    line-height: 1.5 !important;
+    border-width: 1px !important;
+    height: calc(1.5em + 0.75rem + 2px) !important;
+}
+.form-control-sm, .col-form-label-sm { font-size: $font-size !important; }
+.form-control-sm {
+    padding: 0.25rem 0.5rem !important;
+    line-height: 1.5 !important;
+    border-width: 1px !important;
+    height: calc(1.5em + 0.5rem + 2px) !important;
+}
+// ==== .input-group-sm — input, prefix/suffix boxes and buttons all at the .btn-sm height ====
+// Bootstrap sizes the members of a small input group through `.input-group-sm > .form-control` /
+// `> .input-group-append > .btn`, but the plain `.form-control` / `.btn` rules above are !important
+// and win, so a filtered search box rendered ~4px taller than the buttons sitting next to it.
+// Re-apply the small metrics here so any `.input-group-sm` lines up with `.btn-sm` everywhere.
+.input-group-sm .input-group-text,
+.input-group-sm .form-control,
+.input-group-sm .btn:not(.btn-xsm-custom):not(.btn-icon-only) {
+    font-size: $font-size !important;
+    line-height: 1.5 !important;
+    border-width: 1px !important;
+    height: calc(1.5em + 0.5rem + 2px) !important;
+}
+// Padding is left alone on .input-group-text — those prefix/suffix boxes are commonly re-padded
+// with utility classes (pl-3 pr-3 pt-0 pb-0) and the pinned height already keeps them aligned.
+.input-group-sm .form-control,
+.input-group-sm .btn:not(.btn-xsm-custom):not(.btn-icon-only) {
+    padding: 0.25rem 0.5rem !important;
+}
+.input-group-sm textarea.form-control { height: auto !important; } // textareas size to rows
+textarea.form-control, textarea.form-control-sm { height: auto !important; } // textareas size to rows
+
+//.modal-content { max-height: calc(100vh - 72px);}
+.modal-content { max-height: calc(100vh - 68px); } // 72px is giving scroll in case of log profile.
+
+.modal-body { overflow: hidden;}
+
+.modal-open {
+    padding-right: 0 !important; // to prevent dancing of body when modal open on firefox.
+}
+
+.modal-open .modal { overflow: hidden;}
+
+@media (min-width: 576px) {
+    .modal-lg {
+        max-width: 800px;
+    }
+}
+
+.modal-open .modal { // to prevent column sizing in modal.
+    overflow: auto;
+}
+
+// file upload classes
+.custom-file-input:lang(en) ~ .custom-file-label::after {padding: 5px; height: 30px;}
+
+// Override Bootswatch's harsh .btn black border + text-shadow (doesn't suit the brand gradient buttons).
+.btn {
+    border-color: transparent;
+    text-shadow: none;
+}
+
+// ==== Consistent button HEIGHT + font across both themes ====
+// Same root cause as inputs: bootswatch slate (dark) uses padding 0.75rem 1rem / font 0.9375rem,
+// cerulean (light) uses 0.375rem 0.75rem / font 1rem — so buttons render at different heights per
+// theme. Pin font-size + padding + line-height + border so buttons are identical in dark & light.
+// EXCLUDE explicitly-sized icon buttons (.btn-xsm-custom, .btn-icon-only) — they set their
+// own width/height/padding and must not be re-padded by these consistency rules.
+.btn:not(.btn-xsm-custom):not(.btn-icon-only) {
+    font-size: $font-size !important;          // 0.875rem
+    padding: 0.375rem 0.75rem !important;
+    line-height: 1.5 !important;
+    border-width: 1px !important;
+}
+.btn-sm:not(.btn-xsm-custom):not(.btn-icon-only),
+.btn-group-sm > .btn:not(.btn-xsm-custom):not(.btn-icon-only) {
+    font-size: $font-size !important;
+    padding: 0.25rem 0.5rem !important;
+    line-height: 1.5 !important;
+    border-width: 1px !important;
+}

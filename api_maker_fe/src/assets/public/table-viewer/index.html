@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <!-- Design tokens — every colour/gradient below comes from this file. -->
+    <link rel="stylesheet" href="/assets/styles/root-styles.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Table Viewer</title>
+    <script>
+        // Apply the app theme (shared localStorage, same origin) before render to avoid a flash.
+        (function () {
+            function applyTheme(t) {
+                var light = t === 'LIGHT';
+                document.documentElement.classList.toggle('light', light);
+                // swap AG Grid theme class on any existing grid container
+                document.querySelectorAll('.ag-theme-alpine-dark, .ag-theme-alpine').forEach(function (el) {
+                    el.classList.toggle('ag-theme-alpine', light);
+                    el.classList.toggle('ag-theme-alpine-dark', !light);
+                });
+            }
+            try { applyTheme(localStorage.getItem('THEME')); } catch (e) {}
+            window.addEventListener('message', function (ev) {
+                var m = ev.data;
+                if (m && m.type === 'SET_THEME') applyTheme(m.payload && m.payload.theme);
+            });
+            // expose for the grid-creation code to read
+            window.__amIsLight = function () { try { return localStorage.getItem('THEME') === 'LIGHT'; } catch (e) { return false; } };
+        }());
+    </script>
+
+    <!-- AG Grid Community -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@31.3.4/styles/ag-grid.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@31.3.4/styles/ag-theme-alpine-dark.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community@31.3.4/styles/ag-theme-alpine.css">
+    <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@31.3.4/dist/ag-grid-community.min.js"></script>
+
+    <!-- SheetJS for Excel export -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+    <!-- jsPDF + autotable for PDF export -->
+    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+
+    <style>
+        *, *::before, *::after {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        :root {
+            --bg-primary: var(--am-slate-12);
+            --bg-secondary: var(--am-slate-16);
+            --bg-tertiary: var(--am-slate-24);
+            --hairline: rgba(var(--am-blue-66-rgb), .14);
+            --hairline-strong: rgba(var(--am-blue-66-rgb), .28);
+            --text-primary: var(--am-slate-95);
+            --text-secondary: var(--am-slate-59);
+            --text-muted: var(--am-slate-51);
+            --brand: var(--am-blue-66);
+            --blue: var(--am-blue-35);
+            --success: var(--am-green-27);
+            --warning: var(--am-amber-69);
+            --danger: var(--am-red-65);
+            --editor-bg: var(--am-slate-10);
+            /* Toolbar buttons : the app's button kit (colors-dark.scss btn-outline-*, btn-primary) */
+            --btn-text: var(--am-slate-59);
+            --btn-hover-bg: var(--am-slate-24);
+            --btn-hover-text: var(--am-slate-100);
+            --btn-border: rgba(var(--am-blue-66-rgb), .35);
+            --btn-border-hover: rgba(var(--am-blue-66-rgb), .5);
+            --btn-success-text: var(--am-green-44);
+            --btn-success-border: rgba(var(--am-green-44-rgb), .5);
+            --btn-danger-fill: var(--am-red-44);
+            --btn-danger-border: rgba(var(--am-red-65-rgb), .5);
+            --btn-primary-border: rgba(var(--am-blue-66-rgb), .45);
+            --btn-primary-border-hover: rgba(var(--am-blue-66-rgb), .6);
+        }
+
+        /* LIGHT theme — applied when <html> has class "light" (set from app's THEME) */
+        html.light {
+            --bg-primary: var(--am-slate-100);
+            --bg-secondary: var(--am-slate-95);
+            --bg-tertiary: var(--am-slate-96);
+            --hairline: rgba(var(--am-blue-35-rgb), .14);
+            --hairline-strong: rgba(var(--am-blue-35-rgb), .28);
+            --text-primary: var(--am-slate-16);
+            --text-secondary: var(--am-slate-34);
+            --text-muted: var(--am-slate-51);
+            --brand: var(--am-blue-35);
+            --blue: var(--am-blue-35);
+            --success: var(--am-green-27);
+            --warning: var(--am-amber-44);
+            --danger: var(--am-red-46);
+            --editor-bg: var(--am-slate-95);
+            /* Toolbar buttons : the app's button kit (colors-light.scss btn-outline-*, btn-primary) */
+            --btn-text: var(--am-slate-34);
+            --btn-hover-bg: var(--am-slate-96);
+            --btn-hover-text: var(--am-slate-16);
+            --btn-border: rgba(var(--am-blue-35-rgb), .3);
+            --btn-border-hover: rgba(var(--am-blue-35-rgb), .45);
+            --btn-success-text: var(--am-green-28);
+            --btn-success-border: var(--am-green-27);
+            --btn-danger-fill: var(--am-red-46);
+            --btn-danger-border: var(--am-red-46);
+            --btn-primary-border: rgba(var(--am-blue-35-rgb), .55);
+            --btn-primary-border-hover: rgba(var(--am-blue-35-rgb), .7);
+        }
+
+        html, body {
+            height: 100%;
+            overflow: hidden;
+            background: var(--editor-bg);
+            color: var(--text-primary);
+            font-family: 'JetBrains Mono', 'Menlo', 'Monaco', 'Consolas', monospace;
+            font-size: 12px;
+        }
+
+        #app {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            position: relative;
+        }
+
+        /* ── Toolbar ─────────────────────────────────────────────────────────────── */
+        .toolbar {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            padding: 4px 36px 4px 8px;
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--hairline);
+            flex-shrink: 0;
+            flex-wrap: nowrap;
+            min-height: 30px;
+        }
+
+        /* Plain toolbar button = the app's btn-outline-secondary : transparent, brand hairline, filled on hover. */
+        .btn {
+            background: transparent;
+            border: 1px solid var(--btn-border);
+            color: var(--btn-text);
+            padding: 2px 7px;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 11px;
+            font-family: inherit;
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            white-space: nowrap;
+            transition: background 0.12s, border-color 0.12s;
+            line-height: 18px;
+            height: 22px;
+        }
+
+        .btn:hover,
+        .btn:focus-visible,
+        .btn:active {
+            background: var(--btn-hover-bg);
+            border-color: var(--btn-border-hover);
+            color: var(--btn-hover-text);
+        }
+
+        /* btn-outline-success : green text and border, solid green with white text on hover */
+        .btn-success {
+            color: var(--btn-success-text);
+            border-color: var(--btn-success-border);
+        }
+
+        .btn-success:hover,
+        .btn-success:focus-visible,
+        .btn-success:active {
+            background: var(--success);
+            border-color: var(--success);
+            color: var(--am-slate-100);
+        }
+
+        /* btn-outline-danger : red text and border, solid red with white text on hover */
+        .btn-danger {
+            color: var(--danger);
+            border-color: var(--btn-danger-border);
+        }
+
+        .btn-danger:hover,
+        .btn-danger:focus-visible,
+        .btn-danger:active {
+            background: var(--btn-danger-fill);
+            border-color: var(--btn-danger-fill);
+            color: var(--am-slate-100);
+        }
+
+        .btn-warning {
+            color: var(--warning);
+            border-color: rgba(var(--am-amber-50-rgb), .4);
+        }
+
+        /* Export = primary action : the app's btn-primary, brand blue -> teal -> green gradient in both themes. */
+        .btn-blue {
+            background-color: var(--am-blue-35);
+            background-image: var(--am-grad-brand-3);
+            color: var(--am-slate-100);
+            border-color: var(--btn-primary-border);
+        }
+
+        .btn-blue:hover,
+        .btn-blue:focus-visible,
+        .btn-blue:active {
+            background-color: var(--am-blue-39);
+            background-image: linear-gradient(135deg, var(--am-blue-39) 0%, var(--am-bridge-23) 55%, var(--am-accent-31) 100%);
+            border-color: var(--btn-primary-border-hover);
+            color: var(--am-slate-100);
+        }
+
+        .toolbar-sep {
+            width: 1px;
+            height: 16px;
+            background: var(--hairline-strong);
+            flex-shrink: 0;
+        }
+
+        .toolbar-spacer {
+            flex: 1;
+        }
+
+        .filter-input {
+            background: var(--bg-tertiary);
+            border: 1px solid var(--hairline-strong);
+            color: var(--text-primary);
+            padding: 2px 7px;
+            border-radius: 3px;
+            font-size: 11px;
+            font-family: inherit;
+            width: 160px;
+            outline: none;
+            height: 22px;
+            transition: border-color 0.12s;
+        }
+
+        .filter-input:focus {
+            border-color: var(--blue);
+        }
+
+        .filter-input::placeholder {
+            color: var(--text-muted);
+        }
+
+        /* ── Grid container ──────────────────────────────────────────────────────── */
+        .grid-wrap {
+            flex: 1;
+            position: relative;
+            overflow: hidden;
+            min-height: 0;
+        }
+
+        #myGrid {
+            width: 100%;
+            height: 100%;
+        }
+
+        /* ── AG Grid overrides (dark theme) ──────────────────────────────────────── */
+        .ag-theme-alpine-dark {
+            /* Brand navy grid surfaces (match the app dark theme: navy base
+               #0e1726, card surface #141c29, brand-blue hairlines). */
+            --ag-background-color: var(--am-slate-10);
+            --ag-foreground-color: var(--am-slate-95);
+            --ag-border-color: rgba(var(--am-blue-66-rgb), .14);
+            --ag-secondary-border-color: rgba(var(--am-blue-66-rgb), .14);
+            --ag-header-background-color: var(--am-slate-12);
+            --ag-header-foreground-color: var(--am-slate-59);
+            --ag-odd-row-background-color: var(--am-slate-12);
+            --ag-even-row-background-color: var(--am-slate-10);
+            --ag-row-hover-color: rgba(var(--am-blue-35-rgb), .18);
+            --ag-selected-row-background-color: rgba(var(--am-blue-35-rgb), .22);
+            --ag-range-selection-background-color: rgba(var(--am-blue-35-rgb), .14);
+            --ag-range-selection-border-color: var(--am-blue-35);
+            --ag-header-cell-hover-background-color: var(--am-slate-16);
+            --ag-cell-horizontal-padding: 5px;
+            --ag-font-size: 12px;
+            --ag-font-family: 'JetBrains Mono', 'Menlo', 'Monaco', monospace;
+            --ag-row-height: 26px;
+            --ag-header-height: 28px;
+            --ag-filter-tool-panel-header-height: 26px;
+            --ag-input-focus-border-color: var(--am-blue-35);
+            --ag-checkbox-checked-color: var(--am-blue-35);
+            --ag-checkbox-unchecked-color: var(--am-slate-43);
+            --ag-active-color: var(--am-blue-35);
+            --ag-balham-active-color: var(--am-blue-35);
+        }
+
+        /* ── AG Grid overrides (LIGHT theme) ─────────────────────────────────────── */
+        html.light .ag-theme-alpine,
+        html.light .ag-theme-alpine-dark {
+            --ag-background-color: var(--am-slate-100);
+            --ag-foreground-color: var(--am-slate-16);
+            --ag-border-color: rgba(var(--am-blue-35-rgb), .14);
+            --ag-secondary-border-color: rgba(var(--am-blue-35-rgb), .14);
+            --ag-header-background-color: var(--am-slate-95);
+            --ag-header-foreground-color: var(--am-slate-34);
+            --ag-odd-row-background-color: var(--am-slate-95);
+            --ag-even-row-background-color: var(--am-slate-100);
+            --ag-row-hover-color: var(--am-slate-96);
+            --ag-selected-row-background-color: rgba(var(--am-blue-35-rgb), .14);
+            --ag-range-selection-background-color: rgba(var(--am-blue-35-rgb), .1);
+            --ag-range-selection-border-color: var(--am-blue-35);
+            --ag-header-cell-hover-background-color: var(--am-slate-96);
+            --ag-input-focus-border-color: var(--am-blue-35);
+            --ag-checkbox-checked-color: var(--am-blue-35);
+            --ag-active-color: var(--am-blue-35);
+            --ag-balham-active-color: var(--am-blue-35);
+            /* keep the SAME compact density as dark mode (alpine-light defaults are taller) */
+            --ag-grid-size: 3px;
+            --ag-cell-horizontal-padding: 5px;
+            --ag-row-height: 26px;
+            --ag-header-height: 28px;
+            --ag-list-item-height: 24px;
+            --ag-font-size: 12px;
+            --ag-font-family: 'JetBrains Mono', 'Menlo', 'Monaco', monospace;
+        }
+
+        /* Tighter header padding */
+        .ag-theme-alpine-dark .ag-header-cell {
+            padding-left: 5px;
+            padding-right: 5px;
+            font-size: 11px;
+            color: var(--am-slate-74);
+            font-weight: 600;
+            letter-spacing: 0.02em;
+        }
+
+        .ag-theme-alpine-dark .ag-cell {
+            line-height: 26px;
+            padding-left: 5px;
+            padding-right: 5px;
+        }
+
+        /* Modified cell highlight */
+        .ag-theme-alpine-dark .cell-modified {
+            background-color: rgba(var(--am-amber-50-rgb), .08) !important;
+            border-left: 2px solid var(--warning) !important;
+        }
+
+        /* Server-side field error highlight */
+        .ag-theme-alpine-dark .cell-error {
+            background-color: rgba(var(--am-red-61-rgb), .1) !important;
+            border-left: 2px solid var(--danger) !important;
+        }
+
+        /* Cell editing */
+        .ag-theme-alpine-dark .ag-cell.ag-cell-inline-editing {
+            background-color: var(--am-blue-19) !important;
+            border: 1px solid var(--blue) !important;
+            box-shadow: 0 0 0 1px rgba(var(--am-blue-60-rgb), .3);
+        }
+
+        /* Sortable header arrows */
+        .ag-theme-alpine-dark .ag-sort-indicator-icon {
+            color: var(--blue);
+        }
+
+        /* Filter active indicator */
+        .ag-theme-alpine-dark .ag-header-icon.ag-filter-icon {
+            color: var(--warning);
+        }
+
+        /* Scrollbars */
+        .ag-theme-alpine-dark ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+
+        /* Brand scrollbars — muted blue -> green thumb on a navy track (matches the app). */
+        .ag-theme-alpine-dark ::-webkit-scrollbar-track {
+            background: var(--am-slate-10);
+        }
+
+        .ag-theme-alpine-dark ::-webkit-scrollbar-thumb {
+            background: linear-gradient(180deg, var(--am-blue-19) 0%, var(--am-bridge-19) 55%, var(--am-accent-20) 100%);
+            border-radius: 3px;
+        }
+
+        .ag-theme-alpine-dark ::-webkit-scrollbar-thumb:hover {
+            background: linear-gradient(180deg, var(--am-blue-39) 0%, var(--am-bridge-23) 55%, var(--am-accent-28) 100%);
+        }
+
+        /* ── Status bar ──────────────────────────────────────────────────────────── */
+        .status-bar {
+            padding: 2px 8px;
+            background: var(--bg-secondary);
+            border-top: 1px solid var(--hairline);
+            font-size: 10px;
+            color: var(--text-secondary);
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-height: 20px;
+        }
+
+        .status-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--text-muted);
+            flex-shrink: 0;
+            transition: background 0.2s;
+        }
+
+        .status-dot.loading {
+            background: var(--warning);
+            animation: blink 0.9s ease-in-out infinite;
+        }
+
+        .status-dot.success {
+            background: var(--success);
+        }
+
+        .status-dot.error {
+            background: var(--danger);
+        }
+
+        @keyframes blink {
+            0%, 100% {
+                opacity: 1;
+            }
+            50% {
+                opacity: 0.3;
+            }
+        }
+
+        .status-sep {
+            color: var(--text-muted);
+        }
+
+        /* ── Overlays ─────────────────────────────────────────────────────────────── */
+        .loading-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(var(--am-slate-12-rgb), .8);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+        }
+
+        .spinner {
+            width: 26px;
+            height: 26px;
+            border: 2.5px solid rgba(var(--am-slate-100-rgb), .1);
+            border-top-color: var(--blue);
+            border-radius: 50%;
+            animation: spin 0.65s linear infinite;
+        }
+
+        .confirm-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(var(--am-slate-00-rgb), .55);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 200;
+            padding: 16px;
+        }
+
+        .confirm-dialog {
+            width: min(440px, 100%);
+            background: var(--bg-secondary);
+            border: 1px solid var(--hairline-strong);
+            box-shadow: 0 12px 32px rgba(var(--am-slate-00-rgb), .35);
+            border-radius: 12px;
+            padding: 18px;
+            color: var(--text-primary);
+        }
+
+        .confirm-dialog h3 {
+            margin-bottom: 10px;
+            font-size: 14px;
+            color: var(--text-primary);
+        }
+
+        .confirm-dialog p {
+            margin-bottom: 20px;
+            font-size: 12px;
+            color: var(--text-muted);
+            line-height: 1.5;
+            white-space: pre-wrap;
+        }
+
+        .confirm-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .confirm-actions .btn {
+            min-width: 88px;
+            justify-content: center;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .empty-state {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            color: var(--text-muted);
+            font-size: 12px;
+            pointer-events: none;
+        }
+
+        .empty-state svg {
+            opacity: 0.3;
+            margin-bottom: 4px;
+        }
+
+        /* ── Pending badge ────────────────────────────────────────────────────────── */
+        .pending-pill {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--warning);
+            color: var(--am-slate-00);
+            border-radius: 9px;
+            font-size: 10px;
+            font-weight: 700;
+            padding: 0 5px;
+            min-width: 16px;
+            height: 16px;
+            line-height: 1;
+        }
+
+        /* ── Export dropdown ─────────────────────────────────────────────────────── */
+        .export-wrap {
+            position: relative;
+            display: inline-flex;
+        }
+
+        .export-menu {
+            display: none;
+            flex-direction: column;
+            position: absolute;
+            top: calc(100% + 4px);
+            right: 0;
+            background: var(--bg-secondary);
+            border: 1px solid var(--hairline-strong);
+            border-radius: 4px;
+            box-shadow: 0 6px 18px rgba(var(--am-slate-00-rgb), .35);
+            z-index: 500;
+            min-width: 110px;
+            overflow: hidden;
+        }
+
+        .export-menu.open {
+            display: flex;
+        }
+
+        .export-menu-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 10px;
+            font-size: 11px;
+            font-family: inherit;
+            color: var(--text-primary);
+            background: none;
+            border: none;
+            cursor: pointer;
+            text-align: left;
+            white-space: nowrap;
+            transition: background 0.1s;
+        }
+
+        /* The app's .dropdown-item hover : brand blue -> teal -> green tint (colors-dark.scss / colors-light.scss) */
+        .export-menu-item:hover,
+        .export-menu-item:focus-visible {
+            background-color: var(--am-slate-17);
+            background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .45) 0%, rgba(var(--am-bridge-23-rgb), .3) 55%, rgba(var(--am-accent-27-rgb), .3) 100%);
+        }
+        html.light .export-menu-item:hover,
+        html.light .export-menu-item:focus-visible {
+            background-color: transparent;
+            background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .18) 0%, rgba(var(--am-accent-27-rgb), .12) 100%);
+        }
+
+        .export-menu-item.item-csv  { color: var(--text-primary); }
+        .export-menu-item.item-xlsx { color: var(--success); }
+        .export-menu-item.item-pdf  { color: var(--danger); }
+
+        /* ── Tooltip for long text ───────────────────────────────────────────────── */
+        .ag-tooltip {
+            /* Brand surface (navy in dark, light card in light) via theme var. */
+            background: var(--bg-secondary) !important;
+            border: 1px solid var(--hairline-strong) !important;
+            color: var(--text-primary) !important;
+            font-size: 11px !important;
+            border-radius: 3px !important;
+            padding: 4px 7px !important;
+            max-width: 480px !important;
+            word-break: break-all !important;
+        }
+    </style>
+</head>
+<body>
+<div id="app">
+
+    <!-- Toolbar -->
+    <div class="toolbar" id="toolbar">
+        <div class="toolbar-sep" id="editSep" style="display:none"></div>
+
+        <button class="btn btn-success" id="btnSaveEdits" style="display:none" title="Save pending edits via API">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <polyline points="20 6 9 17 4 12"/>
+            </svg>
+            Save
+            <span class="pending-pill" id="pendingPill">0</span>
+        </button>
+
+        <button class="btn btn-danger" id="btnDiscardEdits" style="display:none" title="Discard all pending edits">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+            Discard
+        </button>
+
+        <button class="btn btn-danger" id="btnDeleteRows" style="display:none; margin-left:4px" title="Delete selected rows via API">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <path d="M6 7h12" />
+                <path d="M9 7V5h6v2" />
+                <path d="M10 10v8" />
+                <path d="M14 10v8" />
+                <rect x="5" y="7" width="14" height="12" rx="2" />
+            </svg>
+        </button>
+
+        <button class="btn" id="btnAddColumn" style="display:none; margin-left:4px" title="Add a new column">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            Col
+        </button>
+
+        <div class="toolbar-sep"></div>
+
+        <input class="filter-input" id="quickFilter" placeholder="Quick filter rows…" type="text" spellcheck="false">
+
+        <div class="toolbar-spacer"></div>
+
+        <div class="toolbar-sep"></div>
+
+        <button class="btn" id="btnAutoSize" title="Auto-size all columns to fit content">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="5" y1="12" x2="19" y2="12"/>
+                <polyline points="12 5 19 12 12 19"/>
+            </svg>
+            Fit Cols
+        </button>
+
+        <button class="btn" id="btnFitGrid" title="Size columns to fit grid width">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="8" y1="3" x2="8" y2="21"/>
+                <line x1="16" y1="3" x2="16" y2="21"/>
+                <line x1="3" y1="8" x2="21" y2="8"/>
+                <line x1="3" y1="16" x2="21" y2="16"/>
+            </svg>
+            Fit Grid
+        </button>
+
+        <div class="export-wrap" id="exportWrap">
+            <button class="btn btn-blue" id="btnExport" title="Export data">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="14 2 14 8 20 8"/>
+                    <line x1="12" y1="12" x2="12" y2="18"/>
+                    <polyline points="9 15 12 18 15 15"/>
+                </svg>
+                Export
+                <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <polyline points="6 9 12 15 18 9"/>
+                </svg>
+            </button>
+            <div class="export-menu" id="exportMenu">
+                <button class="export-menu-item item-csv" id="btnExportCsv">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                        <polyline points="14 2 14 8 20 8"/>
+                    </svg>
+                    CSV
+                </button>
+                <button class="export-menu-item item-xlsx" id="btnExportExcel">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                        <polyline points="14 2 14 8 20 8"/>
+                    </svg>
+                    Excel (.xlsx)
+                </button>
+                <button class="export-menu-item item-pdf" id="btnExportPdf">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                        <polyline points="14 2 14 8 20 8"/>
+                    </svg>
+                    PDF
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Grid -->
+    <div class="grid-wrap">
+        <div id="myGrid" class="ag-theme-alpine-dark"></div>
+
+        <div class="empty-state" id="emptyState">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+                <rect x="3" y="3" width="18" height="18" rx="2"/>
+                <line x1="3" y1="9" x2="21" y2="9"/>
+                <line x1="3" y1="15" x2="21" y2="15"/>
+                <line x1="9" y1="3" x2="9" y2="21"/>
+                <line x1="15" y1="3" x2="15" y2="21"/>
+            </svg>
+            <span>Waiting for data…</span>
+            <small>Trigger an API call or click Refresh</small>
+        </div>
+
+        <div class="loading-overlay" id="loadingOverlay" style="display:none">
+            <div class="spinner"></div>
+        </div>
+
+        <div class="confirm-overlay" id="confirmOverlay" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+            <div class="confirm-dialog">
+                <h3 id="confirmTitle">Delete selected rows?</h3>
+                <p id="confirmMessage">This action cannot be undone.</p>
+                <div class="confirm-actions">
+                    <button class="btn" id="confirmCancelBtn" type="button">Cancel</button>
+                    <button class="btn btn-danger" id="confirmOkBtn" type="button">Delete</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="confirm-overlay" id="addColOverlay" role="dialog" aria-modal="true">
+            <div class="confirm-dialog">
+                <h3>Add Column</h3>
+                <p style="margin-bottom:10px">Enter a name for the new column:</p>
+                <input type="text" id="addColInput" class="filter-input" style="width:100%;margin-bottom:16px" placeholder="column_name" spellcheck="false">
+                <div class="confirm-actions">
+                    <button class="btn" id="addColCancelBtn" type="button">Cancel</button>
+                    <button class="btn btn-success" id="addColOkBtn" type="button">Add</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Status bar -->
+    <div class="status-bar">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">Ready</span>
+        <span class="status-sep" id="statusSep" style="display:none">·</span>
+        <span id="rowCount" style="display:none"></span>
+        <span class="status-sep" id="statusSep2" style="display:none">·</span>
+        <span id="selCount" style="display:none"></span>
+    </div>
+
+</div>
+
+<script src="index.js"></script>
+</body>
+</html>

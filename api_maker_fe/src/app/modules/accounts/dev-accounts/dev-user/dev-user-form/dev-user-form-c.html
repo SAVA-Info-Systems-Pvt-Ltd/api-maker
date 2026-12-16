@@ -1,0 +1,110 @@
+<div aria-hidden="true" aria-labelledby="idAMDevUsersFormTitle" class="modal" id="idAMDevUsersForm" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+
+                <span id="idAMDevUsersFormTitle">
+                    <ng-container *ngIf="data.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add Developer User</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.VIEW"><i class="far fa-eye text-info fa-fw mr-1"></i> View Developer User</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.EDIT"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Developer User</ng-container>
+                </span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- who the developer is : follows the form as it is typed -->
+                <div class="dlg-hero">
+                    <span class="dlg-avatar" aria-hidden="true">{{ form.get('name').value | initials }}</span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">
+                            <span class="dlg-hero__name" [class.dlg-hero__name--empty]="!form.get('name').value">{{ form.get('name').value || 'New developer' }}</span>
+                            <span class="dlg-pill dlg-pill--info">Developer</span>
+                            <span *ngIf="data.mode === EFormMode.VIEW" class="dlg-pill"><i class="fas fa-lock"></i> Read only</span>
+                        </div>
+                        <div class="dlg-hero__sub">{{ form.get('email').value || 'A workspace of its own on this server' }}</div>
+                    </div>
+                    <div *ngIf="form.get('apiPath').value" class="dlg-hero__side">
+                        <div class="dlg-fact">
+                            <span class="dlg-fact__label">API path</span>
+                            <span class="dlg-fact__value">/{{ form.get('apiPath').value }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <form [formGroup]="form" class="dlg-form" [class.is-view]="data.mode === EFormMode.VIEW" autocomplete="off">
+
+                    <!-- name -->
+                    <div class="dlg-row">
+                        <label class="dlg-label" for="idAMDevUsersFormName">Name <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm" formControlName="name" id="idAMDevUsersFormName" name="name" spellcheck="false" type="text" placeholder="Please provide name" data-dlg-focus/>
+                            <small class="dlg-hint dlg-hint--error">Name is required.</small>
+                        </div>
+                    </div>
+
+                    <!-- email -->
+                    <div class="dlg-row">
+                        <label class="dlg-label" for="idAMDevUsersFormEmail">Email <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm" formControlName="email" id="idAMDevUsersFormEmail" name="email" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide email"/>
+                            <small class="dlg-hint dlg-hint--error">
+                                {{ form.get('email').errors?.required ? 'Email is required.' : 'Please provide a valid email address.' }}
+                            </small>
+                            <small class="dlg-hint">The developer signs in with this email.</small>
+                        </div>
+                    </div>
+
+                    <!-- password -->
+                    <div class="dlg-row" *ngIf="data.mode !== EFormMode.VIEW">
+                        <label class="dlg-label" for="idAMDevUsersFormPassword">
+                            Password <span *ngIf="data.mode === EFormMode.ADD" class="dlg-req">*</span>
+                        </label>
+                        <div class="dlg-field">
+                            <div class="input-group input-group-sm">
+                                <input class="form-control form-control-sm" formControlName="password" id="idAMDevUsersFormPassword" name="password" spellcheck="false"
+                                       [type]="showPassword ? 'text' : 'password'" autocomplete="new-password" placeholder="Please provide password"/>
+                                <span (click)="showPassword = !showPassword" (keydown.enter)="showPassword = !showPassword"
+                                      class="input-group-text input-pwd-toggle pl-3 pr-3 pt-0 pb-0 cursor-pointer" role="button" tabindex="0"
+                                      [pTooltip]="showPassword ? 'Hide password' : 'Show password'" tooltipPosition="top">
+                                    <i class="fas fa-fw" [ngClass]="showPassword ? 'fa-eye-slash' : 'fa-eye'"></i>
+                                </span>
+                            </div>
+                            <small class="dlg-hint dlg-hint--error">Password must be 4–40 characters.</small>
+                            <small *ngIf="data.mode === EFormMode.ADD" class="dlg-hint">4–40 characters.</small>
+                            <small *ngIf="data.mode === EFormMode.EDIT" class="dlg-hint">Leave blank to keep the current password.</small>
+                        </div>
+                    </div>
+
+                    <!-- apiPath -->
+                    <div class="dlg-row">
+                        <label class="dlg-label" for="idAMDevUsersFormApiPath">API Path <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm font-monospaced" formControlName="apiPath" id="idAMDevUsersFormApiPath" name="apiPath" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide API path"/>
+                            <small class="dlg-hint dlg-hint--error">API path must be 3–45 letters, digits, underscores or hyphens.</small>
+                            <small *ngIf="!isApiPathChanged" class="dlg-hint">Part of every API URL of this developer, e.g. <span class="dlg-mono">/api/gen/<b>{{ form.get('apiPath').value || 'user_path' }}</b>/…</span></small>
+                            <small *ngIf="isApiPathChanged" class="dlg-hint dlg-hint--warn">
+                                <i class="fas fa-exclamation-triangle fa-fw"></i> Every API URL of this developer changes with it.
+                            </small>
+                        </div>
+                    </div>
+
+                </form>
+
+            </div>
+            <div class="modal-footer">
+                <app-dlg-status [form]="form" [mode]="data.mode" [labels]="{ name: 'Name', email: 'Email', password: 'Password', apiPath: 'API Path' }"></app-dlg-status>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button *ngIf="data.mode !== EFormMode.VIEW" (click)="save()" [disabled]="form.invalid" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default>
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="data.mode === EFormMode.ADD">Save User</span>
+                    <span *ngIf="data.mode ===  EFormMode.EDIT">Update User</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

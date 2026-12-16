@@ -1,0 +1,8 @@
+node_modules/
+# Written by npm run env:supabase / env:api-maker : URLs and keys of a local stack.
+.env.test.local
+# Secrets of the functions for a local run (copied from supabase/functions/.env.example).
+supabase/functions/.env
+# Supabase CLI state.
+supabase/.temp/
+supabase/.branches/

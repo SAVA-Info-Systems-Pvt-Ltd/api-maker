@@ -1,0 +1,197 @@
+<div aria-hidden="true" [attr.aria-labelledby]="modalId + 'Title'" class="modal" id="{{modalId}}" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-full" role="document">
+        <div class="modal-content">
+
+            <!-- Header -->
+            <div class="modal-header">
+                <span id="{{modalId}}Title">
+                    <i class="fas fa-compress-arrows-alt text-info fa-fw mr-2"></i>
+                    {{ isInstance ? 'Compact Instance' : 'Compact Database' }}
+                    <span class="dlg-name">{{ isInstance ? payload?.instanceName : payload?.database }}</span>
+                </span>
+                <button aria-label="Close" class="close mb-0" type="button" (click)="hideModal()">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+
+            <!-- Body -->
+            <div class="modal-body p-0">
+
+                <!-- Summary strip -->
+                <div class="dlg-stats compact-summary border-bottom">
+                    <div class="dlg-stat" *ngIf="isInstance">
+                        <div class="dlg-stat__label">Databases</div>
+                        <div class="dlg-stat__value">{{ databaseCount }}</div>
+                    </div>
+                    <div class="dlg-stat">
+                        <div class="dlg-stat__label">Collections</div>
+                        <div class="dlg-stat__value">{{ rows.length }}</div>
+                    </div>
+                    <div class="dlg-stat">
+                        <div class="dlg-stat__label">Storage Before</div>
+                        <div class="dlg-stat__value">{{ formatBytes(report?.totalStorageSizeBefore) }}</div>
+                    </div>
+                    <div class="dlg-stat" [class.dlg-stat--off]="!isCompacted">
+                        <div class="dlg-stat__label">Storage After</div>
+                        <div class="dlg-stat__value">{{ isCompacted ? formatBytes(report?.totalStorageSizeAfter) : '—' }}</div>
+                    </div>
+                    <div class="dlg-stat" [class.dlg-stat--off]="!isCompacted" [class.dlg-stat--ok]="isCompacted">
+                        <div class="dlg-stat__label">Space Freed</div>
+                        <div class="dlg-stat__value" *ngIf="isCompacted">
+                            {{ formatBytes(report?.totalFreedBytes) }} ({{ report?.totalFreedPercentage }}%)
+                        </div>
+                        <div class="dlg-stat__value" *ngIf="!isCompacted">—</div>
+                    </div>
+                    <div class="dlg-stat" *ngIf="isCompacted">
+                        <div class="dlg-stat__label">Result</div>
+                        <div class="dlg-stat__value">
+                            <span class="text-success">{{ report?.compactedCount }} done</span>
+                            <span class="text-danger ml-2" *ngIf="report?.failedCount">{{ report?.failedCount }} failed</span>
+                            <span class="text-muted ml-2" *ngIf="report?.skippedCount">{{ report?.skippedCount }} skipped</span>
+                        </div>
+                    </div>
+                    <div class="dlg-stat" *ngIf="isCompacted">
+                        <div class="dlg-stat__label">Duration</div>
+                        <div class="dlg-stat__value">{{ formatDuration(report?.durationMS) }}</div>
+                    </div>
+                </div>
+
+                <!-- the databases of an instance skipped or failed as a whole -->
+                <div class="compact-notes border-bottom" *ngIf="noticedDatabases.length">
+                    <div *ngFor="let db of noticedDatabases" class="dlg-note mt-0" [class.dlg-note--bad]="db.success === false">
+                        <i class="fas fa-fw" [class.fa-ban]="!!db.skippedReason" [class.fa-exclamation-triangle]="!db.skippedReason"></i>
+                        <span><b>{{ db.name }}</b> : {{ db.skippedReason || db.error }}</span>
+                    </div>
+                </div>
+
+                <div class="d-flex overflow-hidden" [style.height]="noticedDatabases.length ? 'calc(100vh - 236px - ' + notesHeight + 'px)' : 'calc(100vh - 236px)'">
+
+                    <!-- ── Left panel : before compact ── -->
+                    <div class="w-50 border-right d-flex flex-column overflow-hidden">
+                        <div class="compact-panel-header d-flex align-items-center px-2 border-bottom text-uppercase text-muted">
+                            <i class="fas fa-database fa-fw mr-1"></i> Before Compact
+                        </div>
+
+                        <div class="flex-grow-1 overflow-hidden">
+                            <p-table styleClass="p-datatable-striped g-table"
+                                     [dataKey]="gridKey"
+                                     [scrollable]="true"
+                                     scrollHeight="flex"
+                                     [value]="rows">
+                                <ng-template pTemplate="header">
+                                    <tr>
+                                        <th *ngIf="isInstance" style="width: 150px;">Database</th>
+                                        <th>Collection</th>
+                                        <th class="text-right" style="width: 90px;">Docs</th>
+                                        <th class="text-right" style="width: 100px;">Data</th>
+                                        <th class="text-right" style="width: 100px;">Storage</th>
+                                        <th class="text-right" style="width: 100px;" pTooltip="Storage already reclaimable inside the collection files." tooltipPosition="top">Reusable</th>
+                                    </tr>
+                                </ng-template>
+                                <ng-template pTemplate="body" let-dataItem>
+                                    <tr>
+                                        <td *ngIf="isInstance" class="word-break-all text-muted">{{ dataItem.database }}</td>
+                                        <td class="word-break-all">
+                                            {{ dataItem.name }}
+                                            <i *ngIf="dataItem.skippedReason" class="fas fa-ban fa-fw text-muted ml-1"
+                                               [pTooltip]="dataItem.skippedReason" tooltipPosition="top"></i>
+                                        </td>
+                                        <td class="text-right text-monospace small">{{ dataItem.documentCount }}</td>
+                                        <td class="text-right text-monospace small">{{ formatBytes(dataItem.dataSize) }}</td>
+                                        <td class="text-right text-monospace small">{{ formatBytes(dataItem.storageSizeBefore) }}</td>
+                                        <td class="text-right text-monospace small text-muted">{{ formatBytes(dataItem.freeStorageSizeBefore) }}</td>
+                                    </tr>
+                                </ng-template>
+                                <ng-template pTemplate="emptymessage">
+                                    <tr>
+                                        <td [attr.colspan]="isInstance ? 6 : 5" class="text-center text-muted small p-3">
+                                            {{ loading.stats ? 'Loading collections...' : (isInstance ? 'No collections found in the databases of this instance.' : 'No collections found in this database.') }}
+                                        </td>
+                                    </tr>
+                                </ng-template>
+                            </p-table>
+                        </div>
+                    </div>
+
+                    <!-- ── Right panel : after compact ── -->
+                    <div class="w-50 d-flex flex-column overflow-hidden">
+                        <div class="compact-panel-header d-flex align-items-center px-2 border-bottom text-uppercase text-muted">
+                            <i class="fas fa-compress-arrows-alt fa-fw mr-1"></i> After Compact
+                        </div>
+
+                        <!-- Not run yet -->
+                        <div class="flex-grow-1" *ngIf="!isCompacted">
+                            <div class="dlg-empty dlg-empty--center">
+                                <span class="dlg-empty__ico"><i class="fas fa-compress-arrows-alt"></i></span>
+                                <div class="dlg-empty__title">Not compacted yet</div>
+                                <div class="dlg-empty__sub">
+                                    Press <b class="text-info">Compact</b> to rewrite every collection of {{ isInstance ? 'every database of this instance' : 'this database' }} and release unused disk space.<br>
+                                    The report of freed space per collection will appear here.
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flex-grow-1 overflow-hidden" *ngIf="isCompacted">
+                            <p-table styleClass="p-datatable-striped g-table"
+                                     [dataKey]="gridKey"
+                                     [scrollable]="true"
+                                     scrollHeight="flex"
+                                     [value]="rows">
+                                <ng-template pTemplate="header">
+                                    <tr>
+                                        <th *ngIf="isInstance" style="width: 150px;">Database</th>
+                                        <th>Collection</th>
+                                        <th class="text-right" style="width: 100px;">Storage</th>
+                                        <th class="text-right" style="width: 100px;">Freed</th>
+                                        <th class="text-right" style="width: 90px;">Freed %</th>
+                                        <th style="width: 42px;"></th>
+                                    </tr>
+                                </ng-template>
+                                <ng-template pTemplate="body" let-dataItem>
+                                    <tr>
+                                        <td *ngIf="isInstance" class="word-break-all text-muted">{{ dataItem.database }}</td>
+                                        <td class="word-break-all">{{ dataItem.name }}</td>
+                                        <td class="text-right text-monospace small">{{ formatBytes(dataItem.storageSizeAfter) }}</td>
+                                        <td class="text-right text-monospace small" [class.text-success]="dataItem.freedBytes > 0">{{ formatBytes(dataItem.freedBytes) }}</td>
+                                        <td class="text-right text-monospace small" [class.text-success]="dataItem.freedBytes > 0">{{ dataItem.freedPercentage || 0 }}%</td>
+                                        <td class="text-center">
+                                            <i *ngIf="dataItem.skippedReason" class="fas fa-ban fa-fw text-muted"
+                                               [pTooltip]="dataItem.skippedReason" tooltipPosition="top"></i>
+                                            <i *ngIf="!dataItem.skippedReason && dataItem.success === false" class="fas fa-exclamation-triangle fa-fw text-danger"
+                                               [pTooltip]="dataItem.error" tooltipPosition="top"></i>
+                                            <i *ngIf="!dataItem.skippedReason && dataItem.success" class="fas fa-check fa-fw text-success"></i>
+                                        </td>
+                                    </tr>
+                                </ng-template>
+                            </p-table>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="modal-footer py-2">
+                <span class="dlg-foot dlg-foot--warn" role="status" *ngIf="loading.compact">
+                    <i class="fas fa-spinner fa-spin fa-fw"></i> <span>Compacting collections, please keep this dialog open...</span>
+                </span>
+                <span class="dlg-foot" role="status" *ngIf="!loading.compact && isCompacted">
+                    <i class="fas fa-check fa-fw"></i> <span>Compacted : the right side shows what each collection gave back.</span>
+                </span>
+                <button class="btn btn-sm btn-secondary mr-2" type="button" (click)="hideModal()" [disabled]="loading.compact">
+                    <i class="fas fa-times text-danger fa-fw mr-1"></i> Close
+                </button>
+                <button class="btn btn-sm btn-primary"
+                        type="button"
+                        sava-no-dbl-click
+                        [disabled]="loading.stats || loading.compact || !rows.length"
+                        (click)="compactConfirm()">
+                    <i class="fas fa-compress-arrows-alt text-success fa-fw mr-1"></i>
+                    <span>{{ isCompacted ? 'Compact Again' : 'Compact' }}</span>
+                </button>
+            </div>
+
+            <p-progressSpinner *ngIf="loading.stats || loading.compact" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

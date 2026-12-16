@@ -1,0 +1,20 @@
+{
+    "name": "api-maker-local-client-source",
+    "version": "4.7.0",
+    "private": true,
+    "description": "The source of the local client of API Maker. The server carries it bundled (crates/am-core/assets/standalone/localClient.js).",
+    "scripts": {
+        "test": "jest",
+        "check": "tsc --noEmit -p tsconfig.json"
+    },
+    "engines": {
+        "node": ">=22.0.0"
+    },
+    "devDependencies": {
+        "@types/jest": "30.0.0",
+        "@types/node": "26.6.5",
+        "jest": "30.5.2",
+        "ts-jest": "29.4.14",
+        "typescript": "6.0.3"
+    }
+}

@@ -1,0 +1,11 @@
+# Written by `api-maker supabase import` : the changes of public.tasks, as Supabase Realtime sends them. API Maker's own
+# WebSocket clients hear them too ; the code beside this file says who may.
+name: supabase/realtime/public/tasks
+guid: 01M9V4SKJMXC5QSBKAEDJHRTV0
+apiCategory: WEB_SOCKET_EVENT
+authProviders:
+  - supabase
+versions:
+  - name: Original
+    version: "-1"
+    isActive: true

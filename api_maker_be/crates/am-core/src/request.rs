@@ -1,0 +1,484 @@
+//! A request, and what is known about it while it is answered.
+
+use std::sync::Arc;
+
+use am_value::js::value::to_text;
+use bson::{Bson, Document};
+
+use crate::consts::{AccessType, ApiCategory, InstanceApi, header};
+use crate::engine::{Engine, Family};
+use crate::error::ResponseError;
+use crate::instance::hooks::{Coded, Hooks};
+use crate::saving::{SavedRows, Transactions};
+
+/// A request for an API, the way the HTTP server hands it over : everything is read and parsed already.
+#[derive(Debug, Clone, Default)]
+pub struct ApiRequest {
+    /// `GET`, `POST`, ... in upper case.
+    pub method: String,
+    /// Path and query as they were sent.
+    pub url: String,
+    /// The headers, names in lower case.
+    pub headers: Document,
+    /// The parts of the path the route names.
+    pub params: Document,
+    /// The query string, parsed : texts, and arrays of texts for names written more than once.
+    pub query: Bson,
+    /// The body. `Bson::Undefined` when there is none.
+    pub body: Bson,
+    /// What API Maker knows about a request it makes itself.
+    pub internals: Internals,
+    /// The id of the request : the one of its `x-am-request-id` header, or a new one.
+    pub request_id: String,
+    /// When the request arrived, in milliseconds since 1970.
+    pub request_time: i64,
+    /// The address of the caller.
+    pub remote_ip: String,
+    /// The place the code runs in which made this request, for a call of code (`g.sys`) : what has to happen
+    /// where the code is, is asked of it.
+    pub there: Option<Arc<dyn am_sandbox::There>>,
+    /// The files of a form of several parts sent to a custom API, by their fields (`req.files` of multer) : written
+    /// to the folder of the uploads already.
+    pub files: Option<Document>,
+    /// The request came inside the encrypted channel of the admin panel (`/api/secure/request` of the server) : what
+    /// the panel sends plain there, a request from elsewhere sends encrypted with `passCommunication` (a password,
+    /// the code of a secret), and what goes back to it plain too.
+    pub secure: bool,
+}
+
+impl ApiRequest {
+    /// The id the API calls of the request are tracked under, see [`crate::cycle::id_of`].
+    #[must_use]
+    pub fn cycle_id(&self) -> std::borrow::Cow<'_, str> {
+        crate::cycle::id_of(&self.internals, &self.request_id)
+    }
+
+    /// The value of a header.
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get_str(name).ok()
+    }
+
+    /// Whether a header says `true`, in any case (`getHeaderValueAsBoolean`).
+    #[must_use]
+    pub fn header_is_true(&self, name: &str) -> bool {
+        header_is_true(&self.headers, name)
+    }
+
+    /// The value of a header, when it is not empty (`getHeaderValueAsString`).
+    #[must_use]
+    pub fn header_or<'a>(&'a self, name: &str, default: &'a str) -> &'a str {
+        self.header(name).filter(|value| !value.is_empty()).unwrap_or(default)
+    }
+
+    /// `x-am-meta` is for the admin panel only : the meta data of an answer (the time the call took, what ran its code
+    /// and on which server, the groups which let the caller in) is given to its page of API testing, which sends
+    /// inside its encrypted channel ([`ApiRequest::secure`]) with the token of an administrator
+    /// ([`Internals::is_fe_request`]). The header of any other caller is taken out of the request : the API answers
+    /// it as if it had not asked, and its code runs as it runs for any caller. What the header says was validated
+    /// before, for every caller.
+    pub fn meta_for_the_panel_only(&mut self) {
+        if !(self.secure && self.internals.is_fe_request) {
+            self.headers.remove(header::META);
+        }
+    }
+
+    /// A parameter of the path.
+    #[must_use]
+    pub fn param(&self, name: &str) -> Option<&str> {
+        self.params.get_str(name).ok()
+    }
+}
+
+/// Whether a header says `true`, in any case.
+#[must_use]
+pub fn header_is_true(headers: &Document, name: &str) -> bool {
+    headers.get(name).is_some_and(|value| to_text(value).eq_ignore_ascii_case("true"))
+}
+
+/// What API Maker notes about a request while it handles it, and hands on to the requests it makes itself
+/// (`IAMInternals`).
+#[derive(Debug, Clone, Default)]
+pub struct Internals {
+    /// The request comes from the admin panel : its `authorization` header is the one of an administrator.
+    pub is_fe_request: bool,
+    /// API Maker calls the API itself, to fill references or to check a value.
+    pub is_internal_api_call: bool,
+    /// The hooks of the API are not run.
+    pub skip_hook_execution: bool,
+    /// The caller was checked before : the API does not ask who calls.
+    pub skip_api_access_check: bool,
+    /// `false` for a call made by code of the account, not by its user.
+    pub is_api_request_from_user: Option<bool>,
+    /// The id of the run of code from the admin panel this request belongs to.
+    pub code_exec_id: Option<String>,
+    /// The rows the request this call belongs to saved and changed so far : a call which saves a row of
+    /// another table on the way adds what it did.
+    pub transactions: Option<Arc<Transactions>>,
+    /// The row each table got last on the way of one row of a master save.
+    pub saved: Option<Arc<SavedRows>>,
+    /// What the code of this request logs is kept by who made the request : the code which called it and keeps its
+    /// own logs, or a request of the admin panel it was made for.
+    pub caller_keeps_logs: bool,
+    /// The code which made the call reads plain JSON (a page of an SSR website) : rows which are written for it
+    /// straight from what the database sends are written as JSON has them.
+    pub plain_code: bool,
+    /// The rows of a stream go to code which takes them written already, in this form of JSON
+    /// ([`crate::instance::stream::Rows::form`]) : they are written in it once, straight from what the database
+    /// sends when it can, unless something changes them on the way. `None` : they go to it as values.
+    pub code_rows: Option<am_value::json::raw::Form>,
+    /// API Maker makes this call while it answers an outside caller (a person, an application, the admin panel),
+    /// not code of the account : the calls it makes for the request carry the mark on ([`Internals::within`]). A call
+    /// which reads or writes rows of a table for that caller (the rows a `deep` brings, the rows a master save reads
+    /// and changes) runs the hooks of the table and is checked as the caller is ([`Internals::as_the_caller`]).
+    pub for_caller: bool,
+    /// The body of a request to a custom API, as it came : kept for an API which asks for it (`keepRawBody`), which
+    /// reads it as `g.req.rawBody` ; let go for any other. The bytes the request was read into, never a copy. A call
+    /// made for the request never gets it.
+    pub raw_body: Option<bytes::Bytes>,
+}
+
+impl Internals {
+    /// Whether the request is answered for an outside caller : it came from outside, or API Maker makes it for a
+    /// request which did. The requests of code do not : code runs under its own rules.
+    #[must_use]
+    pub fn serves_a_caller(&self) -> bool {
+        self.for_caller || (!self.is_internal_api_call && self.is_api_request_from_user != Some(false))
+    }
+
+    /// Whether this call reads or writes rows for an outside caller, in its place : it is the caller's own, so the
+    /// hooks of its table run (its row scoping), and an API closed to the outside (`NO_ACCESS`) stays closed to it.
+    #[must_use]
+    pub fn as_the_caller(&self) -> bool {
+        self.for_caller && self.is_internal_api_call && !self.skip_hook_execution
+    }
+
+    /// What a call API Maker makes to read or write rows of a table for a request is : one of its own, which skips
+    /// the hooks of that table, made for code or for API Maker itself (made for code, it then runs them as the code
+    /// asked for its own call, [`Internals::within`]) ; or, for a request which serves an outside caller, the
+    /// caller's own ([`Internals::as_the_caller`]) : a person who may read only their rows reads no other rows
+    /// through a `deep` or a master save than through the APIs of the table.
+    #[must_use]
+    pub fn of_rows_for(request: &Self) -> Self {
+        let caller = request.serves_a_caller();
+        Self { is_internal_api_call: true, skip_hook_execution: !caller, for_caller: caller, ..Self::default() }
+    }
+
+    /// What API Maker knows about a call it makes for a request, given what it knows about the request. A
+    /// request which is a call of code hands that on : the call is one of code too, whatever it was made as
+    /// (nobody is asked who calls, the hooks run as they do for the request, and it is no call API Maker keeps
+    /// to itself). In the Node.js backend the mark of a call of code is among the headers of the request, every
+    /// call made for the request gets those headers, and what the mark says wins
+    /// (`getInternalsFromSandboxRequest`).
+    #[must_use]
+    pub fn within(self, request: &Self) -> Self {
+        let caller_keeps_logs = self.caller_keeps_logs || request.caller_keeps_logs || request.is_fe_request;
+        if request.is_api_request_from_user != Some(false) {
+            let for_caller = self.for_caller || request.serves_a_caller();
+            return Self { caller_keeps_logs, for_caller, ..self };
+        }
+        Self {
+            is_internal_api_call: false,
+            skip_api_access_check: true,
+            is_api_request_from_user: Some(false),
+            skip_hook_execution: request.skip_hook_execution,
+            caller_keeps_logs,
+            ..self
+        }
+    }
+}
+
+/// What an API is, for the request (`ISupportedAPI`, the part requests use).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Api {
+    /// `SCHEMA_GET_BY_ID`
+    pub id: String,
+    /// `Get by id - schema`
+    pub name: String,
+    /// `instance:database:collection:SCHEMA_GET_BY_ID`
+    pub unique_id: String,
+    /// `instance:database:collection`
+    pub collection_id: String,
+    /// `SCHEMA` or `GEN`
+    pub schema_type: &'static str,
+    /// Whether it changes data.
+    pub modifies_data: bool,
+    /// Who may call it.
+    pub access_type: AccessType,
+    /// The instance, database and collection it works on.
+    pub instance_name: String,
+    #[allow(missing_docs, reason = "see instance_name")]
+    pub database_name: String,
+    #[allow(missing_docs, reason = "see instance_name")]
+    pub collection_name: String,
+    /// The path of the API below the kind of API, with the names of its parameters.
+    pub url: String,
+    /// The method it answers.
+    pub request_method: &'static str,
+}
+
+/// The API user of the token of a request, with its groups.
+#[derive(Debug, Clone)]
+pub struct ApiUser {
+    /// The document of the API user.
+    pub document: Arc<Document>,
+    /// The documents of its groups.
+    pub groups: Arc<[Arc<Document>]>,
+}
+
+/// What is known about a request whatever kind of API it is for (`IAMRequestData`, the part every API shares).
+#[derive(Debug)]
+pub struct Common {
+    /// The category of the API.
+    pub api_category: ApiCategory,
+    /// The default secret of the account.
+    pub secret: Option<Arc<Document>>,
+    /// What API Maker noted about the request.
+    pub internals: Internals,
+    /// `executionTime` and `executionTimeMS` of the answer.
+    pub meta: Document,
+    /// The caller asked for the meta data of the answer.
+    pub is_having_meta_header: bool,
+    /// The parameters of the path, as the request goes on : the database is named `dbEnvironment` (as the caller
+    /// named it) and `dbUser` (the real one), the collection carries its schema for PostgreSQL.
+    pub base_params: Document,
+    /// The account.
+    pub user: Arc<Document>,
+    /// The API.
+    pub api: Api,
+    /// The API user of the token.
+    pub api_user: Option<ApiUser>,
+    /// The settings of the API, merged from the ones of the API, of its collection and of its database.
+    pub api_settings: Arc<Document>,
+    /// Who may call the API.
+    pub api_access_type: AccessType,
+    /// Answers are kept in the cache.
+    pub is_caching_enabled: bool,
+    /// The key the answer of the request is kept under, when answers of the API are kept.
+    pub cache_key: Option<String>,
+    /// When the request arrived, in milliseconds since 1970.
+    pub request_time: i64,
+    /// The id of the request.
+    pub request_id: String,
+    /// `auth` of the request, for the code of the account : who the caller is.
+    pub auth: Document,
+    /// The time the database took, in milliseconds.
+    pub db_query_execution_time_ms: i64,
+    /// A statement which writes was sent to the database of the request. From then on the request is answered
+    /// by this backend, whatever happens : another one would write once more.
+    pub wrote: bool,
+    /// The hooks of the API.
+    pub hooks: Hooks,
+    /// What the code of the account left behind while the request was answered.
+    pub code: Coded,
+    /// Where the functions of schemas run for the request (`validatorFun`, `conversionFun`, `defaultFun`).
+    pub functions: crate::functions::Place,
+}
+
+impl Common {
+    /// What API Maker knows when it works for an account on its own, outside a request (the security report, the
+    /// loops) : the account, and nothing of a caller.
+    #[must_use]
+    pub fn of_account(user: Arc<Document>) -> Self {
+        let api_path = user.get_str("apiPath").unwrap_or_default().to_owned();
+        Self {
+            api_category: crate::consts::ApiCategory::SystemApis,
+            secret: None,
+            internals: Internals { skip_api_access_check: true, ..Internals::default() },
+            meta: Document::new(),
+            is_having_meta_header: false,
+            base_params: bson::doc! { "apiPath": api_path },
+            user,
+            api: Api {
+                id: String::new(),
+                name: String::new(),
+                unique_id: String::new(),
+                collection_id: String::new(),
+                schema_type: "",
+                modifies_data: false,
+                access_type: AccessType::NoAccess,
+                instance_name: String::new(),
+                database_name: String::new(),
+                collection_name: String::new(),
+                url: String::new(),
+                request_method: "POST",
+            },
+            api_user: None,
+            api_settings: Arc::default(),
+            api_access_type: AccessType::NoAccess,
+            is_caching_enabled: false,
+            cache_key: None,
+            request_time: crate::instance::now_millis(),
+            request_id: uuid::Uuid::new_v4().to_string(),
+            auth: Document::new(),
+            db_query_execution_time_ms: 0,
+            wrote: false,
+            hooks: Hooks::default(),
+            code: Coded::default(),
+            functions: crate::functions::Place::of(None),
+        }
+    }
+
+    /// The id the API calls of the request are tracked under, see [`crate::cycle::id_of`].
+    #[must_use]
+    pub fn cycle_id(&self) -> std::borrow::Cow<'_, str> {
+        crate::cycle::id_of(&self.internals, &self.request_id)
+    }
+
+    /// The id of the account.
+    #[must_use]
+    pub fn user_id(&self) -> Option<bson::oid::ObjectId> {
+        self.user.get_object_id("_id").ok()
+    }
+
+    /// A parameter of the path.
+    #[must_use]
+    pub fn base_param(&self, name: &str) -> &str {
+        self.base_params.get_str(name).unwrap_or_default()
+    }
+}
+
+/// Everything known about a request of an API of a table : what every API shares, and its table.
+#[derive(Debug)]
+pub struct AmData {
+    /// What is known about the request whatever kind of API it is for.
+    pub common: Common,
+    /// The API.
+    pub kind: InstanceApi,
+    /// The schema of the table, for a request below `/api/schema`.
+    pub schema: Option<Arc<Document>>,
+    /// The instance.
+    pub instance: Arc<Document>,
+    /// The kind of database of the instance.
+    pub engine: Arc<dyn Engine>,
+    /// Errors found while references were filled.
+    pub deep_errors: Vec<ResponseError>,
+    /// The answer goes to the caller of the HTTP request as it is written : not to code of the account, not to
+    /// another API. Rows can then be written straight from what the database sent.
+    pub to_caller: bool,
+    /// The answer goes to code of the account (`g.sys.db.*`) : rows can be written straight from what the
+    /// database sent, in the form of the runner of the code.
+    pub to_code: bool,
+    /// The rows of the answer, written as JSON already : the `data` of the envelope is `null` meanwhile.
+    pub rendered: Option<crate::response::Rendered>,
+    /// The places of the answer `deep` filled, for an answer written as YAML.
+    pub fills: crate::instance::fills::Fills,
+}
+
+impl AmData {
+    /// The family of the database of the instance.
+    #[must_use]
+    pub fn family(&self) -> Family {
+        self.engine.family()
+    }
+
+    /// Whether the database of the instance is one of documents.
+    #[must_use]
+    pub fn is_documents(&self) -> bool {
+        self.family() == Family::Documents
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bson::doc;
+
+    #[test]
+    fn a_call_made_for_a_call_of_code_is_a_call_of_code() {
+        let internal = || Internals { is_internal_api_call: true, skip_hook_execution: true, ..Internals::default() };
+        // For a request which arrived, a call stays what it was made as.
+        let made = internal().within(&Internals::default());
+        assert!(made.is_internal_api_call && made.skip_hook_execution && !made.skip_api_access_check);
+        // For a call of code : nobody is asked who calls, and the hooks run as they do for that call.
+        let of_code =
+            Internals { skip_api_access_check: true, is_api_request_from_user: Some(false), ..Internals::default() };
+        let made = internal().within(&of_code);
+        assert!(!made.is_internal_api_call && made.skip_api_access_check && !made.skip_hook_execution);
+        assert_eq!(made.is_api_request_from_user, Some(false));
+        let made = Internals::default().within(&Internals { skip_hook_execution: true, ..of_code });
+        assert!(made.skip_hook_execution && made.skip_api_access_check);
+    }
+
+    /// The rows API Maker reads and writes for a request of an outside caller (a `deep`, a master save) are read and
+    /// written as the caller : the hooks of their table run and the call is not let in as API Maker's own. For code,
+    /// a call of its own whose hooks run as the code asked for its own call (`skipHookRunning`) ; for API Maker
+    /// itself, a call of its own without the hooks.
+    #[test]
+    fn rows_read_for_an_outside_caller_are_read_as_the_caller() {
+        // A request which arrived from outside : a person, an application, the admin panel.
+        let arrived = Internals::default();
+        assert!(arrived.serves_a_caller() && !arrived.as_the_caller());
+        let rows = Internals::of_rows_for(&arrived).within(&arrived);
+        assert!(rows.is_internal_api_call && !rows.skip_hook_execution && rows.for_caller && rows.as_the_caller());
+        // The calls made for such a request carry the mark on : the rows a call of its own reads for it, its own
+        // table again (the rows a remove by query gives back), are read for the caller too.
+        let own = Internals { is_internal_api_call: true, skip_hook_execution: true, ..Internals::default() }
+            .within(&arrived);
+        assert!(own.for_caller && own.serves_a_caller() && !own.as_the_caller(), "its own table : no hooks again");
+        let rows = Internals::of_rows_for(&own).within(&own);
+        assert!(rows.as_the_caller() && !rows.skip_hook_execution);
+        // A call of code : the rows are read as code reads them, the hooks as that call says.
+        let of_code =
+            Internals { skip_api_access_check: true, is_api_request_from_user: Some(false), ..Internals::default() };
+        assert!(!of_code.serves_a_caller());
+        let rows = Internals::of_rows_for(&of_code).within(&of_code);
+        assert!(!rows.for_caller && !rows.as_the_caller() && rows.skip_api_access_check && !rows.skip_hook_execution);
+        let rows = Internals::of_rows_for(&of_code).within(&Internals { skip_hook_execution: true, ..of_code.clone() });
+        assert!(rows.skip_hook_execution && !rows.as_the_caller());
+        // A call API Maker makes for itself, not for a request : its own, without the hooks.
+        let itself = Internals { is_internal_api_call: true, skip_hook_execution: true, ..Internals::default() };
+        assert!(!itself.serves_a_caller());
+        let rows = Internals::of_rows_for(&itself);
+        assert!(rows.skip_hook_execution && !rows.for_caller && !rows.as_the_caller());
+    }
+
+    #[test]
+    fn a_call_made_for_a_request_whose_logs_are_kept_keeps_its_own() {
+        let internal = || Internals { is_internal_api_call: true, ..Internals::default() };
+        assert!(!internal().within(&Internals::default()).caller_keeps_logs);
+        // The admin panel reads what the code of its request logged, and the code of the calls made for it.
+        assert!(internal().within(&Internals { is_fe_request: true, ..Internals::default() }).caller_keeps_logs);
+        // Code which keeps its logs keeps the ones of the calls made for its own calls.
+        let of_code =
+            Internals { is_api_request_from_user: Some(false), caller_keeps_logs: true, ..Internals::default() };
+        assert!(internal().within(&of_code).caller_keeps_logs);
+        assert!(Internals { caller_keeps_logs: true, ..internal() }.within(&Internals::default()).caller_keeps_logs);
+    }
+
+    use super::*;
+
+    #[test]
+    fn headers_are_read_as_javascript_reads_them() {
+        let request = ApiRequest {
+            headers: doc! { "x-am-meta": "TRUE", "x-empty": "", "x-n": 5, "a": "b" },
+            ..ApiRequest::default()
+        };
+        assert!(request.header_is_true("x-am-meta"));
+        assert!(!request.header_is_true("a"));
+        assert!(!request.header_is_true("missing"));
+        assert_eq!(request.header("a"), Some("b"));
+        assert_eq!(request.header("x-n"), None);
+        assert_eq!(request.header_or("x-empty", "DEFAULT"), "DEFAULT");
+        assert_eq!(request.header_or("a", "DEFAULT"), "b");
+    }
+
+    /// `x-am-meta` stays on a request of the admin panel only : inside its encrypted channel, with the token of an
+    /// administrator. A caller who has one of the two and not the other is any caller.
+    #[test]
+    fn only_the_admin_panel_keeps_the_meta_header() {
+        let kept = |secure: bool, of_the_panel: bool| {
+            let mut request = ApiRequest {
+                headers: doc! { "x-am-meta": "true", "a": "b" },
+                internals: Internals { is_fe_request: of_the_panel, ..Internals::default() },
+                secure,
+                ..ApiRequest::default()
+            };
+            request.meta_for_the_panel_only();
+            request.headers
+        };
+        assert_eq!(kept(true, true), doc! { "x-am-meta": "true", "a": "b" });
+        for (secure, of_the_panel) in [(false, false), (true, false), (false, true)] {
+            assert_eq!(kept(secure, of_the_panel), doc! { "a": "b" }, "secure {secure}, of the panel {of_the_panel}");
+        }
+    }
+}

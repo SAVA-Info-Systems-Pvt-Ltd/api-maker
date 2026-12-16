@@ -1,0 +1,12 @@
+[
+    {"id": 201, "country_id": 301, "state_name": 'GUJARAT'},
+    {"id": 202, "country_id": 301, "state_name": 'KERALA'},
+    {"id": 203, "country_id": 301, "state_name": 'PUNJAB'},
+    {"id": 204, "country_id": 302, "state_name": 'ARIZONA'},
+    {"id": 205, "country_id": 302, "state_name": 'MINNESOTA'},
+    {"id": 206, "country_id": 302, "state_name": 'NORTH CAROLINA'},
+    {"id": 207, "country_id": 303, "state_name": 'AICHI'},
+    {"id": 208, "country_id": 303, "state_name": 'MIE'},
+    {"id": 209, "country_id": 303, "state_name": 'MIYAGI'},
+    {"id": 210, "country_id": 303, "state_name": 'GUNMA'},
+]

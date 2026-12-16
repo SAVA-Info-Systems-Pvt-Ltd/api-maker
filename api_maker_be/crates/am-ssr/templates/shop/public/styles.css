@@ -1,0 +1,43 @@
+/* What the shop adds to Bootstrap (libraries.json). Bootstrap's variables : https://getbootstrap.com/docs/5.3/customize/css-variables/ */
+
+:root {
+    --bs-primary: #4f46e5;
+    --bs-primary-rgb: 79, 70, 229;
+    --bs-link-color: #4f46e5;
+    --bs-link-color-rgb: 79, 70, 229;
+    --bs-link-hover-color: #4338ca;
+    --bs-border-radius: 0.75rem;
+}
+
+.btn-primary {
+    --bs-btn-bg: #4f46e5;
+    --bs-btn-border-color: #4f46e5;
+    --bs-btn-hover-bg: #4338ca;
+    --bs-btn-hover-border-color: #4338ca;
+    --bs-btn-active-bg: #3730a3;
+}
+.nav-pills { --bs-nav-pills-link-active-bg: #4f46e5; }
+.pagination { --bs-pagination-active-bg: #4f46e5; --bs-pagination-active-border-color: #4f46e5; }
+
+.hero { background: radial-gradient(1200px 400px at 80% 0%, #eef2ff, transparent), linear-gradient(180deg, #f8fafc, #fff); border-bottom: 1px solid #eef2f7; }
+.hero-art { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; font-size: 4rem; text-align: center; }
+.hero-art i { background: #fff; border-radius: 1.5rem; padding: 1.5rem 0; box-shadow: 0 10px 30px rgb(79 70 229 / 0.12); color: #4f46e5; }
+
+.product-card { transition: transform 0.15s ease, box-shadow 0.15s ease; border-color: #eef2f7; }
+.product-card:hover { transform: translateY(-3px); box-shadow: 0 12px 28px rgb(15 23 42 / 0.08); }
+.product-art { display: grid; place-items: center; aspect-ratio: 4 / 3; font-size: 3.5rem; color: #fff; border-radius: var(--bs-border-radius) var(--bs-border-radius) 0 0; }
+.product-art-large { font-size: 9rem; aspect-ratio: 1; }
+.art-lighting { background: linear-gradient(135deg, #f59e0b, #ef4444); }
+.art-kitchen { background: linear-gradient(135deg, #14b8a6, #0ea5e9); }
+.art-home { background: linear-gradient(135deg, #8b5cf6, #6366f1); }
+.art-paper { background: linear-gradient(135deg, #64748b, #0f172a); }
+.category-tile { display: grid; place-items: center; height: 6rem; border-radius: var(--bs-border-radius); color: #fff; font-weight: 700; font-size: 1.1rem; text-decoration: none; }
+.category-tile:hover { color: #fff; filter: brightness(1.08); }
+.rating { color: #f59e0b; white-space: nowrap; }
+.cart-icon { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 0.75rem; background: #eef2ff; color: #4f46e5; font-size: 1.4rem; }
+
+@media (prefers-color-scheme: dark) {
+    .hero { background: linear-gradient(180deg, #111827, #0b1020); border-color: #1f2937; }
+    .hero-art i { background: #111827; }
+    .product-card { border-color: #1f2937; }
+}

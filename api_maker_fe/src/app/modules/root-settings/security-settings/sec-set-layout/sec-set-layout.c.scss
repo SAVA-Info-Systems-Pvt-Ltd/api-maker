@@ -1,0 +1,41 @@
+// Security settings — only the bits the shared form styles do not already cover.
+
+// Explains that enabled factors are alternatives, not a chain. Deliberately quiet: it is
+// context, not a warning.
+.policy-note {
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+    padding: 10px 13px;
+    border-radius: 6px;
+    border: 1px solid rgba(var(--am-blue-60-rgb), .28);
+    background: rgba(var(--am-blue-60-rgb), .08);
+    font-size: 0.8rem;
+    line-height: 1.5;
+
+    i {
+        color: var(--am-blue-60);
+        margin-top: 2px;
+    }
+
+    strong,
+    em {
+        font-style: normal;
+    }
+
+    em {
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+}
+
+html.LIGHT {
+    .policy-note {
+        background: rgba(var(--am-blue-35-rgb), .06);
+        border-color: rgba(var(--am-blue-35-rgb), .22);
+
+        i {
+            color: var(--am-blue-35);
+        }
+    }
+}

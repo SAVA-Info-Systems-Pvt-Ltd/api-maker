@@ -1,0 +1,184 @@
+.min-width { width: 30px; display: inline-block; }
+
+.get {color: var(--accent-success);@extend .min-width;}
+
+.put {color: var(--brand-secondary);@extend .min-width;}
+
+.post {color: var(--accent-warning);@extend .min-width;}
+
+.delete {color: var(--accent-error);@extend .min-width;}
+
+// ===== Filters of the API Testing header : one path bar + the Test Hooks chip =====
+// Every control is 21 px high, the line of a panel header ($panel-header-line), so the header keeps its 30 px.
+// Colours are the grid tokens (--g-*), which light and dark themes both declare.
+$at-h: 21px;
+
+:host {
+    display: inline-flex;
+    align-items: center;
+    vertical-align: top;
+    height: $at-h;
+    margin-left: 0.75rem;
+}
+
+.at-filters {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: $at-h;
+}
+
+// The bar : one rounded box, the levels inside it without borders of their own.
+.at-path {
+    display: inline-flex;
+    align-items: stretch;
+    height: $at-h;
+    border: 1px solid var(--g-line);
+    border-radius: 6px;
+    background: var(--g-fill);
+    overflow: hidden;
+    font-weight: 500;
+}
+
+// A chevron before every level but the first : the levels read as a path.
+:host ::ng-deep .at-seg {
+    display: inline-flex;
+    align-items: stretch;
+    min-width: 0;
+
+    & + .at-seg::before {
+        content: '\f054';
+        font-family: 'Font Awesome 5 Free';
+        font-weight: 900;
+        font-size: 7px;
+        display: inline-flex;
+        align-items: center;
+        padding: 0 1px;
+        color: var(--g-faint);
+        pointer-events: none;
+    }
+}
+
+// The dropdown of one level. `.at-seg .p-dropdown.at-dd` outranks the kit's filled dropdown rules (navy gradient,
+// border, 0.2rem focus ring), which are `!important` too.
+:host ::ng-deep .at-seg .p-dropdown.at-dd {
+    height: $at-h - 2px;
+    min-width: 72px;
+    max-width: 190px;
+    border: 0 !important;
+    border-radius: 4px !important;
+    background: transparent !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    transition: background-color 0.15s ease;
+
+    &:not(.p-disabled):hover { background: var(--g-fill) !important; }
+
+    &:not(.p-disabled).p-focus,
+    &.p-dropdown-open {
+        background: var(--g-fill) !important;
+        box-shadow: inset 0 0 0 1px var(--g-blue) !important;
+    }
+
+    .p-dropdown-label {
+        display: block;
+        padding: 0 0.15rem 0 0.45rem;
+        font-size: 0.8125rem;
+        line-height: $at-h - 2px;
+        font-weight: 500;
+        color: var(--g-strong) !important;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .p-dropdown-label.p-placeholder { color: var(--g-muted) !important; }
+
+    .p-dropdown-trigger {
+        width: 1.1rem;
+        color: var(--g-muted) !important;
+
+        .p-dropdown-trigger-icon,
+        svg { width: 9px; height: 9px; }
+    }
+
+    &:hover .p-dropdown-trigger,
+    &.p-focus .p-dropdown-trigger { color: var(--g-blue) !important; }
+}
+
+// Icon of the level, inside the label : the whole level opens the list.
+:host ::ng-deep .at-seg .at-ico {
+    margin-right: 0.35rem;
+    font-size: 0.6875rem;
+    color: var(--g-blue);
+    opacity: 0.85;
+}
+
+// Generate / edit the schema of the table : the last cell of the bar.
+.at-act {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--g-line);
+    background: transparent;
+    color: var(--g-muted);
+    font-size: 0.6875rem;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+
+    &:hover { background: var(--g-fill); color: var(--g-blue); }
+    &:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--g-blue); }
+
+    &--add { color: var(--g-green); }
+    &--add:hover { color: var(--g-green); }
+}
+
+// Test Hooks : a chip around the tick, tinted green while it is on.
+.at-chip {
+    display: inline-flex;
+    align-items: center;
+    height: $at-h;
+    padding: 0 0.55rem 0 0.4rem;
+    border: 1px solid var(--g-line);
+    border-radius: 999px;
+    background: var(--g-fill);
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+
+    &:hover { border-color: var(--g-blue); }
+
+    &--on {
+        border-color: color-mix(in srgb, var(--g-green) 55%, transparent);
+        background: color-mix(in srgb, var(--g-green) 14%, transparent);
+    }
+
+    ::ng-deep {
+        p-checkbox { display: inline-flex; align-items: center; }
+
+        .p-checkbox,
+        .p-checkbox .p-checkbox-box {
+            width: 13px;
+            height: 13px;
+        }
+
+        .p-checkbox .p-checkbox-box {
+            border-radius: 3px;
+
+            .p-checkbox-icon { font-size: 8px; width: 8px; height: 8px; }
+        }
+
+        .p-checkbox-label {
+            margin: 0 0 0 0.4rem !important;
+            font-size: 0.8125rem;
+            font-weight: 500;
+            line-height: 1;
+            color: var(--g-muted);
+            cursor: pointer;
+            user-select: none;
+        }
+    }
+
+    &--on ::ng-deep .p-checkbox-label { color: var(--g-green); }
+}

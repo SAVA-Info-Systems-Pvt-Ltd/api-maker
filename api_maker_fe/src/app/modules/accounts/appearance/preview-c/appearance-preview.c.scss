@@ -1,0 +1,324 @@
+// A small picture of the panel in one theme, drawn with the steps of the palette the way the theme draws the panel
+// (colors-dark.scss, colors-light.scss, the header) : the palette, the flat colours, the font and the size of the text
+// of the page show in it. The colours of success and of warnings are the panel's, which no palette changes.
+
+:host {
+    display: block;
+}
+
+.pv {
+    margin: 0;
+
+    // The colours of the dark theme.
+    --pv-canvas: var(--am-slate-04);
+    --pv-glow-a: rgba(var(--am-blue-35-rgb), .2);
+    --pv-glow-b: rgba(var(--am-accent-27-rgb), .16);
+    --pv-bar:
+        linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .14) 0%, rgba(var(--am-blue-35-rgb), 0) 34%, rgba(var(--am-accent-27-rgb), 0) 72%, rgba(var(--am-accent-27-rgb), .1) 100%),
+        linear-gradient(180deg, var(--am-slate-16) 0%, var(--am-slate-12) 100%);
+    --pv-bar-line: rgba(var(--am-blue-66-rgb), .28);
+    --pv-card: var(--am-slate-10);
+    --pv-card-line: rgba(var(--am-blue-66-rgb), .28);
+    --pv-head:
+        linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .34) 0%, rgba(var(--am-blue-35-rgb), .14) 45%, rgba(var(--am-accent-27-rgb), .12) 70%, rgba(var(--am-accent-27-rgb), .26) 100%),
+        linear-gradient(180deg, var(--am-slate-22) 0%, var(--am-slate-16) 100%);
+    --pv-text: var(--am-slate-86);
+    --pv-strong: var(--am-slate-95);
+    --pv-muted: var(--am-slate-59);
+    --pv-line: var(--am-slate-16);
+    --pv-picked: rgba(var(--am-blue-66-rgb), .12);
+    --pv-bright: var(--am-blue-66);
+    --pv-bright-rgb: var(--am-blue-66-rgb);
+    --pv-ok: var(--am-green-44);
+    --pv-warn: var(--am-amber-50);
+    --pv-chip: var(--am-grad-brand);
+    --pv-brand: linear-gradient(135deg, var(--am-blue-39) 0%, var(--am-bridge-23) 55%, var(--am-accent-31) 100%);
+    --pv-success: linear-gradient(135deg, var(--am-green-31) 0%, var(--am-green-27) 60%, var(--am-green-28) 100%);
+    --pv-quiet-line: var(--am-slate-24);
+    --pv-frame: rgba(var(--am-slate-100-rgb), .1);
+
+    &__caption {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        margin-bottom: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        opacity: .85;
+    }
+
+    &__window {
+        overflow: hidden;
+        border: 1px solid var(--pv-frame);
+        border-radius: 10px;
+        background:
+            radial-gradient(120% 110% at 0% 0%, var(--pv-glow-a) 0%, transparent 55%),
+            radial-gradient(120% 110% at 100% 100%, var(--pv-glow-b) 0%, transparent 55%),
+            var(--pv-canvas);
+        color: var(--pv-text);
+        box-shadow: 0 12px 28px -18px rgba(var(--am-slate-00-rgb), .8);
+        user-select: none;
+    }
+
+    // ── The top bar ──
+    &__bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 8px;
+        background: var(--pv-bar);
+        border-bottom: 1px solid var(--pv-bar-line);
+    }
+
+    &__logo {
+        display: block;
+        width: auto;
+        height: 19px;
+        margin-right: 6px;
+    }
+
+    &__nav {
+        padding: 2px 7px;
+        border-radius: 6px;
+        font-size: 10.5px;
+        color: var(--pv-muted);
+        white-space: nowrap;
+
+        &.is-on {
+            color: var(--pv-strong);
+            background: rgba(var(--pv-bright-rgb), .16);
+            box-shadow: inset 0 0 0 1px rgba(var(--pv-bright-rgb), .4);
+        }
+    }
+
+    &__space {
+        flex: 1 1 auto;
+    }
+
+    &__avatar {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: var(--pv-chip);
+        color: var(--am-slate-100);
+        font-size: 8.5px;
+        font-weight: 700;
+    }
+
+    // ── A panel ──
+    &__body {
+        padding: 10px;
+    }
+
+    &__card {
+        overflow: hidden;
+        border: 1px solid var(--pv-card-line);
+        border-radius: 8px;
+        background: var(--pv-card);
+    }
+
+    &__head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 26px;
+        padding: 0 9px;
+        background: var(--pv-head);
+        border-bottom: 1px solid var(--pv-card-line);
+    }
+
+    &__title {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--pv-strong);
+
+        i {
+            color: var(--pv-bright);
+            font-size: 10px;
+        }
+    }
+
+    &__chip {
+        padding: 1px 7px;
+        border-radius: 9px;
+        background: var(--pv-chip);
+        color: var(--am-slate-100);
+        font-size: 9.5px;
+        font-weight: 600;
+    }
+
+    &__row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        height: 24px;
+        padding: 0 9px;
+        border-bottom: 1px solid var(--pv-line);
+        font-size: 11px;
+
+        &.is-picked {
+            background: var(--pv-picked);
+        }
+    }
+
+    &__dot {
+        flex: 0 0 auto;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+
+        &--ok {
+            background: var(--pv-ok);
+        }
+
+        &--warn {
+            background: var(--pv-warn);
+        }
+    }
+
+    &__verb {
+        flex: 0 0 34px;
+        padding: 0 4px;
+        border-radius: 4px;
+        background: rgba(var(--pv-bright-rgb), .14);
+        color: var(--pv-bright);
+        font-size: 9px;
+        font-weight: 700;
+        text-align: center;
+    }
+
+    &__name {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        font-family: "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 10.5px;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    &__num {
+        color: var(--pv-muted);
+        font-size: 10.5px;
+        white-space: nowrap;
+    }
+
+    &__foot {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 9px;
+    }
+
+    &__btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 22px;
+        padding: 0 9px;
+        border-radius: 5px;
+        font-size: 10.5px;
+        font-weight: 500;
+        white-space: nowrap;
+
+        i {
+            font-size: 9px;
+        }
+
+        &--brand {
+            background: var(--pv-brand);
+            color: var(--am-slate-100);
+            box-shadow: inset 0 0 0 1px rgba(var(--am-blue-66-rgb), .45);
+        }
+
+        &--ok {
+            background: var(--pv-success);
+            color: var(--am-slate-100);
+        }
+
+        &--quiet {
+            color: var(--pv-text);
+            box-shadow: inset 0 0 0 1px var(--pv-quiet-line);
+        }
+    }
+
+    &__toggle {
+        position: relative;
+        width: 26px;
+        height: 14px;
+        margin-left: auto;
+        border-radius: 7px;
+        background: var(--pv-brand);
+
+        span {
+            position: absolute;
+            top: 2px;
+            right: 2px;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: var(--am-slate-100);
+        }
+    }
+
+    &__text {
+        margin: 9px 2px 0;
+        font-size: 11.5px;
+        line-height: 1.45;
+    }
+
+    &__link {
+        color: var(--pv-bright);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+
+    // The colours of the light theme.
+    &--light {
+        --pv-canvas: var(--am-slate-95);
+        --pv-glow-a: rgba(var(--am-blue-35-rgb), .1);
+        --pv-glow-b: rgba(var(--am-accent-27-rgb), .08);
+        --pv-bar:
+            linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .1) 0%, rgba(var(--am-blue-35-rgb), 0) 38%, rgba(var(--am-accent-27-rgb), 0) 68%, rgba(var(--am-accent-27-rgb), .1) 100%),
+            linear-gradient(180deg, var(--am-slate-100) 0%, var(--am-slate-95) 100%);
+        --pv-bar-line: rgba(var(--am-blue-35-rgb), .18);
+        --pv-card: var(--am-slate-100);
+        --pv-card-line: var(--am-slate-90);
+        --pv-head:
+            linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .12) 0%, rgba(var(--am-blue-35-rgb), .04) 45%, rgba(var(--am-accent-27-rgb), .04) 70%, rgba(var(--am-accent-27-rgb), .1) 100%),
+            linear-gradient(180deg, var(--am-slate-95) 0%, var(--am-slate-95) 100%);
+        --pv-text: var(--am-slate-21);
+        --pv-strong: var(--am-slate-12);
+        --pv-muted: var(--am-slate-51);
+        --pv-line: var(--am-slate-92);
+        --pv-picked: rgba(var(--am-blue-35-rgb), .08);
+        --pv-bright: var(--am-blue-35);
+        --pv-bright-rgb: var(--am-blue-35-rgb);
+        --pv-ok: var(--am-green-27);
+        --pv-warn: var(--am-amber-35);
+        --pv-quiet-line: var(--am-slate-83);
+        --pv-frame: rgba(var(--am-slate-00-rgb), .1);
+    }
+}
+
+// Flat colours, as appearance.scss draws them on the panel : one colour where the theme has a gradient.
+:host-context(html.am-flat) .pv {
+    --pv-glow-a: transparent;
+    --pv-glow-b: transparent;
+    --pv-bar: linear-gradient(rgba(var(--am-blue-35-rgb), .08), rgba(var(--am-blue-35-rgb), .08)), linear-gradient(var(--am-slate-14), var(--am-slate-14));
+    --pv-head: linear-gradient(rgba(var(--am-blue-35-rgb), .2), rgba(var(--am-blue-35-rgb), .2)), linear-gradient(var(--am-slate-19), var(--am-slate-19));
+    --pv-brand: linear-gradient(var(--am-blue-39), var(--am-blue-39));
+    --pv-success: linear-gradient(var(--am-green-27), var(--am-green-27));
+
+    &.pv--light {
+        --pv-bar: linear-gradient(rgba(var(--am-blue-35-rgb), .05), rgba(var(--am-blue-35-rgb), .05)), linear-gradient(var(--am-slate-100), var(--am-slate-100));
+        --pv-head: linear-gradient(rgba(var(--am-blue-35-rgb), .08), rgba(var(--am-blue-35-rgb), .08)), linear-gradient(var(--am-slate-95), var(--am-slate-95));
+    }
+}

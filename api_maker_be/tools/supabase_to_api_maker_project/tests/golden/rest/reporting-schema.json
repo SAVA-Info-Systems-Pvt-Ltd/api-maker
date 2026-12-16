@@ -1,0 +1,17 @@
+{
+  "count": null,
+  "data": [
+    {
+      "done_count": 0,
+      "task_count": 2,
+      "team_id": "<team:comet>"
+    },
+    {
+      "done_count": 1,
+      "task_count": 4,
+      "team_id": "<team:rocket>"
+    }
+  ],
+  "error": null,
+  "status": 200
+}

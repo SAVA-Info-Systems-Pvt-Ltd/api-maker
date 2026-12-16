@@ -1,0 +1,28 @@
+[package]
+name = "am-parse"
+description = "JavaScript and TypeScript read with the parser of swc, in the program am_tools, never in the server : whether code is lean, what a pre-hook does, the code of a schema changed to follow its table, how deep code nests, whether a name is a variable name. What is read crosses to the server as the data of am-code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+# The parser of the versions the compiler (am-tsc) is built with : what reads code here reads it as the code was
+# compiled. A part of the program am_tools (crate am-tools), no part of the server.
+[dependencies]
+# What is found, as the server is told it.
+am-code = { workspace = true }
+swc_common = { workspace = true }
+swc_ecma_ast = { workspace = true }
+swc_ecma_parser = { workspace = true }
+# The scopes of the names of lean code (`resolver`).
+swc_ecma_transforms_base = { workspace = true }
+swc_ecma_visit = { workspace = true }
+
+[dev-dependencies]
+# Lean code is the JavaScript a save compiles : the tests compile their TypeScript as a save does.
+am-tsc = { workspace = true }
+
+[lints]
+workspace = true

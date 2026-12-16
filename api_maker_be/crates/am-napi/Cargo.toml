@@ -1,0 +1,38 @@
+[package]
+name = "am-napi"
+description = "The agent of a sandbox of JavaScript (Node.js, Bun) : the door of the runner to the core of API Maker, as an addon (NAPI-RS). It reads the databases itself and answers a request where its code runs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+# An addon of Node.js : the functions of Node-API it calls are in the program which loads it, so nothing of this
+# crate links as a program of its own (no tests here : what it is made of is tested where it is, in am-door, am-agent-c,
+# am-embed, am-core and am-sandbox, and the addon itself by the runner which loads it).
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+# The core : the library of crate am-ffi, next to this addon.
+am-door = { workspace = true }
+napi = { version = "3.14", default-features = false, features = ["napi9"] }
+napi-derive = "3.6"
+parking_lot = { workspace = true }
+
+# On Windows a library imports what it calls from the libraries it was linked against, by their names : the addon
+# finds the functions of Node-API in the program which loads it instead (node.exe, bun.exe), when it is loaded. The
+# build script of napi still asks for a library of Node.js (libnode.dll) on Windows : see LIBNODE_PATH in
+# .cargo/config.toml.
+[target.'cfg(windows)'.dependencies]
+napi = { version = "3.14", default-features = false, features = ["napi9", "dyn-symbols"] }
+
+[build-dependencies]
+napi-build = "2.6"
+
+[lints]
+workspace = true

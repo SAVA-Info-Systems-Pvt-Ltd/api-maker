@@ -1,0 +1,89 @@
+{
+    "serverName": "server1",
+    "port": 48246,
+    "project": "",
+    "secretsFromEnvironment": "",
+    "BE_HOST_PORT": "http://__ip_address__:48246",
+    "logFilePath": "",
+    "mongo_db_connection": "",
+    "dataStore": "",
+    "storeOptions": {
+        "cacheKb": 4096,
+        "busyTimeoutMs": 5000,
+        "readers": 3
+    },
+    "logs": {
+        "enableLogs": true,
+        "mongo_db_connection_logs": "",
+        "dataStore": "",
+        "logRemoveSchedulerInterval": "0 0 0 * * *",
+        "maxLogsCount": 100000
+    },
+    "redisInternal": {
+        "nodes": [],
+        "maxCharsToStoreInConsoleLogs": 15000000
+    },
+    "redisExternal": {
+        "nodes": [],
+        "redisValueExpireInSeconds": 7200,
+        "maxCharsResToCache": 1000000
+    },
+    "adminPanel": {
+        "folder": "",
+        "port": 4626
+    },
+    "passCommunication": "",
+    "passDBEncryptDecrypt": "",
+    "passJWT": "",
+    "jwtOptions": {
+        "expiresIn": 259200,
+        "issuer": "AM_JWT"
+    },
+    "feTransferDataValidityInSecondsDefault": 15,
+    "refreshTokenValidForS": 900,
+    "importDefaultUsers": "",
+    "compressThreshold": 51200,
+    "bodyLimit": 16777216,
+    "uploadLimit": 536870912,
+    "uploadMaxFiles": 1000,
+    "bodyMemoryLimit": 1073741824,
+    "maxConnections": 0,
+    "tcpMemoryPercent": 25,
+    "sandbox": {
+        "imageName": {
+            "sandboxNode": "am/sandbox-node"
+        },
+        "sandboxReqTimeout": 13000,
+        "sandboxMaxOldSpaceMB": null,
+        "removeSandboxInactiveSinceMinutes": 0
+    },
+    "ssr": {
+        "threads": 0,
+        "memoryMb": 64,
+        "cpuMs": 2000,
+        "timeoutMs": 30000,
+        "cacheMb": 64,
+        "enginesPerThread": 64
+    },
+    "defaultCreation": {
+        "apiUserPass": ""
+    },
+    "cron_job_time_zone": "",
+    "maximum_test_user_count": 1000,
+    "dbTokenCache": {
+        "ttlSeconds": 60,
+        "maxEntries": 100000
+    },
+    "db": {
+        "common": {
+            "cleanPoolInMinutes": 10
+        },
+        "mongo": {
+            "default_port": 27017,
+            "admin_db_name": "admin",
+            "default_first_collection_name": "default"
+        }
+    },
+    "uploadedFileCleaningSchedulerCron": "0 */30 * * * *",
+    "uploadedFileRemoveOlderThanThisTimeInSeconds": 1800
+}

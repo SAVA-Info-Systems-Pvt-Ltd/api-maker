@@ -1,0 +1,148 @@
+<div class="tc-layout">
+
+    <!-- ── Left : the test cases ── -->
+    <section class="tc-card tc-list">
+        <header class="tc-head">
+            <span class="tc-head-title">
+                <img [src]="'/assets/images/icons/test-cases.svg' | themeIcon" alt="" class="tc-head-icon">
+                <span>Test Cases</span>
+            </span>
+            <span class="tc-tools">
+                <a href="https://docs.apimaker.dev/v4/docs/test-cases/test-cases.html" target="_blank" class="tc-icon-btn" pTooltip="Documentation" tooltipPosition="bottom">
+                    <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" alt="Docs" class="tc-docs-logo">
+                </a>
+                <button data-tour="test-case-add" type="button" class="tc-primary-btn" (click)="addNew()" pTooltip="Write a test case for a custom API or a utility class" tooltipPosition="bottom"><i class="fas fa-plus"></i> New</button>
+            </span>
+        </header>
+
+        <div class="tc-toolbar">
+            <div class="tc-search">
+                <i class="fas fa-search"></i>
+                <input type="text" placeholder="Search by name, custom API or utility class" [(ngModel)]="search" (ngModelChange)="filtersChanged()" spellcheck="false">
+                <i class="fas fa-times-circle tc-search-clear" *ngIf="search" (click)="search = ''; filtersChanged()"></i>
+            </div>
+            <div class="dlg-seg dlg-seg--tabs tc-seg" role="tablist" aria-label="Which test cases">
+                <button type="button" class="dlg-seg__btn" role="tab" [class.on]="statusFilter === 'all'" [class.is-on]="statusFilter === 'all'" [attr.aria-selected]="statusFilter === 'all'" (click)="setStatusFilter('all')">All<span class="dlg-seg__count">{{ counts.all }}</span></button>
+                <button type="button" class="dlg-seg__btn" role="tab" [class.on]="statusFilter === 'failed'" [class.is-on]="statusFilter === 'failed'" [attr.aria-selected]="statusFilter === 'failed'" (click)="setStatusFilter('failed')">Failed<span class="dlg-seg__count">{{ counts.failed }}</span></button>
+                <button type="button" class="dlg-seg__btn" role="tab" [class.on]="statusFilter === 'passed'" [class.is-on]="statusFilter === 'passed'" [attr.aria-selected]="statusFilter === 'passed'" (click)="setStatusFilter('passed')">Passed<span class="dlg-seg__count">{{ counts.passed }}</span></button>
+                <button type="button" class="dlg-seg__btn" role="tab" [class.on]="statusFilter === 'notrun'" [class.is-on]="statusFilter === 'notrun'" [attr.aria-selected]="statusFilter === 'notrun'" (click)="setStatusFilter('notrun')">Not run<span class="dlg-seg__count">{{ counts.notrun }}</span></button>
+            </div>
+        </div>
+
+        <div class="tc-rows" tabindex="0" (keydown)="onListKey($event)" aria-label="Test cases, use the arrow keys to move between them and Enter to run one">
+            <div class="tc-list-empty" *ngIf="!rows.length && !loading.list">
+                <div class="icon"><i class="fas fa-vials"></i></div>
+                <div class="t">No test case yet</div>
+                <div>Write the first one with <b>New</b> : pick the custom API or the utility class it is about, then write its tests in the editor.</div>
+            </div>
+            <div class="tc-list-empty" *ngIf="rows.length && !visibleCount">
+                <div class="icon"><i class="fas fa-filter"></i></div>
+                <div class="t">Nothing matches</div>
+                <a href="javascript:" (click)="clearFilters()">Clear the filters</a>
+            </div>
+            <div *ngFor="let group of groups">
+                <div class="tc-group-head"><i [class]="group.icon"></i>{{ group.title }} <small>{{ group.rows.length }}</small></div>
+                <div class="tc-row" *ngFor="let row of group.rows; trackBy: trackByRow" [ngClass]="'st-' + row.state" [class.selected]="row === selectedRow" (click)="select(row, true)" (dblclick)="editInfo(row, 0)">
+                    <span class="tc-row-mark" [ngClass]="'st-' + row.state">
+                        <i class="fas fa-check" *ngIf="row.state === 'passed'"></i>
+                        <i class="fas fa-times" *ngIf="row.state === 'failed'"></i>
+                        <i class="fas fa-circle-notch fa-spin" *ngIf="row.state === 'running'"></i>
+                    </span>
+                    <span class="tc-row-body">
+                        <div class="tc-row-title">
+                            <!-- the language the test case is written in, and the runtime which runs it -->
+                            <app-code-language-badge class="tc-row-lang" [language]="row.testCase.codeLanguage" [runtime]="row.testCase.codeRuntime" [compact]="true" [size]="14" tooltipPosition="right"></app-code-language-badge>
+                            <div class="tc-row-name">{{ row.testCase.name }}</div>
+                        </div>
+                        <div class="tc-row-target" *ngIf="targetOf(row.testCase)">{{ targetOf(row.testCase) }}</div>
+                    </span>
+                    <span class="tc-row-counts" *ngIf="row.counts" [pTooltip]="'Passed / total, ' + duration(row.durationMS)" tooltipPosition="left">{{ row.counts }}</span>
+                    <span class="tc-row-actions">
+                        <button type="button" class="tc-icon-btn" (click)="runRow(row, $event)" [disabled]="isRunning" pTooltip="Run this test case" tooltipPosition="left"><i class="fas fa-play" style="color: var(--tc-pass);"></i></button>
+                        <button type="button" class="tc-icon-btn" (click)="editInfo(row, 1, $event)" pTooltip="Mocks" tooltipPosition="left"><i class="fas fa-list-alt"></i></button>
+                        <button type="button" class="tc-icon-btn" (click)="editInfo(row, 0, $event)" pTooltip="Name, kind and description" tooltipPosition="left"><i class="fas fa-pencil-alt"></i></button>
+                        <button type="button" class="tc-icon-btn danger" (click)="confirmDelete(row, $event)" pTooltip="Delete" tooltipPosition="left"><i class="far fa-trash-alt"></i></button>
+                    </span>
+                </div>
+            </div>
+        </div>
+
+        <div class="tc-list-foot">
+            <label class="tc-switch-row" pTooltip="Every run also reports which lines of the custom APIs, utility classes and test cases ran. It slows the run a little." tooltipPosition="right">
+                <p-inputSwitch [ngModel]="testRunS.coverageEnabled" (onChange)="setCoverageEnabled($event.checked)"></p-inputSwitch>
+                <span>Collect the code coverage</span>
+            </label>
+            <div class="tc-term" pTooltip="The same runs from the folder of the local client : the results print in the terminal and the coverage lands in coverage/lcov.info for VS Code and WebStorm." tooltipPosition="right" tooltipStyleClass="tc-tooltip-wide">
+                <i class="fas fa-terminal"></i> <code>npm run test</code>
+                <button type="button" class="tc-icon-btn" (click)="copyTerminalCommand()" pTooltip="Copy" tooltipPosition="top"><i class="far fa-copy"></i></button>
+            </div>
+        </div>
+        <p-progressSpinner *ngIf="loading.list" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </section>
+
+    <!-- ── Middle : the code of the selected test case ── -->
+    <section class="tc-card tc-editor">
+        <header class="tc-head">
+            <span class="tc-head-title">
+                <i class="fas fa-vial" style="color: var(--content-link);"></i>
+                <span *ngIf="selected">{{ selected.name }}</span>
+                <span *ngIf="!selected" class="tc-muted" style="font-weight: 500;">Pick a test case</span>
+                <span class="tc-target" *ngIf="selected && targetOf(selected)" [pTooltip]="selected.testCaseType === ETestCaseType.UTILITY_CLASS ? 'Utility class under test' : 'Custom API under test'" tooltipPosition="bottom">
+                    <i [class]="selected.testCaseType === ETestCaseType.UTILITY_CLASS ? 'fas fa-cubes' : 'fas fa-code'"></i>{{ targetOf(selected) }}
+                </span>
+                <span class="tc-dirty" *ngIf="dirty" pTooltip="Unsaved changes (Ctrl+S saves)" tooltipPosition="bottom"></span>
+            </span>
+            <span class="tc-tools" *ngIf="selected">
+                <app-code-language-picker [language]="code.language" [runtime]="code.runtime" what="test case"
+                                          (languageChange)="code.languageChanged($event)" (runtimeChange)="code.runtimeChanged($event)"></app-code-language-picker>
+                <a *ngIf="lastSaveError" href="javascript:" class="tc-icon-btn" style="color: var(--tc-fail);" (click)="viewSaveError()">View error</a>
+                <button type="button" class="tc-icon-btn" (click)="editInfo(selectedRow, 1)" pTooltip="Mocks of the test case (the mock dialog). Mocks can also be written next to each test in the code." tooltipPosition="bottom" tooltipStyleClass="tc-tooltip-wide"><i class="fas fa-list-alt"></i> Mocks<b *ngIf="selected.mocks?.length" style="margin-left: 2px;">{{ selected.mocks.length }}</b></button>
+                <button type="button" class="tc-icon-btn" (click)="editInfo(selectedRow, 0)" pTooltip="Name, kind and description" tooltipPosition="bottom"><i class="fas fa-pencil-alt"></i></button>
+                <app-git-history-btn [fontSize]="'1em'" [noMargin]="true" [gitSyncType]="EGitSyncType.TEST_CASES" [itemId]="selected._id" [name]="selected.name"></app-git-history-btn>
+                <button type="button" class="tc-icon-btn" (click)="showInsertCodeModal()" pTooltip="Insert code from the documentation" tooltipPosition="bottom"><i class="fas fa-info"></i></button>
+                <button type="button" class="tc-icon-btn" (click)="openSelectedCoverage()" *ngIf="selectedCoverage()" pTooltip="Coverage of this file in the last run" tooltipPosition="bottom"><i class="fas fa-bullseye"></i></button>
+                <button type="button" class="tc-icon-btn" (click)="save()" [disabled]="loading.save" pTooltip="Save (Ctrl+S)" tooltipPosition="bottom"><i class="fas fa-save" [style.color]="dirty ? 'var(--tc-warn)' : 'var(--tc-pass)'"></i> Save</button>
+                <button data-tour="test-case-run" type="button" class="tc-primary-btn" (click)="runSelected()" [disabled]="isRunning" [pTooltip]="mac ? 'Run this test case (⌘E in the editor)' : 'Run this test case (Ctrl+E in the editor)'" tooltipPosition="bottom"><i class="fas fa-play"></i> Run</button>
+            </span>
+        </header>
+
+        <!-- the last result of the selected file -->
+        <div class="tc-status" *ngIf="selected && selectedResult() as result">
+            <span class="tc-chip" [ngClass]="result.testCasePass ? 'st-passed' : 'st-failed'"><i class="fas" [ngClass]="result.testCasePass ? 'fa-check' : 'fa-times'"></i>{{ result.testCasePass ? 'Passed' : 'Failed' }}</span>
+            <span>{{ result.smallTestCases.length }} test{{ result.smallTestCases.length === 1 ? '' : 's' }} · {{ duration(result.durationMS) }}</span>
+            <ng-container *ngFor="let test of result.smallTestCases">
+                <span class="tc-chip clickable st-failed" *ngIf="!test.testCasePass" (click)="showFailure(test)" [pTooltip]="test.message || 'Failed'" tooltipPosition="bottom" tooltipStyleClass="tc-tooltip-wide"><i class="fas fa-times"></i>{{ test.name }}</span>
+            </ng-container>
+            <span class="tc-chip st-failed" *ngIf="result.message && !result.smallTestCases.length" [pTooltip]="result.message" tooltipPosition="bottom" tooltipStyleClass="tc-tooltip-wide"><i class="fas fa-exclamation-triangle"></i>{{ result.message }}</span>
+            <span *ngIf="selectedCoverage() as coverage" class="tc-chip clickable" [ngClass]="coverage.totals.percent >= 80 ? 'st-passed' : (coverage.totals.percent >= 50 ? 'st-cancelled' : 'st-failed')" (click)="openSelectedCoverage()" pTooltip="Lines of this file which ran in the last run" tooltipPosition="bottom"><i class="fas fa-bullseye"></i>{{ coverage.totals.percent | number: '1.0-0' }} % covered</span>
+        </div>
+
+        <div class="tc-editor-body" [hidden]="!selected">
+            <div class="tc-editor-frame">
+                <app-monaco-editor [isSchemaEditor]="true" (editorGenerated)="editorGenerated($event)" (onDidChangeModelContent)="onEditorChanged()" [editorOptions]="editorOptions"></app-monaco-editor>
+            </div>
+        </div>
+
+        <div class="tc-welcome" *ngIf="!selected && !loading.form">
+            <div class="tc-welcome-icon"><i class="fas fa-vials"></i></div>
+            <div class="tc-welcome-title">Test cases run on the server, in the sandbox of your account</div>
+            <div class="tc-welcome-text">A test case is a file of small tests. Write it in TypeScript or JavaScript. Each test gets the same <code>g</code> as a custom API. It calls what it wants to check, and checks the answer with <code>node:assert</code>. You can mock every call of <code>g.sys</code>. You can run the custom API inside the test. Each run shows which lines ran.</div>
+            <div class="tc-steps">
+                <div class="tc-step"><b><i class="fas fa-pen"></i>Write</b>Click <b>New</b> and pick a custom API or a utility class. Then write the tests. <code>Ctrl+S</code> saves. The local client keeps <code>src/test_cases</code> in sync with your IDE.</div>
+                <div class="tc-step"><b><i class="fas fa-list-alt"></i>Mock</b>Put <code>mocks</code> next to a test, or add them from the dialog. A mocked call of <code>g.sys</code> gives back what you set. It does not reach the database, Redis or the web.</div>
+                <div class="tc-step"><b><i class="fas fa-play"></i>Run</b>Run here, or with <code>npm run test</code> in the folder of the local client. A failure shows the line, the expected value and the actual value. The coverage marks what ran.</div>
+            </div>
+            <div class="tc-example" [innerHTML]="exampleHtml"></div>
+        </div>
+        <p-progressSpinner *ngIf="loading.form || loading.save" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </section>
+
+    <!-- ── Right : the run ── -->
+    <app-test-run-panel class="tc-run" [selectedId]="selected?._id || null" [written]="writtenById" (selectFile)="onPanelSelectFile($event)" (showFailure)="onPanelShowFailure($event)" (openCoverage)="openCoverageFile($event)" (runAll)="runAll()" (clear)="confirmClear($event)"></app-test-run-panel>
+</div>
+
+<app-test-case-new-add-model #testCaseNewAddModelC [hostAndPort]="hostAndPort" [projectType]="'AM'"></app-test-case-new-add-model>
+<app-test-case-view-result-compare #compareC [modalId]="'idTestCasesPageCompare'"></app-test-case-view-result-compare>
+<app-insert-code-modal #insertCodeModalC [frameId]="'IdInsertCodeTestCasesPageFrame'" [modalId]="'IdInsertCodeTestCasesPage'" [docsHostPort]="docsHostAndPort"></app-insert-code-modal>
+<app-monaco-editor-modal #errorModalC [modalId]="'idTestCasesPageSaveError'" [editorOptionsMonacoEditorModal]="errorEditorOptions" [modalTitle]="'Error info'"></app-monaco-editor-modal>
+<app-coverage-viewer #coverageViewerC [modalId]="'idTestCasesPageCoverage'"></app-coverage-viewer>

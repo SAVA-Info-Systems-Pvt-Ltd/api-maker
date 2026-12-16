@@ -1,0 +1,258 @@
+<div class="sw-workspace" [class.is-resizing]="resizing">
+    <!-- The bar of the website : its name, its address, its views. -->
+    <div class="card shadow-sm sw-bar">
+        <div class="card-header sw-bar-head">
+            <span class="cursor-pointer mr-2" (click)="back()" pTooltip="All websites" tooltipPosition="bottom" data-test="ssr-back"><i class="fas fa-arrow-left"></i></span>
+            <span><img [src]="'/assets/images/icons/ssr-websites.svg' | themeIcon" alt="" class="fa-fw mr-1"> {{ website?.title || 'Website' }}</span>
+            <a *ngIf="website" class="sw-address sw-mono" [href]="publicAddress" target="_blank" rel="noopener" pTooltip="The website as visitors open it" tooltipPosition="bottom" data-test="ssr-address">{{ basePath }}/ <i class="fas fa-external-link-alt"></i></a>
+            <span *ngIf="website && !website.active" class="sw-badge sw-badge--muted ml-1">off</span>
+
+            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/ssr/index.html" target="_blank" rel="noopener">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px" alt="Docs">
+            </a>
+
+            <!-- what is wrong with the files -->
+            <span class="float-right cursor-pointer ml-3" (click)="problemsOpen = !problemsOpen" tooltipPosition="bottom" data-test="ssr-problems"
+                  [pTooltip]="problems.length ? 'What is wrong with the files' : 'No problem : every file compiles'">
+                <i class="fas fa-fw" [ngClass]="problems.length ? 'fa-exclamation-triangle text-danger' : 'fa-check-circle text-success'"></i>
+                <span class="sw-problem-count" [class.bad]="problems.length > 0">{{ problems.length }}</span>
+            </span>
+
+            <div class="float-right ml-3 dlg-seg dlg-seg--tabs sw-views" role="tablist" aria-label="Views">
+                <button type="button" role="tab" class="dlg-seg__btn" [class.active]="view === 'code'" [class.is-on]="view === 'code'" [attr.aria-selected]="view === 'code'" (click)="view = 'code'"><i class="fas fa-code"></i> Code</button>
+                <button type="button" role="tab" class="dlg-seg__btn" [class.active]="view === 'libraries'" [class.is-on]="view === 'libraries'" [attr.aria-selected]="view === 'libraries'" (click)="view = 'libraries'"><i class="fas fa-cubes"></i> UI libraries</button>
+                <button type="button" role="tab" class="dlg-seg__btn" [class.active]="view === 'routes'" [class.is-on]="view === 'routes'" [attr.aria-selected]="view === 'routes'" (click)="view = 'routes'"><i class="fas fa-route"></i> Routes <span class="dlg-seg__count">{{ website?.routes?.length || 0 }}</span></button>
+                <button type="button" role="tab" class="dlg-seg__btn" [class.active]="view === 'settings'" [class.is-on]="view === 'settings'" [attr.aria-selected]="view === 'settings'" (click)="view = 'settings'"><i class="fas fa-sliders-h"></i> Settings</button>
+            </div>
+        </div>
+        <div *ngIf="problemsOpen" class="sw-problems">
+            <div *ngIf="problems.length === 0" class="sw-muted"><i class="fas fa-check-circle sw-good"></i> No problem : every file compiles and every setting is read.</div>
+            <button *ngFor="let problem of problems" type="button" class="sw-problem" (click)="openProblem(problem)">
+                <i class="fas fa-exclamation-triangle"></i>
+                <span class="sw-mono sw-problem-file">{{ problem.file }}</span>
+                <span class="sw-problem-message">{{ problem.message }}</span>
+            </button>
+        </div>
+    </div>
+
+    <div *ngIf="loading" class="card shadow-sm sw-panel sw-empty"><i class="fas fa-circle-notch fa-spin"></i> Reading the website…</div>
+
+    <!-- Code : the files, the editor, the preview (beside the editor, or under both, as wide as the page). -->
+    <div *ngIf="!loading && website" #code class="sw-code" [hidden]="view !== 'code'" [ngStyle]="gridStyle"
+         [class.no-files]="!layout.filesOpen" [class.no-preview]="!layout.previewOpen" [class.dock-bottom]="layout.dock === 'bottom'" data-test="ssr-code">
+        <div class="sw-area-files" [hidden]="!layout.filesOpen">
+            <app-ssr-files [website]="website" [current]="current?.path" [templates]="templates" [routeOf]="routeOf"
+                           (open)="openFile($event)" (changed)="filesChanged()" (moved)="filesMoved($event)" (removed)="filesRemoved($event)"
+                           (preview)="previewRoute($event)" (hide)="toggleFiles()" (compress)="openCompress($event)" (history)="showHistory($event)"></app-ssr-files>
+            <div class="sw-resizer sw-resizer--right" (pointerdown)="startResize($event, 'files')" (dblclick)="resetSize('files')" title="Drag to resize · a double click : the width it had"></div>
+        </div>
+
+        <div class="card shadow-sm sw-panel sw-area-editor">
+            <div class="card-header sw-tabs" role="tablist">
+                <span *ngIf="!layout.filesOpen" class="sw-tabs-btn" (click)="toggleFiles()" [pTooltip]="'Show the files (' + shortcutFiles + ')'" tooltipPosition="bottom" data-test="ssr-files-show">
+                    <i class="fas fa-angle-double-right text-light fa-fw"></i>
+                </span>
+                <!-- A middle click closes a tab, as in a browser (its mousedown would start the autoscroll). -->
+                <div *ngFor="let file of openFiles" class="sw-tab" role="tab" [class.active]="file === current" [attr.aria-selected]="file === current" [title]="file.path" (click)="activate(file)"
+                     (mousedown)="$event.button === 1 && $event.preventDefault()" (auxclick)="$event.button === 1 && closeFile(file, $event)">
+                    <span class="sw-tab-name">{{ file.path.slice(file.path.lastIndexOf('/') + 1) }}</span>
+                    <i *ngIf="file.error" class="fas fa-exclamation-circle sw-bad" title="Does not compile"></i>
+                    <span *ngIf="file.dirty" class="sw-dot" title="Not saved"></span>
+                    <button class="sw-mini" type="button" title="Close" (click)="closeFile(file, $event)"><i class="fas fa-times"></i></button>
+                </div>
+                <span class="sw-spacer"></span>
+                <div class="sw-tab-tools">
+                    <span *ngIf="current" class="sw-mono sw-muted sw-path">{{ current.path }}</span>
+                    <span *ngIf="current" class="sw-tabs-btn" (click)="showHistory(current.path)" pTooltip="Git history of this file" tooltipPosition="bottom" data-test="ssr-file-history-btn">
+                        <i class="fas fa-history fa-fw"></i>
+                    </span>
+                    <button class="sw-btn sw-btn--small" type="button" [disabled]="!current || saving || current.image || current.binary" (click)="save()" [pTooltip]="mac ? 'Save (⌘S)' : 'Save (Ctrl+S)'" tooltipPosition="bottom">
+                        <i class="fas" [class.fa-save]="!saving" [class.fa-circle-notch]="saving" [class.fa-spin]="saving"></i> Save
+                    </button>
+                    <span class="sw-tabs-btn" [class.active]="layout.previewOpen" (click)="togglePreview()" data-test="ssr-preview-toggle"
+                          [pTooltip]="(layout.previewOpen ? 'Hide the preview (' : 'Show the preview (') + shortcutPreview + ')'" tooltipPosition="bottom">
+                        <i class="fas fa-eye fa-fw" [class.text-light]="!layout.previewOpen"></i>
+                    </span>
+                </div>
+            </div>
+            <div *ngIf="current?.error" class="sw-compile-error sw-mono">{{ current.error }}</div>
+            <div class="sw-editor-body">
+                <div *ngIf="!current" class="sw-empty"><i class="fas fa-file-code"></i> Open a file of the tree, or make one.</div>
+                <div *ngIf="current?.image" class="sw-image" data-test="ssr-image-viewer">
+                    <div class="sw-image-bar">
+                        <span class="sw-image-facts">
+                            <b class="sw-mono">{{ current.path.slice(current.path.lastIndexOf('/') + 1) }}</b>
+                            <span *ngIf="imageSize">{{ imageSize.width }} × {{ imageSize.height }}</span>
+                            <span>{{ formatBytes(sizeOf(current.path)) }}</span>
+                        </span>
+                        <ng-container *ngIf="canCompress(current.path)">
+                            <button class="sw-btn sw-btn--small" type="button" (click)="openCompress({ path: current.path, folder: false })" data-test="ssr-image-compress">
+                                <i class="fas fa-compress-alt"></i> Resize &amp; compress
+                            </button>
+                            <button class="sw-btn sw-btn--small" type="button" (click)="openCompress({ path: current.path, folder: false, asNew: true })" data-test="ssr-image-new">
+                                <i class="fas fa-file-image"></i> Save as new
+                            </button>
+                        </ng-container>
+                        <button class="sw-btn sw-btn--small" type="button" (click)="showHistory(current.path)"><i class="fas fa-history"></i> History</button>
+                    </div>
+                    <img [src]="current.image" [alt]="current.path" (load)="imageLoaded($event)">
+                </div>
+                <div *ngIf="current?.binary" class="sw-empty"><i class="fas fa-file"></i> {{ current.path }} is no text : it is sent as it is.</div>
+                <div class="sw-monaco" [hidden]="!current || current.image || current.binary">
+                    <app-monaco-editor [editorOptions]="editorOptions"
+                                       (editorGenerated)="onEditor($event)" (iframeEditorReady)="onEditorReady()" (onDidChangeModelContent)="onChanged()"></app-monaco-editor>
+                </div>
+            </div>
+        </div>
+
+        <div *ngIf="layout.previewOpen" class="card shadow-sm sw-panel sw-area-preview" data-test="ssr-preview">
+            <div class="sw-resizer" [class.sw-resizer--left]="layout.dock === 'right'" [class.sw-resizer--top]="layout.dock === 'bottom'"
+                 (pointerdown)="startResize($event, 'preview')" (dblclick)="resetSize('preview')" title="Drag to resize · a double click : the size it had"></div>
+            <div class="card-header sw-preview-head">
+                <button type="button" class="close ml-3" aria-label="Hide the preview" (click)="togglePreview()" [pTooltip]="'Hide the preview (' + shortcutPreview + ')'" tooltipPosition="left" data-test="ssr-preview-close">
+                    <i class="fas fa-times"></i>
+                </button>
+                <span class="float-right cursor-pointer ml-3" role="button" tabindex="0" (click)="dock(layout.dock === 'right' ? 'bottom' : 'right')" (keydown.enter)="dock(layout.dock === 'right' ? 'bottom' : 'right')" data-test="ssr-preview-dock"
+                      [pTooltip]="layout.dock === 'right' ? 'Under the files and the editor, as wide as the page' : 'Beside the editor'" tooltipPosition="bottom">
+                    <i class="fas fa-fw" [ngClass]="layout.dock === 'right' ? 'fa-window-maximize fa-rotate-180 text-warning' : 'fa-columns text-info'"></i>
+                </span>
+                <span class="float-right cursor-pointer ml-3" role="button" tabindex="0" (click)="openPreviewInTab()" (keydown.enter)="openPreviewInTab()" pTooltip="Open in a new tab" tooltipPosition="bottom">
+                    <i class="fas fa-external-link-alt text-info fa-fw"></i>
+                </span>
+                <span class="float-right cursor-pointer ml-3" role="button" tabindex="0" (click)="showPreview()" (keydown.enter)="showPreview()" pTooltip="Reload" tooltipPosition="bottom">
+                    <i class="fas fa-sync-alt text-info fa-fw"></i>
+                </span>
+                <!-- The size of the page : the kit's dropdown, its icon inside it (a click anywhere on it opens the list). -->
+                <div class="float-right ml-3 sw-device">
+                    <p-dropdown [options]="devices" [ngModel]="layout.device" (ngModelChange)="chooseDevice($event)" optionValue="id" optionLabel="label"
+                                appendTo="body" ariaLabel="The size of the page" styleClass="sw-device-dd" data-test="ssr-device">
+                        <ng-template pTemplate="selectedItem">
+                            <span class="sw-device-opt"><i class="text-info fa-fw" [ngClass]="device.icon"></i> {{ device.label }}</span>
+                        </ng-template>
+                        <ng-template let-one pTemplate="item">
+                            <span class="sw-device-opt" [attr.data-value]="one.id"><i class="text-info fa-fw" [ngClass]="one.icon"></i> {{ one.label }}<span *ngIf="one.width" class="sw-muted"> · {{ one.width }}×{{ one.height }}</span></span>
+                        </ng-template>
+                    </p-dropdown>
+                </div>
+
+                <!-- The path of the page : after the actions, it takes the room they leave. -->
+                <div class="sw-preview-address">
+                    <span class="sw-mono sw-muted sw-base" [title]="basePath">{{ basePath }}</span>
+                    <input class="sw-path-input sw-mono" [(ngModel)]="previewPath" (keydown.enter)="showPreview()" aria-label="The path of the page" data-test="ssr-preview-path">
+                </div>
+            </div>
+
+            <!-- The size of the page : a device, or the one typed. -->
+            <div *ngIf="frameSize as size" class="sw-device-bar">
+                <ng-container *ngIf="layout.device === 'custom'; else fixedSize">
+                    <input class="sw-side sw-mono" type="number" min="200" max="4000" step="1" [ngModel]="layout.customWidth" (change)="customSide('customWidth', $any($event.target).value)" aria-label="Width of the page" data-test="ssr-width">
+                    <span class="sw-muted">×</span>
+                    <input class="sw-side sw-mono" type="number" min="200" max="4000" step="1" [ngModel]="layout.customHeight" (change)="customSide('customHeight', $any($event.target).value)" aria-label="Height of the page" data-test="ssr-height">
+                    <span class="sw-muted">px</span>
+                </ng-container>
+                <ng-template #fixedSize><span class="sw-mono" data-test="ssr-size">{{ size.width }} × {{ size.height }}</span></ng-template>
+                <button class="sw-mini" type="button" title="Turn the page" (click)="rotate()"><i class="fas fa-sync-alt"></i></button>
+                <span class="sw-spacer"></span>
+                <span class="sw-muted" data-test="ssr-scale">{{ frameScale < 1 ? (frameScale * 100 | number: '1.0-0') + ' %' : '100 %' }}</span>
+                <button class="sw-mini sw-fit" type="button" [class.active]="layout.fit" (click)="toggleFit()" data-test="ssr-fit"
+                        [title]="layout.fit ? 'Fitted to the panel : show the page at its size, the panel scrolls' : 'At its size : fit it to the panel'">
+                    <i class="fas" [ngClass]="layout.fit ? 'fa-compress' : 'fa-expand'"></i>
+                </button>
+            </div>
+
+            <div #frameHolder class="sw-frame-holder" [class.sized]="!!frameSize" [class.scrolls]="!!frameSize && !layout.fit">
+                <div class="sw-frame-box" [ngStyle]="frameBoxStyle">
+                    <iframe *ngIf="previewSrc" class="sw-frame" [ngStyle]="frameStyle" [src]="previewSrc" title="Preview of the website"></iframe>
+                </div>
+            </div>
+            <div class="sw-preview-note">The preview reloads by itself after a save, and shows where an error comes from. Visitors see <a [href]="previewAddress" target="_blank" rel="noopener">the page</a> without those.</div>
+        </div>
+    </div>
+
+    <!-- UI libraries : the list of the website (libraries.json), apart from the packages of the sandboxes. -->
+    <div *ngIf="!loading && website && view === 'libraries'" class="card shadow-sm sw-panel sw-view">
+        <app-ssr-libraries [website]="website" (changed)="librariesChanged()"></app-ssr-libraries>
+    </div>
+
+    <!-- Routes : the pages and endpoints of the website, from its files. -->
+    <div *ngIf="!loading && website && view === 'routes'" class="card shadow-sm sw-panel sw-view">
+        <div class="card-header">
+            <span><i class="fas fa-route text-info fa-fw mr-1"></i> Routes</span>
+            <span class="g-count">{{ website.routes.length }}</span>
+            <span class="sw-note">Made from the files of pages/ : index.tsx is /, [id] takes a part of the path, (group)/ is no part of it, a .ts file is an endpoint.</span>
+        </div>
+        <div class="sw-view-body">
+            <table class="sw-table">
+                <thead>
+                    <tr><th>Path</th><th>Kind</th><th>File</th><th>Who may open it</th><th>Kept</th><th></th></tr>
+                </thead>
+                <tbody>
+                    <tr *ngFor="let route of website.routes">
+                        <td class="sw-mono">{{ route.path }}</td>
+                        <td><span class="sw-badge" [class.sw-badge--warn]="route.kind === 'endpoint'">{{ route.kind }}</span></td>
+                        <td><a class="sw-mono" href="javascript:void(0)" (click)="openRoute(route)">{{ route.file }}</a></td>
+                        <td>{{ route.access || 'the website\'s default' }}</td>
+                        <td><i *ngIf="route.cached" class="fas fa-bolt sw-good" title="The page says how long it is kept"></i></td>
+                        <td><button *ngIf="route.kind === 'page' && !route.path.includes('[')" class="sw-btn" type="button" (click)="openRoute(route)"><i class="fas fa-eye"></i> Preview</button></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Settings : what the website is ; site.config.ts holds the rest. -->
+    <div *ngIf="!loading && website && view === 'settings'" class="card shadow-sm sw-panel sw-view">
+        <div class="card-header"><span><i class="fas fa-sliders-h text-warning fa-fw mr-1"></i> Settings</span></div>
+        <div class="sw-view-body sw-settings">
+            <section class="sw-settings-form">
+                <label class="sw-label">Title <input class="sw-input" [(ngModel)]="settings.title" maxlength="120"></label>
+                <label class="sw-label">Description <input class="sw-input" [(ngModel)]="settings.description" maxlength="300"></label>
+                <label class="sw-label">Name
+                    <input class="sw-input sw-mono" [(ngModel)]="settings.name" maxlength="64">
+                    <span class="sw-hint">Its address : {{ ssrBase(settings.name) }}/ — unique in the account.</span>
+                </label>
+                <div class="dlg-opts">
+                    <label class="dlg-opt dlg-opt--warn" [class.is-on]="!settings.active">
+                        <span class="dlg-opt__ico"><i class="fas fa-power-off"></i></span>
+                        <span class="dlg-opt__text">
+                            <span class="dlg-opt__name">The website answers</span>
+                            <span class="dlg-opt__why">Off : every page answers 404, for everyone. The preview still shows it.</span>
+                        </span>
+                        <p-inputSwitch [(ngModel)]="settings.active" data-test="ssr-active"></p-inputSwitch>
+                    </label>
+                </div>
+                <div><button class="sw-primary-btn" type="button" (click)="saveSettings()"><i class="fas fa-save"></i> Save</button></div>
+            </section>
+            <section class="sw-settings-facts">
+                <h6>What site.config.ts says <a href="javascript:void(0)" (click)="view = 'code'; openFile('site.config.ts')">edit</a></h6>
+                <dl>
+                    <dt>Tables ctx.db reads</dt><dd class="sw-mono">{{ website.config.read.join(', ') || 'none : a new website reads nothing' }}</dd>
+                    <dt>Tables ctx.db writes</dt><dd class="sw-mono">{{ website.config.write.join(', ') || 'none' }}</dd>
+                    <dt>Auth providers</dt><dd class="sw-mono">{{ website.config.providers.join(', ') || 'none' }}</dd>
+                    <dt>Sign-in page</dt><dd class="sw-mono">{{ website.config.loginPath || 'none' }}</dd>
+                    <dt>ctx.sys</dt><dd>{{ website.config.allowSys ? 'on : everything the account may do' : 'off' }}</dd>
+                    <dt>CSP</dt><dd class="sw-mono">{{ website.config.csp }}</dd>
+                    <dt>Domains</dt><dd class="sw-mono">{{ website.config.domains.join(', ') || 'none' }}</dd>
+                </dl>
+                <h6>A domain of its own</h6>
+                <p class="sw-hint">List the domain in <b>domains</b> of site.config.ts, then point a reverse proxy at the website : its links lose {{ basePath }} by themselves.</p>
+                <div class="sw-snippet">
+                    <div class="sw-snippet-head"><span>nginx</span><button class="sw-mini" type="button" title="Copy" (click)="copy(proxyNginx)"><i class="fas fa-copy"></i></button></div>
+                    <pre class="sw-mono">{{ proxyNginx }}</pre>
+                </div>
+                <div class="sw-snippet">
+                    <div class="sw-snippet-head"><span>Caddy</span><button class="sw-mini" type="button" title="Copy" (click)="copy(proxyCaddy)"><i class="fas fa-copy"></i></button></div>
+                    <pre class="sw-mono">{{ proxyCaddy }}</pre>
+                </div>
+                <p class="sw-hint"><i class="fas fa-shield-alt"></i> Keep the admin panel and the websites on different origins (another domain, or another port) : a website then shares nothing with the panel.</p>
+            </section>
+        </div>
+    </div>
+
+    <!-- The images of a folder (or one image) made smaller. -->
+    <app-ssr-compress *ngIf="compressTarget && website" [website]="website" [target]="compressTarget"
+                      (closed)="compressTarget = null" (done)="imagesCompressed($event)"></app-ssr-compress>
+
+    <!-- The history git has of a file, a folder or the website. -->
+    <app-git-item-history #history></app-git-item-history>
+</div>

@@ -1,0 +1,179 @@
+<div aria-hidden="true" aria-labelledby="idLocalClientSyncTokenTitle" class="modal" id="idLocalClientSyncTokenForm" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idLocalClientSyncTokenTitle"><i class="fas fa-wave-square text-light fa-fw mr-1"></i> Generate Local Client Sync Token</span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dm">
+
+                <!-- ===== Where the token stands right now, and what can be done with it ===== -->
+                <div class="dm-hero" [class.dm-hero--on]="hasToken && !freshToken" [class.dm-hero--fresh]="!!freshToken">
+                    <span class="dm-hero__ico"><i class="fas" [ngClass]="hasToken ? 'fa-key' : 'fa-unlink'"></i></span>
+                    <div class="dm-hero__text">
+                        <div class="dm-hero__title">
+                            <span>{{ heroTitle }}</span>
+                            <span *ngIf="hasToken" class="dm-pill dm-pill--on">Active</span>
+                        </div>
+                        <div class="dm-hero__sub">{{ heroSub }}</div>
+                    </div>
+                    <div class="dm-hero__side lcs-actions">
+                        <!-- generate -->
+                        <button class="btn btn-sm btn-outline-success" (click)="generateNewToken()" type="button">
+                            <i class="fas fa-fw fa-wave-square"></i> {{ hasToken ? 'Generate new' : 'Generate' }}
+                        </button>
+
+                        <!-- remove -->
+                        <button *ngIf="hasToken" class="btn btn-sm btn-outline-danger" (click)="removeToken()" type="button">
+                            <i class="fas fa-fw fa-trash-alt"></i> Remove
+                        </button>
+                    </div>
+                </div>
+
+                <!-- ===== The token : readable only right after it was generated ===== -->
+                <ng-container *ngIf="hasToken">
+                    <div class="lcs-token" [ngClass]="freshToken ? 'lcs-token--fresh' : 'lcs-token--hidden'">
+                        <div class="lcs-token__body">
+                            <div class="lcs-token__label">
+                                <i class="fas fa-fw" [ngClass]="freshToken ? 'fa-eye' : 'fa-eye-slash'"></i>
+                                {{ freshToken ? 'Your new sync token' : 'Sync token' }}
+                            </div>
+                            <div class="lcs-token__value">{{ freshToken || hiddenToken }}</div>
+                            <div *ngIf="!freshToken" class="lcs-token__hint">
+                                A token is readable only once, right after it is generated. Lost it? Generate a new one : the old one stops working.
+                            </div>
+                        </div>
+                        <button *ngIf="freshToken" class="btn btn-sm btn-success" (click)="copy()" type="button">
+                            <i class="fas fa-fw" [ngClass]="copied === 'token' ? 'fa-check' : 'fa-copy'"></i> {{ copied === 'token' ? 'Copied' : 'Copy token' }}
+                        </button>
+                    </div>
+
+                    <div *ngIf="freshToken" class="dm-note dm-note--warn">
+                        <i class="fas fa-exclamation-triangle fa-fw"></i>
+                        <span><b>Copy it now.</b> The token is readable only this once : after this window is closed it can not be shown again.</span>
+                    </div>
+                </ng-container>
+
+                <!-- ===== What the local client needs ===== -->
+                <div class="dm-section">
+                    <div class="dm-title">
+                        <span class="dm-title__ico"><i class="fas fa-laptop-code"></i></span>
+                        <span>Set up the local client</span>
+                        <span class="dm-title__note">Your code in your own editor, synced both ways</span>
+                    </div>
+
+                    <ol class="lcs-setup">
+                        <li>
+                            <div class="lcs-setup__name">Open the clone of your Git repository</div>
+                            <div class="lcs-setup__why">
+                                <code class="dm-code">localClient.js</code> is in its root, next to <code class="dm-code">local-client-sample.config.js</code>.
+                            </div>
+                        </li>
+
+                        <li>
+                            <div class="lcs-setup__name">Create the config file next to it</div>
+                            <div class="lcs-setup__why">Git ignores this file, so the token stays on your computer.</div>
+
+                            <div class="lcs-file">
+                                <div class="lcs-file__bar">
+                                    <span class="lcs-file__name"><i class="fab fa-js-square"></i> local-client.config.js</span>
+                                    <button class="btn btn-sm btn-outline-info" (click)="copyText(configFile, 'file')" type="button">
+                                        <i class="fas fa-fw" [ngClass]="copied === 'file' ? 'fa-check' : 'fa-copy'"></i> {{ copied === 'file' ? 'Copied' : 'Copy file' }}
+                                    </button>
+                                </div>
+                                <div class="lcs-file__code">
+                                    <div class="lcs-file__line" data-no="1">
+                                        <span class="lcs-file__text"><span class="lcs-k">module</span>.<span class="lcs-k">exports</span> = () => {{ '{' }}</span>
+                                    </div>
+                                    <div class="lcs-file__line" data-no="2">
+                                        <span class="lcs-file__text lcs-in1"><span class="lcs-k">return</span> {{ '{' }}</span>
+                                    </div>
+
+                                    <!-- WebSocket URL -->
+                                    <div class="lcs-file__line lcs-file__line--value" data-no="3">
+                                        <span class="lcs-file__text lcs-in2"><span class="lcs-p">webSocketURL</span>: <span class="lcs-s">'{{ wsURL }}'</span>,</span>
+                                        <button class="dm-btn" [class.is-copied]="copied === 'ws'" [disabled]="!wsURL" (click)="copyText(wsURL, 'ws')" type="button"
+                                                pTooltip="Copy the WebSocket URL" tooltipPosition="left">
+                                            <i class="fas" [ngClass]="copied === 'ws' ? 'fa-check' : 'fa-copy'"></i>
+                                        </button>
+                                    </div>
+
+                                    <!-- sync token -->
+                                    <div class="lcs-file__line lcs-file__line--value" [class.lcs-file__line--fresh]="!!freshToken" data-no="4">
+                                        <span class="lcs-file__text lcs-in2">
+                                            <span class="lcs-p">syncToken</span>: <span class="lcs-s">'{{ freshToken || tokenPlaceholder }}'</span>,
+                                            <span *ngIf="!freshToken" class="lcs-c lcs-gap">// {{ hasToken ? 'the token you saved' : 'generate a token first' }}</span>
+                                        </span>
+                                        <button *ngIf="freshToken" class="dm-btn" [class.is-copied]="copied === 'token'" (click)="copy()" type="button"
+                                                pTooltip="Copy the sync token" tooltipPosition="left">
+                                            <i class="fas" [ngClass]="copied === 'token' ? 'fa-check' : 'fa-copy'"></i>
+                                        </button>
+                                    </div>
+
+                                    <!-- Admin path -->
+                                    <div class="lcs-file__line lcs-file__line--value" data-no="5">
+                                        <span class="lcs-file__text lcs-in2"><span class="lcs-p">adminUserPath</span>: <span class="lcs-s">'{{ adminPath }}'</span>,</span>
+                                        <button class="dm-btn" [class.is-copied]="copied === 'path'" [disabled]="!adminPath" (click)="copyText(adminPath, 'path')" type="button"
+                                                pTooltip="Copy the admin user path" tooltipPosition="left">
+                                            <i class="fas" [ngClass]="copied === 'path' ? 'fa-check' : 'fa-copy'"></i>
+                                        </button>
+                                    </div>
+
+                                    <div class="lcs-file__line" data-no="6">
+                                        <span class="lcs-file__text lcs-in1">{{ '}' }};</span>
+                                    </div>
+                                    <div class="lcs-file__line" data-no="7">
+                                        <span class="lcs-file__text">{{ '}' }};</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </li>
+
+                        <li>
+                            <div class="lcs-setup__name">Run it in that folder</div>
+                            <div class="lcs-cmds">
+                                <div class="lcs-cmd">
+                                    <div class="lcs-cmd__body">
+                                        <code class="lcs-cmd__code">npm install</code>
+                                        <div class="lcs-cmd__why">Once : the packages your code uses and the declarations of Node.js, for your editor.</div>
+                                    </div>
+                                    <button class="dm-btn" [class.is-copied]="copied === 'install'" (click)="copyText('npm install', 'install')" type="button"
+                                            pTooltip="Copy" tooltipPosition="left">
+                                        <i class="fas" [ngClass]="copied === 'install' ? 'fa-check' : 'fa-copy'"></i>
+                                    </button>
+                                </div>
+                                <div class="lcs-cmd">
+                                    <div class="lcs-cmd__body">
+                                        <code class="lcs-cmd__code">npm run start</code>
+                                        <div class="lcs-cmd__why">Keeps the folder and this account in sync.</div>
+                                    </div>
+                                    <button class="dm-btn" [class.is-copied]="copied === 'start'" (click)="copyText('npm run start', 'start')" type="button"
+                                            pTooltip="Copy" tooltipPosition="left">
+                                        <i class="fas" [ngClass]="copied === 'start' ? 'fa-check' : 'fa-copy'"></i>
+                                    </button>
+                                </div>
+                                <div class="lcs-cmd">
+                                    <div class="lcs-cmd__body">
+                                        <code class="lcs-cmd__code">npm run test</code>
+                                        <div class="lcs-cmd__why">Runs your test cases and writes their coverage.</div>
+                                    </div>
+                                    <button class="dm-btn" [class.is-copied]="copied === 'test'" (click)="copyText('npm run test', 'test')" type="button"
+                                            pTooltip="Copy" tooltipPosition="left">
+                                        <i class="fas" [ngClass]="copied === 'test' ? 'fa-check' : 'fa-copy'"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </li>
+                    </ol>
+                </div>
+
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

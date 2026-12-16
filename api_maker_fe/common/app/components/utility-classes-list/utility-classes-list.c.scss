@@ -1,0 +1,239 @@
+/* The panel of the classes on the Utility Classes page : the files panel of the SSR websites (its search, its tree with
+   the lines of the docs, its tip), read from the same semantic tokens of the app. The modal keeps its PrimeNG tree. */
+:host {
+    --uc-card-border: rgba(var(--am-blue-66-rgb), .16);
+    --uc-hairline: rgba(var(--am-blue-66-rgb), .1);
+    --uc-accent: var(--am-blue-66);
+    --uc-accent-rgb: var(--am-blue-66-rgb);
+    --uc-warn: var(--am-amber-56);
+    --uc-bad: var(--am-red-61);
+    --uc-well: rgba(var(--am-slate-00-rgb), .22);
+    // The lines which join a node to its folder, as the menu of the docs draws them.
+    --uc-line: rgba(var(--am-blue-66-rgb), .28);
+    --uc-row: 24px;
+    --uc-row-mid: 12px;
+    --uc-bend: 6px;
+}
+
+:host-context(html.LIGHT) {
+    --uc-card-border: rgba(var(--am-blue-35-rgb), .16);
+    --uc-hairline: rgba(var(--am-blue-35-rgb), .1);
+    --uc-accent: var(--am-blue-39);
+    --uc-accent-rgb: var(--am-blue-39-rgb);
+    --uc-warn: var(--am-amber-35);
+    --uc-bad: var(--am-red-46);
+    --uc-well: var(--am-slate-95);
+    --uc-line: rgba(var(--am-blue-35-rgb), .26);
+}
+
+.uc-panel { display: flex; flex-direction: column; min-height: 0; height: 100%; margin: 0; }
+.uc-panel > .card-header { flex: 0 0 auto; }
+
+// The header : one row whatever the width of the panel, the title gives its room to the actions.
+.card-header.uc-panel-head { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+.uc-panel-head > span { flex: 0 0 auto; display: inline-flex; align-items: center; }
+.uc-panel-head > .uc-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: block; }
+// A title which may be cut stays a line of text : its icon on the axis of the words.
+// (`text-bottom` leaves it a pixel above the words : a pixel lower, on the middle of the header.)
+.uc-panel-head > .uc-title > img { position: relative; top: 1px; vertical-align: text-bottom; }
+.uc-panel-head > .g-count { margin-left: -4px; }
+.uc-panel-head > .uc-head-spacer { flex: 1 1 auto; min-width: 0; }
+.uc-docs-logo { width: 1.1em; height: 1.1em; margin-right: 2px; object-fit: contain; vertical-align: -2px; }
+// The grid view : the room under the header and the search.
+.uc-fill { flex: 1 1 auto; min-height: 0; }
+
+// The search, and the language of the classes shown next to it.
+.uc-search {
+    flex: 0 0 auto;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--uc-hairline);
+
+    > i { position: absolute; left: 17px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--content-tertiary); pointer-events: none; }
+
+    > input {
+        flex: 1 1 auto;
+        min-width: 0;
+        width: 100%;
+        height: 26px;
+        padding: 0 8px 0 26px;
+        border-radius: 6px;
+        border: 1px solid var(--uc-card-border);
+        background: var(--surface-2);
+        color: var(--content-primary);
+        font-size: 12px;
+        outline: none;
+
+        &:focus { border-color: rgba(var(--uc-accent-rgb), .6); box-shadow: 0 0 0 3px rgba(var(--uc-accent-rgb), .15); }
+    }
+}
+
+// ── The tree ─────────────────────────────────────────────────────────────────
+.uc-tree {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    font-size: 12.5px;
+    outline: none;
+}
+
+.uc-branch { list-style: none; margin: 0; padding: 0; }
+.uc-tree > .uc-branch { padding: 6px 6px 4px 4px; }
+
+.uc-item { position: relative; }
+
+// A level below the root : its line runs down from the middle of the icon of its folder (the padding of a row, 6px,
+// and half of its icon, 7px), and each node bends off it into its row.
+.uc-branch .uc-branch { margin-left: 13px; }
+.uc-branch .uc-branch > .uc-item {
+    padding-left: 14px;
+
+    // The line to the next node of the folder.
+    &::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 1px;
+        background: var(--uc-line);
+        pointer-events: none;
+    }
+
+    // The bend into the row.
+    &::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: calc(var(--uc-row-mid) - var(--uc-bend));
+        width: 11px;
+        height: var(--uc-bend);
+        border: 0 solid var(--uc-line);
+        border-width: 0 0 1px 1px;
+        border-bottom-left-radius: var(--uc-bend);
+        pointer-events: none;
+    }
+
+    // The last node closes the line : it stops where it bends.
+    &:last-child::before { bottom: auto; height: calc(var(--uc-row-mid) - var(--uc-bend)); }
+
+    // The class in the editor and its folders : the line from each folder to them takes the accent, up to the bend.
+    &.on-path::after { border-color: var(--uc-accent); }
+    &.on-path::before {
+        background:
+            linear-gradient(var(--uc-accent), var(--uc-accent)) 0 0 / 1px calc(var(--uc-row-mid) - var(--uc-bend)) no-repeat,
+            var(--uc-line);
+    }
+    &:has(~ .uc-item.on-path)::before { background: var(--uc-accent); }
+}
+
+// ── A row ────────────────────────────────────────────────────────────────────
+.uc-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: var(--uc-row);
+    margin-top: 1px;
+    padding: 0 4px 0 6px;
+    border-radius: 6px;
+    color: var(--content-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color .1s, color .1s, box-shadow .1s;
+
+    &:hover { background: var(--surface-hover); color: var(--content-primary); }
+    &.is-folder { font-weight: 600; }
+
+    // The class in the editor : as the page being read in the menu of the docs.
+    &.current {
+        color: var(--uc-accent);
+        background: rgba(var(--uc-accent-rgb), .14);
+        box-shadow: inset 0 0 0 1px rgba(var(--uc-accent-rgb), .42);
+        font-weight: 600;
+    }
+
+    &:hover .uc-row-tools { display: inline-flex; }
+}
+
+.uc-icon { flex: 0 0 14px; width: 14px; text-align: center; font-size: 12px; color: var(--content-tertiary); }
+.uc-row.is-folder .uc-icon { color: var(--uc-warn); }
+.uc-row.current .uc-icon { color: inherit; }
+
+// The name is a link to the class, so a middle click or the menu of the browser opens it in a new tab too.
+.uc-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+a.uc-name, a.uc-name:hover { color: inherit; text-decoration: none; font-weight: inherit; }
+
+.uc-tag {
+    flex: 0 0 auto;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 16px;
+    color: var(--content-tertiary);
+    background: var(--uc-well);
+}
+
+.uc-bad { flex: 0 0 auto; font-size: 11px; color: var(--uc-bad); }
+
+.uc-row-tools { display: none; gap: 1px; }
+.uc-row-tools .g-copy { opacity: 1; }
+// The actions of a class with changes which are not saved : always there.
+.uc-row .g-actions { display: inline-flex; align-items: center; gap: 3px; margin-left: 0; }
+
+.uc-tree-note { padding: 12px; text-align: center; font-size: 12px; color: var(--content-tertiary); }
+.uc-tree-tip { padding: 10px 12px 12px; font-size: 11px; line-height: 1.45; color: var(--content-tertiary); opacity: .75; }
+.uc-tree-tip kbd { padding: 0 4px; border-radius: 4px; font-size: 10px; font-family: inherit; line-height: 15px; color: var(--content-secondary); background: var(--uc-well); box-shadow: none; }
+
+// ── The language of the classes shown ────────────────────────────────────────
+// A chip, as the picker of the language of code : the dropdown inside it draws no box of its own. Its list is put on
+// <body> : what is written in this template is styled from here all the same, the list itself through `::ng-deep`.
+.uc-search--language { gap: 8px; }
+.uc-language-caption { flex: 0 0 auto; font-size: 11px; color: var(--content-tertiary); white-space: nowrap; }
+.uc-language { flex: 0 1 auto; min-width: 0; max-width: 60%; display: inline-flex; }
+.uc-search--language .uc-language { max-width: none; }
+
+:host ::ng-deep .uc-language-dd.p-dropdown {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid var(--uc-card-border);
+    background: var(--surface-2);
+    background-image: none;
+    box-shadow: none;
+}
+:host ::ng-deep .uc-language-dd.p-dropdown:not(.p-disabled):hover { border-color: rgba(var(--uc-accent-rgb), .45); }
+:host ::ng-deep .uc-language-dd.p-dropdown.p-focus { border-color: rgba(var(--uc-accent-rgb), .6); box-shadow: 0 0 0 3px rgba(var(--uc-accent-rgb), .15); }
+:host ::ng-deep .uc-language-dd .p-dropdown-label { display: flex; align-items: center; min-width: 0; padding: 0 2px 0 8px; font-size: 12px; line-height: 24px; color: var(--content-primary); }
+:host ::ng-deep .uc-language-dd .p-dropdown-trigger { width: 22px; }
+:host ::ng-deep .uc-language-dd .p-dropdown-trigger-icon { font-size: 8px; color: var(--content-tertiary); }
+
+.uc-lang { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.uc-lang.is-empty { opacity: .6; }
+.uc-lang-all { flex: 0 0 14px; width: 14px; text-align: center; font-size: 11px; color: var(--content-tertiary); }
+.uc-lang-logo { flex: none; }
+.uc-lang-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.uc-lang-runtime { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--content-secondary); }
+.uc-lang-count {
+    margin-left: auto;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 16px;
+    color: var(--content-tertiary);
+    background: var(--surface-inset);
+}
+::ng-deep .uc-language-panel { min-width: 220px; }
+::ng-deep .uc-language-panel .p-dropdown-items .p-dropdown-item { padding: .3rem .75rem; font-size: 12.5px; }
+
+// The dialog : the tree under the row of the language.
+.grid-height-in-modal.with-language { height: calc(100vh - 143px); }

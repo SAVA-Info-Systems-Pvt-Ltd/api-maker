@@ -1,0 +1,91 @@
+/* The Utility Classes page, as the code view of an SSR website : the classes on the left, the tabs of the classes open
+   above the editor. The tokens are the ones of the SSR pages, dark theme first, then the light one. */
+:host {
+    display: block;
+    --uc-card-border: rgba(var(--am-blue-66-rgb), .16);
+    --uc-hairline: rgba(var(--am-blue-66-rgb), .1);
+    --uc-accent: var(--am-blue-66);
+    --uc-accent-rgb: var(--am-blue-66-rgb);
+    --uc-warn: var(--am-amber-56);
+    --uc-bad: var(--am-red-61);
+    --uc-mono: 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+}
+
+:host-context(html.LIGHT) {
+    --uc-card-border: rgba(var(--am-blue-35-rgb), .16);
+    --uc-hairline: rgba(var(--am-blue-35-rgb), .1);
+    --uc-accent: var(--am-blue-39);
+    --uc-accent-rgb: var(--am-blue-39-rgb);
+    --uc-warn: var(--am-amber-35);
+    --uc-bad: var(--am-red-46);
+}
+
+.uc-workspace { height: calc(100vh - 44px); padding: 4px; display: flex; flex-direction: column; min-height: 0; }
+// Maximized by the form (`maximize-testing-panel`) : the whole window, over the top bar. No z-index : the dialogs of the
+// form are inside, and a stacking context would put them under the backdrop Bootstrap adds to the body.
+.uc-workspace.maximize-testing-panel { height: 100vh; background: var(--surface-0); }
+
+// While the side is dragged, no frame (the editor) takes the pointer.
+.uc-workspace.is-resizing { user-select: none; cursor: col-resize; }
+.uc-workspace.is-resizing ::ng-deep iframe { pointer-events: none; }
+
+// The classes and the editor side by side : the width of the classes is the one their side was dragged to.
+.uc-code {
+    --uc-files-w: 320px;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    gap: 4px;
+    grid-template-columns: var(--uc-files-w) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+}
+.uc-code.no-files { grid-template-columns: minmax(0, 1fr); }
+
+.uc-area-files { position: relative; min-width: 0; min-height: 0; }
+.uc-area-editor { min-width: 0; min-height: 0; }
+.uc-area-files > app-utility-classes-list,
+.uc-area-editor app-utility-classes-form { display: block; height: 100%; }
+
+// The side of the panel which is dragged : in the gap between the two panels.
+.uc-resizer { position: absolute; z-index: 5; top: 0; bottom: 0; right: -4px; width: 4px; cursor: col-resize; touch-action: none; transition: background-color .15s; }
+.uc-resizer:hover, .is-resizing .uc-resizer { background: rgba(var(--uc-accent-rgb), .45); }
+
+// ── The tabs of the classes : the header of the editor ──────────────────────
+.card-header.uc-tabs-header { display: flex; flex-shrink: 0; align-items: stretch; padding: 0; font-weight: 400; overflow: hidden; }
+
+.uc-tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: stretch; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.uc-tabs::-webkit-scrollbar { display: none; }
+
+.uc-tab { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; max-width: 240px; padding: 0 4px 0 12px; border-right: 1px solid var(--uc-hairline); font-size: 12px; line-height: 1; color: var(--content-tertiary); cursor: pointer; white-space: nowrap; user-select: none; }
+.uc-tab:hover { color: var(--content-primary); }
+.uc-tab.active { color: var(--content-primary); background: var(--surface-1); box-shadow: inset 0 -2px 0 var(--uc-accent); }
+.uc-tab-icon { font-size: 11px; color: var(--uc-accent); opacity: .8; }
+// The name is no target of its own (no text to select) : the click goes to the tab.
+.uc-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; pointer-events: none; line-height: 1.3; }
+// The tab of a class only shown, not kept : the next class clicked takes its place (a double click keeps it).
+.uc-tab.preview .uc-tab-name { font-style: italic; }
+.uc-bad { font-size: 11px; color: var(--uc-bad); }
+.uc-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--uc-warn); }
+
+.uc-mini { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--content-tertiary); font-size: 10px; cursor: pointer; }
+.uc-mini:hover { background: var(--surface-2); color: var(--content-primary); }
+.uc-mini:focus { outline: none; }
+.uc-mini:focus-visible { box-shadow: 0 0 0 3px rgba(var(--uc-accent-rgb), .3); }
+
+.uc-tabs-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 34px; color: var(--content-secondary); cursor: pointer; border-right: 1px solid var(--uc-hairline); }
+.uc-tabs-btn > i { font-size: 1rem; line-height: 1; }
+.uc-tabs-btn:hover { color: var(--content-primary); }
+
+// ── No class in the editor ───────────────────────────────────────────────────
+.uc-no-class { display: flex; flex-direction: column; margin: 0; }
+.uc-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 48px 16px; text-align: center; color: var(--content-tertiary); }
+.uc-empty > i { font-size: 34px; color: rgba(var(--uc-accent-rgb), .55); }
+
+@media (max-width: 760px) {
+    // A narrow window : the classes above the editor, the page scrolls.
+    .uc-workspace { height: auto; min-height: calc(100vh - 44px); }
+    .uc-code, .uc-code.no-files { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+    .uc-area-files { height: 45vh; }
+    .uc-area-editor { height: calc(100vh - 57px); }
+    .uc-resizer { display: none; }
+}

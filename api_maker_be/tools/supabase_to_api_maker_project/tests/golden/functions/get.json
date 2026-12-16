@@ -1,0 +1,8 @@
+{
+  "body": {
+    "message": "Hello Query!",
+    "method": "GET"
+  },
+  "headers": {},
+  "status": 200
+}

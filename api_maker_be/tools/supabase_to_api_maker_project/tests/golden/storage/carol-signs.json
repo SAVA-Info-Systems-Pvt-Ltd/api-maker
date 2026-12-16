@@ -1,0 +1,10 @@
+{
+  "data": null,
+  "error": {
+    "code": "NoSuchKey",
+    "message": "Object not found",
+    "name": "StorageApiError",
+    "status": 400,
+    "statusCode": "404"
+  }
+}

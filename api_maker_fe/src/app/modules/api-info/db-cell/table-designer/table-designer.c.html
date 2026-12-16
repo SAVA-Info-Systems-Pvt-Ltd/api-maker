@@ -1,0 +1,925 @@
+<div aria-hidden="true" [attr.aria-labelledby]="modalId + 'Title'" class="modal td-modal" [id]="modalId" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-full" role="document">
+        <div class="modal-content">
+
+            <!-- ── Header : what is designed, where ; the two ways to make tables, the docs and Close on the right ── -->
+            <div class="modal-header td-header">
+                <span [id]="modalId + 'Title'" class="td-title">
+                    <i class="fas fa-fw mr-1" [ngClass]="tab === 'design' ? (isEdit ? 'fa-pencil-ruler text-warning' : 'fa-drafting-compass text-success') : 'fa-terminal text-info'"></i>
+                    <ng-container *ngIf="tab === 'design' && isEdit">Edit {{ isMongo ? 'collection' : 'table' }} <b class="td-title__name">{{ original?.name || ctx?.table }}</b></ng-container>
+                    <ng-container *ngIf="!(tab === 'design' && isEdit)">{{ tab === 'design' ? (isMongo ? 'Design a collection' : 'Design a table') : (isMongo ? 'Run a script of the shell' : 'Run a SQL script') }}</ng-container>
+                    <span *ngIf="ctx" class="dlg-trail td-trail">
+                        <span pTooltip="Instance" tooltipPosition="bottom">{{ ctx.instanceName }}</span>
+                        <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                        <span pTooltip="Database" tooltipPosition="bottom">{{ ctx.database }}</span>
+                    </span>
+                    <span *ngIf="meta" class="dlg-pill dlg-pill--info ml-2">{{ meta.label }}</span>
+                </span>
+
+                <div class="float-right">
+                    <div class="dlg-seg dlg-seg--tabs td-modes" role="tablist" aria-label="Way to make tables">
+                        <button type="button" class="dlg-seg__btn" role="tab" [class.is-on]="tab === 'design'" [attr.aria-selected]="tab === 'design'" (click)="tab = 'design'"
+                                pTooltip="Column by column, the script is written for you" tooltipPosition="bottom">
+                            <i class="fas fa-th-list"></i> Designer
+                        </button>
+                        <button type="button" class="dlg-seg__btn" role="tab" [class.is-on]="tab === 'script'" [attr.aria-selected]="tab === 'script'" (click)="tab = 'script'"
+                                pTooltip="Any number of statements of your own" tooltipPosition="bottom">
+                            <i class="fas fa-code"></i> Script
+                            <span *ngIf="statements.length" class="dlg-seg__count">{{ statements.length }}</span>
+                        </button>
+                    </div>
+                    <a [href]="'https://docs.apimaker.dev/v4/docs/apis-all/overview.html#' + (isEdit ? 'edit-table' : 'table-designer')" target="_blank" rel="noopener" pTooltip="How the designer works" tooltipPosition="bottom">
+                        <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" alt="Docs">
+                    </a>
+                    <button aria-label="Close" class="close" type="button" (click)="close()">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="modal-body p-0 td-body">
+                <div *ngIf="loading.meta || loading.describe" class="td-loading">
+                    <p-progressSpinner styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+                    <span *ngIf="loading.meta">Reading what {{ ctx?.instanceName }} offers…</span>
+                    <span *ngIf="!loading.meta">Reading {{ ctx?.table }} : its columns, keys, indexes and checks…</span>
+                </div>
+
+                <!-- ═════════════════════════════ THE SCHEMA FOLLOWS ═════════════════════════════ -->
+                <div *ngIf="syncAnswer" class="td-sync">
+                    <div class="dlg-note dlg-note--ok td-sync__head">
+                        <i class="fas fa-sync-alt"></i>
+                        <div class="dlg-grow">
+                            <b *ngIf="syncAnswer.schemaId">Keep the schema {{ syncAnswer.schemaName }} in sync with {{ syncAnswer.collectionName }}</b>
+                            <b *ngIf="!syncAnswer.schemaId">Make a schema for {{ syncAnswer.collectionName }} ?</b>
+                            <div class="td-verdict__sub" *ngIf="syncAnswer.schemaId">
+                                Only what the table changed is changed. Your validations, conversions and comments stay. Review it, edit the right side if you like, and save.
+                                <span *ngIf="movesSchema(syncAnswer)">The schema moves from {{ syncAnswer.renamedFrom }} to {{ syncAnswer.collectionName }} either way. Not now keeps its code as it is.</span>
+                            </div>
+                            <div class="td-verdict__sub" *ngIf="!syncAnswer.schemaId">
+                                APIs with a schema (validations, types of values) need one. Here is what the table says. Edit it if you like, and save.
+                            </div>
+                            <div class="td-sync__changed">
+                                <span *ngFor="let line of syncAnswer.changed" class="td-chip td-chip--wide"><i class="fas fa-check"></i> {{ line }}</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dlg-frame dlg-grow td-sync__frame">
+                        <div class="dlg-frame__head">
+                            <i class="fas fa-code-branch"></i> {{ syncAnswer.schemaId ? 'The schema now  →  in sync with the table' : 'The new schema' }}
+                        </div>
+                        <div class="dlg-editor">
+                            <app-monaco-editor #syncReviewEditor [isSchemaEditor]="true" typesFor="settings" (editorGenerated)="syncEditorReady(syncReviewEditor)" [editorOptions]="{ language: 'typescript', minimap: { enabled: false }, scrollBeyondLastLine: false }"></app-monaco-editor>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ═════════════════════════════ DESIGNER ═════════════════════════════ -->
+                <div *ngIf="meta && design" class="td-design" [hidden]="tab !== 'design' || !!syncAnswer">
+                    <p-tabView class="dlg-tabs td-tabs" [activeIndex]="designTabIndex" (activeIndexChange)="designTabChosen($event)">
+
+                        <!-- ── Design : the table and its columns ── -->
+                        <p-tabPanel>
+                            <ng-template pTemplate="header">
+                                <span class="td-tab"><i class="fas fa-drafting-compass"></i> Design
+                                    <span class="td-count">{{ design.columns.length }}</span>
+                                    <span *ngIf="tabErrors.design" class="td-tab__bad" pTooltip="Things to fix on this tab" tooltipPosition="bottom">{{ tabErrors.design }}</span>
+                                </span>
+                            </ng-template>
+                            <div class="td-pane">
+
+                                <!-- A draft of an earlier visit -->
+                                <div *ngIf="restorable" class="dlg-note td-draft">
+                                    <i class="fas fa-history"></i>
+                                    <span class="dlg-grow">
+                                        A draft of <b>{{ restorable.design?.name || 'a design' }}</b>
+                                        <ng-container *ngIf="restorable.script"> and of a script</ng-container>
+                                        was kept for {{ ctx.database }} {{ restorable.savedAt | date:'MMM d, HH:mm' }}.
+                                    </span>
+                                    <button type="button" class="btn btn-sm btn-primary" (click)="restoreDraft()"><i class="fas fa-undo-alt mr-1"></i>Restore</button>
+                                    <button type="button" class="dlg-link" (click)="forgetDraft()">Forget it</button>
+                                </div>
+
+                                <!-- A table there is : what the designer leaves as it is -->
+                                <div *ngIf="isEdit && (notes.length || design.validatorKept)" class="dlg-note td-notes" [class.dlg-note--warn]="design.validatorKept">
+                                    <i class="fas fa-info-circle"></i>
+                                    <div class="dlg-grow">
+                                        <b>Kept as it is on the server</b>
+                                        <div *ngFor="let note of notes" class="td-note-line">{{ note }}</div>
+                                    </div>
+                                </div>
+                                <div *ngIf="askedColumns.size" class="dlg-note td-notes">
+                                    <i class="fas fa-receipt"></i>
+                                    <span class="dlg-grow">{{ askedColumns.size }} column{{ askedColumns.size === 1 ? ' was' : 's were' }} filled in from the schema : review {{ askedColumns.size === 1 ? 'it' : 'them' }}, then apply.</span>
+                                </div>
+
+                                <!-- The table : its fields share one band -->
+                                <div class="dlg-strip td-strip">
+                                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas" [ngClass]="isMongo ? 'fa-layer-group' : 'fa-table'"></i></span>
+                                    <div class="dlg-field dlg-strip__field dlg-strip__field--grow td-strip__name">
+                                        <label class="dlg-cap" for="idTableDesignerName">{{ isMongo ? 'Collection' : 'Table' }} name <span class="dlg-req">*</span></label>
+                                        <input data-tour="table-name" id="idTableDesignerName" class="form-control form-control-sm td-col-name" data-path="name" [class.td-bad]="bad('name') && nameTouched"
+                                               [(ngModel)]="design.name" (ngModelChange)="designChanged()" (blur)="nameTouched = true" spellcheck="false" autocomplete="off"
+                                               placeholder="orders"/>
+                                        <small *ngIf="bad('name') && nameTouched" class="dlg-hint td-hint-bad"><i class="fas fa-exclamation-circle fa-fw"></i> {{ issue('name').message }}</small>
+                                        <small *ngIf="isEdit && original && design.name !== original.name && !bad('name')" class="dlg-hint td-hint-was"><i class="fas fa-i-cursor fa-fw"></i> renamed from {{ original.name }} : its APIs are called by the new name</small>
+                                    </div>
+                                    <div class="dlg-field dlg-strip__field td-strip__schema" *ngIf="meta.defaultSchema">
+                                        <label class="dlg-cap" for="idTableDesignerSchema">Schema</label>
+                                        <input id="idTableDesignerSchema" class="form-control form-control-sm td-col-name" data-path="schema" [class.td-bad]="bad('schema')" [(ngModel)]="design.schema"
+                                               (ngModelChange)="designChanged()" [placeholder]="meta.defaultSchema" spellcheck="false" autocomplete="off"/>
+                                        <small *ngIf="bad('schema')" class="dlg-hint td-hint-bad"><i class="fas fa-exclamation-circle fa-fw"></i> {{ issue('schema').message }}</small>
+                                    </div>
+                                    <div class="dlg-field dlg-strip__field dlg-strip__field--grow">
+                                        <label class="dlg-cap" for="idTableDesignerComment">Comment</label>
+                                        <input id="idTableDesignerComment" class="form-control form-control-sm" [(ngModel)]="design.comment" (ngModelChange)="designChanged()"
+                                               [placeholder]="'What the ' + what + ' holds'" autocomplete="off"/>
+                                    </div>
+                                    <div class="dlg-field dlg-strip__field" *ngIf="features.ifNotExists && !isEdit">
+                                        <span class="dlg-cap">When it is there</span>
+                                        <label class="dlg-strip__switch" for="idTableDesignerIfNotExists" tooltipPosition="bottom"
+                                               [pTooltip]="'IF NOT EXISTS : nothing is made, and nothing fails, when there is a ' + what + ' of this name already.'">
+                                            <p-inputSwitch inputId="idTableDesignerIfNotExists" [(ngModel)]="design.ifNotExists" (ngModelChange)="designChanged()"></p-inputSwitch>
+                                            <span>{{ design.ifNotExists ? 'Skipped, no error' : 'An error' }}</span>
+                                        </label>
+                                    </div>
+                                </div>
+                                <!-- Columns -->
+                                <section class="td-card">
+                                    <header class="td-card__head">
+                                        <span class="td-card__title"><i class="fas fa-columns"></i> {{ isMongo ? 'Fields' : 'Columns' }}
+                                            <span class="td-count">{{ design.columns.length }}</span>
+                                        </span>
+                                        <span class="td-card__note" *ngIf="isMongo">Each field is checked by the collection ($jsonSchema). A collection without fields takes any document.</span>
+                                        <span class="dlg-grow"></span>
+                                        <button data-tour="table-add-field" type="button" class="btn btn-sm btn-primary" (click)="addColumn()"><i class="fas fa-plus mr-1"></i>{{ isMongo ? 'Field' : 'Column' }}</button>
+                                    </header>
+
+                                    <div class="td-presets">
+                                        <span class="td-presets__label">Quick add</span>
+                                        <button type="button" *ngFor="let preset of presets" class="td-preset" (click)="addPreset(preset.key)" [pTooltip]="preset.hint" tooltipPosition="top">
+                                            <i [class]="preset.icon"></i> {{ preset.label }}
+                                        </button>
+                                    </div>
+
+                                    <div class="td-grid" role="table" [class.td-grid--mongo]="isMongo">
+                                        <div class="td-grid__head" role="row">
+                                            <span class="td-c-move"></span>
+                                            <span class="td-c-name">Name</span>
+                                            <span class="td-c-type">Type</span>
+                                            <span class="td-c-params">{{ isMongo ? 'Limits' : 'Size' }}</span>
+                                            <span class="td-c-flag" pTooltip="Primary key" *ngIf="features.primaryKey">PK</span>
+                                            <span class="td-c-flag" [pTooltip]="isMongo ? 'Every document has it' : 'Not NULL : every row has a value'">{{ isMongo ? 'REQ' : 'NN' }}</span>
+                                            <span class="td-c-flag" pTooltip="Unique : no two rows have the same value">UQ</span>
+                                            <span class="td-c-flag" pTooltip="The database numbers it (AUTO_INCREMENT, identity)" *ngIf="features.autoIncrement">AI</span>
+                                            <span class="td-c-default" *ngIf="features.defaults">Default</span>
+                                            <span class="td-c-actions"></span>
+                                        </div>
+
+                                        <div *ngIf="!design.columns.length" class="dlg-empty dlg-empty--center td-empty">
+                                            <i class="fas fa-columns dlg-empty__ico"></i>
+                                            <div class="dlg-empty__title">No {{ isMongo ? 'field' : 'column' }} yet</div>
+                                            <div class="dlg-empty__sub">Add one, or start with a quick one above.</div>
+                                        </div>
+
+                                        <ng-container *ngFor="let column of design.columns; let i = index; trackBy: trackByUid">
+                                            <div class="td-row" role="row" [attr.data-uid]="column.uid" [class.td-row--bad]="bad('columns[' + i + '].name') || bad('columns[' + i + '].type') || rowIssues(i).length && rowIssues(i)[0].level === 'error'"
+                                                 [class.td-row--key]="column.primaryKey" [class.td-row--open]="expanded.has(column.uid)"
+                                                 [class.td-row--new]="stateOf(column) === 'new'" [class.td-row--changed]="stateOf(column) === 'changed' || stateOf(column) === 'renamed'">
+                                                <span class="td-c-move">
+                                                    <button type="button" class="td-icon" (click)="moveColumn(i, -1)" [disabled]="i === 0" aria-label="Move up"><i class="fas fa-chevron-up"></i></button>
+                                                    <button type="button" class="td-icon" (click)="moveColumn(i, 1)" [disabled]="i === design.columns.length - 1" aria-label="Move down"><i class="fas fa-chevron-down"></i></button>
+                                                </span>
+                                                <span class="td-c-name">
+                                                    <i *ngIf="column.primaryKey" class="fas fa-key td-key-ico" aria-hidden="true"></i>
+                                                    <span *ngIf="stateOf(column) as state" class="td-state" [ngClass]="'td-state--' + state"
+                                                          [pTooltip]="state === 'new' ? (askedColumns.has(column.uid) ? 'New : asked for by the schema' : 'New : added when you apply') : state === 'renamed' ? 'Renamed from ' + wasNamed(column) : (wasNamed(column) ? 'Renamed from ' + wasNamed(column) + ', and changed' : 'Changed')" tooltipPosition="top">{{ state === 'new' ? 'new' : state === 'renamed' ? 'was ' + wasNamed(column) : 'edited' }}</span>
+                                                    <input class="form-control form-control-sm td-col-name" [attr.data-path]="'columns[' + i + '].name'" [class.td-bad]="bad('columns[' + i + '].name')"
+                                                           [ngModel]="column.name" (ngModelChange)="renamed(column, $event)" spellcheck="false" autocomplete="off"
+                                                           [pTooltip]="issue('columns[' + i + '].name')?.message" tooltipPosition="top"/>
+                                                </span>
+                                                <span class="td-c-type">
+                                                    <ng-container>
+                                                        <p-dropdown [options]="typeOptions" [group]="true" optionLabel="label" optionValue="value" optionGroupLabel="label" optionGroupChildren="items" [filter]="true" filterBy="label" [ngModel]="isCustomType(column) ? null : typeOf(column)?.name"
+                                                                    (onChange)="typeChosen(column, i, $event.value)" [placeholder]="isCustomType(column) ? column.type : 'Choose a type'"
+                                                                    appendTo="body" [virtualScroll]="false" styleClass="td-type p-inputtext-sm" panelStyleClass="td-type-panel"
+                                                                    [attr.data-path]="'columns[' + i + '].type'" [class.td-invalid]="bad('columns[' + i + '].type')"
+                                                                    [pTooltip]="issue('columns[' + i + '].type')?.message || typeOf(column)?.note" tooltipPosition="top">
+                                                            <ng-template let-group pTemplate="group"><span class="td-type-group">{{ group.label }}</span></ng-template>
+                                                            <ng-template let-option pTemplate="item">
+                                                                <div class="td-type-item">
+                                                                    <span class="td-type-item__name">{{ option.label }}</span>
+                                                                    <span *ngIf="option.type?.since" class="td-type-item__since">{{ option.type.since }}</span>
+                                                                    <span *ngIf="option.type?.deprecated" class="td-type-item__old">deprecated</span>
+                                                                    <span class="td-type-item__note">{{ option.type?.note || 'A type of an extension, a domain…' }}</span>
+                                                                </div>
+                                                            </ng-template>
+                                                        </p-dropdown>
+                                                    </ng-container>
+                                                </span>
+                                                <span class="td-c-params">
+                                                    <ng-container *ngIf="!isMongo && typeOf(column) as type" [ngSwitch]="type.params.kind">
+                                                        <ng-container *ngSwitchCase="'length'">
+                                                            <input *ngIf="!column.lengthMax" type="number" class="form-control form-control-sm td-num" [attr.data-path]="'columns[' + i + '].length'"
+                                                                   [class.td-bad]="bad('columns[' + i + '].length')" [(ngModel)]="column.length" (ngModelChange)="designChanged()"
+                                                                   [min]="type.params.length.min" [max]="type.params.length.max" [placeholder]="type.params.length.default ?? 'length'"
+                                                                   [pTooltip]="issue('columns[' + i + '].length')?.message || ('Length : ' + type.params.length.min + ' to ' + type.params.length.max)" tooltipPosition="top"/>
+                                                            <button *ngIf="type.maxLength" type="button" class="td-chip" [class.is-on]="column.lengthMax" (click)="column.lengthMax = !column.lengthMax; designChanged()" pTooltip="Up to 2 GB">MAX</button>
+                                                        </ng-container>
+                                                        <ng-container *ngSwitchCase="'precision'">
+                                                            <input type="number" class="form-control form-control-sm td-num" [attr.data-path]="'columns[' + i + '].precision'" [class.td-bad]="bad('columns[' + i + '].precision')"
+                                                                   [(ngModel)]="column.precision" (ngModelChange)="designChanged()" [placeholder]="type.params.precision.default ?? (type.params.required ? 'needed' : '—')"
+                                                                   [pTooltip]="issue('columns[' + i + '].precision')?.message || (type.params.precision.min + ' to ' + type.params.precision.max)" tooltipPosition="top"/>
+                                                        </ng-container>
+                                                        <ng-container *ngSwitchCase="'decimal'">
+                                                            <input type="number" class="form-control form-control-sm td-num" [attr.data-path]="'columns[' + i + '].precision'" [class.td-bad]="bad('columns[' + i + '].precision')"
+                                                                   [(ngModel)]="column.precision" (ngModelChange)="designChanged()" [placeholder]="type.params.apart ? 'p' : 'digits'"
+                                                                   [pTooltip]="issue('columns[' + i + '].precision')?.message || ('Precision : ' + type.params.precision.min + ' to ' + type.params.precision.max + ' digits')" tooltipPosition="top"/>
+                                                            <span class="td-sep">,</span>
+                                                            <input type="number" class="form-control form-control-sm td-num" [attr.data-path]="'columns[' + i + '].scale'" [class.td-bad]="bad('columns[' + i + '].scale')"
+                                                                   [(ngModel)]="column.scale" (ngModelChange)="designChanged()" [placeholder]="type.params.apart ? 's' : 'after .'"
+                                                                   [pTooltip]="issue('columns[' + i + '].scale')?.message || ('Scale : ' + type.params.scale.min + ' to ' + type.params.scale.max)" tooltipPosition="top"/>
+                                                        </ng-container>
+                                                        <ng-container *ngSwitchCase="'values'">
+                                                            <button type="button" class="td-chip td-chip--wide" [class.td-chip--bad]="bad('columns[' + i + '].values')" (click)="expanded.add(column.uid)" [attr.data-path]="'columns[' + i + '].values'">
+                                                                <i class="fas fa-list-ul"></i> {{ (column.values || []).length }} value{{ (column.values || []).length === 1 ? '' : 's' }}
+                                                            </button>
+                                                        </ng-container>
+                                                        <span *ngSwitchDefault class="td-muted">—</span>
+                                                    </ng-container>
+                                                    <ng-container *ngIf="isMongo">
+                                                        <span class="td-muted td-limits" (click)="expanded.add(column.uid)">
+                                                            <ng-container *ngIf="column.minimum != null || column.maximum != null">{{ column.minimum ?? '−∞' }} … {{ column.maximum ?? '∞' }}</ng-container>
+                                                            <ng-container *ngIf="column.length != null || column.minLength != null">{{ column.minLength ?? 0 }}–{{ column.length ?? '∞' }} chars</ng-container>
+                                                            <ng-container *ngIf="column.values?.length"> {{ column.values.length }} values</ng-container>
+                                                            <ng-container *ngIf="column.items"> of {{ column.items }}</ng-container>
+                                                            <ng-container *ngIf="column.minimum == null && column.maximum == null && column.length == null && column.minLength == null && !column.values?.length && !column.items">—</ng-container>
+                                                        </span>
+                                                    </ng-container>
+                                                </span>
+                                                <span class="td-c-flag" *ngIf="features.primaryKey">
+                                                    <button type="button" class="td-flag td-flag--key" [class.is-on]="column.primaryKey" (click)="togglePrimaryKey(column)" [attr.data-path]="'columns[' + i + '].primaryKey'"
+                                                            [class.td-flag--bad]="bad('columns[' + i + '].primaryKey')" [pTooltip]="issue('columns[' + i + '].primaryKey')?.message || 'A part of the primary key'" aria-label="Primary key"><i class="fas fa-key"></i></button>
+                                                </span>
+                                                <span class="td-c-flag">
+                                                    <button type="button" class="td-flag" [class.is-on]="!column.nullable || column.primaryKey" [disabled]="column.primaryKey" (click)="toggleNullable(column)"
+                                                            [pTooltip]="column.primaryKey ? 'A key is never NULL' : (isMongo ? 'Every document has it' : 'Every row has a value')" aria-label="Not null"><i class="fas fa-asterisk"></i></button>
+                                                </span>
+                                                <span class="td-c-flag">
+                                                    <button type="button" class="td-flag" [class.is-on]="column.unique && !column.primaryKey" [disabled]="column.primaryKey" (click)="toggleUnique(column)" [attr.data-path]="'columns[' + i + '].unique'"
+                                                            [class.td-flag--bad]="bad('columns[' + i + '].unique')" [pTooltip]="issue('columns[' + i + '].unique')?.message || 'No two rows have the same value'" aria-label="Unique"><i class="fas fa-fingerprint"></i></button>
+                                                </span>
+                                                <span class="td-c-flag" *ngIf="features.autoIncrement">
+                                                    <button type="button" class="td-flag" [class.is-on]="column.autoIncrement" [disabled]="!typeOf(column)?.autoIncrement && !column.autoIncrement" (click)="toggleAutoIncrement(column)"
+                                                            [attr.data-path]="'columns[' + i + '].autoIncrement'" [class.td-flag--bad]="bad('columns[' + i + '].autoIncrement')"
+                                                            [pTooltip]="issue('columns[' + i + '].autoIncrement')?.message || (typeOf(column)?.serial ? 'A serial numbers itself' : typeOf(column)?.autoIncrement ? 'The database numbers it' : 'Only whole numbers are numbered')"
+                                                            aria-label="Auto increment"><i class="fas fa-sort-numeric-down"></i></button>
+                                                </span>
+                                                <span class="td-c-default" *ngIf="features.defaults">
+                                                    <ng-container *ngIf="!column.autoIncrement && !column.computed && !typeOf(column)?.serial; else noDefault">
+                                                        <p-dropdown [options]="defaultKindsOf(column)" optionLabel="label" optionValue="value" optionDisabled="disabled" [ngModel]="column.default?.kind || 'none'"
+                                                                    (ngModelChange)="setDefaultKind(column, $event)" placeholder="—" appendTo="body" [autoDisplayFirst]="false" styleClass="td-dd td-default-kind" ariaLabel="Kind of default"></p-dropdown>
+                                                        <input *ngIf="column.default?.kind === 'value'" class="form-control form-control-sm td-default" [attr.data-path]="'columns[' + i + '].default.value'"
+                                                               [class.td-bad]="bad('columns[' + i + '].default.value') || bad('columns[' + i + '].default')"
+                                                               [(ngModel)]="column.default.value" (ngModelChange)="designChanged()" placeholder="value"
+                                                               [pTooltip]="issue('columns[' + i + '].default.value')?.message || issue('columns[' + i + '].default')?.message" tooltipPosition="top"/>
+                                                        <app-suggest-input *ngIf="column.default?.kind === 'expression'" class="td-default" [mono]="true" [options]="meta.defaultExpressions" [attr.data-path]="'columns[' + i + '].default.value'"
+                                                                           [invalid]="bad('columns[' + i + '].default.value') || bad('columns[' + i + '].default')"
+                                                                           [(ngModel)]="column.default.value" (ngModelChange)="designChanged()" [placeholder]="meta.defaultExpressions[0] || 'expression'"
+                                                                           [pTooltip]="issue('columns[' + i + '].default.value')?.message || issue('columns[' + i + '].default')?.message" tooltipPosition="top"></app-suggest-input>
+                                                    </ng-container>
+                                                    <ng-template #noDefault><span class="td-muted">{{ column.computed ? 'computed' : 'by the database' }}</span></ng-template>
+                                                </span>
+                                                <span class="td-c-actions">
+                                                    <span *ngIf="rowIssues(i).length" class="td-row-issue" [class.td-row-issue--warn]="rowIssues(i)[0].level === 'warning'" [pTooltip]="rowIssues(i)[0].message" tooltipPosition="left">
+                                                        <i class="fas" [ngClass]="rowIssues(i)[0].level === 'error' ? 'fa-exclamation-circle' : 'fa-exclamation-triangle'"></i>
+                                                    </span>
+                                                    <button type="button" class="td-icon" (click)="toggleExpanded(column)" [class.is-on]="expanded.has(column.uid)" pTooltip="More : comment, collation, computed, checks…" tooltipPosition="left" aria-label="More">
+                                                        <i class="fas fa-sliders-h"></i>
+                                                    </button>
+                                                    <button type="button" class="td-icon" (click)="duplicateColumn(column, i)" pTooltip="Copy" tooltipPosition="left" aria-label="Copy"><i class="far fa-clone"></i></button>
+                                                    <button type="button" class="td-icon td-icon--danger" (click)="removeColumn(column)" pTooltip="Remove" tooltipPosition="left" aria-label="Remove"><i class="far fa-trash-alt"></i></button>
+                                                </span>
+                                            </div>
+
+                                            <!-- What else a column says -->
+                                            <div *ngIf="expanded.has(column.uid)" class="td-more">
+                                                <div class="td-more__grid">
+                                                    <div class="td-field" *ngIf="isCustomType(column) || (!column.type && !isMongo)">
+                                                        <label>Custom type</label>
+                                                        <input class="form-control form-control-sm td-mono" [attr.data-path]="'columns[' + i + '].type-custom'" [(ngModel)]="column.type" (ngModelChange)="designChanged()"
+                                                               placeholder="citext, geometry(Point, 4326), my_domain…" spellcheck="false"/>
+                                                        <small class="dlg-hint">A type of an extension or of the database itself : it is written as it is typed.</small>
+                                                    </div>
+                                                    <div class="td-field td-field--grow">
+                                                        <label>{{ isMongo ? 'Description' : 'Comment' }}</label>
+                                                        <input class="form-control form-control-sm" [(ngModel)]="column.comment" (ngModelChange)="designChanged()" placeholder="What it holds"/>
+                                                    </div>
+                                                    <div class="td-field" *ngIf="features.charset && typeOf(column)?.collatable">
+                                                        <label>Character set</label>
+                                                        <app-suggest-input [attr.data-path]="'columns[' + i + '].charset'" [invalid]="bad('columns[' + i + '].charset')" [options]="meta.suggestions.charsets"
+                                                                           [(ngModel)]="column.charset" (ngModelChange)="designChanged()" placeholder="of the table"></app-suggest-input>
+                                                    </div>
+                                                    <div class="td-field" *ngIf="features.collation && !isMongo && typeOf(column)?.collatable">
+                                                        <label>Collation</label>
+                                                        <app-suggest-input [attr.data-path]="'columns[' + i + '].collation'" [invalid]="bad('columns[' + i + '].collation')" [options]="meta.suggestions.collations"
+                                                                           [(ngModel)]="column.collation" (ngModelChange)="designChanged()" placeholder="of the table"></app-suggest-input>
+                                                    </div>
+                                                    <label class="td-check" *ngIf="features.unsigned && typeOf(column)?.unsigned">
+                                                        <p-checkbox [binary]="true" [(ngModel)]="column.unsigned" (ngModelChange)="designChanged()"></p-checkbox> Unsigned
+                                                    </label>
+                                                    <label class="td-check" *ngIf="features.arrays && !typeOf(column)?.serial">
+                                                        <p-checkbox [binary]="true" [(ngModel)]="column.array" (ngModelChange)="designChanged()"></p-checkbox> A list of them ([])
+                                                    </label>
+                                                    <label class="td-check" *ngIf="features.onUpdateCurrentTimestamp && isTimeOfChange(column)">
+                                                        <p-checkbox [binary]="true" [(ngModel)]="column.onUpdateCurrentTimestamp" (ngModelChange)="designChanged()"></p-checkbox> Set to now on every change
+                                                    </label>
+                                                </div>
+
+                                                <!-- The numbers of an identity -->
+                                                <div class="td-more__grid" *ngIf="column.autoIncrement && !typeOf(column)?.serial">
+                                                    <div class="td-field">
+                                                        <label>Starts at</label>
+                                                        <input type="number" class="form-control form-control-sm td-num" [attr.data-path]="'columns[' + i + '].identity.start'"
+                                                               [class.td-bad]="bad('columns[' + i + '].identity.start')" [(ngModel)]="identityOf(column).start" (ngModelChange)="designChanged()" placeholder="1"/>
+                                                    </div>
+                                                    <div class="td-field" *ngIf="features.identityIncrement">
+                                                        <label>Step</label>
+                                                        <input type="number" class="form-control form-control-sm td-num" [attr.data-path]="'columns[' + i + '].identity.increment'"
+                                                               [class.td-bad]="bad('columns[' + i + '].identity.increment')" [(ngModel)]="identityOf(column).increment" (ngModelChange)="designChanged()" placeholder="1"/>
+                                                    </div>
+                                                    <label class="td-check" *ngIf="features.identityAlways" pTooltip="An insert can not give the value itself">
+                                                        <p-checkbox [binary]="true" [(ngModel)]="identityOf(column).always" (ngModelChange)="designChanged()"></p-checkbox> Always (GENERATED ALWAYS)
+                                                    </label>
+                                                </div>
+
+                                                <!-- Values of an ENUM, a SET, or a field of MongoDB -->
+                                                <div class="td-values" *ngIf="typeOf(column)?.params.kind === 'values' || isMongo" [attr.data-path]="'columns[' + i + '].values'">
+                                                    <label>{{ isMongo ? 'Only these values' : 'Values' }}</label>
+                                                    <div class="td-values__chips">
+                                                        <span *ngFor="let value of column.values" class="td-value">{{ value || '(empty)' }}
+                                                            <button type="button" (click)="removeValue(column, value)" aria-label="Remove the value"><i class="fas fa-times"></i></button>
+                                                        </span>
+                                                        <input class="form-control form-control-sm td-value-input" [(ngModel)]="newValue[column.uid]" (keydown.enter)="$event.preventDefault(); addValue(column)"
+                                                               (blur)="addValue(column)" [placeholder]="(column.values || []).length ? 'one more…' : 'new, paid, shipped… then Enter'"/>
+                                                    </div>
+                                                    <small class="dlg-hint dlg-hint--error d-block" *ngIf="issue('columns[' + i + '].values')">{{ issue('columns[' + i + '].values').message }}</small>
+                                                </div>
+
+                                                <!-- Limits of a field of MongoDB -->
+                                                <div class="td-more__grid" *ngIf="features.fieldLimits">
+                                                    <ng-container *ngIf="isNumber(column)">
+                                                        <div class="td-field"><label>Smallest</label>
+                                                            <input type="number" class="form-control form-control-sm td-num" [attr.data-path]="'columns[' + i + '].minimum'" [class.td-bad]="bad('columns[' + i + '].minimum')"
+                                                                   [(ngModel)]="column.minimum" (ngModelChange)="designChanged()"/></div>
+                                                        <div class="td-field"><label>Largest</label>
+                                                            <input type="number" class="form-control form-control-sm td-num" [attr.data-path]="'columns[' + i + '].maximum'" [class.td-bad]="bad('columns[' + i + '].maximum')"
+                                                                   [(ngModel)]="column.maximum" (ngModelChange)="designChanged()"/></div>
+                                                    </ng-container>
+                                                    <ng-container *ngIf="isText(column)">
+                                                        <div class="td-field"><label>Shortest</label>
+                                                            <input type="number" class="form-control form-control-sm td-num" [attr.data-path]="'columns[' + i + '].minLength'" [class.td-bad]="bad('columns[' + i + '].minLength')"
+                                                                   [(ngModel)]="column.minLength" (ngModelChange)="designChanged()"/></div>
+                                                        <div class="td-field"><label>Longest</label>
+                                                            <input type="number" class="form-control form-control-sm td-num" [attr.data-path]="'columns[' + i + '].length'" [class.td-bad]="bad('columns[' + i + '].length')"
+                                                                   [(ngModel)]="column.length" (ngModelChange)="designChanged()"/></div>
+                                                        <div class="td-field td-field--grow"><label>Pattern</label>
+                                                            <input class="form-control form-control-sm td-mono" [attr.data-path]="'columns[' + i + '].pattern'" [class.td-bad]="bad('columns[' + i + '].pattern')"
+                                                                   [(ngModel)]="column.pattern" (ngModelChange)="designChanged()" placeholder="^[a-z0-9-]+$" [pTooltip]="issue('columns[' + i + '].pattern')?.message"/></div>
+                                                    </ng-container>
+                                                    <div class="td-field" *ngIf="typeOf(column)?.name === 'array'"><label>Items are</label>
+                                                        <p-dropdown [options]="itemTypes" optionLabel="label" optionValue="value" [(ngModel)]="column.items" (ngModelChange)="designChanged()"
+                                                                    placeholder="anything" appendTo="body" [autoDisplayFirst]="false" styleClass="td-dd"></p-dropdown>
+                                                    </div>
+                                                </div>
+
+                                                <!-- Computed, checked -->
+                                                <div class="td-more__grid" *ngIf="features.computed">
+                                                    <label class="td-check">
+                                                        <p-checkbox [binary]="true" [ngModel]="!!column.computed" (ngModelChange)="toggleComputed(column)"></p-checkbox> Computed by the database
+                                                    </label>
+                                                    <ng-container *ngIf="column.computed">
+                                                        <div class="td-field td-field--grow">
+                                                            <label>Expression</label>
+                                                            <input class="form-control form-control-sm td-mono" [attr.data-path]="'columns[' + i + '].computed.expression'" [class.td-bad]="bad('columns[' + i + '].computed.expression')"
+                                                                   [(ngModel)]="column.computed.expression" (ngModelChange)="designChanged()" placeholder="price * quantity"/>
+                                                        </div>
+                                                        <label class="td-check" *ngIf="features.computedStored" pTooltip="Kept, not computed when it is read">
+                                                            <p-checkbox [binary]="true" [(ngModel)]="column.computed.stored" (ngModelChange)="designChanged()"></p-checkbox> Stored
+                                                        </label>
+                                                    </ng-container>
+                                                </div>
+                                                <div class="td-more__grid" *ngIf="features.checks">
+                                                    <div class="td-field td-field--grow">
+                                                        <label>Check</label>
+                                                        <input class="form-control form-control-sm td-mono" [attr.data-path]="'columns[' + i + '].check'" [class.td-bad]="bad('columns[' + i + '].check')"
+                                                               [(ngModel)]="column.check" (ngModelChange)="designChanged()" [placeholder]="(column.name || 'value') + ' >= 0'"/>
+                                                    </div>
+                                                </div>
+                                                <div class="td-more__issues" *ngIf="rowIssues(i).length">
+                                                    <div *ngFor="let found of rowIssues(i)" class="td-issue-line" [class.td-issue-line--warn]="found.level === 'warning'">
+                                                        <i class="fas" [ngClass]="found.level === 'error' ? 'fa-exclamation-circle' : 'fa-exclamation-triangle'"></i> {{ found.message }}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </ng-container>
+                                    </div>
+                                    <!-- The columns of the table the design removes : each can be put back -->
+                                    <div *ngIf="removed.length" class="td-removed">
+                                        <span class="td-removed__label"><i class="fas fa-trash-alt"></i> Removed when you apply :</span>
+                                        <span *ngFor="let column of removed" class="td-removed__item">
+                                            <span class="td-removed__name">{{ column.name }}</span>
+                                            <span class="td-muted">{{ label(column) }}</span>
+                                            <button type="button" class="dlg-link" (click)="restore(column)" pTooltip="Put it back as it was"><i class="fas fa-undo-alt"></i> Put back</button>
+                                        </span>
+                                    </div>
+                                </section>
+                            </div>
+                        </p-tabPanel>
+
+                        <!-- ── SQL : the script of the design, as it is designed ── -->
+                        <p-tabPanel>
+                            <ng-template pTemplate="header">
+                                <span class="td-tab"><i class="fas fa-code"></i> {{ isMongo ? 'Script' : 'SQL' }}
+                                    <span class="td-dot" [class.td-dot--ok]="generated?.valid && !errors.length" [class.td-dot--warn]="generated?.valid && warnings.length" [class.td-dot--bad]="errors.length"
+                                          [pTooltip]="errors.length ? 'Not written yet : the design has errors' : generated?.valid ? 'Written' : ''" tooltipPosition="bottom"></span>
+                                </span>
+                            </ng-template>
+                            <div class="td-sql">
+                                <div class="dlg-note td-verdict" [ngClass]="errors.length ? 'dlg-note--bad' : warnings.length ? 'dlg-note--warn' : generated?.valid ? 'dlg-note--ok' : ''">
+                                    <i class="fas" [ngClass]="loading.generate && !generated ? 'fa-circle-notch fa-spin' : errors.length ? 'fa-times-circle' : warnings.length ? 'fa-exclamation-triangle' : 'fa-check-circle'"></i>
+                                    <div class="td-verdict__text">
+                                        <ng-container *ngIf="errors.length">
+                                            <b>{{ errors.length }} thing{{ errors.length === 1 ? '' : 's' }} to fix</b>
+                                            <span class="td-verdict__sub">The script is written once the design holds no error. A click shows the field.</span>
+                                        </ng-container>
+                                        <ng-container *ngIf="!errors.length && generated?.valid">
+                                            <b>Ready{{ warnings.length ? ', ' + warnings.length + ' note' + (warnings.length === 1 ? '' : 's') : '' }}</b>
+                                            <span class="td-verdict__sub">
+                                                <ng-container *ngIf="!isEdit">{{ generated.statements?.length || 1 }} statement{{ (generated.statements?.length || 1) === 1 ? '' : 's' }} run{{ (generated.statements?.length || 1) === 1 ? 's' : '' }} when you press <b>Create {{ what }}</b>.</ng-container>
+                                                <ng-container *ngIf="isEdit">{{ generated.statements?.length || 0 }} statement{{ generated.statements?.length === 1 ? '' : 's' }} run{{ generated.statements?.length === 1 ? 's' : '' }} when you press <b>Apply changes</b>{{ features?.transactions ? ', all or none' : '' }}.</ng-container>
+                                            </span>
+                                        </ng-container>
+                                        <b *ngIf="!errors.length && !generated?.valid">Writing the script…</b>
+                                        <div class="td-issues" *ngIf="issues.length">
+                                            <button type="button" *ngFor="let found of issues" class="td-issue" [class.td-issue--warn]="found.level === 'warning'" (click)="goTo(found)">
+                                                <i class="fas" [ngClass]="found.level === 'error' ? 'fa-exclamation-circle' : 'fa-exclamation-triangle'"></i>
+                                                <span class="td-issue__place">{{ place(found) }}</span>
+                                                <span class="td-issue__text">{{ found.message }}</span>
+                                                <i class="fas fa-arrow-right td-issue__go" aria-hidden="true"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- A table there is : what the statements change, the changes which can lose data first -->
+                                <div *ngIf="isEdit && changes.length" class="td-changes">
+                                    <div class="td-changes__head">
+                                        <i class="fas fa-list-ul"></i> {{ changes.length }} change{{ changes.length === 1 ? '' : 's' }}
+                                        <span *ngIf="riskyChanges.length" class="td-changes__risky"><i class="fas fa-exclamation-triangle"></i> {{ riskyChanges.length }} can lose data or fail on the rows there are</span>
+                                    </div>
+                                    <button type="button" *ngFor="let change of changes" class="td-change" [class.td-change--risky]="change.risky" [ngClass]="'td-change--' + change.action" (click)="goToChange(change)">
+                                        <i [class]="changeIcon(change)"></i>
+                                        <span class="td-change__what">{{ changeWhat(change) }}</span>
+                                        <span class="td-change__name">{{ change.name }}</span>
+                                        <span class="td-change__detail">{{ change.detail }}</span>
+                                    </button>
+                                </div>
+                                <div *ngIf="isEdit && !changes.length && generated?.valid" class="dlg-note td-sql__note">
+                                    <i class="fas fa-equals"></i><span>The design is the {{ what }} as it is : nothing to change yet.</span>
+                                </div>
+
+                                <div class="dlg-frame dlg-grow td-sql__frame">
+                                    <div class="dlg-frame__head">
+                                        <i class="fas fa-eye"></i> {{ isMongo ? 'Script of the shell' : 'SQL' }}
+                                        <span class="td-muted" *ngIf="generated?.valid && generated?.statements?.length">· {{ generated.statements.length }} statement{{ generated.statements.length === 1 ? '' : 's' }}</span>
+                                        <span class="td-grow"></span>
+                                        <button type="button" class="dlg-link" (click)="copy(generated?.script)" [disabled]="!generated?.valid"><i class="far fa-copy"></i> Copy</button>
+                                        <button type="button" class="dlg-link" (click)="toScript()" [disabled]="!generated?.valid" pTooltip="Change it, or design more tables and run them together" tooltipPosition="left">
+                                            <i class="fas fa-external-link-alt"></i> Edit as script
+                                        </button>
+                                    </div>
+                                    <div class="dlg-editor">
+                                        <app-monaco-editor (editorGenerated)="previewReady($event)"
+                                                           [editorOptions]="{ language: meta?.language || 'sql', readOnly: true, minimap: { enabled: false }, lineNumbers: 'off', wordWrap: 'on', scrollBeyondLastLine: false }"></app-monaco-editor>
+                                    </div>
+                                </div>
+
+                                <div class="dlg-note td-sql__note" *ngIf="!features?.transactions && meta.sql">
+                                    <i class="fas fa-info-circle"></i>
+                                    <span>{{ meta.label }} makes each statement by itself : a failed one leaves the ones before it made.</span>
+                                </div>
+                            </div>
+                        </p-tabPanel>
+
+                        <!-- ── Indexes ── -->
+                        <p-tabPanel>
+                            <ng-template pTemplate="header">
+                                <span class="td-tab"><i class="fas fa-bolt"></i> Indexes
+                                    <span class="td-count" *ngIf="design.indexes.length">{{ design.indexes.length }}</span>
+                                    <span *ngIf="tabErrors.indexes" class="td-tab__bad" pTooltip="Things to fix on this tab" tooltipPosition="bottom">{{ tabErrors.indexes }}</span>
+                                </span>
+                            </ng-template>
+                            <div class="td-pane">
+                                <div class="td-pane__head">
+                                    <span class="dlg-title__ico" aria-hidden="true"><i class="fas fa-bolt"></i></span>
+                                    <div class="td-pane__text">
+                                        <div class="td-pane__title">Indexes</div>
+                                        <div class="td-pane__sub">Indexes make the queries which filter or sort by their columns quick.</div>
+                                    </div>
+                                    <span class="td-grow"></span>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" (click)="addIndex()"><i class="fas fa-plus mr-1"></i>Index</button>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" (click)="addIndex(true)"><i class="fas fa-plus mr-1"></i>Unique</button>
+                                </div>
+                                <div *ngIf="!design.indexes.length" class="dlg-empty td-none">
+                                    <i class="fas fa-bolt dlg-empty__ico"></i>
+                                    <div>
+                                        <div class="dlg-empty__title">No index yet</div>
+                                        <div class="dlg-empty__sub">The primary key and the unique {{ isMongo ? 'fields' : 'columns' }} have theirs already. Add one for what your queries filter or sort by.</div>
+                                    </div>
+                                </div>
+                                <div class="td-items" *ngIf="design.indexes.length">
+                                    <div *ngFor="let index of design.indexes; let n = index; trackBy: trackByUid" class="td-item" [class.td-item--bad]="bad('indexes[' + n + '].columns') || bad('indexes[' + n + '].name')">
+                                        <div class="td-item__line">
+                                            <input class="form-control form-control-sm td-item__name" [attr.data-path]="'indexes[' + n + '].name'" [class.td-bad]="bad('indexes[' + n + '].name')"
+                                                   [(ngModel)]="index.name" (ngModelChange)="designChanged()" [placeholder]="indexPlaceholder(index)" spellcheck="false"/>
+                                            <label class="td-check"><p-checkbox [binary]="true" [(ngModel)]="index.unique" (ngModelChange)="designChanged()"></p-checkbox> Unique</label>
+                                            <p-dropdown [options]="indexMethods" optionLabel="label" optionValue="value" [attr.data-path]="'indexes[' + n + '].method'" [class.td-invalid]="bad('indexes[' + n + '].method')"
+                                                        [(ngModel)]="index.method" (ngModelChange)="designChanged()" [placeholder]="indexMethods[0].label" appendTo="body" [autoDisplayFirst]="false" styleClass="td-dd td-method"
+                                                        pTooltip="How the database keeps it"></p-dropdown>
+                                            <span class="dlg-grow"></span>
+                                            <button type="button" class="td-icon td-icon--danger" (click)="removeIndex(n)" aria-label="Remove the index"><i class="far fa-trash-alt"></i></button>
+                                        </div>
+                                        <div class="td-item__line td-item__parts" [attr.data-path]="'indexes[' + n + '].columns'">
+                                            <span *ngFor="let part of index.columns; let p = index" class="td-part" [class.td-part--bad]="bad('indexes[' + n + '].columns[' + p + '].name') || bad('indexes[' + n + '].columns[' + p + '].length')"
+                                                  [pTooltip]="issue('indexes[' + n + '].columns[' + p + '].name')?.message || issue('indexes[' + n + '].columns[' + p + '].length')?.message">
+                                                <span class="td-part__name">{{ part.name }}</span>
+                                                <button type="button" class="td-part__order" (click)="flipOrder(index, p)" [pTooltip]="part.order === 'DESC' ? 'From the largest' : 'From the smallest'">
+                                                    <i class="fas" [ngClass]="part.order === 'DESC' ? 'fa-sort-amount-down' : 'fa-sort-amount-up-alt'"></i>
+                                                </button>
+                                                <input *ngIf="features.indexPrefix" type="number" class="td-part__length" [(ngModel)]="part.length" (ngModelChange)="designChanged()" placeholder="len"
+                                                       [attr.data-path]="'indexes[' + n + '].columns[' + p + '].length'" pTooltip="The length of the start of the values it holds (TEXT, BLOB)"/>
+                                                <button type="button" class="td-part__remove" (click)="removeIndexColumn(index, p)" aria-label="Remove the column"><i class="fas fa-times"></i></button>
+                                            </span>
+                                            <ng-container *ngIf="isMongo; else pickColumn">
+                                                <app-suggest-input class="td-add-part" [mono]="true" [options]="columnNames" [(ngModel)]="newPath[index.uid]" placeholder="+ field (a.b)"
+                                                                   (picked)="addIndexPath(index, $event)" (keydown.enter)="addIndexPath(index, newPath[index.uid])"></app-suggest-input>
+                                            </ng-container>
+                                            <ng-template #pickColumn>
+                                                <p-dropdown #pickColumnDd [options]="freeColumns(index)" placeholder="+ column" appendTo="body" [autoDisplayFirst]="false" styleClass="td-dd td-add-part" [filter]="freeColumns(index).length > 8"
+                                                            emptyMessage="Every column is in it" (onChange)="addIndexColumn(index, $event.value); pickColumnDd.writeValue(null)"></p-dropdown>
+                                            </ng-template>
+                                        </div>
+                                        <div class="td-item__line" *ngIf="features.partialIndexes">
+                                            <input class="form-control form-control-sm td-mono" [attr.data-path]="'indexes[' + n + '].where'" [class.td-bad]="bad('indexes[' + n + '].where')"
+                                                   [(ngModel)]="index.where" (ngModelChange)="designChanged()" placeholder="WHERE … (only some rows, optional)"/>
+                                        </div>
+                                        <small *ngFor="let found of byPath['indexes[' + n + '].columns'] || []" class="dlg-hint dlg-hint--error d-block">{{ found.message }}</small>
+                                        <small *ngFor="let found of byPath['indexes[' + n + '].unique'] || []" class="dlg-hint dlg-hint--error d-block">{{ found.message }}</small>
+                                    </div>
+                                </div>
+                            </div>
+                        </p-tabPanel>
+
+                        <!-- ── Foreign keys ── -->
+                        <p-tabPanel *ngIf="features.foreignKeys">
+                            <ng-template pTemplate="header">
+                                <span class="td-tab"><i class="fas fa-link"></i> Foreign keys
+                                    <span class="td-count" *ngIf="design.foreignKeys.length">{{ design.foreignKeys.length }}</span>
+                                    <span *ngIf="tabErrors.foreignKeys" class="td-tab__bad" pTooltip="Things to fix on this tab" tooltipPosition="bottom">{{ tabErrors.foreignKeys }}</span>
+                                </span>
+                            </ng-template>
+                            <div class="td-pane">
+                                <div class="td-pane__head">
+                                    <span class="dlg-title__ico" aria-hidden="true"><i class="fas fa-link"></i></span>
+                                    <div class="td-pane__text">
+                                        <div class="td-pane__title">Foreign keys</div>
+                                        <div class="td-pane__sub">A foreign key makes sure a row names a row of another table which is there.</div>
+                                    </div>
+                                    <span class="td-grow"></span>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" (click)="addForeignKey()"><i class="fas fa-plus mr-1"></i>Foreign key</button>
+                                </div>
+                                <div *ngIf="!design.foreignKeys.length" class="dlg-empty td-none">
+                                    <i class="fas fa-link dlg-empty__ico"></i>
+                                    <div>
+                                        <div class="dlg-empty__title">No foreign key yet</div>
+                                        <div class="dlg-empty__sub">A column which holds the key of a row elsewhere (the quick column <b>Reference</b>), then its key here.</div>
+                                    </div>
+                                </div>
+                                <div class="td-items" *ngIf="design.foreignKeys.length">
+                                    <div *ngFor="let key of design.foreignKeys; let n = index; trackBy: trackByUid" class="td-item" [class.td-item--bad]="bad('foreignKeys[' + n + '].refTable') || bad('foreignKeys[' + n + '].columns')">
+                                        <div class="td-item__line">
+                                            <p-multiSelect [options]="columnNames" [(ngModel)]="key.columns" (ngModelChange)="keyColumnsChanged(key)" [showHeader]="false" appendTo="body"
+                                                           defaultLabel="Columns" styleClass="td-multi" [attr.data-path]="'foreignKeys[' + n + '].columns'"></p-multiSelect>
+                                            <i class="fas fa-long-arrow-alt-right td-arrow" aria-hidden="true"></i>
+                                            <input *ngIf="meta.defaultSchema" class="form-control form-control-sm td-ref-schema" [(ngModel)]="key.refSchema" (ngModelChange)="designChanged()" [placeholder]="design.schema || meta.defaultSchema"/>
+                                            <app-suggest-input class="td-ref-table" [mono]="true" [attr.data-path]="'foreignKeys[' + n + '].refTable'" [invalid]="bad('foreignKeys[' + n + '].refTable')"
+                                                               [options]="tableNames" [(ngModel)]="key.refTable" (ngModelChange)="refTableChanged(key)" placeholder="table"
+                                                               [pTooltip]="issue('foreignKeys[' + n + '].refTable')?.message"></app-suggest-input>
+                                            <span class="td-paren">(</span>
+                                            <app-suggest-input *ngFor="let ref of key.refColumns; let r = index; trackBy: trackByIndex" class="td-ref-col" [mono]="true"
+                                                               [attr.data-path]="'foreignKeys[' + n + '].refColumns[' + r + ']'" [invalid]="bad('foreignKeys[' + n + '].refColumns[' + r + ']') || bad('foreignKeys[' + n + '].refColumns')"
+                                                               [options]="columnsOfRef(key)" [ngModel]="key.refColumns[r]" (ngModelChange)="key.refColumns[r] = $event; designChanged()"
+                                                               [placeholder]="key.columns[r] ? 'of ' + key.columns[r] : 'column'"></app-suggest-input>
+                                            <span class="td-paren">)</span>
+                                            <span class="dlg-grow"></span>
+                                            <button type="button" class="td-icon td-icon--danger" (click)="removeForeignKey(n)" aria-label="Remove the key"><i class="far fa-trash-alt"></i></button>
+                                        </div>
+                                        <div class="td-item__line">
+                                            <label class="td-inline">On delete
+                                                <p-dropdown [options]="meta.onDelete" [attr.data-path]="'foreignKeys[' + n + '].onDelete'" [class.td-invalid]="bad('foreignKeys[' + n + '].onDelete')"
+                                                            [(ngModel)]="key.onDelete" (ngModelChange)="designChanged()" [placeholder]="meta.onDelete[0]" appendTo="body" [autoDisplayFirst]="false" styleClass="td-dd td-action"
+                                                            [pTooltip]="issue('foreignKeys[' + n + '].onDelete')?.message"></p-dropdown>
+                                            </label>
+                                            <label class="td-inline" *ngIf="features.onUpdateActions">On update
+                                                <p-dropdown [options]="meta.onUpdate" [attr.data-path]="'foreignKeys[' + n + '].onUpdate'" [(ngModel)]="key.onUpdate" (ngModelChange)="designChanged()"
+                                                            [placeholder]="meta.onUpdate[0]" appendTo="body" [autoDisplayFirst]="false" styleClass="td-dd td-action"></p-dropdown>
+                                            </label>
+                                            <input class="form-control form-control-sm td-item__name" [attr.data-path]="'foreignKeys[' + n + '].name'" [class.td-bad]="bad('foreignKeys[' + n + '].name')"
+                                                   [(ngModel)]="key.name" (ngModelChange)="designChanged()" placeholder="name (made when empty)" spellcheck="false"/>
+                                        </div>
+                                        <small *ngFor="let found of issuesOfItem('foreignKeys', n)" class="dlg-hint dlg-hint--error d-block">{{ found.message }}</small>
+                                    </div>
+                                </div>
+                            </div>
+                        </p-tabPanel>
+
+                        <!-- ── Checks ── -->
+                        <p-tabPanel *ngIf="features.checks">
+                            <ng-template pTemplate="header">
+                                <span class="td-tab"><i class="fas fa-check-double"></i> Checks
+                                    <span class="td-count" *ngIf="design.checks.length">{{ design.checks.length }}</span>
+                                    <span *ngIf="tabErrors.checks" class="td-tab__bad" pTooltip="Things to fix on this tab" tooltipPosition="bottom">{{ tabErrors.checks }}</span>
+                                </span>
+                            </ng-template>
+                            <div class="td-pane">
+                                <div class="td-pane__head">
+                                    <span class="dlg-title__ico" aria-hidden="true"><i class="fas fa-check-double"></i></span>
+                                    <div class="td-pane__text">
+                                        <div class="td-pane__title">Checks</div>
+                                        <div class="td-pane__sub">A check is a condition every row meets : <code class="dlg-code">ends_at &gt; starts_at</code>.</div>
+                                    </div>
+                                    <span class="td-grow"></span>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" (click)="addCheck()"><i class="fas fa-plus mr-1"></i>Check</button>
+                                </div>
+                                <div *ngIf="!design.checks.length" class="dlg-empty td-none">
+                                    <i class="fas fa-check-double dlg-empty__ico"></i>
+                                    <div>
+                                        <div class="dlg-empty__title">No check yet</div>
+                                        <div class="dlg-empty__sub">A check of one column is written in its row too : <i class="fas fa-sliders-h"></i> More, then Check.</div>
+                                    </div>
+                                </div>
+                                <div class="td-items" *ngIf="design.checks.length">
+                                    <div *ngFor="let check of design.checks; let n = index; trackBy: trackByUid" class="td-item td-item__line">
+                                        <input class="form-control form-control-sm td-item__name" [attr.data-path]="'checks[' + n + '].name'" [class.td-bad]="bad('checks[' + n + '].name')"
+                                               [(ngModel)]="check.name" (ngModelChange)="designChanged()" placeholder="name (made when empty)" spellcheck="false"/>
+                                        <input class="form-control form-control-sm td-mono td-grow" [attr.data-path]="'checks[' + n + '].expression'" [class.td-bad]="bad('checks[' + n + '].expression')"
+                                               [(ngModel)]="check.expression" (ngModelChange)="designChanged()" placeholder="condition" [pTooltip]="issue('checks[' + n + '].expression')?.message"/>
+                                        <button type="button" class="td-icon td-icon--danger" (click)="removeCheck(n)" aria-label="Remove the check"><i class="far fa-trash-alt"></i></button>
+                                    </div>
+                                </div>
+                            </div>
+                        </p-tabPanel>
+
+                        <!-- ── Options ── -->
+                        <p-tabPanel>
+                            <ng-template pTemplate="header">
+                                <span class="td-tab"><i class="fas fa-cogs"></i> Options
+                                    <span *ngIf="tabErrors.options" class="td-tab__bad" pTooltip="Things to fix on this tab" tooltipPosition="bottom">{{ tabErrors.options }}</span>
+                                </span>
+                            </ng-template>
+                            <div class="td-pane">
+                                <div class="td-pane__head">
+                                    <span class="dlg-title__ico" aria-hidden="true"><i class="fas fa-cogs"></i></span>
+                                    <div class="td-pane__text">
+                                        <div class="td-pane__title">{{ isMongo ? 'Collection options' : 'Table options' }}</div>
+                                        <div class="td-pane__sub">Empty : what {{ meta.label }} does by default.</div>
+                                    </div>
+                                </div>
+                                <div class="td-card td-items td-options">
+                                    <div class="td-more__grid">
+                                        <div class="td-field" *ngIf="features.primaryKeyName">
+                                            <label>Name of the primary key</label>
+                                            <input class="form-control form-control-sm" data-path="primaryKeyName" [class.td-bad]="bad('primaryKeyName')" [(ngModel)]="design.primaryKeyName" (ngModelChange)="designChanged()" placeholder="made when empty"/>
+                                        </div>
+                                        <div class="td-field" *ngIf="features.engine">
+                                            <label>Engine</label>
+                                            <app-suggest-input data-path="options.engine" [invalid]="bad('options.engine')" [options]="meta.suggestions.engines" [(ngModel)]="design.options.engine" (ngModelChange)="designChanged()"
+                                                               [placeholder]="meta.suggestions.engines[0] || ''"></app-suggest-input>
+                                        </div>
+                                        <div class="td-field" *ngIf="features.charset">
+                                            <label>Character set</label>
+                                            <app-suggest-input data-path="options.charset" [invalid]="bad('options.charset')" [options]="meta.suggestions.charsets" [(ngModel)]="design.options.charset" (ngModelChange)="designChanged()"
+                                                               placeholder="of the database"></app-suggest-input>
+                                        </div>
+                                        <div class="td-field" *ngIf="features.charset">
+                                            <label>Collation</label>
+                                            <app-suggest-input data-path="options.collation" [invalid]="bad('options.collation')" [options]="meta.suggestions.collations" [(ngModel)]="design.options.collation" (ngModelChange)="designChanged()"
+                                                               placeholder="of the database"></app-suggest-input>
+                                        </div>
+                                        <div class="td-field" *ngIf="features.tablespace">
+                                            <label>Tablespace</label>
+                                            <input class="form-control form-control-sm" data-path="options.tablespace" [class.td-bad]="bad('options.tablespace')" [(ngModel)]="design.options.tablespace" (ngModelChange)="designChanged()" placeholder="the default one"/>
+                                        </div>
+                                        <label class="td-check" *ngIf="features.unlogged" pTooltip="Quicker writes, emptied after a crash">
+                                            <p-checkbox [binary]="true" [(ngModel)]="design.options.unlogged" (ngModelChange)="designChanged()"></p-checkbox> Unlogged
+                                        </label>
+                                    </div>
+
+                                    <ng-container *ngIf="features.collectionOptions">
+                                        <div class="td-more__grid">
+                                            <div class="td-field">
+                                                <label>Validation level</label>
+                                                <p-dropdown [options]="validationLevels" optionLabel="label" optionValue="value" [(ngModel)]="design.options.validationLevel" (ngModelChange)="designChanged()"
+                                                            [placeholder]="validationLevels[0].label" appendTo="body" [autoDisplayFirst]="false" styleClass="td-dd"></p-dropdown>
+                                            </div>
+                                            <div class="td-field">
+                                                <label>A document which fails</label>
+                                                <p-dropdown [options]="validationActions" optionLabel="label" optionValue="value" [(ngModel)]="design.options.validationAction" (ngModelChange)="designChanged()"
+                                                            [placeholder]="validationActions[0].label" appendTo="body" [autoDisplayFirst]="false" styleClass="td-dd"></p-dropdown>
+                                            </div>
+                                            <label class="td-check" pTooltip="additionalProperties : false">
+                                                <p-checkbox [binary]="true" [(ngModel)]="design.options.strict" (ngModelChange)="designChanged()"></p-checkbox> Only the fields above
+                                            </label>
+                                        </div>
+                                        <div class="td-more__grid">
+                                            <label class="td-check"><p-checkbox [binary]="true" [(ngModel)]="design.options.capped" (ngModelChange)="designChanged()"></p-checkbox> Capped</label>
+                                            <ng-container *ngIf="design.options.capped">
+                                                <div class="td-field"><label>Size (bytes)</label>
+                                                    <input type="number" class="form-control form-control-sm td-num" data-path="options.size" [class.td-bad]="bad('options.size')" [(ngModel)]="design.options.size" (ngModelChange)="designChanged()" placeholder="1048576"/></div>
+                                                <div class="td-field"><label>Documents at most</label>
+                                                    <input type="number" class="form-control form-control-sm td-num" data-path="options.max" [class.td-bad]="bad('options.max')" [(ngModel)]="design.options.max" (ngModelChange)="designChanged()"/></div>
+                                            </ng-container>
+                                            <label class="td-check" pTooltip="The documents are kept in the order of their _id">
+                                                <p-checkbox [binary]="true" [(ngModel)]="design.options.clustered" (ngModelChange)="designChanged()"></p-checkbox> Clustered
+                                            </label>
+                                        </div>
+                                        <div class="td-more__grid">
+                                            <div class="td-field"><label>Time series : time field</label>
+                                                <app-suggest-input data-path="options.timeField" [invalid]="bad('options.timeField')" [options]="dateColumns" [(ngModel)]="design.options.timeField" (ngModelChange)="designChanged()" placeholder="none"></app-suggest-input></div>
+                                            <div class="td-field" *ngIf="design.options.timeField"><label>What is measured</label>
+                                                <input class="form-control form-control-sm" data-path="options.metaField" [class.td-bad]="bad('options.metaField')" [(ngModel)]="design.options.metaField" (ngModelChange)="designChanged()" placeholder="sensor"/></div>
+                                            <div class="td-field" *ngIf="design.options.timeField"><label>Granularity</label>
+                                                <p-dropdown [options]="granularities" optionLabel="label" optionValue="value" [(ngModel)]="design.options.granularity" (ngModelChange)="designChanged()"
+                                                            [placeholder]="granularities[0].label" appendTo="body" [autoDisplayFirst]="false" styleClass="td-dd"></p-dropdown></div>
+                                            <div class="td-field" *ngIf="design.options.timeField || design.options.clustered"><label>Removed after (s)</label>
+                                                <input type="number" class="form-control form-control-sm td-num" data-path="options.expireAfterSeconds" [class.td-bad]="bad('options.expireAfterSeconds')" [(ngModel)]="design.options.expireAfterSeconds" (ngModelChange)="designChanged()"/></div>
+                                        </div>
+                                        <div class="td-more__grid">
+                                            <div class="td-field"><label>Collation locale</label>
+                                                <app-suggest-input data-path="options.locale" [invalid]="bad('options.locale')" [options]="meta.suggestions.collations" [(ngModel)]="design.options.locale" (ngModelChange)="designChanged()" placeholder="simple"></app-suggest-input></div>
+                                            <div class="td-field" *ngIf="design.options.locale"><label>Strength</label>
+                                                <p-dropdown [options]="strengths" optionLabel="label" optionValue="value" [(ngModel)]="design.options.strength" (ngModelChange)="designChanged()"
+                                                            [placeholder]="strengths[0].label" appendTo="body" [autoDisplayFirst]="false" styleClass="td-dd"></p-dropdown></div>
+                                        </div>
+                                    </ng-container>
+                                    <small *ngFor="let found of optionIssues" class="dlg-hint dlg-hint--error d-block">{{ place(found) }} : {{ found.message }}</small>
+                                </div>
+                            </div>
+                        </p-tabPanel>
+                    </p-tabView>
+                </div>
+                <!-- ═════════════════════════════ SCRIPT ═════════════════════════════ -->
+                <div *ngIf="meta" class="td-script" [hidden]="tab !== 'script' || !!syncAnswer">
+                    <div class="td-script__bar">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" (click)="insertExample()" pTooltip="Two tables with a key between them, for {{ meta.label }}"><i class="fas fa-magic mr-1"></i>Example</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary ml-1" (click)="clearScript()" [disabled]="!script"><i class="fas fa-eraser mr-1"></i>Clear</button>
+                        <span class="td-hint ml-2" *ngIf="meta.kind === 'MYSQL_DB' || meta.kind === 'MARIA_DB'"><i class="fas fa-info-circle"></i> <code class="dlg-code">DELIMITER $$</code> for procedures</span>
+                        <span class="td-hint ml-2" *ngIf="isMongo"><i class="fas fa-info-circle"></i> createCollection, createIndex, insertOne, runCommand…</span>
+                        <span class="dlg-grow"></span>
+                        <label class="td-switch" pTooltip="The statements after one which fails are not run">
+                            <p-inputSwitch [(ngModel)]="stopOnError"></p-inputSwitch><span>Stop on error</span>
+                        </label>
+                        <label class="td-switch" *ngIf="features.transactions" pTooltip="Every change is made, or none : {{ meta.label }} takes back the tables a failed script made">
+                            <p-inputSwitch [(ngModel)]="atomic"></p-inputSwitch><span>All or nothing</span>
+                        </label>
+                    </div>
+
+                    <div class="td-script__panes">
+                        <div class="td-script__editor">
+                            <app-monaco-editor (editorGenerated)="scriptReady($event)"
+                                               [editorOptions]="{ language: meta?.language || 'sql', minimap: { enabled: false }, scrollBeyondLastLine: false, glyphMargin: true }"></app-monaco-editor>
+                            <div class="td-script__problem" *ngIf="problem">
+                                <i class="fas fa-exclamation-circle"></i> {{ problem.message }}
+                                <button *ngIf="problem.line" type="button" class="td-link" (click)="reveal(problem.line)">Show</button>
+                            </div>
+                        </div>
+
+                        <div class="td-results">
+                            <div class="td-results__head">
+                                <ng-container *ngIf="report; else outline">
+                                    <span class="td-result-badge td-result-badge--ok" *ngIf="report.done"><i class="fas fa-check"></i> {{ report.done }}</span>
+                                    <span class="td-result-badge td-result-badge--bad" *ngIf="report.failed"><i class="fas fa-times"></i> {{ report.failed }}</span>
+                                    <span class="td-result-badge td-result-badge--back" *ngIf="report.rolledBack"><i class="fas fa-undo-alt"></i> {{ report.rolledBack }}</span>
+                                    <span class="td-result-badge" *ngIf="report.skipped"><i class="far fa-circle"></i> {{ report.skipped }}</span>
+                                    <span class="td-results__sentence">{{ reportLine }}</span>
+                                    <span class="dlg-grow"></span>
+                                    <button type="button" class="td-link" (click)="report = null"><i class="fas fa-list"></i> Statements</button>
+                                </ng-container>
+                                <ng-template #outline>
+                                    <span><i class="fas fa-stream mr-1"></i>{{ statements.length }} statement{{ statements.length === 1 ? '' : 's' }}</span>
+                                    <span class="td-muted ml-2" *ngIf="statements.length">as {{ meta.label }} will get them</span>
+                                </ng-template>
+                            </div>
+
+                            <div class="td-results__list">
+                                <!-- Before a run : the statements found -->
+                                <ng-container *ngIf="!report">
+                                    <div *ngIf="!statements.length" class="dlg-empty dlg-empty--center td-empty">
+                                        <i class="fas fa-terminal dlg-empty__ico"></i>
+                                        <div class="dlg-empty__title">Write {{ isMongo ? 'commands' : 'statements' }}, or start from the example</div>
+                                        <div class="dlg-empty__sub">Any number of them : each runs in turn and says what became of it. <kbd>Ctrl</kbd> + <kbd>Enter</kbd> runs them.</div>
+                                    </div>
+                                    <button type="button" *ngFor="let statement of statements; let n = index" class="td-stmt" (click)="reveal(statement.line)">
+                                        <span class="td-stmt__n">{{ n + 1 }}</span>
+                                        <span class="td-stmt__line">L{{ statement.line }}</span>
+                                        <span class="td-stmt__text">{{ statementSummary(statement.text) }}</span>
+                                    </button>
+                                </ng-container>
+
+                                <!-- After a run : what became of each -->
+                                <ng-container *ngIf="report">
+                                    <div *ngFor="let statement of report.statements; let n = index" class="td-res" [ngClass]="'td-res--' + statement.status">
+                                        <div class="td-res__line" (click)="toggleResult(n)">
+                                            <i class="td-res__ico" [ngClass]="statusIcon(statement.status)"></i>
+                                            <button type="button" class="td-stmt__line" (click)="$event.stopPropagation(); reveal(statement.status === 'failed' ? errorLineOf(statement) : statement.line)">L{{ statement.status === 'failed' ? errorLineOf(statement) : statement.line }}</button>
+                                            <span class="td-stmt__text">{{ statementSummary(statement.text) }}</span>
+                                            <span class="dlg-grow"></span>
+                                            <span class="td-res__meta" *ngIf="statement.affected != null">{{ statement.affected }} row{{ statement.affected === 1 ? '' : 's' }}</span>
+                                            <span class="td-res__meta" *ngIf="statement.rows?.length">{{ statement.rowCount }} row{{ statement.rowCount === 1 ? '' : 's' }}</span>
+                                            <span class="td-res__meta" *ngIf="statement.status !== 'skipped'">{{ formatMillis(statement.millis) }}</span>
+                                        </div>
+                                        <div *ngIf="statement.error" class="td-res__error">
+                                            <div class="td-res__message">{{ statement.error.message }}</div>
+                                            <div class="td-res__details" *ngIf="errorDetails(statement.error).length">
+                                                <span *ngFor="let detail of errorDetails(statement.error)"><b>{{ detail.label }}</b> {{ detail.value }}</span>
+                                            </div>
+                                        </div>
+                                        <div *ngIf="statement.notices?.length" class="td-res__notices">
+                                            <div *ngFor="let notice of statement.notices"><i class="fas fa-info-circle"></i> {{ notice }}</div>
+                                        </div>
+                                        <div *ngIf="openResult === n && statement.rows?.length" class="td-res__rows">
+                                            <table class="td-rows">
+                                                <thead><tr><th *ngFor="let name of rowColumns(statement.rows)">{{ name }}</th></tr></thead>
+                                                <tbody>
+                                                <tr *ngFor="let row of statement.rows"><td *ngFor="let name of rowColumns(statement.rows)" [title]="cellText(row?.[name])">{{ cellText(row?.[name]) }}</td></tr>
+                                                </tbody>
+                                            </table>
+                                            <div class="td-muted" *ngIf="statement.rowCount > statement.rows.length">The first {{ statement.rows.length }} of {{ statement.rowCount }} rows.</div>
+                                        </div>
+                                    </div>
+                                </ng-container>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-footer td-footer">
+                <!-- why Create can not be pressed, or what it will do : a click shows the field, or the script -->
+                <div class="dlg-foot-side" *ngIf="syncAnswer">
+                    <label class="td-switch" pTooltip="Change the schema of a table without asking, each time a table changes. Not now does the opposite.">
+                        <p-checkbox [binary]="true" [(ngModel)]="rememberSync"></p-checkbox><span>Remember my choice</span>
+                    </label>
+                </div>
+                <div class="dlg-foot-side" *ngIf="tab === 'design' && meta && design && !syncAnswer">
+                    <button type="button" class="dlg-foot td-foot-btn" [ngClass]="errors.length ? 'dlg-foot--bad' : warnings.length ? 'dlg-foot--warn' : generated?.valid ? 'dlg-foot--ok' : ''"
+                            (click)="errors.length ? goTo(errors[0]) : designTab = 'sql'" [pTooltip]="errors.length ? 'Shows the field' : 'Shows the script'" tooltipPosition="top">
+                        <i class="fas" [ngClass]="errors.length ? 'fa-exclamation-circle' : warnings.length ? 'fa-exclamation-triangle' : generated?.valid ? 'fa-check-circle' : 'fa-circle-notch fa-spin'"></i>
+                        <span *ngIf="errors.length">{{ place(errors[0]) }} : {{ errors[0].message }}<ng-container *ngIf="errors.length > 1"> · {{ errors.length - 1 }} more</ng-container></span>
+                        <span *ngIf="!errors.length && generated?.valid && !isEdit">Ready{{ warnings.length ? ', ' + warnings.length + ' note' + (warnings.length === 1 ? '' : 's') : '' }} · {{ generated.statements?.length || 1 }} statement{{ (generated.statements?.length || 1) === 1 ? '' : 's' }}</span>
+                        <span *ngIf="!errors.length && generated?.valid && isEdit">{{ changes.length ? changes.length + ' change' + (changes.length === 1 ? '' : 's') : 'No change yet' }}{{ riskyChanges.length ? ' · ' + riskyChanges.length + ' can lose data' : '' }}</span>
+                        <span *ngIf="!errors.length && !generated?.valid">Writing the script…</span>
+                    </button>
+                </div>
+                <div class="dlg-foot-side" *ngIf="tab === 'script'">
+                    <span class="dlg-keys"><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd> runs the script</span>
+                </div>
+                <!-- where the change goes : a migration script, so every server which deploys makes it too -->
+                <app-migration-recorder *ngIf="meta && !syncAnswer" class="td-recorder" [operation]="recordOperation" [about]="recordAbout" [up]="true"></app-migration-recorder>
+                <span class="dlg-grow"></span>
+                <ng-container *ngIf="syncAnswer">
+                    <button class="btn btn-sm btn-secondary" type="button" (click)="skipSync()" [disabled]="loading.sync"><i class="fas fa-forward fa-fw"></i> Not now</button>
+                    <button class="btn btn-sm btn-primary" type="button" (click)="acceptSync()" [disabled]="loading.sync">
+                        <i class="fas fa-fw mr-1" [ngClass]="loading.sync ? 'fa-circle-notch fa-spin' : 'fa-save text-success'"></i>
+                        {{ syncAnswer.schemaId ? 'Update the schema' : 'Make the schema' }}
+                    </button>
+                </ng-container>
+                <ng-container *ngIf="!syncAnswer">
+                <button class="btn btn-sm btn-secondary" type="button" (click)="close()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button *ngIf="tab === 'design' && isEdit && hasChanges" class="btn btn-sm btn-outline-secondary" type="button" (click)="resetDesign()" pTooltip="Back to the table as it is" tooltipPosition="top">
+                    <i class="fas fa-undo fa-fw"></i> Reset
+                </button>
+                <button data-tour="table-save" *ngIf="tab === 'design'" class="btn btn-sm btn-primary" type="button" (click)="save()"
+                        [disabled]="loading.create || loading.run || loading.sync || !design?.name || errors.length > 0 || (isEdit && !changes.length)">
+                    <i class="fas fa-fw mr-1" [ngClass]="loading.create || loading.sync ? 'fa-circle-notch fa-spin' : (isEdit ? 'fa-check text-success' : 'fa-hammer text-success')"></i>
+                    {{ isEdit ? 'Apply changes' : 'Create ' + what }}
+                </button>
+                </ng-container>
+                <button *ngIf="tab === 'script' && !syncAnswer" class="btn btn-sm btn-primary" type="button" (click)="runScript()" [disabled]="loading.run || !script?.trim()">
+                    <i class="fas fa-fw mr-1" [ngClass]="loading.run ? 'fa-circle-notch fa-spin' : 'fa-play text-success'"></i>
+                    Run {{ statements.length ? statements.length + ' statement' + (statements.length === 1 ? '' : 's') : 'script' }}
+                </button>
+            </div>
+        </div>
+    </div>
+</div>

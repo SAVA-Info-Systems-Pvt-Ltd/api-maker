@@ -1,0 +1,33 @@
+<svg class="clg" [attr.width]="size" [attr.height]="size" viewBox="0 0 32 32" aria-hidden="true" focusable="false" [ngSwitch]="logo">
+    <!-- TypeScript : the blue square with TS -->
+    <g *ngSwitchCase="'typescript'">
+        <rect width="32" height="32" rx="4" fill="#3178c6"/>
+        <path fill="#fff" d="M8.5 15h9.200v2.400h-3.300V27h-2.700v-9.600H8.500z"/>
+        <path fill="none" stroke="#fff" stroke-width="2.400" stroke-linecap="round" d="M26.300 17.300c-.900-1.300-2.100-1.900-3.600-1.900-1.900 0-3.100.900-3.100 2.400 0 3.300 6.900 1.700 6.900 5.400 0 1.700-1.400 2.700-3.500 2.700-1.800 0-3.200-.700-4.200-2"/>
+    </g>
+    <!-- JavaScript : the yellow square with JS -->
+    <g *ngSwitchCase="'javascript'">
+        <rect width="32" height="32" rx="4" fill="#f7df1e"/>
+        <path fill="none" stroke="#222" stroke-width="2.500" stroke-linecap="round" d="M15.300 15.200v8.100c0 2-1.100 3-3 3-1.300 0-2.300-.500-3.100-1.500"/>
+        <path fill="none" stroke="#222" stroke-width="2.400" stroke-linecap="round" d="M26.300 17.300c-.900-1.300-2.100-1.900-3.600-1.900-1.900 0-3.100.900-3.100 2.400 0 3.300 6.900 1.700 6.900 5.400 0 1.700-1.400 2.700-3.500 2.700-1.800 0-3.200-.700-4.200-2"/>
+    </g>
+    <!-- Node.js : the green hexagon -->
+    <g *ngSwitchCase="'node'">
+        <path fill="#5fa04e" d="M16 1.500l12.600 7.200v14.600L16 30.500 3.400 23.300V8.700z"/>
+        <path fill="none" stroke="#fff" stroke-width="2.700" stroke-linecap="round" stroke-linejoin="round" d="M11.300 21.500v-11l9.400 11v-11"/>
+    </g>
+    <!-- Bun : the bun -->
+    <g *ngSwitchCase="'bun'">
+        <path fill="#fbf0df" stroke="#3b3024" stroke-width="1.600" d="M16 5.500c2.300 2.200 13.500 5.300 13.500 13.200 0 5.300-6 9.300-13.500 9.300S2.500 24 2.500 18.700C2.500 10.800 13.700 7.700 16 5.500z"/>
+        <circle cx="10.300" cy="18.200" r="1.800" fill="#3b3024"/>
+        <circle cx="21.700" cy="18.200" r="1.800" fill="#3b3024"/>
+        <path fill="#b71422" stroke="#3b3024" stroke-width=".9" stroke-linejoin="round" d="M13.300 19.800h5.400a2.700 2.700 0 0 1-5.400 0z"/>
+        <ellipse cx="7.600" cy="21.300" rx="1.900" ry="1.100" fill="#febbd0"/>
+        <ellipse cx="24.400" cy="21.300" rx="1.900" ry="1.100" fill="#febbd0"/>
+    </g>
+    <!-- A name without a logo : the sign of code -->
+    <g *ngSwitchDefault>
+        <rect x="1" y="1" width="30" height="30" rx="6" fill="none" stroke="currentColor" stroke-width="1.800" opacity=".55"/>
+        <path fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round" stroke-linejoin="round" d="M12.500 11l-5 5 5 5M19.500 11l5 5-5 5"/>
+    </g>
+</svg>

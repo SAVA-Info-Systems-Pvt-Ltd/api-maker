@@ -1,0 +1,12 @@
+{
+  "data": {
+    "user": null
+  },
+  "error": {
+    "code": null,
+    "message": "Auth session missing!",
+    "name": "AuthSessionMissingError",
+    "status": 400,
+    "statusCode": null
+  }
+}

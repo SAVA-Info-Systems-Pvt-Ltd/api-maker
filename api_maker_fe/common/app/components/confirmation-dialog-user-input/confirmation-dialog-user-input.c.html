@@ -1,0 +1,19 @@
+<p-dialog [(visible)]="display" modal="true" [closable]="false" [draggable]="false"
+          *ngIf="notificationS.dialog.confirm.confirmationDialogOpenedUserInput">
+    <ng-template pTemplate="header">
+        Please confirm
+        <button type="button" aria-label="Close" class="p-dialog-header-icon p-dialog-header-close p-link ml-auto" (click)="close(EConfirmationDialogStatus.NO)">
+            <span class="p-dialog-header-close-icon pi pi-times"></span>
+        </button>
+    </ng-template>
+
+    <div class="p-4">
+        <div class="mb-1" [innerHTML]="notificationS.dialog.confirm.message"></div>
+        <input class="form-control form-control-sm" name="amount" [(ngModel)]="amount" digitOnly spellcheck="false" type="number"/>
+    </div>
+
+    <ng-template pTemplate="footer" class="p-2">
+        <button class="btn btn-sm btn-secondary mr-2" (click)="close(EConfirmationDialogStatus.NO)"><i class="fas fa-times text-danger fa-fw"></i> No</button>
+        <button class="btn btn-sm btn-primary" (click)="close(EConfirmationDialogStatus.YES)"><i class="fas fa-check text-success fa-fw"></i> Yes</button>
+    </ng-template>
+</p-dialog>

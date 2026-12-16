@@ -1,0 +1,107 @@
+<div aria-hidden="true" aria-labelledby="idProcessInitializerFormTitle" class="modal" id="idProcessInitializerForm" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-full dlg-fill" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+
+                <span id="idProcessInitializerFormTitle">
+                    <ng-container *ngIf="data.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add Process Initializer</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.VIEW"><i class="far fa-eye text-info fa-fw mr-1"></i> View Process Initializer</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.EDIT"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Process Initializer</ng-container>
+                    <span *ngIf="data.mode !== EFormMode.ADD" class="dlg-name">{{ form.get('name').value }}</span>
+                </span>
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button" (click)="hideModal()">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+
+                    <app-code-language-picker class="mr-2" [language]="code.language" [runtime]="code.runtime" [disabled]="data.mode === EFormMode.VIEW"
+                                              (languageChange)="code.languageChanged($event)" (runtimeChange)="code.runtimeChanged($event)"></app-code-language-picker>
+                    <app-git-history-btn [gitSyncType]="EGitSyncType.PROCESS_INITIALIZERS" [itemId]="data?.formData?._id"
+                                        [name]="data?.formData?.name" [preferredFile]="'.ts'"></app-git-history-btn>
+
+
+                    <span (click)="showInsertCodeModel()" style="font-size: 1.4em;" class="cursor-pointer mr-1" pTooltip="Insert Code" sava-no-dbl-click>
+                        <i class="fas fa-info-circle text-info fa-fw"></i>
+                    </span>
+                    <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/features/process-initializers.html" target="_blank">
+                        <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-3 mr-1 mt-n2" style="font-size: 25px">
+                    </a>
+                </div>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- the fields share one band : the editor gets the height -->
+                <form [formGroup]="form" class="dlg-form dlg-strip" [class.is-view]="data.mode === EFormMode.VIEW" autocomplete="off">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-play-circle"></i></span>
+
+                    <!-- name : scripts use it, so it is given once -->
+                    <div class="dlg-field dlg-strip__field dlg-strip__field--grow">
+                        <label class="dlg-cap" for="idProcessInitializerName">Name <span class="dlg-req">*</span>
+                            <i *ngIf="data.mode === EFormMode.EDIT" class="fas fa-lock fa-fw ml-1" pTooltip="The name can not be changed : scripts can use it." tooltipPosition="top"></i>
+                        </label>
+                        <input class="form-control form-control-sm" formControlName="name" id="idProcessInitializerName" name="name" spellcheck="false" autocapitalize="none" type="text" placeholder="warm-up-cache" data-dlg-focus/>
+                        <small class="dlg-hint dlg-hint--error">Name is required.</small>
+                        <small *ngIf="data.mode === EFormMode.ADD" class="dlg-hint dlg-hint--warn">
+                            <i class="fas fa-exclamation-triangle fa-fw"></i> You can not change name later, it can be used in script.
+                        </small>
+                    </div>
+
+                    <!-- Order -->
+                    <div class="dlg-field dlg-strip__field">
+                        <label class="dlg-cap" for="idProcessInitializerOrder"
+                               pTooltip="The active initializers run one after the other, in this order."
+                               tooltipPosition="top">Order <span class="dlg-req">*</span></label>
+                        <div class="dlg-unit">
+                            <input class="form-control form-control-sm" formControlName="order" id="idProcessInitializerOrder" name="order" spellcheck="false" type="number" placeholder="1"/>
+                        </div>
+                        <small class="dlg-hint dlg-hint--error">Order is required.</small>
+                    </div>
+
+                    <!-- Timeout -->
+                    <div class="dlg-field dlg-strip__field">
+                        <label class="dlg-cap" for="idProcessInitializerTimeout"
+                               pTooltip="Stops an initializer which runs too long. Empty : the timeout of the sandbox."
+                               tooltipPosition="top">Timeout</label>
+                        <div class="dlg-unit">
+                            <input class="form-control form-control-sm" formControlName="processInitializerTimeoutInMinutes" id="idProcessInitializerTimeout" name="processInitializerTimeoutInMinutes" spellcheck="false" type="number" placeholder="Default"/>
+                            <span>minutes</span>
+                        </div>
+                    </div>
+                </form>
+
+                <!-- the code : takes the room the band leaves -->
+                <div class="dlg-frame dlg-grow">
+                    <div class="dlg-frame__head">
+                        <i class="fas fa-code"></i> Code
+                        <span class="dlg-frame__note">Runs when a sandbox process of your account starts, before it serves any of your code · same <span class="dlg-mono">g</span> as a custom API</span>
+                    </div>
+                    <div *ngIf="shouldLoadMonacoEditor" class="dlg-editor">
+                        <app-monaco-editor [isSchemaEditor]="true" (editorGenerated)="editorGenerated($event)" [editorOptions]="editorOptionsProcessInitializer"></app-monaco-editor>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <div class="dlg-foot-side">
+                    <a *ngIf="lastError" href="javascript:;" class="dlg-foot-error" (click)="viewError()"><i class="fas fa-exclamation-triangle"></i> View error</a>
+                    <app-dlg-status [form]="form" [mode]="data.mode" [track]="false" [labels]="{ name: 'Name', order: 'Order' }"></app-dlg-status>
+                    <span *ngIf="data.mode !== EFormMode.VIEW && !form.invalid" class="dlg-keys">In the editor : <kbd>{{ 'S' | shortcut }}</kbd> saves · <kbd>{{ 'I' | shortcut }}</kbd> inserts code</span>
+                </div>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button" (click)="hideModal()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button *ngIf="data.mode !== EFormMode.VIEW" (click)="save()" [disabled]="form.invalid" class="btn btn-primary btn-sm" sava-no-dbl-click type="button">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="data.mode === EFormMode.ADD">Save</span>
+                    <span *ngIf="data.mode ===  EFormMode.EDIT">Update</span>
+                </button>
+
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-insert-code-modal #insertCodeModalC [frameId]="'idInsertCodeDbMig'" [modalId]="'idInsertCodeDbMigForm'" [docsHostPort]="DOCS_HOST_PORT"></app-insert-code-modal>
+
+<app-monaco-editor-modal #monacoEditorModalC [modalId]="'idMonacoEditorModalInSysProcessInitializer'"
+                         [editorOptionsMonacoEditorModal]="editorOptionsMonacoEditorModal"
+                         [modalTitle]="'Error info'"></app-monaco-editor-modal>

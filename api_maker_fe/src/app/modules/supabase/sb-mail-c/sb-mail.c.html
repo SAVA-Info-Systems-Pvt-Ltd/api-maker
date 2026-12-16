@@ -1,0 +1,141 @@
+<div class="kit-page sb-mail" data-test="sb-mail">
+    <div class="kit-bar">
+        <div class="kit-bar__title">
+            <a class="sb-back" routerLink="/supabase/home" pTooltip="All pages of Supabase" tooltipPosition="bottom" data-test="sb-back">
+                <img class="kit-bar__ico" [src]="'/assets/images/icons/supabase.svg' | themeIcon" alt="Supabase"/>
+                <span>Supabase</span>
+            </a>
+            <i class="fas fa-angle-right sb-crumb" aria-hidden="true"></i>
+            <span><i class="fas fa-envelope fa-fw"></i> Mail and SMS</span>
+        </div>
+        <span class="kit-fact" *ngIf="page" data-test="sb-mail-chip">
+            <i class="fas fa-inbox fa-fw text-info"></i> {{ page.catcher.total }} {{ page.catcher.total === 1 ? 'message' : 'messages' }}
+        </span>
+        <div class="kit-bar__tools">
+            <button type="button" class="btn btn-outline-secondary btn-sm" (click)="load()" [disabled]="loading" data-test="sb-mail-refresh">
+                <i class="fas fa-sync-alt text-info fa-fw"></i> Refresh
+            </button>
+        </div>
+    </div>
+
+    <div class="dlg-note dlg-note--bad" *ngIf="problem && !page" data-test="sb-mail-problem">
+        <i class="fas fa-exclamation-triangle fa-fw"></i><span>{{ problem }}</span>
+    </div>
+
+    <div class="sb-body">
+        <p-progressSpinner *ngIf="loading && !page" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+
+        <ng-container *ngIf="page">
+            <!-- How the mails of Auth go out -->
+            <div class="card kit-card-wrap" data-test="sb-mail-sending">
+                <div class="card-header kit-card-header"><span><i class="fas fa-route text-info fa-fw"></i> How sign-up, magic link and other mails go out</span></div>
+                <div class="card-body">
+                    <div class="dlg-note" [ngClass]="mailState?.ok ? 'dlg-note--ok' : 'dlg-note--warn'" data-test="sb-mail-state">
+                        <i class="fas fa-fw" [ngClass]="mailState?.ok ? 'fa-check-circle' : 'fa-exclamation-triangle'"></i><span>{{ mailState?.text }}</span>
+                    </div>
+                    <div class="dlg-form">
+                        <div class="dlg-row">
+                            <label class="dlg-label">Function</label>
+                            <div class="dlg-field">
+                                <span class="g-mono" *ngIf="page.hook; else noHook" data-test="sb-mail-hook">{{ page.hook.uri }}</span>
+                                <ng-template #noHook>
+                                    <span class="sb-command" data-test="sb-mail-hook-command"><span class="g-mono">{{ hookCommand('mail') }}</span>
+                                        <button type="button" class="g-action" (click)="copy(hookCommand('mail'))" pTooltip="Copy"><i class="far fa-copy"></i></button></span>
+                                    <small class="dlg-hint">Run it in your app before people use it on the Internet. It writes a function which sends each mail with your provider. Other names : sendgrid, postmark, smtp, http.</small>
+                                </ng-template>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- How the SMS of Auth go out -->
+            <div class="card kit-card-wrap" data-test="sb-sms">
+                <div class="card-header kit-card-header"><span><i class="fas fa-sms text-info fa-fw"></i> How the codes by SMS go out</span></div>
+                <div class="card-body">
+                    <div class="dlg-note" [ngClass]="smsState?.ok ? 'dlg-note--ok' : 'dlg-note--warn'" data-test="sb-sms-state">
+                        <i class="fas fa-fw" [ngClass]="smsState?.ok ? 'fa-check-circle' : 'fa-exclamation-triangle'"></i><span>{{ smsState?.text }}</span>
+                    </div>
+                    <div class="dlg-form" *ngIf="page.sms.hook || page.sms.phoneSignIn">
+                        <div class="dlg-row">
+                            <label class="dlg-label">Function</label>
+                            <div class="dlg-field">
+                                <span class="g-mono" *ngIf="page.sms.hook; else noSmsHook" data-test="sb-sms-hook">{{ page.sms.hook.uri }}</span>
+                                <ng-template #noSmsHook>
+                                    <span class="sb-command" data-test="sb-sms-hook-command"><span class="g-mono">{{ hookCommand('sms', page.sms.provider) }}</span>
+                                        <button type="button" class="g-action" (click)="copy(hookCommand('sms', page.sms.provider))" pTooltip="Copy"><i class="far fa-copy"></i></button></span>
+                                    <small class="dlg-hint">Run it in your app before people sign in by phone for real. Other names : messagebird, vonage, textlocal, http.</small>
+                                </ng-template>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- A test of each -->
+            <div class="card kit-card-wrap" data-test="sb-mail-test">
+                <div class="card-header kit-card-header"><span><i class="fas fa-vial text-info fa-fw"></i> Send a test</span></div>
+                <div class="card-body">
+                    <div class="dlg-form">
+                        <div class="dlg-row dlg-row--aux">
+                            <label class="dlg-label" for="idSbTestTo">Mail to</label>
+                            <div class="dlg-field"><input id="idSbTestTo" class="form-control form-control-sm dlg-mono" [(ngModel)]="testTo" placeholder="you@example.com" data-test="sb-mail-test-to"></div>
+                            <div class="dlg-aux">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" (click)="test('mail')" [disabled]="testing || !testTo" data-test="sb-mail-test-send"><i class="fas fa-paper-plane fa-fw text-info"></i> Send</button>
+                            </div>
+                        </div>
+                        <div class="dlg-row dlg-row--aux" *ngIf="page.sms.sending !== 'none'">
+                            <label class="dlg-label" for="idSbTestPhone">SMS to</label>
+                            <div class="dlg-field"><input id="idSbTestPhone" class="form-control form-control-sm dlg-mono" [(ngModel)]="testPhone" placeholder="+15550001111" data-test="sb-sms-test-to"></div>
+                            <div class="dlg-aux">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" (click)="test('sms')" [disabled]="testing || !testPhone" data-test="sb-sms-test-send"><i class="fas fa-paper-plane fa-fw text-info"></i> Send</button>
+                            </div>
+                        </div>
+                    </div>
+                    <small class="dlg-hint">It goes out as the mails and SMS of Auth do.</small>
+                    <div class="dlg-note" *ngIf="testResult" [ngClass]="testResult.success ? 'dlg-note--ok' : 'dlg-note--bad'" data-test="sb-mail-test-result">
+                        <i class="fas fa-fw" [ngClass]="testResult.success ? 'fa-check-circle' : 'fa-times-circle'"></i><span>{{ testResult.message }}</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Mailpit -->
+            <div class="card kit-card-wrap" data-test="sb-mail-inbox">
+                <div class="card-header kit-card-header">
+                    <span><i class="fas fa-inbox text-info fa-fw"></i> Mailpit <span class="dlg-seg__count">{{ page.catcher.total }}</span></span>
+                    <span class="sb-tools">
+                        <span class="g-mono g-sub" pTooltip="Mailpit's address for your tools and tests">{{ page.catcher.url }}</span>
+                        <button type="button" class="g-action" (click)="copy(page.catcher.url)" pTooltip="Copy"><i class="far fa-copy"></i></button>
+                        <button type="button" class="btn btn-sm btn-outline-warning" (click)="clear()" [disabled]="!page.catcher.total" data-test="sb-mail-clear"><i class="fas fa-trash-alt fa-fw"></i> Empty</button>
+                    </span>
+                </div>
+                <p-table [value]="page.mails" styleClass="p-datatable-striped g-table g-table--fixed" selectionMode="single" dataKey="id" data-test="sb-mail-list">
+                    <ng-template pTemplate="header"><tr><th>Subject</th><th class="sb-col-md">To</th><th class="sb-col-when">Came</th></tr></ng-template>
+                    <ng-template pTemplate="body" let-mail>
+                        <tr class="sb-mail-row" [class.is-open]="open?.id === mail.id" (click)="show(mail)" [attr.data-test]="'sb-mail-row-' + mail.id">
+                            <td class="g-cell"><span class="g-name"><i class="fas fa-fw g-sub" [ngClass]="mail.sms ? 'fa-sms' : 'fa-envelope'"></i> {{ mail.subject }}</span><div class="g-sub sb-ellipsis">{{ mail.snippet }}</div></td>
+                            <td class="g-cell"><span class="g-mono">{{ mail.to.join(', ') }}</span><div class="g-sub" *ngIf="!mail.sms">from {{ mail.from.address }}</div></td>
+                            <td class="g-cell"><span class="g-meta">{{ whenText(mail.created) }}</span></td>
+                        </tr>
+                    </ng-template>
+                    <ng-template pTemplate="emptymessage"><tr><td colspan="3" class="g-empty">Nothing yet. Sign up in your app, and its mail or SMS shows here.</td></tr></ng-template>
+                </p-table>
+            </div>
+
+            <div class="card kit-card-wrap" *ngIf="open" data-test="sb-mail-open">
+                <div class="card-header kit-card-header">
+                    <span><i class="fas fa-fw text-info" [ngClass]="open.sms ? 'fa-sms' : 'fa-envelope-open-text'"></i> {{ open.subject }}</span>
+                    <div class="dlg-seg dlg-seg--tabs" role="tablist" *ngIf="!open.sms">
+                        <button type="button" class="dlg-seg__btn" role="tab" [class.is-on]="view === 'html'" [attr.aria-selected]="view === 'html'" (click)="view = 'html'">As it looks</button>
+                        <button type="button" class="dlg-seg__btn" role="tab" [class.is-on]="view === 'text'" [attr.aria-selected]="view === 'text'" (click)="view = 'text'">Text</button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="g-sub sb-open-meta"><ng-container *ngIf="!open.sms">From {{ open.from.name }} &lt;{{ open.from.address }}&gt; to </ng-container>{{ open.to.join(', ') }} · {{ whenText(open.created) }}</div>
+                    <iframe *ngIf="view === 'html'" class="sb-frame" sandbox="" [srcdoc]="openHtml" title="The mail" data-test="sb-mail-frame"></iframe>
+                    <pre *ngIf="view === 'text'" class="sb-transcript" data-test="sb-mail-text">{{ open.text }}</pre>
+                </div>
+            </div>
+        </ng-container>
+    </div>
+</div>

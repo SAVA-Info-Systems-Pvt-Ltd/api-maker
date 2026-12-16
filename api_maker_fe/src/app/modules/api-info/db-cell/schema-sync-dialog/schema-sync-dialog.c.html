@@ -1,0 +1,95 @@
+<div aria-hidden="true" [attr.aria-labelledby]="modalId + 'Title'" class="modal" [id]="modalId" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog" [class.modal-xl]="answer" [class.modal-lg]="!answer" [class.dlg-fill]="answer" role="document">
+        <div class="modal-content" *ngIf="ctx">
+            <div class="modal-header">
+                <span [id]="modalId + 'Title'">
+                    <i class="fas fa-sync-alt text-warning fa-fw mr-1"></i>
+                    {{ ctx.status.state === 'tableMissing' ? 'A schema without its table' : 'The table and its schema differ' }} :
+                    <span class="ss-field">{{ ctx.status.table }}</span>
+                </span>
+                <button aria-label="Close" class="close" type="button" (click)="hide()">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- A schema whose table is gone -->
+                <ng-container *ngIf="ctx.status.state === 'tableMissing'">
+                    <div class="dlg-note dlg-note--warn">
+                        <i class="fas fa-feather-alt"></i>
+                        <span class="dlg-grow">There is no table {{ ctx.status.table }} in {{ ctx.database }} : the schema {{ ctx.status.schemaName }} describes nothing. Its APIs fail until the table is there again.</span>
+                    </div>
+                </ng-container>
+
+                <!-- What differs, field by field -->
+                <ng-container *ngIf="ctx.status.state === 'differs' && !answer">
+                    <table class="ss-table">
+                        <thead>
+                        <tr>
+                            <th style="width: 32px;"><p-checkbox [binary]="true" [ngModel]="selected.size === fields.length" (ngModelChange)="toggleAll()"></p-checkbox></th>
+                            <th>Field</th>
+                            <th>What differs</th>
+                            <th>Table</th>
+                            <th>Schema</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr *ngFor="let difference of differences" [class.is-off]="!selected.has(difference.field)" [pTooltip]="difference.message" tooltipPosition="left">
+                            <td><p-checkbox [binary]="true" [ngModel]="selected.has(difference.field)" (ngModelChange)="toggle(difference.field)"></p-checkbox></td>
+                            <td class="ss-field">{{ difference.field }}</td>
+                            <td><span class="ss-what">{{ syncWords(difference.what) }}</span></td>
+                            <td>{{ shown(difference.table) }}</td>
+                            <td>{{ shown(difference.schema) }}</td>
+                        </tr>
+                        </tbody>
+                    </table>
+
+                    <div class="ss-ways">
+                        <div class="ss-way">
+                            <div class="ss-way__title"><i class="fas fa-receipt text-warning mr-1"></i> The schema follows the table</div>
+                            <div class="ss-way__text">The schema code changes only where the table differs. Your validations, conversions and comments stay. You see it before it is saved.</div>
+                            <button type="button" class="btn btn-sm btn-primary" (click)="schemaFollows()" [disabled]="!selected.size || loading">
+                                <i class="fas fa-fw mr-1" [ngClass]="loading ? 'fa-circle-notch fa-spin' : 'fa-code-branch'"></i> Review the schema
+                            </button>
+                        </div>
+                        <div class="ss-way">
+                            <div class="ss-way__title"><i class="fas fa-table text-success mr-1"></i> The table follows the schema</div>
+                            <div class="ss-way__text">
+                                The designer opens on {{ ctx.status.table }}. The columns the schema asks for are filled in. You see the statements before they run.
+                                <ng-container *ngIf="ctx.mongo"> A collection checks its fields with its validator.</ng-container>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" (click)="tableFollows()" [disabled]="!tableCanFollow || loading"
+                                    [pTooltip]="tableCanFollow ? '' : 'The schema asks for no column of the fields chosen : a column the schema does not know is removed in the designer, by hand.'">
+                                <i class="fas fa-pencil-ruler fa-fw mr-1"></i> Edit the table
+                            </button>
+                        </div>
+                    </div>
+                </ng-container>
+
+                <!-- The code of the schema, as it is and as it will be -->
+                <div *ngIf="answer" class="ss-review dlg-grow">
+                    <div class="dlg-note dlg-note--ok">
+                        <i class="fas fa-check-circle"></i>
+                        <span class="dlg-grow">{{ answer.changed.join(' · ') || 'Nothing to change.' }} — edit the right side if you like, then save.</span>
+                    </div>
+                    <div class="dlg-frame dlg-grow">
+                        <div class="dlg-frame__head"><i class="fas fa-code-branch"></i> The schema now → in sync with the table</div>
+                        <div class="dlg-editor">
+                            <app-monaco-editor #reviewEditor [isSchemaEditor]="true" typesFor="settings" (editorGenerated)="editorReady(reviewEditor)" [editorOptions]="{ language: 'typescript', minimap: { enabled: false }, scrollBeyondLastLine: false }"></app-monaco-editor>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button *ngIf="answer" class="btn btn-sm btn-outline-secondary mr-auto" type="button" (click)="answer = null"><i class="fas fa-arrow-left fa-fw"></i> Back</button>
+                <button class="btn btn-sm btn-secondary" type="button" (click)="hide()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button *ngIf="answer" class="btn btn-sm btn-primary" type="button" (click)="saveSchema()" [disabled]="loading">
+                    <i class="fas fa-fw mr-1" [ngClass]="loading ? 'fa-circle-notch fa-spin' : 'fa-save text-success'"></i> Save the schema
+                </button>
+                <button *ngIf="ctx.status.state === 'tableMissing'" class="btn btn-sm btn-danger" type="button" (click)="removeSchema()" [disabled]="loading">
+                    <i class="far fa-trash-alt fa-fw mr-1"></i> Remove the schema
+                </button>
+            </div>
+        </div>
+    </div>
+</div>

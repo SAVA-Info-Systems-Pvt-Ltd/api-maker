@@ -1,0 +1,23 @@
+{
+  "body": {
+    "code": "INVALID_API_KEY",
+    "details": {
+      "acceptedAuthModes": [
+        "secret"
+      ],
+      "configuredKeyNames": {
+        "secret": "<volatile>"
+      },
+      "received": {
+        "apikey": "publishable",
+        "authorization": "absent"
+      }
+    },
+    "docs": "https://github.com/supabase/server/blob/main/docs/error-handling.md#invalid_api_key",
+    "hint": "You sent a publishable key, but this endpoint only accepts secret keys. Send a sb_secret_… key, or add \"publishable\" to `auth` if client-facing calls should be allowed.",
+    "message": "[@supabase/server] The apikey header matched no key configured for auth mode(s): \"secret\".",
+    "source": "@supabase/server"
+  },
+  "headers": {},
+  "status": 401
+}

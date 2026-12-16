@@ -1,0 +1,30 @@
+{
+  "body": {
+    "data": {
+      "tasksCollection": {
+        "edges": [
+          {
+            "node": {
+              "status": "doing",
+              "title": "Build the launch pad"
+            }
+          },
+          {
+            "node": {
+              "status": "todo",
+              "title": "Write the launch checklist"
+            }
+          },
+          {
+            "node": {
+              "status": "done",
+              "title": "Fix the fuel valve bug"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "headers": {},
+  "status": 200
+}

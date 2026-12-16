@@ -1,0 +1,69 @@
+<div aria-hidden="true" class="modal" id="{{ modalId }}" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span><i class="fas fa-cube text-info fa-fw mr-1"></i> List Of Package Versions</span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- which package. (Its version is not repeated here : the dropdown below picks one while the view is being checked.) -->
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-cube"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">
+                            <span class="dlg-hero__name dlg-mono">{{ pkg }}</span>
+                        </div>
+                        <div class="dlg-hero__sub">An npm package all your code can import.</div>
+                    </div>
+                    <div class="dlg-hero__side">
+                        <span class="dlg-pill" [class.dlg-pill--on]="isActive">{{ isActive ? 'Active' : 'Not active' }}</span>
+                    </div>
+                </div>
+
+                <div class="dlg-form dlg-form--short">
+                    <div class="dlg-row">
+                        <label class="dlg-label">Version <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <p-dropdown [options]="rows"
+                                        [(ngModel)]="selectedVersion"
+                                        optionLabel="name"
+                                        filterBy="name"
+                                        appendTo="body"
+                                        styleClass="w-100 p-input-filled"
+                                        [filter]="true">
+                            </p-dropdown>
+                            <small class="dlg-hint">The versions of this package on npm.</small>
+                        </div>
+                    </div>
+                    <div class="dlg-row">
+                        <span class="dlg-label"></span>
+                        <div class="dlg-field">
+                            <label class="dlg-opt dlg-opt--solo">
+                                <span class="dlg-opt__ico"><i class="fas fa-power-off"></i></span>
+                                <span class="dlg-opt__text">
+                                    <span class="dlg-opt__name">Active</span>
+                                    <span class="dlg-opt__why">Only active packages are installed in the sandboxes.</span>
+                                </span>
+                                <p-checkbox [(ngModel)]="isActive" [binary]="true" inputId="idAIsActive_{{modalId}}"></p-checkbox>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+                <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+            <div class="modal-footer">
+                <span *ngIf="!selectedVersion && !loading.form" class="dlg-foot dlg-foot--todo" role="status"><i class="fas fa-pen fa-fw"></i> <span>Fill in : Version</span></span>
+
+                <button class="btn btn-sm btn-secondary" type="button" (click)="hideModal()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button (click)="installPackage()" [disabled]="!selectedVersion" class="btn btn-primary btn-sm" sava-no-dbl-click type="button">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="data.mode === EFormMode.ADD">Save</span>
+                    <span *ngIf="data.mode ===  EFormMode.EDIT">Update</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>

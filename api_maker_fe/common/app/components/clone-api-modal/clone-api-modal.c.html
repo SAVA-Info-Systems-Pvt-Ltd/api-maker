@@ -1,0 +1,69 @@
+<div aria-hidden="true" class="modal" id="{{modalId}}" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span><i class="fas fa-copy text-warning fa-fw mr-1"></i>Clone item</span>
+                <button aria-label="Close" class="close" type="button" (click)="hideModal()">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- what the copy will be : follows the form as it is typed -->
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-copy"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">
+                            <span class="dlg-hero__name" [class.dlg-hero__name--empty]="!form.get('name').value">{{ form.get('name').value || 'New copy' }}</span>
+                        </div>
+                        <div class="dlg-hero__sub">
+                            <ng-container *ngIf="modelApiPaths === EModelApiPaths.CUSTOM_APIS">A copy of the selected custom API, with its code and its versions, under a new name and path.</ng-container>
+                            <ng-container *ngIf="modelApiPaths !== EModelApiPaths.CUSTOM_APIS">A copy of the selected item, under a new name.</ng-container>
+                        </div>
+                    </div>
+                    <div *ngIf="modelApiPaths === EModelApiPaths.CUSTOM_APIS && form.get('path').value" class="dlg-hero__side">
+                        <div class="dlg-fact">
+                            <span class="dlg-fact__label">Path</span>
+                            <span class="dlg-fact__value">{{ form.get('path').value }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <form [formGroup]="form" class="dlg-form dlg-form--short" autocomplete="off">
+                    <div class="dlg-row">
+                        <label class="dlg-label" for="idCloneName_{{ modalId }}">Name <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm text-monospace" (keyup)="setValueInForm()" formControlName="name" id="idCloneName_{{ modalId }}" name="name" spellcheck="false" autocapitalize="none" type="text" data-dlg-focus/>
+                            <small class="dlg-hint dlg-hint--error">Name is required.</small>
+                            <small *ngIf="modelApiPaths === EModelApiPaths.CUSTOM_APIS" class="dlg-hint">The path below follows the name as you type.</small>
+                        </div>
+                    </div>
+                    <!--<div class="form-group row">
+                        <label class="col-4 col-form-label col-form-label-sm text-right">Label</label>
+                        <div class="col-6">
+                            <input class="form-control form-control-sm text-monospace" formControlName="label" name="label" spellcheck="false" type="text"/>
+                        </div>
+                    </div>-->
+                    <div *ngIf="modelApiPaths === EModelApiPaths.CUSTOM_APIS" class="dlg-row">
+                        <label class="dlg-label" for="idClonePath_{{ modalId }}">Path <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm text-monospace" (keyup)="setPathValue($event)" formControlName="path" id="idClonePath_{{ modalId }}" name="path" spellcheck="false" autocapitalize="none" type="text"/>
+                            <small class="dlg-hint dlg-hint--error">Path must be 3–200 characters : letters, digits, / _ and - only.</small>
+                            <small class="dlg-hint">Letters, digits, / _ and - only, e.g. <span class="dlg-mono">/path</span></small>
+                        </div>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <app-dlg-status [form]="form" [mode]="EFormMode.ADD"
+                                [labels]="modelApiPaths === EModelApiPaths.CUSTOM_APIS ? { name: 'Name', path: 'Path' } : { name: 'Name' }"></app-dlg-status>
+
+                <button class="btn btn-sm btn-secondary" type="button" (click)="hideModal()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button (click)="save()" [disabled]="form.invalid" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default>
+                    <i class="fas fa-save text-success fa-fw mr-1"></i> Save
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

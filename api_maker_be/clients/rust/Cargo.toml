@@ -1,0 +1,25 @@
+[package]
+name = "api-maker-client"
+version = "4.7.0"
+edition = "2024"
+description = "Keep your Supabase client of Rust, and run your project on the API Maker engine of your app's api_maker/ folder."
+license = "Apache-2.0"
+readme = "README.md"
+homepage = "https://apimaker.dev"
+documentation = "https://docs.apimaker.dev/v4/docs/supabase/languages.html"
+keywords = ["supabase", "api-maker", "postgrest", "backend"]
+categories = ["api-bindings", "database"]
+
+# The crate an app uses is always the same : `use api_maker_client::…`, whatever the package is named
+# (clients/names.json).
+[lib]
+name = "api_maker_client"
+
+# A crate of its own : not a member of the engine's workspace.
+[workspace]
+
+[dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

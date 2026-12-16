@@ -1,0 +1,117 @@
+<div aria-hidden="true" aria-labelledby="idListOfIndexModalTitle" class="modal" id="idListOfIndexModal" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-xl" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idListOfIndexModalTitle">
+                    <i class="fas fa-tasks text-light fa-fw mr-1"></i>
+                    <span>Index List</span>
+
+                    <!-- the collection the indexes belong to -->
+                    <span class="dlg-trail">
+                        <span *ngIf="eventCenterS?.instance?.selectedInstances?.value" pTooltip="Instance" tooltipPosition="bottom">{{eventCenterS.instance?.selectedInstances?.value[0]?.name}}</span>
+                        <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                        <span *ngIf="eventCenterS?.database?.selectedDatabases?.value" pTooltip="Database" tooltipPosition="bottom">{{eventCenterS.database?.selectedDatabases?.value[0]?.db}}</span>
+                        <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                        <span *ngIf="eventCenterS?.collection?.selectedCollections?.value" pTooltip="Collection" tooltipPosition="bottom">{{eventCenterS.collection?.selectedCollections?.value[0]?.name}}</span>
+                    </span>
+                </span>
+
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- what the list holds, and what can be done with it -->
+                <div class="dlg-title">
+                    <span class="dlg-title__ico"><i class="fas fa-tasks"></i></span>
+                    <span>Indexes</span>
+                    <span *ngIf="indexArray?.length" class="g-count">{{ indexArray.length }}</span>
+                    <span class="dlg-title__note"><i class="fab fa-uniregistry" style="color: var(--g-blue);"></i> marks a unique index</span>
+
+                    <!-- where an index removed here is recorded, so every server removes it too -->
+                    <app-migration-recorder operation="DROP_INDEX" [about]="eventCenterS.collection?.selectedCollections?.value[0]?.name || ''" [up]="false" [small]="true"></app-migration-recorder>
+
+                    <!-- reload -->
+                    <button type="button" class="btn btn-sm btn-outline-secondary" (click)="loadIndexesOfCollection()" tooltipPosition="left" pTooltip="Refresh indexes">
+                        <i class="fas fa-sync-alt text-info fa-fw"></i> Refresh
+                    </button>
+                </div>
+
+                <div class="dlg-frame" style="height: calc(100vh - 250px);">
+                    <p-table [value]="indexArray"
+                             [selectionMode]="'single'"
+                             [metaKeySelection]="true"
+                             [dataKey]="gridKey"
+                             [(selection)]="selectedIndexes"
+                             styleClass="p-datatable-striped g-table"
+                             [scrollable]="true"
+                             [tableStyle]="{ 'min-width': '40rem' }"
+                             scrollHeight="flex">
+                        <ng-template pTemplate="header">
+                            <tr>
+                                <th class="g-col-index">#</th>
+                                <th style="width: 35%" class="text-nowrap">Name</th>
+                                <th class="text-nowrap">Keys</th>
+                                <th *ngIf="eventCenterS?.instance?.selectedInstances?.value?.[0]?.type === EInstanceType.POSTGRE_SQL_DB" class="text-nowrap">Index Method</th>
+                                <th style="width: 40px;" class="text-center"></th>
+                            </tr>
+
+                            <tr>
+                                <th></th>
+                                <th>
+                                    <p-columnFilter [showMenu]="false" [matchMode]="FilterMatchMode.CONTAINS" [showClearButton]="false" type="text" field="name"/>
+                                </th>
+                                <th>
+                                    <p-columnFilter [showMenu]="false" [matchMode]="FilterMatchMode.CONTAINS" [showClearButton]="false" type="text" field="keyDisplay"/>
+                                </th>
+                                <th *ngIf="eventCenterS?.instance?.selectedInstances?.value?.[0]?.type === EInstanceType.POSTGRE_SQL_DB">
+                                    <p-columnFilter [showMenu]="false" [matchMode]="FilterMatchMode.CONTAINS" [showClearButton]="false" type="text" field="keyDisplay"/>
+                                </th>
+                                <th></th>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                            <tr [pSelectableRow]="dataItem">
+                                <td class="g-col-index">
+                                    <span class="g-index">{{ rowIndex + 1 }}</span>
+                                    <i *ngIf="dataItem.indexTypeCommon === EIndexTypeCommon.UNIQUE" pTooltip="Unique index" tooltipPosition="right" class="fab fa-uniregistry fa-fw ml-2" style="color: var(--g-blue);"></i>
+                                </td>
+                                <td>
+                                    <div class="g-cell"><span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span></div>
+                                </td>
+                                <td>
+                                    <div class="g-cell"><span class="g-mono" [title]="dataItem.keyDisplay">{{ dataItem.keyDisplay }}</span></div>
+                                </td>
+                                <td  *ngIf="eventCenterS?.instance?.selectedInstances?.value?.[0]?.type === EInstanceType.POSTGRE_SQL_DB"
+                                     class="text-nowrap"><span class="g-sub">{{ dataItem.indexMethodCommon }}</span></td>
+                                <td>
+                                    <div class="g-actions">
+                                        <button class="g-action g-action--danger" (click)="removeIndex(dataItem)" pTooltip="Remove index" tooltipPosition="left">
+                                            <i class="far fa-trash-alt"></i>
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                        </ng-template>
+
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No indexes to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+                    </p-table>
+                </div>
+
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+
+

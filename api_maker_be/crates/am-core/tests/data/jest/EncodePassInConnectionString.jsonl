@@ -1,0 +1,5 @@
+{"f":"main","a":["mysql://james_bond:r@#@4A4B$!abcd^&()-+=xy2Z@203.0.113.10:3306/shop_db?multipleStatements=true"],"r":"mysql://james_bond:r%40%23%404A4B%24!abcd%5E%26()-%2B%3Dxy2Z@203.0.113.10:3306/shop_db?multipleStatements=true"}
+{"f":"main","a":["mariadb://root:r@#@4A4B$!abcd^&()-+=xy2Z@127.0.0.1:3308/mysql?multipleStatements=true"],"r":"mariadb://root:r%40%23%404A4B%24!abcd%5E%26()-%2B%3Dxy2Z@127.0.0.1:3308/mysql?multipleStatements=true"}
+{"f":"main","a":["postgresql://postgres:r@#@4A4B$!abcd^&()-+=xy2Z@127.0.0.1:5432"],"r":"postgresql://postgres:r%40%23%404A4B%24!abcd%5E%26()-%2B%3Dxy2Z@127.0.0.1:5432"}
+{"f":"main","a":["mongodb://app_user:r@#@4A4B$!abcd^&()-+=xy2Z@127.0.0.1:27017/?authSource=admin&replicaSet=rs0"],"r":"mongodb://app_user:r%40%23%404A4B%24!abcd%5E%26()-%2B%3Dxy2Z@127.0.0.1:27017/?authSource=admin&replicaSet=rs0"}
+{"f":"main","a":["mongodb://127.0.0.1:27017/?authSource=admin&replicaSet=rs0"],"r":"mongodb://127.0.0.1:27017/?authSource=admin&replicaSet=rs0"}

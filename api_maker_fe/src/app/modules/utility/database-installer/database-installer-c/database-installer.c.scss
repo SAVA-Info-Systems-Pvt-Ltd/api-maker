@@ -1,0 +1,533 @@
+// Database Installer : the bar of the page, the engines to install in one click, the table of the databases, and the
+// dialogs of a database (connect, logs, remove). The tables are the kit's (g-table) ; the dialogs the brand language of
+// shared/c/_dev-modal.scss.
+@import '../../../../shared/c/dev-modal';
+
+.dbi-page {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 12px 16px 24px;
+}
+
+.dbi-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+
+    &__title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 1.15rem;
+        font-weight: 600;
+    }
+
+    &__ico { height: 24px; width: auto; }
+
+    &__tools {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+}
+
+.dbi-docs-logo { height: 20px; width: auto; }
+
+.dbi-fact {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    color: var(--am-slate-74);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .22);
+    background-color: rgba(var(--am-blue-66-rgb), .06);
+}
+
+.dbi-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 0.84rem;
+    border: 1px solid rgba(var(--am-amber-69-rgb), .35);
+    background-color: rgba(var(--am-amber-69-rgb), .08);
+
+    &.is-bad {
+        border-color: rgba(var(--am-red-61-rgb), .4);
+        background-color: rgba(var(--am-red-61-rgb), .08);
+    }
+}
+
+// ---- one click : the engines ----
+.dbi-engines {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+
+    @media (max-width: 1100px) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.dbi-engine {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 14px 0;
+    text-align: left;
+    border-radius: 12px;
+    cursor: pointer;
+    color: inherit;
+    overflow: hidden;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .22);
+    background-color: rgba(var(--am-blue-66-rgb), .05);
+    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+
+    &:hover, &:focus-visible {
+        border-color: rgba(var(--am-green-44-rgb), .55);
+        background-color: rgba(var(--am-blue-66-rgb), .09);
+        box-shadow: 0 4px 14px rgba(var(--am-blue-66-rgb), .14);
+        transform: translateY(-1px);
+
+        .dbi-engine__go {
+            color: var(--am-slate-100);
+            background-color: var(--am-green-44);
+            border-top-color: var(--am-green-44);
+        }
+    }
+
+    &:focus-visible { outline: none; }
+
+    &__head {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+    }
+
+    &__logo {
+        width: 44px;
+        height: 44px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 10px;
+        background-color: rgba(var(--am-slate-95-rgb), .92);
+        border: 1px solid rgba(var(--am-blue-66-rgb), .22);
+
+        img { max-width: 28px; max-height: 28px; }
+    }
+
+    &__title {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+    }
+
+    &__name { font-weight: 600; font-size: 1rem; line-height: 1.25; }
+    &__sub { font-size: 0.75rem; color: var(--am-blue-66); }
+    &__count { flex: 0 0 auto; align-self: flex-start; white-space: nowrap; }
+
+    // Grows, so the Install bars of a row line up whatever the length of the tagline.
+    &__tagline { flex: 1 1 auto; font-size: 0.8rem; line-height: 1.45; color: var(--am-slate-59); }
+
+    &__go {
+        margin: 0 -14px;
+        padding: 7px 14px;
+        text-align: center;
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: var(--am-green-44);
+        border-top: 1px solid rgba(var(--am-blue-66-rgb), .18);
+        transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+    }
+}
+
+// ---- the table ----
+.dbi-card { overflow: hidden; }
+
+.dbi-table-wrap {
+    position: relative;
+    min-height: 120px;
+    overflow-x: auto;
+}
+
+.dbi-logo {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    background-color: rgba(var(--am-slate-95-rgb), .92);
+
+    img { max-width: 16px; max-height: 16px; }
+}
+
+.dbi-link { cursor: pointer; }
+
+.dbi-attach { white-space: nowrap; }
+
+.dbi-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 28px 16px 30px;
+    text-align: center;
+
+    &__title { font-size: 1rem; font-weight: 600; }
+    &__sub { font-size: 0.84rem; color: var(--am-slate-59); }
+}
+
+.dbi-steps {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+    margin: 14px 0 16px;
+    padding: 0;
+    list-style: none;
+}
+
+.dbi-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 250px;
+    padding: 10px 12px;
+    text-align: left;
+    border-radius: 10px;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .18);
+    background-color: rgba(var(--am-blue-66-rgb), .04);
+
+    &__num {
+        width: 26px;
+        height: 26px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        font-size: 0.8rem;
+        font-weight: 700;
+        color: var(--am-green-44);
+        border: 1px solid rgba(var(--am-green-44-rgb), .32);
+        background-color: rgba(var(--am-green-44-rgb), .14);
+    }
+
+    &__text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 0.8rem;
+        line-height: 1.4;
+        color: var(--am-slate-59);
+
+        b { font-size: 0.86rem; color: var(--am-slate-90); }
+    }
+}
+
+// ---- the installs ----
+.dbi-jobs {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-top: 1px solid rgba(var(--am-blue-66-rgb), .15);
+}
+
+.dbi-job {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    text-align: left;
+    border-radius: 8px;
+    cursor: pointer;
+    color: inherit;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .25);
+    background-color: rgba(var(--am-blue-66-rgb), .06);
+
+    &.is-bad {
+        border-color: rgba(var(--am-red-61-rgb), .35);
+        background-color: rgba(var(--am-red-61-rgb), .06);
+    }
+
+    &__text {
+        flex: 1 1 auto;
+        min-width: 0;
+        font-size: 0.82rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+::ng-deep .dbi-job__bar.p-progressbar {
+    width: 160px;
+    height: 0.5rem;
+}
+
+.dbi-live {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 4px;
+    border-radius: 50%;
+    background-color: currentColor;
+    animation: dm-breathe 1.6s ease-in-out infinite;
+}
+
+// ---- the dialogs of a database ----
+.dbi-modal { z-index: 1062; overflow-y: auto; }
+.dbi-backdrop { z-index: 1061; }
+.modal-content { position: relative; }
+
+.dbi-dialog { position: relative; min-height: 160px; }
+
+// ---- Connect : which database ----
+.dbi-hero { margin-bottom: 0.85rem; }
+
+.dbi-hero__logo img { width: 24px; height: 24px; object-fit: contain; }
+
+// ---- Connect : the facts, each one in a tile with its copy button ----
+.dbi-facts {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.5rem;
+}
+
+.dbi-fact-tile {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.1rem 0.35rem;
+    min-width: 0;
+    padding: 0.45rem 0.55rem 0.45rem 0.7rem;
+    border-radius: 8px;
+    border: 1px solid var(--dm-line);
+    background-color: var(--dm-surface);
+
+    &__label {
+        flex: 1 0 100%;
+        font-size: 0.66rem;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        text-transform: uppercase;
+        color: var(--dm-text-3);
+    }
+
+    &__value {
+        @include dm-mono;
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 0.84rem;
+        color: var(--dm-text);
+    }
+
+    // The copy button of a fact shows under the pointer, or when the keyboard reaches it.
+    &__copy {
+        width: 24px;
+        height: 24px;
+        opacity: 0;
+        transition: opacity 0.15s ease;
+    }
+
+    &:hover &__copy,
+    &__copy:focus-visible,
+    &__copy.is-copied { opacity: 1; }
+
+    &--password,
+    &--data { grid-column: span 2; }
+
+    &--password &__value { letter-spacing: 0.5px; color: var(--dm-warn); }
+}
+
+// ---- Connect : the connection strings ----
+.dbi-conn {
+    margin-top: 0.6rem;
+
+    .dm-title + & { margin-top: 0; }
+
+    &__label {
+        display: flex;
+        align-items: center;
+        gap: 0.3rem;
+        margin-bottom: 0.25rem;
+        font-size: 0.76rem;
+        font-weight: 600;
+        color: var(--dm-text-2);
+
+        i { color: var(--dm-accent); font-size: 0.72rem; }
+    }
+
+    // One box : the value, then its buttons inside the same border.
+    &__field {
+        display: flex;
+        align-items: stretch;
+        min-width: 0;
+        border-radius: 8px;
+        overflow: hidden;
+        border: 1px solid var(--dm-line);
+        background-color: var(--dm-code-bg);
+        transition: border-color 0.15s ease;
+
+        &:hover { border-color: rgba(var(--dm-accent-rgb), .4); }
+    }
+
+    &__prompt {
+        @include dm-mono;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        padding-left: 0.65rem;
+        font-size: 0.8rem;
+        color: var(--dm-ok);
+        user-select: none;
+    }
+
+    &__value {
+        @include dm-mono;
+        flex: 1 1 auto;
+        min-width: 0;
+        padding: 0.45rem 0.65rem;
+        overflow-x: auto;
+        white-space: nowrap;
+        font-size: 0.8rem;
+        line-height: 1.5;
+        color: var(--dm-code-text) !important;
+        background: transparent !important;
+        scrollbar-width: thin;
+    }
+
+    &__prompt + &__value { padding-left: 0.45rem; }
+
+    // The password inside a string : its own colour, shown or hidden.
+    &__secret { color: var(--dm-warn); }
+
+    &__copy {
+        flex: 0 0 auto;
+        width: 36px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        cursor: pointer;
+        font-size: 0.8rem;
+        color: var(--dm-text-2);
+        border: 0;
+        border-left: 1px solid var(--dm-line);
+        background-color: rgba(var(--dm-accent-rgb), .06);
+        transition: background-color 0.15s ease, color 0.15s ease;
+
+        &:hover { color: var(--dm-text); background-color: rgba(var(--dm-accent-rgb), .2); }
+
+        &.is-copied,
+        &.is-copied:hover { color: var(--dm-ok); background-color: rgba(var(--dm-ok-rgb), .14); }
+    }
+
+    // The string API Maker uses : the one most people come for.
+    &--main &__field {
+        border-color: rgba(var(--dm-accent-rgb), .45);
+        background-color: rgba(var(--dm-accent-rgb), .07);
+    }
+}
+
+@media (max-width: 720px) {
+    .dbi-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dm-title__note { display: none; }
+}
+
+// ---- Logs ----
+.dbi-logs-body { position: relative; min-height: 200px; }
+
+.dbi-logs-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+::ng-deep .dbi-lines { min-width: 170px; }
+
+.dbi-logs-meta {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.78rem;
+    white-space: nowrap;
+    color: var(--am-slate-59);
+}
+
+// A dot which breathes while the logs are followed.
+.dbi-logs-live {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: var(--am-green-44);
+    animation: dbi-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes dbi-breathe {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.7); }
+}
+
+@media (prefers-reduced-motion: reduce) { .dbi-logs-live { animation: none; } }
+
+.dbi-logs {
+    position: relative;
+    height: 62vh;
+    min-height: 260px;
+    overflow: hidden;
+    border-radius: 8px;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .18);
+}
+
+.dbi-logs-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 0.9rem;
+    color: var(--am-slate-59);
+    pointer-events: none;
+}
+
+.dbi-logs-hint {
+    margin-top: 6px;
+    font-size: 0.74rem;
+    color: var(--am-slate-59);
+
+    i { color: var(--am-blue-66); }
+}
+
+:host-context(html.LIGHT) {
+    .dbi-fact { color: var(--am-slate-33); }
+    .dbi-logs { border-color: rgba(var(--am-blue-35-rgb), .2); }
+    .dbi-logs-meta, .dbi-logs-hint, .dbi-logs-empty { color: var(--am-slate-43); }
+    .dbi-logs-hint i { color: var(--am-blue-35); }
+    .dbi-logs-live { background-color: var(--am-green-27); }
+    .dbi-engine__logo, .dbi-logo { background-color: var(--am-slate-100); }
+    .dbi-step__text b { color: var(--am-slate-19); }
+}
+
+// The logo of MySQL is light on its own : darker, as on the tiles of the instance dialog.
+img[src*='MYSQL_DB'] { filter: brightness(0.58) saturate(1.7); }

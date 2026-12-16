@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "428C9",
+    "details": "Column \"search\" is a generated column.",
+    "hint": null,
+    "message": "cannot insert a non-DEFAULT value into column \"search\""
+  },
+  "status": 400
+}

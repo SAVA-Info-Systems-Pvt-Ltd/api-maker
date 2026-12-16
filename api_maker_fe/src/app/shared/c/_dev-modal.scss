@@ -1,0 +1,392 @@
+// Shared look of the two developer dialogs of the user menu : "Debug Settings" and
+// "Local Client Sync Token". Same brand language as "My Security" (mfa-settings.c.scss).
+// Dark is the base ; the light theme only re-points the variables of `.dm`.
+
+$dm-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+
+// Commands, addresses and tokens : every character as typed, so no ligature turns "=>" or "://" into one glyph.
+@mixin dm-mono {
+    font-family: $dm-mono;
+    font-variant-ligatures: none;
+}
+
+.dm {
+    --dm-text: var(--am-slate-95);
+    --dm-text-2: var(--am-slate-74);
+    --dm-text-3: var(--am-slate-59);
+    --dm-accent: var(--am-blue-66);
+    --dm-accent-rgb: var(--am-blue-66-rgb);
+    --dm-ok: var(--am-green-44);
+    --dm-ok-rgb: var(--am-green-44-rgb);
+    --dm-warn: var(--am-amber-69);
+    --dm-warn-rgb: var(--am-amber-69-rgb);
+    --dm-bad: var(--am-red-74);
+    --dm-bad-rgb: var(--am-red-61-rgb);
+    --dm-surface: rgba(var(--am-blue-66-rgb), .04);
+    --dm-surface-2: rgba(var(--am-blue-66-rgb), .08);
+    --dm-line: rgba(var(--am-blue-66-rgb), .18);
+    --dm-code-bg: rgba(var(--am-slate-05-rgb), .5);
+    --dm-code-text: var(--am-slate-86);
+    --dm-chip-text: var(--am-blue-81);
+    --dm-off: var(--am-slate-51);
+    --dm-off-bg: var(--am-slate-16);
+    --dm-hero-on: linear-gradient(120deg, rgba(var(--am-blue-35-rgb), .34) 0%, rgba(var(--am-blue-35-rgb), .1) 48%, rgba(var(--am-accent-27-rgb), .2) 100%);
+    --dm-glow: 0 6px 18px rgba(var(--am-blue-35-rgb), .45);
+
+    // The modal must never grow past the viewport : long content scrolls inside the body.
+    max-height: calc(100vh - 150px);
+    overflow-y: auto;
+    padding: 1rem 1.1rem;
+
+    // Bootstrap outlines every focused button, clicks included.
+    button:focus { outline: none; }
+    button:focus-visible { box-shadow: 0 0 0 0.15rem rgba(var(--dm-accent-rgb), .4); }
+}
+
+// ---- headline : where things stand right now ----
+.dm-hero {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.85rem 1rem;
+    border-radius: 12px;
+    border: 1px solid var(--dm-line);
+    background-color: var(--dm-surface);
+    transition: border-color 0.2s ease, background-color 0.2s ease;
+
+    &--on {
+        border-color: rgba(var(--dm-accent-rgb), .38);
+        background-image: var(--dm-hero-on);
+    }
+
+    &--fresh {
+        border-color: rgba(var(--dm-ok-rgb), .45);
+        background-image: var(--dm-hero-on);
+    }
+
+    &__ico {
+        position: relative;
+        width: 42px;
+        height: 42px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 12px;
+        font-size: 1.05rem;
+        color: var(--dm-off);
+        background-color: var(--dm-off-bg);
+        border: 1px solid var(--dm-line);
+        transition: color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    &--on &__ico,
+    &--fresh &__ico {
+        color: var(--am-slate-100);
+        background-image: var(--am-grad-brand);
+        border-color: rgba(var(--am-blue-66-rgb), .5);
+        box-shadow: var(--dm-glow);
+    }
+
+    &__text { flex: 1 1 auto; min-width: 0; }
+
+    &__title {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        font-weight: 700;
+        font-size: 1rem;
+        line-height: 1.3;
+        color: var(--dm-text);
+    }
+
+    &__sub {
+        margin-top: 0.15rem;
+        font-size: 0.8rem;
+        line-height: 1.45;
+        color: var(--dm-text-2);
+    }
+
+    &__side {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+}
+
+// ---- on / off pill ----
+.dm-pill {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    line-height: 1.5;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--dm-text-3);
+    border: 1px solid rgba(var(--am-slate-59-rgb), .35);
+    background-color: rgba(var(--am-slate-59-rgb), .1);
+
+    &--on {
+        color: var(--dm-ok);
+        border-color: rgba(var(--dm-ok-rgb), .45);
+        background-color: rgba(var(--dm-ok-rgb), .12);
+    }
+
+    &--warn {
+        color: var(--dm-warn);
+        border-color: rgba(var(--dm-warn-rgb), .45);
+        background-color: rgba(var(--dm-warn-rgb), .12);
+    }
+
+    &--info {
+        color: var(--dm-accent);
+        border-color: rgba(var(--dm-accent-rgb), .45);
+        background-color: rgba(var(--dm-accent-rgb), .1);
+    }
+}
+
+// A dot which breathes while something is watched live.
+.dm-live {
+    width: 7px;
+    height: 7px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background-color: currentColor;
+    animation: dm-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes dm-breathe {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.7); }
+}
+
+// ---- sections ----
+.dm-section { margin-top: 1.15rem; }
+
+.dm-title {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--dm-text);
+    padding-bottom: 0.5rem;
+    margin-bottom: 0.7rem;
+    border-bottom: 1px solid rgba(var(--dm-accent-rgb), .14);
+
+    &__ico {
+        width: 26px;
+        height: 26px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 7px;
+        color: var(--am-slate-100);
+        font-size: 0.78rem;
+        background-image: var(--am-grad-brand);
+        border: 1px solid rgba(var(--am-blue-66-rgb), .45);
+    }
+
+    // Small explanatory text, or a pill, riding along the section heading.
+    &__note {
+        margin-left: auto;
+        font-weight: 400;
+        font-size: 0.72rem;
+        color: var(--dm-text-3);
+        text-align: right;
+    }
+
+    > .dm-pill { margin-left: auto; }
+}
+
+// ---- callouts ----
+.dm-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    margin-top: 0.6rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--dm-text-2);
+    border: 1px solid var(--dm-line);
+    background-color: var(--dm-surface);
+
+    > i { flex: 0 0 auto; margin-top: 0.18rem; color: var(--dm-accent); }
+    b { color: var(--dm-text); }
+
+    &--warn {
+        border-color: rgba(var(--dm-warn-rgb), .4);
+        background-color: rgba(var(--dm-warn-rgb), .1);
+
+        > i { color: var(--dm-warn); }
+    }
+}
+
+// ---- inline code chip (beats bootswatch `code { color: #e83e8c }`) ----
+.dm-code {
+    @include dm-mono;
+    font-size: 0.76rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 4px;
+    white-space: nowrap;
+    color: var(--dm-chip-text) !important;
+    background-color: rgba(var(--dm-accent-rgb), .12) !important;
+    border: 1px solid rgba(var(--dm-accent-rgb), .3);
+}
+
+// A chip which copies its text : for addresses a page is not allowed to open.
+button.dm-code {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    cursor: pointer;
+    font-family: $dm-mono !important; // the app pins the font of every button
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+
+    i { font-size: 0.68rem; opacity: 0.75; }
+
+    &:hover {
+        background-color: rgba(var(--dm-accent-rgb), .22) !important;
+        border-color: rgba(var(--dm-accent-rgb), .55);
+    }
+}
+
+// ---- square icon button : copy / open ----
+.dm-btn {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.78rem;
+    text-decoration: none !important;
+    color: var(--dm-text-2);
+    border: 1px solid rgba(var(--dm-accent-rgb), .25);
+    background-color: rgba(var(--dm-accent-rgb), .06);
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+
+    &:hover:not([disabled]) {
+        color: var(--dm-text);
+        background-color: rgba(var(--dm-accent-rgb), .2);
+        border-color: rgba(var(--dm-accent-rgb), .55);
+    }
+
+    &[disabled] { opacity: 0.35; cursor: not-allowed; }
+
+    // Just copied : a short green tick instead of a second toast to read.
+    &.is-copied,
+    &.is-copied:hover:not([disabled]) {
+        color: var(--dm-ok);
+        border-color: rgba(var(--dm-ok-rgb), .55);
+        background-color: rgba(var(--dm-ok-rgb), .14);
+    }
+}
+
+// ---- numbered steps ----
+.dm-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    counter-reset: dm-step;
+
+    > li {
+        position: relative;
+        padding: 0.22rem 0 0.22rem 1.85rem;
+        font-size: 0.82rem;
+        line-height: 1.55;
+        color: var(--dm-text-2);
+
+        &::before {
+            counter-increment: dm-step;
+            content: counter(dm-step);
+            position: absolute;
+            left: 0;
+            top: 0.28rem;
+            width: 1.25rem;
+            height: 1.25rem;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+            font-size: 0.66rem;
+            font-weight: 700;
+            color: var(--dm-accent);
+            border: 1px solid rgba(var(--dm-accent-rgb), .4);
+            background-color: rgba(var(--dm-accent-rgb), .12);
+        }
+    }
+
+    b { color: var(--dm-text); font-weight: 600; }
+}
+
+// ---- footer : a quiet reminder left of the buttons ----
+.dm-foot-note {
+    margin-right: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.76rem;
+    color: var(--am-slate-59);
+
+    i { color: var(--am-blue-66); }
+}
+
+// A narrow window : the switch or the buttons of the headline go under its text.
+@media (max-width: 767.98px) {
+    .dm-hero { flex-wrap: wrap; }
+    .dm-hero__text { flex-basis: calc(100% - 42px - 0.85rem); }
+    .dm-hero__side { margin-left: auto; }
+    .dm-title__note { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dm-live { animation: none; }
+}
+
+// ===== Light theme =====
+:host-context(html.LIGHT) {
+    .dm {
+        --dm-text: var(--am-slate-17);
+        --dm-text-2: var(--am-slate-34);
+        --dm-text-3: var(--am-slate-43);
+        --dm-accent: var(--am-blue-35);
+        --dm-accent-rgb: var(--am-blue-35-rgb);
+        --dm-ok: var(--am-green-27);
+        --dm-ok-rgb: var(--am-green-27-rgb);
+        --dm-warn: var(--am-amber-35);
+        --dm-warn-rgb: var(--am-amber-44-rgb);
+        --dm-bad: var(--am-red-46);
+        --dm-surface: rgba(var(--am-blue-35-rgb), .03);
+        --dm-surface-2: rgba(var(--am-blue-35-rgb), .06);
+        --dm-line: rgba(var(--am-blue-35-rgb), .2);
+        --dm-code-bg: var(--am-slate-95);
+        --dm-code-text: var(--am-slate-21);
+        --dm-chip-text: var(--am-blue-35);
+        --dm-off: var(--am-slate-59);
+        --dm-off-bg: var(--am-slate-95);
+        --dm-hero-on: linear-gradient(120deg, rgba(var(--am-blue-35-rgb), .13) 0%, rgba(var(--am-blue-35-rgb), .03) 48%, rgba(var(--am-accent-27-rgb), .1) 100%);
+        --dm-glow: 0 6px 16px rgba(var(--am-blue-35-rgb), .28);
+    }
+
+    .dm-pill { border-color: rgba(var(--am-slate-43-rgb), .35); background-color: rgba(var(--am-slate-43-rgb), .08); }
+    .dm-pill--on { border-color: rgba(var(--am-green-27-rgb), .4); background-color: rgba(var(--am-green-27-rgb), .1); }
+    .dm-pill--warn { border-color: rgba(var(--am-amber-38-rgb), .4); background-color: rgba(var(--am-amber-69-rgb), .18); }
+    .dm-pill--info { border-color: rgba(var(--am-blue-35-rgb), .4); background-color: rgba(var(--am-blue-35-rgb), .08); }
+    .dm-code { background-color: var(--am-slate-96) !important; border-color: rgba(var(--am-blue-35-rgb), .22); }
+    button.dm-code:hover { background-color: rgba(var(--am-blue-35-rgb), .12) !important; }
+    .dm-foot-note { color: var(--am-slate-43); i { color: var(--am-blue-35); } }
+}

@@ -1,0 +1,34 @@
+<div class="monaco-editor-shell"
+     [class.monaco-editor-shell--zoomed]="isZoomed">
+    <!-- The buttons of the editor, in a row, of one height : Types, zoom. -->
+    <div class="monaco-editor-toolbar">
+        <button *ngIf="typesRequested"
+                type="button"
+                class="monaco-editor-btn monaco-editor-btn--types"
+                data-test="monaco-types-btn"
+                [class.is-busy]="typesLoading"
+                [attr.aria-busy]="typesLoading"
+                [attr.title]="typesLoading ? 'Loading types…' : 'Reload fresh types (bypass cache)'"
+                (click)="reloadTypes()">
+            <i class="fas fa-sync-alt" [class.fa-spin]="typesLoading"></i>
+            <span>Types</span>
+        </button>
+        <button type="button"
+                class="monaco-editor-btn monaco-editor-zoom-btn"
+                data-test="monaco-zoom-btn"
+                [attr.aria-label]="isZoomed ? 'Restore editor size' : 'Zoom editor'"
+                [attr.title]="isZoomed ? 'Restore editor size (Ctrl/Cmd + Alt + Shift + \\)' : 'Zoom editor (Ctrl/Cmd + Alt + Shift + \\)'"
+                (click)="toggleZoom()">
+            <i [class]="isZoomed ? 'fas fa-compress-alt' : 'fas fa-expand'"></i>
+        </button>
+    </div>
+
+    <iframe #idMonacoIframe
+            class="monaco-editor-frame">
+    </iframe>
+
+    <div class="monaco-editor-loader" *ngIf="!iframeReady">
+        <div class="monaco-editor-loader__spinner"></div>
+        <span class="monaco-editor-loader__label">Loading editor…</span>
+    </div>
+</div>

@@ -1,0 +1,260 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   Secrets — card grid (replaces the old p-table). Brand navy surfaces (dark) /
+   white (light), blue→green accents, per-card hover actions. Mirrors the
+   server-node cards + welcome tiles so the page reads as one system.
+   Default (no override) = dark; light theme via :host-context(html.LIGHT).
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* Scrollable grid area filling the card body. */
+.sec-grid {
+    height: 100%;
+    overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 14px;
+    padding: 14px;
+    align-content: start;
+}
+
+/* ── Card ─────────────────────────────────────────────────────────────────── */
+.sec-card {
+    position: relative;
+    background-color: var(--am-slate-12);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .18);
+    border-radius: 10px;
+    padding: 12px 14px;
+    cursor: pointer;
+    overflow: hidden;
+    box-shadow: 0 2px 10px rgba(var(--am-slate-00-rgb), .2);
+    transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease, background-color .15s ease;
+}
+
+.sec-card:hover {
+    border-color: rgba(var(--am-blue-66-rgb), .45);
+    box-shadow: 0 6px 18px rgba(var(--am-slate-00-rgb), .3);
+    transform: translateY(-2px);
+}
+
+.sec-card--selected {
+    border-color: var(--am-blue-66);
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .22) 0%, rgba(var(--am-accent-27-rgb), .14) 100%);
+    box-shadow: 0 0 0 1px rgba(var(--am-blue-66-rgb), .55), 0 6px 18px rgba(var(--am-slate-00-rgb), .3);
+}
+
+/* ── Title row: key icon + name + default badge ───────────────────────────── */
+.sec-card__title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    /* leave room for the absolutely-positioned action cluster on the right */
+    padding-right: 76px;
+    min-height: 26px;
+}
+.sec-card__icon {
+    position: relative;
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    background-color: rgba(var(--am-blue-66-rgb), .12);
+    color: var(--am-blue-66);
+    font-size: 0.82rem;
+}
+/* Default secret → gold icon tile + a small star corner badge (no text pill,
+   so the name keeps the full row width). */
+.sec-card__icon--default {
+    background-color: rgba(var(--am-amber-69-rgb), .16);
+    color: var(--am-amber-69);
+    box-shadow: 0 0 0 1px rgba(var(--am-amber-69-rgb), .4) inset;
+}
+.sec-card__star {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    font-size: 0.52rem;
+    color: var(--am-amber-56);
+    background-color: var(--am-slate-12);
+    border-radius: 50%;
+    padding: 2px;
+    line-height: 1;
+    box-shadow: 0 0 0 1px rgba(var(--am-amber-56-rgb), .55);
+}
+.sec-card__name {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--am-slate-95);
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ── ID row: label + monospaced id + copy ─────────────────────────────────── */
+.sec-card__id {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(var(--am-blue-66-rgb), .1);
+}
+.sec-card__id-label {
+    flex: 0 0 auto;
+    font-size: 0.62rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--am-blue-77);
+    background-color: rgba(var(--am-blue-66-rgb), .1);
+    border-radius: 4px;
+    padding: 1px 6px;
+}
+.sec-card__id-value {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    font-size: 0.76rem;
+    color: var(--am-slate-74);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.sec-card__copy {
+    flex: 0 0 auto;
+    cursor: pointer;
+    color: var(--am-slate-51);
+    font-size: 0.78rem;
+    padding: 2px;
+    border-radius: 5px;
+    transition: color .12s ease, background-color .12s ease;
+}
+.sec-card__copy:hover { color: var(--am-blue-66); background-color: rgba(var(--am-blue-66-rgb), .12); }
+
+/* ── Per-card action cluster (top-right, revealed on hover / selection) ────── */
+.sec-card__actions {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: flex;
+    gap: 4px;
+    opacity: 0;
+    transform: translateY(-2px);
+    transition: opacity .12s ease, transform .12s ease;
+}
+.sec-card:hover .sec-card__actions,
+.sec-card--selected .sec-card__actions {
+    opacity: 1;
+    transform: translateY(0);
+}
+.sec-card__act {
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.74rem;
+    color: var(--am-slate-74);
+    background-color: rgba(var(--am-slate-10-rgb), .7);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .18);
+    transition: color .12s ease, background-color .12s ease, border-color .12s ease;
+}
+.sec-card__act--edit:hover   { color: var(--am-slate-95); border-color: rgba(var(--am-blue-66-rgb), .55); background-color: rgba(var(--am-blue-35-rgb), .4); }
+.sec-card__act--clone:hover  { color: var(--am-amber-69); border-color: rgba(var(--am-amber-69-rgb), .55); background-color: rgba(var(--am-amber-27-rgb), .35); }
+.sec-card__act--delete:hover { color: var(--am-red-71); border-color: rgba(var(--am-red-71-rgb), .55); background-color: rgba(var(--am-red-24-rgb), .35); }
+
+/* ── Read-only cards (environment, project) ─────────────────────────────────── */
+.sec-card--env { border-style: dashed; }
+.sec-card__icon--env {
+    background-color: rgba(var(--am-accent-27-rgb), .14);
+    color: var(--am-accent-27);
+}
+.sec-card__ro { flex: 0 0 auto; font-size: 0.68rem; }
+.sec-card__count {
+    flex: 0 0 auto;
+    font-size: 0.72rem;
+    color: var(--am-slate-74);
+    white-space: nowrap;
+}
+.sec-env {
+    grid-column: 1 / -1;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .18);
+    border-radius: 10px;
+    padding: 12px 14px;
+}
+.sec-env__head { margin-bottom: 6px; }
+.sec-env__title { font-weight: 600; }
+.sec-env__text { font-size: 0.85rem; color: var(--am-slate-74); margin-bottom: 10px; }
+
+/* ── Empty state ──────────────────────────────────────────────────────────── */
+.sec-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: var(--am-slate-51);
+    font-size: 0.9rem;
+    padding: 20px;
+}
+.sec-empty i.fa-key { font-size: 1.8rem; color: rgba(var(--am-blue-66-rgb), .55); }
+
+/* ════════════════════════════════════ LIGHT THEME ════════════════════════════════════ */
+:host-context(html.LIGHT) .sec-card {
+    background-color: var(--am-slate-100);
+    border-color: rgba(var(--am-blue-35-rgb), .16);
+    box-shadow: 0 2px 10px rgba(var(--am-blue-14-rgb), .06);
+}
+:host-context(html.LIGHT) .sec-card:hover {
+    border-color: rgba(var(--am-blue-35-rgb), .4);
+    box-shadow: 0 6px 18px rgba(var(--am-blue-14-rgb), .12);
+}
+:host-context(html.LIGHT) .sec-card--selected {
+    border-color: var(--am-blue-35);
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .08) 0%, rgba(var(--am-accent-27-rgb), .06) 100%);
+    box-shadow: 0 0 0 1px rgba(var(--am-blue-35-rgb), .45), 0 6px 18px rgba(var(--am-blue-14-rgb), .12);
+}
+:host-context(html.LIGHT) .sec-card__icon {
+    background-color: rgba(var(--am-blue-35-rgb), .1);
+    color: var(--am-blue-35);
+}
+:host-context(html.LIGHT) .sec-card__name { color: var(--am-slate-17); }
+:host-context(html.LIGHT) .sec-card__icon--default {
+    background-color: rgba(var(--am-amber-38-rgb), .14);
+    color: var(--am-amber-38);
+    box-shadow: 0 0 0 1px rgba(var(--am-amber-38-rgb), .4) inset;
+}
+:host-context(html.LIGHT) .sec-card__star {
+    color: var(--am-amber-38);
+    background-color: var(--am-slate-100);
+    box-shadow: 0 0 0 1px rgba(var(--am-amber-38-rgb), .55);
+}
+:host-context(html.LIGHT) .sec-card__id { border-top-color: rgba(var(--am-blue-35-rgb), .1); }
+:host-context(html.LIGHT) .sec-card__id-label {
+    color: var(--am-blue-35);
+    background-color: rgba(var(--am-blue-35-rgb), .08);
+}
+:host-context(html.LIGHT) .sec-card__id-value { color: var(--am-slate-43); }
+:host-context(html.LIGHT) .sec-card__copy { color: var(--am-slate-59); }
+:host-context(html.LIGHT) .sec-card__copy:hover { color: var(--am-blue-35); background-color: rgba(var(--am-blue-35-rgb), .1); }
+:host-context(html.LIGHT) .sec-card__act {
+    color: var(--am-slate-43);
+    background-color: rgba(var(--am-slate-95-rgb), .9);
+    border-color: rgba(var(--am-blue-35-rgb), .18);
+}
+:host-context(html.LIGHT) .sec-card__act--edit:hover   { color: var(--am-slate-17); border-color: rgba(var(--am-blue-35-rgb), .55); background-color: rgba(var(--am-blue-35-rgb), .12); }
+:host-context(html.LIGHT) .sec-card__act--clone:hover  { color: var(--am-amber-38); border-color: rgba(var(--am-amber-38-rgb), .55); background-color: rgba(var(--am-amber-38-rgb), .12); }
+:host-context(html.LIGHT) .sec-card__act--delete:hover { color: var(--am-red-53); border-color: rgba(var(--am-red-53-rgb), .55); background-color: rgba(var(--am-red-53-rgb), .1); }
+:host-context(html.LIGHT) .sec-empty { color: var(--am-slate-59); }
+:host-context(html.LIGHT) .sec-card__icon--env { background-color: rgba(var(--am-accent-27-rgb), .1); }
+:host-context(html.LIGHT) .sec-card__count,
+:host-context(html.LIGHT) .sec-env__text { color: var(--am-slate-43); }
+:host-context(html.LIGHT) .sec-env { border-color: rgba(var(--am-blue-35-rgb), .16); }
+:host-context(html.LIGHT) .sec-empty i.fa-key { color: rgba(var(--am-blue-35-rgb), .45); }

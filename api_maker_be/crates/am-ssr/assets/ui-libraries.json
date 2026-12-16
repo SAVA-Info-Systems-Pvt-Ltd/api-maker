@@ -1,0 +1,774 @@
+{
+    "cdn": "https://cdn.jsdelivr.net/npm",
+    "libraries": [
+        {
+            "id": "bootstrap",
+            "package": "bootstrap",
+            "title": "Bootstrap",
+            "category": "CSS framework",
+            "homepage": "https://getbootstrap.com",
+            "description": "The most used CSS framework : grid, components and their JavaScript (dropdowns, modals, tooltips).",
+            "version": "5.3.3",
+            "files": [
+                {
+                    "path": "dist/css/bootstrap.min.css",
+                    "integrity": "sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
+                },
+                {
+                    "path": "dist/js/bootstrap.bundle.min.js",
+                    "integrity": "sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+                }
+            ],
+            "csp": {},
+            "example": "<button class=\"btn btn-primary\">Save</button>"
+        },
+        {
+            "id": "bootswatch-flatly",
+            "package": "bootswatch",
+            "title": "Bootswatch Flatly",
+            "category": "Theme",
+            "homepage": "https://bootswatch.com",
+            "description": "A theme of Bootstrap : load it in place of Bootstrap's CSS (keep the JavaScript of Bootstrap).",
+            "version": "5.3.3",
+            "files": [
+                {
+                    "path": "dist/flatly/bootstrap.min.css",
+                    "integrity": "sha384-Gn6TIhloBHiLpI1VM8qQG+H8QQhHXqsiUlMLS4uhr9gqQzFsOhMTo0lSTMbOrLoI"
+                }
+            ],
+            "csp": {},
+            "example": "<div class=\"alert alert-success\">Saved</div>"
+        },
+        {
+            "id": "bootstrap-icons",
+            "package": "bootstrap-icons",
+            "title": "Bootstrap Icons",
+            "category": "Icons",
+            "homepage": "https://icons.getbootstrap.com",
+            "description": "2,000 icons as a font : `<i class=\"bi bi-cart\"></i>`.",
+            "version": "1.11.3",
+            "files": [
+                {
+                    "path": "font/bootstrap-icons.min.css",
+                    "integrity": "sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+"
+                }
+            ],
+            "csp": {},
+            "example": "<i class=\"bi bi-cart\"></i>"
+        },
+        {
+            "id": "tailwindcss",
+            "package": "@tailwindcss/browser",
+            "title": "Tailwind CSS",
+            "category": "CSS framework",
+            "homepage": "https://tailwindcss.com",
+            "description": "Utility classes, generated in the browser from the classes of the page (Tailwind 4).",
+            "version": "4.1.13",
+            "files": [
+                {
+                    "path": "dist/index.global.js",
+                    "integrity": "sha384-P0V9YU7TFy919I0oVLXiqiUsdiJiaV+QKGysF4Lx+s901F1X9+zjFV0mc6pRKCKq"
+                }
+            ],
+            "csp": {},
+            "example": "<h1 class=\"text-3xl font-bold text-indigo-600\">Hello</h1>"
+        },
+        {
+            "id": "bulma",
+            "package": "bulma",
+            "title": "Bulma",
+            "category": "CSS framework",
+            "homepage": "https://bulma.io",
+            "description": "A modern CSS framework without JavaScript.",
+            "version": "1.0.2",
+            "files": [
+                {
+                    "path": "css/bulma.min.css",
+                    "integrity": "sha384-tl5h4XuWmVzPeVWU0x8bx0j/5iMwCBduLEgZ+2lH4Wjda+4+q3mpCww74dgAB3OX"
+                }
+            ],
+            "csp": {},
+            "example": "<button class=\"button is-primary\">Save</button>"
+        },
+        {
+            "id": "pico",
+            "package": "@picocss/pico",
+            "title": "Pico CSS",
+            "category": "CSS framework",
+            "homepage": "https://picocss.com",
+            "description": "Elegant styles for plain HTML : no classes needed.",
+            "version": "2.0.6",
+            "files": [
+                {
+                    "path": "css/pico.min.css",
+                    "integrity": "sha384-7P0NVe9LPDbUCAF+fH2R8Egwz1uqNH83Ns/bfJY0fN2XCDBMUI2S9gGzIOIRBKsA"
+                }
+            ],
+            "csp": {},
+            "example": "<article><header>Card</header>Plain HTML, styled.</article>"
+        },
+        {
+            "id": "uikit",
+            "package": "uikit",
+            "title": "UIkit",
+            "category": "CSS framework",
+            "homepage": "https://getuikit.com",
+            "description": "A modular front-end framework with components and icons.",
+            "version": "3.21.13",
+            "files": [
+                {
+                    "path": "dist/css/uikit.min.css",
+                    "integrity": "sha384-ow1ZEEbiXzB1CrpxX4JpYEmpub0CjIX6BOElEspgPpBxju8+dyXuvMUHDeQzS6Yw"
+                },
+                {
+                    "path": "dist/js/uikit.min.js",
+                    "integrity": "sha384-SbcMuakueSqQhmIj2HF0INvS7zuyRXnN/PMuI924eIra2a9HNqwJkLKpvVEc8qc1"
+                },
+                {
+                    "path": "dist/js/uikit-icons.min.js",
+                    "integrity": "sha384-GnF8V09xgJs+vZwJ+H3O3JbVcAdqiRlN+zJii5QWElYaLRriKpHghU0Mn/bKrGJ4"
+                }
+            ],
+            "csp": {},
+            "example": "<button class=\"uk-button uk-button-primary\">Save</button>"
+        },
+        {
+            "id": "shoelace",
+            "package": "@shoelace-style/shoelace",
+            "title": "Shoelace",
+            "category": "Components",
+            "homepage": "https://shoelace.style",
+            "description": "Web components for any page : `<sl-button>`, `<sl-dialog>`, loaded as they are used.",
+            "version": "2.17.1",
+            "files": [
+                {
+                    "path": "cdn/themes/light.css",
+                    "integrity": "sha384-VNjXcWTFgkXi1VXtuRlXBLNB44AvISAfti9WbOPCBCiNPnUpJ6dHx1Y3XmTii9pB"
+                },
+                {
+                    "path": "cdn/shoelace-autoloader.js",
+                    "integrity": "sha384-CiAo4qfe7Z5FqD0qwl4VVpkSGMd9hxzDR8yd4HPmdDkC/YIgyj1bAhZ/YiSqTHYu"
+                }
+            ],
+            "csp": {},
+            "example": "<sl-button variant=\"primary\">Save</sl-button>"
+        },
+        {
+            "id": "alpinejs",
+            "package": "alpinejs",
+            "title": "Alpine.js",
+            "category": "JavaScript framework",
+            "homepage": "https://alpinejs.dev",
+            "description": "Behaviour in the markup : `x-data`, `x-on:click`, `x-show`. Its expressions need `unsafe-eval` in the CSP : use the CSP build for a strict policy.",
+            "version": "3.14.1",
+            "files": [
+                {
+                    "path": "dist/cdn.min.js",
+                    "integrity": "sha384-l8f0VcPi/M1iHPv8egOnY/15TDwqgbOR1anMIJWvU6nLRgZVLTLSaNqi/TOoT5Fh"
+                }
+            ],
+            "csp": {
+                "script": [
+                    "'unsafe-eval'"
+                ]
+            },
+            "example": "<div x-data={{ open: false }}><button x-on:click=\"open = !open\">Menu</button><ul x-show=\"open\">…</ul></div>"
+        },
+        {
+            "id": "alpinejs-csp",
+            "package": "@alpinejs/csp",
+            "title": "Alpine.js (CSP build)",
+            "category": "JavaScript framework",
+            "homepage": "https://alpinejs.dev/advanced/csp",
+            "description": "Alpine.js for a strict CSP : components are registered with `Alpine.data()` in a script.",
+            "version": "3.14.1",
+            "files": [
+                {
+                    "path": "dist/cdn.min.js",
+                    "integrity": "sha384-rCnzN/DdCU4dORuP99iqMm3OJPQKDUtMAjgeZ9nfqF9Fz4P/n4BGlOrtfsaiDNAL"
+                }
+            ],
+            "csp": {},
+            "example": "<div x-data=\"menu\"><button x-on:click=\"toggle\">Menu</button></div>"
+        },
+        {
+            "id": "htmx",
+            "package": "htmx.org",
+            "title": "htmx",
+            "category": "JavaScript framework",
+            "homepage": "https://htmx.org",
+            "description": "Parts of the page from the server without a framework : `hx-get`, `hx-post`, `hx-target`. Addresses of the website get the base path.",
+            "version": "2.0.3",
+            "files": [
+                {
+                    "path": "dist/htmx.min.js",
+                    "integrity": "sha384-0895/pl2MU10Hqc6jd4RvrthNlDiE9U1tWmX7WRESftEDRosgxNsQG/Ze9YMRzHq"
+                }
+            ],
+            "csp": {},
+            "example": "<button hx-post=\"/api/like\" hx-swap=\"outerHTML\">Like</button>"
+        },
+        {
+            "id": "hyperscript",
+            "package": "hyperscript.org",
+            "title": "_hyperscript",
+            "category": "JavaScript framework",
+            "homepage": "https://hyperscript.org",
+            "description": "A small language for events in the markup, made to go with htmx.",
+            "version": "0.9.12",
+            "files": [
+                {
+                    "path": "dist/_hyperscript.min.js",
+                    "integrity": "sha384-+Uth1QzYJsTjnS5SXVN3fFO4I32Y571xIuv53WJ2SA7y5/36tKU1VCutONAmg5eH"
+                }
+            ],
+            "csp": {
+                "script": [
+                    "'unsafe-eval'"
+                ]
+            },
+            "example": "<button _=\"on click toggle .active on me\">Toggle</button>"
+        },
+        {
+            "id": "jquery",
+            "package": "jquery",
+            "title": "jQuery",
+            "category": "Utilities",
+            "homepage": "https://jquery.com",
+            "description": "DOM, events and requests, as millions of pages know them.",
+            "version": "3.7.1",
+            "files": [
+                {
+                    "path": "dist/jquery.min.js",
+                    "integrity": "sha384-1H217gwSVyLSIfaLxHbE7dRb3v4mYCKbpQvzx0cegeju1MVsGrX5xXxAvs/HgeFs"
+                }
+            ],
+            "csp": {},
+            "example": "<script>{`$(() => $(\".flash\").fadeOut(3000));`}</script>"
+        },
+        {
+            "id": "chartjs",
+            "package": "chart.js",
+            "title": "Chart.js",
+            "category": "Charts",
+            "homepage": "https://www.chartjs.org",
+            "description": "Charts on a canvas : bars, lines, pies, from data of the page.",
+            "version": "4.4.4",
+            "files": [
+                {
+                    "path": "dist/chart.umd.js",
+                    "integrity": "sha384-G436+Z2nlA8+PNoeRvWdxKbvOf8E/y+lYxqht2iBwNHTQDV5CJr3+AGVj8fGZi5t"
+                }
+            ],
+            "csp": {},
+            "example": "<canvas id=\"sales\"></canvas>"
+        },
+        {
+            "id": "apexcharts",
+            "package": "apexcharts",
+            "title": "ApexCharts",
+            "category": "Charts",
+            "homepage": "https://apexcharts.com",
+            "description": "Interactive SVG charts.",
+            "version": "3.54.0",
+            "files": [
+                {
+                    "path": "dist/apexcharts.min.js",
+                    "integrity": "sha384-5u6RO0Q8xx8HD9yfm1MUPRgt4kTTlZxjJmXIFZxa5pEZy7U9XOtkAZgbF1fSYmsw"
+                }
+            ],
+            "csp": {},
+            "example": "<div id=\"chart\"></div>"
+        },
+        {
+            "id": "echarts",
+            "package": "echarts",
+            "title": "Apache ECharts",
+            "category": "Charts",
+            "homepage": "https://echarts.apache.org",
+            "description": "Charts and visualisations of large data.",
+            "version": "5.5.1",
+            "files": [
+                {
+                    "path": "dist/echarts.min.js",
+                    "integrity": "sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR"
+                }
+            ],
+            "csp": {},
+            "example": "<div id=\"chart\" style=\"height:320px\"></div>"
+        },
+        {
+            "id": "fontawesome",
+            "package": "@fortawesome/fontawesome-free",
+            "title": "Font Awesome",
+            "category": "Icons",
+            "homepage": "https://fontawesome.com",
+            "description": "The free icons of Font Awesome as a font : `<i class=\"fa-solid fa-cart-shopping\"></i>`.",
+            "version": "6.6.0",
+            "files": [
+                {
+                    "path": "css/all.min.css",
+                    "integrity": "sha384-h/hnnw1Bi4nbpD6kE7nYfCXzovi622sY5WBxww8ARKwpdLj5kUWjRuyiXaD1U2JT"
+                }
+            ],
+            "csp": {},
+            "example": "<i class=\"fa-solid fa-cart-shopping\"></i>"
+        },
+        {
+            "id": "tabler-icons",
+            "package": "@tabler/icons-webfont",
+            "title": "Tabler Icons",
+            "category": "Icons",
+            "homepage": "https://tabler.io/icons",
+            "description": "5,000 icons as a font : `<i class=\"ti ti-home\"></i>`.",
+            "version": "3.19.0",
+            "files": [
+                {
+                    "path": "dist/tabler-icons.min.css",
+                    "integrity": "sha384-hs5SINUk7GPohxRis+rS7grpSWEbtOIJ3sRoseBKg3CDPIKpG55RfSenbvA6ALOt"
+                }
+            ],
+            "csp": {},
+            "example": "<i class=\"ti ti-home\"></i>"
+        },
+        {
+            "id": "lucide",
+            "package": "lucide",
+            "title": "Lucide",
+            "category": "Icons",
+            "homepage": "https://lucide.dev",
+            "description": "SVG icons : `<i data-lucide=\"menu\"></i>` and `lucide.createIcons()`.",
+            "version": "0.453.0",
+            "files": [
+                {
+                    "path": "dist/umd/lucide.min.js",
+                    "integrity": "sha384-0v3Wh0ZtiQBYCYywQoeMDA5mAw5Z01p0lhorqy0BlwFrcN6u3lmN7K0U/e1uezmr"
+                }
+            ],
+            "csp": {},
+            "example": "<i data-lucide=\"menu\"></i>"
+        },
+        {
+            "id": "animate",
+            "package": "animate.css",
+            "title": "Animate.css",
+            "category": "Animation",
+            "homepage": "https://animate.style",
+            "description": "Animations as classes : `animate__animated animate__fadeIn`.",
+            "version": "4.1.1",
+            "files": [
+                {
+                    "path": "animate.min.css",
+                    "integrity": "sha384-Gu3KVV2H9d+yA4QDpVB7VcOyhJlAVrcXd0thEjr4KznfaFPLe0xQJyonVxONa4ZC"
+                }
+            ],
+            "csp": {},
+            "example": "<h1 class=\"animate__animated animate__fadeInUp\">Hello</h1>"
+        },
+        {
+            "id": "aos",
+            "package": "aos",
+            "title": "AOS",
+            "category": "Animation",
+            "homepage": "https://michalsnik.github.io/aos/",
+            "description": "Animations as elements scroll into view : `data-aos=\"fade-up\"`, then `AOS.init()`.",
+            "version": "2.3.4",
+            "files": [
+                {
+                    "path": "dist/aos.css",
+                    "integrity": "sha384-/rJKQnzOkEo+daG0jMjU1IwwY9unxt1NBw3Ef2fmOJ3PW/TfAg2KXVoWwMZQZtw9"
+                },
+                {
+                    "path": "dist/aos.js",
+                    "integrity": "sha384-n1AULnKdMJlK1oQCLNDL9qZsDgXtH6jRYFCpBtWFc+a9Yve0KSoMn575rk755NJZ"
+                }
+            ],
+            "csp": {},
+            "example": "<section data-aos=\"fade-up\">…</section>"
+        },
+        {
+            "id": "gsap",
+            "package": "gsap",
+            "title": "GSAP",
+            "category": "Animation",
+            "homepage": "https://gsap.com",
+            "description": "A JavaScript library of animations.",
+            "version": "3.12.5",
+            "files": [
+                {
+                    "path": "dist/gsap.min.js",
+                    "integrity": "sha384-g4NTh/Iv5PPU4xPyhEWqPcwtNXOvdaDI8LLnyYfyNZOjKJeYQyjzQ9X5275eBjpt"
+                }
+            ],
+            "csp": {},
+            "example": "<div class=\"box\"></div>"
+        },
+        {
+            "id": "swiper",
+            "package": "swiper",
+            "title": "Swiper",
+            "category": "Components",
+            "homepage": "https://swiperjs.com",
+            "description": "Sliders and carousels which follow the finger.",
+            "version": "11.1.14",
+            "files": [
+                {
+                    "path": "swiper-bundle.min.css",
+                    "integrity": "sha384-IFb872aCXZQb6BKRUHmGn0YHKnFl4ylZjkgVRRyMTEQ5bjo/H6xFUiLJm6opOO66"
+                },
+                {
+                    "path": "swiper-bundle.min.js",
+                    "integrity": "sha384-JiF4eFN9V3I2Fry7TzFM3XKdq0P3abiVxpOeHjGz4cwvas+uNg6pFWVmuD6MKXqG"
+                }
+            ],
+            "csp": {},
+            "example": "<div class=\"swiper\"><div class=\"swiper-wrapper\">…</div></div>"
+        },
+        {
+            "id": "glightbox",
+            "package": "glightbox",
+            "title": "GLightbox",
+            "category": "Components",
+            "homepage": "https://biati-digital.github.io/glightbox/",
+            "description": "A lightbox for images and videos.",
+            "version": "3.3.0",
+            "files": [
+                {
+                    "path": "dist/css/glightbox.min.css",
+                    "integrity": "sha384-GPAzSuZc0kFvdIev6wm9zg8gnafE8tLso7rsAYQfc9hAdWCpOcpcNI5W9lWkYcsd"
+                },
+                {
+                    "path": "dist/js/glightbox.min.js",
+                    "integrity": "sha384-/+Fc1LD6ksHYZ+2MChiSfjEXBcl4q2axUWhs6/CdnfqY5aLmrPwtysVzyeP0s60b"
+                }
+            ],
+            "csp": {},
+            "example": "<a href=\"/photo.jpg\" class=\"glightbox\"><img src=\"/photo-small.jpg\" alt=\"\" /></a>"
+        },
+        {
+            "id": "sweetalert2",
+            "package": "sweetalert2",
+            "title": "SweetAlert2",
+            "category": "Components",
+            "homepage": "https://sweetalert2.github.io",
+            "description": "Alerts and confirmations which look good.",
+            "version": "11.14.1",
+            "files": [
+                {
+                    "path": "dist/sweetalert2.all.min.js",
+                    "integrity": "sha384-858IdbYan9LYGWHrJCVQgW/7PPJOPb8BInJJ61wuc079J6Aecr/iqn8ax8QQlKlL"
+                }
+            ],
+            "csp": {},
+            "example": "<button id=\"delete\">Delete</button>"
+        },
+        {
+            "id": "toastify",
+            "package": "toastify-js",
+            "title": "Toastify",
+            "category": "Components",
+            "homepage": "https://apvarun.github.io/toastify-js/",
+            "description": "Small notifications.",
+            "version": "1.12.0",
+            "files": [
+                {
+                    "path": "src/toastify.min.css",
+                    "integrity": "sha384-GSJP6bR4yv1SbLGhL+ntxb4LDi6RC5j8eM8OAh5lwPYdvj9cflIWJiFZdAFr2gyP"
+                },
+                {
+                    "path": "src/toastify.min.js",
+                    "integrity": "sha384-HV48j9xMNfX80v1dhiML90VeD4a38xrehnBK+dNSSe8P4fija/zP36u52q7TpB6O"
+                }
+            ],
+            "csp": {},
+            "example": "<button id=\"notify\">Notify</button>"
+        },
+        {
+            "id": "flatpickr",
+            "package": "flatpickr",
+            "title": "flatpickr",
+            "category": "Forms",
+            "homepage": "https://flatpickr.js.org",
+            "description": "A date picker for inputs.",
+            "version": "4.6.13",
+            "files": [
+                {
+                    "path": "dist/flatpickr.min.css",
+                    "integrity": "sha384-RkASv+6KfBMW9eknReJIJ6b3UnjKOKC5bOUaNgIY778NFbQ8MtWq9Lr/khUgqtTt"
+                },
+                {
+                    "path": "dist/flatpickr.min.js",
+                    "integrity": "sha384-5JqMv4L/Xa0hfvtF06qboNdhvuYXUku9ZrhZh3bSk8VXF0A/RuSLHpLsSV9Zqhl6"
+                }
+            ],
+            "csp": {},
+            "example": "<input class=\"date\" name=\"day\" />"
+        },
+        {
+            "id": "tom-select",
+            "package": "tom-select",
+            "title": "Tom Select",
+            "category": "Forms",
+            "homepage": "https://tom-select.js.org",
+            "description": "Select boxes with search, tags and remote options.",
+            "version": "2.3.1",
+            "files": [
+                {
+                    "path": "dist/css/tom-select.css",
+                    "integrity": "sha384-dC18+guBm9Lk5IBQfkKIOw2YSxXWMsiuPfIOZNPilutZQn6MgBvcx+vejNQYlrbc"
+                },
+                {
+                    "path": "dist/js/tom-select.complete.min.js",
+                    "integrity": "sha384-cnROoUgVILyibe3J0zhzWoJ9p2WmdnK7j/BOTSWqVDbC1pVw2d+i6Q/1ESKJKCYf"
+                }
+            ],
+            "csp": {},
+            "example": "<select id=\"tags\" multiple>…</select>"
+        },
+        {
+            "id": "sortablejs",
+            "package": "sortablejs",
+            "title": "SortableJS",
+            "category": "Utilities",
+            "homepage": "https://sortablejs.github.io/Sortable/",
+            "description": "Lists sorted by drag and drop.",
+            "version": "1.15.3",
+            "files": [
+                {
+                    "path": "Sortable.min.js",
+                    "integrity": "sha384-/jkFGhPVLS9HIUzX09xB5W3coE5q1X5NXZA/PuOAdOaRxUPczlZmKzYEq9QcJnW0"
+                }
+            ],
+            "csp": {},
+            "example": "<ul id=\"list\">…</ul>"
+        },
+        {
+            "id": "simple-datatables",
+            "package": "simple-datatables",
+            "title": "Simple DataTables",
+            "category": "Components",
+            "homepage": "https://fiduswriter.github.io/simple-datatables/",
+            "description": "Tables with search, sorting and pages, without jQuery.",
+            "version": "9.2.1",
+            "files": [
+                {
+                    "path": "dist/style.min.css",
+                    "integrity": "sha384-a1SqKxNxumctHq7S3mqJxP/tOrzNIW+NQ1gl3PMdvjtPaeju9mjyu9atWY9SAB6d"
+                },
+                {
+                    "path": "dist/umd/simple-datatables.js",
+                    "integrity": "sha384-fur44GLCxKOo6V7red+3pW/ZVGEMGmBrG61oj/ho9ltgXUz7ceixRinUpQfX9GPy"
+                }
+            ],
+            "csp": {},
+            "example": "<table id=\"orders\">…</table>"
+        },
+        {
+            "id": "leaflet",
+            "package": "leaflet",
+            "title": "Leaflet",
+            "category": "Maps",
+            "homepage": "https://leafletjs.com",
+            "description": "Interactive maps.",
+            "version": "1.9.4",
+            "files": [
+                {
+                    "path": "dist/leaflet.css",
+                    "integrity": "sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H"
+                },
+                {
+                    "path": "dist/leaflet.js",
+                    "integrity": "sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"
+                }
+            ],
+            "csp": {
+                "img": [
+                    "https://*.tile.openstreetmap.org"
+                ]
+            },
+            "example": "<div id=\"map\" style=\"height:360px\"></div>"
+        },
+        {
+            "id": "highlightjs",
+            "package": "@highlightjs/cdn-assets",
+            "title": "highlight.js",
+            "category": "Content",
+            "homepage": "https://highlightjs.org",
+            "description": "Colours for code : `hljs.highlightAll()`.",
+            "version": "11.10.0",
+            "files": [
+                {
+                    "path": "styles/github.min.css",
+                    "integrity": "sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L"
+                },
+                {
+                    "path": "highlight.min.js",
+                    "integrity": "sha384-GdEWAbCjn+ghjX0gLx7/N1hyTVmPAjdC2OvoAA0RyNcAOhqwtT8qnbCxWle2+uJX"
+                }
+            ],
+            "csp": {},
+            "example": "<pre><code class=\"language-ts\">{code}</code></pre>"
+        },
+        {
+            "id": "prism",
+            "package": "prismjs",
+            "title": "Prism",
+            "category": "Content",
+            "homepage": "https://prismjs.com",
+            "description": "Light colours for code.",
+            "version": "1.29.0",
+            "files": [
+                {
+                    "path": "themes/prism.min.css",
+                    "integrity": "sha384-rCCjoCPCsizaAAYVoz1Q0CmCTvnctK0JkfCSjx7IIxexTBg+uCKtFYycedUjMyA2"
+                },
+                {
+                    "path": "prism.min.js",
+                    "integrity": "sha384-BGaNxfftg+9+TtC098wxawPFVEUpKYvaiCgbB0iqAMjK/4jDdmUY+oGxrPNvnXEf"
+                }
+            ],
+            "csp": {},
+            "example": "<pre><code class=\"language-js\">{code}</code></pre>"
+        },
+        {
+            "id": "marked",
+            "package": "marked",
+            "title": "Marked",
+            "category": "Content",
+            "homepage": "https://marked.js.org",
+            "description": "Markdown to HTML in the browser.",
+            "version": "14.1.2",
+            "files": [
+                {
+                    "path": "marked.min.js",
+                    "integrity": "sha384-dAw12gnWShdrRMCwiNUvPHQ5IWS3uZwljXl3x7qNqvn+5gD/O/DXFCnR29GdXgOk"
+                }
+            ],
+            "csp": {},
+            "example": "<div id=\"preview\"></div>"
+        },
+        {
+            "id": "mermaid",
+            "package": "mermaid",
+            "title": "Mermaid",
+            "category": "Content",
+            "homepage": "https://mermaid.js.org",
+            "description": "Diagrams from text : `<pre class=\"mermaid\">graph TD; A-->B</pre>`.",
+            "version": "11.3.0",
+            "files": [
+                {
+                    "path": "dist/mermaid.min.js",
+                    "integrity": "sha384-B2tp/GqmE6VfDRB3JPTsesr0+SXypThjLSvQEQH7iv3f3/PYKCm5Q4+SGPcitStz"
+                }
+            ],
+            "csp": {},
+            "example": "<pre class=\"mermaid\">{`graph TD; A-->B`}</pre>"
+        },
+        {
+            "id": "katex",
+            "package": "katex",
+            "title": "KaTeX",
+            "category": "Content",
+            "homepage": "https://katex.org",
+            "description": "Mathematics in the browser.",
+            "version": "0.16.11",
+            "files": [
+                {
+                    "path": "dist/katex.min.css",
+                    "integrity": "sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+"
+                },
+                {
+                    "path": "dist/katex.min.js",
+                    "integrity": "sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg"
+                }
+            ],
+            "csp": {},
+            "example": "<span id=\"formula\"></span>"
+        },
+        {
+            "id": "dayjs",
+            "package": "dayjs",
+            "title": "Day.js",
+            "category": "Utilities",
+            "homepage": "https://day.js.org",
+            "description": "Dates in the browser, the API of moment in 2 KB.",
+            "version": "1.11.13",
+            "files": [
+                {
+                    "path": "dayjs.min.js",
+                    "integrity": "sha384-DpVxUeeBWjUvUV1czyIHJAjh+jYUZFu2lLakbdua5vbwOrBGi1UgaKCHjTC+x3Ky"
+                }
+            ],
+            "csp": {},
+            "example": "<script>{`document.querySelector(\"#today\").textContent = dayjs().format(\"D MMM YYYY\");`}</script>"
+        },
+        {
+            "id": "lodash",
+            "package": "lodash",
+            "title": "Lodash",
+            "category": "Utilities",
+            "homepage": "https://lodash.com",
+            "description": "Helpers of JavaScript in the browser.",
+            "version": "4.17.21",
+            "files": [
+                {
+                    "path": "lodash.min.js",
+                    "integrity": "sha384-H6KKS1H1WwuERMSm+54dYLzjg0fKqRK5ZRyASdbrI/lwrCc6bXEmtGYr5SwvP1pZ"
+                }
+            ],
+            "csp": {},
+            "example": "<script>{`console.log(_.chunk([1, 2, 3, 4], 2));`}</script>"
+        },
+        {
+            "id": "axios",
+            "package": "axios",
+            "title": "Axios",
+            "category": "Utilities",
+            "homepage": "https://axios-http.com",
+            "description": "HTTP requests in the browser.",
+            "version": "1.7.7",
+            "files": [
+                {
+                    "path": "dist/axios.min.js",
+                    "integrity": "sha384-BSfV8fZD1qtU+7KBLfwU6gmcvPJpmwSoXe28kfEv6tS2XTcI4RYmu9GIrKLrhA4y"
+                }
+            ],
+            "csp": {},
+            "example": "<script>{`axios.get(\"/api/items\").then((r) => console.log(r.data));`}</script>"
+        },
+        {
+            "id": "normalize",
+            "package": "normalize.css",
+            "title": "normalize.css",
+            "category": "CSS framework",
+            "homepage": "https://necolas.github.io/normalize.css/",
+            "description": "The same defaults in every browser.",
+            "version": "8.0.1",
+            "files": [
+                {
+                    "path": "normalize.css",
+                    "integrity": "sha384-M86HUGbBFILBBZ9ykMAbT3nVb0+2C7yZlF8X2CiKNpDOQjKroMJqIeGZ/Le8N2Qp"
+                }
+            ],
+            "csp": {},
+            "example": "<main>…</main>"
+        },
+        {
+            "id": "inter",
+            "package": "@fontsource/inter",
+            "title": "Inter (font)",
+            "category": "Fonts",
+            "homepage": "https://fontsource.org/fonts/inter",
+            "description": "The Inter font, served with the page : `font-family: 'Inter'`.",
+            "version": "5.1.0",
+            "files": [
+                {
+                    "path": "index.css",
+                    "integrity": "sha384-plvHPamCpQvGXYKgEdJAz1ijiAhzXR0PwuixVr/ixFVvnnIeWe7p7XIN/t1lVuOo"
+                }
+            ],
+            "csp": {},
+            "example": "<body style=\"font-family:Inter,sans-serif\">…</body>"
+        }
+    ]
+}

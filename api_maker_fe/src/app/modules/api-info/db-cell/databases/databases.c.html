@@ -1,0 +1,143 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><i class="fas fa-database text-warning fa-fw mr-1"></i> Databases</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows?.length"
+              [pTooltip]="selectedRows?.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' databases'" tooltipPosition="right">
+            {{ selectedRows?.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+
+        <span *ngIf="!isReadOnly">
+
+             <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/overview.html#instances" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3" style="font-size: 25px">
+            </a>
+
+            <!-- add : a database of any kind the designer knows -->
+            <span data-tour="database-add" (click)="add()"
+                  *ngIf="eventCenterS.instance.selectedInstances.value.length > 0 && canCreateDatabase"
+                  class="float-right cursor-pointer ml-3" pTooltip="Add New Database">
+                <i class="fas fa-plus text-success fa-fw"></i>
+            </span>
+
+            <!-- the rest of what a database does, behind the three dots : the add and the edit stay in sight -->
+            <span class="float-right ml-3 dropdown g-more" *ngIf="eventCenterS.instance.selectedInstances.value.length > 0">
+                <span class="cursor-pointer" data-toggle="dropdown" tooltipPosition="left" pTooltip="More Actions" data-test="db-more">
+                    <i class="fas fa-ellipsis-v text-light fa-fw"></i>
+                </span>
+                <div class="dropdown-menu dropdown-menu-right">
+                    <div class="dropdown-divider" *ngIf="selectedRows.length"></div>
+                    <!-- compact database, mongodb only -->
+                    <a class="dropdown-item" href="javascript:" *ngIf="selectedRows.length && instanceType === EInstanceType.MONGO_DB" (click)="compactDatabase()">
+                        <i class="fas fa-compress-arrows-alt text-info"></i> Compact Database
+                    </a>
+                    <!-- Bulk Schema Creation -->
+                    <a class="dropdown-item" href="javascript:" *ngIf="selectedRows.length" (click)="bulkSchemaCreation()" data-tour="db-bulk-schema">
+                        <i class="fas fa-receipt text-warning"></i> Bulk Schema Creation
+                    </a>
+                    <div class="dropdown-divider" *ngIf="selectedRows.length === 1"></div>
+                    <!-- permanently delete : the statements are shown, and the name typed -->
+                    <a class="dropdown-item" href="javascript:" *ngIf="selectedRows.length === 1" (click)="canCreateDatabase ? removeDatabase() : removePermanentDialog()">
+                        <i class="far fa-trash-alt text-danger"></i> Permanently Delete
+                    </a>
+                </div>
+            </span>
+
+            <!-- edit : renamed, or given other options -->
+            <span (click)="edit()" *ngIf="selectedRows.length === 1 && canCreateDatabase" class="float-right cursor-pointer ml-3" tooltipPosition="left"
+                  pTooltip="Edit the database : name and options">
+                <i class="fas fa-pencil-alt text-light fa-fw"></i>
+            </span>
+        </span>
+
+        <!-- all checkbox group -->
+        <span *ngIf="isDependentOnGroup" class="float-right cursor-pointer" pTooltip="All Databases">
+            <p-checkbox [(ngModel)]="eventCenterS.group.apisRegex.allDatabases" [binary]="true"></p-checkbox>
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div *ngIf="eventCenterS.group.apisRegex.allInstances || eventCenterS.filterInLog.apisRegex.allInstances
+         || eventCenterS.group.apisRegex.allDatabases">
+            <div class="g-note g-note--success">{{ constantsS.group.allDatabasesPermitted }}</div>
+        </div>
+        <div class="h-100" *ngIf="!(eventCenterS.group.apisRegex.allInstances || eventCenterS.filterInLog.apisRegex.allInstances
+        || eventCenterS.group.apisRegex.allDatabases)">
+
+            <p-table [selectionMode]="'multiple'"
+                     [metaKeySelection]="metaKeySelection"
+                     [(selection)]="selectedRows"
+                     styleClass="p-datatable-striped database-grid-height g-table"
+                     [dataKey]="gridKey"
+                     [scrollable]="true"
+                     scrollHeight="flex"
+                     (selectionChange)="databaseSelected()"
+                     [value]="rows">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th *ngIf="showCheckbox" style="width: 45px;">
+                            <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                        </th>
+                        <th>Name</th>
+                        <!-- pre and post hook counts share one column: they are the same fact, read together -->
+                        <th *ngIf="showHooksCount" class="text-center" style="width: 74px;">Hooks</th>
+                        <th *ngIf="!isDependentOnGroup && !isFilterLogTable" class="text-right" style="width: 92px;">Size</th>
+                        <th *ngIf="!isDependentOnGroup && !isFilterLogTable" style="width: 56px;">Flags</th>
+                        <th *ngIf="isDependentOnGroup || isFilterLogTable" style="width: 58px;">Source</th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                    <tr [pSelectableRow]="dataItem">
+                        <td *ngIf="showCheckbox">
+                            <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                        </td>
+                        <td class="word-break-all">
+                            <span class="g-cell">
+                                <span class="g-name g-name--wrap" [title]="dataItem.db">{{ dataItem.db }}</span>
+                                <i *ngIf="dataItem.db"
+                                   class="fas fa-copy fa-fw g-copy"
+                                   (click)="copyValue($event, dataItem.db)"
+                                   pTooltip="Copy name"
+                                   tooltipPosition="top"></i>
+                            </span>
+                        </td>
+                        <td *ngIf="showHooksCount">
+                            <div class="g-hooks justify-content-center hook-count-cell">
+                                <span class="g-hooks-n cursor-pointer" [class.g-hooks-n--zero]="!dataItem.preHookCount"
+                                  [pTooltip]="dataItem.preHookCount ? dataItem.preHookCount + ' pre hook(s) — click to view' : 'Add pre hook'" tooltipPosition="top"
+                                  (click)="$event.stopPropagation(); openHookViewer(dataItem, 'pre')">{{ dataItem.preHookCount || 0 }}</span>
+                                <span class="g-dash">/</span>
+                                <span class="g-hooks-n cursor-pointer" [class.g-hooks-n--zero]="!dataItem.postHookCount"
+                                  [pTooltip]="dataItem.postHookCount ? dataItem.postHookCount + ' post hook(s) — click to view' : 'Add post hook'" tooltipPosition="top"
+                                  (click)="$event.stopPropagation(); openHookViewer(dataItem, 'post')">{{ dataItem.postHookCount || 0 }}</span>
+                            </div>
+                        </td>
+                        <td class="text-right" *ngIf="!isDependentOnGroup && !isFilterLogTable"><span class="g-num">{{ dataItem.sizeUser }}</span></td>
+                        <td *ngIf="!isDependentOnGroup && !isFilterLogTable">
+                            <div class="g-meta">
+                                <i *ngIf="dataItem.databaseSettingIsCreated" pTooltip="Database settings are there." tooltipPosition="left" class="fas fa-cog fa-fw cursor-pointer" style="color: var(--g-red);"></i>
+                            </div>
+                        </td>
+                        <td *ngIf="isDependentOnGroup || isFilterLogTable">
+                            <span class="g-mono" [pTooltip]="dataItem.instanceName" tooltipPosition="left">{{ dataItem.instanceName.toString().substring(0, 3).toUpperCase() }}</span>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No databases to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+            </p-table>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-w-databases-form #databasesFormC [data]="data"></app-w-databases-form>
+<app-w-bulk-schema-generator #bulkSchemaGeneratorC></app-w-bulk-schema-generator>
+<app-hook-viewer-dialog #hookViewerDialogC modalId="hookViewerDialogDatabases"></app-hook-viewer-dialog>
+<app-w-database-compact #databaseCompactC></app-w-database-compact>
+
+<app-w-drop-dialog #dropDialogC></app-w-drop-dialog>

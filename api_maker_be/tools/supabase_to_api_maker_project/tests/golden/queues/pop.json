@@ -1,0 +1,14 @@
+{
+  "count": 1,
+  "error": null,
+  "rows": [
+    {
+      "message": {
+        "kind": "thumbnail",
+        "n": 2
+      },
+      "read_ct": 0
+    }
+  ],
+  "status": 200
+}

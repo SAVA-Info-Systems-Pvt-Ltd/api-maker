@@ -1,0 +1,177 @@
+// Explain mode : numbers over the controls, a card which says what the marked one does. Above every dialog of the page.
+
+.ex-ring {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1230;
+    border-radius: 8px;
+    pointer-events: none;
+    box-shadow: 0 0 0 2px var(--dlg-accent), 0 0 0 6px rgba(var(--dlg-accent-rgb), .28);
+    transition: transform .2s ease, width .2s ease, height .2s ease;
+}
+
+.ex-mark {
+    position: fixed;
+    z-index: 1231;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border: 1px solid rgba(var(--dlg-accent-rgb), .7);
+    border-radius: 9px;
+    color: var(--dlg-text);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: center;
+    background: var(--ex-fill);
+    box-shadow: 0 1px 3px rgba(var(--am-slate-05-rgb), .4);
+    outline: none;
+    cursor: pointer;
+    transform: translate(-6px, -7px);
+    --ex-fill: var(--am-slate-13);
+
+    &:hover,
+    &:focus-visible,
+    &.is-on {
+        border-color: var(--dlg-accent);
+        color: var(--dlg-on-avatar);
+        background: var(--dlg-accent);
+    }
+}
+
+:host-context(html.LIGHT) .ex-mark { --ex-fill: var(--am-slate-100); }
+
+.ex-card {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 1232;
+    display: flex;
+    flex-direction: column;
+    width: 352px;
+    max-width: calc(100vw - 32px);
+    border: 1px solid var(--dlg-line);
+    border-radius: 12px;
+    color: var(--dlg-text-2);
+    font-size: .875rem;
+    background: var(--ex-fill);
+    box-shadow: 0 12px 32px rgba(var(--am-slate-05-rgb), .5);
+    --ex-fill: var(--am-slate-13);
+}
+
+:host-context(html.LIGHT) .ex-card {
+    --ex-fill: var(--am-slate-100);
+    box-shadow: 0 12px 32px rgba(var(--am-slate-43-rgb), .3);
+}
+
+.ex-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px 7px 10px;
+    border-bottom: 1px solid var(--dlg-line-soft);
+
+    &__ico {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 22px;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        color: var(--dlg-on-avatar);
+        font-size: 11px;
+        background: var(--dlg-avatar);
+    }
+    &__where {
+        flex: 1 1 auto;
+        color: var(--dlg-text-3);
+        font-size: .78rem;
+    }
+}
+
+.ex-icon {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    color: var(--dlg-text-3);
+    background: transparent;
+    outline: none;
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+        color: var(--dlg-text);
+        background: var(--dlg-surface-2);
+    }
+}
+
+.ex-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px 12px;
+}
+
+.ex-about {
+    margin: 0;
+    color: var(--dlg-text-3);
+    font-size: .82rem;
+    line-height: 1.4;
+}
+
+.ex-title {
+    color: var(--dlg-text);
+    font-size: .98rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.ex-say {
+    margin: 0;
+    line-height: 1.45;
+}
+
+.ex-more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 10px;
+    color: var(--dlg-text-3);
+    font-size: .8rem;
+
+    a {
+        color: var(--dlg-accent);
+        white-space: nowrap;
+    }
+}
+
+.ex-foot {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+
+    &__space { flex: 1 1 auto; }
+}
+
+.ex-keys {
+    color: var(--dlg-text-3);
+    font-size: .74rem;
+
+    kbd {
+        margin-right: 2px;
+        padding: 0 4px;
+        border-radius: 4px;
+        color: var(--dlg-code-text);
+        font-size: .7rem;
+        background: var(--dlg-code-bg);
+        box-shadow: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ex-ring { transition: none; }
+}

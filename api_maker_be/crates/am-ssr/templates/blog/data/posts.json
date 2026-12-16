@@ -1,0 +1,93 @@
+[
+    {
+        "slug": "why-render-on-the-server",
+        "title": "Why render on the server",
+        "summary": "A page which arrives whole is read sooner, found by search engines, and needs less of the visitor's phone.",
+        "date": "2026-09-28",
+        "author": "ann",
+        "tags": ["ssr", "performance"],
+        "featured": true,
+        "blocks": [
+            { "type": "p", "text": "A page rendered by the server arrives as HTML : the browser shows it as it reads it, before any script runs. On a slow phone, that is the difference between a page and a spinner." },
+            { "type": "h2", "text": "What the visitor gets" },
+            { "type": "list", "items": ["Text on the first paint, not after a bundle loads.", "Links which work without JavaScript.", "A page search engines read as people do."] },
+            { "type": "h2", "text": "What the server does" },
+            { "type": "p", "text": "The page reads its data next to the database, in one request : no API round trips from the browser, no loading states for each part of the page." },
+            { "type": "code", "lang": "tsx", "text": "export async function loader(ctx: PageContext) {\n    return { posts: await ctx.db.query({ instance: 'mongodb', database: 'blog', table: 'posts', limit: 10 }) };\n}" },
+            { "type": "quote", "text": "The fastest JavaScript is the one the browser never downloads." },
+            { "type": "p", "text": "Scripts still have their place : a chart, a search as you type. Add them where they help, with `libraries.json` or a `<script>` of the page." }
+        ]
+    },
+    {
+        "slug": "forms-without-javascript",
+        "title": "Forms without JavaScript",
+        "summary": "A form posts to its page, the page's action checks it, and a redirect keeps a reload from sending it twice.",
+        "date": "2026-09-14",
+        "author": "ravi",
+        "tags": ["forms", "ssr"],
+        "blocks": [
+            { "type": "p", "text": "The web had forms before it had scripts. A form which posts to its own page is the simplest thing which works everywhere." },
+            { "type": "code", "lang": "tsx", "text": "export async function action(ctx: PageContext) {\n    const email = String(ctx.form.email ?? '').trim();\n    if (!email.includes('@')) return { error: 'An email address, please.' };\n    ctx.flash('success', 'Subscribed.');\n    redirect('/thanks', 303);\n}" },
+            { "type": "h2", "text": "Post, redirect, get" },
+            { "type": "p", "text": "After a post which worked, answer with a redirect (303). The browser opens the new address with a GET : a reload does not post again." },
+            { "type": "callout", "text": "Every `<form method=\"post\">` of the website gets a CSRF token by itself, and the server refuses a post without it." }
+        ]
+    },
+    {
+        "slug": "caching-pages",
+        "title": "Caching pages, safely",
+        "summary": "Keep a page for every anonymous visitor, one per signed-in visitor, or none. And drop it when its data changes.",
+        "date": "2026-08-30",
+        "author": "ann",
+        "tags": ["performance", "cache"],
+        "blocks": [
+            { "type": "p", "text": "A page whose data changes once an hour does not need to be made for every request. Say so in its config." },
+            { "type": "code", "lang": "ts", "text": "export const config = {\n    cache: { maxAge: 300, staleWhileRevalidate: 600, scope: 'public', tags: ['posts'] },\n};" },
+            { "type": "h2", "text": "Public or per visitor" },
+            { "type": "p", "text": "`scope: 'public'` keeps one answer for every anonymous visitor : a signed-in visitor gets its own page. `scope: 'user'` keeps one per visitor." },
+            { "type": "h2", "text": "Dropping what is kept" },
+            { "type": "p", "text": "When a post is published, `await ctx.revalidate('posts')` drops the pages of that tag at once. A save of the website drops every kept page." }
+        ]
+    },
+    {
+        "slug": "data-a-page-may-read",
+        "title": "The data a page may read",
+        "summary": "A website reaches the tables it lists, and each visitor the rows its rule gives. Nothing else, whatever the code asks.",
+        "date": "2026-08-12",
+        "author": "mei",
+        "tags": ["security", "data"],
+        "blocks": [
+            { "type": "p", "text": "The code of a page runs on the server, with the account's data next to it. That is why the website says, in values, what its code may reach." },
+            { "type": "code", "lang": "ts", "text": "data: {\n    read: ['mongodb/shop/products'],\n    write: [{ table: 'mongodb/shop/orders', where: { customer_id: '$user._id' }, requireUser: true }],\n}" },
+            { "type": "p", "text": "The rule is added to every query, update and removal : a customer reads its orders, never someone else's, even with a query it wrote itself." },
+            { "type": "h3", "text": "And the APIs ?" },
+            { "type": "p", "text": "`ctx.api` calls the APIs of the account as the visitor would : their access, their hooks, the visitor's token." }
+        ]
+    },
+    {
+        "slug": "ui-libraries",
+        "title": "UI libraries, where they help",
+        "summary": "Bootstrap for a whole website, Chart.js for one page : each with its hash, and the CSP which lets it in.",
+        "date": "2026-07-26",
+        "author": "ravi",
+        "tags": ["frontend"],
+        "blocks": [
+            { "type": "p", "text": "The list of the website, `libraries.json`, names what the pages load in the browser. A page may name the ones it needs." },
+            { "type": "code", "lang": "json", "text": "{\n    \"libraries\": [\n        { \"id\": \"bootstrap\" },\n        { \"id\": \"chartjs\", \"pages\": [\"/reports/*\"] }\n    ]\n}" },
+            { "type": "p", "text": "Each file is loaded with its hash (SRI) : a CDN which sent something else would be refused. Or host the files with the website itself." }
+        ]
+    },
+    {
+        "slug": "deploying-behind-a-proxy",
+        "title": "A domain of its own",
+        "summary": "The website answers at /ssr/<apiPath>/<name>. A reverse proxy shows it at the root of its own domain.",
+        "date": "2026-07-09",
+        "author": "mei",
+        "tags": ["deployment"],
+        "blocks": [
+            { "type": "p", "text": "List the domain in site.config.ts, and point the proxy at the server : the links of the pages lose their /ssr/<apiPath>/<name> part by themselves." },
+            { "type": "code", "lang": "nginx", "text": "server {\n    server_name blog.example.com;\n    location / {\n        proxy_pass http://127.0.0.1:48246/ssr/__ACCOUNT_PATH__/__SITE_NAME__/;\n        proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-Proto $scheme;\n    }\n}" },
+            { "type": "callout", "text": "Keep the admin panel and the websites on different origins : a website then shares nothing with the panel." }
+        ]
+    }
+]

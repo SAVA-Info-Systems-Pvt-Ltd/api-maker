@@ -1,0 +1,32 @@
+[package]
+name = "am-ffi"
+description = "The core of API Maker as a library of functions of C, the one big library of the agents of the sandboxes : the thin library of Node.js and Bun loads it for them. It reads the databases itself and answers a request where its code runs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+# The library the runners load (`libam_ffi.so`, which the images of the sandboxes have as `libam_agent.so`). Nothing
+# but a `cdylib` : cargo gives no link-time optimization to a crate which is also an `rlib`, and every runner runs the
+# code of this library. Its functions and their tests are the crate am-agent-c.
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+am-agent-c = { workspace = true }
+# The library is loaded by a runner while it runs (`dlopen`) : its allocator keeps what it holds per thread where a
+# library which is loaded that way may keep it (on Linux a library with the model of a program is refused : "cannot
+# allocate memory in static TLS block").
+mimalloc = { workspace = true, features = ["local_dynamic_tls"] }
+
+[features]
+# The allocator of the system instead of mimalloc : for the tools which tell what holds the memory of a runner
+# (`MallocStackLogging` of macOS, heaptrack of Linux). Never released.
+system-allocator = []
+
+[lints]
+workspace = true

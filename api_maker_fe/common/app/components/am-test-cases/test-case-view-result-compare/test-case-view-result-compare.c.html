@@ -1,0 +1,42 @@
+<div aria-hidden="true" [attr.aria-labelledby]="modalId + 'Title'" class="modal" id="{{modalId}}" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-full" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="{{modalId}}Title" style="white-space: nowrap; min-width: 0;">
+                    <i class="fas fa-not-equal text-info fa-fw mr-1"></i> {{modalTitle}}
+                    <span class="dlg-name" [title]="filePath || ''">{{filePath}}</span>
+                </span>
+                <button aria-label="Close" class="close" (click)="hideModal()" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body">
+                <!-- which side is which -->
+                <!-- what the page that opens it names each side : a file of a Git repository, as the branch has it and as it is now -->
+                <div class="dlg-sides" *ngIf="modalTitle === 'Compare' && sides">
+                    <span class="dlg-sides__one dlg-sides__one--ok">{{ sides[0] }}</span>
+                    <span class="dlg-sides__one dlg-sides__one--warn">{{ sides[1] }}</span>
+                </div>
+                <div class="dlg-sides" *ngIf="modalTitle === 'Compare' && !sides && modalId === 'IdCompareModalFromGitInfo'">
+                    <span class="dlg-sides__one dlg-sides__one--ok">Git incoming changes</span>
+                    <span class="dlg-sides__one dlg-sides__one--warn">Current changes</span>
+                </div>
+                <!-- a failed test : the editor has what the test received on the left, what it expected on the right -->
+                <div class="dlg-sides" *ngIf="modalTitle === 'Compare' && !sides && modalId !== 'IdCompareModalFromGitInfo'">
+                    <span class="dlg-sides__one dlg-sides__one--warn">Received value</span>
+                    <span class="dlg-sides__one dlg-sides__one--ok">Expected value</span>
+                </div>
+                <div class="overflow-hidden" style="height: calc(100vh - 183px);">
+                    <app-monaco-editor #editorTestResultCompareNative
+                                       [shouldReplaceValueFunction]="false"
+                                       (editorGenerated)="editorAnalysisTestCase = $event" [editorOptions]="editorOptionsAnalysisTestCase"></app-monaco-editor>
+
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-sm btn-secondary" (click)="hideModal()" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

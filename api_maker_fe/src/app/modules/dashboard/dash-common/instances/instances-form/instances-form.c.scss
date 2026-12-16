@@ -1,0 +1,653 @@
+// "Add / Edit / View Instance" modal : which database, under which name, and the keys of the secret it connects with.
+// Same brand language as the dialogs of the user menu (shared/c/_dev-modal.scss) : a headline card, titled sections
+// with a gradient icon chip, pills, quiet notes. The form rows keep the left-label / right-input standard.
+// Dark is the base ; the light theme only re-points the variables of `.dm`.
+@import '../../../../../shared/c/dev-modal';
+
+// Wide enough for the database and its connection to sit side by side : nothing to scroll on a laptop.
+// Narrower windows keep the standard large dialog, with the sections under each other.
+@media (min-width: 1200px) {
+    .modal-dialog.ins-dialog { max-width: 1060px; }
+}
+
+.ins {
+    position: relative; // the loader of an opening form covers the body only
+    padding-bottom: 1.1rem;
+
+    .font-monospaced { font-variant-ligatures: none; }
+}
+
+// ---- headline : the instance as it will be saved ----
+.ins-hero {
+    position: relative;
+    overflow: hidden;
+
+    // The square-box grid of the page canvas, fading in from the right.
+    &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background-image: var(--am-grad-grid-x), var(--am-grad-grid-y);
+        background-size: 22px 22px;
+        -webkit-mask-image: linear-gradient(90deg, transparent 35%, black 100%);
+        mask-image: linear-gradient(90deg, transparent 35%, black 100%);
+    }
+
+    > * { position: relative; z-index: 1; }
+
+    .dm-hero__title { min-width: 0; }
+
+    &__name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
+        &--empty { color: var(--dm-text-3); font-weight: 600; }
+    }
+
+    // The connection failed : the card says so before anything is read.
+    &--bad { border-color: rgba(var(--dm-bad-rgb), .5); }
+}
+
+// The logo of the chosen database : on a light plate, the logos are drawn for a white page.
+.ins-logo {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 12px;
+    background-color: var(--ins-plate);
+    border: 1px solid var(--ins-plate-line);
+    box-shadow: var(--ins-plate-shadow);
+
+    img {
+        max-width: 28px;
+        max-height: 28px;
+    }
+}
+
+// The dolphin of MySQL is drawn in a pale blue, for a dark page : deepened, it reads on the light plate.
+.ins-logo[data-type='MYSQL_DB'] img,
+.ins-type[data-type='MYSQL_DB'] .ins-type__logo img,
+.ins-quick__engine[data-engine='mysql'] img { filter: brightness(0.42) saturate(2.4) contrast(1.3); }
+
+// The address the APIs of the instance get.
+.ins-url {
+    @include dm-mono;
+    font-size: 0.76rem;
+    color: var(--dm-text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    b { color: var(--dm-chip-text); font-weight: 600; }
+}
+
+.ins-pill--bad {
+    color: var(--dm-bad);
+    border-color: rgba(var(--dm-bad-rgb), .5);
+    background-color: rgba(var(--dm-bad-rgb), .12);
+}
+
+.ins-took {
+    font-size: 0.74rem;
+    color: var(--dm-text-3);
+    white-space: nowrap;
+}
+
+// ---- the answer of a failed test : stays in the dialog, a toast would be gone before it is read ----
+.ins-result {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.7rem;
+    margin-top: 0.6rem;
+    padding: 0.6rem 0.8rem;
+    border-radius: 10px;
+    border: 1px solid rgba(var(--dm-bad-rgb), .45);
+    background-color: rgba(var(--dm-bad-rgb), .09);
+
+    &__ico {
+        width: 26px;
+        height: 26px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        font-size: 0.74rem;
+        color: var(--dm-bad);
+        border: 1px solid rgba(var(--dm-bad-rgb), .45);
+        background-color: rgba(var(--dm-bad-rgb), .12);
+    }
+
+    &__text { flex: 1 1 auto; min-width: 0; }
+
+    &__title {
+        font-weight: 700;
+        font-size: 0.86rem;
+        line-height: 1.5;
+        color: var(--dm-text);
+    }
+
+    // The words of the database driver, as the server answered them.
+    &__message {
+        margin-top: 0.1rem;
+        @include dm-mono;
+        font-size: 0.76rem;
+        line-height: 1.5;
+        color: var(--dm-bad);
+        word-break: break-word;
+        max-height: 4.6rem; // three lines, a longer answer scrolls
+        overflow-y: auto;
+    }
+
+    &__tip {
+        margin-top: 0.25rem;
+        font-size: 0.76rem;
+        line-height: 1.45;
+        color: var(--dm-text-2);
+    }
+
+    &__side {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+    }
+}
+
+// ---- sections ----
+.ins-cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    column-gap: 2rem;
+    align-items: start;
+}
+
+.ins-section {
+    --ins-label: 12.75rem; // width of the label column
+    min-width: 0;
+
+    .dm-title { min-height: 2.35rem; }
+}
+
+@media (min-width: 1200px) {
+    .ins-cols { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); }
+    .ins-section--db { --ins-label: 8.5rem; } // its only label is short
+}
+
+// A quiet text button : opens the secret, tries again.
+.ins-link {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 6px;
+    border: 1px solid rgba(var(--dm-accent-rgb), .3);
+    background-color: rgba(var(--dm-accent-rgb), .06);
+    cursor: pointer;
+    font-size: 0.78rem;
+    font-weight: 400;
+    line-height: 1.5;
+    white-space: nowrap;
+    color: var(--dm-accent);
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+
+    i { font-size: 0.7rem; }
+
+    &:hover {
+        background-color: rgba(var(--dm-accent-rgb), .16);
+        border-color: rgba(var(--dm-accent-rgb), .55);
+    }
+
+    .dm-title > & { margin-left: auto; }
+    .dm-title > & + & { margin-left: 0.4rem; }
+
+    // A new database, in one click : the green of what is made.
+    &--new {
+        color: var(--dm-ok);
+        border-color: rgba(var(--dm-ok-rgb), .35);
+        background-color: rgba(var(--dm-ok-rgb), .07);
+
+        &:hover {
+            background-color: rgba(var(--dm-ok-rgb), .16);
+            border-color: rgba(var(--dm-ok-rgb), .6);
+        }
+    }
+}
+
+// ---- no instance yet : a database made in one click ----
+.ins-quick {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 0.85rem;
+    padding: 0.7rem 0.9rem;
+    border-radius: 12px;
+    border: 1px solid rgba(var(--dm-ok-rgb), .35);
+    background-image: linear-gradient(120deg, rgba(var(--dm-ok-rgb), .1) 0%, rgba(var(--dm-accent-rgb), .06) 100%);
+
+    &__ico {
+        width: 34px;
+        height: 34px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 9px;
+        color: var(--dm-ok);
+        border: 1px solid rgba(var(--dm-ok-rgb), .4);
+        background-color: rgba(var(--dm-ok-rgb), .14);
+    }
+
+    &__text { flex: 1 1 240px; min-width: 0; }
+    &__title { font-size: 0.9rem; font-weight: 600; color: var(--dm-text); }
+    &__sub { font-size: 0.76rem; color: var(--dm-text-2); }
+
+    &__engines {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+    }
+
+    // a white plate around the logo : a filter on the logo never greys the plate
+    &__plate {
+        width: 24px;
+        height: 24px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 6px;
+        background-color: var(--am-slate-100);
+        border: 1px solid var(--ins-plate-line);
+    }
+
+    &__engine {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.3rem 0.6rem;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--dm-text);
+        border: 1px solid var(--dm-line);
+        background-color: var(--dm-surface);
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+
+        img {
+            width: 18px;
+            height: 18px;
+            object-fit: contain;
+        }
+
+        &:hover {
+            border-color: rgba(var(--dm-ok-rgb), .6);
+            background-color: rgba(var(--dm-ok-rgb), .12);
+        }
+    }
+}
+
+// ---- database type : one tile per database ----
+.ins-types {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-bottom: 0.9rem;
+}
+
+.ins-type {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    min-width: 0;
+    min-height: 80px;
+    padding: 0.5rem 0.4rem 0.45rem;
+    border-radius: 10px;
+    text-align: center;
+    cursor: pointer;
+    color: var(--dm-text-2);
+    border: 1px solid var(--dm-line);
+    background-color: var(--dm-surface);
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+
+    &__logo {
+        width: 34px;
+        height: 34px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 9px;
+        background-color: var(--ins-plate);
+        border: 1px solid var(--ins-plate-line);
+
+        img {
+            max-width: 22px;
+            max-height: 22px;
+        }
+    }
+
+    &__text {
+        min-width: 0;
+        max-width: 100%;
+        display: flex;
+        flex-direction: column;
+    }
+
+    &__name {
+        font-size: 0.84rem;
+        font-weight: 600;
+        line-height: 1.3;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    // The databases which speak the same protocol.
+    &__also {
+        font-size: 0.64rem;
+        line-height: 1.35;
+        color: var(--dm-text-3);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__tick {
+        position: absolute;
+        top: -6px;
+        right: -6px;
+        width: 17px;
+        height: 17px;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        font-size: 0.5rem;
+        color: var(--am-slate-100);
+        background-image: var(--am-grad-brand);
+        border: 1px solid rgba(var(--am-blue-66-rgb), .6);
+    }
+
+    &:hover:not([disabled]):not(.is-on) {
+        color: var(--dm-text);
+        border-color: rgba(var(--dm-accent-rgb), .45);
+        background-color: var(--dm-surface-2);
+    }
+
+    &.is-on {
+        color: var(--dm-text);
+        border-color: rgba(var(--dm-accent-rgb), .7);
+        background-image: var(--dm-hero-on);
+        box-shadow: var(--ins-on-glow);
+    }
+
+    &.is-on &__tick { display: inline-flex; }
+
+    // View mode : the database of the instance stays readable, the others step back.
+    &[disabled] { cursor: default; }
+    &[disabled]:not(.is-on) { opacity: 0.4; }
+}
+
+// ---- form rows : label on the left, input on the right ----
+.ins-form {
+    .form-group.row {
+        margin-bottom: 0.8rem;
+        align-items: flex-start; // the label stays on the first line of a control with a hint
+
+        &:last-child { margin-bottom: 0; }
+
+        > .col { min-width: 0; } // a long key shortens, it does not push the control under its label
+    }
+
+    .ins-label {
+        flex: 0 0 var(--ins-label);
+        max-width: var(--ins-label);
+        padding-left: 15px;
+        padding-right: 0;
+        margin-bottom: 0;
+    }
+
+    // invalid input : brand error border. Bootstrap sizes and places the background of an invalid input for its
+    // own warning icon, which would shrink the fill of the theme into a small square on the right.
+    .form-control.is-invalid {
+        border-color: var(--dm-bad) !important;
+        box-shadow: none;
+        background-size: 100% 100%;
+        background-position: 0 0;
+        background-repeat: no-repeat;
+    }
+
+    .form-control.is-invalid:focus { box-shadow: 0 0 0 0.2rem rgba(var(--dm-bad-rgb), .3) !important; }
+}
+
+// A short input with its hint beside it.
+.ins-inline {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+
+    .ins-hint { margin-top: 0; }
+}
+
+.ins-pool { flex: 0 0 7rem; max-width: 7rem; }
+
+// helper text under an input
+.ins-hint {
+    display: block;
+    margin-top: 0.3rem;
+    font-size: 0.74rem;
+    line-height: 1.5;
+    color: var(--dm-text-3);
+
+    b { color: var(--dm-text); font-weight: 600; }
+
+    a {
+        color: var(--dm-accent);
+        white-space: nowrap;
+
+        i { font-size: 0.6rem; }
+    }
+
+    // What the value of a key looks like : on a line of its own, a long one breaks where it has to.
+    .ins-example {
+        display: block;
+        width: fit-content;
+        max-width: 100%;
+        margin-top: 0.25rem;
+        font-size: 0.7rem;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    &--error { color: var(--dm-bad); }
+
+    &--warn {
+        color: var(--dm-warn);
+
+        i { font-size: 0.7rem; }
+    }
+}
+
+// View mode : nothing is filled, so nothing says how to fill it.
+.ins-form.is-view {
+    .ins-hint--edit,
+    .ins-label .text-danger { display: none; }
+}
+
+// A key of the secret : its path steps back, its last name is what is read. In a narrow dropdown the path is
+// what gets shortened.
+.ins-key {
+    display: flex;
+    min-width: 0;
+    font-size: 0.8rem;
+    font-variant-ligatures: none;
+    white-space: nowrap;
+
+    &__path {
+        flex: 0 1000 auto;
+        min-width: 0;
+        opacity: 0.55;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    &__name {
+        flex: 0 1 auto;
+        min-width: 2rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+// ---- nothing to pick from : the secret has no such key yet ----
+.ins-empty {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 8px;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--dm-text-2);
+    border: 1px dashed rgba(var(--dm-warn-rgb), .5);
+    background-color: rgba(var(--dm-warn-rgb), .08);
+
+    > i { flex: 0 0 auto; color: var(--dm-warn); }
+    > span { flex: 1 1 auto; min-width: 0; }
+    b { color: var(--dm-text); font-weight: 600; }
+}
+
+// ---- the instance could not be read ----
+.ins-fail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 2.5rem 1rem;
+    text-align: center;
+
+    &__ico {
+        width: 46px;
+        height: 46px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        font-size: 1.1rem;
+        color: var(--dm-bad);
+        background-color: rgba(var(--dm-bad-rgb), .12);
+        border: 1px solid rgba(var(--dm-bad-rgb), .4);
+    }
+
+    &__title {
+        margin-top: 0.4rem;
+        font-weight: 700;
+        font-size: 1rem;
+        color: var(--dm-text);
+    }
+
+    &__sub {
+        margin-bottom: 0.6rem;
+        font-size: 0.82rem;
+        color: var(--dm-text-2);
+    }
+}
+
+// The form is read under a loader : nothing of the last instance shows through, nothing is typed meanwhile.
+.ins.is-loading .ins-form { visibility: hidden; }
+
+// ---- footer : test on the left, what is still to do next to it ----
+.modal-footer { flex-wrap: nowrap; }
+
+.ins-test {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.ins-foot {
+    margin-right: auto;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding-left: 0.35rem;
+    font-size: 0.76rem;
+    color: var(--am-slate-59);
+
+    > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    i { font-size: 0.7rem; color: var(--am-blue-66); }
+
+    &--todo { color: var(--am-amber-69); i { color: inherit; } }
+    &--ok { color: var(--am-green-44); i { color: inherit; } }
+    &--bad { color: var(--am-red-74); i { color: inherit; } }
+}
+
+.modal-footer .btn { flex: 0 0 auto; white-space: nowrap; }
+
+// The plates of the logos, the glow of the chosen tile.
+.dm {
+    --ins-plate: var(--am-slate-100);
+    --ins-plate-line: rgba(var(--am-blue-66-rgb), .35);
+    --ins-plate-shadow: 0 6px 16px rgba(var(--am-slate-05-rgb), .45);
+    --ins-on-glow: 0 4px 14px rgba(var(--am-blue-35-rgb), .35);
+}
+
+// A narrow window : the label goes above its control, the tiles keep two per row.
+@media (max-width: 767.98px) {
+    .ins-types { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+    .ins-form .ins-label {
+        flex: 0 0 100%;
+        max-width: 100%;
+        text-align: left !important;
+    }
+
+    // the logo of this headline is 2px wider than the icon chip the shared rule counts with
+    .ins-hero .dm-hero__text { flex-basis: calc(100% - 44px - 0.85rem); }
+
+    .ins-result { flex-wrap: wrap; }
+    .ins-foot { display: none; }
+    .ins-test { margin-right: auto; }
+}
+
+// ===== Light theme =====
+:host-context(html.LIGHT) {
+    .dm {
+        --ins-plate: var(--am-slate-100);
+        --ins-plate-line: rgba(var(--am-blue-35-rgb), .22);
+        --ins-plate-shadow: 0 4px 12px rgba(var(--am-blue-35-rgb), .14);
+        --ins-on-glow: 0 4px 12px rgba(var(--am-blue-35-rgb), .16);
+    }
+
+    .ins-foot {
+        color: var(--am-slate-43);
+
+        i { color: var(--am-blue-35); }
+
+        &--todo { color: var(--am-amber-35); i { color: inherit; } }
+        &--ok { color: var(--am-green-27); i { color: inherit; } }
+        &--bad { color: var(--am-red-46); i { color: inherit; } }
+    }
+
+    // Bootstrap paints its red X in an invalid input.
+    .ins-form .form-control.is-invalid { background-image: none; }
+}

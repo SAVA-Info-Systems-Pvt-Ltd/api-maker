@@ -1,0 +1,36 @@
+[
+    {
+        "t_string": "explicabo",
+        "t_number": 98185,
+        "t_double": 456.5,
+        "t_boolean": true,
+        "t_date": "2023-02-22T10:26:13.000Z",
+        "t_object_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+        "t_array": ["red", "blue"],
+        "t_object": {
+            "city": "Ahmedabad",
+            "zip": 380001,
+        },
+        "t_mixed": { "any": "thing", "n": 1 },
+        "t_buffer": "aGVsbG8=",
+        "t_decimal": "15350.25",
+        "t_null": null,
+    },
+    {
+        "t_string": "Perferendis",
+        "t_number": 33,
+        "t_double": 65496.125,
+        "t_boolean": false,
+        "t_date": "2022-04-25T09:01:09.260Z",
+        "t_object_id": "64f1a2b3c4d5e6f7a8b9c0d2",
+        "t_array": ["green"],
+        "t_object": {
+            "city": "Pune",
+            "zip": 411001,
+        },
+        "t_mixed": [1, 2, 3],
+        "t_buffer": "d29ybGQ=",
+        "t_decimal": "1.5",
+        "t_null": null,
+    },
+]

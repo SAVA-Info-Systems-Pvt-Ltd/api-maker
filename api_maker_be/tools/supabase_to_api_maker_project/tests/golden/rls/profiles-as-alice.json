@@ -1,0 +1,27 @@
+{
+  "count": null,
+  "data": [
+    {
+      "role": "member",
+      "username": "alice"
+    },
+    {
+      "role": "member",
+      "username": "bob"
+    },
+    {
+      "role": "member",
+      "username": "carol"
+    },
+    {
+      "role": "member",
+      "username": "dave"
+    },
+    {
+      "role": "admin",
+      "username": "erin"
+    }
+  ],
+  "error": null,
+  "status": 200
+}

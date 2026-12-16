@@ -1,0 +1,85 @@
+<section id="about" class="p-2">
+
+    <div class="log-toolbar">
+        <div class="server-select">
+            <p-dropdown [options]="servers"
+                        [(ngModel)]="selectedServer"
+                        optionLabel="name"
+                        optionValue="_id"
+                        filterBy="name"
+                        appendTo="body"
+                        (ngModelChange)="getLogsOfOneServer();"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+            </p-dropdown>
+        </div>
+        <div class="toolbar-controls">
+            <!-- Per-server actions -->
+            <span class="ctl-group">
+                <button data-tour="process-logs-read" (click)="getLogsOfOneServer()"
+                        pTooltip="Reload logs."
+                        [disabled]="loading.grid" class="btn btn-sm ctl-icon" sava-no-dbl-click type="button">
+                    <i class="fas fa-sync-alt text-success fa-fw"></i>
+                </button>
+                <button (click)="downloadLogsOfOneServer()"
+                        pTooltip="Download the complete log file. It is streamed from the server, so the whole file is never loaded into this editor."
+                        [disabled]="loading.download || !selectedServer" class="btn btn-sm ctl-icon" sava-no-dbl-click type="button">
+                    <i class="fas fa-fw" [ngClass]="loading.download ? 'fa-spinner fa-spin text-info' : 'fa-download text-info'"></i>
+                </button>
+                <button (click)="clearLogsOfOneServer()"
+                        pTooltip="Clear native process logs of this server."
+                        [disabled]="loading.grid" class="btn btn-sm ctl-icon" sava-no-dbl-click type="button">
+                    <i class="far fa-trash-alt text-warning fa-fw"></i>
+                </button>
+            </span>
+
+            <!-- Auto-reload controls -->
+            <span class="auto-reload-bar">
+                <i class="fas fa-history fa-fw text-info"></i>
+                <label for="autoReloadInterval">Auto every</label>
+                <input id="autoReloadInterval" type="number" class="interval-input" [min]="MIN_INTERVAL_SEC"
+                       [(ngModel)]="intervalSec" (change)="onIntervalChange()" [disabled]="autoReload"
+                       title="Minimum {{ MIN_INTERVAL_SEC }} seconds">
+                <label>sec</label>
+                <button (click)="toggleAutoReload()"
+                        [pTooltip]="autoReload ? 'Stop auto-reload' : 'Start auto-reload'"
+                        class="btn btn-sm auto-toggle" [ngClass]="autoReload ? 'btn-danger' : 'btn-success'" type="button">
+                    <i class="fas fa-fw" [ngClass]="autoReload ? 'fa-stop' : 'fa-play'"></i>
+                    {{ autoReload ? 'Stop' : 'Start' }}
+                </button>
+            </span>
+
+            <span *ngIf="logsTruncated" class="tail-notice"
+                  pTooltip="Only the tail of the file is loaded into the editor. Use the download button for the complete file.">
+                <i class="fas fa-cut fa-fw"></i>
+                Showing the last {{ MAX_LINES | number }} lines ({{ formatBytes(logsReturnedBytes) }} of {{ formatBytes(logsTotalBytes) }})
+            </span>
+
+            <span *ngIf="lastUpdated && !logsText" class="tail-notice"
+                  pTooltip="The installer names the file (am__logFilePath in .env) and its service writes there ; a server started another way writes its log where its output goes.">
+                <i class="fas fa-info-circle fa-fw"></i>
+                Nothing to show : the log of this server is empty, or its settings name no log file (logFilePath)
+            </span>
+
+            <span *ngIf="lastUpdated" class="last-updated">
+                <i class="far fa-clock fa-fw"></i> Updated {{ lastUpdated | date:'HH:mm:ss' }}
+            </span>
+        </div>
+
+        <div class="clear-all">
+            <button (click)="clearAllLogs()"
+                    pTooltip="Clear native process logs of all server."
+                    [disabled]="loading.grid" class="btn btn-outline-light btn-sm" sava-no-dbl-click type="button">
+                <i class="far fa-trash-alt text-warning fa-fw mr-1"></i>
+                <span>Clear All Server Logs</span>
+            </button>
+        </div>
+    </div>
+
+</section>
+<section class="pl-2 pr-2 pb-2 pt-0">
+    <div class="card-body p-0 overflow-hidden am-page-bottom" style="height: calc(100vh - 109px);">
+        <app-monaco-editor (editorGenerated)="editorGenerated($event)" [editorOptions]="editorOptionsLogs"></app-monaco-editor>
+    </div>
+    <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+</section>

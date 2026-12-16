@@ -1,0 +1,12 @@
+{
+  "body": {
+    "data": null,
+    "errors": [
+      {
+        "message": "Unknown field \"nothingHere\" on type Query"
+      }
+    ]
+  },
+  "headers": {},
+  "status": 200
+}

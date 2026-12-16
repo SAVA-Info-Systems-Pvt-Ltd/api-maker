@@ -1,0 +1,114 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><i class="fas fa-code text-info fa-fw mr-1"></i> Collection APIs</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows?.length"
+              [pTooltip]="selectedRows?.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' collection apis'" tooltipPosition="right">
+            {{ selectedRows?.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+        <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/overview.html#the-17-operations-of-a-table" target="_blank">
+            <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3" style="font-size: 25px">
+        </a>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div *ngIf="eventCenterS.group.apisRegex.allCollections">
+            <div class="g-note g-note--success">{{ constantsS.group.allCollectionsPermitted }}</div>
+        </div>
+        <div class="h-100" *ngIf="!eventCenterS.group.apisRegex.allCollections">
+            <p-table [selectionMode]="'multiple'"
+                     [metaKeySelection]="true"
+                     [(selection)]="selectedRows"
+                     styleClass="p-datatable-striped g-table"
+                     [dataKey]="gridKey"
+                     [scrollable]="true"
+                     scrollHeight="calc(50vh - 66px)"
+                     (selectionChange)="apiSelected()"
+                     [value]="rows">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th *ngIf="showCheckbox" style="width: 45px;">
+                            <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                        </th>
+                        <th style="width: 85px;" class="pl-0 text-right">Category</th>
+                        <th>Name</th>
+                        <!-- pre and post hook counts share one column: they are the same fact, read together -->
+                        <th class="text-center" style="width: 74px;">Hooks</th>
+                        <th style="width: 200px;">Access</th>
+                        <th style="width: 50px;">Flags</th>
+                        <!-- speed, calls and data side by side : the pane is narrow -->
+                        <!-- 84px : the log button and the test button side by side -->
+                        <th style="width: 84px;"></th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                    <tr [pSelectableRow]="dataItem">
+                        <td *ngIf="showCheckbox">
+                            <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                        </td>
+                        <td class="pl-0 text-right"><span class="g-mono">{{ dataItem.category }}</span></td>
+                        <td>
+                            <div class="g-cell"><span class="g-name" [title]="dataItem.nameForApiListUI">{{ dataItem.nameForApiListUI }}</span></div>
+                        </td>
+                        <td *ngIf="showHooksCount">
+                            <div class="g-hooks justify-content-center hook-count-cell">
+                                <span class="g-hooks-n cursor-pointer" [class.g-hooks-n--zero]="!dataItem.preHookCount"
+                                  [pTooltip]="dataItem.preHookCount ? dataItem.preHookCount + ' pre hook(s) — click to view' : 'Add pre hook'" tooltipPosition="top"
+                                  (click)="$event.stopPropagation(); openHookViewer(dataItem, 'pre')">{{ dataItem.preHookCount || 0 }}</span>
+                                <span class="g-dash">/</span>
+                                <span class="g-hooks-n cursor-pointer" [class.g-hooks-n--zero]="!dataItem.postHookCount"
+                                  [pTooltip]="dataItem.postHookCount ? dataItem.postHookCount + ' post hook(s) — click to view' : 'Add post hook'" tooltipPosition="top"
+                                  (click)="$event.stopPropagation(); openHookViewer(dataItem, 'post')">{{ dataItem.postHookCount || 0 }}</span>
+                            </div>
+                        </td>
+                        <td class="px-1">
+                            <div class="g-access">
+                            <span class="g-auth g-auth--none" *ngIf="dataItem.noAccess">No-Access</span>
+                            <span class="g-auth g-auth--am" *ngIf="dataItem.hasAmAuth">AM-User</span>
+                            <span class="g-auth g-auth--public" *ngIf="dataItem.isPublic">Public</span>
+                            <span class="g-auth g-auth--secured" *ngIf="dataItem.hasAmDBAuth">DB-User</span>
+                            <span class="g-auth g-auth--secured" *ngIf="dataItem.hasAwsAuth">AWS</span>
+                            <span class="g-auth g-auth--secured" *ngIf="dataItem.hasAzureAuth">Azure</span>
+                            <span class="g-auth g-auth--secured" *ngIf="dataItem.hasGoogleAuth">Google</span>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="g-meta">
+                                <i *ngIf="dataItem.instanceApiSettings" tooltipPosition="left" pTooltip="API Settings" class="fas fa-cog fa-fw cursor-pointer" style="color: var(--g-red);"></i>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="g-actions g-actions--end">
+                                <app-log-link kind="INSTANCE_API" [name]="dataItem.nameForApiListUI || dataItem.name" [apiId]="dataItem.id"
+                                              [instanceName]="logCollection?.instanceName" [databaseName]="logCollection?.databaseName" [collectionName]="logCollection?.name"></app-log-link>
+                                <a class="g-action" href="javascript:" [routerLink]="['/api-info/api-testing/testing']" (click)="$event.stopPropagation();" tooltipPosition="left" pTooltip="Test API"
+                                   [queryParams]="{
+                                    at_category: 'INSTANCES',
+                                    at_instance: this.eventCenterS.instance.selectedInstances.value?.[0]?._id,
+                                    at_user:this.authCS.getUserId(),
+                                    at_database: this.eventCenterS.database.selectedDatabases.value?.[0]?._id,
+                                    at_collection: this.eventCenterS.collection.selectedCollections.value?.[0]?._id,
+                                    at_api: dataItem._id
+                                   }">
+                                    <i class="fas fa-vial"></i>
+                                </a>
+                                <!--<button class="g-action" (click)="redirectToApiTestingPage($event, dataItem)" tooltipPosition="left" pTooltip="Test API">
+                                    <i class="fas fa-vial fa-fw"></i>
+                                </button>-->
+                            </div>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No collection APIs to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+            </p-table>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-hook-viewer-dialog #hookViewerDialogC modalId="hookViewerDialogColApi"></app-hook-viewer-dialog>

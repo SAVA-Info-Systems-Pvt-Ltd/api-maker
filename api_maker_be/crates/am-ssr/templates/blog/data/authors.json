@@ -1,0 +1,5 @@
+[
+    { "id": "ann", "name": "Ann Ortega", "role": "Editor", "bio": "Writes about the web, speed and the people who build it." },
+    { "id": "ravi", "name": "Ravi Menon", "role": "Engineer", "bio": "Builds forms that work everywhere, and the tools behind them." },
+    { "id": "mei", "name": "Mei Tanaka", "role": "Security", "bio": "Thinks about who may read what, so you do not have to." }
+]

@@ -1,0 +1,482 @@
+//! What the commands of a project (`api_maker_be project <verb>`, `api_maker_be project supabase <verb>`) take from
+//! the engine : the names `status` prints (Supabase's, or API Maker's), the types of the database as `supabase gen
+//! types typescript` writes them, `engine.json` (what a running engine says of itself), the settings the engine of a
+//! project runs with, and the files `init` writes.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+
+use am_supabase::config::Project;
+
+use super::Context;
+
+/// The file a running engine describes itself in : `api_maker/.run/engine.json`.
+#[must_use]
+pub fn engine_json_path(folder: &Path) -> PathBuf {
+    folder.join(".run").join("engine.json")
+}
+
+/// The local socket of the engine of a folder : `.run/engine.sock`, or a shorter path in the temporary folder when that
+/// one is longer than a socket's path may be (104 bytes on macOS, 108 on Linux).
+#[must_use]
+pub fn socket_path(folder: &Path) -> PathBuf {
+    let path = folder.join(".run").join("engine.sock");
+    if path.as_os_str().len() < 100 {
+        return path;
+    }
+    use sha2::Digest as _;
+    let hash = hex::encode(sha2::Sha256::digest(folder.to_string_lossy().as_bytes()));
+    std::env::temp_dir().join("api-maker").join(format!("{}.sock", &hash[..16]))
+}
+
+/// The header which carries the local token of `engine.json` on the local socket.
+pub const LOCAL_TOKEN_HEADER: &str = "x-am-local-token";
+
+/// What a running engine writes of itself : its process, its version, where it answers, the keys of the project and
+/// the local token. Read by `attach`, `status`, `stop` and the clients of every language.
+#[must_use]
+pub fn engine_json(context: &Context, pid: u32, version: &str, token: &str, socket: Option<&Path>) -> Value {
+    let project = &context.project;
+    let keys = &context.keys;
+    json!({
+        "pid": pid,
+        "version": version,
+        "project": project.name,
+        "folder": context.folder.to_string_lossy(),
+        "socket": socket.map(|socket| socket.to_string_lossy().into_owned()),
+        "api": api_url(project),
+        "panel": format!("http://127.0.0.1:{}", project.panel_port),
+        "mail": format!("http://127.0.0.1:{}", project.mail_port),
+        "keys": {
+            "anon": keys.anon_key,
+            "service_role": keys.service_role_key,
+            "publishable": keys.publishable.first(),
+            "secret": keys.secret.first(),
+        },
+        "token": token,
+    })
+}
+
+/// Writes `engine.json`, readable by its owner alone (it holds the keys and the local token).
+///
+/// # Errors
+///
+/// When the file can not be written.
+pub fn write_engine_json(folder: &Path, value: &Value) -> std::io::Result<()> {
+    let path = engine_json_path(folder);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let text = serde_json::to_string_pretty(value).unwrap_or_default();
+    write_private(&path, &format!("{text}\n"))
+}
+
+/// What `engine.json` says, when there is one.
+#[must_use]
+pub fn read_engine_json(folder: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(engine_json_path(folder)).ok()?).ok()
+}
+
+/// Where the API is reached : `[api] external_url`, else 127.0.0.1 and its port.
+#[must_use]
+pub fn api_url(project: &Project) -> String {
+    project.external_url.clone()
+}
+
+/// The values `status` prints : with Supabase's names (`supabase status -o env`), or API Maker's. A running engine's
+/// `engine.json` gives the addresses it answers at ; the settings give them else.
+#[must_use]
+pub fn status_values(context: &Context, running: Option<&Value>, supabase_names: bool) -> Vec<(String, String)> {
+    let project = &context.project;
+    let keys = &context.keys;
+    let said = |name: &str| running.and_then(|running| running.get(name)).and_then(Value::as_str).map(str::to_owned);
+    let api = said("api").unwrap_or_else(|| api_url(project));
+    let mail = said("mail").unwrap_or_else(|| format!("http://127.0.0.1:{}", project.mail_port));
+    let mut values: Vec<(String, String)> = vec![
+        ("ANON_KEY".to_owned(), keys.anon_key.clone()),
+        ("API_URL".to_owned(), api.clone()),
+        ("DB_URL".to_owned(), context.db_url.clone()),
+        ("JWT_SECRET".to_owned(), keys.jwt_secret.clone()),
+        ("PUBLISHABLE_KEY".to_owned(), keys.publishable.first().cloned().unwrap_or_default()),
+        ("SECRET_KEY".to_owned(), keys.secret.first().cloned().unwrap_or_default()),
+        ("SERVICE_ROLE_KEY".to_owned(), keys.service_role_key.clone()),
+    ];
+    // The S3 protocol of Storage : its address and the project's access keys, with Supabase's names.
+    let s3 = super::s3::keys(context);
+    values.push(("S3_PROTOCOL_ACCESS_KEY_ID".to_owned(), s3.access_key_id));
+    values.push(("S3_PROTOCOL_ACCESS_KEY_SECRET".to_owned(), s3.secret_access_key));
+    values.push(("S3_PROTOCOL_REGION".to_owned(), super::s3::REGION.to_owned()));
+    values.push(("STORAGE_S3_URL".to_owned(), format!("{api}/storage/v1/s3")));
+    // GraphQL (pg_graphql) : the address the gateway of Supabase gives it.
+    values.push(("GRAPHQL_URL".to_owned(), format!("{api}{}", super::graphql::PATH)));
+    if supabase_names {
+        values.push(("FUNCTIONS_URL".to_owned(), format!("{api}/functions/v1")));
+        values.push(("MAILPIT_URL".to_owned(), mail));
+        values.push(("REST_URL".to_owned(), format!("{api}/rest/v1")));
+    } else {
+        values.push(("MAIL_URL".to_owned(), mail));
+        values.push((
+            "PANEL_URL".to_owned(),
+            said("panel").unwrap_or_else(|| format!("http://127.0.0.1:{}", project.panel_port)),
+        ));
+        values.push(("PROJECT".to_owned(), project.name.clone()));
+        values.push(("FOLDER".to_owned(), context.folder.to_string_lossy().into_owned()));
+        if let Some(socket) = said("socket") {
+            values.push(("SOCKET".to_owned(), socket));
+        }
+        if let Some(pid) = running.and_then(|running| running.get("pid")).and_then(Value::as_u64) {
+            values.push(("PID".to_owned(), pid.to_string()));
+        }
+        values.push(("RUNNING".to_owned(), running.is_some().to_string()));
+    }
+    values.sort();
+    values
+}
+
+/// The values as `-o env` (`NAME="value"`), `-o json`, or as lines for a person (`pretty`, the default).
+#[must_use]
+pub fn format_status(values: &[(String, String)], output: &str) -> String {
+    match output {
+        "env" => values.iter().map(|(name, value)| format!("{name}={}\n", Value::String(value.clone()))).collect(),
+        "json" => {
+            let object: Map<String, Value> =
+                values.iter().map(|(name, value)| (name.clone(), Value::String(value.clone()))).collect();
+            format!("{}\n", serde_json::to_string_pretty(&Value::Object(object)).unwrap_or_default())
+        }
+        _ => {
+            let width = values.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+            values.iter().map(|(name, value)| format!("{:>width$} : {value}\n", name.replace('_', " "))).collect()
+        }
+    }
+}
+
+/// The TypeScript types of the database, as `supabase gen types typescript --schema …` writes them.
+///
+/// # Errors
+///
+/// When the database can not be read.
+pub async fn gen_types(context: &Context, schemas: &[String]) -> Result<String, String> {
+    let schemas: Vec<String> = if schemas.is_empty() { vec!["public".to_owned()] } else { schemas.to_vec() };
+    let cache = context.read_schema_cache(&schemas).await.map_err(|error| error.message)?;
+    Ok(am_supabase::rest::types_ts::database_types(&cache, &schemas))
+}
+
+/// A Redis named by a URL (`redis://[:password@]host[:port]`), as the engine's settings name it
+/// (`am__redisInternal`). `None` for a text which is no such URL.
+#[must_use]
+pub fn redis_setting(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("redis://")?;
+    let rest = rest.split(['/', '?']).next().unwrap_or_default();
+    let (credentials, address) =
+        rest.rsplit_once('@').map_or(("", rest), |(credentials, address)| (credentials, address));
+    let password = credentials.split_once(':').map_or(credentials, |(_, password)| password);
+    let (host, port) = match address.rsplit_once(':') {
+        Some((host, port)) => (host, port.parse::<u16>().ok()?),
+        None => (address, 6379),
+    };
+    let host = if host.is_empty() { "127.0.0.1" } else { host };
+    let password = am_supabase::rest::parse::decode(password);
+    Some(json!({ "nodes": [{ "host": host, "port": port, "pass": password }] }).to_string())
+}
+
+/// The secrets of the engine of a project (`passCommunication`, `passJWT`, `passDBEncryptDecrypt`) : made at the first
+/// start, kept in `data/engine.secrets.json` (its owner alone reads it).
+///
+/// # Errors
+///
+/// When the file can not be read or written.
+pub fn engine_secrets(folder: &Path) -> std::io::Result<Vec<(String, String)>> {
+    let path = folder.join("data").join("engine.secrets.json");
+    let names = ["passCommunication", "passJWT", "passDBEncryptDecrypt"];
+    let kept: Map<String, Value> =
+        std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    let mut secrets = kept.clone();
+    for name in names {
+        if secrets.get(name).and_then(Value::as_str).is_none_or(str::is_empty) {
+            // 32 characters : `passDBEncryptDecrypt` is a key of AES-256.
+            secrets.insert(name.to_owned(), Value::String(uuid::Uuid::new_v4().simple().to_string()));
+        }
+    }
+    if secrets != kept {
+        std::fs::create_dir_all(folder.join("data"))?;
+        write_private(
+            &path,
+            &format!("{}\n", serde_json::to_string_pretty(&Value::Object(secrets.clone())).unwrap_or_default()),
+        )?;
+    }
+    Ok(names
+        .iter()
+        .filter_map(|name| {
+            secrets.get(*name).and_then(Value::as_str).map(|value| (format!("am__{name}"), value.to_owned()))
+        })
+        .collect())
+}
+
+/// The settings the engine of a project runs with, as variables of its environment : its folder, its ports, its own
+/// store (SQLite in `data/`), its Redis, its secrets. `redis` is the setting of the Redis it uses.
+#[must_use]
+pub fn engine_settings(
+    folder: &Path,
+    project: &Project,
+    redis: &str,
+    secrets: &[(String, String)],
+) -> Vec<(String, String)> {
+    let data = folder.join("data");
+    let mut settings = vec![
+        ("am__project".to_owned(), folder.to_string_lossy().into_owned()),
+        ("am__port".to_owned(), project.port.to_string()),
+        ("am__adminPanel__port".to_owned(), project.panel_port.to_string()),
+        // The admin panel reaches the engine on its port, by the host the browser used.
+        ("BE_HOST_PORT".to_owned(), format!("http://__ip_address__:{}", project.port)),
+        ("am__dataStore".to_owned(), format!("sqlite:{}", data.join("api_maker.db").to_string_lossy())),
+        ("am__redisInternal".to_owned(), redis.to_owned()),
+        // What is kept for a while goes to the same Redis : the cached answers of the APIs, and the keys of the code
+        // (`g.sys.cache`). Without it nothing is kept, and the code is told of nothing.
+        ("am__redisExternal".to_owned(), redis.to_owned()),
+    ];
+    // The admin panel of the package (`admin-panel/` next to the program), served on its port. A program built from
+    // the sources has none : its port then stays closed.
+    if let Some(panel) = panel_of_the_package() {
+        settings.push(("am__adminPanel__folder".to_owned(), panel.to_string_lossy().into_owned()));
+    }
+    settings.extend(secrets.iter().cloned());
+    settings
+}
+
+/// The `admin-panel` folder next to the running program, when it holds the panel.
+fn panel_of_the_package() -> Option<std::path::PathBuf> {
+    let folder = std::env::current_exe().ok()?.parent()?.join("admin-panel");
+    folder.join("index.html").is_file().then_some(folder)
+}
+
+/// `api_maker/config.toml` as `init` writes it : the name and the ports of the Supabase project kept, so `.env` needs
+/// no change.
+#[must_use]
+pub fn config_toml(name: &str, supabase: Option<&Project>) -> String {
+    let (port, panel_port, mail_port) =
+        supabase.map_or((48246, 4626, 54324), |project| (project.port, project.panel_port, project.mail_port));
+    let from = if supabase.is_some() {
+        "# The settings of supabase/ (config.jsonc or config.toml) are the defaults : what is written here wins.\n"
+    } else {
+        ""
+    };
+    format!(
+        "# API Maker : the settings of this project (https://docs.apimaker.dev).\n{from}\
+[project]\nname = {}\nadmin_path = \"admin\"\n\n\
+[api]\nport = {port}\npanel_port = {panel_port}\n# sum(), avg(), count() in `select` of /rest/v1 : off on Supabase unless it was turned on.\n# aggregates = true\n\n\
+[db]\n# An existing PostgreSQL (a Supabase database, any other), or one in Docker : docker = true\nurl = \"env(SUPABASE_DB_URL)\"\n\n\
+[redis]\n# A Redis of this machine, or one in Docker : docker = true\nurl = \"env(REDIS_URL)\"\n\n\
+[mail]\n# The mail catcher (Mailpit's API) keeps every mail and SMS of sign-in : on your machine, nothing else has to be set.\n# Before people use the app on the Internet, send them with your own provider :\n#   npx api-maker hook new send-email --provider=resend\n#   npx api-maker hook new send-sms --provider=twilio\nport = {mail_port}\n",
+        Value::String(name.to_owned())
+    )
+}
+
+/// `api_maker/.gitignore` : what the engine keeps for itself on this machine.
+pub const GITIGNORE: &str = "# Written by API Maker : what the engine keeps for itself on this machine.\n.run/\ndata/\n.env.secrets\nedge_functions/.env\n";
+
+/// `api_maker/AGENTS.md` : project mode, for AI coding assistants.
+pub const AGENTS_MD: &str = "# API Maker project mode
+
+This folder is the API Maker project of the app : the engine answers Supabase's APIs (`/rest/v1`, `/auth/v1`,
+`/storage/v1`, `/realtime/v1`, `/functions/v1`) for it, from the files here.
+
+- `config.toml` : the settings of the project. Those of `../supabase/` (`config.jsonc` or `config.toml`) are the defaults.
+- `src/` : every item of the project as files (migration scripts, hooks, custom APIs, schedulers, WebSocket events,
+  groups). The files are the truth : the engine reads them at start and when they change ; a save in the admin panel
+  is written back here.
+- `edge_functions/` : the Edge Functions, served at `/functions/v1/<name>`, run by Deno. They are not custom APIs : the
+  admin panel shows them in its Supabase section.
+- `types/database.types.ts` : the types of the database, as `supabase gen types typescript` writes them.
+- `reports/import.md` : what the importer converted from `../supabase/`, kept, or wants a person to look at.
+- `.run/` and `data/` are the engine's own (not committed).
+
+Commands (put `npx api-maker` in front of a Supabase command) :
+
+- `npx api-maker supabase import --convert-only` writes this folder again from `../supabase/` (`--dry-run` : the
+  report only). `npx api-maker supabase import` is the whole move (a restore point, the database copied ; `--plan`
+  first), `npx api-maker supabase restore` goes back.
+- `npx api-maker supabase status -o env` prints the URLs and keys with Supabase's names.
+- `npx api-maker supabase gen types typescript` prints the `Database` type.
+- `npx api-maker dev` runs the engine in the foreground ; `npx api-maker project start` / `stop` in the background.
+- `npx api-maker doctor` checks the machine, the ports and this folder.
+- `npx api-maker hook new send-email --provider=resend` (or `send-sms --provider=twilio`) : the mails and SMS of sign-in
+  go out with your own provider. On a developer's machine the mail catcher keeps them, nothing has to be set.
+
+Code keeps using supabase-js (or API Maker's JavaScript client, the same client) against `SUPABASE_URL`.
+";
+
+/// Writes a file only its owner reads.
+pub(crate) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    std::io::Write::write_all(&mut file, text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context() -> (tempfile::TempDir, Context) {
+        let app = tempfile::tempdir().unwrap();
+        let own = app.path().join("api_maker");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(app.path().join("supabase.toml.unused"), "").unwrap();
+        std::fs::create_dir_all(app.path().join("supabase")).unwrap();
+        std::fs::write(
+            app.path().join("supabase").join("config.toml"),
+            "project_id = \"teamboard\"\n[api]\nport = 54321\n",
+        )
+        .unwrap();
+        std::fs::write(
+            own.join("config.toml"),
+            "[db]\nurl = \"postgresql://postgres:postgres@127.0.0.1:54322/postgres\"\n",
+        )
+        .unwrap();
+        let context = Context::of_folder(&own, &|_| None).unwrap();
+        (app, context)
+    }
+
+    #[test]
+    fn status_prints_supabase_names() {
+        let (_app, context) = context();
+        let values = status_values(&context, None, true);
+        let names: Vec<&str> = values.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "ANON_KEY",
+                "API_URL",
+                "DB_URL",
+                "FUNCTIONS_URL",
+                "GRAPHQL_URL",
+                "JWT_SECRET",
+                "MAILPIT_URL",
+                "PUBLISHABLE_KEY",
+                "REST_URL",
+                "S3_PROTOCOL_ACCESS_KEY_ID",
+                "S3_PROTOCOL_ACCESS_KEY_SECRET",
+                "S3_PROTOCOL_REGION",
+                "SECRET_KEY",
+                "SERVICE_ROLE_KEY",
+                "STORAGE_S3_URL"
+            ]
+        );
+        let env = format_status(&values, "env");
+        assert!(env.contains("STORAGE_S3_URL=\"http://127.0.0.1:54321/storage/v1/s3\"\n"), "{env}");
+        assert!(env.contains("GRAPHQL_URL=\"http://127.0.0.1:54321/graphql/v1\"\n"), "{env}");
+        assert!(env.contains("S3_PROTOCOL_REGION=\"local\"\n"), "{env}");
+        // The local keys of the Supabase CLI : what the project's .env already holds.
+        assert!(env.contains("API_URL=\"http://127.0.0.1:54321\"\n"), "{env}");
+        assert!(env.contains("PUBLISHABLE_KEY=\"sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH\"\n"), "{env}");
+        assert!(env.contains("JWT_SECRET=\"super-secret-jwt-token-with-at-least-32-characters-long\"\n"), "{env}");
+        assert!(env.contains("MAILPIT_URL=\"http://127.0.0.1:54324\"\n"));
+        let json: Value = serde_json::from_str(&format_status(&values, "json")).unwrap();
+        assert_eq!(json["REST_URL"], "http://127.0.0.1:54321/rest/v1");
+        // A running engine says where it answers.
+        let running =
+            json!({ "api": "http://127.0.0.1:60000", "mail": "http://127.0.0.1:60004", "pid": 7, "socket": "/s" });
+        let values = status_values(&context, Some(&running), false);
+        let value = |name: &str| values.iter().find(|(found, _)| found == name).map(|(_, value)| value.as_str());
+        assert_eq!(value("API_URL"), Some("http://127.0.0.1:60000"));
+        assert_eq!(value("PID"), Some("7"));
+        assert_eq!(value("SOCKET"), Some("/s"));
+        assert_eq!(value("RUNNING"), Some("true"));
+        assert!(format_status(&values, "pretty").contains("API URL : http://127.0.0.1:60000"));
+    }
+
+    #[test]
+    fn engine_json_is_written_for_its_owner_alone() {
+        let (_app, context) = context();
+        let value = engine_json(&context, 42, "4.9.0", "token", None);
+        assert_eq!(value["api"], "http://127.0.0.1:54321");
+        assert_eq!(value["keys"]["publishable"], "sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH");
+        write_engine_json(&context.folder, &value).unwrap();
+        assert_eq!(read_engine_json(&context.folder).unwrap()["pid"], 42);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(engine_json_path(&context.folder)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn sockets_have_a_short_path() {
+        let short = Path::new("/srv/app/api_maker");
+        assert_eq!(socket_path(short), PathBuf::from("/srv/app/api_maker/.run/engine.sock"));
+        let long = PathBuf::from(format!("/{}/api_maker", "a".repeat(120)));
+        let made = socket_path(&long);
+        assert!(made.as_os_str().len() < 104, "{}", made.display());
+        assert_eq!(made, socket_path(&long));
+        assert!(made.to_string_lossy().ends_with(".sock"));
+    }
+
+    #[test]
+    fn redis_urls_become_the_setting_of_the_engine() {
+        let setting = |url: &str| {
+            redis_setting(url).map(|text| serde_json::from_str::<Value>(&text).unwrap()["nodes"][0].clone())
+        };
+        assert_eq!(setting("redis://127.0.0.1:6391"), Some(json!({ "host": "127.0.0.1", "port": 6391, "pass": "" })));
+        assert_eq!(
+            setting("redis://:s%40cret@cache.local"),
+            Some(json!({ "host": "cache.local", "port": 6379, "pass": "s@cret" }))
+        );
+        assert_eq!(
+            setting("redis://user:pw@10.0.0.2:7000/2"),
+            Some(json!({ "host": "10.0.0.2", "port": 7000, "pass": "pw" }))
+        );
+        assert_eq!(redis_setting("http://x"), None);
+        assert_eq!(redis_setting("redis://host:port"), None);
+    }
+
+    #[test]
+    fn what_is_kept_for_a_while_goes_to_the_redis_of_the_project() {
+        let (_app, context) = context();
+        let redis = redis_setting("redis://127.0.0.1:6391").unwrap();
+        let settings = engine_settings(&context.folder, &context.project, &redis, &[]);
+        for name in ["am__redisInternal", "am__redisExternal"] {
+            assert!(settings.contains(&(name.to_owned(), redis.clone())), "{name} : {settings:?}");
+        }
+    }
+
+    #[test]
+    fn secrets_are_made_once_and_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let first = engine_secrets(folder.path()).unwrap();
+        assert_eq!(first.len(), 3);
+        assert!(first.iter().all(|(name, value)| name.starts_with("am__pass") && value.len() == 32));
+        assert_eq!(engine_secrets(folder.path()).unwrap(), first);
+    }
+
+    #[test]
+    fn init_writes_the_name_and_the_ports_of_the_supabase_project() {
+        let (_app, context) = context();
+        let text = config_toml("teamboard", Some(&context.project));
+        assert!(text.contains("name = \"teamboard\""));
+        assert!(text.contains("port = 54321"));
+        assert!(text.contains("panel_port = 54323"));
+        // What init writes is read back as the same project.
+        let project = Project::read(Some(&text), None, &|_| Some("postgresql://x@127.0.0.1/db".to_owned())).unwrap();
+        assert_eq!((project.name.as_str(), project.port, project.panel_port), ("teamboard", 54321, 54323));
+        let settings =
+            engine_settings(&context.folder, &context.project, "{}", &[("am__passJWT".to_owned(), "x".to_owned())]);
+        let setting = |name: &str| settings.iter().find(|(found, _)| found == name).map(|(_, value)| value.clone());
+        assert_eq!(setting("am__port").as_deref(), Some("54321"));
+        assert_eq!(
+            setting("BE_HOST_PORT").as_deref(),
+            Some("http://__ip_address__:54321"),
+            "the panel finds the engine"
+        );
+        // A test program has no admin-panel/ next to it : no folder is named, the panel's port stays closed.
+        assert_eq!(setting("am__adminPanel__folder"), None);
+        assert!(setting("am__dataStore").unwrap().ends_with("api_maker/data/api_maker.db"));
+        assert_eq!(setting("am__passJWT").as_deref(), Some("x"));
+    }
+}

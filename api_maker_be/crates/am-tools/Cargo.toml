@@ -1,0 +1,45 @@
+[package]
+name = "am-tools"
+description = "The program am_tools : what the server needs only when code is saved or a page of the admin panel asks for it — the compiler and the parser of TypeScript (swc), the declarations of TypeScript, quicktype, postman-code-generators, the audit of packages and the encoders of images — in a process of its own, which the server starts when it needs it and ends when it is idle."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "am_tools"
+path = "src/main.rs"
+
+# The bundles in assets/ are written by tools/js/bundle_js_libraries.mjs from the packages of tools/package.json
+# (assets/versions.json). `tests/node_vectors.rs` holds what the libraries answer in Node.js.
+[dependencies]
+# What is asked and answered.
+am-tools-client = { workspace = true }
+# The compiler of TypeScript (swc) and the declarations of TypeScript (the compiler of TypeScript run by QuickJS).
+am-tsc = { workspace = true }
+# What the server is told of code (lean code, pre-hooks, schemas), read with the parser of swc.
+am-parse = { workspace = true }
+am-code = { workspace = true }
+# The encoders of images.
+am-images = { workspace = true, features = ["codec"] }
+# The version am-tsc and am-jslib run their engines with.
+rquickjs = { version = "=0.14.0", default-features = false }
+brotli = { workspace = true }
+mimalloc = { workspace = true }
+parking_lot = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+# The images of the tests.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[lints]
+workspace = true

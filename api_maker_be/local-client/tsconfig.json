@@ -1,0 +1,24 @@
+{
+    "$schema": "https://json.schemastore.org/tsconfig",
+    "compilerOptions": {
+        "target": "es2021",
+        "module": "CommonJS",
+        "lib": [
+            "ES2021",
+            "DOM"
+        ],
+        "moduleResolution": "Bundler",
+        "strict": false,
+        "types": [
+            "node",
+            "jest"
+        ],
+        "useDefineForClassFields": false,
+        "skipLibCheck": true,
+        "pretty": true,
+        "noEmit": true
+    },
+    "exclude": [
+        "node_modules"
+    ]
+}

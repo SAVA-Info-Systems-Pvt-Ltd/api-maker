@@ -1,0 +1,215 @@
+<div class="kit-page as-page" data-test="active-sessions">
+    <!-- What the page is, and its actions -->
+    <div class="kit-bar">
+        <div class="kit-bar__title">
+            <span class="as-bar-ico" aria-hidden="true"><i class="fas fa-laptop-house"></i></span>
+            <span>Active Sessions</span>
+        </div>
+        <span class="kit-fact" *ngIf="page" data-test="as-scope"><i class="fas fa-fw" [ngClass]="scopeIcon"></i> {{ scopeText }}</span>
+        <div class="kit-bar__tools">
+            <button type="button" class="btn btn-outline-danger btn-sm" *ngIf="otherSessions" (click)="endOthers()" [disabled]="!!busy" data-test="as-end-others"
+                    pTooltip="Every other browser and program signed in as you must sign in again" tooltipPosition="bottom">
+                <i class="fas fa-sign-out-alt fa-fw"></i> Sign out other sessions ({{ otherSessions }})
+            </button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" (click)="load()" [disabled]="loading" data-test="as-refresh">
+                <i class="fas fa-sync-alt text-info fa-fw"></i> Refresh
+            </button>
+        </div>
+    </div>
+
+    <div class="dlg-note dlg-note--bad" *ngIf="loadError" role="alert" data-test="as-error">
+        <i class="fas fa-exclamation-triangle fa-fw"></i><span>{{ loadError }}</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary ml-2" (click)="load()"><i class="fas fa-sync-alt fa-fw"></i> Try again</button>
+    </div>
+
+    <div class="as-loading" *ngIf="loading && !page"><p-progressSpinner styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner></div>
+
+    <ng-container *ngIf="page">
+        <!-- The numbers at a glance -->
+        <div class="kit-tiles" data-test="as-tiles">
+            <div class="kit-tile" data-test="as-tile-active" pTooltip="Sessions with a tab of the panel open now" tooltipPosition="bottom">
+                <div class="kit-tile__ico kit-tone--ok"><i class="fas fa-laptop"></i></div>
+                <div>
+                    <div class="kit-tile__value">{{ numbers.active }}</div>
+                    <div class="kit-tile__label">active sessions</div>
+                </div>
+            </div>
+            <div class="kit-tile" *ngIf="showsPeople" data-test="as-tile-people">
+                <div class="kit-tile__ico kit-tone--brand"><i class="fas fa-users"></i></div>
+                <div>
+                    <div class="kit-tile__value">{{ numbers.people }}</div>
+                    <div class="kit-tile__label">people signed in</div>
+                </div>
+            </div>
+            <div class="kit-tile" data-test="as-tile-attention">
+                <div class="kit-tile__ico" [ngClass]="numbers.attention ? 'kit-tone--warn' : 'kit-tone--muted'"><i class="fas fa-exclamation-triangle"></i></div>
+                <div>
+                    <div class="kit-tile__value">{{ numbers.attention }}</div>
+                    <div class="kit-tile__label">from a new device or IP</div>
+                </div>
+            </div>
+            <div class="kit-tile" data-test="as-tile-inactive">
+                <div class="kit-tile__ico kit-tone--muted"><i class="fas fa-history"></i></div>
+                <div>
+                    <div class="kit-tile__value">{{ numbers.inactive }}</div>
+                    <div class="kit-tile__label">inactive sessions<ng-container *ngIf="numbers.idle"> · {{ numbers.idle }} still signed in</ng-container></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- The sessions, in two tabs -->
+        <div class="card am-page-bottom as-tabs" data-test="as-tabs-card">
+            <div class="card-header kit-head">
+                <div class="dlg-seg dlg-seg--tabs" role="tablist" aria-label="Sessions">
+                    <button type="button" class="dlg-seg__btn" role="tab" [class.is-on]="tab === 'active'" [attr.aria-selected]="tab === 'active'"
+                            (click)="show('active')" data-test="as-tab-active">
+                        <i class="fas fa-circle fa-fw as-tab-ico as-tab-ico--on" aria-hidden="true"></i> Active
+                        <span class="dlg-seg__count">{{ page.active.length }}</span>
+                    </button>
+                    <button type="button" class="dlg-seg__btn" role="tab" [class.is-on]="tab === 'inactive'" [attr.aria-selected]="tab === 'inactive'"
+                            (click)="show('inactive')" data-test="as-tab-inactive">
+                        <i class="fas fa-history fa-fw as-tab-ico" aria-hidden="true"></i> Inactive
+                        <span class="dlg-seg__count">{{ page.inactive.length }}</span>
+                    </button>
+                </div>
+                <div class="kit-head__tools">
+                    <button type="button" class="btn btn-outline-danger btn-sm" *ngIf="chosen && mayEndChosen && tab === 'active' && chosenSessions"
+                            (click)="endPerson()" [disabled]="!!busy" data-test="as-end-person">
+                        <i class="fas fa-user-slash fa-fw"></i> Sign out {{ chosenIsMe ? 'all your sessions' : chosen.name + ' everywhere' }}
+                    </button>
+                </div>
+            </div>
+
+            <div class="card-body p-0">
+                <p-table [value]="rows" [filters]="filters" (onFilter)="onFilter($event)" [rowTrackBy]="trackSession" dataKey="id"
+                         styleClass="p-datatable-striped g-table g-table--fixed" [tableStyle]="{ 'min-width': '60rem' }" data-test="as-table">
+                    <ng-template pTemplate="header">
+                        <tr>
+                            <th class="g-col-index">#</th>
+                            <th>Device</th>
+                            <th *ngIf="showsPeople" style="width: 20%;">Person</th>
+                            <th style="width: 16%;">Signed in</th>
+                            <th style="width: 15%;">{{ tab === 'active' ? 'Last active' : 'Last used' }}</th>
+                            <th *ngIf="tab === 'active'" style="width: 9%;">Open tabs</th>
+                            <th *ngIf="tab === 'active'" style="width: 11%;">Ends</th>
+                            <th *ngIf="tab === 'inactive'" style="width: 20%;">Status</th>
+                            <th class="g-col-tight" style="width: 44px;"></th>
+                        </tr>
+                        <tr data-test="as-filters">
+                            <th class="g-col-index"></th>
+                            <th><p-columnFilter type="text" field="findDevice" matchMode="contains" [showMenu]="false" [showClearButton]="false" placeholder="Find a browser or system" data-test="as-find-device"></p-columnFilter></th>
+                            <th *ngIf="showsPeople">
+                                <p-dropdown *ngIf="people.length > 1" [options]="people" [(ngModel)]="person" (onChange)="pick()"
+                                            placeholder="Everybody" [showClear]="true" [filter]="people.length > 8" filterBy="label"
+                                            appendTo="body" styleClass="w-100" ariaLabel="Person" class="as-person" data-test="as-person"></p-dropdown>
+                            </th>
+                            <th><p-columnFilter type="text" field="findIp" matchMode="contains" [showMenu]="false" [showClearButton]="false" placeholder="Find an IP" data-test="as-find-ip"></p-columnFilter></th>
+                            <th></th>
+                            <th *ngIf="tab === 'active'"></th>
+                            <th></th>
+                            <th class="g-col-tight"></th>
+                        </tr>
+                    </ng-template>
+                    <ng-template pTemplate="body" let-session let-i="rowIndex">
+                        <tr class="g-row--still" [class.as-row--current]="session.current" [attr.data-test]="'as-row-' + session.id">
+                            <td class="g-col-index"><span class="g-index">{{ i + 1 }}</span></td>
+                            <td>
+                                <div class="as-device">
+                                    <span class="as-device__ico" [class.is-current]="session.current" aria-hidden="true">
+                                        <i [ngClass]="deviceIcon(session)"></i>
+                                    </span>
+                                    <span class="as-device__text">
+                                        <span class="g-cell">
+                                            <i class="as-browser" [ngClass]="browserIcon(session.browser)" aria-hidden="true"></i>
+                                            <span class="g-name" [attr.title]="session.userAgent">{{ deviceText(session) }}</span>
+                                            <span class="g-chip g-chip--success" *ngIf="session.current" data-test="as-this-device">This device</span>
+                                        </span>
+                                        <span class="g-chips as-marks" *ngIf="marksOf(session).length">
+                                            <span *ngFor="let mark of marksOf(session); trackBy: trackMark" class="g-chip" [ngClass]="'g-chip--' + markTone(mark)"
+                                                  [pTooltip]="mark.tip" tooltipPosition="top" [attr.data-test]="'as-mark-' + mark.id">{{ mark.text }}</span>
+                                        </span>
+                                    </span>
+                                </div>
+                            </td>
+                            <td *ngIf="showsPeople">
+                                <div class="as-stack">
+                                    <span class="g-cell">
+                                        <span class="g-name">{{ session.user === page.me ? 'You' : session.name }}</span>
+                                        <span class="g-chip g-chip--muted">{{ roleText(session.userType) }}</span>
+                                    </span>
+                                    <span class="g-sub" [attr.title]="session.email">{{ session.account ? session.account + ' · ' : '' }}{{ session.email }}</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="as-stack">
+                                    <span class="g-date" [attr.title]="dateText(session.createdAt)">{{ agoText(session.createdAt, now) }}</span>
+                                    <span class="g-sub" [attr.title]="methodText(session.method)">
+                                        <span class="g-mono">{{ session.ip || 'unknown IP' }}</span>
+                                        <ng-container *ngIf="networkText(session.ipNetwork)"> · {{ networkText(session.ipNetwork) }}</ng-container>
+                                    </span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="as-stack">
+                                    <span class="g-date" [attr.title]="dateText(session.lastSeenAt)">{{ agoText(session.lastSeenAt, now) }}</span>
+                                    <span class="g-sub">
+                                        <span class="g-mono">{{ session.lastIp || session.ip }}</span>
+                                        <ng-container *ngIf="session.refreshes"> · renewed {{ session.refreshes }}×</ng-container>
+                                    </span>
+                                </div>
+                            </td>
+                            <td *ngIf="tab === 'active'">
+                                <span class="g-cell" [pTooltip]="'Tabs of the panel open with this session now'" tooltipPosition="top">
+                                    <span class="g-dot g-dot--on"></span>
+                                    <span data-test="as-tabs">{{ tabsText(session.tabs) }}</span>
+                                </span>
+                            </td>
+                            <td *ngIf="tab === 'active'">
+                                <span class="g-date" [attr.title]="'Its tokens run out on ' + dateText(session.validUntil) + '. The panel renews them while it is open.'">{{ inText(session.validUntil, now) }}</span>
+                            </td>
+                            <td *ngIf="tab === 'inactive'">
+                                <div class="as-stack">
+                                    <span class="g-cell">
+                                        <span class="g-dot" [ngClass]="session.state === 'idle' ? 'g-dot--warn' : session.state === 'expired' ? 'g-dot--off' : 'g-dot--danger'"></span>
+                                        <span class="as-reason" data-test="as-reason">{{ reasonText(session, page.me) }}</span>
+                                    </span>
+                                    <span class="g-sub" *ngIf="session.state === 'idle'" data-test="as-idle-note"
+                                          [attr.title]="'Its tokens run out on ' + dateText(session.validUntil) + '. Sign it out to end it now.'">Still signed in · ends {{ inText(session.validUntil, now) }}</span>
+                                    <span class="g-date" *ngIf="session.state !== 'idle' && session.endedAt" [attr.title]="dateText(session.endedAt)">{{ agoText(session.endedAt, now) }}</span>
+                                </div>
+                            </td>
+                            <td class="g-col-tight">
+                                <div class="g-actions">
+                                    <span class="g-slot">
+                                        <button *ngIf="stands(session)" type="button" class="g-action as-sign-out" [class.g-action--danger]="!session.current"
+                                                (click)="end(session)" [disabled]="busy === session.id" [attr.data-test]="'as-end-' + session.id"
+                                                [pTooltip]="session.current ? 'Sign out of this browser' : 'Sign out this session'" tooltipPosition="left"
+                                                [attr.aria-label]="session.current ? 'Sign out of this browser' : 'Sign out this session'">
+                                            <i class="fas fa-sign-out-alt fa-fw"></i>
+                                        </button>
+                                    </span>
+                                </div>
+                            </td>
+                        </tr>
+                    </ng-template>
+                    <ng-template pTemplate="emptymessage">
+                        <tr class="g-row--still">
+                            <td [attr.colspan]="columns">
+                                <div class="g-empty" data-test="as-empty">
+                                    <ng-container *ngIf="filtered">No session matches the filters.</ng-container>
+                                    <ng-container *ngIf="!filtered && tab === 'active'">No session has a tab of the panel open.</ng-container>
+                                    <ng-container *ngIf="!filtered && tab === 'inactive'">No inactive session.</ng-container>
+                                </div>
+                            </td>
+                        </tr>
+                    </ng-template>
+                </p-table>
+            </div>
+            <div class="as-foot">
+                <span *ngIf="page.silentServers" data-test="as-silent"><i class="fas fa-exclamation-triangle fa-fw text-warning"></i> {{ page.silentServers }} server{{ page.silentServers === 1 ? '' : 's' }} did not answer. Their open tabs are not counted.</span>
+                <span *ngIf="page.more" data-test="as-more"><i class="fas fa-info-circle fa-fw"></i> Each tab shows the latest 500 sessions. Choose a person to see theirs.</span>
+                <span class="ml-auto">Ended sessions stay here {{ page.keptDays }} days. Then they are removed.</span>
+            </div>
+        </div>
+    </ng-container>
+</div>

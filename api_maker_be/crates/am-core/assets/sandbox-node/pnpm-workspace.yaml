@@ -1,0 +1,14 @@
+nodeLinker: hoisted
+
+minimumReleaseAge: 0
+
+# Trusted internal package; exempt from the minimumReleaseAge supply-chain policy.
+minimumReleaseAgeExclude:
+    - '@sava-info-systems/json-sql-builder2'
+
+allowBuilds:
+    "postman-code-generators": false
+    "@swc/core": false
+    "cpu-features": false
+    "protobufjs": false
+    "ssh2": false

@@ -1,0 +1,15 @@
+{
+  "count": null,
+  "data": [
+    {
+      "name": "Comet",
+      "slug": "comet"
+    },
+    {
+      "name": "Rocket",
+      "slug": "rocket"
+    }
+  ],
+  "error": null,
+  "status": 200
+}

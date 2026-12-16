@@ -1,0 +1,243 @@
+<!--
+    Slide-over detail. Mounted on first open and then kept in the DOM (see the component doc): closing
+    slides it off screen instead of destroying the Monaco iframes inside it.
+-->
+<ng-container *ngIf="mounted">
+    <div class="lx-drawer-backdrop" [class.open]="open" (click)="hide()"></div>
+
+    <aside class="lx-drawer" [class.open]="open" role="dialog" aria-label="Log detail">
+        <!-- header -->
+        <div class="lx-drawer-head">
+            <span class="lx-status-dot" [class.ok]="row?.success" [class.bad]="row?.success === false"></span>
+            <div class="lx-drawer-title">
+                <div class="name" [title]="log?.apiIdentity || row?.apiIdentity">{{ log?.apiIdentity || row?.apiIdentity || row?.url || 'Log detail' }}</div>
+                <div class="sub">
+                    <span class="lx-method" [ngClass]="methodClass(row?.requestMethod)">{{ row?.requestMethod || '—' }}</span>
+                    <span class="lx-sep">·</span>
+                    <span>{{ formatTime(row?.createdAt) }}</span>
+                    <span class="lx-sep">·</span>
+                    <span [class.txt-good]="row?.success" [class.txt-crit]="row?.success === false">
+                        {{ row?.success ? 'Success' : 'Failed' }} {{ row?.statusCode }}
+                    </span>
+                </div>
+            </div>
+            <div class="spacer"></div>
+            <button type="button" class="lx-btn sm" (click)="copyAsCurl()" pTooltip="Copy this call as a cURL command" tooltipPosition="bottom">
+                <i class="fas fa-terminal"></i> cURL
+            </button>
+            <button type="button" class="lx-btn sm" (click)="copyJson()" pTooltip="Copy the whole log as JSON" tooltipPosition="bottom">
+                <i class="fas fa-copy"></i> JSON
+            </button>
+            <button type="button" class="lx-icon-btn" (click)="hide()" pTooltip="Close (Esc)" tooltipPosition="bottom">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+
+        <!-- tabs -->
+        <div class="lx-drawer-tabs">
+            <button type="button" class="lx-tab" [class.active]="activeTab === 'overview'" (click)="selectTab('overview')">
+                <i class="fas fa-info-circle"></i> Overview
+            </button>
+            <button type="button" class="lx-tab" [class.active]="activeTab === 'request'" (click)="selectTab('request')">
+                <i class="fas fa-arrow-up"></i> Request
+                <span class="lx-count" *ngIf="reqHeaders?.length">{{ reqHeaders.length }}</span>
+            </button>
+            <button type="button" class="lx-tab" [class.active]="activeTab === 'response'" (click)="selectTab('response')">
+                <i class="fas fa-arrow-down"></i> Response
+            </button>
+            <button type="button" class="lx-tab" [class.active]="activeTab === 'logs'" (click)="selectTab('logs')">
+                <i class="fas fa-terminal"></i> Console
+                <span class="lx-dot-badge" *ngIf="log?.hasConsoleLogs"></span>
+            </button>
+        </div>
+
+        <div class="lx-drawer-body">
+            <div *ngIf="loading" class="lx-drawer-loading">
+                <p-progressSpinner [style]="{ width: '34px', height: '34px' }" strokeWidth="4"></p-progressSpinner>
+                <span>Loading the full event…</span>
+            </div>
+
+            <div *ngIf="errorMessage" class="lx-empty">
+                <i class="fas fa-exclamation-triangle"></i>
+                {{ errorMessage }}
+            </div>
+
+            <ng-container *ngIf="!loading && !errorMessage">
+                <!-- ── Overview ── -->
+                <div [hidden]="activeTab !== 'overview'">
+                    <div class="lx-error-box" *ngIf="errors?.length">
+                        <div class="lx-error-head"><i class="fas fa-exclamation-circle"></i> {{ errors.length }} error(s)</div>
+                        <div class="lx-error-row" *ngFor="let e of errors">
+                            <span class="code" *ngIf="e?.code">{{ e.code }}</span>
+                            <span class="msg">{{ e?.message }}</span>
+                        </div>
+                    </div>
+
+                    <div class="lx-warn-box" *ngIf="warnings?.length">
+                        <div class="lx-error-head"><i class="fas fa-exclamation-triangle"></i> {{ warnings.length }} warning(s)</div>
+                        <div class="lx-error-row" *ngFor="let w of warnings">
+                            <span class="code" *ngIf="w?.code">{{ w.code }}</span>
+                            <span class="msg">{{ w?.message }}</span>
+                        </div>
+                    </div>
+
+                    <table class="lx-kv">
+                        <tbody>
+                        <tr>
+                            <td>URL</td>
+                            <td>
+                                <span class="lx-mono">{{ log?.url || '—' }}</span>
+                                <i class="fas fa-copy lx-copy" *ngIf="log?.url" (click)="copy(log.url, 'URL')" pTooltip="Copy"></i>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td>API</td>
+                            <td class="lx-mono">{{ log?.apiIdentity || '—' }}</td>
+                        </tr>
+                        <tr>
+                            <td>Category</td>
+                            <td>{{ categoryLabel(log?.category) }}</td>
+                        </tr>
+                        <tr>
+                            <td>Time</td>
+                            <td>{{ formatTime(log?.createdAt) }}</td>
+                        </tr>
+                        <tr>
+                            <td>Duration</td>
+                            <td>{{ fmtMs(log?.executionTimeMS) }}</td>
+                        </tr>
+                        <tr>
+                            <td>Status</td>
+                            <td>
+                                <span [class.txt-good]="log?.success" [class.txt-crit]="log?.success === false">
+                                    {{ log?.success ? 'Success' : 'Failed' }} · {{ log?.statusCode }}
+                                </span>
+                            </td>
+                        </tr>
+                        <tr *ngIf="log?.rowCount !== undefined && log?.rowCount !== null">
+                            <td>Rows returned</td>
+                            <td>{{ log?.rowCount }}</td>
+                        </tr>
+                        <tr>
+                            <td>Payload size</td>
+                            <td>in {{ fmtBytes(log?.reqSize) }} · out {{ fmtBytes(log?.resSize) }}</td>
+                        </tr>
+                        <tr>
+                            <td>Cached response</td>
+                            <td>{{ log?.isCachedResponse ? 'Yes' : 'No' }}</td>
+                        </tr>
+                        <tr>
+                            <td>API user</td>
+                            <td>{{ log?.apiUserName || '—' }} <span class="lx-muted" *ngIf="log?.apiAccessType">({{ log?.apiAccessType }})</span></td>
+                        </tr>
+                        <tr>
+                            <td>Server</td>
+                            <td class="lx-mono">{{ log?.server || '—' }}</td>
+                        </tr>
+                        <tr *ngIf="log?.clientIp">
+                            <td>Client IP</td>
+                            <td class="lx-mono">{{ log?.clientIp }}</td>
+                        </tr>
+                        <tr *ngIf="log?.userAgent">
+                            <td>User agent</td>
+                            <td class="lx-mono lx-wrap">{{ log?.userAgent }}</td>
+                        </tr>
+                        <tr *ngIf="log?.requestId">
+                            <td>Request id</td>
+                            <td>
+                                <span class="lx-mono">{{ log?.requestId }}</span>
+                                <i class="fas fa-copy lx-copy" (click)="copy(log.requestId, 'Request id')" pTooltip="Copy — search it to find every call of this request"></i>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td>Log id</td>
+                            <td class="lx-mono">{{ row?._id }}</td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- ── Request ── -->
+                <div [hidden]="activeTab !== 'request'">
+                    <div class="lx-section-title"><i class="fas fa-list"></i> Headers</div>
+                    <div class="lx-empty sm" *ngIf="!reqHeaders?.length">No request headers were recorded.</div>
+                    <table class="lx-kv lx-headers" *ngIf="reqHeaders?.length">
+                        <tbody>
+                        <tr *ngFor="let h of reqHeaders">
+                            <td class="lx-mono">{{ h.key }}</td>
+                            <td class="lx-mono lx-wrap">{{ h.value }}</td>
+                        </tr>
+                        </tbody>
+                    </table>
+
+                    <div class="lx-section-title"><i class="fas fa-link"></i> Query parameters</div>
+                    <div class="lx-editor">
+                        <app-monaco-editor (editorGenerated)="editorQueryParams = $event" [editorOptions]="editorOptionsJson"></app-monaco-editor>
+                    </div>
+
+                    <div class="lx-section-title"><i class="fas fa-file-code"></i> Body</div>
+                    <div class="lx-editor tall">
+                        <app-monaco-editor (editorGenerated)="editorReqBody = $event" [editorOptions]="editorOptionsJson"></app-monaco-editor>
+                    </div>
+                </div>
+
+                <!-- ── Response ── -->
+                <div [hidden]="activeTab !== 'response'">
+                    <div class="lx-section-title"><i class="fas fa-list"></i> Headers</div>
+                    <div class="lx-empty sm" *ngIf="!resHeaders?.length">No response headers were recorded.</div>
+                    <table class="lx-kv lx-headers" *ngIf="resHeaders?.length">
+                        <tbody>
+                        <tr *ngFor="let h of resHeaders">
+                            <td class="lx-mono">{{ h.key }}</td>
+                            <td class="lx-mono lx-wrap">{{ h.value }}</td>
+                        </tr>
+                        </tbody>
+                    </table>
+
+                    <div class="lx-section-title">
+                        <i class="fas fa-file-code"></i> Body
+                        <span class="lx-muted lx-hint" *ngIf="responseSaved">
+                            Stored only when the log profile asks for it, and always for a failure.
+                        </span>
+                    </div>
+                    <div class="lx-editor tall" *ngIf="responseSaved">
+                        <app-monaco-editor (editorGenerated)="editorResBody = $event" [editorOptions]="editorOptionsJson"></app-monaco-editor>
+                    </div>
+                    <!-- No body in the log : a message in place of an editor which would only ever be empty. -->
+                    <div class="lx-note" *ngIf="!responseSaved">
+                        <span class="lx-note-icon"><i class="fas fa-eye-slash"></i></span>
+                        <div class="lx-note-text">
+                            <div class="lx-note-title">Response body was not saved</div>
+                            <div>
+                                <b>Log Response</b> was off for {{ responseItemLabel }} when this call was logged, so its
+                                body<ng-container *ngIf="log?.resSize"> ({{ fmtBytes(log.resSize) }})</ng-container> was not kept.
+                                Turn it on in the log profile to keep the body of the next calls.
+                                <ng-container *ngIf="failureKeepsResponse">The body of a failed call is always saved.</ng-container>
+                            </div>
+                        </div>
+                        <a class="lx-btn sm" routerLink="/utility/log-profile/main" target="_blank" rel="noopener"
+                           pTooltip="Open Log Profiles in a new tab" tooltipPosition="left">
+                            <i class="fas fa-external-link-alt"></i> Log Profiles
+                        </a>
+                    </div>
+                </div>
+
+                <!-- ── Console ── -->
+                <div class="lx-tab-pane fill" [hidden]="activeTab !== 'logs'">
+                    <div class="lx-section-title"><i class="fas fa-terminal"></i> Console output</div>
+                    <div class="lx-empty sm" *ngIf="!log?.logs">This call produced no console output.</div>
+                    <!--
+                        Never removed and never `[hidden]`, only moved off screen when there is no output.
+                        This Monaco is an iframe: one mounted inside `display: none` never completes its ready
+                        handshake, so `editorGenerated` would not fire and the console text would be dropped.
+                        It is kept at its full height rather than collapsed to `0` for the same reason — an
+                        editor that lays out against a zero-height box renders nothing once it is shown again.
+                    -->
+                    <div class="lx-editor full" [class.lx-offscreen]="!log?.logs">
+                        <app-monaco-editor (editorGenerated)="editorLogs = $event" [editorOptions]="editorOptionsText"></app-monaco-editor>
+                    </div>
+                </div>
+            </ng-container>
+        </div>
+    </aside>
+</ng-container>

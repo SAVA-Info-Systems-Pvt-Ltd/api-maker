@@ -1,0 +1,201 @@
+<div aria-hidden="true" aria-labelledby="idDeploymentHookFormTitle" class="modal" id="idDeploymentHookForm" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idDeploymentHookFormTitle">
+                    <i class="fas fa-fw mr-1" [ngClass]="mode === EFormMode.ADD ? 'fa-plus text-success' : 'fa-pencil-alt text-light'"></i>
+                    {{ mode === EFormMode.ADD ? 'Add' : 'Edit' }} Deployment Hook
+                </span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- what a deployment hook is, and whether this one answers -->
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-rocket"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">Deployment hook</div>
+                        <div class="dlg-hero__sub">A call to this address pulls a branch of this project into this server, and runs its new migration scripts. Call it from a CI pipeline, or from the webhook of your Git host.</div>
+                    </div>
+                    <div class="dlg-hero__side">
+                        <span class="dlg-pill" [class.dlg-pill--on]="form.get('active').value">{{ form.get('active').value ? 'Active' : 'Not active' }}</span>
+                    </div>
+                </div>
+
+                <form [formGroup]="form" class="dlg-form dlg-form--wide" autocomplete="off">
+
+                    <!-- ===== The address and what protects it ===== -->
+                    <section class="dlg-section">
+                        <div class="dlg-title">
+                            <span class="dlg-title__ico"><i class="fas fa-link"></i></span>
+                            <span>Address</span>
+                            <span *ngIf="mode === EFormMode.ADD" class="dlg-title__note">The three values are random : keep them, or type your own</span>
+                        </div>
+
+                        <!--Hook URL-->
+                        <div class="dlg-row">
+                            <label class="dlg-label" for="idDeploymentHookUrl">Hook URL <span class="dlg-req">*</span></label>
+                            <div class="dlg-field">
+                                <input class="form-control form-control-sm font-monospaced" formControlName="hookUrl" id="idDeploymentHookUrl" name="hookUrl" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide hook url" data-dlg-focus/>
+                                <small class="dlg-hint dlg-hint--error">{{ form.get('hookUrl').hasError('pattern') ? 'Letters, digits and _ only.' : 'Hook URL is required.' }}</small>
+                                <small class="dlg-hint">The last part of the address. Letters, digits and _ only.</small>
+                            </div>
+                        </div>
+
+                        <!-- Hook Access Token -->
+                        <div class="dlg-row">
+                            <label class="dlg-label" for="idDeploymentHookToken">Hook Access Token <span class="dlg-req">*</span></label>
+                            <div class="dlg-field">
+                                <input class="form-control form-control-sm font-monospaced" formControlName="hookAccessToken" id="idDeploymentHookToken" name="hookAccessToken" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide hook access token"/>
+                                <small class="dlg-hint dlg-hint--error">{{ form.get('hookAccessToken').hasError('pattern') ? 'Letters, digits and _ only.' : 'Hook access token is required.' }}</small>
+                                <small class="dlg-hint">Sent as <span class="dlg-mono">token</span> in the address. Letters, digits and _ only.</small>
+                            </div>
+                        </div>
+
+                        <!-- Hook Secret -->
+                        <div class="dlg-row">
+                            <label class="dlg-label" for="idDeploymentHookSecret">Hook Secret <span *ngIf="mode === EFormMode.ADD" class="dlg-req">*</span></label>
+                            <div class="dlg-field">
+
+                                <!-- kept as it is -->
+                                <div *ngIf="!showPassField" class="dlg-static">
+                                    <span class="dlg-dots" aria-hidden="true">••••••••••</span>
+                                    <a (click)="showPassField = true" class="dlg-link" href="javascript:"><i class="fas fa-key"></i> Update password</a>
+                                </div>
+
+                                <div *ngIf="showPassField" class="input-group input-group-sm">
+                                    <input [type]="showPassword ? 'text' : 'password'" class="form-control form-control-sm font-monospaced" formControlName="hookSecret" id="idDeploymentHookSecret" name="hookSecret" autocomplete="new-password" spellcheck="false" placeholder="Please provide hook secret"/>
+
+                                    <span (click)="showPassword = !showPassword" (keydown.enter)="showPassword = !showPassword"
+                                          class="input-group-text input-pwd-toggle pl-3 pr-3 pt-0 pb-0 cursor-pointer" role="button" tabindex="0"
+                                          [pTooltip]="showPassword ? 'Hide the secret' : 'Show the secret'" tooltipPosition="top">
+                                        <i class="fas fa-fw" [ngClass]="showPassword ? 'fa-eye-slash' : 'fa-eye'"></i>
+                                    </span>
+                                </div>
+                                <small class="dlg-hint dlg-hint--error">Hook secret is required.</small>
+                                <small *ngIf="showPassField && mode === EFormMode.ADD" class="dlg-hint dlg-hint--warn">
+                                    <i class="fas fa-exclamation-triangle fa-fw"></i> Copy it now : once saved, it can only be replaced, not read.
+                                </small>
+                                <small *ngIf="showPassField && mode !== EFormMode.ADD" class="dlg-hint">Leave blank to keep the current secret.</small>
+                                <small *ngIf="!showPassField" class="dlg-hint">Sent as <span class="dlg-mono">secret</span> in the address. It is kept, and can not be read back.</small>
+                            </div>
+                        </div>
+
+                        <!-- URL Preview -->
+                        <div class="dlg-row">
+                            <span class="dlg-label">Final URL</span>
+                            <div class="dlg-field">
+                                <div class="dlg-url dlg-url--wrap">
+                                    <span class="dlg-url__text">{{ finalUrl }}</span>
+                                    <button type="button" class="dlg-btn" [class.is-copied]="copied" (click)="copyFinalUrl()" aria-label="Copy the address" pTooltip="Copy the address" tooltipPosition="left">
+                                        <i class="fas" [ngClass]="copied ? 'fa-check' : 'fa-copy'"></i>
+                                    </button>
+                                    <a class="dlg-btn" [href]="finalUrl" target="_blank" rel="noopener" aria-label="Open the address" pTooltip="Deployment URL : opens in a new tab" tooltipPosition="left">
+                                        <i class="fas fa-external-link-alt"></i>
+                                    </a>
+                                </div>
+                                <small class="dlg-hint">A <b>GET</b> request to it pulls the branch. Put your secret in the place of <span class="dlg-mono">YOUR_SECRET_VALUE</span>, and a branch in the place of <span class="dlg-mono">DEPLOY_FROM_BRANCH</span> (left as it is : the branch of your account).</small>
+                            </div>
+                        </div>
+
+                        <!-- Active -->
+                        <div class="dlg-row">
+                            <span class="dlg-label"></span>
+                            <div class="dlg-field">
+                                <label class="dlg-opt dlg-opt--solo">
+                                    <span class="dlg-opt__ico"><i class="fas fa-power-off"></i></span>
+                                    <span class="dlg-opt__text">
+                                        <span class="dlg-opt__name">Active</span>
+                                    </span>
+                                    <p-inputSwitch formControlName="active" name="idActive" inputId="idActive"></p-inputSwitch>
+                                </label>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- ===== How a Git host calls it ===== -->
+                    <section class="dlg-section" data-test="hook-guides">
+                        <div class="dlg-title">
+                            <span class="dlg-title__ico"><i class="fas fa-plug"></i></span>
+                            <span>Your Git host</span>
+                            <span class="dlg-title__note">The secret goes in its own field : never in the address</span>
+                        </div>
+                        <div class="dlg-seg dlg-seg--tabs" role="tablist" aria-label="Git hosts">
+                            <button type="button" class="dlg-seg__btn" role="tab" *ngFor="let one of guides; trackBy: trackGuide" [class.is-on]="guideTab === one.id" [attr.aria-selected]="guideTab === one.id" (click)="guideTab = one.id" [attr.data-test]="'hook-guide-' + one.id">
+                                <i class="fa-fw" [ngClass]="one.icon" aria-hidden="true"></i> {{ one.name }}
+                            </button>
+                        </div>
+                        <ol class="cicd-guide" data-test="hook-guide-steps">
+                            <li *ngFor="let step of guide.steps">{{ step }}</li>
+                        </ol>
+                    </section>
+
+                    <!-- ===== Who may call it ===== -->
+                    <section class="dlg-section">
+                        <div class="dlg-title">
+                            <span class="dlg-title__ico"><i class="fas fa-shield-alt"></i></span>
+                            <span>Allowed IP</span>
+                            <span *ngIf="allowedIPs?.length" class="g-count">{{ allowedIPs.length }}</span>
+                            <span class="dlg-title__note">{{ allowedIPs?.length ? 'Only these callers are answered' : 'Any caller with the token and the secret is answered' }}</span>
+                            <!-- add -->
+                            <button type="button" class="btn btn-sm btn-outline-success" (click)="addIP()" pTooltip="Add New IP" tooltipPosition="left">
+                                <i class="fas fa-plus fa-fw"></i> Add
+                            </button>
+                        </div>
+
+                        <div *ngIf="allowedIPs?.length" class="dlg-frame">
+                            <p-table [selectionMode]="'single'"
+                                     [metaKeySelection]="true"
+                                     [(selection)]="selectedAllowedIPs"
+                                     styleClass="p-datatable-striped g-table"
+                                     [dataKey]="gridKey"
+                                     [scrollable]="true"
+                                     scrollHeight="150px"
+                                     [value]="allowedIPs">
+                                <ng-template pTemplate="header">
+                                    <tr>
+                                        <th>Hook Allowed IP</th>
+                                        <th style="width: 56px;"></th>
+                                    </tr>
+                                </ng-template>
+                                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                                    <tr [pSelectableRow]="dataItem">
+                                        <td><div class="g-cell"><span class="g-name g-mono" [title]="dataItem.hookAllowedIP">{{ dataItem.hookAllowedIP }}</span></div></td>
+                                        <td>
+                                            <div class="g-actions">
+                                                <button type="button" class="g-action g-action--danger" (click)="removeIP($event, dataItem)" tooltipPosition="left" pTooltip="Permanent Delete">
+                                                    <i class="far fa-trash-alt"></i>
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </ng-template>
+                            </p-table>
+                        </div>
+
+                        <div *ngIf="!allowedIPs?.length" class="dlg-empty">
+                            <span class="dlg-empty__ico"><i class="fas fa-globe"></i></span>
+                            <div>
+                                <div class="dlg-empty__title">No allowed IP</div>
+                                <div class="dlg-empty__sub">The hook answers calls from any IP. Add IPs to allow only those callers. Recent Hits From IPs shows where the last calls came from.</div>
+                            </div>
+                        </div>
+                    </section>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button (click)="openModalRecentHItsFromIPs()" class="btn btn-sm btn-secondary dlg-foot-left" type="button" pTooltip="View recents hits from these IPs"><i class="fas fa-history text-success fa-fw"></i> Recent Hits From IPs</button>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button (click)="save()" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default>
+                    <span><i class="fas fa-save text-success fa-fw"></i> {{ mode === EFormMode.ADD ? 'Save' : 'Update' }}</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-hook-recent-hits-from-ips #recentHitsFromIPsModelC></app-hook-recent-hits-from-ips>
+<app-add-ip-model #addIpModelC></app-add-ip-model>

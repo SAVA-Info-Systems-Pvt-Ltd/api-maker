@@ -1,0 +1,164 @@
+<!-- ══════════════ Live git pull ══════════════
+     A pull is a minute or more of server side work. This says what the server is doing right now,
+     when each step started and how long it took, and stays on screen afterwards so the log can be read. -->
+<div class="gp-panel">
+
+    <div class="gp-head">
+        <span class="gp-head-icon"
+              [class.is-running]="pull.phase === 'RUNNING'"
+              [class.is-done]="pull.phase === 'DONE'"
+              [class.is-failed]="pull.phase === 'FAILED'">
+            <i class="fas fa-fw" [ngClass]="{
+                'fa-cloud-download-alt': pull.phase === 'RUNNING',
+                'fa-check': pull.phase === 'DONE',
+                'fa-exclamation-triangle': pull.phase === 'FAILED'
+            }"></i>
+        </span>
+        <div class="gp-head-text">
+            <div class="gp-title">
+                {{ pull.headline }}
+                <span *ngIf="pull.isForeign" class="gp-tag">another session</span>
+                <span *ngIf="pull.attempt > 1" class="gp-tag">attempt {{ pull.attempt }}</span>
+            </div>
+            <div class="gp-sub" [title]="pull.subHeadline">
+                {{ pull.subHeadline }}
+                <span *ngIf="pull.serverName"> · on {{ pull.serverName }}</span>
+            </div>
+        </div>
+        <div class="gp-head-meta">
+            <div class="gp-pct">{{ pull.percent }}%</div>
+            <div class="gp-clock">
+                <i class="far fa-clock fa-fw"></i> {{ pull.elapsedLabel }}
+                <!-- Some stages are quiet for a while. Saying how long is honest; a frozen looking panel is not. -->
+                <span *ngIf="pull.phase === 'RUNNING' && pull.sinceUpdateSec > 20" class="gp-stale">
+                    · quiet for {{ pull.sinceUpdateSec }}s
+                </span>
+            </div>
+        </div>
+    </div>
+
+    <div class="gp-bar">
+        <div class="gp-bar-fill"
+             [class.is-working]="pull.phase === 'RUNNING'"
+             [class.is-failed]="pull.phase === 'FAILED'"
+             [style.width.%]="pull.percent"></div>
+    </div>
+
+    <div class="gp-body">
+        <!-- Stage rail : what has happened, what is happening, what is left. -->
+        <div class="gp-timeline">
+            <div class="gp-section-title">Steps on the server</div>
+            <div class="gp-step" *ngFor="let step of pull.steps; let last = last; trackBy: trackStep"
+                 [class.is-done]="step.status === 'DONE'"
+                 [class.is-running]="step.status === 'RUNNING'"
+                 [class.is-failed]="step.status === 'FAILED'"
+                 [class.is-skipped]="step.status === 'SKIPPED'">
+                <div class="gp-step-rail">
+                    <span class="gp-step-dot">
+                        <i *ngIf="step.status === 'DONE'" class="fas fa-check"></i>
+                        <i *ngIf="step.status === 'FAILED'" class="fas fa-times"></i>
+                    </span>
+                    <span *ngIf="!last" class="gp-step-line"></span>
+                </div>
+                <div class="gp-step-body">
+                    <div class="gp-step-label" [title]="step.label">{{ step.label }}</div>
+                    <div class="gp-step-time">
+                        <span *ngIf="step.startedLabel">{{ step.startedLabel }}</span>
+                        <span *ngIf="step.durationLabel" class="gp-step-dur">{{ step.durationLabel }}</span>
+                        <span *ngIf="step.status === 'PENDING'">waiting</span>
+                        <span *ngIf="step.status === 'SKIPPED'">not run</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Detail lines, one per collection the server writes. -->
+        <div class="gp-console">
+            <div class="gp-console-bar">
+                <span class="gp-console-title"><i class="fas fa-stream fa-fw mr-1"></i> Live log</span>
+                <div class="gp-console-spacer"></div>
+                <button type="button" class="gp-mini-btn" (click)="copyLog()"
+                        pTooltip="Copy the whole log" tooltipPosition="left">
+                    <i class="far fa-copy fa-fw"></i>
+                </button>
+                <button type="button" class="gp-mini-btn" [class.is-on]="pull.follow"
+                        (click)="toggleFollow()"
+                        pTooltip="Keep the newest line in view" tooltipPosition="left">
+                    <i class="fas fa-angle-double-down fa-fw"></i> Follow
+                </button>
+            </div>
+
+            <!-- Append-only rows keyed by id, so streaming output never re-creates what is already on
+                 screen and the scroll position stays steady while it is being read. -->
+            <div class="gp-log" #logView>
+                <div class="gp-log-line" *ngFor="let line of pull.logLines; trackBy: trackLogLine"
+                     [class.is-err]="line.err" [class.is-stage]="line.stage">
+                    <span class="gp-log-time">{{ line.time }}</span>
+                    <span class="gp-log-text">{{ line.text }}</span>
+                </div>
+                <div class="gp-log-empty" *ngIf="!pull.logLines.length">Waiting for the server…</div>
+            </div>
+
+            <div class="gp-jump-wrap" *ngIf="!pull.follow">
+                <button type="button" class="gp-jump" (click)="jumpToLatest()">
+                    <i class="fas fa-arrow-down"></i>
+                    <span *ngIf="pull.unseenLines">{{ pull.unseenLines }} new ·</span> Jump to latest
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- What else the server did for the branch (an item which got a guid of its own). Said once the pull is over,
+         whatever its outcome. -->
+    <div *ngIf="pull.phase !== 'RUNNING' && pull.notes.length" class="gp-result is-warn gp-notes">
+        <i class="fas fa-history fa-fw mt-1"></i>
+        <div class="gp-notes-body">
+            <b>Items of this branch were saved with a change.</b>
+            <div *ngFor="let note of pull.notes" class="gp-notes-note">{{ note }}</div>
+        </div>
+    </div>
+
+    <!-- Outcome, once there is one. -->
+    <div *ngIf="pull.phase === 'DONE' && !pull.isForeign" class="gp-result"
+         [class.is-ok]="!pull.needsMigration" [class.is-warn]="pull.needsMigration">
+        <i class="fas fa-fw mt-1" [ngClass]="pull.needsMigration ? 'fa-exclamation-circle' : 'fa-check-circle'"></i>
+        <div>
+            <b>{{ pull.headline }}.</b>
+            <div *ngIf="pull.needsMigration">
+                Pending data migration scripts were found. Run them in the dialog that just opened — the page
+                reloads once they are done.
+            </div>
+            <div *ngIf="!pull.needsMigration">
+                This account now runs what the branch holds. The other open tabs of the account reload on their own.
+            </div>
+        </div>
+        <div class="gp-result-actions">
+            <button type="button" class="btn btn-sm btn-outline-secondary" (click)="pull.dismiss()">Close</button>
+        </div>
+    </div>
+
+    <!-- This tab did not start the pull, so the websocket reloads it like every other tab of the account. -->
+    <div *ngIf="pull.phase === 'DONE' && pull.isForeign" class="gp-result is-warn">
+        <i class="fas fa-info-circle fa-fw mt-1"></i>
+        <div>
+            <b>A pull started in another session has finished.</b>
+            <div>What this page holds is out of date — it reloads in a moment.</div>
+        </div>
+    </div>
+
+    <div *ngIf="pull.phase === 'FAILED'" class="gp-result is-failed">
+        <i class="fas fa-times-circle fa-fw mt-1"></i>
+        <div>
+            <b>{{ pull.headline }}.</b>
+            <div *ngIf="pull.error">{{ pull.error }}</div>
+            <div *ngIf="pull.errorCount > 1">{{ pull.errorCount }} errors were reported.</div>
+            <div>Unless the log says the transaction committed, nothing of this pull was stored.</div>
+        </div>
+        <div class="gp-result-actions">
+            <button *ngIf="pull.syncErrors" type="button" class="btn btn-sm btn-outline-danger" (click)="viewSyncErrors.emit()">
+                <i class="fas fa-exclamation-triangle fa-fw"></i> Sync errors
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" (click)="pull.dismiss()">Close</button>
+        </div>
+    </div>
+</div>

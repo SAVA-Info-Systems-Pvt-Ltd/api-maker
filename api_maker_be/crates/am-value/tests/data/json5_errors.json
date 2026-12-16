@@ -1,0 +1,154 @@
+[
+ [
+  "{ instance: }",
+  "JSON5: invalid character '}' at 1:13"
+ ],
+ [
+  "[ { instance: } ]",
+  "JSON5: invalid character '}' at 1:15"
+ ],
+ [
+  "{a:1,,}",
+  "JSON5: invalid character ',' at 1:6"
+ ],
+ [
+  "{a:1",
+  "JSON5: invalid end of input at 1:5"
+ ],
+ [
+  "[1,2",
+  "JSON5: invalid end of input at 1:5"
+ ],
+ [
+  "",
+  "JSON5: invalid end of input at 1:1"
+ ],
+ [
+  " ",
+  "JSON5: invalid end of input at 1:2"
+ ],
+ [
+  "{",
+  "JSON5: invalid end of input at 1:2"
+ ],
+ [
+  "{\"a\":}",
+  "JSON5: invalid character '}' at 1:6"
+ ],
+ [
+  "{a:b}",
+  "JSON5: invalid character 'b' at 1:4"
+ ],
+ [
+  "{a:'x}",
+  "JSON5: invalid end of input at 1:7"
+ ],
+ [
+  "{a:1}}",
+  "JSON5: invalid character '}' at 1:6"
+ ],
+ [
+  "[1 2]",
+  "JSON5: invalid character '2' at 1:4"
+ ],
+ [
+  "{a:1 b:2}",
+  "JSON5: invalid character 'b' at 1:6"
+ ],
+ [
+  "tru",
+  "JSON5: invalid end of input at 1:4"
+ ],
+ [
+  "nul",
+  "JSON5: invalid end of input at 1:4"
+ ],
+ [
+  "{a:+}",
+  "JSON5: invalid character '}' at 1:5"
+ ],
+ [
+  "{a:.}",
+  "JSON5: invalid character '}' at 1:5"
+ ],
+ [
+  "{a:0x}",
+  "JSON5: invalid character '}' at 1:6"
+ ],
+ [
+  "{\n  a: 1,\n  b: ]\n}",
+  "JSON5: invalid character ']' at 3:6"
+ ],
+ [
+  "{\ta:\t@}",
+  "JSON5: invalid character '@' at 1:6"
+ ],
+ [
+  "{a:\"x\\q\"}",
+  null
+ ],
+ [
+  "{a:1}/",
+  "JSON5: invalid end of input at 1:7"
+ ],
+ [
+  "[1,]x",
+  "JSON5: invalid character 'x' at 1:5"
+ ],
+ [
+  "{\"a\nb\":1}",
+  "JSON5: invalid character '\\n' at 2:0"
+ ],
+ [
+  "{a:-}",
+  "JSON5: invalid character '}' at 1:5"
+ ],
+ [
+  "{$or:[{a:1},]",
+  "JSON5: invalid end of input at 1:14"
+ ],
+ [
+  "{a: Infinityx}",
+  "JSON5: invalid character 'x' at 1:13"
+ ],
+ [
+  "{é:1,ü:}",
+  "JSON5: invalid character '}' at 1:8"
+ ],
+ [
+  "{a:\"😀\"}x",
+  "JSON5: invalid character 'x' at 1:9"
+ ],
+ [
+  "{ a: 1 } // done\n,",
+  "JSON5: invalid character ',' at 2:1"
+ ],
+ [
+  "/* open",
+  "JSON5: invalid end of input at 1:8"
+ ],
+ [
+  "{a:1e}",
+  "JSON5: invalid character '}' at 1:6"
+ ],
+ [
+  "{1:2}",
+  "JSON5: invalid character '1' at 1:2"
+ ],
+ [
+  "{a:[1,{b:}]}",
+  "JSON5: invalid character '}' at 1:10"
+ ],
+ [
+  "{a:'\\u12'}",
+  "JSON5: invalid character '\\'' at 1:9"
+ ],
+ [
+  "\u0001",
+  "JSON5: invalid character '\\x01' at 1:1"
+ ],
+ [
+  "{a:\u0007}",
+  "JSON5: invalid character '\\x07' at 1:4"
+ ]
+]

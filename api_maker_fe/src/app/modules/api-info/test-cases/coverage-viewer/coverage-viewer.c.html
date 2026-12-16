@@ -1,0 +1,31 @@
+<div aria-hidden="true" class="modal" id="{{ modalId }}" role="dialog" data-backdrop="static" data-keyboard="true">
+    <div class="modal-dialog modal-full" role="document">
+        <div class="modal-content">
+            <div class="modal-header" [ngClass]="coverageClass()">
+                <span class="cw-title">
+                    <i class="fas fa-bullseye" style="color: var(--st);"></i>
+                    <span style="min-width: 0;">
+                        <div class="cw-name"><app-code-language-badge *ngIf="file" class="mr-2" [language]="file.language" [showRuntime]="false" [size]="15" tooltipPosition="bottom"></app-code-language-badge>{{ file?.name }} <span class="tc-muted" style="font-weight: 400;">{{ kindLabel() }}</span></div>
+                        <div class="cw-path">{{ file?.path }}</div>
+                    </span>
+                </span>
+                <span class="cw-pct" *ngIf="file">{{ file.totals.percent | number: '1.0-1' }} %<small>{{ file.totals.covered }} of {{ file.totals.lines }} lines ran</small></span>
+                <button aria-label="Close" class="close ml-3" (click)="hide()" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body pt-1 pb-2">
+                <div class="cw-legend">
+                    <span><i style="background: var(--tc-pass);"></i> ran during the tests</span>
+                    <span><i style="background: var(--tc-fail);"></i> did not run</span>
+                    <span class="tc-muted">a line without a mark has no code (a comment, a type, a blank)</span>
+                    <span class="missed" *ngIf="missedText"><b>Missed :</b> {{ missedText }}</span>
+                </div>
+                <div class="cw-editor">
+                    <app-monaco-editor [shouldReplaceValueFunction]="false" (editorGenerated)="editorGenerated($event)" [editorOptions]="editorOptions"></app-monaco-editor>
+                </div>
+            </div>
+            <p-progressSpinner *ngIf="loading" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

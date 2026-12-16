@@ -1,0 +1,18 @@
+[
+  {
+    apiPath: "danny",
+    email: "danny@example.com",
+    name: "Danny",
+    password: "danny", // ST.g.devUser.password = 'danny'
+    user: "",
+    userType: "DEVELOPER",
+  },
+  {
+    apiPath: "kevin",
+    email: "kevin@example.com",
+    name: "Kevin",
+    password: "kevin", // ST.g.devUser.password = 'kevin'
+    user: "",
+    userType: "DEVELOPER"
+  }
+]

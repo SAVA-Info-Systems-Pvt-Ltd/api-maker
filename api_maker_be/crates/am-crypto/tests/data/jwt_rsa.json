@@ -1,0 +1,275 @@
+{
+ "now": 1791080000,
+ "cases": [
+  {
+   "name": "RS256",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.Uc8ZBpYWNT0aKaex98aezurpzwcgIPGet_Zncj4RYx9yIoI852yYN42x6QJ4yv3WLieCP87OuYvuFJMmnPpw-Db4dw-DvQBeYPLv3nN9aOuYOxxzdsQwT1Gh6poBiPOkKP-W3HesNVqJWuhsl7XN3uo0fzFpYIdCrZUvRUPxq3yXHuOAVHEhDqextkKRzAok45Z0vnAMvYmM5th-02t5PvUnIJIq_XeQ7v-W6EII2_n08P6LUaQTSqNvPMqzHdpL1ANivh4SxhxZNj70P_UnfVpQiHNaobv-0lXBcqUf4yLzFn8AlUpOwlFOErHxDFjtWgnygH7W4U4wbX7wyu3amw",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": null,
+   "payload": {
+    "sub": "u1",
+    "iss": "https://issuer.example",
+    "aud": "client-1",
+    "token_use": "id",
+    "iat": 1791079940,
+    "exp": 1791083600
+   },
+   "error": null
+  },
+  {
+   "name": "RS384",
+   "token": "eyJhbGciOiJSUzM4NCIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.TbV_vB3ghxyZsc9H44VsZVPBAvT9CDxZq8Gn2N6kY-UrgLbkjrPBfCPlvCJ3OJxCcGiSDago6McltY2See7g0HnY-BZr-6BBSN6v7t-mcrpA2qF552ZjWVTO8_IfnuuriEyxT-834GX527F1SeBCRD-b4MnVAGqp0Rw8UBIgccY1Cw1KnDi2w2ITA5lHgj-uc_-OJopShMWJ9rw0bIT3sudPGh6eK0nKuegW96tJcrRwFLDvJXQNNkMC0lFehDvQGdXS2h03JA9apuxcX9NHq_DcQ0VST-YP0aKCfF_T6c0qaZSuUQPzs34lHhKvBFx_y8SsG_ObiZy1U2aCUxwYcg",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": null,
+   "payload": {
+    "sub": "u1",
+    "iss": "https://issuer.example",
+    "aud": "client-1",
+    "token_use": "id",
+    "iat": 1791079940,
+    "exp": 1791083600
+   },
+   "error": null
+  },
+  {
+   "name": "RS512",
+   "token": "eyJhbGciOiJSUzUxMiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.ZAjSJmsrJFIR8--IC-G0u3A2U9vF8Ww7HuTio7dNpqehu8nr3VpDURJpe62xSRqH9rEGRDMDBHXrXRo25OqkNP10eaKS-zXeXyNUPyOFqLupLf_CPr-KmsgGBqzrj_P9QbTn2sx2F1dKsiqsSGheBPV_MetjhKyFFpw0vq6HpARXF_SzAdtGb2WFA1nkRj4eemvxa517HMPHVf7_gzoz0eqT7UGDSRAvI5O1btih2dmYncWexzK7IJ-8YLzQR7MdDJ6HWOlz0yzZv5-UWNIv1Itw3QZrfUBH416q4bTHAHKb-NSwE5O0hxpWH06SnkeNde_dEWmbod9Q38awvomn1Q",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": null,
+   "payload": {
+    "sub": "u1",
+    "iss": "https://issuer.example",
+    "aud": "client-1",
+    "token_use": "id",
+    "iat": 1791079940,
+    "exp": 1791083600
+   },
+   "error": null
+  },
+  {
+   "name": "PS256",
+   "token": "eyJhbGciOiJQUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.KfIdELzkq6v5L6e3MLHndqDIMCWv_j2EEdrfmdo0lobY9Dj4Qsp8ZGq7DDf8A_nFqBO9aZTJgpu9B0iKQ6H7zbOnXtBIG9syzTLg49uTMyheShkY93ykYI8ftj7HKu9NKZ6W06m8PgYOQI_Ws56HH3DppC6VVipLYulVzlDy9JlaYQcaCFwpEkaJyYZ64m7zXEeeL3be2hEYOe2-N318HsJ8ia65U8FKukgqLe5vtDelmAEes2-1bJo6eV4z1QBJTx0zVUykDbsNcACnRyTUmDvxg5no14_wV3VwW3_PkkgzmA0X3EF_yMpS9PrdmhoXCCICJMm4W33zsDVxh0ngZw",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": null,
+   "payload": {
+    "sub": "u1",
+    "iss": "https://issuer.example",
+    "aud": "client-1",
+    "token_use": "id",
+    "iat": 1791079940,
+    "exp": 1791083600
+   },
+   "error": null
+  },
+  {
+   "name": "another key",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.Uc8ZBpYWNT0aKaex98aezurpzwcgIPGet_Zncj4RYx9yIoI852yYN42x6QJ4yv3WLieCP87OuYvuFJMmnPpw-Db4dw-DvQBeYPLv3nN9aOuYOxxzdsQwT1Gh6poBiPOkKP-W3HesNVqJWuhsl7XN3uo0fzFpYIdCrZUvRUPxq3yXHuOAVHEhDqextkKRzAok45Z0vnAMvYmM5th-02t5PvUnIJIq_XeQ7v-W6EII2_n08P6LUaQTSqNvPMqzHdpL1ANivh4SxhxZNj70P_UnfVpQiHNaobv-0lXBcqUf4yLzFn8AlUpOwlFOErHxDFjtWgnygH7W4U4wbX7wyu3amw",
+   "key": {
+    "n": "pRHIACvMZkP5j43HvJ3XvWdUBMo6vo-ND8m03uF_-12-08gkDg-6ulSqTvCJnz-wsrZgY-O53lHtmPLzAC-vs4_XQi_i-vdCM04o98PfAA_AvdDT12GUISDCdJPWmbmmeF2fpZLW6A94HQ1ha1gDzUWbGqc6m4n-h__l-7TI_MzYMyLbSXrNg9o11ufp2gAKQrWSr70R6fCpuTaT_yOLP8wVig9Jgh8p7afOPN41BDsQNziijqZCuMIOamxZPfnAzaUV7fx7HMMlb3J7Ili-iNs7r2GFyTOgnsW2-2iz0NJ-wJC2LucdYxBW9X9zCPI-5jSPvjQkRjo7AQ6PVEl7SQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": null,
+   "payload": null,
+   "error": "invalid signature"
+  },
+  {
+   "name": "expired",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwNzk5OTl9.Cs-Gbp8hOqJ5aGrZHn9NjeAyhS4gxB0F33ZBcAiSCpMAsKe58prlajFvEk2zWlTMW8SQXeGPtNUXOYdi1IYMUdlJnRShWSAOhTyFjz60fX5AdfVFIlhbxOvcyzrhul563_XPiz614xrfqZP5Xxh0zjIk2WswW4r1whir9EZhNv1M770u0cik0V1d-LKqC53oCS0YwHa5IsrzIKE2_95fhh6EM-V7ABI0Y-FU4v7HhHkQGRn930xd8r_hZXbxCyX07lCNvNRFkOvuvNDUlZp15btxFZsoLIw0eExvhaCNrnKCtgU8ZcAeM6j73ZbavQjbGOGeVgWNmw5C0UmK48Q6lg",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": null,
+   "payload": null,
+   "error": "jwt expired"
+  },
+  {
+   "name": "not active yet",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDAsIm5iZiI6MTc5MTA4MDEwMH0.5kl92Mbu2vC57ImYuFtGaMUFnSljxw_YaffwznsuX6NDba1sPAB1d4_c9gHu12ho8LP8VgKmTBjCyl1MrkyZJ-0TKj27Mxw0IFKLM-tCe5j28WDFdHt7g0Wn6yn4DCLR7iWPgP48zQvFWKUTBY4-99qzjshMTd2Qhz6eL-ShQ3xxZAVEL0gW3rbjCqn4CI6eyvawrlmcwT1KAJj0UAgyAatlgqqhEQohhvETUsTEApADXE9iFRgbSaunpbZp9098EEklR3u9jJ_5LQQVIHzBOYwbLs9MGRe5e3cvULtqZFs6GYkPA_T8fu0wD-nheMqL2Ojn_pjvx24K819qV3F4gQ",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": null,
+   "payload": null,
+   "error": "jwt not active"
+  },
+  {
+   "name": "issuer",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.Uc8ZBpYWNT0aKaex98aezurpzwcgIPGet_Zncj4RYx9yIoI852yYN42x6QJ4yv3WLieCP87OuYvuFJMmnPpw-Db4dw-DvQBeYPLv3nN9aOuYOxxzdsQwT1Gh6poBiPOkKP-W3HesNVqJWuhsl7XN3uo0fzFpYIdCrZUvRUPxq3yXHuOAVHEhDqextkKRzAok45Z0vnAMvYmM5th-02t5PvUnIJIq_XeQ7v-W6EII2_n08P6LUaQTSqNvPMqzHdpL1ANivh4SxhxZNj70P_UnfVpQiHNaobv-0lXBcqUf4yLzFn8AlUpOwlFOErHxDFjtWgnygH7W4U4wbX7wyu3amw",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": "https://other.example",
+   "audience": null,
+   "maxAge": null,
+   "payload": null,
+   "error": "jwt issuer invalid. expected: https://other.example"
+  },
+  {
+   "name": "issuer right",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.Uc8ZBpYWNT0aKaex98aezurpzwcgIPGet_Zncj4RYx9yIoI852yYN42x6QJ4yv3WLieCP87OuYvuFJMmnPpw-Db4dw-DvQBeYPLv3nN9aOuYOxxzdsQwT1Gh6poBiPOkKP-W3HesNVqJWuhsl7XN3uo0fzFpYIdCrZUvRUPxq3yXHuOAVHEhDqextkKRzAok45Z0vnAMvYmM5th-02t5PvUnIJIq_XeQ7v-W6EII2_n08P6LUaQTSqNvPMqzHdpL1ANivh4SxhxZNj70P_UnfVpQiHNaobv-0lXBcqUf4yLzFn8AlUpOwlFOErHxDFjtWgnygH7W4U4wbX7wyu3amw",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": "https://issuer.example",
+   "audience": null,
+   "maxAge": null,
+   "payload": {
+    "sub": "u1",
+    "iss": "https://issuer.example",
+    "aud": "client-1",
+    "token_use": "id",
+    "iat": 1791079940,
+    "exp": 1791083600
+   },
+   "error": null
+  },
+  {
+   "name": "audience",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.Uc8ZBpYWNT0aKaex98aezurpzwcgIPGet_Zncj4RYx9yIoI852yYN42x6QJ4yv3WLieCP87OuYvuFJMmnPpw-Db4dw-DvQBeYPLv3nN9aOuYOxxzdsQwT1Gh6poBiPOkKP-W3HesNVqJWuhsl7XN3uo0fzFpYIdCrZUvRUPxq3yXHuOAVHEhDqextkKRzAok45Z0vnAMvYmM5th-02t5PvUnIJIq_XeQ7v-W6EII2_n08P6LUaQTSqNvPMqzHdpL1ANivh4SxhxZNj70P_UnfVpQiHNaobv-0lXBcqUf4yLzFn8AlUpOwlFOErHxDFjtWgnygH7W4U4wbX7wyu3amw",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": "client-2",
+   "maxAge": null,
+   "payload": null,
+   "error": "jwt audience invalid. expected: client-2"
+  },
+  {
+   "name": "audience right",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.Uc8ZBpYWNT0aKaex98aezurpzwcgIPGet_Zncj4RYx9yIoI852yYN42x6QJ4yv3WLieCP87OuYvuFJMmnPpw-Db4dw-DvQBeYPLv3nN9aOuYOxxzdsQwT1Gh6poBiPOkKP-W3HesNVqJWuhsl7XN3uo0fzFpYIdCrZUvRUPxq3yXHuOAVHEhDqextkKRzAok45Z0vnAMvYmM5th-02t5PvUnIJIq_XeQ7v-W6EII2_n08P6LUaQTSqNvPMqzHdpL1ANivh4SxhxZNj70P_UnfVpQiHNaobv-0lXBcqUf4yLzFn8AlUpOwlFOErHxDFjtWgnygH7W4U4wbX7wyu3amw",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": "client-1",
+   "maxAge": null,
+   "payload": {
+    "sub": "u1",
+    "iss": "https://issuer.example",
+    "aud": "client-1",
+    "token_use": "id",
+    "iat": 1791079940,
+    "exp": 1791083600
+   },
+   "error": null
+  },
+  {
+   "name": "maxAge",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.Uc8ZBpYWNT0aKaex98aezurpzwcgIPGet_Zncj4RYx9yIoI852yYN42x6QJ4yv3WLieCP87OuYvuFJMmnPpw-Db4dw-DvQBeYPLv3nN9aOuYOxxzdsQwT1Gh6poBiPOkKP-W3HesNVqJWuhsl7XN3uo0fzFpYIdCrZUvRUPxq3yXHuOAVHEhDqextkKRzAok45Z0vnAMvYmM5th-02t5PvUnIJIq_XeQ7v-W6EII2_n08P6LUaQTSqNvPMqzHdpL1ANivh4SxhxZNj70P_UnfVpQiHNaobv-0lXBcqUf4yLzFn8AlUpOwlFOErHxDFjtWgnygH7W4U4wbX7wyu3amw",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": 30,
+   "payload": null,
+   "error": "maxAge exceeded"
+  },
+  {
+   "name": "maxAge young",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.Uc8ZBpYWNT0aKaex98aezurpzwcgIPGet_Zncj4RYx9yIoI852yYN42x6QJ4yv3WLieCP87OuYvuFJMmnPpw-Db4dw-DvQBeYPLv3nN9aOuYOxxzdsQwT1Gh6poBiPOkKP-W3HesNVqJWuhsl7XN3uo0fzFpYIdCrZUvRUPxq3yXHuOAVHEhDqextkKRzAok45Z0vnAMvYmM5th-02t5PvUnIJIq_XeQ7v-W6EII2_n08P6LUaQTSqNvPMqzHdpL1ANivh4SxhxZNj70P_UnfVpQiHNaobv-0lXBcqUf4yLzFn8AlUpOwlFOErHxDFjtWgnygH7W4U4wbX7wyu3amw",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": 3600000,
+   "payload": {
+    "sub": "u1",
+    "iss": "https://issuer.example",
+    "aud": "client-1",
+    "token_use": "id",
+    "iat": 1791079940,
+    "exp": 1791083600
+   },
+   "error": null
+  },
+  {
+   "name": "maxAge without iat",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiZXhwIjoxNzkxMDgzNjAwfQ.mo25aKGYTSKNmAURoukpNEKNBDYqNa_heWh7a3RZJqlzZec7lZ2T6bUtHXelQ8gVHwjkTaOAUyCEfEWixtLY1yzXgTLUU_I-izXTjElu1WqZ2DtcEA6OjHhSa92SnJXrz2mcG96g07F9Cp0gBUWqIJTcgcOCKCD1hqbUCblgNi_pgp9UjwEeyJkY4SmIxNB6JboR9l1mhxQQAKa4H5ojmmC5PTeIMVozslj_Q8GuWssrM6ki_G37eqPFSWkr8kRQz0SzF2LO_3E024JuQlLFEFBjBPF7woAhlq4MyVNefD7E6EvY6oJPujXBOhC09bxgj2z199moDwME_zPCN7k0Qg",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": 3600,
+   "payload": null,
+   "error": "iat required when maxAge is specified"
+  },
+  {
+   "name": "HS256 with a key of RSA",
+   "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.p8iwNgEFvTHYdaWGW9UAFyrokCaCscciwHuXPxaBA30",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": null,
+   "payload": null,
+   "error": "invalid algorithm"
+  },
+  {
+   "name": "no signature",
+   "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlzcyI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUiLCJhdWQiOiJjbGllbnQtMSIsInRva2VuX3VzZSI6ImlkIiwiaWF0IjoxNzkxMDc5OTQwLCJleHAiOjE3OTEwODM2MDB9.",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": null,
+   "payload": null,
+   "error": "jwt signature is required"
+  },
+  {
+   "name": "malformed",
+   "token": "a.b",
+   "key": {
+    "n": "7IYoyro69CV6G9M-6p6mGOl2LNaEuuTIRU3JeBqLSiSrJv_5HUX6mlyCLZ2VF8pIG7HQB1IKOgNKV5h_IZXlNJWCpYlt6aBme1P13R8C3FCmoNVWDHcwquvmynNpvxB3O5KCNBW22SxCHXLMBVRXjY6vQI0cl0v3Ot6yjc2FhSLBBR2tDsNKQ74To29DbrlAWkV3v07q5T5j26bxJw7JpGC_yPbsdv_sg_dNlyhYAfyUM5WUL28om6n0QX5bkqy7wTj8MTMi6w61BFcPIudAKPiLiKmMTxXerx0215THT2hVLK9dRol1HDVMrjNH0U4njBM8iBQIsc9V8gCuAzi4BQ",
+    "e": "AQAB"
+   },
+   "issuer": null,
+   "audience": null,
+   "maxAge": null,
+   "payload": null,
+   "error": "jwt malformed"
+  }
+ ]
+}

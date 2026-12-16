@@ -1,0 +1,302 @@
+// Deployment settings — what the shared form styles (cards, rows, inputs) do not cover : the sticky bar, the help
+// on hover, the small badges and the dialogs.
+
+.dep-bar {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 5px;
+    margin: 0 4px 4px 0;
+    background: var(--surface-1);
+    box-shadow: 0 1px 0 rgba(var(--am-slate-51-rgb, 120, 130, 145), .18);
+}
+
+.dep-bar-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 0.78rem;
+}
+
+.dep-bar-tools {
+    display: flex;
+    align-items: center;
+    margin-left: auto;
+}
+
+.dep-fact {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: rgba(var(--am-slate-100-rgb), .05);
+    color: var(--content-secondary, inherit);
+
+    &--unsaved {
+        color: var(--am-blue-60);
+        background: rgba(var(--am-blue-35-rgb), .1);
+
+        i {
+            font-size: .5rem;
+        }
+    }
+
+    &--amber {
+        color: var(--am-amber-38);
+    }
+}
+
+.dep-banner {
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+    padding: 9px 12px;
+    margin: 0 4px 10px 0;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    line-height: 1.5;
+
+    &.is-bad {
+        border: 1px solid rgba(var(--am-red-46-rgb), .4);
+        background: rgba(var(--am-red-46-rgb), .08);
+
+        > i {
+            color: var(--am-red-46);
+            margin-top: 3px;
+        }
+    }
+}
+
+// A part of a card : its title and what it is about, then its rows.
+.dep-section-title {
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(var(--am-slate-51-rgb, 120, 130, 145), .18);
+}
+
+.dep-section-head {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--am-blue-60);
+}
+
+.dep-section-note {
+    margin-top: 2px;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--content-secondary, inherit);
+}
+
+// The nodes of a Redis : the password as wide as the host, the port narrow.
+:host ::ng-deep .dep-node {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 4px;
+
+    .dep-node-host,
+    .dep-node-pass {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+
+    .dep-node-port {
+        flex: 0 0 96px;
+    }
+}
+
+// The label of a row : its help shows when the pointer is on it.
+:host ::ng-deep .dep-label {
+    .dep-help-target {
+        cursor: help;
+    }
+
+    .dep-help-icon {
+        margin-left: 3px;
+        font-size: 0.72rem;
+        opacity: .45;
+        transition: opacity .12s;
+    }
+
+    .dep-help-target:hover .dep-help-icon {
+        opacity: 1;
+        color: var(--am-blue-60);
+    }
+}
+
+:host ::ng-deep .dep-row--unsaved > .dep-label {
+    color: var(--am-blue-60);
+}
+
+:host ::ng-deep .dep-status {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    line-height: 1.45;
+
+    a {
+        text-decoration: none;
+    }
+}
+
+:host ::ng-deep .dep-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 6px;
+    margin-left: 4px;
+    border-radius: 8px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    background: rgba(var(--am-slate-100-rgb), .07);
+    color: var(--content-secondary, inherit);
+    white-space: nowrap;
+
+    &--unsaved {
+        color: var(--am-blue-60);
+        background: rgba(var(--am-blue-35-rgb), .12);
+    }
+
+    &--amber {
+        color: var(--am-amber-38);
+        background: rgba(var(--am-slate-100-rgb), .05);
+    }
+
+    &--good {
+        color: var(--am-green-38);
+        background: rgba(var(--am-green-27-rgb), .1);
+    }
+
+    &--bad {
+        color: var(--am-red-46);
+        background: rgba(var(--am-red-46-rgb), .1);
+    }
+}
+
+.dep-server.is-here {
+    border-color: var(--am-blue-60) !important;
+}
+
+.dep-facts > div {
+    display: flex;
+    gap: 8px;
+    min-width: 0;
+
+    > span:first-child {
+        flex: 0 0 90px;
+        color: var(--content-secondary, inherit);
+        opacity: .75;
+    }
+
+    code {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+.dep-history-entry + .dep-history-entry {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(var(--am-slate-51-rgb, 120, 130, 145), .15);
+}
+
+// ─────────── Dialogs ───────────
+
+.dep-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1050;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: var(--surface-scrim, rgba(var(--am-slate-00-rgb), .45));
+}
+
+.dep-dialog {
+    display: flex;
+    flex-direction: column;
+    width: min(560px, 100%);
+    max-height: min(780px, 100%);
+    border-radius: 8px;
+    border: 1px solid rgba(var(--am-slate-51-rgb, 120, 130, 145), .25);
+    background: var(--surface-1);
+    box-shadow: 0 24px 64px rgba(var(--am-slate-00-rgb), .45);
+
+    &.is-wide {
+        width: min(860px, 100%);
+    }
+}
+
+.dep-dialog-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    font-weight: 600;
+    border-bottom: 1px solid rgba(var(--am-slate-51-rgb, 120, 130, 145), .18);
+}
+
+.dep-dialog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 14px;
+}
+
+.dep-dialog-foot {
+    display: flex;
+    align-items: center;
+    padding: 10px 14px;
+    border-top: 1px solid rgba(var(--am-slate-51-rgb, 120, 130, 145), .18);
+}
+
+.dep-review-row + .dep-review-row {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed rgba(var(--am-slate-51-rgb, 120, 130, 145), .2);
+}
+
+.dep-drop {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 16px;
+    border: 1px dashed rgba(var(--am-slate-51-rgb, 120, 130, 145), .45);
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.82rem;
+
+    input {
+        display: none;
+    }
+
+    &.is-dragging {
+        border-color: var(--am-blue-60);
+    }
+
+    > i {
+        font-size: 1.4rem;
+        opacity: .7;
+    }
+}
+
+// The help of a setting, appended to the body by the tooltip : its lines kept, wider than a plain tooltip.
+::ng-deep .dep-help-tip {
+    max-width: 440px !important;
+
+    .p-tooltip-text {
+        white-space: pre-line;
+        font-size: 0.78rem;
+        line-height: 1.5;
+    }
+}
+
+.dep-rl-calls { max-width: 26rem; }
+.dep-rl-secret-name { flex: 0 0 11rem; }

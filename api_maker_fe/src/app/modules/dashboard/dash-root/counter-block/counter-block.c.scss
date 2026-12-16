@@ -1,0 +1,208 @@
+/* ════════════════════════════════════════════════════════════════════════
+   Root-user landing — tile grid that mirrors the am-welcome dashboard.
+   Brand navy surfaces + brand blue→green accents (matches the app theme).
+   ════════════════════════════════════════════════════════════════════════ */
+
+:host {
+    display: block;
+}
+
+.dash-wrap {
+    height: calc(100vh - 44px);
+    overflow: auto;
+    padding: 2.25rem 3rem;
+}
+
+/* ── Section layout ─────────────────────────────────────────────────────── */
+.dash-sections {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 3rem;
+}
+
+.dash-section {
+    margin-bottom: 2.25rem;
+    flex: 1 1 100%;          /* full-width → each section on its own row */
+
+    // Refined section header: small eyebrow-style label, subtle icon, hairline accent rule.
+    &__title {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin: 0 0 0.85rem 0;
+        font-weight: 600;
+        font-size: 0.9rem !important;   // beat the global h4 { font-size: 1.40625rem !important }
+        letter-spacing: 0.02em;
+        text-transform: none;
+        text-shadow: none;
+    }
+    &__ico {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.82rem;
+        color: var(--am-blue-66);            // brand-blue glyph, no heavy chip
+        opacity: 0.95;
+
+        > i { margin: 0; }
+    }
+    &__text {
+        background-image: linear-gradient(90deg, var(--am-blue-77) 0%, var(--am-accent-65) 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+    &__rule {
+        flex: 1 1 auto;
+        height: 1px;
+        max-width: 120px;
+        background-image: linear-gradient(90deg, rgba(var(--am-blue-66-rgb), .4) 0%, rgba(var(--am-accent-27-rgb), .18) 55%, rgba(var(--am-accent-27-rgb), 0) 100%);
+    }
+}
+
+/* ── Tile grid ──────────────────────────────────────────────────────────── */
+.icon-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 124px);
+    gap: 16px;
+}
+
+.dash-tile-link {
+    text-decoration: none;
+    display: block;
+}
+
+.icon-box {
+    position: relative;
+    overflow: hidden;
+    box-sizing: border-box;
+    width: 124px;
+    height: 132px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 14px 10px;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .22);
+    border-radius: 14px;
+    /* Frosted glass: translucent navy tint over a blurred view of the page
+       background, with a soft top highlight + brand-blue hairline. */
+    background:
+        linear-gradient(160deg, rgba(var(--am-slate-17-rgb), .55) 0%, rgba(var(--am-slate-12-rgb), .45) 100%);
+    backdrop-filter: blur(14px) saturate(120%);
+    -webkit-backdrop-filter: blur(14px) saturate(120%);
+    box-shadow: inset 0 1px 0 rgba(var(--am-slate-100-rgb), .1),
+                0 4px 16px rgba(var(--am-slate-00-rgb), .28);
+    transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+
+    .tile-label {
+        width: 100%;
+        font-size: 13px;
+        line-height: 1.3;
+        font-weight: 600;
+        margin: 0;
+        text-align: center;
+        color: var(--am-slate-95);
+        text-shadow: 0 1px 2px rgba(var(--am-slate-00-rgb), .45);
+        /* Two readable lines, wrapping on whole words (no mid-word break);
+           ellipsis only if a label genuinely exceeds two lines. */
+        overflow: hidden;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow-wrap: break-word;
+        word-break: normal;
+    }
+
+    &:hover {
+        transform: translateY(-2px);
+        /* Brighter brand-tinted glass on hover. */
+        background:
+            linear-gradient(160deg, rgba(var(--am-blue-60-rgb), .3) 0%, rgba(var(--am-accent-38-rgb), .22) 100%);
+        border-color: rgba(var(--am-blue-66-rgb), .5);
+        box-shadow: inset 0 1px 0 rgba(var(--am-slate-100-rgb), .14),
+                    0 10px 26px rgba(var(--am-blue-35-rgb), .3),
+                    0 2px 10px rgba(var(--am-green-27-rgb), .18);
+
+        .dash-tile-icon {
+            filter: brightness(1.15)
+                    drop-shadow(0 0 8px rgba(var(--am-blue-66-rgb), .65))
+                    drop-shadow(0 0 16px rgba(var(--am-green-27-rgb), .4));
+        }
+    }
+}
+
+/* The SVG icons of the newer pages : the height of the FA glyphs, their glow. */
+.dash-tile-img {
+    height: 44px;
+    width: auto;
+    flex-shrink: 0;
+    filter: drop-shadow(0 0 5px rgba(var(--am-blue-66-rgb), .35))
+            drop-shadow(0 0 10px rgba(var(--am-green-27-rgb), .2));
+    transition: filter 0.15s ease;
+}
+
+.dash-tile-link:hover .dash-tile-img {
+    filter: brightness(1.1)
+            drop-shadow(0 0 8px rgba(var(--am-blue-66-rgb), .55))
+            drop-shadow(0 0 16px rgba(var(--am-green-27-rgb), .35));
+}
+
+/* FA tile icons: sized to match the welcome-page SVG icons, brand gradient + glow. */
+.dash-tile-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 40px;
+    line-height: 1;
+    height: 44px;
+    flex-shrink: 0;
+    background: linear-gradient(135deg, var(--am-blue-66) 0%, var(--am-bridge-41) 50%, var(--am-accent-44) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+    filter: drop-shadow(0 0 5px rgba(var(--am-blue-66-rgb), .35))
+            drop-shadow(0 0 10px rgba(var(--am-green-27-rgb), .2));
+    transition: filter 0.15s ease;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   LIGHT theme
+   ════════════════════════════════════════════════════════════════════════ */
+:host-context(html.LIGHT) {
+    // Section header (light) — darker brand gradient text, brand-blue icon, softer accent rule.
+    .dash-section__title { text-shadow: none; }
+    .dash-section__ico { color: var(--am-blue-35); }
+    .dash-section__text {
+        background-image: var(--am-grad-brand-h);
+    }
+    .dash-section__rule {
+        background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .45) 0%, rgba(var(--am-accent-27-rgb), .25) 60%, rgba(var(--am-accent-27-rgb), 0) 100%);
+    }
+
+    // Light frosted glass: translucent white tint over the blurred page bg.
+    .icon-box {
+        background: linear-gradient(160deg, rgba(var(--am-slate-100-rgb), .5) 0%, rgba(var(--am-slate-95-rgb), .4) 100%);
+        border-color: rgba(var(--am-blue-35-rgb), .18);
+        box-shadow: inset 0 1px 0 rgba(var(--am-slate-100-rgb), .8),
+                    0 2px 10px rgba(var(--am-blue-14-rgb), .06);
+        .tile-label { color: var(--am-slate-21); text-shadow: none; }
+
+        &:hover {
+            background: linear-gradient(160deg, rgba(var(--am-blue-35-rgb), .16) 0%, rgba(var(--am-accent-27-rgb), .12) 100%);
+            border-color: rgba(var(--am-blue-35-rgb), .4);
+            box-shadow: inset 0 1px 0 rgba(var(--am-slate-100-rgb), .7),
+                        0 8px 20px rgba(var(--am-blue-35-rgb), .16),
+                        0 2px 10px rgba(var(--am-green-27-rgb), .1);
+        }
+    }
+    .dash-tile-icon {
+        background: linear-gradient(135deg, var(--am-blue-35) 0%, var(--am-bridge-23) 50%, var(--am-accent-27) 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        filter: drop-shadow(0 0 3px rgba(var(--am-blue-35-rgb), .18));
+    }
+}

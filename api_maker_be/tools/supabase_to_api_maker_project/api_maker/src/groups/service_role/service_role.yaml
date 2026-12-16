@@ -1,0 +1,20 @@
+# Written by `api-maker supabase import` : the role service_role of the project. Its API key stands for an API user of
+# this group ; the policies of PostgreSQL decide which rows it reads and writes.
+# To let the secret key send SQL of its own ("Execute plain query"), add under queryParams :
+#   systemApiNames:
+#     - EXECUTE_PLAIN_QUERY
+name: service_role
+guid: 01M9V4SKHFW4YF4EWRC0MFRR5P
+apisRegex:
+  allInstances: false
+  allDatabases: true
+  allCollections: true
+  allInstanceApis: true
+  allFields: true
+  allCustomApis: true
+  allSystemApis: false
+  allWebSocketEvents: true
+queryParams:
+  instanceNames:
+    - supabase
+active: true

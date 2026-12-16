@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "42703",
+    "details": null,
+    "hint": null,
+    "message": "column tasks.nope does not exist"
+  },
+  "status": 400
+}

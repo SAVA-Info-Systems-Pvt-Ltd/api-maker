@@ -1,0 +1,153 @@
+<div *ngIf="isExternalLogsSetupDoneByRoot !== undefined">
+    <div *ngIf="!isExternalLogsSetupDoneByRoot" class="overflow-hidden" style="height: calc(100vh - 46px);">
+        <span class="text-center">
+            <h4 class="mt-5 pt-5">{{constantsS.logTable.setupExternalLogs}}</h4>
+        </span>
+    </div>
+
+    <div *ngIf="isExternalLogsSetupDoneByRoot" class="pt-1 pl-1 pr-1 overflow-auto">
+
+        <div class="am-page-bottom" style="width: max-content;">
+
+            <!-- log profiles -->
+            <div class="v-div w-profiles">
+                <div class="vertical-height-max">
+                    <app-w-logProfiles></app-w-logProfiles>
+                </div>
+            </div>
+
+            <!-- categories -->
+            <div class="v-div w-categories" [style.display]="eventCenterS.group.selectedGroups.value.length ? 'block': 'none'">
+                <div class="vertical-height-max">
+                    <app-w-api-categories [typeIsGroup]="'LOG_PROFILE'"></app-w-api-categories>
+                </div>
+            </div>
+
+            <!-- instances pane -->
+            <div class="v-div w-ins-db"
+                 [style.display]="eventCenterS.group.selectedGroups.value.length && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.INSTANCES ? 'block': 'none'">
+                <p-splitter [panelSizes]="[50, 50]" layout="vertical">
+                    <ng-template pTemplate>
+                        <div class="vertical-height-instances w-100">
+                            <app-w-instances
+                                    [metaKeySelection]="false"
+                                    [IsReadOnly]="true"
+                                    [IsDependentOnGroup]="true">
+                            </app-w-instances>
+                        </div>
+                    </ng-template>
+                    <ng-template pTemplate>
+                        <div class="vertical-height-db w-100">
+                            <app-w-databases
+                                    [metaKeySelection]="false"
+                                    [IsReadOnly]="true"
+                                    [IsDependentOnGroup]="true">
+                            </app-w-databases>
+                        </div>
+                    </ng-template>
+                </p-splitter>
+            </div>
+
+            <!-- instances pane -->
+            <div class="v-div w-collection"
+                 [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.INSTANCES ? 'block': 'none'">
+                <div class="vertical-height-max">
+                    <app-w-collections
+                            [metaKeySelection]="false"
+                            [IsReadOnly]="true"
+                            [IsDependentOnGroup]="true">
+                    </app-w-collections>
+                </div>
+            </div>
+
+            <!-- instances pane -->
+            <div class="v-div w-ins-apis"
+                 [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.INSTANCES ? 'block': 'none'">
+                <div class="vertical-height-max">
+                    <app-w-supported-api
+                            [isLPM]="true"
+                            [isDependentOnGroup]="true"
+                            [treeViewId]="'treeViewFromLogProfileLayout'">
+                    </app-w-supported-api>
+                </div>
+            </div>
+
+            <!-- custom api pane -->
+            <div class="v-div w-custom-apis"
+                 [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.CUSTOM_APIS ? 'block': 'none'">
+                <div class="vertical-height-max">
+                    <app-custom-api-grid
+                            [metaKeySelection]="false"
+                            [IsReadOnly]="true"
+                            [IsDependentOnGroup]="true"
+                            [isLPM]="true">
+                    </app-custom-api-grid>
+                </div>
+            </div>
+
+            <!-- system api pane -->
+            <div class="v-div w-system-apis"
+                 [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.SYSTEM_APIS ? 'block': 'none'">
+                <div class="vertical-height-max">
+                    <app-system-api-w
+                            [metaKeySelection]="false"
+                            [IsReadOnly]="true"
+                            [IsDependentOnGroup]="true"
+                            [isLPM]="true">
+                    </app-system-api-w>
+                </div>
+            </div>
+
+            <!-- Event -->
+            <div class="v-div w-events"
+                 [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.EVENTS ? 'block': 'none'">
+                <div class="vertical-height-max">
+                    <app-events-grid
+                            [metaKeySelection]="false"
+                            [IsReadOnly]="true"
+                            [IsDependentOnGroup]="true"
+                            [isLPM]="true">
+                    </app-events-grid>
+                </div>
+            </div>
+
+            <!-- Schedulers -->
+            <div class="v-div w-schedulers"
+                 [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.SCHEDULERS ? 'block': 'none'">
+                <div class="vertical-height-max">
+                    <app-scheduler-man-w
+                            [metaKeySelection]="false"
+                            [IsReadOnly]="true"
+                            [IsMultiSelect]="true"
+                            [IsDependentOnGroup]="true"
+                            [isLPM]="true">
+                    </app-scheduler-man-w>
+                </div>
+            </div>
+
+            <!-- web socket events -->
+            <div class="v-div w-web-sockets"
+                 [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.WEB_SOCKET_EVENT ? 'block': 'none'">
+                <div class="vertical-height-max">
+                    <app-web-socket-events-grid
+                            [metaKeySelection]="false"
+                            [IsReadOnly]="true"
+                            [IsDependentOnGroup]="true"
+                            [showCheckbox]="true"
+                            [isLPM]="true">
+                    </app-web-socket-events-grid>
+                </div>
+            </div>
+
+        </div>
+
+    </div>
+    <p-progressSpinner *ngIf="loading" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+</div>

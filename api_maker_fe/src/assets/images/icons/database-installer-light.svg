@@ -1,0 +1,10 @@
+<svg width="440" height="416" viewBox="40 64 440 416" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- the database : its cap, its two bands -->
+<path d="M50 120A150 46 0 1 1 350 120A150 46 0 1 1 50 120Z" fill="#FFFFFF" stroke="url(#amBrandDeep)" stroke-width="9" stroke-linejoin="round"/>
+<path d="M50 146A150 46 0 0 0 350 146V246A150 46 0 0 1 50 246Z" fill="#FFFFFF" stroke="url(#amBrandDeep)" stroke-width="9" stroke-linejoin="round"/>
+<path d="M50 272A150 46 0 0 0 350 272V372A150 46 0 0 1 50 372Z" fill="#FFFFFF" stroke="url(#amBrandDeep)" stroke-width="9" stroke-linejoin="round"/>
+<!-- installed in one click : the arrow which brings it down into its place -->
+<circle cx="370" cy="370" r="105" fill="url(#amBrandGradient)"/>
+<path d="M352 298H388V356H414L370 404L326 356H352Z" fill="#FFFFFF"/>
+<path d="M322 420V438H418V420" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+<defs><linearGradient id="amBrandGradient" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0C53A4"/><stop offset="0.55" stop-color="#0A6A5F"/><stop offset="1" stop-color="#00893F"/></linearGradient><linearGradient id="amBrandDeep" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0C3E78"/><stop offset="0.55" stop-color="#0A4F47"/><stop offset="1" stop-color="#00632D"/></linearGradient></defs></svg>

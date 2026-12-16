@@ -1,0 +1,10 @@
+{
+  "heard": {
+    "event": "notice",
+    "payload": {
+      "text": "From the server"
+    },
+    "type": "broadcast"
+  },
+  "status": 202
+}

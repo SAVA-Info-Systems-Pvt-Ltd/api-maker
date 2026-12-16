@@ -1,0 +1,7628 @@
+{
+ "validations": {
+  "MongooseSchemas": "am://base/MongooseSchemas_Vali",
+  "MongooseAmEvents": "am://base/MongooseAmEvents_Vali",
+  "MongooseApiUsers": "am://base/MongooseApiUsers_Vali",
+  "MongooseCustomApis": "am://base/MongooseCustomApis_Vali",
+  "MongooseGroups": "am://base/MongooseGroups_Vali",
+  "MongooseInstanceApiSettings": "am://base/MongooseInstanceApiSettings_Vali",
+  "MongooseInstanceApiHooks": "am://base/MongooseInstanceApiHooks_Vali",
+  "MongooseInstanceHooks": "am://base/MongooseInstanceHooks_Vali",
+  "MongooseDatabaseHooks": "am://base/MongooseDatabaseHooks_Vali",
+  "MongooseCollectionHooks": "am://base/MongooseCollectionHooks_Vali",
+  "MongooseInstances": "am://base/MongooseInstances_Vali",
+  "MongooseSchedulers": "am://base/MongooseSchedulers_Vali",
+  "MongooseSecrets": "am://base/MongooseSecrets_Vali",
+  "MongooseSystemApiSettings": "am://base/MongooseSystemApiSettings_Vali",
+  "MongooseSystemApiHooks": "am://base/MongooseSystemApiHooks_Vali",
+  "MongooseUsers": "am://base/MongooseUsers_Vali",
+  "MongooseAmApiTestingStates": "am://base/MongooseAmApiTestingStates_Vali",
+  "MongooseAmSecurityReports": "am://base/MongooseAmSecurityReports_Vali",
+  "MongooseUtilityClasses": "am://base/MongooseUtilityClasses_Vali",
+  "MongooseLogProfiles": "am://base/MongooseLogProfiles_Vali",
+  "MongooseIndexCreateLogs": "am://base/MongooseIndexCreateLogs_Vali",
+  "MongooseDbsMigrations": "am://base/MongooseDbMigrations_Vali",
+  "MongooseProcessInitializers": "am://base/MongooseProcessInitializers_Vali",
+  "MongooseWebSocketEvents": "am://base/MongooseWebSocketEvents_Vali",
+  "MongooseAmTestCases": "am://base/MongooseAmTestCases_Vali",
+  "MongooseDeploymentHooks": "am://base/MongooseDeploymentHooks_Vali",
+  "MongooseLocalClientSyncTokens": "am://base/MongooseLocalClientSyncTokens_Vali",
+  "MongooseDBTokenGenerators": "am://base/MongooseDBTokenGenerators_Vali",
+  "CrudGenAqp": "am://base/CrudGenAqp_Vali",
+  "CrudGenHeaders": "am://base/CrudGenHeaders_Vali",
+  "CrudGenUpdateManyApi": "am://base/CrudGenUpdateManyApi_Vali",
+  "CrudGenPutAndReplaceApi": "am://base/CrudGenPutAndReplaceApi_Vali",
+  "CrudGenQuery": "am://base/CrudGenQuery_Vali",
+  "CrudGenArrayOperations": "am://base/CrudGenArrayOperations_Vali",
+  "CallApiFromBackend": "am://base/CallApiFromBackend_Vali",
+  "GetSecretKeys": "am://base/GetSecretKeys_Vali",
+  "GetRedisKeys": "am://base/GetRedisKeys_Vali",
+  "GetTokenWithAMDB": "am://base/GetToken_Vali",
+  "SetRedisKeys": "am://base/SetSecretKeys_Vali",
+  "RemoveRedisKeys": "am://base/RemoveRedisKeys_Vali",
+  "ResetRedisCacheDB": "am://base/ResetRedisCacheDB_Vali",
+  "ResetRedisCacheCustomAndSystemApis": "am://base/ResetRedisCacheCustomAndSystemApis_Vali",
+  "GetTableMeta": "am://base/GetTableMeta_Vali",
+  "EmitEvent": "am://base/EmitEvent_Vali",
+  "EmitEventWS": "am://base/EmitEventWS_Vali",
+  "IsValidDataForTable": "am://base/IsValidDataForTable_Vali",
+  "IsValidDataForCustomApi": "am://base/IsValidDataForCustomApi_Vali",
+  "CreateIndexes": "am://base/CreateIndexes_Vali",
+  "DropIndexes": "am://base/DropIndexes_Vali",
+  "GetIndexes": "am://base/GetIndexes_Vali",
+  "IsValidConnectionString": "am://base/IsValidConnectionString_Vali",
+  "SysApiAggregate": "am://base/SysApiAggregate_Vali",
+  "SysApiCount": "am://base/SysApiCount_Vali",
+  "SysApiDistinctQuery": "am://base/SysApiDistinctQuery_Vali",
+  "GetAllGen": "am://base/GetAllGen_Vali",
+  "GetAllByStreamGen": "am://base/GetAllByStreamGen_Vali",
+  "QueryGen": "am://base/QueryGen_Vali",
+  "QueryByStreamGen": "am://base/QueryByStreamGen_Vali",
+  "GetByIdGen": "am://base/GetByIdGen_Vali",
+  "SaveSingleOrMultipleGen": "am://base/SaveSingleOrMultipleGen_Vali",
+  "MasterSaveGen": "am://base/MasterSaveGen_Vali",
+  "ArrayOperationsGen": "am://base/ArrayOperationsGen_Vali",
+  "UpdateByIdGen": "am://base/UpdateByIdGen_Vali",
+  "UpdateManyGen": "am://base/UpdateManyGen_Vali",
+  "ReplaceByIdGen": "am://base/ReplaceByIdGen_Vali",
+  "RemoveByIdGen": "am://base/RemoveByIdGen_Vali",
+  "RemoveByQueryGen": "am://base/RemoveByQueryGen_Vali",
+  "AggregateGen": "am://base/AggregateGen_Vali",
+  "CountGen": "am://base/CountGen_Vali",
+  "DistinctGen": "am://base/DistinctGen_Vali",
+  "DistinctQueryGen": "am://base/DistinctQueryGen_Vali",
+  "GetAllByStream": "am://base/GetAllByStream_Vali",
+  "QueryByStream": "am://base/QueryByStream_Vali",
+  "MasterSave": "am://base/MasterSave_Vali",
+  "Distinct": "am://base/Distinct_Vali",
+  "SysApiGetAll": "am://base/SysApiGetAll_Vali",
+  "SysApiGetById": "am://base/SysApiGetById_Vali",
+  "SysApiQuery": "am://base/SysApiQuery_Vali",
+  "SysApiRemoveById": "am://base/SysApiRemoveById_Vali",
+  "SysApiRemoveByQuery": "am://base/SysApiRemoveByQuery_Vali",
+  "SysApiReplaceById": "am://base/SysApiReplaceById_Vali",
+  "SysApiSaveSingleOrMultiple": "am://base/SysApiSaveSingleOrMultiple_Vali",
+  "SysApiArrayOperations": "am://base/SysApiArrayOperations_Vali",
+  "SysApiUpdateById": "am://base/SysApiUpdateById_Vali",
+  "SysApiUpdateMany": "am://base/SysApiUpdateMany_Vali",
+  "SysInternalDecryptData_Vali": "am://base/SysInternalDecryptData_Vali",
+  "SysInternalEncryptData_Vali": "am://base/SysInternalEncryptData_Vali",
+  "SysInternalExecuteQuery": "am://base/SysInternalExecuteQuery_Vali",
+  "SysDeepItem": "am://base/deepItem",
+  "OperateApiMakerUsingApi": "am://base/OperateApiMakerUsingApi_Vali",
+  "OperateApiMakerUsingApi_MongooseUsers": "am://base/OperateApiMakerUsingApi_MongooseUsers_Vali",
+  "RegisterOnEvent_Instance_Vali": "am://base/RegisterOnEvent_Instance_Vali",
+  "RegisterOnEvent_custom_apis_Vali": "am://base/RegisterOnEvent_custom_apis_Vali",
+  "RegisterOnEvent_custom_ws_events_Vali": "am://base/RegisterOnEvent_custom_ws_events_Vali",
+  "RegisterOnEvent_system_apis_Vali": "am://base/RegisterOnEvent_system_apis_Vali",
+  "MongooseEngineHooks": "am://base/MongooseEngineHooks_Vali"
+ },
+ "schemas": {
+  "am://base/MongooseSchemas_Vali": {
+   "$id": "am://base/MongooseSchemas_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "instanceName": {
+     "$ref": "instanceName#"
+    },
+    "databaseName": {
+     "$ref": "databaseName#"
+    },
+    "collectionName": {
+     "$ref": "collectionName#"
+    },
+    "properties": {
+     "$ref": "properties_object#"
+    },
+    "propertiesCode": {
+     "$ref": "properties_code#"
+    },
+    "validations": {
+     "$ref": "schema_validations_row#"
+    },
+    "calculated": {
+     "type": "object",
+     "properties": {
+      "primaryKey": {
+       "type": "string"
+      },
+      "concurrencyControlField": {
+       "type": "string"
+      },
+      "hasSuperKey": {
+       "type": "boolean"
+      }
+     }
+    },
+    "tableCreateTime": {
+     "type": "string"
+    },
+    "tableUpdateTime": {
+     "type": "string"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "instanceName",
+    "databaseName",
+    "collectionName",
+    "propertiesCode",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid value.",
+     "instanceName": "Please provide instanceName value.",
+     "databaseName": "Please provide databaseName value.",
+     "collectionName": "Please provide collectionName value.",
+     "propertiesCode": "Please provide propertiesCode value.",
+     "user": "Please provide user value."
+    },
+    "_": "Please provide all valid values for schema."
+   }
+  },
+  "am://base/MongooseAmEvents_Vali": {
+   "$id": "am://base/MongooseAmEvents_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "nameWithSlash#"
+    },
+    "isAutomaticallyTriggerOnApiHit": {
+     "type": "boolean"
+    },
+    "eventListeners": {
+     "$ref": "event_listeners#"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "name",
+    "guid",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide event name.",
+     "user": "Please provide user id."
+    }
+   }
+  },
+  "am://base/MongooseApiUsers_Vali": {
+   "$id": "am://base/MongooseApiUsers_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "username": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "password": {
+     "type": "string"
+    },
+    "enablePasswordPath": {
+     "type": "boolean"
+    },
+    "passwordPath": {
+     "type": "string"
+    },
+    "groupNames": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "apiUserPasswordChangedAt": {
+     "type": "string",
+     "format": "date-time",
+     "errorMessage": {
+      "format": "Please provide valid expiry_date."
+     }
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "username",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide name.",
+     "username": "Please provide username.",
+     "user": "Please provide user."
+    }
+   }
+  },
+  "am://base/MongooseCustomApis_Vali": {
+   "$id": "am://base/MongooseCustomApis_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "path": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "functionCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "functionCodeJS": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "functionCodeMap": {
+     "type": "string"
+    },
+    "functionBasicInfo": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "apiAccessType": {
+     "$ref": "apiAccessType#"
+    },
+    "customApiTimeoutInSeconds": {
+     "type": "number",
+     "minimum": 1,
+     "maximum": 999999
+    },
+    "enableCaching": {
+     "$ref": "enableCaching#"
+    },
+    "acceptOnlyEncryptedData": {
+     "$ref": "acceptOnlyEncryptedData#"
+    },
+    "requestMethod": {
+     "$ref": "requestMethod#"
+    },
+    "reqBodySchema": {
+     "$ref": "properties_object_with_allow_empty_obj#"
+    },
+    "reqQueryParametersSchema": {
+     "$ref": "properties_object_with_allow_empty_obj#"
+    },
+    "fileUpload": {},
+    "separateSandboxSettings": {},
+    "authTokenInfo": {},
+    "apiDocs": {
+     "type": "string"
+    },
+    "versions": {
+     "$ref": "versions#"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "path",
+    "functionCode",
+    "functionBasicInfo",
+    "user",
+    "functionCodeJS",
+    "requestMethod"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide custom API name.",
+     "path": "Please provide path.",
+     "functionCode": "Please provide functionCode.",
+     "functionBasicInfo": "Please provide custom API BasicInfo.",
+     "user": "Please provide user id.",
+     "functionCodeJS": "Please provide functionCodeJS.",
+     "requestMethod": "Please provide valid value for method type from [GET, POST, PUT, DELETE]."
+    }
+   }
+  },
+  "am://base/MongooseGroups_Vali": {
+   "$id": "am://base/MongooseGroups_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "apisRegex": {
+     "type": "object",
+     "properties": {
+      "allInstances": {
+       "type": "boolean"
+      },
+      "allDatabases": {
+       "type": "boolean"
+      },
+      "allCollections": {
+       "type": "boolean"
+      },
+      "allInstanceApis": {
+       "type": "boolean"
+      },
+      "allFields": {
+       "type": "boolean"
+      },
+      "allCustomApis": {
+       "type": "boolean"
+      },
+      "allSystemApis": {
+       "type": "boolean"
+      },
+      "allWebSocketEvents": {
+       "type": "boolean"
+      }
+     }
+    },
+    "queryParams": {
+     "type": "object",
+     "properties": {
+      "instanceNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "databaseNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "collectionNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "supportedApiNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "fields": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "customApiNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "systemApiNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "webSocketNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide group name.",
+     "user": "Please provide user id."
+    }
+   }
+  },
+  "am://base/MongooseInstanceApiSettings_Vali": {
+   "$id": "am://base/MongooseInstanceApiSettings_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "instanceName": {
+     "$ref": "instanceName#"
+    },
+    "databaseName": {
+     "$ref": "databaseName#"
+    },
+    "collectionName": {
+     "$ref": "collectionName#"
+    },
+    "apiId": {
+     "type": "string"
+    },
+    "apiAccessType": {
+     "$ref": "apiAccessType#"
+    },
+    "enableCaching": {
+     "$ref": "enableCaching#"
+    },
+    "acceptOnlyEncryptedData": {
+     "$ref": "acceptOnlyEncryptedData#"
+    },
+    "instanceApiSettingCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "instanceName",
+    "databaseName",
+    "collectionName",
+    "user",
+    "instanceApiSettingCode"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "instanceName": "Please provide instanceName value.",
+     "databaseName": "Please provide databaseName value.",
+     "collectionName": "Please provide collectionName value.",
+     "user": "Please provide user value.",
+     "instanceApiSettingCode": "Please provide instance api settings in code."
+    }
+   }
+  },
+  "am://base/MongooseInstanceApiHooks_Vali": {
+   "$id": "am://base/MongooseInstanceApiHooks_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "instanceName": {
+     "$ref": "instanceName#"
+    },
+    "databaseName": {
+     "$ref": "databaseName#"
+    },
+    "collectionName": {
+     "$ref": "collectionName#"
+    },
+    "apiId": {
+     "type": "string"
+    },
+    "preHooks": {
+     "$ref": "mongoose_pre_post_hook#"
+    },
+    "postHooks": {
+     "$ref": "mongoose_pre_post_hook#"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "instanceName",
+    "databaseName",
+    "collectionName",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "instanceName": "Please provide instanceName value.",
+     "databaseName": "Please provide databaseName value.",
+     "collectionName": "Please provide collectionName value.",
+     "user": "Please provide user value."
+    }
+   }
+  },
+  "am://base/MongooseInstanceHooks_Vali": {
+   "$id": "am://base/MongooseInstanceHooks_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "instanceName": {
+     "$ref": "instanceName#"
+    },
+    "preHooks": {
+     "$ref": "mongoose_pre_post_hook#"
+    },
+    "postHooks": {
+     "$ref": "mongoose_pre_post_hook#"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "instanceName",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "instanceName": "Please provide instanceName value.",
+     "user": "Please provide user value."
+    }
+   }
+  },
+  "am://base/MongooseDatabaseHooks_Vali": {
+   "$id": "am://base/MongooseDatabaseHooks_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "instanceName": {
+     "$ref": "instanceName#"
+    },
+    "databaseName": {
+     "$ref": "databaseName#"
+    },
+    "preHooks": {
+     "$ref": "mongoose_pre_post_hook#"
+    },
+    "postHooks": {
+     "$ref": "mongoose_pre_post_hook#"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "instanceName",
+    "databaseName",
+    "user",
+    "guid"
+   ],
+   "errorMessage": {
+    "required": {
+     "instanceName": "Please provide instanceName value.",
+     "databaseName": "Please provide databaseName value.",
+     "user": "Please provide user value.",
+     "guid": "Please provide guid value."
+    }
+   }
+  },
+  "am://base/MongooseCollectionHooks_Vali": {
+   "$id": "am://base/MongooseCollectionHooks_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "instanceName": {
+     "$ref": "instanceName#"
+    },
+    "databaseName": {
+     "$ref": "databaseName#"
+    },
+    "collectionName": {
+     "$ref": "collectionName#"
+    },
+    "preHooks": {
+     "$ref": "mongoose_pre_post_hook#"
+    },
+    "postHooks": {
+     "$ref": "mongoose_pre_post_hook#"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "instanceName",
+    "databaseName",
+    "collectionName",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "instanceName": "Please provide instanceName value.",
+     "databaseName": "Please provide databaseName value.",
+     "collectionName": "Please provide collectionName value.",
+     "user": "Please provide user value."
+    }
+   }
+  },
+  "am://base/MongooseInstances_Vali": {
+   "$id": "am://base/MongooseInstances_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "type": {
+     "enum": [
+      "MONGO_DB",
+      "MYSQL_DB",
+      "MARIA_DB",
+      "POSTGRE_SQL_DB"
+     ]
+    },
+    "connectionString": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "connectionStringSandbox": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "username": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "password": {
+     "type": "string"
+    },
+    "host": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "port": {
+     "type": "number"
+    },
+    "dbName": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "privilege": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "maxPoolConnections": {
+     "type": "number",
+     "minimum": 10,
+     "errorMessage": {
+      "minimum": "Please provide \"Max Pool Connections\" value min as 10."
+     }
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "type",
+    "user",
+    "maxPoolConnections"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide instance name.",
+     "type": "Please provide instance type.",
+     "user": "Please provide user id.",
+     "connectionString": "Please provide connectionString.",
+     "maxPoolConnections": "Please provide maxPoolConnections."
+    }
+   }
+  },
+  "am://base/MongooseSchedulers_Vali": {
+   "$id": "am://base/MongooseSchedulers_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "intervalArr": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "timeInterval": {
+        "type": "string",
+        "transform": [
+         "trim"
+        ]
+       },
+       "timeZone": {
+        "type": "string",
+        "transform": [
+         "trim"
+        ]
+       },
+       "customInterval": {
+        "type": "string",
+        "transform": [
+         "trim"
+        ]
+       },
+       "active": {
+        "$ref": "active#"
+       }
+      },
+      "required": [
+       "timeInterval",
+       "timeZone"
+      ],
+      "errorMessage": {
+       "required": {
+        "timeInterval": "Please provide timeInterval.",
+        "timeZone": "Please provide timeZone."
+       }
+      }
+     }
+    },
+    "schedulerCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "schedulerCodeJS": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "schedulerCodeMap": {
+     "type": "string"
+    },
+    "isActive": {
+     "$ref": "active#"
+    },
+    "isRunning": {
+     "type": "boolean"
+    },
+    "schedulerTimeoutInMinutes": {
+     "type": "integer"
+    },
+    "versions": {
+     "$ref": "versions#"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "user",
+    "schedulerCode"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide scheduler name.",
+     "schedulerCode": "Please provide schedulerCode.",
+     "user": "Please provide user id."
+    }
+   }
+  },
+  "am://base/MongooseSecrets_Vali": {
+   "$id": "am://base/MongooseSecrets_Vali",
+   "type": "object",
+   "properties": {
+    "name": {
+     "$ref": "name#",
+     "type": "string",
+     "maxLength": 40,
+     "errorMessage": {
+      "maxLength": "Maximum secret name should be 40."
+     }
+    },
+    "keysCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    },
+    "isDefault": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "name",
+    "keysCode",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "name": "Please provide secret name.",
+     "keysCode": "Please provide keyCode.",
+     "user": "Please provide user id."
+    }
+   }
+  },
+  "am://base/MongooseSystemApiSettings_Vali": {
+   "$id": "am://base/MongooseSystemApiSettings_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "apiId": {
+     "type": "string"
+    },
+    "apiAccessType": {
+     "$ref": "apiAccessType#"
+    },
+    "enableCaching": {
+     "$ref": "enableCaching#"
+    },
+    "acceptOnlyEncryptedData": {
+     "$ref": "acceptOnlyEncryptedData#"
+    },
+    "sysApiSettingCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "apiId",
+    "user",
+    "sysApiSettingCode"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "apiId": "Please provide apiId.",
+     "user": "Please provide user id.",
+     "sysApiSettingCode": "Please provide sysApiSettingCode."
+    }
+   }
+  },
+  "am://base/MongooseSystemApiHooks_Vali": {
+   "$id": "am://base/MongooseSystemApiHooks_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "apiId": {
+     "type": "string"
+    },
+    "preHooks": {
+     "$ref": "mongoose_pre_post_hook#"
+    },
+    "postHooks": {
+     "$ref": "mongoose_pre_post_hook#"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "apiId",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "apiId": "Please provide apiId.",
+     "user": "Please provide user id."
+    }
+   }
+  },
+  "am://base/MongooseUsers_Vali": {
+   "$id": "am://base/MongooseUsers_Vali",
+   "type": "object",
+   "properties": {
+    "name": {
+     "$ref": "name#"
+    },
+    "email": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "password": {
+     "type": "string"
+    },
+    "apiPath": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ],
+     "regexp": "/^[a-zA-Z0-9_-]+$/",
+     "errorMessage": {
+      "regexp": "Please provide valid api path. Only alphanumeric with underscore and hyphen allowed."
+     }
+    },
+    "settings": {
+     "type": "object",
+     "properties": {
+      "sandbox": {
+       "type": "object",
+       "properties": {
+        "automaticSandboxRestartInSeconds": {
+         "type": "number",
+         "minimum": 60,
+         "maximum": 99999999999,
+         "errorMessage": {
+          "type": "'automaticSandboxRestartInSeconds' must be integer.",
+          "minimum": "Minimum value of 'automaticSandboxRestartInSeconds' can be 60.",
+          "maximum": "Maximum value of 'automaticSandboxRestartInSeconds' can be 99999999999."
+         }
+        },
+        "dependencies": {
+         "$ref": "dependencies#"
+        }
+       }
+      },
+      "security": {
+       "type": "object",
+       "properties": {
+        "blockInlineSqlInFind": {
+         "type": "boolean"
+        }
+       }
+      },
+      "dockerFile": {
+       "type": "string",
+       "transform": [
+        "trim"
+       ]
+      },
+      "dockerFileBase": {
+       "type": "string",
+       "transform": [
+        "trim"
+       ]
+      },
+      "dockerFileExtendedBase": {
+       "type": "string",
+       "transform": [
+        "trim"
+       ]
+      },
+      "pnpmWorkspaceYaml": {
+       "type": "string",
+       "transform": [
+        "trim"
+       ]
+      }
+     }
+    },
+    "userType": {
+     "type": "string"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "name",
+    "email",
+    "userType"
+   ],
+   "errorMessage": {
+    "required": {
+     "name": "Please provide name.",
+     "email": "Please provide email.",
+     "userType": "Please provide userType."
+    }
+   }
+  },
+  "am://base/MongooseAmApiTestingStates_Vali": {
+   "$id": "am://base/MongooseAmApiTestingStates_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ],
+     "minLength": 1,
+     "errorMessage": {
+      "minLength": "Please provide a name for this state."
+     }
+    },
+    "kind": {
+     "type": "string"
+    },
+    "scope": {
+     "type": "string"
+    },
+    "isFavorite": {
+     "type": "boolean"
+    },
+    "description": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "savedByName": {
+     "type": "string"
+    },
+    "apiCategory": {
+     "type": "string"
+    },
+    "targetKey": {
+     "type": "string"
+    },
+    "apiGuid": {
+     "type": "string"
+    },
+    "apiIdentifier": {
+     "type": "string"
+    },
+    "apiName": {
+     "type": "string"
+    },
+    "apiUrl": {
+     "type": "string"
+    },
+    "requestMethod": {
+     "type": "string"
+    },
+    "instanceName": {
+     "type": "string"
+    },
+    "databaseName": {
+     "type": "string"
+    },
+    "collectionName": {
+     "type": "string"
+    },
+    "eventName": {
+     "type": "string"
+    },
+    "eventListenerName": {
+     "type": "string"
+    },
+    "bundleName": {
+     "type": "string"
+    },
+    "apiVersion": {
+     "type": "string"
+    },
+    "testHook": {
+     "type": "boolean"
+    },
+    "insDbColHookType": {
+     "type": "string"
+    },
+    "selectedVersionName": {
+     "type": "string"
+    },
+    "selectedHookName": {
+     "type": "string"
+    },
+    "reqBody": {
+     "type": "string"
+    },
+    "requestBodyType": {
+     "type": "string"
+    },
+    "code": {
+     "type": "string"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "apiCategory",
+    "targetKey",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide a name for this state.",
+     "apiCategory": "Please provide the API category of this state.",
+     "targetKey": "Please provide the target key of this state.",
+     "user": "Please provide user id."
+    }
+   }
+  },
+  "am://base/MongooseAmSecurityReports_Vali": {
+   "$id": "am://base/MongooseAmSecurityReports_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ],
+     "minLength": 1
+    },
+    "formatVersion": {
+     "type": "number"
+    },
+    "generatedBy": {
+     "type": "string"
+    },
+    "durationMs": {
+     "type": "number"
+    },
+    "findings": {
+     "type": "array"
+    },
+    "skipped": {
+     "type": "object"
+    },
+    "actionLog": {
+     "type": "array"
+    },
+    "history": {
+     "type": "array"
+    },
+    "settings": {
+     "type": "object"
+    },
+    "digest": {
+     "type": "string"
+    },
+    "autoScan": {
+     "type": "object"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide the name of the report.",
+     "user": "Please provide user id."
+    }
+   }
+  },
+  "am://base/MongooseUtilityClasses_Vali": {
+   "$id": "am://base/MongooseUtilityClasses_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ],
+     "errorMessage": {}
+    },
+    "bundleName": {
+     "type": "string"
+    },
+    "apiVersion": {
+     "type": "string"
+    },
+    "folderPath": {
+     "type": "string"
+    },
+    "utilityClassCode": {
+     "type": "string"
+    },
+    "utilityClassCodeJS": {
+     "type": "string"
+    },
+    "utilityClassCodeMap": {
+     "type": "string"
+    },
+    "versions": {
+     "$ref": "versions#"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "user",
+    "folderPath"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide utility class guid.",
+     "name": "Please provide utility class name.",
+     "user": "Please provide user id.",
+     "folderPath": "Please provide folderPath."
+    }
+   }
+  },
+  "am://base/MongooseLogProfiles_Vali": {
+   "$id": "am://base/MongooseLogProfiles_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "apisRegex": {
+     "type": "object",
+     "properties": {
+      "allInstances": {
+       "type": "boolean"
+      },
+      "allDatabases": {
+       "type": "boolean"
+      },
+      "allCollections": {
+       "type": "boolean"
+      },
+      "allInstanceApis": {
+       "type": "boolean"
+      },
+      "allCustomApis": {
+       "type": "boolean"
+      },
+      "allSystemApis": {
+       "type": "boolean"
+      },
+      "allEvents": {
+       "type": "boolean"
+      },
+      "allSchedulers": {
+       "type": "boolean"
+      },
+      "allWebSocketEvents": {
+       "type": "boolean"
+      }
+     }
+    },
+    "queryParams": {
+     "type": "object",
+     "properties": {
+      "instanceNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "databaseNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "collectionNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "supportedApiNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "customApiNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "systemApiNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "eventNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "schedulerNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "webSocketNames": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    },
+    "isDefault": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide Log Profile name.",
+     "user": "Please provide user id."
+    }
+   }
+  },
+  "am://base/MongooseIndexCreateLogs_Vali": {
+   "$id": "am://base/MongooseIndexCreateLogs_Vali",
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "instanceName": {
+     "type": "string"
+    },
+    "databaseNameEnv": {
+     "type": "string"
+    },
+    "collectionName": {
+     "type": "string"
+    },
+    "indexOperation": {
+     "enum": [
+      "CREATE",
+      "DELETE"
+     ]
+    },
+    "indexOperationDate": {
+     "type": "string",
+     "format": "date-time",
+     "errorMessage": {
+      "format": "Please provide valid 'indexOperationDate'.",
+      "type": "Please provide 'indexOperationDate' in ISO date format."
+     }
+    },
+    "isUniqueIndexMongo": {
+     "type": "boolean"
+    },
+    "indexTypeMySQL": {
+     "enum": [
+      "FULLTEXT",
+      "NORMAL",
+      "SPATIAL",
+      "UNIQUE"
+     ]
+    },
+    "indexMethodMySQL": {
+     "enum": [
+      "BTREE",
+      "HASH",
+      "RTREE"
+     ]
+    },
+    "indexTypePostgreSQL": {
+     "enum": [
+      "btree",
+      "hash",
+      "gist",
+      "gin",
+      "spgist",
+      "brin"
+     ]
+    },
+    "isUniqueIndexPostgreSQL": {
+     "type": "boolean"
+    },
+    "fields": {},
+    "source": {
+     "enum": [
+      "UI",
+      "SUGGESTION",
+      "AUTOMATIC",
+      "SYSTEM_API",
+      "MIGRATION_SCRIPT"
+     ]
+    },
+    "reason": {
+     "type": "string"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "user",
+    "name",
+    "instanceName",
+    "databaseNameEnv",
+    "collectionName",
+    "indexOperation",
+    "indexOperationDate"
+   ],
+   "errorMessage": {
+    "required": {
+     "user": "Please provide user id.",
+     "name": "Please provide index name.",
+     "instanceName": "Please provide instance name.",
+     "databaseNameEnv": "Please provide database name.",
+     "collectionName": "Please provide collection name.",
+     "indexOperation": "Please provide index operation.",
+     "indexOperationDate": "Please provide index operation date."
+    }
+   }
+  },
+  "am://base/MongooseDbMigrations_Vali": {
+   "$id": "am://base/MongooseDbMigrations_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "label": {
+     "$ref": "label#"
+    },
+    "active": {
+     "$ref": "active#"
+    },
+    "dbMigrationScriptCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "dbMigrationScriptCodeJS": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "dbMigrationScriptCodeMap": {
+     "type": "string"
+    },
+    "order": {
+     "type": "number"
+    },
+    "dbMigrationTimeoutInMinutes": {
+     "type": "integer"
+    },
+    "user": {
+     "$ref": "user#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "label",
+    "order",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide name.",
+     "label": "Please provide label.",
+     "order": "Please provide order.",
+     "user": "Please provide user value."
+    }
+   }
+  },
+  "am://base/MongooseProcessInitializers_Vali": {
+   "$id": "am://base/MongooseProcessInitializers_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "active": {
+     "$ref": "active#"
+    },
+    "processInitializerCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "processInitializerCodeJS": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "processInitializerCodeMap": {
+     "type": "string"
+    },
+    "order": {
+     "type": "number"
+    },
+    "processInitializerTimeoutInMinutes": {
+     "type": "integer"
+    },
+    "user": {
+     "$ref": "user#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "order",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide name.",
+     "order": "Please provide order.",
+     "user": "Please provide user value."
+    }
+   }
+  },
+  "am://base/MongooseWebSocketEvents_Vali": {
+   "$id": "am://base/MongooseWebSocketEvents_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "apiCategory": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide apiCategory value as string."
+     }
+    },
+    "name": {
+     "$ref": "nameWithSlash#"
+    },
+    "canUserConnectViaWSCode": {
+     "type": "string"
+    },
+    "canUserConnectViaWSCodeJS": {
+     "type": "string"
+    },
+    "canUserConnectViaWSCodeMap": {
+     "type": "string"
+    },
+    "versions": {
+     "$ref": "versions#"
+    },
+    "runOnNativeProcess": {
+     "type": "boolean"
+    },
+    "authProviders": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "errorMessage": {
+       "type": "Please provide auth provider name as string in authProviders."
+      }
+     },
+     "errorMessage": {
+      "type": "Please provide authProviders value as array of auth provider names."
+     }
+    },
+    "instanceName": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide instanceName value as string."
+     }
+    },
+    "databaseName": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide databaseName value as string."
+     }
+    },
+    "collectionName": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide collectionName value as string."
+     }
+    },
+    "instanceApiName": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide instanceApiName value as string."
+     }
+    },
+    "customApiName": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide customApiName value as string."
+     }
+    },
+    "systemApiName": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide systemApiName value as string."
+     }
+    },
+    "tpInstalledApiBundleName": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide tpInstalledApiBundleName value as string."
+     }
+    },
+    "tpInstalledApiVersion": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide tpInstalledApiVersion value as string."
+     }
+    },
+    "tpInstalledApiName": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide tpInstalledApiName value as string."
+     }
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "apiCategory",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "apiCategory": "Please provide apiCategory.",
+     "user": "Please provide user id."
+    }
+   }
+  },
+  "am://base/MongooseAmTestCases_Vali": {
+   "$id": "am://base/MongooseAmTestCases_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "testCaseCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "testCaseCodeJS": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "testCaseCodeMap": {
+     "type": "string"
+    },
+    "testCaseType": {
+     "type": "string"
+    },
+    "customApiName": {
+     "type": "string"
+    },
+    "utilityClassName": {
+     "type": "string"
+    },
+    "testCaseDescription": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "testCaseType",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide test case name.",
+     "testCaseType": "Please provide testCaseType.",
+     "user": "Please provide user id."
+    }
+   }
+  },
+  "am://base/MongooseDeploymentHooks_Vali": {
+   "$id": "am://base/MongooseDeploymentHooks_Vali",
+   "type": "object",
+   "properties": {
+    "hookUrl": {
+     "$ref": "nameAlphaNumUnderscore#"
+    },
+    "hookAccessToken": {
+     "$ref": "nameAlphaNumUnderscore#"
+    },
+    "hookSecret": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "allowedIPs": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "_id": {
+        "type": "string",
+        "transform": [
+         "trim"
+        ]
+       },
+       "hookAllowedIP": {
+        "type": "string",
+        "transform": [
+         "trim"
+        ]
+       }
+      },
+      "additionalProperties": true,
+      "required": [
+       "_id",
+       "hookAllowedIP"
+      ],
+      "errorMessage": {
+       "required": {
+        "_id": "Please provide id.",
+        "hookAllowedIP": "Please provide hook allowed ip."
+       }
+      }
+     }
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "hookUrl",
+    "hookAccessToken",
+    "hookSecret",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "hookUrl": "Please provide hook url.",
+     "hookAccessToken": "Please provide hook access token.",
+     "hookSecret": "Please provide hook secret.",
+     "user": "Please provide user id."
+    }
+   }
+  },
+  "am://base/MongooseLocalClientSyncTokens_Vali": {
+   "$id": "am://base/MongooseLocalClientSyncTokens_Vali",
+   "type": "object",
+   "properties": {
+    "syncToken": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "syncToken"
+   ],
+   "errorMessage": {
+    "required": {
+     "syncToken": "Please provide sync token."
+    }
+   }
+  },
+  "am://base/MongooseDBTokenGenerators_Vali": {
+   "$id": "am://base/MongooseDBTokenGenerators_Vali",
+   "type": "object",
+   "properties": {
+    "guid": {
+     "$ref": "guid#"
+    },
+    "name": {
+     "$ref": "name#"
+    },
+    "generatorType": {
+     "type": "string",
+     "enum": [
+      "DB_TOKEN_GENERATOR",
+      "CUSTOM_TOKEN_GENERATOR",
+      "AWS",
+      "GOOGLE",
+      "AZURE",
+      "SUPABASE"
+     ]
+    },
+    "dbTokenGeneratorCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "dbTokenGeneratorJS": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "dbTokenGeneratorMap": {
+     "type": "string"
+    },
+    "fieldsGeneratorFunCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "fieldsGeneratorFunJS": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "fieldsGeneratorFunMap": {
+     "type": "string"
+    },
+    "customTokenGeneratorFunCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "customTokenGeneratorFunJS": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "customTokenGeneratorFunMap": {
+     "type": "string"
+    },
+    "customTokenValidatorFunCode": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "customTokenValidatorFunJS": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "customTokenValidatorFunMap": {
+     "type": "string"
+    },
+    "runOnNativeProcess": {
+     "type": "boolean"
+    },
+    "instance": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ],
+     "minLength": 1
+    },
+    "database": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ],
+     "minLength": 1
+    },
+    "collection": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "table": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "usernameColumn": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ],
+     "minLength": 1
+    },
+    "passwordColumn": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ],
+     "minLength": 1
+    },
+    "passwordChangedAtColumn": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "groupsColumn": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "countOfUsersForTesting": {
+     "type": "number",
+     "minimum": 0
+    },
+    "condition": {},
+    "sortUsersForTesting": {},
+    "select": {},
+    "expiresInSeconds": {
+     "type": "number",
+     "minimum": 600
+    },
+    "cognitoUserPoolId": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "region": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "tokenUse": {
+     "type": "string",
+     "enum": [
+      "access",
+      "id"
+     ]
+    },
+    "tokenExpiration": {
+     "type": "number",
+     "minimum": 0
+    },
+    "appId": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "tenant": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "audience": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "issuer": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "maxRetries": {
+     "type": "number",
+     "minimum": 0
+    },
+    "clientId": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "sourceFieldOfUniqueId": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "groupsDataSource": {},
+    "testObj": {},
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "guid",
+    "name",
+    "generatorType",
+    "user"
+   ],
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "generatorType": {
+        "const": "DB_TOKEN_GENERATOR"
+       }
+      },
+      "required": [
+       "generatorType"
+      ]
+     },
+     "then": {
+      "required": [
+       "dbTokenGeneratorCode",
+       "dbTokenGeneratorJS",
+       "instance",
+       "database",
+       "usernameColumn",
+       "passwordColumn"
+      ],
+      "anyOf": [
+       {
+        "required": [
+         "collection"
+        ]
+       },
+       {
+        "required": [
+         "table"
+        ]
+       }
+      ],
+      "errorMessage": {
+       "required": {
+        "dbTokenGeneratorCode": "Please provide dbTokenGeneratorCode.",
+        "dbTokenGeneratorJS": "Please provide dbTokenGeneratorJS.",
+        "instance": "Please provide instance.",
+        "database": "Please provide database.",
+        "usernameColumn": "Please provide usernameColumn.",
+        "passwordColumn": "Please provide passwordColumn."
+       },
+       "anyOf": "Please provide either collection (MongoDB) or table (SQL)."
+      }
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "generatorType": {
+        "const": "CUSTOM_TOKEN_GENERATOR"
+       }
+      },
+      "required": [
+       "generatorType"
+      ]
+     },
+     "then": {
+      "required": [
+       "customTokenGeneratorFunCode",
+       "customTokenGeneratorFunJS",
+       "customTokenValidatorFunCode",
+       "customTokenValidatorFunJS"
+      ],
+      "errorMessage": {
+       "required": {
+        "customTokenGeneratorFunCode": "Please provide customTokenGeneratorFunCode.",
+        "customTokenGeneratorFunJS": "Please provide customTokenGeneratorFunJS.",
+        "customTokenValidatorFunCode": "Please provide customTokenValidatorFunCode.",
+        "customTokenValidatorFunJS": "Please provide customTokenValidatorFunJS."
+       }
+      }
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "generatorType": {
+        "const": "AWS"
+       }
+      },
+      "required": [
+       "generatorType"
+      ]
+     },
+     "then": {
+      "required": [
+       "dbTokenGeneratorCode",
+       "dbTokenGeneratorJS",
+       "cognitoUserPoolId",
+       "region"
+      ],
+      "errorMessage": {
+       "required": {
+        "cognitoUserPoolId": "Please provide cognitoUserPoolId.",
+        "region": "Please provide region."
+       }
+      }
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "generatorType": {
+        "const": "AZURE"
+       }
+      },
+      "required": [
+       "generatorType"
+      ]
+     },
+     "then": {
+      "required": [
+       "dbTokenGeneratorCode",
+       "dbTokenGeneratorJS",
+       "appId",
+       "tenant",
+       "audience",
+       "issuer"
+      ],
+      "errorMessage": {
+       "required": {
+        "appId": "Please provide appId.",
+        "tenant": "Please provide tenant.",
+        "audience": "Please provide audience.",
+        "issuer": "Please provide issuer."
+       }
+      }
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "generatorType": {
+        "const": "GOOGLE"
+       }
+      },
+      "required": [
+       "generatorType"
+      ]
+     },
+     "then": {
+      "required": [
+       "dbTokenGeneratorCode",
+       "dbTokenGeneratorJS",
+       "clientId"
+      ],
+      "errorMessage": {
+       "required": {
+        "clientId": "Please provide clientId."
+       }
+      }
+     }
+    }
+   ],
+   "errorMessage": {
+    "required": {
+     "guid": "Please provide guid.",
+     "name": "Please provide name.",
+     "generatorType": "Please provide generatorType. Allowed: DB_TOKEN_GENERATOR, CUSTOM_TOKEN_GENERATOR, AWS, GOOGLE, AZURE.",
+     "user": "Please provide user id."
+    },
+    "properties": {
+     "expiresInSeconds": "expiresInSeconds must be at least 600 seconds.",
+     "generatorType": "generatorType must be one of: DB_TOKEN_GENERATOR, CUSTOM_TOKEN_GENERATOR, AWS, GOOGLE, AZURE.",
+     "tokenUse": "tokenUse must be either \"access\" or \"id\"."
+    }
+   }
+  },
+  "am://base/CrudGenAqp_Vali": {
+   "$id": "am://base/CrudGenAqp_Vali",
+   "type": "object",
+   "properties": {
+    "find": {
+     "$ref": "find#"
+    },
+    "sort": {
+     "$ref": "sort#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "skip": {
+     "$ref": "skip#"
+    },
+    "limit": {
+     "$ref": "limit#"
+    },
+    "deep": {
+     "$ref": "deep#"
+    },
+    "getTotalCount": {
+     "$ref": "getTotalCount#"
+    }
+   },
+   "required": [],
+   "additionalProperties": true
+  },
+  "am://base/CrudGenHeaders_Vali": {
+   "$id": "am://base/CrudGenHeaders_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    }
+   },
+   "additionalProperties": true
+  },
+  "am://base/CrudGenUpdateManyApi_Vali": {
+   "$id": "am://base/CrudGenUpdateManyApi_Vali",
+   "type": "object",
+   "properties": {
+    "find": {
+     "$ref": "find#"
+    },
+    "updateData": {
+     "$ref": "updateData#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "find",
+    "updateData"
+   ],
+   "errorMessage": {
+    "type": "Please provide update many body as object.",
+    "required": {
+     "find": "Please provide query in find property.",
+     "updateData": "Please provide data to set in updateData property."
+    }
+   }
+  },
+  "am://base/CrudGenPutAndReplaceApi_Vali": {
+   "$id": "am://base/CrudGenPutAndReplaceApi_Vali",
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "object",
+     "properties": {
+      "select": {
+       "$ref": "select#"
+      },
+      "deep": {
+       "$ref": "deep#"
+      },
+      "upsert": {
+       "$ref": "upsert#"
+      },
+      "returnDocument": {
+       "$ref": "returnDocument#"
+      },
+      "throwErrorIfRecordNotFound": {
+       "$ref": "throwErrorIfRecordNotFound#"
+      }
+     },
+     "errorMessage": {
+      "type": "You can provide [select], [deep], [upsert], [returnDocument], [throwErrorIfRecordNotFound] properties in query parameters.",
+      "required": {}
+     }
+    },
+    "params": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "$ref": "id#"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "additionalProperties": true,
+     "errorMessage": {
+      "required": {
+       "id": "Please provide id field in parameter."
+      }
+     }
+    },
+    "body": {
+     "type": "object",
+     "minProperties": 1,
+     "errorMessage": {
+      "minProperties": "Please provide update/replace fields in request body."
+     }
+    }
+   },
+   "additionalProperties": true
+  },
+  "am://base/CrudGenQuery_Vali": {
+   "$id": "am://base/CrudGenQuery_Vali",
+   "type": "object",
+   "properties": {
+    "find": {
+     "$ref": "find#"
+    },
+    "sort": {
+     "$ref": "sort#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "skip": {
+     "$ref": "skip#"
+    },
+    "limit": {
+     "$ref": "limit#"
+    },
+    "deep": {
+     "$ref": "deep#"
+    },
+    "find_join": {},
+    "set": {},
+    "groupBy": {},
+    "updateData": {},
+    "getTotalCount": {
+     "type": "boolean",
+     "errorMessage": {
+      "type": "Please provide getTotalCount field value as boolean."
+     }
+    }
+   },
+   "required": [
+    "find"
+   ],
+   "errorMessage": {
+    "additionalProperties": "Only ['find', 'sort', 'select', 'skip', 'limit', 'deep', 'find_join', 'set', 'groupBy', 'updateData', 'getTotalCount'] properties are allowed.",
+    "type": "Please provide object in body",
+    "required": {
+     "find": "Please provide find object."
+    }
+   },
+   "additionalProperties": false
+  },
+  "am://base/CrudGenArrayOperations_Vali": {
+   "$id": "am://base/CrudGenArrayOperations_Vali",
+   "type": "object",
+   "properties": {
+    "find": {
+     "$ref": "find#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "operations": {
+     "$ref": "arrayOperations#"
+    }
+   },
+   "required": [
+    "find",
+    "operations"
+   ],
+   "errorMessage": {
+    "type": "Please provide object in body",
+    "required": {
+     "find": "Please provide find object.",
+     "operations": "Please provide operations array to perform on queried documents."
+    },
+    "additionalProperties": "AdditionalProperties are not supported in body except [find, operations]."
+   },
+   "additionalProperties": false
+  },
+  "am://base/CallApiFromBackend_Vali": {
+   "$id": "am://base/CallApiFromBackend_Vali",
+   "type": "object",
+   "properties": {
+    "method": {
+     "enum": [
+      "GET",
+      "HEAD",
+      "POST",
+      "PUT",
+      "DELETE",
+      "CONNECT",
+      "OPTIONS",
+      "TRACE",
+      "PATCH"
+     ],
+     "errorMessage": {
+      "enum": "Invalid value for method. Allowed values are [GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS, TRACE, PATCH]."
+     }
+    },
+    "url": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide url as string."
+     }
+    },
+    "timeout": {
+     "type": "integer",
+     "minimum": 1,
+     "errorMessage": {
+      "minimum": "You can provide timeout value as positive number greater than or equal to 1.",
+      "type": "Please provide timeout as positive number."
+     }
+    },
+    "body": {
+     "type": [
+      "array",
+      "object"
+     ],
+     "errorMessage": {
+      "type": "Please provide body as ['object', 'array']."
+     }
+    },
+    "queryParams": {
+     "type": "object",
+     "errorMessage": {
+      "type": "Please provide queryParams as object."
+     }
+    },
+    "headers": {
+     "type": "object",
+     "errorMessage": {
+      "type": "Please provide headers as object."
+     }
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "url"
+   ],
+   "errorMessage": {
+    "type": "Please provide object with [instance] properties in sys.system.executeQuery.",
+    "required": {
+     "url": "Please provide url as string."
+    }
+   }
+  },
+  "am://base/GetSecretKeys_Vali": {
+   "$id": "am://base/GetSecretKeys_Vali",
+   "type": "object",
+   "properties": {
+    "keys": {
+     "type": [
+      "string",
+      "array"
+     ],
+     "items": {
+      "type": [
+       "string",
+       "array"
+      ],
+      "items": {
+       "type": "string"
+      },
+      "errorMessage": {
+       "type": "Please provide list of keys in string."
+      }
+     },
+     "errorMessage": {
+      "type": "Please provide string or array of keys in string to get secret of those keys."
+     }
+    }
+   },
+   "additionalProperties": true,
+   "required": [],
+   "errorMessage": {
+    "type": "Please provide object with [keys] properties in sys.system.getSecret.",
+    "required": {}
+   }
+  },
+  "am://base/GetRedisKeys_Vali": {
+   "$id": "am://base/GetRedisKeys_Vali",
+   "type": "object",
+   "properties": {
+    "keys": {
+     "type": [
+      "string",
+      "array"
+     ],
+     "items": {
+      "type": "string",
+      "errorMessage": {
+       "type": "Please provide list of keys in string."
+      }
+     },
+     "errorMessage": {
+      "type": "Please provide array of keys to get values of those keys."
+     }
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "keys"
+   ],
+   "errorMessage": {
+    "type": "Please provide object with [keys] properties in sys.system.getRedisKey.",
+    "required": {
+     "keys": "Please provide keys as array of redis keys in string."
+    }
+   }
+  },
+  "am://base/GetToken_Vali": {
+   "$id": "am://base/GetToken_Vali",
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide 'name' as string."
+     }
+    },
+    "u": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide 'u' as string."
+     }
+    },
+    "p": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide 'p' as string."
+     }
+    },
+    "refresh_token": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide 'refresh_token' as string."
+     }
+    },
+    "expiresInSeconds": {
+     "type": "number",
+     "errorMessage": {
+      "type": "Please provide 'expiresInSeconds' as number."
+     }
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "name"
+   ],
+   "anyOf": [
+    {
+     "required": [
+      "u",
+      "p"
+     ]
+    },
+    {
+     "required": [
+      "refresh_token"
+     ]
+    }
+   ],
+   "errorMessage": {
+    "required": {
+     "name": "Please provide 'name' as string."
+    },
+    "anyOf": "Please provide either 'u' and 'p', or 'refresh_token'."
+   }
+  },
+  "am://base/SetSecretKeys_Vali": {
+   "$id": "am://base/SetSecretKeys_Vali",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "value": {
+      "type": "string"
+     },
+     "ttl": {
+      "type": "integer",
+      "minimum": 1,
+      "errorMessage": {
+       "minimum": "You can provide ttl value as positive number greater than or equal to 1.",
+       "type": "You can provide ttl value as positive number greater than or equal to 1."
+      }
+     },
+     "NX": {
+      "type": "boolean"
+     }
+    },
+    "additionalProperties": false,
+    "errorMessage": {
+     "additionalProperties": "Only ['key', 'value', 'ttl'] properties are allowed in objects.",
+     "type": "Please provide object with ['key', 'value', 'ttl'] properties to set in redis.",
+     "required": {
+      "key": "Property 'key' is required field.",
+      "value": "Property 'value' is required field."
+     }
+    },
+    "required": [
+     "key",
+     "value"
+    ]
+   },
+   "errorMessage": {
+    "type": "Please provide array of objects with ['key', 'value', 'ttl'] properties to set in redis."
+   }
+  },
+  "am://base/RemoveRedisKeys_Vali": {
+   "$id": "am://base/RemoveRedisKeys_Vali",
+   "type": "object",
+   "properties": {
+    "keys": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "errorMessage": {
+       "type": "Please provide list of keys in string."
+      }
+     },
+     "errorMessage": {
+      "type": "Please provide array of keys to get values of those keys."
+     }
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "keys"
+   ],
+   "errorMessage": {
+    "type": "Please provide object with [keys] properties in sys.system.getRedisKey.",
+    "required": {
+     "keys": "Please provide keys as array of redis keys in string."
+    }
+   }
+  },
+  "am://base/ResetRedisCacheDB_Vali": {
+   "$id": "am://base/ResetRedisCacheDB_Vali",
+   "type": [
+    "object",
+    "array"
+   ],
+   "items": {
+    "type": "object",
+    "properties": {
+     "instance": {
+      "$ref": "instance#"
+     },
+     "database": {
+      "$ref": "database#"
+     },
+     "collection": {
+      "$ref": "collection#"
+     },
+     "table": {
+      "$ref": "table#"
+     }
+    },
+    "additionalProperties": true,
+    "required": [
+     "instance"
+    ],
+    "errorMessage": {
+     "type": "Please provide object with ['instance', 'database', 'collection'] properties.",
+     "required": {
+      "instance": "Please provide instance name."
+     }
+    }
+   },
+   "properties": {
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "instance"
+   ],
+   "errorMessage": {
+    "type": "Please provide object with ['instance', 'database', 'collection'] properties.",
+    "required": {
+     "instance": "Please provide instance name."
+    }
+   }
+  },
+  "am://base/ResetRedisCacheCustomAndSystemApis_Vali": {
+   "$id": "am://base/ResetRedisCacheCustomAndSystemApis_Vali",
+   "type": [
+    "object",
+    "array"
+   ],
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "$ref": "nameNoRegex#"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "name"
+    ],
+    "errorMessage": {
+     "type": "Please provide object with [name] property.",
+     "required": {
+      "name": "Please provide name."
+     }
+    }
+   },
+   "properties": {
+    "name": {
+     "$ref": "nameNoRegex#"
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "name"
+   ],
+   "errorMessage": {
+    "type": "Please provide object with [name] property.",
+    "required": {
+     "name": "Please provide name."
+    }
+   }
+  },
+  "am://base/GetTableMeta_Vali": {
+   "$id": "am://base/GetTableMeta_Vali",
+   "type": [
+    "object",
+    "array"
+   ],
+   "items": {
+    "type": "object",
+    "properties": {
+     "instance": {
+      "$ref": "instance#"
+     },
+     "database": {
+      "$ref": "database#"
+     },
+     "collection": {
+      "$ref": "collection#"
+     },
+     "table": {
+      "$ref": "table#"
+     }
+    },
+    "oneRequired": [
+     "collection",
+     "table"
+    ],
+    "additionalProperties": false,
+    "required": [
+     "instance",
+     "database"
+    ],
+    "errorMessage": {
+     "oneRequired": "Please provide collection or table value in sys.system.getTableMeta.",
+     "type": "Please provide object with [instance], [database], [collection|table] properties in sys.system.getTableMeta.",
+     "required": {
+      "instance": "Please provide instance value in sys.system.getTableMeta.",
+      "database": "Please provide database value in sys.system.getTableMeta."
+     }
+    }
+   },
+   "properties": {
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": false,
+   "required": [
+    "instance",
+    "database"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.system.getTableMeta.",
+    "type": "Please provide object with [instance], [database], [collection|table] properties in sys.system.getTableMeta.",
+    "required": {
+     "instance": "Please provide instance value in sys.system.getTableMeta.",
+     "database": "Please provide database value in sys.system.getTableMeta."
+    }
+   }
+  },
+  "am://base/EmitEvent_Vali": {
+   "$id": "am://base/EmitEvent_Vali",
+   "type": [
+    "object",
+    "array"
+   ],
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "$ref": "nameWithSlash#"
+     },
+     "eventData": {},
+     "executeListeners": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "executedEvents": {}
+    },
+    "additionalProperties": false,
+    "required": [
+     "name"
+    ],
+    "errorMessage": {
+     "type": "Please provide object/array with 'name', 'eventData', 'executeListeners' properties.",
+     "required": {
+      "name": "Please provide 'name' property."
+     }
+    }
+   },
+   "properties": {
+    "name": {
+     "$ref": "nameWithSlash#"
+    },
+    "eventData": {},
+    "executeListeners": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "executedEvents": {}
+   },
+   "additionalProperties": false,
+   "required": [
+    "name"
+   ],
+   "errorMessage": {
+    "type": "Please provide object/array with 'name', 'eventData', 'executeListeners' properties.",
+    "required": {
+     "name": "Please provide 'name' property."
+    }
+   }
+  },
+  "am://base/EmitEventWS_Vali": {
+   "$id": "am://base/EmitEventWS_Vali",
+   "type": [
+    "object",
+    "array"
+   ],
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "$ref": "nameWithSlash#"
+     },
+     "eventData": {},
+     "executedEvents": {}
+    },
+    "additionalProperties": false,
+    "required": [
+     "name"
+    ],
+    "errorMessage": {
+     "type": "Please provide object/array with 'name', 'eventData', properties.",
+     "required": {
+      "name": "Please provide 'name' property."
+     }
+    }
+   },
+   "properties": {
+    "name": {
+     "$ref": "nameWithSlash#"
+    },
+    "eventData": {},
+    "executedEvents": {}
+   },
+   "additionalProperties": false,
+   "required": [
+    "name"
+   ],
+   "errorMessage": {
+    "type": "Please provide object/array with 'name', 'eventData', properties.",
+    "required": {
+     "name": "Please provide 'name' property."
+    }
+   }
+  },
+  "am://base/IsValidDataForTable_Vali": {
+   "$id": "am://base/IsValidDataForTable_Vali",
+   "type": [
+    "object",
+    "array"
+   ],
+   "items": {
+    "type": "object",
+    "properties": {
+     "instance": {
+      "$ref": "instance#"
+     },
+     "database": {
+      "$ref": "database#"
+     },
+     "collection": {
+      "$ref": "collection#"
+     },
+     "table": {
+      "$ref": "table#"
+     },
+     "sendingTo": {
+      "enum": [
+       "SAVE",
+       "UPDATE",
+       "USER",
+       "QUERY"
+      ],
+      "errorMessage": {
+       "enum": "Invalid sendingTo value in sys.system.isValidDataForTable. Allowed values are [SAVE, UPDATE]."
+      }
+     },
+     "data": {}
+    },
+    "oneRequired": [
+     "collection",
+     "table"
+    ],
+    "additionalProperties": false,
+    "required": [
+     "instance",
+     "database",
+     "data"
+    ],
+    "errorMessage": {
+     "additionalProperties": "Please provide [instance], [database], [collection | table], [data] properties in sys.system.isValidDataForTable.",
+     "oneRequired": "Please provide [collection] or [table] value in sys.system.isValidDataForTable.",
+     "required": {
+      "instance": "Please provide [instance] value in sys.system.isValidDataForTable.",
+      "database": "Please provide [database] value in sys.system.isValidDataForTable.",
+      "data": "Please provide [data] value in sys.system.isValidDataForTable."
+     }
+    }
+   },
+   "properties": {
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "sendingTo": {
+     "enum": [
+      "SAVE",
+      "UPDATE",
+      "USER",
+      "QUERY"
+     ],
+     "errorMessage": {
+      "enum": "Invalid sendingTo value in sys.system.isValidDataForTable. Allowed values are [SAVE, UPDATE]."
+     }
+    },
+    "data": {}
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": false,
+   "required": [
+    "instance",
+    "database",
+    "data"
+   ],
+   "errorMessage": {
+    "additionalProperties": "Please provide [instance], [database], [collection | table], [data] properties in sys.system.isValidDataForTable.",
+    "oneRequired": "Please provide [collection] or [table] value in sys.system.isValidDataForTable.",
+    "required": {
+     "instance": "Please provide [instance] value in sys.system.isValidDataForTable.",
+     "database": "Please provide [database] value in sys.system.isValidDataForTable.",
+     "data": "Please provide [data] value in sys.system.isValidDataForTable."
+    }
+   }
+  },
+  "am://base/IsValidDataForCustomApi_Vali": {
+   "$id": "am://base/IsValidDataForCustomApi_Vali",
+   "type": [
+    "object",
+    "array"
+   ],
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "$ref": "nameNoRegex#"
+     },
+     "data": {},
+     "type": {
+      "$ref": "customApiDataValidationType#"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "data",
+     "type"
+    ],
+    "errorMessage": {
+     "additionalProperties": "Please provide [name], [data], [type] properties in sys.system.isValidDataForCustomAPI.",
+     "required": {
+      "name": "Please provide [name] value in sys.system.isValidDataForCustomAPI.",
+      "data": "Please provide [data] value in sys.system.isValidDataForCustomAPI.",
+      "type": "Please provide [type] value in sys.system.isValidDataForCustomAPI."
+     }
+    }
+   },
+   "properties": {
+    "name": {
+     "$ref": "nameNoRegex#"
+    },
+    "data": {},
+    "type": {
+     "$ref": "customApiDataValidationType#"
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "name",
+    "data",
+    "type"
+   ],
+   "errorMessage": {
+    "additionalProperties": "Please provide [name], [data], [type] properties in sys.system.isValidDataForCustomAPI.",
+    "required": {
+     "name": "Please provide [name] value in sys.system.isValidDataForCustomAPI.",
+     "data": "Please provide [data] value in sys.system.isValidDataForCustomAPI.",
+     "type": "Please provide [type] value in sys.system.isValidDataForCustomAPI."
+    }
+   }
+  },
+  "am://base/CreateIndexes_Vali": {
+   "$id": "am://base/CreateIndexes_Vali",
+   "type": "object",
+   "properties": {
+    "indexes": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "object",
+      "properties": {
+       "instance": {
+        "$ref": "instance#"
+       },
+       "database": {
+        "$ref": "database#"
+       },
+       "collection": {
+        "$ref": "collection#"
+       },
+       "table": {
+        "$ref": "table#"
+       },
+       "name": {
+        "type": "string"
+       },
+       "fields": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+         "type": "object",
+         "properties": {
+          "name": {
+           "type": "string",
+           "minLength": 1
+          },
+          "order": {
+           "enum": [
+            "ASC",
+            "DESC",
+            "HASHED",
+            "TEXT",
+            "asc",
+            "desc",
+            "hashed",
+            "text"
+           ]
+          },
+          "nullsFirst": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "name"
+         ],
+         "additionalProperties": false
+        },
+        "errorMessage": "Please provide fields as a list of { name, order } objects for every index in sys.system.createIndexes."
+       },
+       "unique": {
+        "type": "boolean"
+       },
+       "type": {
+        "type": "string"
+       },
+       "method": {
+        "type": "string"
+       },
+       "operation": {
+        "enum": [
+         "CREATE",
+         "DROP",
+         "create",
+         "drop"
+        ]
+       },
+       "source": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "addedAt": {
+        "type": "string"
+       }
+      },
+      "oneRequired": [
+       "collection",
+       "table"
+      ],
+      "additionalProperties": false,
+      "required": [
+       "instance",
+       "database",
+       "fields"
+      ],
+      "errorMessage": {
+       "oneRequired": "Please provide collection or table value for every index in sys.system.createIndexes.",
+       "type": "Please provide object with [instance], [database], [collection|table], [fields] and optional [name], [unique], [type], [method] properties for every index in sys.system.createIndexes.",
+       "additionalProperties": "Please provide object with [instance], [database], [collection|table], [fields] and optional [name], [unique], [type], [method] properties for every index in sys.system.createIndexes.",
+       "required": {
+        "instance": "Please provide instance value for every index in sys.system.createIndexes.",
+        "database": "Please provide database value for every index in sys.system.createIndexes.",
+        "fields": "Please provide fields as a list of { name, order } objects for every index in sys.system.createIndexes."
+       }
+      }
+     },
+     "errorMessage": {
+      "type": "Please provide indexes as a list of index definitions in sys.system.createIndexes.",
+      "minItems": "Please provide indexes as a list of index definitions in sys.system.createIndexes."
+     }
+    },
+    "ifNotExists": {
+     "type": "boolean"
+    },
+    "continueOnError": {
+     "type": "boolean"
+    },
+    "skipUnindexable": {
+     "type": "boolean"
+    },
+    "source": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "indexes"
+   ],
+   "errorMessage": {
+    "type": "Please provide object with [indexes] and optional [ifNotExists], [continueOnError], [skipUnindexable], [source] properties in sys.system.createIndexes.",
+    "additionalProperties": "Please provide object with [indexes] and optional [ifNotExists], [continueOnError], [skipUnindexable], [source] properties in sys.system.createIndexes.",
+    "required": {
+     "indexes": "Please provide indexes as a list of index definitions in sys.system.createIndexes."
+    }
+   }
+  },
+  "am://base/DropIndexes_Vali": {
+   "$id": "am://base/DropIndexes_Vali",
+   "type": [
+    "object",
+    "array"
+   ],
+   "items": {
+    "type": "object",
+    "properties": {
+     "instance": {
+      "$ref": "instance#"
+     },
+     "database": {
+      "$ref": "database#"
+     },
+     "collection": {
+      "$ref": "collection#"
+     },
+     "table": {
+      "$ref": "table#"
+     },
+     "indexes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "type": "string",
+       "minLength": 1
+      },
+      "errorMessage": "Please provide indexes as a list of index names in sys.system.dropIndexes."
+     },
+     "ifExists": {
+      "type": "boolean"
+     },
+     "continueOnError": {
+      "type": "boolean"
+     }
+    },
+    "oneRequired": [
+     "collection",
+     "table"
+    ],
+    "additionalProperties": false,
+    "required": [
+     "instance",
+     "database",
+     "indexes"
+    ],
+    "errorMessage": {
+     "oneRequired": "Please provide collection or table value in sys.system.dropIndexes.",
+     "type": "Please provide object with [instance], [database], [collection|table], [indexes] and optional [ifExists], [continueOnError] properties in sys.system.dropIndexes.",
+     "additionalProperties": "Please provide object with [instance], [database], [collection|table], [indexes] and optional [ifExists], [continueOnError] properties in sys.system.dropIndexes.",
+     "required": {
+      "instance": "Please provide instance value in sys.system.dropIndexes.",
+      "database": "Please provide database value in sys.system.dropIndexes.",
+      "indexes": "Please provide indexes as a list of index names in sys.system.dropIndexes."
+     }
+    }
+   },
+   "properties": {
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "indexes": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string",
+      "minLength": 1
+     },
+     "errorMessage": "Please provide indexes as a list of index names in sys.system.dropIndexes."
+    },
+    "ifExists": {
+     "type": "boolean"
+    },
+    "continueOnError": {
+     "type": "boolean"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": false,
+   "required": [
+    "instance",
+    "database",
+    "indexes"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.system.dropIndexes.",
+    "type": "Please provide object with [instance], [database], [collection|table], [indexes] and optional [ifExists], [continueOnError] properties in sys.system.dropIndexes.",
+    "additionalProperties": "Please provide object with [instance], [database], [collection|table], [indexes] and optional [ifExists], [continueOnError] properties in sys.system.dropIndexes.",
+    "required": {
+     "instance": "Please provide instance value in sys.system.dropIndexes.",
+     "database": "Please provide database value in sys.system.dropIndexes.",
+     "indexes": "Please provide indexes as a list of index names in sys.system.dropIndexes."
+    }
+   }
+  },
+  "am://base/GetIndexes_Vali": {
+   "$id": "am://base/GetIndexes_Vali",
+   "type": [
+    "object",
+    "array"
+   ],
+   "items": {
+    "type": "object",
+    "properties": {
+     "instance": {
+      "$ref": "instance#"
+     },
+     "database": {
+      "$ref": "database#"
+     },
+     "collection": {
+      "$ref": "collection#"
+     },
+     "table": {
+      "$ref": "table#"
+     }
+    },
+    "oneRequired": [
+     "collection",
+     "table"
+    ],
+    "additionalProperties": false,
+    "required": [
+     "instance",
+     "database"
+    ],
+    "errorMessage": {
+     "oneRequired": "Please provide collection or table value in sys.system.getIndexes.",
+     "type": "Please provide object with [instance], [database], [collection|table] properties in sys.system.getIndexes.",
+     "additionalProperties": "Please provide object with [instance], [database], [collection|table] properties in sys.system.getIndexes.",
+     "required": {
+      "instance": "Please provide instance value in sys.system.getIndexes.",
+      "database": "Please provide database value in sys.system.getIndexes."
+     }
+    }
+   },
+   "properties": {
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": false,
+   "required": [
+    "instance",
+    "database"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.system.getIndexes.",
+    "type": "Please provide object with [instance], [database], [collection|table] properties in sys.system.getIndexes.",
+    "additionalProperties": "Please provide object with [instance], [database], [collection|table] properties in sys.system.getIndexes.",
+    "required": {
+     "instance": "Please provide instance value in sys.system.getIndexes.",
+     "database": "Please provide database value in sys.system.getIndexes."
+    }
+   }
+  },
+  "am://base/IsValidConnectionString_Vali": {
+   "$id": "am://base/IsValidConnectionString_Vali",
+   "type": [
+    "object",
+    "array"
+   ],
+   "items": {
+    "type": "object",
+    "properties": {
+     "connectionString": {
+      "type": "string"
+     },
+     "instanceType": {
+      "enum": [
+       "MONGO_DB",
+       "MYSQL_DB",
+       "MARIA_DB",
+       "POSTGRE_SQL_DB"
+      ],
+      "errorMessage": {
+       "type": "Please provide valid instance type from [MONGO_DB, MYSQL_DB, MARIA_DB, POSTGRE_SQL_DB] in sys.system.isValidConnectionString."
+      }
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "connectionString",
+     "instanceType"
+    ],
+    "errorMessage": {
+     "required": {
+      "connectionString": "Please provide [connectionString] value in sys.system.isValidConnectionString.",
+      "instanceType": "Please provide [instanceType] value in sys.system.isValidConnectionString."
+     }
+    }
+   },
+   "properties": {
+    "connectionString": {
+     "type": "string"
+    },
+    "instanceType": {
+     "enum": [
+      "MONGO_DB",
+      "MYSQL_DB",
+      "MARIA_DB",
+      "POSTGRE_SQL_DB"
+     ],
+     "errorMessage": {
+      "type": "Please provide valid instance type from [MONGO_DB, MYSQL_DB, MARIA_DB, POSTGRE_SQL_DB] in sys.system.isValidConnectionString."
+     }
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "connectionString",
+    "instanceType"
+   ],
+   "errorMessage": {
+    "required": {
+     "connectionString": "Please provide [connectionString] value in sys.system.isValidConnectionString.",
+     "instanceType": "Please provide [instanceType] value in sys.system.isValidConnectionString."
+    }
+   }
+  },
+  "am://base/SysApiAggregate_Vali": {
+   "$id": "am://base/SysApiAggregate_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "aggregateQuery": {
+     "$ref": "aggregateQuery#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "aggregateQuery"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.aggregateQuery.",
+    "type": "Please provide object with [instance], [database], [collection], [aggregateQuery] properties in sys.db.schema.aggregateQuery.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.aggregateQuery.",
+     "database": "Please provide database value in sys.db.schema.aggregateQuery.",
+     "aggregateQuery": "Please provide aggregateQuery value in sys.db.schema.aggregateQuery."
+    }
+   }
+  },
+  "am://base/SysApiCount_Vali": {
+   "$id": "am://base/SysApiCount_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": false,
+   "required": [
+    "instance",
+    "database",
+    "find"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.count.",
+    "type": "Please provide object with [instance], [database], [collection], [find] properties in sys.db.schema.count.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.count.",
+     "database": "Please provide database value in sys.db.schema.count.",
+     "find": "Please provide find object in sys.db.schema.count."
+    }
+   }
+  },
+  "am://base/SysApiDistinctQuery_Vali": {
+   "$id": "am://base/SysApiDistinctQuery_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "distinctField": {
+     "$ref": "distinctField#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "order": {
+     "$ref": "order#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "distinctField"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.distinctQuery.",
+    "type": "Please provide object with [instance], [database], [collection], [distinctField] properties in sys.db.schema.distinctQuery.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.distinctQuery.",
+     "database": "Please provide database value in sys.db.schema.distinctQuery.",
+     "distinctField": "Please provide distinctField value to get distinct of it in sys.db.schema.distinctQuery."
+    }
+   }
+  },
+  "am://base/GetAllGen_Vali": {
+   "$id": "am://base/GetAllGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "queryParams": {
+     "$ref": "queryParams#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.getAllGen.",
+    "type": "Please provide object with [instance], [database], [collection] properties in sys.db.gen.getAllGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.getAllGen.",
+     "database": "Please provide database value in sys.db.gen.getAllGen."
+    },
+    "_": "Please provide all valid & required fields for sys.db.gen.getAllGen call."
+   }
+  },
+  "am://base/GetAllByStreamGen_Vali": {
+   "$id": "am://base/GetAllByStreamGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "queryParams": {
+     "$ref": "queryParams#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": false,
+   "required": [
+    "instance",
+    "database"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.getAllByStreamGen.",
+    "type": "Please provide object with [instance], [database], [collection] properties in sys.db.gen.getAllByStreamGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.getAllByStreamGen.",
+     "database": "Please provide database value in sys.db.gen.getAllByStreamGen."
+    },
+    "_": "Please provide all valid & required fields for sys.db.gen.getAllByStreamGen call."
+   }
+  },
+  "am://base/QueryGen_Vali": {
+   "$id": "am://base/QueryGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "sort": {
+     "$ref": "sort#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "skip": {
+     "$ref": "skip#"
+    },
+    "limit": {
+     "$ref": "limit#"
+    },
+    "deep": {
+     "$ref": "deep#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "find"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.queryGen.",
+    "type": "Please provide object with [instance], [database], [collection], [find] properties in sys.db.gen.queryGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.queryGen.",
+     "database": "Please provide database value in sys.db.gen.queryGen.",
+     "find": "Please provide find object in sys.db.gen.queryGen."
+    }
+   }
+  },
+  "am://base/QueryByStreamGen_Vali": {
+   "$id": "am://base/QueryByStreamGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "sort": {
+     "$ref": "sort#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "skip": {
+     "$ref": "skip#"
+    },
+    "limit": {
+     "$ref": "limit#"
+    },
+    "deep": {
+     "$ref": "deep#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "find"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.queryByStreamGen.",
+    "type": "Please provide object with [instance], [database], [collection], [find] properties in sys.db.gen.queryByStreamGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.queryByStreamGen.",
+     "database": "Please provide database value in sys.db.gen.queryByStreamGen.",
+     "find": "Please provide find object in sys.db.gen.queryByStreamGen."
+    }
+   }
+  },
+  "am://base/GetByIdGen_Vali": {
+   "$id": "am://base/GetByIdGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "id": {
+     "$ref": "id#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "id"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.getByIdGen.",
+    "type": "Please provide object with [instance], [database], [collection], [id] properties in sys.db.gen.getByIdGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.getByIdGen.",
+     "database": "Please provide database value in sys.db.gen.getByIdGen.",
+     "id": "Please provide id value in sys.db.gen.getByIdGen."
+    },
+    "_": "Please provide all valid & required fields for sys.db.gen.getByIdGen call."
+   }
+  },
+  "am://base/SaveSingleOrMultipleGen_Vali": {
+   "$id": "am://base/SaveSingleOrMultipleGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "saveData": {
+     "$ref": "saveData#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "saveData"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.SaveSingleOrMultipleGen.",
+    "type": "Please provide object with [instance], [database], [collection], [saveData] properties in sys.db.gen.SaveSingleOrMultipleGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.SaveSingleOrMultipleGen.",
+     "database": "Please provide database value in sys.db.gen.SaveSingleOrMultipleGen.",
+     "saveData": "Please provide saveData value in sys.db.gen.SaveSingleOrMultipleGen."
+    }
+   }
+  },
+  "am://base/MasterSaveGen_Vali": {
+   "$id": "am://base/MasterSaveGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "saveData": {
+     "$ref": "saveData#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "saveData"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.masterSaveGen.",
+    "type": "Please provide object with [instance], [database], [collection], [saveData] properties in sys.db.gen.masterSaveGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.masterSaveGen.",
+     "database": "Please provide database value in sys.db.gen.masterSaveGen.",
+     "saveData": "Please provide saveData value in sys.db.gen.masterSaveGen."
+    }
+   }
+  },
+  "am://base/ArrayOperationsGen_Vali": {
+   "$id": "am://base/ArrayOperationsGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "operations": {
+     "$ref": "arrayOperations#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "find",
+    "operations"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.arrayOperationsGen.",
+    "type": "Please provide object with [instance], [database], [collection | table], [find], [operations] properties in sys.db.gen.arrayOperationsGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.arrayOperationsGen.",
+     "database": "Please provide database value in sys.db.gen.arrayOperationsGen.",
+     "find": "Please provide find value in sys.db.gen.arrayOperationsGen.",
+     "operations": "Please provide operations value in sys.db.gen.arrayOperationsGen."
+    }
+   }
+  },
+  "am://base/UpdateByIdGen_Vali": {
+   "$id": "am://base/UpdateByIdGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "updateData": {
+     "$ref": "updateData#"
+    },
+    "id": {
+     "$ref": "id#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "upsert": {
+     "$ref": "upsert#"
+    },
+    "returnDocument": {
+     "$ref": "returnDocument#"
+    },
+    "throwErrorIfRecordNotFound": {
+     "$ref": "throwErrorIfRecordNotFound#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "id",
+    "updateData"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.updateByIdGen.",
+    "type": "Please provide object with [instance], [database], [collection], [updateData] properties in sys.db.gen.updateByIdGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.updateByIdGen.",
+     "database": "Please provide database value in sys.db.gen.updateByIdGen.",
+     "id": "Please provide id field value to update row/document in sys.db.gen.updateByIdGen.",
+     "updateData": "Please provide updateData value in sys.db.gen.updateByIdGen."
+    }
+   }
+  },
+  "am://base/UpdateManyGen_Vali": {
+   "$id": "am://base/UpdateManyGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "updateData": {
+     "$ref": "updateData#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "find",
+    "updateData"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.updateManyGen.",
+    "type": "Please provide object with [instance], [database], [collection], [find], [updateData] properties in sys.db.gen.updateManyGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.updateManyGen.",
+     "database": "Please provide database value in sys.db.gen.updateManyGen.",
+     "id": "Please provide id field value to update row/document in sys.db.gen.updateManyGen.",
+     "find": "Please provide query in find property in sys.db.gen.updateManyGen.",
+     "updateData": "Please provide data to set in updateData property in sys.db.gen.updateManyGen."
+    }
+   }
+  },
+  "am://base/ReplaceByIdGen_Vali": {
+   "$id": "am://base/ReplaceByIdGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "updateData": {
+     "$ref": "updateData#"
+    },
+    "id": {
+     "$ref": "id#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "upsert": {
+     "$ref": "upsert#"
+    },
+    "returnDocument": {
+     "$ref": "returnDocument#"
+    },
+    "throwErrorIfRecordNotFound": {
+     "$ref": "throwErrorIfRecordNotFound#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "id",
+    "updateData"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.replaceByIdGen.",
+    "type": "Please provide object with [instance], [database], [collection], [updateData] properties in sys.db.gen.replaceByIdGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.replaceByIdGen.",
+     "database": "Please provide database value in sys.db.gen.replaceByIdGen.",
+     "id": "Please provide id field value to update row/document in sys.db.gen.replaceByIdGen.",
+     "updateData": "Please provide updateData value in sys.db.gen.replaceByIdGen."
+    }
+   }
+  },
+  "am://base/RemoveByIdGen_Vali": {
+   "$id": "am://base/RemoveByIdGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "id": {
+     "$ref": "id#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "id"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.removeByIdGen.",
+    "type": "Please provide object with [instance], [database], [collection], [id] properties in sys.db.gen.removeByIdGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.removeByIdGen.",
+     "database": "Please provide database value in sys.db.gen.removeByIdGen.",
+     "id": "Please provide id value in sys.db.gen.removeByIdGen."
+    }
+   }
+  },
+  "am://base/RemoveByQueryGen_Vali": {
+   "$id": "am://base/RemoveByQueryGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": false,
+   "required": [
+    "instance",
+    "database",
+    "find"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.removeByQueryGen.",
+    "type": "Please provide object with [instance], [database], [collection | table], [find] properties in sys.db.gen.removeByQueryGen.",
+    "additionalProperties": "Only [instance], [database], [collection | table], [find] properties are allowed in sys.db.gen.removeByQueryGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.removeByQueryGen.",
+     "database": "Please provide database value in sys.db.gen.removeByQueryGen.",
+     "find": "Please provide find object in sys.db.gen.removeByQueryGen."
+    }
+   }
+  },
+  "am://base/AggregateGen_Vali": {
+   "$id": "am://base/AggregateGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "aggregateQuery": {
+     "$ref": "aggregateQuery#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "aggregateQuery"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.aggregateGen.",
+    "type": "Please provide object with [instance], [database], [collection], [aggregateQuery] properties in sys.db.gen.aggregateGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.aggregateGen.",
+     "database": "Please provide database value in sys.db.gen.aggregateGen.",
+     "aggregateQuery": "Please provide aggregateQuery value in sys.db.gen.aggregateGen."
+    }
+   }
+  },
+  "am://base/CountGen_Vali": {
+   "$id": "am://base/CountGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": false,
+   "required": [
+    "instance",
+    "database",
+    "find"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.countGen.",
+    "type": "Please provide object with [instance], [database], [collection], [find] properties in sys.db.gen.countGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.countGen.",
+     "database": "Please provide database value in sys.db.gen.countGen.",
+     "find": "Please provide find object in sys.db.gen.countGen."
+    }
+   }
+  },
+  "am://base/DistinctGen_Vali": {
+   "$id": "am://base/DistinctGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "distinctField": {
+     "$ref": "distinctField#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "order": {
+     "$ref": "order#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "distinctField"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.distinctGen.",
+    "type": "Please provide object with [instance], [database], [collection], [distinctField] properties in sys.db.gen.distinctGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.distinctGen.",
+     "database": "Please provide database value in sys.db.gen.distinctGen.",
+     "distinctField": "Please provide distinctField value to get distinct of it in sys.db.gen.distinctGen."
+    }
+   }
+  },
+  "am://base/DistinctQueryGen_Vali": {
+   "$id": "am://base/DistinctQueryGen_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "distinctField": {
+     "$ref": "distinctField#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "order": {
+     "$ref": "order#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "distinctField"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.gen.distinctQueryGen.",
+    "type": "Please provide object with [instance], [database], [collection], [distinctField] properties in sys.db.gen.distinctQueryGen.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.gen.distinctQueryGen.",
+     "database": "Please provide database value in sys.db.gen.distinctQueryGen.",
+     "distinctField": "Please provide distinctField value to get distinct of it in sys.db.gen.distinctQueryGen."
+    }
+   }
+  },
+  "am://base/GetAllByStream_Vali": {
+   "$id": "am://base/GetAllByStream_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "queryParams": {
+     "$ref": "queryParams#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": false,
+   "required": [
+    "instance",
+    "database"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.getAllByStreamByStream.",
+    "type": "Please provide object with [instance], [database], [collection] properties in sys.db.schema.getAllByStream.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.getAllByStream.",
+     "database": "Please provide database value in sys.db.schema.getAllByStream."
+    },
+    "_": "Please provide all valid & required fields for sys.db.schema.getAllByStream call."
+   }
+  },
+  "am://base/QueryByStream_Vali": {
+   "$id": "am://base/QueryByStream_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "sort": {
+     "$ref": "sort#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "skip": {
+     "$ref": "skip#"
+    },
+    "limit": {
+     "$ref": "limit#"
+    },
+    "deep": {
+     "$ref": "deep#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "find"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.queryByStreamByStream.",
+    "type": "Please provide object with [instance], [database], [collection], [find] properties in sys.db.schema.queryByStream.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.queryByStream.",
+     "database": "Please provide database value in sys.db.schema.queryByStream.",
+     "find": "Please provide find object in sys.db.schema.queryByStream."
+    }
+   }
+  },
+  "am://base/MasterSave_Vali": {
+   "$id": "am://base/MasterSave_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "saveData": {
+     "$ref": "saveData#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "saveData"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.masterSave.",
+    "type": "Please provide object with [instance], [database], [collection], [saveData] properties in sys.db.schema.masterSave.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.masterSave.",
+     "database": "Please provide database value in sys.db.schema.masterSave.",
+     "saveData": "Please provide saveData value in sys.db.schema.masterSave."
+    }
+   }
+  },
+  "am://base/Distinct_Vali": {
+   "$id": "am://base/Distinct_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "distinctField": {
+     "$ref": "distinctField#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "order": {
+     "$ref": "order#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "distinctField"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.distinct.",
+    "type": "Please provide object with [instance], [database], [collection], [distinctField] properties in sys.db.schema.distinct.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.distinct.",
+     "database": "Please provide database value in sys.db.schema.distinct.",
+     "distinctField": "Please provide distinctField value to get distinct of it in sys.db.schema.distinct."
+    }
+   }
+  },
+  "am://base/SysApiGetAll_Vali": {
+   "$id": "am://base/SysApiGetAll_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "queryParams": {
+     "$ref": "queryParams#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.getAll.",
+    "type": "Please provide object with [instance], [database], [collection] properties in sys.db.schema.getAll.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.getAll.",
+     "database": "Please provide database value in sys.db.schema.getAll."
+    },
+    "_": "Please provide all valid & required fields for sys.db.schema.getAll call."
+   }
+  },
+  "am://base/SysApiGetById_Vali": {
+   "$id": "am://base/SysApiGetById_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "id": {
+     "$ref": "id#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "id"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.getById.",
+    "type": "Please provide object with [instance], [database], [collection], [id] properties in sys.db.schema.getById.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.getById.",
+     "database": "Please provide database value in sys.db.schema.getById.",
+     "id": "Please provide id value in sys.db.schema.getById."
+    },
+    "_": "Please provide all valid & required fields for sys.db.schema.getById. call."
+   }
+  },
+  "am://base/SysApiQuery_Vali": {
+   "$id": "am://base/SysApiQuery_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "sort": {
+     "$ref": "sort#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "skip": {
+     "$ref": "skip#"
+    },
+    "limit": {
+     "$ref": "limit#"
+    },
+    "deep": {
+     "$ref": "deep#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "find"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.query.",
+    "type": "Please provide object with [instance], [database], [collection], [find] properties in sys.db.schema.query.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.query.",
+     "database": "Please provide database value in sys.db.schema.query.",
+     "find": "Please provide find object in sys.db.schema.query."
+    }
+   }
+  },
+  "am://base/SysApiRemoveById_Vali": {
+   "$id": "am://base/SysApiRemoveById_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "id": {
+     "$ref": "id#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "id"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.removeById.",
+    "type": "Please provide object with [instance], [database], [collection], [id] properties in sys.db.schema.removeById.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.removeById.",
+     "database": "Please provide database value in sys.db.schema.removeById.",
+     "id": "Please provide id value in sys.db.schema.removeById."
+    }
+   }
+  },
+  "am://base/SysApiRemoveByQuery_Vali": {
+   "$id": "am://base/SysApiRemoveByQuery_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": false,
+   "required": [
+    "instance",
+    "database",
+    "find"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.removeByQuery.",
+    "type": "Please provide object with [instance], [database], [collection | table], [find] properties in sys.db.schema.removeByQuery.",
+    "additionalProperties": "Only [instance], [database], [collection | table], [find] properties are allowed in sys.db.schema.removeByQuery.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.removeByQuery.",
+     "database": "Please provide database value in sys.db.schema.removeByQuery.",
+     "find": "Please provide find object in sys.db.schema.removeByQuery."
+    }
+   }
+  },
+  "am://base/SysApiReplaceById_Vali": {
+   "$id": "am://base/SysApiReplaceById_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "updateData": {
+     "$ref": "updateData#"
+    },
+    "id": {
+     "$ref": "id#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "upsert": {
+     "$ref": "upsert#"
+    },
+    "returnDocument": {
+     "$ref": "returnDocument#"
+    },
+    "throwErrorIfRecordNotFound": {
+     "$ref": "throwErrorIfRecordNotFound#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "id",
+    "updateData"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.replaceById.",
+    "type": "Please provide object with [instance], [database], [collection], [updateData] properties in sys.db.schema.replaceById.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.replaceById.",
+     "database": "Please provide database value in sys.db.schema.replaceById.",
+     "id": "Please provide id field value to update row/document in sys.db.schema.replaceById.",
+     "updateData": "Please provide updateData value in sys.db.schema.replaceById."
+    }
+   }
+  },
+  "am://base/SysApiSaveSingleOrMultiple_Vali": {
+   "$id": "am://base/SysApiSaveSingleOrMultiple_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "saveData": {
+     "$ref": "saveData#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "saveData"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.saveSingleOrMultiple.",
+    "type": "Please provide object with [instance], [database], [collection], [saveData] properties in sys.db.schema.saveSingleOrMultiple.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.saveSingleOrMultiple.",
+     "database": "Please provide database value in sys.db.schema.saveSingleOrMultiple.",
+     "saveData": "Please provide saveData value in sys.db.schema.saveSingleOrMultiple."
+    }
+   }
+  },
+  "am://base/SysApiArrayOperations_Vali": {
+   "$id": "am://base/SysApiArrayOperations_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "operations": {
+     "$ref": "arrayOperations#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "find",
+    "operations"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.arrayOperations.",
+    "type": "Please provide object with [instance], [database], [collection | table], [find], [operations] properties in sys.db.schema.arrayOperations.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.arrayOperations.",
+     "database": "Please provide database value in sys.db.schema.arrayOperations.",
+     "find": "Please provide find value in sys.db.schema.arrayOperations.",
+     "operations": "Please provide operations value in sys.db.schema.arrayOperations."
+    }
+   }
+  },
+  "am://base/SysApiUpdateById_Vali": {
+   "$id": "am://base/SysApiUpdateById_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "updateData": {
+     "$ref": "updateData#"
+    },
+    "id": {
+     "$ref": "id#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "upsert": {
+     "$ref": "upsert#"
+    },
+    "returnDocument": {
+     "$ref": "returnDocument#"
+    },
+    "throwErrorIfRecordNotFound": {
+     "$ref": "throwErrorIfRecordNotFound#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "id",
+    "updateData"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.updateById.",
+    "type": "Please provide object with [instance], [database], [collection], [updateData] properties in sys.db.schema.updateById.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.updateById.",
+     "database": "Please provide database value in sys.db.schema.updateById.",
+     "id": "Please provide id field value to update row/document in sys.db.schema.updateById.",
+     "updateData": "Please provide updateData value in sys.db.schema.updateById."
+    }
+   }
+  },
+  "am://base/SysApiUpdateMany_Vali": {
+   "$id": "am://base/SysApiUpdateMany_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "updateData": {
+     "$ref": "updateData#"
+    },
+    "noCycle": {
+     "$ref": "noCycle#"
+    },
+    "skipHookRunning": {
+     "$ref": "skipHookRunning#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "instance",
+    "database",
+    "find",
+    "updateData"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide collection or table value in sys.db.schema.updateMany.",
+    "type": "Please provide object with [instance], [database], [collection], [find], [updateData] properties in sys.db.schema.updateMany.",
+    "required": {
+     "instance": "Please provide instance value in sys.db.schema.updateMany.",
+     "database": "Please provide database value in sys.db.schema.updateMany.",
+     "id": "Please provide id field value to update row/document in sys.db.schema.updateMany.",
+     "find": "Please provide query in find property.",
+     "updateData": "Please provide data to set in updateData property."
+    }
+   }
+  },
+  "am://base/SysInternalDecryptData_Vali": {
+   "$id": "am://base/SysInternalDecryptData_Vali",
+   "type": "object",
+   "properties": {
+    "data": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide [data] value as string in sys.system.decryptData."
+     }
+    },
+    "algorithm": {
+     "enum": [
+      "AES",
+      "RC4",
+      "TRIPLEDES"
+     ],
+     "errorMessage": {
+      "type": "Please provide valid encryption algorithm from [AES, RC4, TRIPLEDES] in sys.system.decryptData."
+     }
+    },
+    "pass": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide [pass] value as string in sys.system.decryptData."
+     }
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "data"
+   ],
+   "errorMessage": {
+    "additionalProperties": "Please provide object with [data] properties in sys.system.decryptData.",
+    "type": "Please provide object with [data] properties in sys.system.decryptData.",
+    "required": {
+     "data": "Please provide [data] value as string in sys.system.decryptData."
+    }
+   }
+  },
+  "am://base/SysInternalEncryptData_Vali": {
+   "$id": "am://base/SysInternalEncryptData_Vali",
+   "type": "object",
+   "properties": {
+    "data": {},
+    "algorithm": {
+     "enum": [
+      "AES",
+      "RC4",
+      "TRIPLEDES"
+     ],
+     "errorMessage": {
+      "type": "Please provide valid encryption algorithm from [AES, RC4, TRIPLEDES] in sys.system.encryptData."
+     }
+    },
+    "pass": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide [pass] value as string in sys.system.encryptData."
+     }
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "data"
+   ],
+   "errorMessage": {
+    "additionalProperties": "Please provide object with [data, algorithm, pass] properties in sys.system.encryptData.",
+    "type": "Please provide object with [data, algorithm, pass] properties in sys.system.encryptData.",
+    "required": {
+     "data": "Please provide [data] value in sys.system.encryptData."
+    }
+   }
+  },
+  "am://base/SysInternalExecuteQuery_Vali": {
+   "$id": "am://base/SysInternalExecuteQuery_Vali",
+   "type": "object",
+   "properties": {
+    "headers": {
+     "$ref": "headers#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "instance"
+   ],
+   "errorMessage": {
+    "type": "Please provide object with [instance] properties in sys.system.executeQuery.",
+    "required": {
+     "instance": "Please provide instance value in sys.system.executeQuery."
+    }
+   }
+  },
+  "am://base/deepItem": {
+   "$id": "am://base/deepItem",
+   "type": [
+    "object",
+    "string"
+   ],
+   "properties": {
+    "s_key": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide s_key value as valid source column name as string."
+     }
+    },
+    "t_instance": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide t_instance value as valid instance name as string."
+     }
+    },
+    "t_col": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide t_col value as valid table or collection name as string."
+     }
+    },
+    "t_key": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide t_key value as valid target column name as string."
+     }
+    },
+    "deep": {
+     "$ref": "deep#"
+    },
+    "select": {
+     "$ref": "select#"
+    },
+    "isMultiple": {
+     "$ref": "isMultiple#"
+    },
+    "find": {
+     "$ref": "find#"
+    },
+    "sort": {
+     "$ref": "sort#"
+    },
+    "skip": {
+     "$ref": "skip#"
+    },
+    "limit": {
+     "$ref": "limit#"
+    }
+   },
+   "required": [
+    "s_key"
+   ],
+   "errorMessage": {
+    "type": "Deep item should be object of sys.IApiParamsDeepFormat.",
+    "required": {
+     "s_key": "Please provide required 's_key' value as valid source column name as string."
+    }
+   }
+  },
+  "am://base/OperateApiMakerUsingApi_Vali": {
+   "$id": "am://base/OperateApiMakerUsingApi_Vali",
+   "type": "object",
+   "properties": {
+    "token": {
+     "type": "string",
+     "minLength": 48,
+     "errorMessage": {
+      "type": "token must be a string.",
+      "minLength": "token must be at least 48 characters."
+     }
+    },
+    "operation": {
+     "type": "string",
+     "enum": [
+      "CREATE_ADMIN_USER",
+      "DELETE_ADMIN_USER",
+      "UPDATE_ADMIN_USER",
+      "UPDATE_SECRET"
+     ],
+     "errorMessage": {
+      "type": "operation must be a string.",
+      "enum": "operation must be one of: [CREATE_ADMIN_USER, DELETE_ADMIN_USER, UPDATE_ADMIN_USER, UPDATE_SECRET]."
+     }
+    },
+    "payload": {}
+   },
+   "required": [
+    "token",
+    "operation"
+   ],
+   "additionalProperties": false,
+   "errorMessage": {
+    "required": {
+     "token": "token is required.",
+     "operation": "operation is required."
+    },
+    "additionalProperties": "No additional properties are allowed."
+   }
+  },
+  "am://base/OperateApiMakerUsingApi_MongooseUsers_Vali": {
+   "$id": "am://base/OperateApiMakerUsingApi_MongooseUsers_Vali",
+   "type": "object",
+   "properties": {
+    "name": {
+     "$ref": "name#"
+    },
+    "email": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "password": {
+     "type": "string"
+    },
+    "apiPath": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ],
+     "regexp": "/^[a-zA-Z0-9_-]+$/",
+     "errorMessage": {
+      "regexp": "Please provide valid api path. Only alphanumeric with underscore and hyphen allowed."
+     }
+    },
+    "settings": {
+     "type": "object",
+     "properties": {
+      "sandbox": {
+       "type": "object",
+       "properties": {
+        "automaticSandboxRestartInSeconds": {
+         "type": "number",
+         "minimum": 60,
+         "maximum": 99999999999,
+         "errorMessage": {
+          "type": "'automaticSandboxRestartInSeconds' must be integer.",
+          "minimum": "Minimum value of 'automaticSandboxRestartInSeconds' can be 60.",
+          "maximum": "Maximum value of 'automaticSandboxRestartInSeconds' can be 99999999999."
+         }
+        },
+        "dependencies": {
+         "$ref": "dependencies#"
+        }
+       }
+      },
+      "dockerFile": {
+       "type": "string",
+       "transform": [
+        "trim"
+       ]
+      },
+      "dockerFileBase": {
+       "type": "string",
+       "transform": [
+        "trim"
+       ]
+      },
+      "dockerFileExtendedBase": {
+       "type": "string",
+       "transform": [
+        "trim"
+       ]
+      },
+      "pnpmWorkspaceYaml": {
+       "type": "string",
+       "transform": [
+        "trim"
+       ]
+      }
+     }
+    },
+    "userType": {
+     "type": "string"
+    },
+    "gitUrlWithCredentials": {
+     "type": "string"
+    },
+    "gitCommitUserEmail": {
+     "type": "string"
+    },
+    "gitBranch": {
+     "type": "string"
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "name",
+    "email",
+    "password",
+    "userType",
+    "apiPath"
+   ],
+   "errorMessage": {
+    "required": {
+     "name": "Please provide name.",
+     "email": "Please provide email.",
+     "password": "Please provide password.",
+     "apiPath": "Please provide apiPath.",
+     "userType": "Please provide userType.",
+     "gitUrlWithCredentials": "Please provide gitUrlWithCredentials.",
+     "gitCommitUserEmail": "Please provide gitCommitUserEmail.",
+     "gitBranch": "Please provide gitBranch."
+    }
+   }
+  },
+  "am://base/RegisterOnEvent_Instance_Vali": {
+   "$id": "am://base/RegisterOnEvent_Instance_Vali",
+   "type": "object",
+   "properties": {
+    "eventType": {
+     "$ref": "wsEventType#"
+    },
+    "apiName": {
+     "$ref": "instanceApiNames#"
+    },
+    "apiPath": {
+     "$ref": "apiPath#"
+    },
+    "instance": {
+     "$ref": "instance#"
+    },
+    "database": {
+     "$ref": "database#"
+    },
+    "collection": {
+     "$ref": "collection#"
+    },
+    "table": {
+     "$ref": "table#"
+    },
+    "requestMethod": {
+     "$ref": "requestMethod#"
+    },
+    "select": {
+     "$ref": "select#"
+    }
+   },
+   "oneRequired": [
+    "collection",
+    "table"
+   ],
+   "additionalProperties": true,
+   "required": [
+    "eventType",
+    "apiPath",
+    "apiName",
+    "instance",
+    "database"
+   ],
+   "errorMessage": {
+    "oneRequired": "Please provide [table | collection] name.",
+    "required": {
+     "eventType": "Please provide [eventType].",
+     "apiPath": "Please provide [apiPath].",
+     "apiName": "Please provide [apiName].",
+     "instance": "Please provide [instance] name.",
+     "database": "Please provide [database] name."
+    }
+   }
+  },
+  "am://base/RegisterOnEvent_custom_apis_Vali": {
+   "$id": "am://base/RegisterOnEvent_custom_apis_Vali",
+   "type": "object",
+   "properties": {
+    "eventType": {
+     "$ref": "wsEventType#"
+    },
+    "apiName": {
+     "$ref": "apiName#"
+    },
+    "apiPath": {
+     "$ref": "apiPath#"
+    },
+    "select": {
+     "$ref": "select#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "eventType",
+    "apiPath",
+    "apiName"
+   ],
+   "errorMessage": {
+    "required": {
+     "eventType": "Please provide [eventType].",
+     "apiPath": "Please provide [apiPath].",
+     "apiName": "Please provide [apiName]."
+    }
+   }
+  },
+  "am://base/RegisterOnEvent_custom_ws_events_Vali": {
+   "$id": "am://base/RegisterOnEvent_custom_ws_events_Vali",
+   "type": "object",
+   "properties": {
+    "eventType": {
+     "$ref": "wsEventType#"
+    },
+    "apiName": {
+     "$ref": "apiName#"
+    },
+    "apiPath": {
+     "$ref": "apiPath#"
+    },
+    "select": {
+     "$ref": "select#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "eventType",
+    "apiPath",
+    "apiName"
+   ],
+   "errorMessage": {
+    "required": {
+     "eventType": "Please provide [eventType].",
+     "apiPath": "Please provide [apiPath].",
+     "apiName": "Please provide [apiName]."
+    }
+   }
+  },
+  "am://base/RegisterOnEvent_system_apis_Vali": {
+   "$id": "am://base/RegisterOnEvent_system_apis_Vali",
+   "type": "object",
+   "properties": {
+    "eventType": {
+     "$ref": "wsEventType#"
+    },
+    "apiName": {
+     "$ref": "systemApiNames#"
+    },
+    "apiPath": {
+     "$ref": "apiPath#"
+    },
+    "select": {
+     "$ref": "select#"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "eventType",
+    "apiPath",
+    "apiName"
+   ],
+   "errorMessage": {
+    "required": {
+     "eventType": "Please provide [eventType].",
+     "apiPath": "Please provide [apiPath].",
+     "apiName": "Please provide [apiName]."
+    }
+   }
+  },
+  "am://base/acceptOnlyEncryptedData": {
+   "$id": "am://base/acceptOnlyEncryptedData",
+   "type": "boolean",
+   "errorMessage": {
+    "type": "Please provide acceptOnlyEncryptedData field value as boolean."
+   }
+  },
+  "am://base/active": {
+   "$id": "am://base/active",
+   "type": [
+    "boolean",
+    "number"
+   ],
+   "errorMessage": {
+    "type": "Please provide active field value as boolean or number."
+   }
+  },
+  "am://base/aggregateQuery": {
+   "$id": "am://base/aggregateQuery",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {},
+    "errorMessage": {
+     "type": "Please provide array of objects for aggregation."
+    }
+   }
+  },
+  "am://base/and_or": {
+   "$id": "am://base/and_or",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "$in": {
+      "$ref": "in#"
+     },
+     "$nin": {
+      "$ref": "in#"
+     }
+    },
+    "errorMessage": {
+     "type": "Please provide array of objects as $and and $or operator value."
+    }
+   }
+  },
+  "am://base/apiAccessType": {
+   "$id": "am://base/apiAccessType",
+   "enum": [
+    "NO_ACCESS",
+    "IS_PUBLIC",
+    "TOKEN_ACCESS"
+   ],
+   "errorMessage": {
+    "enum": "Please provide valid value for api access type from [NO_ACCESS, IS_PUBLIC, TOKEN_ACCESS]."
+   }
+  },
+  "am://base/apiBundleName": {
+   "$id": "am://base/apiBundleName",
+   "type": "string",
+   "regexp": "/^([a-zA-Z0-9_ \\-@]+)$/",
+   "errorMessage": {
+    "regexp": "Please provide valid 'apiBundleName', you can only use [a-zA-Z0-9_ -@].",
+    "type": "Please provide [apiBundleName] as string."
+   }
+  },
+  "am://base/apiBundleState": {
+   "$id": "am://base/apiBundleState",
+   "enum": [
+    "DRAFT",
+    "PENDING_APPROVAL",
+    "PUBLISHED",
+    "BLOCKED"
+   ],
+   "errorMessage": {
+    "enum": "Please provide valid value for apiBundleState from [DRAFT, PENDING_APPROVAL, PUBLISHED, BLOCKED]."
+   }
+  },
+  "am://base/apiName": {
+   "$id": "am://base/apiName",
+   "type": "string",
+   "errorMessage": {
+    "type": "Please provide [apiName] value as string."
+   }
+  },
+  "am://base/apiPath": {
+   "$id": "am://base/apiPath",
+   "type": "string",
+   "errorMessage": {
+    "type": "Please provide [apiPath] of admin user, as string."
+   }
+  },
+  "am://base/apiVersion": {
+   "$id": "am://base/apiVersion",
+   "type": "string",
+   "errorMessage": {
+    "type": "Please provide [apiVersion] as string."
+   }
+  },
+  "am://base/apiVersionName": {
+   "$id": "am://base/apiVersionName",
+   "type": "string",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "type": "Please provide apiVersionName as string."
+   }
+  },
+  "am://base/apiVersionState": {
+   "$id": "am://base/apiVersionState",
+   "enum": [
+    "DRAFT",
+    "PENDING_APPROVAL",
+    "PUBLISHED",
+    "DEPRECATED",
+    "BLOCKED"
+   ],
+   "errorMessage": {
+    "enum": "Please provide valid value for apiBundleState from [DRAFT, PENDING_APPROVAL, PUBLISHED, DEPRECATED, BLOCKED]."
+   }
+  },
+  "am://base/arrayOperations": {
+   "$id": "am://base/arrayOperations",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "operation": {
+      "enum": [
+       "push",
+       "addToSet",
+       "pull",
+       "pullAll",
+       "pop",
+       "set"
+      ],
+      "errorMessage": {
+       "enum": "Please provide valid value for 'operation' from [push, addToSet, pull, pullAll, pop, set]."
+      }
+     },
+     "path": {
+      "type": "string",
+      "transform": [
+       "trim"
+      ]
+     },
+     "dataToPush": {
+      "type": [
+       "array",
+       "object"
+      ],
+      "errorMessage": {
+       "type": "Please provide dataToPush as array or object."
+      }
+     },
+     "dataToPull": {
+      "type": "array",
+      "errorMessage": {
+       "type": "Please provide dataToPull as array or object."
+      }
+     },
+     "queryToRemove": {},
+     "direction": {
+      "type": "number",
+      "enum": [
+       -1,
+       1
+      ],
+      "errorMessage": {
+       "type": "Please provide valid direction value [-1, 1]. -1 to remove first. 1 to remove last.",
+       "enum": "Please provide -1 to remove first element. 1 to remove item from last."
+      }
+     },
+     "position": {
+      "type": "number",
+      "errorMessage": {
+       "type": "Please provide number value in position."
+      }
+     },
+     "slice": {
+      "type": "number",
+      "errorMessage": {
+       "type": "Please provide number value in slice."
+      }
+     },
+     "sort": {
+      "type": "object",
+      "errorMessage": {
+       "type": "Please provide sort as object to sort array items."
+      }
+     },
+     "dataToSet": {},
+     "arrayFilters": {
+      "type": "array",
+      "errorMessage": {
+       "type": "Please provide dataToPull as array or object."
+      }
+     },
+     "upsert": {
+      "type": "boolean",
+      "errorMessage": {
+       "type": "Please provide upsert value as boolean."
+      }
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "operation"
+    ],
+    "errorMessage": {
+     "type": "Please provide array of objects inside an array.",
+     "additionalProperties": "Additional properties are not allowed except [operation, path, dataToPush, dataToPull, queryToRemove, direction, position, slice, sort, dataToSet, arrayFilters, upsert]."
+    }
+   },
+   "errorMessage": {
+    "type": "Please provide array of objects."
+   }
+  },
+  "am://base/bundleName": {
+   "$id": "am://base/bundleName",
+   "transform": [
+    "trim"
+   ],
+   "type": "string",
+   "regexp": "/^([a-zA-Z0-9_@ \\-]+)$/",
+   "errorMessage": {
+    "regexp": "Please provide valid 'bundleName', you can only use [a-zA-Z0-9_@ -].",
+    "type": "Please provide 'apiVersion' as string."
+   }
+  },
+  "am://base/collection": {
+   "$id": "am://base/collection",
+   "type": "string",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "type": "Please provide collection value as string."
+   }
+  },
+  "am://base/collectionName": {
+   "$id": "am://base/collectionName",
+   "type": "string",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "type": "Please provide collectionName value as string."
+   }
+  },
+  "am://base/customApiDataValidationType": {
+   "$id": "am://base/customApiDataValidationType",
+   "enum": [
+    "BODY",
+    "QUERY_PARAMS"
+   ],
+   "errorMessage": {
+    "enum": "Invalid value for type in sys.system.isValidDataForCustomAPI. Allowed values are [BODY, QUERY_PARAMS]."
+   }
+  },
+  "am://base/database": {
+   "$id": "am://base/database",
+   "type": "string",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "type": "Please provide database value as string."
+   }
+  },
+  "am://base/databaseName": {
+   "$id": "am://base/databaseName",
+   "type": "string",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "type": "Please provide databaseName value as string."
+   }
+  },
+  "am://base/deep": {
+   "$id": "am://base/deep",
+   "type": [
+    "array",
+    "string"
+   ],
+   "items": {
+    "$ref": "deepItem#"
+   },
+   "errorMessage": {
+    "type": "Please provide deep value as array of sys.IApiParamsDeepFormat interface objects or comma separated string."
+   }
+  },
+  "am://base/dependencies": {
+   "$id": "am://base/dependencies",
+   "type": "object",
+   "properties": {
+    "nodeJS": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string",
+        "transform": [
+         "trim"
+        ],
+        "errorMessage": {
+         "type": "Please provide dependency name as string."
+        }
+       },
+       "version": {
+        "type": "string",
+        "transform": [
+         "trim"
+        ],
+        "errorMessage": {
+         "type": "Please provide dependency version as string."
+        }
+       },
+       "active": {
+        "$ref": "active#"
+       }
+      },
+      "required": [
+       "name",
+       "version"
+      ],
+      "errorMessage": {
+       "required": {
+        "name": "Please provide name.",
+        "version": "Please provide version."
+       }
+      }
+     },
+     "errorMessage": {
+      "type": "Please provide nodeJS property as array of object."
+     }
+    }
+   },
+   "errorMessage": {
+    "type": "Please provide dependencies as object."
+   }
+  },
+  "am://base/developedBy": {
+   "$id": "am://base/developedBy",
+   "type": "string",
+   "errorMessage": {
+    "type": "Please provide [developedBy] as string."
+   }
+  },
+  "am://base/distinctField": {
+   "$id": "am://base/distinctField",
+   "type": "string",
+   "errorMessage": {
+    "type": "Please provide valid column name in distinctField."
+   }
+  },
+  "am://base/e_type_single": {
+   "$id": "am://base/e_type_single",
+   "enum": [
+    "string",
+    [
+     "string"
+    ],
+    "number",
+    [
+     "number"
+    ],
+    "boolean",
+    [
+     "boolean"
+    ],
+    "date",
+    [
+     "date"
+    ],
+    "objectId",
+    [
+     "objectId"
+    ],
+    "file",
+    [
+     "file"
+    ],
+    "files",
+    [
+     "files"
+    ]
+   ],
+   "errorMessage": {
+    "enum": "Please provide valid value from [string, number, boolean, date, objectId, file, files]."
+   }
+  },
+  "am://base/enableCaching": {
+   "$id": "am://base/enableCaching",
+   "type": "boolean",
+   "errorMessage": {
+    "type": "Please provide enableCaching field value as boolean."
+   }
+  },
+  "am://base/event_listeners": {
+   "$id": "am://base/event_listeners",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "transform": [
+       "trim"
+      ]
+     },
+     "eventListenerTimeoutInMinutes": {
+      "type": "integer"
+     },
+     "apiCodeStr": {
+      "type": "string",
+      "transform": [
+       "trim"
+      ]
+     },
+     "apiCodeStrJS": {
+      "type": "string",
+      "transform": [
+       "trim"
+      ]
+     },
+     "apiCodeStrMap": {
+      "type": "string"
+     },
+     "versions": {
+      "$ref": "versions#"
+     }
+    },
+    "required": [
+     "name",
+     "apiCodeStr",
+     "apiCodeStrJS",
+     "apiCodeStrMap"
+    ],
+    "errorMessage": {
+     "required": {
+      "name": "Please provide event listener name.",
+      "apiCodeStr": "Please provide apiCodeStr.",
+      "apiCodeStrJS": "Please provide apiCodeStrJS.",
+      "apiCodeStrMap": "Please provide apiCodeStrMap."
+     }
+    }
+   }
+  },
+  "am://base/field": {
+   "$id": "am://base/field",
+   "type": "string",
+   "errorMessage": {
+    "type": "Please provide field value as string."
+   }
+  },
+  "am://base/find": {
+   "$id": "am://base/find",
+   "type": "object",
+   "errorMessage": {
+    "type": "Please provide find property value as object."
+   },
+   "properties": {
+    "$and": {
+     "$ref": "and_or#"
+    },
+    "$or": {
+     "$ref": "and_or#"
+    }
+   }
+  },
+  "am://base/getTotalCount": {
+   "$id": "am://base/getTotalCount",
+   "type": "boolean",
+   "errorMessage": {
+    "type": "Please provide getTotalCount field value as boolean."
+   }
+  },
+  "am://base/guid": {
+   "$id": "am://base/guid",
+   "type": "string",
+   "errorMessage": {
+    "type": "Please provide guid value as string."
+   }
+  },
+  "am://base/headers": {
+   "$id": "am://base/headers",
+   "type": "object",
+   "errorMessage": {
+    "type": "Please provide headers property value as object to customize request & response."
+   },
+   "properties": {
+    "x-no-compression": {
+     "type": "string",
+     "enum": [
+      null,
+      "",
+      "true"
+     ],
+     "errorMessage": {
+      "type": "Please provide x-no-compression value as string.",
+      "enum": "Please provide valid header value from ['true']"
+     }
+    },
+    "x-am-authorization": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide x-am-authorization token value as string."
+     }
+    },
+    "x-am-meta": {
+     "type": "string",
+     "enum": [
+      null,
+      "",
+      "true",
+      "false"
+     ],
+     "errorMessage": {
+      "type": "Please provide x-no-compression value as string.",
+      "enum": "For x-am-meta header, please provide 'true' to get meta info and 'false' to avoid meta info."
+     }
+    },
+    "x-am-content-type-response": {
+     "type": "string",
+     "enum": [
+      null,
+      "",
+      "application/json",
+      "text/xml",
+      "text/yaml",
+      "text/plain",
+      "text/html",
+      "application/octet-stream"
+     ],
+     "errorMessage": {
+      "type": "Please provide x-am-content-type-response value as string.",
+      "enum": "Please provide valid header value for x-am-content-type-response from ['application/json', 'text/xml', 'text/yaml', 'text/plain', 'text/html', 'application/octet-stream']"
+     }
+    },
+    "x-am-cache-control": {
+     "type": "string",
+     "enum": [
+      null,
+      "",
+      "reset_cache",
+      "no_action"
+     ],
+     "errorMessage": {
+      "type": "Please provide x-am-cache-control value as string.",
+      "enum": "Please provide valid header value for x-am-cache-control from ['reset_cache', 'no_action']"
+     }
+    },
+    "x-am-sandbox-timeout": {
+     "type": "string",
+     "errorMessage": {
+      "type": "Please provide x-am-sandbox-timeout value as string in milliseconds for sandbox timeout."
+     }
+    },
+    "x-am-get-encrypted-data": {
+     "type": "string",
+     "enum": [
+      null,
+      "",
+      "no_encryption",
+      "get_only_encryption",
+      "get_data_and_encryption"
+     ],
+     "errorMessage": {
+      "type": "Please provide x-am-get-encrypted-data value as string.",
+      "enum": "Please provide valid header value for x-am-get-encrypted-data from ['no_encryption', 'get_only_encryption', 'get_data_and_encryption']"
+     }
+    },
+    "x-am-response-case": {
+     "type": "string",
+     "enum": [
+      null,
+      "",
+      "noChange",
+      "camelCase",
+      "capitalCase",
+      "constantCase",
+      "dotCase",
+      "headerCase",
+      "noCase",
+      "paramCase",
+      "pascalCase",
+      "pathCase",
+      "sentenceCase",
+      "snakeCase"
+     ],
+     "errorMessage": {
+      "type": "Please provide x-am-response-case value as string.",
+      "enum": "Please provide valid header value for x-am-response-case from ['noChange', 'camelCase', 'capitalCase', 'constantCase', 'dotCase', 'headerCase', 'noCase', 'paramCase', 'pascalCase', 'pathCase', 'sentenceCase', 'snakeCase']"
+     }
+    },
+    "x-am-response-object-type": {
+     "type": "string",
+     "enum": [
+      null,
+      "",
+      "no_action",
+      "make_flat"
+     ],
+     "errorMessage": {
+      "type": "Please provide x-am-response-object-type value as string.",
+      "enum": "Please provide valid header value for x-am-response-object-type from ['no_action', 'make_flat']"
+     }
+    }
+   },
+   "additionalProperties": true
+  },
+  "am://base/id": {
+   "$id": "am://base/id",
+   "type": [
+    "string",
+    "number",
+    "object"
+   ],
+   "errorMessage": {
+    "type": "Please provide id value as string or number."
+   }
+  },
+  "am://base/in": {
+   "$id": "am://base/in",
+   "type": "array",
+   "errorMessage": {
+    "type": "Please provide array for $in/$nin type of query."
+   }
+  },
+  "am://base/instance": {
+   "$id": "am://base/instance",
+   "type": "string",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "type": "Please provide instance value as string."
+   }
+  },
+  "am://base/instanceApiNames": {
+   "$id": "am://base/instanceApiNames",
+   "type": "string",
+   "enum": [
+    "SCHEMA_GET_ALL",
+    "SCHEMA_GET_ALL_STREAM",
+    "SCHEMA_GET_BY_ID",
+    "SCHEMA_POST_BULK_INSERT",
+    "SCHEMA_MASTER_SAVE",
+    "SCHEMA_ARRAY_OPERATIONS",
+    "SCHEMA_UPDATE_MANY",
+    "SCHEMA_PUT_UPDATE_BY_ID",
+    "SCHEMA_PUT_REPLACE_BY_ID",
+    "SCHEMA_DEL_DELETE_BY_ID",
+    "SCHEMA_POST_QUERY",
+    "SCHEMA_POST_QUERY_STREAM",
+    "SCHEMA_POST_QUERY_DELETE",
+    "SCHEMA_POST_AGGREGATE",
+    "SCHEMA_POST_COUNT",
+    "SCHEMA_GET_DISTINCT",
+    "SCHEMA_POST_DISTINCT_QUERY",
+    "GEN_GET_ALL",
+    "GEN_GET_ALL_STREAM",
+    "GEN_GET_BY_ID",
+    "GEN_POST_BULK_INSERT",
+    "GEN_MASTER_SAVE",
+    "GEN_ARRAY_OPERATIONS",
+    "GEN_UPDATE_MANY",
+    "GEN_PUT_UPDATE_BY_ID",
+    "GEN_PUT_REPLACE_BY_ID",
+    "GEN_DEL_DELETE_BY_ID",
+    "GEN_POST_QUERY",
+    "GEN_POST_QUERY_STREAM",
+    "GEN_POST_QUERY_DELETE",
+    "GEN_POST_AGGREGATE",
+    "GEN_POST_COUNT",
+    "GEN_GET_DISTINCT",
+    "GEN_POST_DISTINCT_QUERY"
+   ],
+   "errorMessage": {
+    "enum": "Please provide valid instance [apiName] from [SCHEMA_GET_ALL, SCHEMA_GET_ALL_STREAM, SCHEMA_GET_BY_ID, SCHEMA_POST_BULK_INSERT, SCHEMA_MASTER_SAVE, SCHEMA_ARRAY_OPERATIONS, SCHEMA_UPDATE_MANY, SCHEMA_PUT_UPDATE_BY_ID, SCHEMA_PUT_REPLACE_BY_ID, SCHEMA_DEL_DELETE_BY_ID, SCHEMA_POST_QUERY, SCHEMA_POST_QUERY_STREAM, SCHEMA_POST_QUERY_DELETE, SCHEMA_POST_AGGREGATE, SCHEMA_POST_COUNT, SCHEMA_GET_DISTINCT, SCHEMA_POST_DISTINCT_QUERY, GEN_GET_ALL, GEN_GET_ALL_STREAM, GEN_GET_BY_ID, GEN_POST_BULK_INSERT, GEN_MASTER_SAVE, GEN_ARRAY_OPERATIONS, GEN_UPDATE_MANY, GEN_PUT_UPDATE_BY_ID, GEN_PUT_REPLACE_BY_ID, GEN_DEL_DELETE_BY_ID, GEN_POST_QUERY, GEN_POST_QUERY_STREAM, GEN_POST_QUERY_DELETE, GEN_POST_AGGREGATE, GEN_POST_COUNT, GEN_GET_DISTINCT, GEN_POST_DISTINCT_QUERY]."
+   }
+  },
+  "am://base/instanceName": {
+   "$id": "am://base/instanceName",
+   "type": "string",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "type": "Please provide instanceName value as string."
+   }
+  },
+  "am://base/isActive": {
+   "$id": "am://base/isActive",
+   "type": "boolean",
+   "errorMessage": {
+    "type": "Please provide isActive field value as boolean."
+   }
+  },
+  "am://base/isMultiple": {
+   "$id": "am://base/isMultiple",
+   "type": "boolean",
+   "errorMessage": {
+    "type": "Please provide boolean value (true/false) for isMultiple field."
+   }
+  },
+  "am://base/label": {
+   "$id": "am://base/label",
+   "type": "string",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "type": "Please provide label value as string."
+   }
+  },
+  "am://base/limit": {
+   "$id": "am://base/limit",
+   "type": "integer",
+   "minimum": 1,
+   "errorMessage": {
+    "minimum": "You can provide limit value as positive number greater than or equal to 1.",
+    "type": "Please provide limit value as integer number greater than or equal to 1."
+   }
+  },
+  "am://base/mongoose_pre_post_hook": {
+   "$id": "am://base/mongoose_pre_post_hook",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "transform": [
+       "trim"
+      ]
+     },
+     "hookCode": {
+      "type": "string",
+      "transform": [
+       "trim"
+      ]
+     },
+     "hookCodeJS": {
+      "type": "string",
+      "transform": [
+       "trim"
+      ]
+     },
+     "hookCodeMap": {
+      "type": "string"
+     },
+     "isActive": {
+      "$ref": "active#"
+     },
+     "groupNames": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "additionalProperties": true,
+    "required": [
+     "_id",
+     "name",
+     "hookCode",
+     "hookCodeJS",
+     "hookCodeMap"
+    ],
+    "errorMessage": {
+     "required": {
+      "name": "Please provide name in pre & post hooks.",
+      "hookCode": "Please provide hookCode in pre & post hooks.",
+      "hookCodeJS": "Please provide hookCodeJS in pre & post hooks.",
+      "hookCodeMap": "Please provide hookCodeMap in pre & post hooks."
+     }
+    }
+   }
+  },
+  "am://base/name": {
+   "$id": "am://base/name",
+   "type": "string",
+   "regexp": "/^([a-zA-Z0-9_ \\-]+)$/",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "regexp": "Please provide valid name, only [a-zA-Z0-9_ -] characters allowed.",
+    "type": "Please provide name value as string."
+   }
+  },
+  "am://base/nameAlphaNumUnderscore": {
+   "$id": "am://base/nameAlphaNumUnderscore",
+   "type": "string",
+   "regexp": "/^([a-zA-Z0-9_]+)$/",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "regexp": "Please provide valid name, only [a-zA-Z0-9_] characters allowed.",
+    "type": "Please provide name value as string."
+   }
+  },
+  "am://base/nameWithSlash": {
+   "$id": "am://base/nameWithSlash",
+   "type": "string",
+   "regexp": "/^([a-zA-Z0-9_ \\-/]+)$/",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "regexp": "Please provide valid name, only [a-zA-Z0-9_ -/] characters allowed.",
+    "type": "Please provide name value as string."
+   }
+  },
+  "am://base/noCycle": {
+   "$id": "am://base/noCycle",
+   "type": [
+    "boolean"
+   ],
+   "errorMessage": {
+    "type": "Please provide noCycle field value as boolean."
+   }
+  },
+  "am://base/nameNoRegex": {
+   "$id": "am://base/nameNoRegex",
+   "type": "string",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "type": "Please provide name value as string."
+   }
+  },
+  "am://base/order": {
+   "$id": "am://base/order",
+   "type": "string",
+   "pattern": "(asc)|(desc)",
+   "errorMessage": {
+    "type": "Please provide order value as string.",
+    "pattern": "Please provide asc or desc for valid order value."
+   }
+  },
+  "am://base/properties_code": {
+   "$id": "am://base/properties_code",
+   "type": "string",
+   "errorMessage": {
+    "type": "Please provide propertiesCode value as string."
+   }
+  },
+  "am://base/properties_object_one_of": {
+   "$id": "am://base/properties_object_one_of",
+   "oneOf": [
+    {
+     "$ref": "e_type_single#"
+    },
+    {
+     "$ref": "schema_property_object#"
+    },
+    {
+     "$ref": "schema_property_array#"
+    }
+   ],
+   "errorMessage": {
+    "oneOf": "Schema property seems invalid. Not matching to any pattern of it."
+   }
+  },
+  "am://base/queryParams": {
+   "$id": "am://base/queryParams",
+   "type": "object",
+   "errorMessage": {
+    "type": "Please provide queryParams property value as object to query your data in database."
+   },
+   "properties": {}
+  },
+  "am://base/requestMethod": {
+   "$id": "am://base/requestMethod",
+   "enum": [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE"
+   ],
+   "errorMessage": {
+    "enum": "Please provide valid value for method type from [GET, POST, PUT, DELETE]."
+   }
+  },
+  "am://base/returnDocument": {
+   "$id": "am://base/returnDocument",
+   "type": "string",
+   "errorMessage": {
+    "type": "Please provide returnDocument value as string. Allowed values are ['before', 'after']."
+   }
+  },
+  "am://base/saveData": {
+   "$id": "am://base/saveData",
+   "type": [
+    "object",
+    "array"
+   ],
+   "errorMessage": {
+    "type": "Please provide saveData property value as object or array object to persist your data in database."
+   },
+   "properties": {}
+  },
+  "am://base/schema_conversions": {
+   "$id": "am://base/schema_conversions",
+   "type": "object",
+   "properties": {
+    "trimStart": {
+     "type": "boolean",
+     "errorMessage": {
+      "type": "Please provide trimStart as boolean value."
+     }
+    },
+    "trimEnd": {
+     "type": "boolean",
+     "errorMessage": {
+      "type": "Please provide trimEnd as boolean value."
+     }
+    },
+    "trim": {
+     "type": "boolean",
+     "errorMessage": {
+      "type": "Please provide trim as boolean value."
+     }
+    },
+    "toLowerCase": {
+     "type": "boolean",
+     "errorMessage": {
+      "type": "Please provide toLowerCase as boolean value."
+     }
+    },
+    "toUpperCase": {
+     "type": "boolean",
+     "errorMessage": {
+      "type": "Please provide toUpperCase as boolean value."
+     }
+    },
+    "defaults": {
+     "$ref": "schema_default_options#"
+    },
+    "conversionFun": {},
+    "encryption": {
+     "$ref": "schema_encryption_decryption#"
+    },
+    "decryption": {
+     "$ref": "schema_encryption_decryption#"
+    },
+    "hashing": {
+     "$ref": "schema_hashing#"
+    }
+   },
+   "additionalProperties": false,
+   "errorMessage": {
+    "type": "Please provide conversions value as object."
+   }
+  },
+  "am://base/schema_default_options": {
+   "$id": "am://base/schema_default_options",
+   "type": "object",
+   "properties": {
+    "defaultValue": {},
+    "defaultFun": {},
+    "shouldReplaceNullWithDefault": {
+     "type": "boolean",
+     "errorMessage": {
+      "type": "Please provide shouldReplaceNullWithDefault as boolean value."
+     }
+    },
+    "shouldReplaceEmptyStringWithDefault": {
+     "type": "boolean",
+     "errorMessage": {
+      "type": "Please provide shouldReplaceEmptyStringWithDefault as boolean value."
+     }
+    }
+   },
+   "additionalProperties": false,
+   "oneRequired": [
+    "defaultValue",
+    "defaultFun"
+   ],
+   "errorMessage": {
+    "type": "Please provide validations value as object.",
+    "oneRequired": "Please provide [defaultValue] or [defaultFun]."
+   }
+  },
+  "am://base/schema_encryption_decryption": {
+   "$id": "am://base/schema_encryption_decryption",
+   "oneOf": [
+    {
+     "type": "boolean"
+    },
+    {
+     "type": "object",
+     "properties": {
+      "sendingTo": {
+       "enum": [
+        "DB",
+        "USER"
+       ]
+      },
+      "encryptionAlgorithm": {
+       "type": "string",
+       "enum": [
+        "AES",
+        "RC4",
+        "TRIPLEDES"
+       ]
+      },
+      "secret": {
+       "type": "string"
+      },
+      "nonce": {
+       "type": "string"
+      }
+     }
+    }
+   ]
+  },
+  "am://base/schema_hashing": {
+   "$id": "am://base/schema_hashing",
+   "oneOf": [
+    {
+     "type": "boolean"
+    },
+    {
+     "type": "object",
+     "properties": {
+      "sendingTo": {
+       "enum": [
+        "DB",
+        "USER"
+       ]
+      },
+      "hashingAlgorithm": {
+       "type": "string",
+       "enum": [
+        "SHA256"
+       ]
+      },
+      "secret": {
+       "type": "string"
+      }
+     }
+    }
+   ]
+  },
+  "am://base/schema_property_array": {
+   "$id": "am://base/schema_property_array",
+   "type": "array",
+   "minItems": 1,
+   "maxItems": 1,
+   "items": {
+    "anyOf": [
+     {
+      "type": "object",
+      "patternProperties": {
+       ".*": {
+        "$ref": "properties_object_one_of#"
+       }
+      }
+     },
+     {
+      "$ref": "schema_property_object#"
+     }
+    ]
+   },
+   "errorMessage": {}
+  },
+  "am://base/schema_property_object": {
+   "$id": "am://base/schema_property_object",
+   "type": "object",
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "__type": {
+       "$ref": "e_type_single#"
+      },
+      "validations": {
+       "$ref": "schema_validations_value#"
+      },
+      "conversions": {
+       "$ref": "schema_conversions#"
+      },
+      "instance": {
+       "$ref": "instance#"
+      },
+      "database": {
+       "$ref": "database#"
+      },
+      "collection": {
+       "$ref": "collection#"
+      },
+      "table": {
+       "$ref": "table#"
+      },
+      "column": {
+       "type": "string"
+      },
+      "s_columnVirtualLinker": {
+       "type": "string"
+      },
+      "t_columnVirtualLinker": {
+       "type": "string"
+      },
+      "isPrimaryKey": {
+       "type": "boolean"
+      },
+      "isAutoIncrementByDB": {
+       "type": "boolean"
+      },
+      "isVirtualField": {
+       "type": "boolean"
+      },
+      "isAutoIncrementByAM": {
+       "oneOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "object",
+         "properties": {
+          "start": {
+           "type": "number"
+          },
+          "step": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "start"
+         ],
+         "additionalProperties": false
+        }
+       ]
+      },
+      "isAutoGenerateByAM": {
+       "type": "object",
+       "properties": {
+        "valueGeneratorType": {
+         "enum": [
+          "GUID_UUID",
+          "ObjectID",
+          "ULID",
+          "ShortUUID"
+         ]
+        }
+       },
+       "required": [
+        "valueGeneratorType"
+       ],
+       "additionalProperties": false
+      },
+      "isConcurrencyControlField": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "__type"
+     ],
+     "additionalProperties": true,
+     "errorMessage": {
+      "required": {
+       "__type": "Please provide __type."
+      }
+     }
+    },
+    {
+     "$ref": "properties_object#"
+    }
+   ],
+   "errorMessage": {
+    "type": "Please provide property value as EType | [EType] | ISchemaProperty | [ISchemaProperty].",
+    "required": {}
+   }
+  },
+  "am://base/schema_validations_row": {
+   "$id": "am://base/schema_validations_row",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "paths": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "type": "string"
+      },
+      "errorMessage": {
+       "minItems": "Please provide at lest one path."
+      }
+     },
+     "type": {
+      "enum": [
+       "SUPER_KEY"
+      ]
+     },
+     "errorMessage": {
+      "type": [
+       "string",
+       "object"
+      ],
+      "patternProperties": {
+       ".*": {
+        "type": [
+         "string",
+         "object"
+        ],
+        "properties": {
+         "template": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": true,
+        "errorMessage": {
+         "additionalProperties": "Please provide only 'template' property. Template property value example: Please provide unique combination for keys ['{validationPath}'] in data index '{dataIndex}'. It is violating '{validationType}' constrain '{validationName}'."
+        }
+       }
+      }
+     }
+    },
+    "required": [
+     "paths",
+     "type"
+    ],
+    "errorMessage": {
+     "type": "Please provide validation item value as object.",
+     "required": {
+      "paths": "Please provide paths array in validation.",
+      "type": "Please provide validation type from EDataValidationType."
+     }
+    }
+   },
+   "errorMessage": {
+    "type": "Please provide validations value as array."
+   }
+  },
+  "am://base/schema_validations_value": {
+   "$id": "am://base/schema_validations_value",
+   "type": "object",
+   "properties": {
+    "required": {
+     "type": "boolean",
+     "errorMessage": {
+      "type": "Please provide required as boolean value."
+     }
+    },
+    "min": {
+     "type": "number",
+     "errorMessage": {
+      "type": "Please provide min as number value."
+     }
+    },
+    "max": {
+     "type": "number",
+     "errorMessage": {
+      "type": "Please provide max as number value."
+     }
+    },
+    "minLength": {
+     "type": "integer",
+     "minimum": 1,
+     "errorMessage": {
+      "type": "Please provide minLength as positive integer value.",
+      "minimum": "Minimum allowed value is 1."
+     }
+    },
+    "maxLength": {
+     "type": "integer",
+     "minimum": 0,
+     "errorMessage": {
+      "type": "Please provide maxLength as positive integer value.",
+      "minimum": "Minimum allowed value is 1."
+     }
+    },
+    "unique": {
+     "type": "boolean",
+     "errorMessage": {
+      "type": "Please provide unique as boolean value."
+     }
+    },
+    "email": {
+     "type": "boolean",
+     "errorMessage": {
+      "type": "Please provide email as boolean value."
+     }
+    },
+    "enum": {
+     "type": "array",
+     "errorMessage": {
+      "type": "Please provide enum value as array of values."
+     }
+    },
+    "validatorFun": {}
+   },
+   "additionalProperties": false,
+   "errorMessage": {
+    "type": "Please provide validations value as object."
+   }
+  },
+  "am://base/secretKeys": {
+   "$id": "am://base/secretKeys",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "keyName": {
+      "type": "string",
+      "transform": [
+       "trim"
+      ],
+      "errorMessage": {
+       "type": "Please provide keyName as string."
+      }
+     },
+     "keyType": {
+      "type": "string",
+      "enum": [
+       "string",
+       "number",
+       "boolean"
+      ],
+      "errorMessage": {
+       "type": "Please provide keyType as string."
+      }
+     },
+     "isRequired": {
+      "type": "boolean",
+      "errorMessage": {
+       "type": "Please provide isRequired as boolean."
+      }
+     }
+    },
+    "required": [
+     "keyName",
+     "keyType"
+    ],
+    "errorMessage": {
+     "required": {
+      "keyName": "Please provide keyName.",
+      "keyType": "Please provide keyType."
+     }
+    }
+   }
+  },
+  "am://base/select": {
+   "$id": "am://base/select",
+   "type": [
+    "string",
+    "object"
+   ],
+   "errorMessage": {
+    "type": "Please provide select value as comma separated string or object."
+   }
+  },
+  "am://base/skip": {
+   "$id": "am://base/skip",
+   "type": "integer",
+   "minimum": 0,
+   "errorMessage": {
+    "minimum": "You can provide skip value as positive number greater than or equal to 1.",
+    "type": "Please provide skip value as integer number greater than or equal to 1."
+   }
+  },
+  "am://base/skipHookRunning": {
+   "$id": "am://base/skipHookRunning",
+   "type": [
+    "boolean"
+   ],
+   "errorMessage": {
+    "type": "Please provide skipHookRunning field value as boolean."
+   }
+  },
+  "am://base/sort": {
+   "$id": "am://base/sort",
+   "type": [
+    "string",
+    "object"
+   ],
+   "errorMessage": {
+    "type": "Please provide sort value as comma separated string or object."
+   }
+  },
+  "am://base/systemApiNames": {
+   "$id": "am://base/systemApiNames",
+   "type": "string",
+   "enum": [
+    "EXECUTE_PLAIN_QUERY",
+    "ENCRYPT_DATA",
+    "DECRYPT_DATA",
+    "HASH_DATA",
+    "GET_TOKEN",
+    "CALL_EXTERNAL_API",
+    "GET_SECRET",
+    "GET_REDIS_KEY",
+    "SET_REDIS_KEY",
+    "REMOVE_REDIS_KEY",
+    "RESET_REDIS_CACHE_DB",
+    "RESET_REDIS_CACHE_CUSTOM_APIS",
+    "RESET_REDIS_CACHE_SYSTEM_APIS",
+    "GET_TABLE_META",
+    "CREATE_INDEXES",
+    "DROP_INDEXES",
+    "GET_INDEXES",
+    "EMIT_EVENT",
+    "EMIT_EVENT_WS",
+    "IS_VALID_DATA_FOR_TABLE",
+    "IS_VALID_DATA_FOR_CUSTOM_API",
+    "IS_VALID_CONNECTION_STRING"
+   ],
+   "errorMessage": {
+    "enum": "Please provide valid system [apiName] from [EXECUTE_PLAIN_QUERY, ENCRYPT_DATA, DECRYPT_DATA, HASH_DATA, GET_TOKEN, CALL_EXTERNAL_API, GET_SECRET, GET_REDIS_KEY, SET_REDIS_KEY, REMOVE_REDIS_KEY, RESET_REDIS_CACHE_DB, RESET_REDIS_CACHE_CUSTOM_APIS, RESET_REDIS_CACHE_SYSTEM_APIS, GET_TABLE_META, CREATE_INDEXES, DROP_INDEXES, GET_INDEXES, EMIT_EVENT, EMIT_EVENT_WS, IS_VALID_DATA_FOR_TABLE, IS_VALID_DATA_FOR_CUSTOM_API, IS_VALID_CONNECTION_STRING]."
+   }
+  },
+  "am://base/table": {
+   "$id": "am://base/table",
+   "type": "string",
+   "transform": [
+    "trim"
+   ],
+   "errorMessage": {
+    "type": "Please provide table value as string."
+   }
+  },
+  "am://base/throwErrorIfRecordNotFound": {
+   "$id": "am://base/throwErrorIfRecordNotFound",
+   "type": "boolean",
+   "errorMessage": {
+    "type": "Please provide throwErrorIfRecordNotFound value as boolean in true/false."
+   }
+  },
+  "am://base/updateData": {
+   "$id": "am://base/updateData",
+   "type": [
+    "object",
+    "array"
+   ],
+   "properties": {},
+   "required": [],
+   "errorMessage": {
+    "type": "Please provide updateData property value as object to persist your data in database."
+   }
+  },
+  "am://base/upsert": {
+   "$id": "am://base/upsert",
+   "type": "boolean",
+   "errorMessage": {
+    "type": "Please provide upsert value as boolean in true/false."
+   }
+  },
+  "am://base/user": {
+   "$id": "am://base/user",
+   "type": "string",
+   "errorMessage": {
+    "type": "Please provide user value as string."
+   }
+  },
+  "am://base/versionNumber": {
+   "$id": "am://base/versionNumber",
+   "type": "string",
+   "errorMessage": {
+    "type": "Please provide versionNumber value as string."
+   }
+  },
+  "am://base/versions": {
+   "$id": "am://base/versions",
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "string",
+      "errorMessage": {
+       "type": "Please provide version as string."
+      }
+     },
+     "apiCodeStr": {
+      "type": "string",
+      "transform": [
+       "trim"
+      ]
+     },
+     "apiCodeStrJS": {
+      "type": "string",
+      "transform": [
+       "trim"
+      ]
+     },
+     "apiCodeStrMap": {
+      "type": "string"
+     },
+     "isActive": {
+      "$ref": "active#"
+     },
+     "preHooks": {
+      "$ref": "mongoose_pre_post_hook#"
+     },
+     "postHooks": {
+      "$ref": "mongoose_pre_post_hook#"
+     }
+    },
+    "required": [
+     "version",
+     "apiCodeStr"
+    ],
+    "errorMessage": {
+     "required": {
+      "version": "Please provide version number.",
+      "apiCodeStr": "Please provide apiCodeStr."
+     }
+    }
+   }
+  },
+  "am://base/wsEventType": {
+   "$id": "am://base/wsEventType",
+   "enum": [
+    "INSTANCES",
+    "CUSTOM_APIS",
+    "SYSTEM_APIS",
+    "CUSTOM_WS_EVENTS",
+    "LOCAL_CLIENT_SYNC_EVENTS",
+    "BROWSER_CLIENT_SYNC_EVENTS"
+   ],
+   "errorMessage": {
+    "enum": "Please provide valid instance [apiName] from [INSTANCES, CUSTOM_APIS, SYSTEM_APIS, CUSTOM_WS_EVENTS, LOCAL_CLIENT_SYNC_EVENTS, BROWSER_CLIENT_SYNC_EVENTS]."
+   }
+  },
+  "am://base/properties_object": {
+   "$id": "am://base/properties_object",
+   "type": "object",
+   "additionalProperties": true,
+   "patternProperties": {
+    ".*": {
+     "$ref": "properties_object_one_of#"
+    }
+   },
+   "required": [],
+   "errorMessage": {
+    "type": "Value of properties should be of type object.",
+    "minProperties": "At least one property expected in schema."
+   },
+   "minProperties": 1
+  },
+  "am://base/properties_object_with_allow_empty_obj": {
+   "$id": "am://base/properties_object_with_allow_empty_obj",
+   "type": "object",
+   "additionalProperties": true,
+   "patternProperties": {
+    ".*": {
+     "$ref": "properties_object_one_of#"
+    }
+   },
+   "required": [],
+   "errorMessage": {
+    "type": "Value of properties should be of type object.",
+    "minProperties": "At least one property expected in schema."
+   }
+  },
+  "am://base/MongooseEngineHooks_Vali": {
+   "$id": "am://base/MongooseEngineHooks_Vali",
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ],
+     "minLength": 1
+    },
+    "hookUrl": {
+     "$ref": "nameAlphaNumUnderscore#"
+    },
+    "hookAccessToken": {
+     "$ref": "nameAlphaNumUnderscore#"
+    },
+    "hookSecret": {
+     "type": "string",
+     "transform": [
+      "trim"
+     ]
+    },
+    "allowedIPs": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "_id": {
+        "type": "string",
+        "transform": [
+         "trim"
+        ]
+       },
+       "hookAllowedIP": {
+        "type": "string",
+        "transform": [
+         "trim"
+        ]
+       }
+      },
+      "additionalProperties": true,
+      "required": [
+       "_id",
+       "hookAllowedIP"
+      ],
+      "errorMessage": {
+       "required": {
+        "_id": "Please provide id.",
+        "hookAllowedIP": "Please provide hook allowed ip."
+       }
+      }
+     }
+    },
+    "user": {
+     "$ref": "user#"
+    },
+    "active": {
+     "$ref": "active#"
+    },
+    "allowDowngrade": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": true,
+   "required": [
+    "name",
+    "hookUrl",
+    "hookAccessToken",
+    "hookSecret",
+    "user"
+   ],
+   "errorMessage": {
+    "required": {
+     "name": "Please provide a name for the engine webhook.",
+     "hookUrl": "Please provide hook url.",
+     "hookAccessToken": "Please provide hook access token.",
+     "hookSecret": "Please provide hook secret.",
+     "user": "Please provide user id."
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,15 @@
+{
+    "_id": "608ea15e890e0c4d20101a3d",
+    "name": "JohnUser",
+    "email": "john@john.com",
+    "password": "john",
+    "apiPath": "john",
+    "userType": "ADMIN",
+    "active": true,
+    // One sandbox of each language on the server, as the account of test_admin_user.json5.
+    "settings": {
+        "sandbox": {
+            "sandboxCount": 1
+        }
+    }
+}

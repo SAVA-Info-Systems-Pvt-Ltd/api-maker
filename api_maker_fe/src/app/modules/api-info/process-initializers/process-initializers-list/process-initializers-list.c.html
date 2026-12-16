@@ -1,0 +1,92 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header" pTooltip>
+        <span><img [src]="'/assets/images/icons/process_initializers.svg' | themeIcon" alt="Process Initializer" class="fa-fw mr-1" style="width: 27px"> Process Initializer</span>
+
+        <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/features/process-initializers.html" target="_blank">
+            <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px">
+        </a>
+
+        <!-- add -->
+        <span data-tour="initializer-add" (click)="add()" class="float-right cursor-pointer ml-3" tooltipPosition="left" pTooltip="Add New">
+            <i class="fas fa-plus text-success fa-fw"></i>
+        </span>
+
+        <!-- edit -->
+        <span (click)="edit()" *ngIf="selectedRows.length && selectedRows.length < 2" class="float-right cursor-pointer ml-3" tooltipPosition="left" pTooltip="Edit">
+            <i class="fas fa-pencil-alt text-light fa-fw"></i>
+        </span>
+
+        <!-- clone -->
+        <span *ngIf="selectedRows.length && selectedRows.length < 2" (click)="clone()" class="float-right cursor-pointer ml-3" tooltipPosition="left" pTooltip="Clone">
+            <i class="fas fa-copy text-warning fa-fw"></i>
+        </span>
+
+        <!-- permanent delete (single or bulk) -->
+        <span (click)="removePermanentDialog()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" tooltipPosition="left" [pTooltip]="selectedRows.length > 1 ? 'Permanent Delete (' + selectedRows.length + ' selected)' : 'Permanent Delete'">
+            <i class="far fa-trash-alt fa-fw text-danger"></i>
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+
+        <p-table [selectionMode]="'multiple'"
+                 [metaKeySelection]="true"
+                 [(selection)]="selectedRows"
+                 styleClass="p-datatable-striped g-table"
+                 [dataKey]="gridKey"
+                 [scrollable]="true"
+                 scrollHeight="calc(100vh - 84px)"
+                 (selectionChange)="itemSelected()"
+                 (dblclick)="dblClickProcessInitializer()"
+                 [value]="rows">
+            <ng-template pTemplate="header">
+                <tr>
+                    <th *ngIf="showCheckbox" style="width: 45px;">
+                        <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                    </th>
+                    <th style="width: 30px;"></th>
+                    <th style="width: 70px;">Order</th>
+                    <th>Name</th>
+                    <th style="width: 70px;"></th>
+                </tr>
+            </ng-template>
+            <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                <tr [pSelectableRow]="dataItem">
+                    <td *ngIf="showCheckbox">
+                        <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                    </td>
+                    <td><span *ngIf="dataItem.isScriptExecutedCalculated" class="g-dot g-dot--on" pTooltip="Script executed" tooltipPosition="right"></span></td>
+                    <td><span class="g-num">{{ dataItem.order }}</span></td>
+                    <td>
+                        <div class="g-cell"><app-code-language-badge class="mr-1" [language]="dataItem.codeLanguage" [runtime]="dataItem.codeRuntime" [compact]="true" [size]="14"></app-code-language-badge><span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span></div>
+                    </td>
+                    <td>
+                        <div class="g-actions">
+                            <a class="g-action" href="javascript:" [routerLink]="['/api-info/api-testing/testing']" (click)="$event.stopPropagation();" pTooltip="Test API" tooltipPosition="left"
+                               [queryParams]="{
+                                    at_category: EAPICategory.PROCESS_INITIALIZER,
+                                    at_user:this.authCS.getUserId(),
+                                    at_api: dataItem._id
+                                   }">
+                                <i class="fas fa-vial"></i>
+                            </a>
+                            <!--<button class="g-action" tooltipPosition="left" pTooltip="Test API" (click)="redirectToApiTestingPage($event, dataItem)">
+                                <i class="fas fa-vial fa-fw"></i>
+                            </button>-->
+                        </div>
+                    </td>
+                </tr>
+            </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No process initializers to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+        </p-table>
+        <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+
+    </div>
+</div>
+<app-process-initializers-form #processInitializersFormC [data]="data"></app-process-initializers-form>

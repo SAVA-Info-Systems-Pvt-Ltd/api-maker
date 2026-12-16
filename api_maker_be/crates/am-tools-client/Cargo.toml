@@ -1,0 +1,30 @@
+[package]
+name = "am-tools-client"
+description = "The program am_tools as the server asks it : what it is asked and what it answers, and the client which starts it when something is asked and ends it when nothing was for a while. No compiler and no library is here : they are in the program (crate am-tools)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+# What the program finds in code (a compiled file of a website, lean code, a pre-hook, a schema) and the images : the
+# types of the answers, nothing which reads, compiles or encodes.
+am-code = { workspace = true }
+am-images = { workspace = true }
+parking_lot = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+# A program run on a thread of the process instead of a process of its own (the tests) : its input and output are
+# the two ends of a pipe in memory, read and written without the runtime.
+tokio-util = { workspace = true, features = ["io-util"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

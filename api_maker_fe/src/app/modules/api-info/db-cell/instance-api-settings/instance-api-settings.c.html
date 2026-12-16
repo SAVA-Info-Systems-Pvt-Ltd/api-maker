@@ -1,0 +1,62 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><i class="fas fa-cog text-danger fa-fw mr-1"></i> {{ mode }} Settings</span>
+
+        <a aria-label="Read the docs" *ngIf="mode === EInstanceApiWidgetMode.API" href="https://docs.apimaker.dev/v4/docs/settings/apiSettings.html" target="_blank">
+            <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3" style="font-size: 25px">
+        </a>
+
+        <a aria-label="Read the docs" *ngIf="mode === EInstanceApiWidgetMode.Collection" href="https://docs.apimaker.dev/v4/docs/settings/collectionSettings.html" target="_blank">
+            <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3" style="font-size: 25px">
+        </a>
+
+        <a aria-label="Read the docs" *ngIf="mode === EInstanceApiWidgetMode.Database" href="https://docs.apimaker.dev/v4/docs/settings/databaseSettings.html" target="_blank">
+            <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3" style="font-size: 25px">
+        </a>
+
+        <span *ngIf="data.selectedItem && insApiSetting._id"
+              class="float-right cursor-pointer ml-3" pTooltip="Save" (click)="save()"><i class="fas fa-save fa-fw text-success"></i>
+        </span>
+
+        <span *ngIf="data.selectedItem && insApiSetting._id"
+              class="float-right cursor-pointer ml-3" pTooltip="Delete" (click)="removePermanentDialog(mode)"><i class="far fa-trash-alt fa-fw text-danger"></i>
+        </span>
+
+        <span *ngIf="data.selectedItem && insApiSetting._id"
+              class="float-right cursor-pointer ml-3" pTooltip="Insert Code" (click)="showInsertCodeModel()"><i class="fas fa-info-circle text-info fa-fw"></i>
+        </span>
+
+        <app-git-history-btn [fontSize]="'1em'" *ngIf="data.selectedItem && insApiSetting._id" class="float-right ml-3" [noMargin]="true"
+                             [gitSyncType]="EGitSyncType.INSTANCE_API_SETTINGS" [itemId]="insApiSetting._id"
+                             [name]="insApiSetting.name" [preferredFile]="'.config.ts'"
+                             (reverted)="setDataInForm(data.selectedItem)"></app-git-history-btn>
+
+        <a *ngIf="lastError && data.selectedItem" href="javascript:;" class="text-danger float-right" (click)="viewError()">View error</a>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div [hidden]="!data.selectedItem" class="position-relative border-top h-100">
+            <div class="p-1 text-center" *ngIf="!insApiSetting._id">
+                <button (click)="save()" class="btn btn-primary btn-sm mt-5 d-inline-flex align-items-center" type="button">
+                    <i class="fas fa-plus text-success fa-fw mr-1"></i>
+                    <span *ngIf="mode === EInstanceApiWidgetMode.API">Add API Settings</span>
+                    <span *ngIf="mode === EInstanceApiWidgetMode.Collection">Add Collection Settings</span>
+                    <span *ngIf="mode === EInstanceApiWidgetMode.Database">Add Database Settings</span>
+                </button>
+            </div>
+
+            <!-- monaco editor -->
+            <div class="overflow-hidden" [hidden]="!insApiSetting._id" style="height: calc(50vh - 68px);">
+                <app-monaco-editor [hidden]="!insApiSetting._id" [isSchemaEditor]="true" typesFor="settings"
+                                   (editorGenerated)="editorGenerated($event)" [editorOptions]="editorOptionsInsApiSettingApi"></app-monaco-editor>
+            </div>
+
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+
+<app-monaco-editor-modal #monacoEditorModalC
+                         [modalId]="modalId"
+                         [editorOptionsMonacoEditorModal]="editorOptionsMonacoEditorModal"
+                         [modalTitle]="'Error info'"></app-monaco-editor-modal>

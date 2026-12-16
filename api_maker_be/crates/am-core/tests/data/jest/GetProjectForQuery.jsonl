@@ -1,0 +1,17 @@
+{"f":"isAllZero","a":[{"active":1,"data.attendance_data.day":1}],"r":false}
+{"f":"makeSelectObjFromString","a":["active, company, fy, data.attendance_data.day"],"r":{"active":1,"company":1,"fy":1,"data.attendance_data.day":1}}
+{"f":"isAllZero","a":[{"active":1,"company":1,"fy":1,"data.attendance_data.day":1}],"r":false}
+{"f":"makeSelectObjFromString","a":["data"],"r":{"data":1}}
+{"f":"isAllZero","a":[{"data":1}],"r":false}
+{"f":"makeSelectObjFromString","a":["data, data._id"],"r":{"data":1,"data._id":1}}
+{"f":"isAllZero","a":[{"data":1,"data._id":1}],"r":false}
+{"f":"isAllZero","a":[{"company":0}],"r":true}
+{"f":"isAllZero","a":[{"not_present_key":1}],"r":false}
+{"f":"makeSelectObjFromString","a":["not_present_key"],"r":{"not_present_key":1}}
+{"f":"isAllZero","a":[{"active":1,"company":0}],"r":false}
+{"f":"isAllZero","a":[{"year":1,"active":{"$sum":"active"}}],"r":false}
+{"f":"isAllZero","a":[{}],"r":false}
+{"f":"isAllZero","a":[{"site_name":1}],"r":false}
+{"f":"isAllZero","a":[{"_id":1}],"r":false}
+{"f":"makeSelectObjFromString","a":["id"],"r":{"id":1}}
+{"f":"isAllZero","a":[{"id":1}],"r":false}

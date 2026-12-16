@@ -1,0 +1,17 @@
+allowBuilds:
+  '@parcel/watcher': false
+  esbuild: false
+  nice-napi: false
+  nx: false
+
+# Supply-chain policy: disable the minimum-release-age gate.
+# pnpm v10.16+ reads minimumReleaseAge from this file (NOT .npmrc). The default
+# CI policy rejects freshly published transitive deps (e.g. regjsparser@0.13.2)
+# that are newer than the age cutoff. 0 turns the age check off entirely.
+minimumReleaseAge: 0
+
+# Use a flat (hoisted) node_modules instead of pnpm's default isolated layout.
+# App + tooling code (autoprefixer→caniuse-lite, lodash, etc.) does deep/bare
+# requires on transitive packages. Isolated mode hides those (phantom-dependency
+# resolution failures on CI); hoisted matches the npm-flat layout the build expects.
+nodeLinker: hoisted

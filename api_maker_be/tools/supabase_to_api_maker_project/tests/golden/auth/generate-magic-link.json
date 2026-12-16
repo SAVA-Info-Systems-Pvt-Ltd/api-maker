@@ -1,0 +1,55 @@
+{
+  "data": {
+    "properties": {
+      "action_link": "<api>/auth/v1/verify?token=<token>&type=magiclink&redirect_to=http://localhost:3000",
+      "email_otp": "<volatile>",
+      "hashed_token": "<volatile>",
+      "redirect_to": "http://localhost:3000",
+      "verification_type": "magiclink"
+    },
+    "user": {
+      "app_metadata": {
+        "provider": "email",
+        "providers": [
+          "email"
+        ]
+      },
+      "aud": "authenticated",
+      "confirmed_at": "<time>",
+      "created_at": "<time>",
+      "email": "dave@example.com",
+      "email_confirmed_at": "<time>",
+      "id": "<dave>",
+      "identities": [
+        {
+          "created_at": "<time>",
+          "email": "dave@example.com",
+          "id": "<dave>",
+          "identity_data": {
+            "email": "dave@example.com",
+            "email_verified": false,
+            "phone_verified": false,
+            "sub": "<dave>"
+          },
+          "identity_id": "<uuid:1>",
+          "last_sign_in_at": "<time>",
+          "provider": "email",
+          "updated_at": "<time>",
+          "user_id": "<dave>"
+        }
+      ],
+      "is_anonymous": false,
+      "last_sign_in_at": "<time>",
+      "phone": "",
+      "recovery_sent_at": "<time>",
+      "role": "authenticated",
+      "updated_at": "<time>",
+      "user_metadata": {
+        "email_verified": true,
+        "full_name": "Dave Dunn",
+        "username": "dave"
+      }
+    }
+  },
+  "error": null
+}

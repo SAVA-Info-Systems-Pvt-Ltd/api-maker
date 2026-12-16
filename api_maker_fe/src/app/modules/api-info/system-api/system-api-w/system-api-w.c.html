@@ -1,0 +1,130 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/systems.svg' | themeIcon" alt="System API" class="fa-fw mr-1"> System APIs</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows.length"
+              [pTooltip]="selectedRows.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' system APIs'" tooltipPosition="right">
+            {{ selectedRows.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+        <div class="float-right">
+            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/examples/sys/system/system.html" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-3 mr-1 mt-n1" style="font-size: 25px">
+            </a>
+        </div>
+
+        <!-- all checkbox group -->
+        <span *ngIf="isDependentOnGroup" class="float-right cursor-pointer" tooltipPosition="left" pTooltip="All System APIs">
+            <p-checkbox
+                    [(ngModel)]="eventCenterS.group.apisRegex.allSystemApis"
+                    [binary]="true"></p-checkbox>
+        </span>
+
+        <!-- all checkbox log filter -->
+        <span *ngIf="isFilterLogTable" class="float-right cursor-pointer" pTooltip="All System APIs">
+            <p-checkbox
+                    [(ngModel)]="eventCenterS.filterInLog.apisRegex.allSystemApis"
+                    [binary]="true"></p-checkbox>
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div *ngIf="eventCenterS.group.apisRegex.allSystemApis || eventCenterS.filterInLog.apisRegex.allSystemApis">
+            <div class="g-note g-note--success">{{ constantsS.group.allSystemApisPermitted }}</div>
+        </div>
+        <div class="h-100" *ngIf="!(eventCenterS.group.apisRegex.allSystemApis || eventCenterS.filterInLog.apisRegex.allSystemApis)">
+            <p-table [selectionMode]="'multiple'"
+                     [metaKeySelection]="metaKeySelection"
+                     [(selection)]="selectedRows"
+                     [styleClass]="'p-datatable-striped system-api-grid-height g-table ' + (isFullView ? 'g-table--fixed' : '')"
+                     [dataKey]="gridKey"
+                     [scrollable]="true"
+                     scrollHeight="flex"
+                     (selectionChange)="apiSelected()"
+                     (dblclick)="dblClickSystemAPIs()"
+                     [value]="rows">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th *ngIf="showCheckbox" style="width: 45px;">
+                            <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                        </th>
+                        <th *ngIf="isFullView" class="g-col-index">#</th>
+                        <th>Name</th>
+                        <th>URL</th>
+                        <th *ngIf="isFullView" style="width: 190px;">Access</th>
+                        <!-- speed & traffic : sortable, the slowest / busiest / heaviest first -->
+                        <th *ngIf="isLPM" class="g-lpm"></th>
+                        <!-- 146px : four action slots (logs, test, add or edit, delete) -->
+                        <th *ngIf="isFullView" style="width: 146px;"></th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                    <tr [pSelectableRow]="dataItem">
+                        <td *ngIf="showCheckbox">
+                            <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                        </td>
+                        <td *ngIf="isFullView" class="g-col-index">
+                            <span class="g-index">{{ rowIndex + 1 }}</span>
+                        </td>
+                        <td>
+                            <div class="g-cell"><span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span></div>
+                        </td>
+                        <td>
+                            <div class="g-cell"><span class="g-path" [title]="dataItem.url">{{ dataItem.url }}</span></div>
+                        </td>
+                        <td *ngIf="isFullView">
+                            <div class="g-access">
+                                <span *ngIf="dataItem.noAccess" class="g-auth g-auth--none" pTooltip="Nobody can call this API" tooltipPosition="top">No-Access</span>
+                                <span *ngIf="dataItem.isPublic" class="g-auth g-auth--public" pTooltip="Callable without authorization" tooltipPosition="top">Public</span>
+                                <span *ngIf="dataItem.hasAmAuth" class="g-auth g-auth--am" pTooltip="User authorization" tooltipPosition="top">AM-User</span>
+                                <span *ngIf="dataItem.hasAmDBAuth" class="g-auth g-auth--secured" pTooltip="Database user authorization" tooltipPosition="top">DB-User</span>
+                                <span *ngIf="dataItem.hasAwsAuth" class="g-auth g-auth--secured" pTooltip="AWS authorization provider" tooltipPosition="top">AWS</span>
+                                <span *ngIf="dataItem.hasAzureAuth" class="g-auth g-auth--secured" pTooltip="Azure authorization provider" tooltipPosition="top">Azure</span>
+                                <span *ngIf="dataItem.hasGoogleAuth" class="g-auth g-auth--secured" pTooltip="Google authorization provider" tooltipPosition="top">Google</span>
+                            </div>
+                        </td>
+                        <!-- "Emit event" adds up every event emitted through it, each counted under its event -->
+                        <td *ngIf="isLPM" class="g-lpm">
+                            <label *ngIf="selectedRows.indexOf(dataItem) >= 0" class="g-lpm-toggle"
+                                   pTooltip="Save this API's response in the log" tooltipPosition="left">
+                                <p-checkbox
+                                        [(ngModel)]="dataItem.saveResponseInLog"
+                                        (click)="generalS.stopPropagation($event)"
+                                        label="Log Response" [binary]="true"></p-checkbox>
+                            </label>
+                        </td>
+                        <td *ngIf="isFullView">
+                            <div class="g-actions g-actions--end">
+                                <span class="g-slot"><app-log-link kind="SYSTEM_API" [name]="dataItem.name" [apiId]="dataItem.id"></app-log-link></span>
+                                <a class="g-action" href="javascript:" [routerLink]="['/api-info/api-testing/testing']" (click)="$event.stopPropagation();selectedRows=[dataItem];"
+                                   pTooltip="Test API" tooltipPosition="left"
+                                   [queryParams]="{at_category: EAPICategory.SYSTEM_APIS, at_user:this.authCS.getUserId(),at_api: dataItem.id}">
+                                    <i class="fas fa-vial"></i>
+                                </a>
+                                <button *ngIf="!dataItem.systemApiSettings" class="g-action g-action--success" pTooltip="Add System API Setting" tooltipPosition="left" (click)="add(dataItem)">
+                                    <i class="fas fa-plus"></i>
+                                </button>
+                                <button *ngIf="dataItem.systemApiSettings" class="g-action g-action--muted" pTooltip="Edit System API Setting" tooltipPosition="left" (click)="edit(dataItem)">
+                                    <i class="fas fa-pencil-alt"></i>
+                                </button>
+                                <span class="g-slot">
+                                    <button *ngIf="dataItem.systemApiSettings" class="g-action g-action--danger" pTooltip="Permanent Delete System API Setting" tooltipPosition="left" (click)="removePermanentDialog(dataItem)">
+                                        <i class="far fa-trash-alt"></i>
+                                    </button>
+                                </span>
+                            </div>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td [attr.colspan]="emptyColSpan">
+                            <div class="g-empty">No system APIs to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+            </p-table>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-w-system-api-form #systemApiFormC [data]="data"></app-w-system-api-form>

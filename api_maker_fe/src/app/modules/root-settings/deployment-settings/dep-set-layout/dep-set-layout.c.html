@@ -1,0 +1,626 @@
+<div class="pt-1 pl-3 pr-3 full-body overflow-auto dep-page">
+
+    <!-- ── Sticky bar : what changed, and the actions ───────────────── -->
+    <div class="dep-bar">
+        <div class="dep-bar-facts">
+            <span class="dep-fact" *ngIf="cfg.catalog" [pTooltip]="'Servers which answered : ' + cfg.servers.length" tooltipPosition="bottom">
+                <i class="fas fa-server fa-fw"></i> {{ cfg.servers.length }} server{{ cfg.servers.length === 1 ? '' : 's' }}
+            </span>
+            <span class="dep-fact dep-fact--unsaved" *ngIf="unsavedCount" data-test="dep-unsaved">
+                <i class="fas fa-circle fa-fw"></i> unsaved changes
+            </span>
+            <span class="dep-fact dep-fact--amber" *ngIf="cfg.pendingSettingsCount" pTooltip="Saved values the servers take when they start again" tooltipPosition="bottom">
+                <i class="fas fa-hourglass-half fa-fw"></i> {{ cfg.pendingSettingsCount }} waiting for a restart
+            </span>
+        </div>
+        <div class="dep-bar-tools">
+            <a [href]="docsUrl" target="_blank" class="mr-2" pTooltip="Documentation" tooltipPosition="bottom">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw" style="height: 20px" alt="Docs">
+            </a>
+            <button class="btn btn-outline-secondary btn-sm mr-1" type="button" (click)="loadSettings(true)" [disabled]="loading.settings"
+                    pTooltip="Ask the servers again" tooltipPosition="bottom">
+                <i class="fas fa-sync-alt fa-fw" [class.fa-spin]="loading.settings"></i>
+            </button>
+            <button class="btn btn-outline-secondary btn-sm mr-1" type="button" (click)="openImport()" [disabled]="!cfg.catalog" data-test="dep-import"
+                    pTooltip="Values of the servers from an exported file" tooltipPosition="bottom">
+                <i class="fas fa-file-import fa-fw"></i> Import
+            </button>
+            <button class="btn btn-outline-secondary btn-sm mr-1" type="button" (click)="openExport()" [disabled]="!cfg.catalog" data-test="dep-export"
+                    pTooltip="The saved values of the servers, as a file" tooltipPosition="bottom">
+                <i class="fas fa-file-export fa-fw"></i> Export
+            </button>
+            <button class="btn btn-outline-warning btn-sm mr-1" type="button" *ngIf="cfg.pendingSettingsCount" (click)="restart()" data-test="dep-restart-all">
+                <i class="fas fa-redo fa-fw"></i> Restart {{ cfg.servers.length > 1 ? 'all servers' : 'the server' }}
+            </button>
+            <button class="btn btn-outline-secondary btn-sm mr-1" type="button" *ngIf="unsavedCount" (click)="discardAll()" data-test="dep-discard">
+                <i class="fas fa-undo fa-fw"></i> Discard
+            </button>
+            <button (click)="save()" class="btn btn-success btn-sm" type="button" [disabled]="loading.saving" data-test="dep-save">
+                <i class="fas fa-fw" [ngClass]="loading.saving ? 'fa-circle-notch fa-spin' : 'fa-save'"></i> Save
+            </button>
+        </div>
+    </div>
+
+    <!-- ── What needs attention ───────────────── -->
+    <div class="dep-banner is-bad" *ngIf="cfgError">
+        <i class="fas fa-exclamation-triangle fa-fw"></i>
+        <span>The settings of the servers could not be read : {{ cfgError }}</span>
+        <button class="btn btn-sm btn-outline-secondary ml-auto" type="button" (click)="loadSettings()"><i class="fas fa-sync-alt fa-fw"></i> Try again</button>
+    </div>
+    <div class="dep-banner is-bad" *ngFor="let server of cfg.refusedServers">
+        <i class="fas fa-exclamation-circle fa-fw"></i>
+        <span>
+            <b>{{ server.serverName || server.serverId }} started without the settings of this page</b> : its settings could not be used with them.
+            <ul class="mb-0"><li *ngFor="let problem of server.refused">{{ problem }}</li></ul>
+            Change the values below, save, then restart it.
+        </span>
+    </div>
+    <div class="dep-banner is-bad" *ngFor="let server of cfg.troubledServers">
+        <i class="fas fa-exclamation-triangle fa-fw"></i>
+        <span>
+            <b>{{ server.serverName || server.serverId }} could not start with the values saved here</b> (its .env file or its environment changed since) :
+            <ul class="mb-0"><li *ngFor="let problem of server.problems">{{ problem }}</li></ul>
+        </span>
+    </div>
+    <div class="dep-banner is-bad" *ngFor="let server of cfg.unreadableServers">
+        <i class="fas fa-plug fa-fw"></i>
+        <span><b>{{ server.serverName || server.serverId }}</b> : {{ server.error }}</span>
+    </div>
+
+    <form [formGroup]="form">
+
+        <!-- ── Logging ─────────────────────────────────────── -->
+        <div class="card shadow-sm mr-1 mb-3" id="dep-card-logs">
+            <div class="card-header">
+                <span><i class="fas fa-stream text-info fa-fw mr-1"></i> Logging</span>
+            </div>
+            <div class="card-body p-3">
+                <div class="container">
+
+                    <!-- Log Database Connection String -->
+                    <div class="row">
+                        <label class="col-3 col-form-label col-form-label-sm text-right dep-label" for="logDatabaseConnectionString">
+                            <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip"
+                                  [pTooltip]="'The MongoDB the logs of the calls go to. Empty : the one of the .env file of each server (am__logs__mongo_db_connection_logs); without either, the calls are not logged.\n\nExample : ' + sampleConnectionString">
+                                Log DB Connection String <i class="far fa-question-circle dep-help-icon"></i>
+                            </span>
+                            <i *ngIf="validationResp && form.get('logDatabaseConnectionString').value && !validationResp?.logDatabaseConnectionMessage" class="fas fa-check-circle text-success ml-1"></i>
+                        </label>
+                        <div class="col-5">
+                            <div class="input-group input-group-sm">
+                                <input class="form-control form-control-sm font-monospaced" id="logDatabaseConnectionString" formControlName="logDatabaseConnectionString"
+                                       [type]="showLogDbConnection ? 'text' : 'password'" spellcheck="false" autocomplete="off" placeholder="mongodb://username:password@host:port/db">
+                                <div class="input-group-append">
+                                    <button type="button" class="btn btn-outline-secondary" (click)="showLogDbConnection = !showLogDbConnection" [pTooltip]="showLogDbConnection ? 'Hide' : 'Show'">
+                                        <i class="fas fa-fw" [ngClass]="showLogDbConnection ? 'fa-eye-slash' : 'fa-eye'"></i>
+                                    </button>
+                                    <button type="button" class="btn btn-outline-secondary" (click)="copyToClipboard(sampleConnectionString)" pTooltip="Copy an example">
+                                        <i class="fas fa-copy fa-fw"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="text-danger small mt-1" *ngIf="validationResp?.logDatabaseConnectionMessage">{{ validationResp?.logDatabaseConnectionMessage }}</div>
+                        </div>
+                    </div>
+
+                    <!-- Log Remove Scheduler CRON -->
+                    <div class="row mt-3">
+                        <label class="col-3 col-form-label col-form-label-sm text-right dep-label" for="logRemoveSchedulerInterval">
+                            <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip"
+                                  pTooltip="When old logs are removed : a cron expression of 6 fields (sec min hour day-of-month month day-of-week). Daily : 0 0 0 * * *. Empty : the one of the .env file of each server (am__logs__logRemoveSchedulerInterval), else every day at 00:00.">
+                                Log Remove CRON <i class="far fa-question-circle dep-help-icon"></i>
+                            </span>
+                        </label>
+                        <div class="col-5">
+                            <input class="form-control form-control-sm font-monospaced" id="logRemoveSchedulerInterval" formControlName="logRemoveSchedulerInterval"
+                                   [class.is-invalid]="!!cronProblem" spellcheck="false" type="text" placeholder="Default : 0 0 0 * * *"/>
+                            <div *ngIf="cronProblem" class="text-danger small mt-1">{{ cronProblem }}</div>
+                            <div *ngIf="validationResp?.logRemoveSchedulerIntervalMessage" class="text-danger small mt-1">{{ validationResp?.logRemoveSchedulerIntervalMessage }}</div>
+                        </div>
+                    </div>
+
+                    <!-- Max Logs Count -->
+                    <div class="row mt-3">
+                        <label class="col-3 col-form-label col-form-label-sm text-right dep-label" for="maxLogsCount">
+                            <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip"
+                                  pTooltip="Keeps the most recent N log entries of each administrator : the oldest are removed when the clock above ticks. Empty : the count of the .env file of each server (am__logs__maxLogsCount), else 100000.">
+                                Max Logs Count <i class="far fa-question-circle dep-help-icon"></i>
+                            </span>
+                        </label>
+                        <div class="col-3">
+                            <input class="form-control form-control-sm font-monospaced" id="maxLogsCount" formControlName="maxLogsCount" type="number" min="1" placeholder="Default : 100000"/>
+                        </div>
+                    </div>
+
+                    <app-dep-setting-row *ngFor="let setting of cfg.settingsOf('logs')" [setting]="setting" [cfg]="cfg" [timeZones]="timeZones"></app-dep-setting-row>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Databases ────────────────────────────────────── -->
+        <div class="card shadow-sm mr-1 mb-3" id="dep-card-database">
+            <div class="card-header">
+                <span><i class="fas fa-database text-danger fa-fw mr-1"></i> Databases</span>
+            </div>
+            <div class="card-body p-3 pt-0">
+                <div class="container">
+                    <app-dep-setting-row *ngFor="let setting of cfg.settingsOf('database')" [setting]="setting" [cfg]="cfg" [timeZones]="timeZones"></app-dep-setting-row>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Redis ───────────────────────────────── -->
+        <div class="card shadow-sm mr-1 mb-3" id="dep-card-redis">
+            <div class="card-header">
+                <span><i class="fas fa-bolt text-warning fa-fw mr-1"></i> Redis</span>
+            </div>
+            <div class="card-body p-3">
+                <div class="container">
+
+                    <!-- The Redis of the cached answers and of the keys the code sets -->
+                    <div class="row">
+                        <label class="col-3 col-form-label col-form-label-sm text-right dep-label">
+                            <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip"
+                                  pTooltip="The Redis which keeps the cached answers of your APIs and the keys your code sets (g.sys.cache). Named here, it wins over redisExternal of the .env file of each server. No node : the one of each server, if it names one; else nothing is cached. One node : nothing is cached on a cluster of several.">
+                                Redis for Cache &amp; Code <i class="far fa-question-circle dep-help-icon"></i>
+                            </span>
+                            <i *ngIf="validationResp && redis.nodes.length && !validationResp?.externalRedisSettingsJsonMessage" class="fas fa-check-circle text-success ml-1"></i>
+                        </label>
+                        <div class="col-7" data-test="dep-redis-external">
+                            <ng-container *ngIf="!redisRaw; else rawRedis">
+                                <div class="dep-node" *ngFor="let node of redis.nodes; let index = index">
+                                    <input class="form-control form-control-sm font-monospaced dep-node-host" type="text" [(ngModel)]="node.host" [ngModelOptions]="{ standalone: true }"
+                                           placeholder="host" spellcheck="false" aria-label="Host">
+                                    <input class="form-control form-control-sm font-monospaced dep-node-port" type="number" [(ngModel)]="node.port" [ngModelOptions]="{ standalone: true }"
+                                           placeholder="port" min="1" max="65535" aria-label="Port">
+                                    <input class="form-control form-control-sm font-monospaced dep-node-pass" [type]="showRedisPasswords ? 'text' : 'password'" [(ngModel)]="node.pass"
+                                           [ngModelOptions]="{ standalone: true }" placeholder="password (none)" autocomplete="new-password" spellcheck="false" aria-label="Password">
+                                    <i class="fas fa-trash-alt text-danger fa-fw ml-2 cursor-pointer" (click)="removeRedisNode(index)" pTooltip="Remove this node"></i>
+                                </div>
+                                <a href="javascript:" class="small text-info" (click)="addRedisNode()" data-test="dep-redis-add"><i class="fas fa-plus fa-fw"></i> Add a node</a>
+                                <a href="javascript:" class="small text-muted ml-3" *ngIf="redis.nodes.length" (click)="showRedisPasswords = !showRedisPasswords">
+                                    <i class="fas fa-fw" [ngClass]="showRedisPasswords ? 'fa-eye-slash' : 'fa-eye'"></i> {{ showRedisPasswords ? 'Hide' : 'Show' }} passwords
+                                </a>
+                                <span class="small text-muted ml-3" *ngIf="!redis.nodes.length">None here : the one of the settings of each server.</span>
+                            </ng-container>
+                            <ng-template #rawRedis>
+                                <textarea class="form-control form-control-sm font-monospaced" rows="4" [(ngModel)]="redisRaw" [ngModelOptions]="{ standalone: true }" spellcheck="false"></textarea>
+                                <div class="small text-muted mt-1">Kept as it is : it could not be read as JSON.</div>
+                            </ng-template>
+                            <div class="text-danger small mt-1" *ngIf="redisProblem">{{ redisProblem }}</div>
+                            <div class="text-danger small mt-1" *ngIf="validationResp?.externalRedisSettingsJsonMessage">{{ validationResp?.externalRedisSettingsJsonMessage }}</div>
+                        </div>
+                    </div>
+
+                    <div class="row mt-3" *ngIf="redis.nodes.length && !redisRaw">
+                        <label class="col-3 col-form-label col-form-label-sm text-right dep-label">
+                            <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip" pTooltip="How long a cached answer is kept. Empty : 7200 seconds.">
+                                Cached Answers Kept For <i class="far fa-question-circle dep-help-icon"></i>
+                            </span>
+                        </label>
+                        <div class="col-3">
+                            <div class="input-group input-group-sm">
+                                <input class="form-control form-control-sm font-monospaced" type="number" min="1" [(ngModel)]="redis.expire" [ngModelOptions]="{ standalone: true }" placeholder="7200">
+                                <div class="input-group-append"><span class="input-group-text">seconds</span></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row mt-3" *ngIf="redis.nodes.length && !redisRaw">
+                        <label class="col-3 col-form-label col-form-label-sm text-right dep-label">
+                            <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip" pTooltip="A longer answer is not cached. Empty : 1,000,000 characters.">
+                                Longest Cached Answer <i class="far fa-question-circle dep-help-icon"></i>
+                            </span>
+                        </label>
+                        <div class="col-3">
+                            <div class="input-group input-group-sm">
+                                <input class="form-control form-control-sm font-monospaced" type="number" min="1" [(ngModel)]="redis.maxChars" [ngModelOptions]="{ standalone: true }" placeholder="1000000">
+                                <div class="input-group-append"><span class="input-group-text">characters</span></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <app-dep-setting-row *ngFor="let setting of cfg.settingsOf('redis')" [setting]="setting" [cfg]="cfg" [timeZones]="timeZones"></app-dep-setting-row>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Security ────────────────────────────────────── -->
+        <div class="card shadow-sm mr-1 mb-3" id="dep-card-security">
+            <div class="card-header">
+                <span><i class="fas fa-shield-alt text-success fa-fw mr-1"></i> Security</span>
+            </div>
+            <div class="card-body p-3">
+                <div class="container">
+
+                    <!-- API Maker itself : the sign in to its admin panel, the secrets its servers share -->
+                    <section class="dep-section" data-test="dep-security-am">
+                        <div class="dep-section-title">
+                            <div class="dep-section-head"><i class="fas fa-server fa-fw"></i> Server</div>
+                            <div class="dep-section-note" *ngIf="cfg.group('security') as group">{{ group.description }}</div>
+                        </div>
+
+                        <div class="row mt-3">
+                            <label class="col-3 col-form-label col-form-label-sm text-right dep-label" for="universalLoginCaptcha">
+                                <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip"
+                                      pTooltip="A captcha value every sign in to the admin panel accepts : for automated sign ins of your own. Empty : the captcha drawn on the page only.">
+                                    Universal Login Captcha <i class="far fa-question-circle dep-help-icon"></i>
+                                </span>
+                            </label>
+                            <div class="col-5">
+                                <input class="form-control form-control-sm font-monospaced" id="universalLoginCaptcha" formControlName="universalLoginCaptcha" spellcheck="false" type="text" placeholder="Captcha key"/>
+                            </div>
+                        </div>
+
+                        <app-dep-setting-row *ngFor="let setting of cfg.settingsOf('security')" [setting]="setting" [cfg]="cfg" [timeZones]="timeZones"></app-dep-setting-row>
+                    </section>
+
+                    <!-- The APIs of the accounts : the tokens of their users, the encrypted data of their apps -->
+                    <section class="dep-section mt-4" data-test="dep-security-apis">
+                        <div class="dep-section-title">
+                            <div class="dep-section-head"><i class="fas fa-user-shield fa-fw"></i> Your APIs</div>
+                            <div class="dep-section-note" *ngIf="cfg.group('apiSecurity') as group">{{ group.description }}</div>
+                        </div>
+
+                        <div class="row mt-3">
+                            <label class="col-3 col-form-label col-form-label-sm text-right dep-label" for="passJWTOfAPIUsers">
+                                <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip"
+                                      pTooltip="Signs the tokens of the API users and of the users of your databases. Changing it logs out all app users.">
+                                    Secret of the API Users' Tokens <i class="far fa-question-circle dep-help-icon"></i>
+                                </span>
+                            </label>
+                            <div class="col-5">
+                                <div class="input-group input-group-sm">
+                                    <input class="form-control form-control-sm font-monospaced" id="passJWTOfAPIUsers" formControlName="passJWTOfAPIUsers" maxlength="32"
+                                           [type]="showJwtPassword ? 'text' : 'password'" spellcheck="false" autocomplete="new-password">
+                                    <div class="input-group-append">
+                                        <button type="button" class="btn btn-outline-secondary" (click)="showJwtPassword = !showJwtPassword" [pTooltip]="showJwtPassword ? 'Hide' : 'Show'">
+                                            <i class="fas fa-fw" [ngClass]="showJwtPassword ? 'fa-eye-slash' : 'fa-eye'"></i>
+                                        </button>
+                                        <button type="button" class="btn btn-outline-secondary" (click)="generateRandomValue('passJWTOfAPIUsers')" pTooltip="Generate">
+                                            <i class="fas fa-random fa-fw"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="row mt-3">
+                            <label class="col-3 col-form-label col-form-label-sm text-right dep-label" for="allowApiUserTokenAcrossAdminUsers">
+                                <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip"
+                                      pTooltip="Accepts the x-am-authorization token of an API user, and the x-am-user-authorization token of a user of a database, in other admin user accounts, but only where a user with the same username and password exists there. Off keeps every token to the admin user that issued it.">
+                                    API User's Token Across Admin Users <i class="far fa-question-circle dep-help-icon"></i>
+                                </span>
+                            </label>
+                            <div class="col-5 d-flex align-items-center">
+                                <p-checkbox formControlName="allowApiUserTokenAcrossAdminUsers" [binary]="true" inputId="allowApiUserTokenAcrossAdminUsers"></p-checkbox>
+                            </div>
+                        </div>
+
+                        <div class="row mt-3">
+                            <label class="col-3 col-form-label col-form-label-sm text-right dep-label" for="jwtTokenExpiresInSeconds">
+                                <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip"
+                                      pTooltip="How long the tokens of the API users and of the users of your databases are valid, and the tokens of the admin panel too. 259200 = 3 days, 86400 = 1 day. From 60 to 103680000.">
+                                    Tokens Expire After <i class="far fa-question-circle dep-help-icon"></i>
+                                </span>
+                            </label>
+                            <div class="col-3">
+                                <div class="input-group input-group-sm">
+                                    <input class="form-control form-control-sm font-monospaced" id="jwtTokenExpiresInSeconds" formControlName="jwtTokenExpiresInSeconds" type="number" min="60"/>
+                                    <div class="input-group-append"><span class="input-group-text">seconds</span></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <app-dep-setting-row *ngFor="let setting of cfg.settingsOf('apiSecurity')" [setting]="setting" [cfg]="cfg" [timeZones]="timeZones"></app-dep-setting-row>
+                    </section>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── API Access ─────────────────────────────────── -->
+        <div class="card shadow-sm mr-1 mb-3" id="dep-card-apiAccess">
+            <div class="card-header">
+                <span><i class="fas fa-plug text-primary fa-fw mr-1"></i> API Access</span>
+            </div>
+            <div class="card-body p-3">
+                <div class="container">
+                    <div class="row">
+                        <label class="col-3 col-form-label col-form-label-sm text-right dep-label" for="operateUsingApi">
+                            <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip"
+                                  pTooltip="Lets your scripts operate the server through its API, with the communication token below.">
+                                Operate Using API <i class="far fa-question-circle dep-help-icon"></i>
+                            </span>
+                        </label>
+                        <div class="col-5 d-flex align-items-center">
+                            <p-checkbox formControlName="operateUsingApi" [binary]="true" inputId="operateUsingApi"></p-checkbox>
+                            <a class="small text-info ml-3" href="https://docs.apimaker.dev/v4/docs/am-resources/operate-api-maker-using-api.html" target="_blank">
+                                <i class="fas fa-book fa-fw"></i> Documentation
+                            </a>
+                        </div>
+                    </div>
+
+                    <div *ngIf="form.get('operateUsingApi').value" class="row mt-3">
+                        <label class="col-3 col-form-label col-form-label-sm text-right">API URL</label>
+                        <div class="col-9 d-flex align-items-center">
+                            <code class="small text-warning font-monospaced">{{ BE_HOST_PORT }}/api/sites/root-user-settings/operate-api-maker-using-api</code>
+                            <i class="fas fa-copy text-muted ml-2 cursor-pointer" pTooltip="Copy URL"
+                               (click)="copyToClipboard(BE_HOST_PORT + '/api/sites/root-user-settings/operate-api-maker-using-api')"></i>
+                        </div>
+                    </div>
+
+                    <div *ngIf="form.get('operateUsingApi').value" class="row mt-3">
+                        <label class="col-3 col-form-label col-form-label-sm text-right dep-label" for="rootUserCommunicationToken">
+                            <span class="dep-help-target" tooltipPosition="right" tooltipStyleClass="dep-help-tip"
+                                  pTooltip="Authenticates the calls of this API. At least 48 characters.">
+                                Communication Token <i class="far fa-question-circle dep-help-icon"></i>
+                            </span>
+                        </label>
+                        <div class="col-5">
+                            <div class="input-group input-group-sm">
+                                <input class="form-control form-control-sm font-monospaced" id="rootUserCommunicationToken" formControlName="rootUserCommunicationToken"
+                                       [type]="showCommunicationToken ? 'text' : 'password'" spellcheck="false" autocomplete="new-password" placeholder="Minimum 48 characters">
+                                <div class="input-group-append">
+                                    <button type="button" class="btn btn-outline-secondary" (click)="showCommunicationToken = !showCommunicationToken" [pTooltip]="showCommunicationToken ? 'Hide' : 'Show'">
+                                        <i class="fas fa-fw" [ngClass]="showCommunicationToken ? 'fa-eye-slash' : 'fa-eye'"></i>
+                                    </button>
+                                    <button type="button" class="btn btn-outline-secondary" (click)="generateRootUserCommunicationToken()" pTooltip="Generate">
+                                        <i class="fas fa-random fa-fw"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            <div *ngIf="form.get('rootUserCommunicationToken').errors?.required" class="text-danger small mt-1">Communication Token is required.</div>
+                            <div *ngIf="form.get('rootUserCommunicationToken').errors?.minlength" class="text-danger small mt-1">
+                                Minimum 48 characters required (current: {{ form.get('rootUserCommunicationToken').value?.length || 0 }}).
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </form>
+
+    <!-- ── Sandboxes, SSR websites, limits, uploads : settings of the servers ───────────────── -->
+    <ng-container *ngFor="let key of ['sandboxes', 'ssr', 'limits', 'jobs']">
+        <div class="card shadow-sm mr-1 mb-3" [id]="'dep-card-' + key" *ngIf="cfg.group(key) as group">
+            <div class="card-header">
+                <span [pTooltip]="group.description" tooltipPosition="right" tooltipStyleClass="dep-help-tip">
+                    <i [class]="group.icon + ' text-secondary fa-fw mr-1'"></i> {{ group.label }}
+                </span>
+            </div>
+            <div class="card-body p-3 pt-0">
+                <div class="container">
+                    <app-dep-setting-row *ngFor="let setting of cfg.settingsOf(key)" [setting]="setting" [cfg]="cfg" [timeZones]="timeZones"></app-dep-setting-row>
+                </div>
+            </div>
+        </div>
+    </ng-container>
+
+    <!-- ── Servers ───────────────── -->
+    <div class="card shadow-sm mr-1 mb-3" id="dep-card-servers" *ngIf="cfg.catalog">
+        <div class="card-header">
+            <span pTooltip="The servers which answered, with where their settings come from. A server takes the saved values of the settings of the servers when it starts."
+                  tooltipPosition="right" tooltipStyleClass="dep-help-tip">
+                <i class="fas fa-network-wired text-secondary fa-fw mr-1"></i> Servers
+            </span>
+        </div>
+        <div class="card-body p-3">
+            <div class="row">
+                <div class="col-6 mb-3" *ngFor="let server of cfg.servers">
+                    <div class="border rounded p-2 h-100 dep-server" [class.is-here]="server.serverId === cfg.data?.thisServer">
+                        <div class="d-flex align-items-center mb-2">
+                            <i class="fas fa-circle fa-fw mr-1" [ngClass]="server.refused?.length || server.error ? 'text-danger' : 'text-success'" style="font-size: .6rem"></i>
+                            <b>{{ server.serverName || server.serverId }}</b>
+                            <span class="text-muted small font-monospaced ml-2">{{ server.serverId }}</span>
+                            <span class="dep-badge ml-2" *ngIf="server.serverId === cfg.data?.thisServer">this page's server</span>
+                            <button class="btn btn-outline-secondary btn-sm ml-auto" type="button" (click)="restart(server)" [disabled]="!server.serverId">
+                                <i class="fas fa-redo fa-fw"></i> Restart
+                            </button>
+                        </div>
+                        <div class="small dep-facts">
+                            <div><span>Address</span><code>{{ server.address || '—' }}</code></div>
+                            <div><span>Version</span>{{ server.version || '—' }}</div>
+                            <div><span>Started</span><span [title]="dateOf(server.startedAt)">{{ relative(server.startedAt) || '—' }}</span></div>
+                            <div><span>Folder</span><code [title]="server.appRoot">{{ server.appRoot || '—' }}</code></div>
+                            <div><span>.env file</span><code [title]="server.envPath || ''">{{ server.envPath || 'none' }}</code></div>
+                            <div><span>Settings file</span><code [title]="server.settingsPath || ''">{{ server.settingsPath || 'none' }}</code></div>
+                        </div>
+                        <div class="mt-2 small">
+                            <span class="dep-badge dep-badge--bad" *ngIf="server.refused?.length"><i class="fas fa-exclamation-circle"></i> started without this page</span>
+                            <span class="dep-badge dep-badge--good" *ngIf="!server.refused?.length && server.configuredCount">
+                                <i class="fas fa-check"></i> runs with {{ server.configuredCount }} value{{ server.configuredCount === 1 ? '' : 's' }} of this page
+                            </span>
+                            <span class="dep-badge dep-badge--amber" *ngIf="cfg.pendingCountOf(server) as pending"><i class="fas fa-hourglass-half"></i> {{ pending }} waiting for a restart</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── The environment of the servers : read-only ───────────────── -->
+    <div class="card shadow-sm mr-1 mb-3" id="dep-card-environment" *ngIf="cfg.catalog">
+        <div class="card-header">
+            <span pTooltip="What a server reads from its .env file or its environment before it reaches its database : this page shows what each server has, and does not change it."
+                  tooltipPosition="right" tooltipStyleClass="dep-help-tip">
+                <i class="fas fa-terminal text-secondary fa-fw mr-1"></i> Server environment
+            </span>
+        </div>
+        <div class="card-body p-3">
+            <div class="container">
+                <div class="row" [class.mt-2]="!first" *ngFor="let variable of cfg.environmentVariables; let first = first">
+                    <label class="col-3 col-form-label col-form-label-sm text-right dep-label">
+                        <span class="dep-help-target" [pTooltip]="variable.description + (variable.defaultText || variable.default ? '\n\nDefault : ' + (variable.defaultText || variable.default) : '') + (variable.example ? '\n\nExample : ' + variable.example : '')"
+                              tooltipPosition="right" tooltipStyleClass="dep-help-tip">
+                            {{ variable.label }} <i class="far fa-question-circle dep-help-icon"></i>
+                        </span>
+                    </label>
+                    <div class="col-9 small d-flex align-items-center flex-wrap">
+                        <code class="mr-3 cursor-pointer" (click)="copyToClipboard(variable.name)" pTooltip="Copy the name">{{ variable.name }}</code>
+                        <span class="mr-3" *ngFor="let server of cfg.servers">
+                            <ng-container *ngIf="cfg.envOnServer(server, variable) as row">
+                                <span class="text-muted" *ngIf="cfg.servers.length > 1">{{ server.serverName || server.serverId }} : </span>
+                                <span [ngClass]="row.set ? 'text-success' : 'text-muted'"><i class="fas fa-fw" [ngClass]="row.set ? 'fa-check' : 'fa-minus'"></i>{{ row.set ? 'set' : 'not set' }}</span>
+                                <code class="ml-1" *ngIf="row.set && row.value" [title]="row.value">{{ row.value }}</code>
+                                <span class="text-muted ml-1" *ngIf="row.from">({{ ORIGINS[row.from]?.short }})</span>
+                            </ng-container>
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── History ───────────────── -->
+    <div class="card shadow-sm mr-1 mb-5" id="dep-card-history" *ngIf="cfg.catalog">
+        <div class="card-header">
+            <span pTooltip="The last 50 changes of the settings of the servers : who, when, and what. A secret is never written here." tooltipPosition="right" tooltipStyleClass="dep-help-tip">
+                <i class="fas fa-history text-secondary fa-fw mr-1"></i> History
+            </span>
+        </div>
+        <div class="card-body p-3">
+            <div class="small text-muted" *ngIf="!cfg.history.length">Nothing was saved yet : every server runs with its files and its environment.</div>
+            <div class="dep-history-entry" *ngFor="let entry of cfg.history">
+                <div><b>{{ entry.by }}</b> <span class="text-muted small ml-2" [title]="dateOf(entry.at)">{{ relative(entry.at) }} · {{ dateOf(entry.at) }}</span></div>
+                <div class="small" *ngFor="let change of entry.changes">
+                    <span class="text-secondary">{{ cfg.settingOf(change.path)?.label || change.path }}</span> :
+                    <span class="text-muted">{{ cfg.changeShown(change.path, change.before) }}</span>
+                    <i class="fas fa-long-arrow-alt-right fa-fw text-muted"></i>
+                    <span>{{ cfg.changeShown(change.path, change.after) }}</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ─────────── Review before saving ─────────── -->
+<div class="dep-backdrop" *ngIf="review.open" (click)="closeReview()">
+    <div class="dep-dialog is-wide" role="dialog" aria-modal="true" aria-label="Review the changes" (click)="$event.stopPropagation()" (keydown.escape)="closeReview()">
+        <div class="dep-dialog-head">
+            <i class="fas fa-clipboard-check fa-fw"></i>
+            <span>Review {{ review.changes.length }} change{{ review.changes.length === 1 ? '' : 's' }} of the settings of the servers</span>
+            <i class="fas fa-times cursor-pointer ml-auto" (click)="closeReview()"></i>
+        </div>
+        <div class="dep-dialog-body">
+            <div class="text-muted small mb-2" *ngIf="review.checking" data-test="dep-review-checking"><i class="fas fa-circle-notch fa-spin fa-fw"></i> Checking the change on every server…</div>
+            <div class="dep-banner is-bad" *ngIf="review.problems.length">
+                <i class="fas fa-ban fa-fw"></i>
+                <span><b>Not saved : with these values a server could not start.</b>
+                    <ul class="mb-0"><li *ngFor="let problem of review.problems">{{ problem }}</li></ul>
+                </span>
+            </div>
+            <div class="small text-muted mb-2" *ngIf="review.rootChanged"><i class="fas fa-info-circle fa-fw"></i> The other deployment settings you changed are saved too, and apply at once.</div>
+            <div class="dep-review-row" *ngFor="let change of review.changes">
+                <div><b>{{ change.setting.label }}</b> <code class="small ml-1">{{ cfg.variable(change.setting) }}</code></div>
+                <div class="small">
+                    <span class="text-muted">{{ change.before === undefined ? 'default' : cfg.show(change.setting, change.before) }}</span>
+                    <i class="fas fa-long-arrow-alt-right fa-fw"></i>
+                    <span>{{ change.after === undefined ? 'default (' + cfg.defaultShown(change.setting) + ')' : cfg.show(change.setting, change.after) }}</span>
+                </div>
+                <div class="small mt-1" *ngIf="!review.checking">
+                    <span class="dep-badge dep-badge--amber" *ngIf="change.appliesOn.length"><i class="fas fa-hourglass-half"></i> applies after a restart{{ cfg.servers.length > 1 ? ' on ' + change.appliesOn.join(', ') : '' }}</span>
+                    <span class="dep-badge" *ngFor="let override of change.overriddenOn"><i class="fas fa-shield-alt"></i> {{ override.server }} : its {{ ORIGINS[override.origin].short }} wins</span>
+                    <span class="dep-badge" *ngIf="!change.appliesOn.length && !change.overriddenOn.length">no change on the servers</span>
+                </div>
+            </div>
+        </div>
+        <div class="dep-dialog-foot">
+            <span class="small text-muted"><i class="fas fa-info-circle fa-fw"></i> Saved values of the servers apply when each server starts again.</span>
+            <button type="button" class="btn btn-outline-secondary btn-sm ml-auto" (click)="closeReview()" [disabled]="review.saving">Cancel</button>
+            <button type="button" class="btn btn-success btn-sm ml-2" (click)="saveAll()" [disabled]="review.checking || review.saving || review.problems.length" data-test="dep-review-save">
+                <i class="fas fa-fw" [ngClass]="review.saving ? 'fa-circle-notch fa-spin' : 'fa-save'"></i> Save
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ─────────── Export ─────────── -->
+<div class="dep-backdrop" *ngIf="exporter.open" (click)="exporter.open = false">
+    <div class="dep-dialog" role="dialog" aria-modal="true" aria-label="Export" (click)="$event.stopPropagation()" (keydown.escape)="exporter.open = false">
+        <div class="dep-dialog-head">
+            <i class="fas fa-file-export fa-fw"></i><span>Export the settings of the servers</span>
+            <i class="fas fa-times cursor-pointer ml-auto" (click)="exporter.open = false"></i>
+        </div>
+        <div class="dep-dialog-body">
+            <p class="small">A JSON file of the saved values of the settings of the servers, to keep or to import into another installation. Unsaved changes are not in it.</p>
+            <div class="small mb-2">
+                <div><i class="fas fa-sliders-h fa-fw"></i> <b>{{ cfg.valuesSaved.length }}</b> value{{ cfg.valuesSaved.length === 1 ? '' : 's' }}, as they are</div>
+                <div><i class="fas fa-lock fa-fw"></i> <b>{{ cfg.secretsSaved.length }}</b> secret{{ cfg.secretsSaved.length === 1 ? '' : 's' }}{{ cfg.secretsSaved.length ? ', sealed with a password (AES-256-GCM, PBKDF2)' : '' }}</div>
+            </div>
+            <ng-container *ngIf="cfg.secretsSaved.length">
+                <label class="small mb-1">Password of the secrets</label>
+                <div class="input-group input-group-sm">
+                    <input class="form-control form-control-sm" [type]="exporter.show ? 'text' : 'password'" [(ngModel)]="exporter.password" autocomplete="new-password"
+                           placeholder="At least 8 characters" data-test="dep-export-password">
+                    <div class="input-group-append">
+                        <button aria-label="Show or hide the key" type="button" class="btn btn-outline-secondary" (click)="exporter.show = !exporter.show"><i class="fas fa-fw" [ngClass]="exporter.show ? 'fa-eye-slash' : 'fa-eye'"></i></button>
+                    </div>
+                </div>
+                <div class="small text-muted mt-1">Strength : {{ passwordStrength.label }}</div>
+                <label class="small mb-1 mt-2">Once more</label>
+                <input class="form-control form-control-sm" [type]="exporter.show ? 'text' : 'password'" [(ngModel)]="exporter.confirm" autocomplete="new-password" data-test="dep-export-confirm">
+                <div class="text-danger small mt-1" *ngIf="exporter.confirm && exportProblem">{{ exportProblem }}</div>
+                <p class="small text-muted mt-2 mb-0"><i class="fas fa-key fa-fw"></i> Nobody can read the secrets of the file without this password, not even the server : keep it.</p>
+            </ng-container>
+        </div>
+        <div class="dep-dialog-foot">
+            <button type="button" class="btn btn-outline-secondary btn-sm ml-auto" (click)="exporter.open = false">Cancel</button>
+            <button type="button" class="btn btn-success btn-sm ml-2" (click)="doExport()" [disabled]="exporter.busy || !!exportProblem" data-test="dep-export-download">
+                <i class="fas fa-fw" [ngClass]="exporter.busy ? 'fa-circle-notch fa-spin' : 'fa-download'"></i> Download
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- ─────────── Import ─────────── -->
+<div class="dep-backdrop" *ngIf="importer.open" (click)="importer.open = false">
+    <div class="dep-dialog" role="dialog" aria-modal="true" aria-label="Import" (click)="$event.stopPropagation()" (keydown.escape)="importer.open = false">
+        <div class="dep-dialog-head">
+            <i class="fas fa-file-import fa-fw"></i><span>Import settings of the servers</span>
+            <i class="fas fa-times cursor-pointer ml-auto" (click)="importer.open = false"></i>
+        </div>
+        <div class="dep-dialog-body">
+            <label class="dep-drop" [class.is-dragging]="importer.dragging"
+                   (dragover)="$event.preventDefault(); importer.dragging = true" (dragleave)="importer.dragging = false" (drop)="onDrop($event)">
+                <input #picker type="file" accept="application/json,.json" (change)="onFilePicked(picker)" data-test="dep-import-file">
+                <i class="fas fa-fw" [ngClass]="importer.file ? 'fa-file-alt' : 'fa-cloud-upload-alt'"></i>
+                <span *ngIf="!importer.file">Drop the exported JSON file here, or <u>choose it</u></span>
+                <span *ngIf="importer.file"><b>{{ importer.fileName }}</b><br>
+                    <small class="text-muted">exported {{ dateOf(importer.file.exportedAt) || '—' }}{{ importer.file.apiMakerVersion ? ' by version ' + importer.file.apiMakerVersion : '' }}</small>
+                </span>
+            </label>
+            <ng-container *ngIf="importer.file">
+                <div class="small my-2">
+                    <div><i class="fas fa-sliders-h fa-fw"></i> <b>{{ importSettingsCount }}</b> value{{ importSettingsCount === 1 ? '' : 's' }}</div>
+                    <div><i class="fas fa-lock fa-fw"></i> <b>{{ importSecrets.length }}</b> sealed secret{{ importSecrets.length === 1 ? '' : 's' }}<span class="text-muted" *ngIf="importSecrets.length"> : {{ importSecrets.join(', ') }}</span></div>
+                </div>
+                <ng-container *ngIf="importSecrets.length">
+                    <label class="small mb-1">The password it was exported with</label>
+                    <div class="input-group input-group-sm">
+                        <input class="form-control form-control-sm" [type]="importer.show ? 'text' : 'password'" [(ngModel)]="importer.password" autocomplete="off"
+                               data-test="dep-import-password" (keydown.enter)="doImport()">
+                        <div class="input-group-append">
+                            <button aria-label="Show or hide the key" type="button" class="btn btn-outline-secondary" (click)="importer.show = !importer.show"><i class="fas fa-fw" [ngClass]="importer.show ? 'fa-eye-slash' : 'fa-eye'"></i></button>
+                        </div>
+                    </div>
+                </ng-container>
+                <label class="small mb-1 mt-2">The settings the file does not have</label>
+                <p-dropdown [options]="[{ label: 'Keep their values', value: 'merge' }, { label: 'Go back to their defaults', value: 'replace' }]"
+                            [(ngModel)]="importer.mode" optionLabel="label" optionValue="value" [filter]="true" filterBy="label" appendTo="body"
+                            styleClass="w-100 p-input-filled"></p-dropdown>
+            </ng-container>
+            <div class="text-danger small mt-2" *ngIf="importer.error">{{ importer.error }}</div>
+            <div class="small mt-2" *ngIf="importer.ignored.length">
+                <b><i class="fas fa-info-circle fa-fw"></i> Left out :</b>
+                <div *ngFor="let item of importer.ignored"><code>{{ item.path }}</code> {{ item.reason }}</div>
+            </div>
+            <p class="small text-muted mt-2 mb-0"><i class="fas fa-eye fa-fw"></i> Nothing is saved yet : the values come into the page as changes, then Save.</p>
+        </div>
+        <div class="dep-dialog-foot">
+            <button type="button" class="btn btn-outline-secondary btn-sm ml-auto" (click)="importer.open = false">{{ importer.ignored.length ? 'Close' : 'Cancel' }}</button>
+            <button type="button" class="btn btn-success btn-sm ml-2" (click)="doImport()" [disabled]="!importer.file || importer.busy" data-test="dep-import-apply">
+                <i class="fas fa-fw" [ngClass]="importer.busy ? 'fa-circle-notch fa-spin' : 'fa-file-import'"></i> Load into the page
+            </button>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,296 @@
+//! The statements of the reads PostgREST plans in a way of its own (aggregates, spreads, orders by an embedded table,
+//! embedded tables which are only filters) and of the writes which are refused, built from the catalog of a small shop
+//! (`tests/data/shop_catalog.json` : the one of `postgrest/shop.sql` in am-core, whose answers are compared with
+//! PostgREST's there).
+
+#![allow(clippy::expect_used, reason = "a test : the catalog is its own data")]
+
+use am_supabase::rest::Media;
+use am_supabase::rest::build::{self, Session, Shape, Statement, Write, WriteAsked};
+use am_supabase::rest::error::ApiError;
+use am_supabase::rest::parse;
+use am_supabase::rest::schema::SchemaCache;
+
+const CATALOG: &str = include_str!("data/shop_catalog.json");
+
+fn cache() -> SchemaCache {
+    SchemaCache::from_catalog(CATALOG, &["shop".to_owned()]).expect("the catalog")
+}
+
+const SHAPE: Shape = Shape { media: Media::Json, count: false, max_rows: None, aggregates: true };
+
+fn read_with(table: &str, query: &str, shape: Shape) -> Result<Statement, ApiError> {
+    let cache = cache();
+    let query = parse::query(query)?;
+    build::read(&cache, "shop", cache.table_or_error("shop", table)?, &query, shape)
+}
+
+/// The rows of a read : what stands inside `pgrst_source AS ( … )`.
+fn rows_of(table: &str, query: &str) -> String {
+    let statement = read_with(table, query, SHAPE).unwrap_or_else(|error| panic!("{query} : {error:?}"));
+    let inside = statement.sql.strip_prefix("WITH pgrst_source AS ( ").expect("the source");
+    inside.split(" ) SELECT null::bigint AS total_result_set").next().expect("its end").to_owned()
+}
+
+fn refused(table: &str, query: &str) -> ApiError {
+    read_with(table, query, SHAPE).err().unwrap_or_else(|| panic!("{query} is refused"))
+}
+
+#[test]
+fn an_aggregate_groups_by_what_stands_beside_it() {
+    assert_eq!(
+        rows_of("tasks", "select=estimate.sum()"),
+        "SELECT SUM(\"shop\".\"tasks\".\"estimate\") FROM \"shop\".\"tasks\""
+    );
+    assert_eq!(
+        rows_of("tasks", "select=project_id,total:estimate::int.sum()::text,count()&done=is.false&order=project_id"),
+        "SELECT \"shop\".\"tasks\".\"project_id\", CAST( SUM(CAST( \"shop\".\"tasks\".\"estimate\" AS int )) AS text ) AS \"total\", \
+         COUNT(\"shop\".\"tasks\".*) FROM \"shop\".\"tasks\" WHERE \"shop\".\"tasks\".\"done\" IS FALSE \
+         GROUP BY \"shop\".\"tasks\".\"project_id\" ORDER BY \"shop\".\"tasks\".\"project_id\""
+    );
+    // By the name of a column which has one, and by each column of `*`.
+    assert!(rows_of("projects", "select=tier:meta->>tier,budget.avg()").ends_with(" GROUP BY \"tier\""));
+    assert!(rows_of("clients", "select=*,count()").ends_with(
+        " GROUP BY \"shop\".\"clients\".\"id\", \"shop\".\"clients\".\"name\", \"shop\".\"clients\".\"country\""
+    ));
+    // An embedded table is grouped by too, as the value it is.
+    assert!(rows_of("tasks", "select=projects(name),points.max()").ends_with(" ON TRUE GROUP BY \"projects\""));
+    // Without one, nothing is grouped : `count` alone is PostgreSQL's own `count("tasks")`.
+    let legacy = rows_of("projects", "select=name,tasks(count)");
+    assert!(legacy.contains("SELECT \"tasks_1\".\"count\" FROM \"shop\".\"tasks\" AS \"tasks_1\""), "{legacy}");
+    assert!(!legacy.contains("GROUP BY"));
+}
+
+#[test]
+fn an_aggregate_of_a_spread_is_made_by_the_level_above() {
+    let rows = rows_of("tasks", "select=done,...projects(total:budget.sum())&order=done");
+    assert!(
+        rows.starts_with("SELECT \"shop\".\"tasks\".\"done\", SUM(\"tasks_projects_1\".\"total\") AS \"total\" FROM"),
+        "{rows}"
+    );
+    assert!(
+        rows.contains("SELECT \"projects_1\".\"budget\" AS \"total\" FROM \"shop\".\"projects\" AS \"projects_1\""),
+        "{rows}"
+    );
+    assert!(rows.ends_with("GROUP BY \"shop\".\"tasks\".\"done\" ORDER BY \"shop\".\"tasks\".\"done\""), "{rows}");
+    // Through two spreads : the first level which is none makes it.
+    let rows = rows_of("tasks", "select=...projects(...clients(country,name.count())),estimate.sum()");
+    assert!(rows.contains("COUNT(\"tasks_projects_1\".\"count\") AS \"count\""), "{rows}");
+    assert!(
+        rows.contains("SELECT \"projects_clients_2\".\"country\", \"projects_clients_2\".\"count\" FROM"),
+        "{rows}"
+    );
+    assert!(rows.ends_with("GROUP BY \"tasks_projects_1\".\"country\""), "{rows}");
+    // PostgREST does not make one of a to-many spread.
+    let error = refused("projects", "select=name,...tasks(estimate.sum())");
+    assert_eq!((error.status, error.code.as_str()), (400, "PGRST127"));
+    assert_eq!(*error.details, "Aggregates are not implemented for one-to-many or many-to-many spreads.");
+}
+
+#[test]
+fn aggregates_are_refused_where_they_are_not_allowed() {
+    let closed = Shape { aggregates: false, ..SHAPE };
+    for query in [
+        "select=estimate.sum()",
+        "select=count()",
+        "select=title,projects(budget.max())",
+        "select=...projects(count())",
+    ] {
+        let error = read_with("tasks", query, closed).expect_err(query);
+        assert_eq!((error.status, error.code.as_str()), (400, "PGRST123"), "{query}");
+    }
+    // A name which is not known is said first ; the older count stays allowed.
+    assert_eq!(read_with("tasks", "select=points.sum(),nope(x)", closed).expect_err("refused").code, "PGRST200");
+    assert!(read_with("projects", "select=name,tasks(count)", closed).is_ok());
+}
+
+#[test]
+fn a_spread_of_many_rows_gives_lists_in_their_order() {
+    let rows =
+        rows_of("projects", "select=name,...tasks(title,points)&tasks.order=points.desc.nullslast&tasks.limit=2");
+    assert!(rows.starts_with(
+        "SELECT \"shop\".\"projects\".\"name\", \"projects_tasks_1\".\"title\", \"projects_tasks_1\".\"points\" FROM"
+    ));
+    let order = "ORDER BY \"projects_tasks_1\".\"projects_tasks_1_order_1\" DESC NULLS LAST";
+    for key in ["title", "points"] {
+        let list = format!("COALESCE(json_agg(\"projects_tasks_1\".\"{key}\" {order}), '[]')::jsonb AS \"{key}\"");
+        assert!(rows.contains(&list), "{rows}");
+    }
+    // The limit is of the ordered rows.
+    assert!(rows.contains("\"tasks_1\".\"points\" AS \"projects_tasks_1_order_1\" FROM"), "{rows}");
+    assert!(rows.contains("ORDER BY \"tasks_1\".\"points\" DESC NULLS LAST LIMIT 2 )"), "{rows}");
+    // `*` is each of its columns.
+    assert!(rows_of("projects", "select=...clients(*)").starts_with(
+        "SELECT \"projects_clients_1\".\"id\", \"projects_clients_1\".\"name\", \"projects_clients_1\".\"country\" FROM"
+    ));
+}
+
+#[test]
+fn rows_are_ordered_by_an_embedded_table_of_one_row() {
+    let rows = rows_of("tasks", "select=title,project:projects(name)&order=project(name).desc,id");
+    assert!(rows.ends_with(" ON TRUE ORDER BY \"tasks_project_1\".\"name\" DESC, \"shop\".\"tasks\".\"id\""), "{rows}");
+    let many = refused("projects", "select=name,tasks(title)&order=tasks(title)");
+    assert_eq!((many.status, many.code.as_str()), (400, "PGRST118"));
+    assert_eq!(*many.details, "'projects' and 'tasks' do not form a many-to-one or one-to-one relationship");
+}
+
+#[test]
+fn an_embedded_table_may_be_a_filter_only() {
+    // Without one of its rows, with one, and the same as a count.
+    let none = rows_of("tasks", "select=title,projects(name)&projects=is.null");
+    assert!(none.ends_with(" WHERE \"tasks_projects_1\" IS NOT DISTINCT FROM NULL"), "{none}");
+    let some = rows_of("tasks", "select=title,projects(name)&projects=not.is.null");
+    assert!(some.ends_with(" WHERE \"tasks_projects_1\" IS DISTINCT FROM NULL"), "{some}");
+    let counted = read_with(
+        "projects",
+        "select=name,tasks(title)&tasks=is.null&tasks.done=is.true",
+        Shape { count: true, ..SHAPE },
+    )
+    .expect("built");
+    assert!(
+        counted.sql.contains(
+            "SELECT 1 FROM \"shop\".\"projects\" WHERE NOT EXISTS ( SELECT 1 FROM \"shop\".\"tasks\" AS \"tasks_1\" \
+             WHERE \"tasks_1\".\"project_id\" = \"shop\".\"projects\".\"id\" AND \"tasks_1\".\"done\" IS TRUE )"
+        ),
+        "{}",
+        counted.sql
+    );
+    // Nothing asked of it : it joins, and is not in the answer.
+    let empty = rows_of("tasks", "select=title,projects!inner()&projects.name=eq.Rocket");
+    assert!(
+        empty.starts_with("SELECT \"shop\".\"tasks\".\"title\" FROM \"shop\".\"tasks\" INNER JOIN LATERAL"),
+        "{empty}"
+    );
+}
+
+#[test]
+fn a_function_of_a_row_is_an_embedded_table() {
+    let one = rows_of("projects", "select=name,boss(name)");
+    assert!(one.contains("row_to_json(\"projects_boss_1\".*)::jsonb AS \"boss\""), "{one}");
+    assert!(one.contains("FROM \"shop\".\"boss\"(\"projects\"::\"shop\".\"projects\") AS \"clients_1\""), "{one}");
+    let many = rows_of("projects", "select=name,recent(title)");
+    assert!(many.contains("COALESCE( \"projects_recent_1\".\"projects_recent_1\", '[]') AS \"recent\""), "{many}");
+}
+
+#[test]
+fn a_name_the_select_does_not_have_is_never_left_out() {
+    for query in [
+        "select=title&projects.name=eq.Rocket",
+        "select=title&projects.order=name",
+        "select=title&projects.limit=1",
+        "select=title&projects.or=(name.eq.Rocket,id.eq.1)",
+        "select=title&order=projects(name)",
+    ] {
+        let error = refused("tasks", query);
+        assert_eq!((error.status, error.code.as_str()), (400, "PGRST108"), "{query}");
+        assert_eq!(error.message, "'projects' is not an embedded resource in this request");
+        assert_eq!(*error.hint, "Verify that 'projects' is included in the 'select' query parameter.");
+    }
+    assert_eq!(
+        refused("clients", "select=name,projects(name)&projects.tasks.done=is.true").message,
+        "'tasks' is not an embedded resource in this request"
+    );
+}
+
+fn write(kind: Write, table: &str, query: &str, body: Option<&str>, prefer: &str) -> Result<Statement, ApiError> {
+    let cache = cache();
+    let value = body.map(|body| serde_json::from_str::<serde_json::Value>(body).expect("JSON"));
+    let asked = WriteAsked {
+        kind,
+        body: value.as_ref(),
+        body_text: body.unwrap_or("{}"),
+        prefer: &parse::prefer([prefer]),
+        media: Media::Json,
+        aggregates: true,
+    };
+    build::write(&cache, "shop", cache.table_or_error("shop", table)?, &parse::query(query)?, &asked)
+}
+
+#[test]
+fn a_write_of_every_row_is_refused() {
+    // Supabase's `safeupdate` : what an app forgot to filter is not deleted.
+    for (kind, body, said) in [
+        (Write::Delete, None, "DELETE requires a WHERE clause"),
+        (Write::Update, Some(r#"{"name":"x"}"#), "UPDATE requires a WHERE clause"),
+    ] {
+        for query in ["", "limit=1&order=id", "select=id,projects(name)&projects.name=eq.Rocket"] {
+            let error = write(kind, "clients", query, body, "return=representation").expect_err("refused");
+            assert_eq!((error.status, error.code.as_str(), error.message.as_str()), (400, "21000", said), "{query}");
+        }
+        // A filter of a table which is not embedded is no filter of the write either.
+        let error = write(kind, "clients", "projects.name=eq.Rocket", body, "").expect_err("refused");
+        assert_eq!(error.code, "PGRST108");
+        assert!(write(kind, "clients", "id=eq.1", body, "").is_ok());
+    }
+    // Nothing to set changes no row.
+    let nothing = write(Write::Update, "clients", "", Some("{}"), "").expect("built");
+    assert!(nothing.sql.contains("WHERE FALSE"), "{}", nothing.sql);
+}
+
+#[test]
+fn the_rows_written_are_read_back_without_what_is_the_engine_s() {
+    let body = r#"[{"id":1,"name":"al"}]"#;
+    let merged = write(Write::Insert, "people", "", Some(body), "resolution=merge-duplicates,return=representation")
+        .expect("built");
+    assert!(merged.sql.contains("(xmax = 0) AS pgrst_inserted"), "{}", merged.sql);
+    assert!(
+        merged.sql.contains(
+            "FROM ( SELECT \"people\".\"id\", \"people\".\"name\", \"people\".\"rate\" FROM pgrst_source AS \"people\" ) _postgrest_t"
+        ),
+        "{}",
+        merged.sql
+    );
+    let summed =
+        write(Write::Insert, "people", "select=rate.sum()", Some(body), "return=representation").expect("built");
+    assert!(summed.sql.contains("SELECT SUM(\"people\".\"rate\") FROM pgrst_source AS \"people\""), "{}", summed.sql);
+}
+
+#[test]
+fn a_key_which_is_left_out_takes_its_default() {
+    let body = r#"[{"id":70,"title":"a"},{"id":71,"title":"b"}]"#;
+    let query = "columns=id,title,done,points";
+    let built = write(Write::Insert, "tasks", query, Some(body), "missing=default").expect("built");
+    assert!(built.sql.contains("jsonb_build_object('done', false) || pgrst_row::jsonb"), "{}", built.sql);
+    let nulls = write(Write::Insert, "tasks", query, Some(body), "").expect("built");
+    assert!(!nulls.sql.contains("jsonb_build_object"), "{}", nulls.sql);
+}
+
+#[test]
+fn a_put_names_its_one_row() {
+    let put = |query: &str, body: &str| write(Write::Put, "people", query, Some(body), "").map_err(|error| error.code);
+    assert!(put("id=eq.1", r#"{"id":1,"name":"al"}"#).is_ok());
+    assert!(put("id=eq.1", r#"[{"id":1,"name":"al"}]"#).is_ok());
+    assert_eq!(put("id=eq.1", r#"{"id":2,"name":"al"}"#), Err("PGRST115".to_owned()));
+    for query in ["name=eq.alice", "", "id=gt.1", "id=eq.1&name=eq.al", "id=not.eq.1", "or=(id.eq.1,id.eq.2)"] {
+        assert_eq!(put(query, r#"{"id":1,"name":"al"}"#), Err("PGRST105".to_owned()), "{query}");
+    }
+    assert_eq!(put("id=eq.1&limit=1", r#"{"id":1,"name":"al"}"#), Err("PGRST114".to_owned()));
+}
+
+#[test]
+fn a_request_runs_under_the_settings_of_its_role() {
+    let cache = cache();
+    // `anon` has its own time limit, over the one of PostgREST's connection ; the service role has the connection's.
+    assert_eq!(cache.settings_of("anon"), [("statement_timeout", "3s"), ("lock_timeout", "8s")]);
+    assert_eq!(cache.settings_of("service_role"), [("statement_timeout", "8s"), ("lock_timeout", "8s")]);
+    // Never the search path of a role : the request says its own.
+    assert!(cache.settings_of("postgres").iter().all(|(name, _)| *name != "search_path"));
+    assert_eq!(cache.postgrest_setting("db_aggregates_enabled"), Some("true"));
+    assert_eq!(cache.postgrest_setting("db_max_rows"), Some("50"));
+    assert_eq!(cache.postgrest_setting("db_pre_request"), Some("shop.gate"));
+    assert_eq!(cache.postgrest_setting("db_schemas"), None);
+    let limits = cache.settings_of("anon");
+    let path = ["shop".to_owned()];
+    let statement = build::settings(&Session {
+        role: "anon",
+        claims: "{}",
+        method: "GET",
+        path: "/rest/v1/tasks",
+        headers: "{}",
+        cookies: "{}",
+        search_path: &path,
+        limits: &limits,
+    });
+    assert!(statement.sql.contains("set_config('statement_timeout', $8, true)"), "{}", statement.sql);
+    assert_eq!(statement.values[7].as_deref(), Some("3s"));
+}

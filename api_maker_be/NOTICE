@@ -1,0 +1,11 @@
+API Maker®
+Copyright 2026 SAVA Info Systems Private Limited
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+API Maker® is a trademark of SAVA Info Systems Private Limited. The license does not grant permission to use the
+trade names, trademarks, service marks or product names of the licensor (section 6 of the license).
+
+This product includes software developed by third parties, each under its own license :
+  - the packages of crates.io named in Cargo.lock, and the npm packages named in the lock files ;
+  - patched copies of the Rust crates `mongodb` and `mysql_async` (vendor/), under their own licenses.

@@ -1,0 +1,119 @@
+{
+    "$schema": "./node_modules/@angular/cli/lib/config/schema.json",
+    "cli": {
+        "analytics": false,
+        "cache": {
+            "enabled": false
+        }
+    },
+    "version": 1,
+    "newProjectRoot": "projects",
+    "projects": {
+        "api-maker-fe": {
+            "projectType": "application",
+            "schematics": {
+                "@schematics/angular:component": {
+                    "style": "scss"
+                }
+            },
+            "root": "",
+            "sourceRoot": "src",
+            "prefix": "app",
+            "architect": {
+                "build": {
+                    "builder": "@angular-devkit/build-angular:browser",
+                    "options": {
+                        "outputPath": "dist",
+                        "index": "src/index.html",
+                        "main": "src/main.ts",
+                        "polyfills": "src/polyfills.ts",
+                        "tsConfig": "tsconfig.app.json",
+                        "allowedCommonJsDependencies": [
+                            "prismjs"
+                        ],
+                        "assets": [
+                            "src/assets"
+                        ],
+                        "styles": [
+                            "node_modules/primeng/resources/primeng.min.css",
+                            "src/assets/primeng-theme/theme.css",
+                            "src/assets/primeng-theme/primeng-theme-overrides.scss",
+                            "node_modules/primeicons/primeicons.css",
+                            {
+                                "input": "src/assets/styles/bootstrap-overrides.scss",
+                                "bundleName": "bootstrap-overrides",
+                                "inject": false
+                            },
+                            {
+                                "input": "src/assets/styles/styles.scss",
+                                "bundleName": "styles-global",
+                                "inject": false
+                            },
+                            {
+                                "input": "src/assets/styles/colors-light.scss",
+                                "bundleName": "colors-light",
+                                "inject": false
+                            },
+                            {
+                                "input": "src/assets/styles/colors-dark.scss",
+                                "bundleName": "colors-dark",
+                                "inject": false
+                            }
+                        ],
+                        "scripts": [],
+                        "vendorChunk": true,
+                        "extractLicenses": false,
+                        "buildOptimizer": false,
+                        "aot": false,
+                        "sourceMap": true,
+                        "optimization": false,
+                        "preserveSymlinks": true,
+                        "namedChunks": true
+                    },
+                    "configurations": {
+                        "production": {
+                            "fileReplacements": [
+                                {
+                                    "replace": "src/environments/environment.ts",
+                                    "with": "src/environments/environment.prod.ts"
+                                }
+                            ],
+                            "optimization": true,
+                            "aot": true,
+                            "outputHashing": "all",
+                            "commonChunk": true,
+                            "sourceMap": false,
+                            "namedChunks": false,
+                            "extractLicenses": true,
+                            "vendorChunk": false,
+                            "buildOptimizer": true,
+                            "budgets": [
+                                {
+                                    "type": "initial",
+                                    "maximumWarning": "4mb",
+                                    "maximumError": "8mb"
+                                },
+                                {
+                                    "type": "anyComponentStyle",
+                                    "maximumWarning": "60kb"
+                                }
+                            ]
+                        }
+                    },
+                    "defaultConfiguration": ""
+                },
+                "serve": {
+                    "builder": "@angular-devkit/build-angular:dev-server",
+                    "options": {
+                        "browserTarget": "api-maker-fe:build"
+                    },
+                    "configurations": {
+                        "production": {
+                            "browserTarget": "api-maker-fe:build:production"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

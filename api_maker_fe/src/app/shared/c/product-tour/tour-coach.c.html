@@ -1,0 +1,141 @@
+<!-- The dim layer and the ring : they take no click, so the page stays the page. -->
+<div class="tc-ring" #ring data-tour-ui hidden aria-hidden="true"></div>
+<div class="tc-hand" #hand data-tour-ui hidden aria-hidden="true"><i class="fas fa-hand-pointer"></i></div>
+
+<section class="tc-card" #card data-tour-ui data-test="tour-coach" role="region" aria-label="Step of the tour"
+         [class.is-dodged]="dodged" [class.is-folded]="folded" [class.is-wide]="wide">
+    <ng-container *ngIf="run as now">
+        <header class="tc-head">
+            <span class="tc-head__ico"><i class="fas fa-route"></i></span>
+            <span class="tc-head__where">{{ engine.runSection?.title }}<ng-container *ngIf="position"> · {{ position }}</ng-container></span>
+            <button type="button" class="tc-icon" [attr.aria-label]="folded ? 'Open the card' : 'Fold the card'" (click)="folded = !folded">
+                <i class="fas" [class.fa-chevron-down]="!folded" [class.fa-chevron-up]="folded"></i>
+            </button>
+            <button type="button" class="tc-icon" aria-label="Close the step" data-test="tour-coach-close" (click)="engine.stop()">
+                <i class="fas fa-times"></i>
+            </button>
+        </header>
+
+        <div class="tc-body" *ngIf="!folded">
+            <!-- The step ticked. -->
+            <ng-container *ngIf="now.done">
+                <div class="tc-done" data-test="tour-coach-done">
+                    <span class="tc-done__ico"><i class="fas fa-check"></i></span>
+                    <div>
+                        <div class="tc-title">{{ now.step.title }}</div>
+                        <p class="tc-what">{{ now.why || 'Well done.' }}</p>
+                    </div>
+                </div>
+                <div class="tc-foot">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" (click)="engine.stop(); engine.tourS.open()">
+                        <i class="fas fa-route fa-fw text-info"></i> All steps
+                    </button>
+                    <span class="tc-foot__space"></span>
+                    <button type="button" class="btn btn-success btn-sm" data-test="tour-coach-go-on" (click)="engine.goOn()">
+                        {{ now.returnTo ? 'Back to ' + now.returnTo.title : hasNext ? 'Next step' : 'Finish' }} <i class="fas fa-arrow-right fa-fw"></i>
+                    </button>
+                </div>
+            </ng-container>
+
+            <!-- The step runs. -->
+            <ng-container *ngIf="!now.done">
+                <div class="tc-title">{{ now.step.title }}</div>
+                <p class="tc-what">{{ now.step.what }}</p>
+
+                <div class="tc-look" *ngIf="now.lookOnly" data-test="tour-look-only">
+                    <i class="fas fa-eye"></i>
+                    <span>{{ now.step.lookOnly }}</span>
+                </div>
+                <div class="tc-look tc-look--offer" *ngIf="now.writeTable" data-test="tour-write-table">
+                    <i class="fas fa-store"></i>
+                    <span>The tour table {{ now.writeTable.table }} takes rows : try it there.</span>
+                    <button type="button" class="btn btn-outline-success btn-sm" (click)="engine.useWriteTable()">Use it</button>
+                </div>
+
+                <div class="tc-look" *ngIf="now.relationTable" data-test="tour-no-relation">
+                    <i class="fas fa-project-diagram"></i>
+                    <span>{{ engine.pick?.table }} has no relation to follow. The {{ relationIsTour ? 'tour' : 'sample' }} table {{ now.relationTable.table }} has one.</span>
+                    <button type="button" class="btn btn-outline-success btn-sm" (click)="engine.useRelationTable()">Use it</button>
+                </div>
+                <div class="tc-look" *ngIf="now.noRelation">
+                    <i class="fas fa-project-diagram"></i>
+                    <span>This needs a table with a relation. Read along, or watch the video.</span>
+                </div>
+                <!-- Another way to do the step : the person switches to it, and back. -->
+                <div class="tc-look tc-look--offer" *ngIf="now.raw.instead && !now.lookOnly" data-test="tour-instead">
+                    <i class="fas" [class.fa-random]="!now.instead" [class.fa-undo-alt]="now.instead"></i>
+                    <span>{{ now.instead ? now.raw.instead.back : now.raw.instead.offer }}</span>
+                    <button type="button" class="btn btn-outline-success btn-sm" data-test="tour-instead-switch" (click)="engine.useInstead(!now.instead)">
+                        {{ now.instead ? now.raw.instead.backButton : now.raw.instead.button }}
+                    </button>
+                </div>
+                <div class="tc-look tc-look--offer" *ngIf="now.wantsTourData" data-test="tour-wants-data">
+                    <i class="fas fa-magic"></i>
+                    <span>Tour data gives this step a table to do it on : a small shop, made in one click. The tour comes back here after.</span>
+                    <button type="button" class="btn btn-outline-success btn-sm" data-test="tour-add-data" (click)="engine.addTourDataFor()">Add tour data</button>
+                </div>
+
+                <!-- The way to the page of the step : the person opens it, the tour does not. -->
+                <div class="tc-way" *ngIf="now.way && engine.wayNow as way" data-test="tour-way" [attr.data-way-box]="now.way.box">
+                    <div class="tc-way__head">
+                        <i class="fas fa-map-signs"></i>
+                        <span>First, open {{ now.way.label || 'the Dashboard' }}</span>
+                    </div>
+                    <ol class="tc-crumbs" aria-label="Where the page is">
+                        <li *ngFor="let crumb of now.way.crumbs; let last = last; trackBy: trackByIndex" class="tc-crumb" [class.is-last]="last">
+                            <span>{{ crumb }}</span>
+                            <i *ngIf="!last" class="fas fa-angle-right" aria-hidden="true"></i>
+                        </li>
+                    </ol>
+                    <ol class="tc-lines">
+                        <li *ngFor="let line of way.lines; let at = index; trackBy: trackByIndex" class="tc-line"
+                            [class.is-done]="at < way.at" [class.is-now]="at === way.at">
+                            <span class="tc-line__mark" aria-hidden="true"><i *ngIf="at < way.at" class="fas fa-check"></i></span>
+                            <span>{{ line }}</span>
+                        </li>
+                    </ol>
+                    <p class="tc-way__or" *ngIf="now.way.menu && !way.onHome">Or open the {{ now.way.menu }} menu at the top.</p>
+                </div>
+
+                <app-tour-clean-card *ngIf="now.step.card === 'clean-start'"></app-tour-clean-card>
+                <app-tour-data-card *ngIf="now.step.card === 'tour-data'"></app-tour-data-card>
+                <app-tour-curl-card *ngIf="now.step.card === 'curl'"></app-tour-curl-card>
+
+                <ol class="tc-lines" *ngIf="!now.way && !now.lookOnly && !cardAnswers">
+                    <li *ngFor="let line of now.step.doIt; let at = index; trackBy: trackByIndex" class="tc-line"
+                        [class.is-done]="at < now.line" [class.is-now]="at === now.line">
+                        <span class="tc-line__mark" aria-hidden="true"><i *ngIf="at < now.line" class="fas fa-check"></i></span>
+                        <span>{{ line }}</span>
+                    </li>
+                </ol>
+
+                <div class="tc-missing" *ngIf="missing" data-test="tour-coach-missing">
+                    <i class="fas fa-info-circle"></i>
+                    <span>{{ spot?.open || 'This control is not on screen yet. Do the step before it, or scroll to it.' }}</span>
+                </div>
+
+                <label class="tc-pick" *ngIf="canPick">
+                    <span>Table</span>
+                    <p-dropdown [options]="engine.tables" optionLabel="label" optionValue="value" [ngModel]="pickValue" (ngModelChange)="pickChanged($event)"
+                                appendTo="body" [baseZIndex]="1300" styleClass="w-100" panelStyleClass="tour-panel" data-test="tour-pick" ariaLabel="Table this step uses"></p-dropdown>
+                </label>
+
+                <div class="tc-foot" *ngIf="!cardAnswers">
+                    <button *ngIf="spot && !missing" type="button" class="btn btn-outline-secondary btn-sm" data-test="tour-show-me" (click)="showMe()">
+                        <i class="fas fa-hand-pointer fa-fw text-info"></i> Show me
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-test="tour-coach-explain" pTooltip="Say what every control here does" tooltipPosition="top" (click)="engine.explain()">
+                        <i class="fas fa-crosshairs fa-fw text-info"></i> Explain
+                    </button>
+                    <span class="tc-foot__space"></span>
+                    <ng-container *ngIf="!now.way">
+                        <button *ngIf="now.line > 0" type="button" class="btn btn-outline-secondary btn-sm" aria-label="Back" (click)="engine.backLine()">
+                            <i class="fas fa-arrow-left"></i>
+                        </button>
+                        <button type="button" class="btn btn-success btn-sm" data-test="tour-coach-next" (click)="engine.nextLine()">{{ nextWord }}</button>
+                    </ng-container>
+                </div>
+            </ng-container>
+        </div>
+    </ng-container>
+</section>

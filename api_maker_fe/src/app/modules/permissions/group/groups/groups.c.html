@@ -1,0 +1,94 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/api-group.svg' | themeIcon" alt="API Group Permissions" class="fa-fw mr-1"> Groups</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows?.length"
+              [pTooltip]="selectedRows?.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' groups'" tooltipPosition="right">
+            {{ selectedRows?.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+        <div class="float-right">
+            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-security/api-group-permission.html" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-3 mr-1 mt-n1" style="font-size: 25px">
+            </a>
+        </div>
+
+        <!-- add -->
+        <span data-tour="group-add" (click)="add()" class="float-right cursor-pointer ml-3" pTooltip="Add New">
+            <i class="fas fa-plus text-success fa-fw"></i>
+        </span>
+
+        <!-- view -->
+        <!--<span (click)="view()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" title="View">
+            <i class="far fa-eye text-info fa-fw"></i>
+        </span>-->
+
+        <!-- edit -->
+        <span (click)="edit()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Edit">
+            <i class="fas fa-pencil-alt text-light fa-fw"></i>
+        </span>
+
+        <!-- clone -->
+        <span *ngIf="selectedRows.length" (click)="clone()" class="float-right cursor-pointer ml-3" pTooltip="Clone">
+            <i class="fas fa-copy text-warning fa-fw"></i>
+        </span>
+
+        <!-- inactive -->
+        <span (click)="removePermanentDialog()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Permanent Delete">
+            <i class="far fa-trash-alt fa-fw text-danger"></i>
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <p-table [selectionMode]="'multiple'"
+                 [metaKeySelection]="true"
+                 [(selection)]="selectedRows"
+                 styleClass="p-datatable-striped log-profile-grid-height g-table"
+                 [dataKey]="gridKey"
+                 [scrollable]="true"
+                 scrollHeight="flex"
+                 (selectionChange)="groupSelected()"
+                 (dblclick)="dblClickGroups()"
+                 [value]="rows">
+            <ng-template pTemplate="header">
+                <tr>
+                    <th>Name</th>
+                    <th style="width: 52px;" class="text-center"
+                        pTooltip="Active API users in this group" tooltipPosition="top">
+                        <i class="fas fa-users fa-fw text-muted" style="font-size: 11px;"></i>
+                    </th>
+                    <th style="width: 40px;"></th>
+                </tr>
+            </ng-template>
+            <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                <tr [pSelectableRow]="dataItem">
+                    <td>
+                        <span class="g-cell">
+                            <span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                            <i *ngIf="dataItem.name" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.name)" pTooltip="Copy name" tooltipPosition="top"></i>
+                        </span>
+                    </td>
+                    <td class="text-center">
+                        <span *ngIf="dataItem.apiUsersCount != null" class="small text-muted"
+                              [pTooltip]="dataItem.apiUsersCount + ' active API user' + (dataItem.apiUsersCount !== 1 ? 's' : '')"
+                              tooltipPosition="top">{{ dataItem.apiUsersCount }}</span>
+                    </td>
+                    <td>
+                        <i *ngIf="selectedRows.indexOf(dataItem) > -1"
+                           class="fas fa-save text-success fa-fw cursor-pointer"
+                           pTooltip="Save group settings"
+                           (click)="saveGroupPermissions($event, dataItem)"></i>
+                    </td>
+                </tr>
+            </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No groups to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+        </p-table>
+        <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </div>
+</div>
+<app-w-groups-form #groupsFormC [data]="data"></app-w-groups-form>

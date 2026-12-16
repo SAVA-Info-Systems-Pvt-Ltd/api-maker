@@ -1,0 +1,417 @@
+// "My Security" modal. Same brand language as the login card: blue #0C53A4 / #61AFEF,
+// green #00893F / #2FB36A, amber #E5C07B.
+
+.mfa-set {
+    // The modal must never grow past the viewport — long content scrolls inside the body.
+    &__body {
+        max-height: calc(100vh - 210px);
+        overflow-y: auto;
+        padding: 1rem 1.1rem;
+    }
+
+    &__section {
+        margin-bottom: 1.25rem;
+
+        &:last-child { margin-bottom: 0; }
+    }
+
+    &__title {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
+        font-weight: 700;
+        font-size: 0.95rem;
+        color: var(--am-slate-95);
+        padding-bottom: 0.5rem;
+        margin-bottom: 0.7rem;
+        border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .14);
+    }
+
+    // Small explanatory text riding along the section heading.
+    &__title-note {
+        margin-left: auto;
+        font-weight: 400;
+        font-size: 0.72rem;
+        color: var(--am-slate-59);
+        text-align: right;
+    }
+
+    &__ico {
+        width: 26px;
+        height: 26px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 7px;
+        color: var(--am-slate-100);
+        font-size: 0.78rem;
+        background-image: var(--am-grad-brand);
+        border: 1px solid rgba(var(--am-blue-66-rgb), .45);
+    }
+
+    // Muted icon tint for anything switched off, so "off" never reads as "broken".
+    &__ico-off { color: var(--am-slate-51); }
+
+    // ---- headline: what protects this account right now ----
+    &__posture {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.7rem;
+        padding: 0.8rem 1rem;
+        margin-bottom: 1.25rem;
+        border-radius: 10px;
+        border: 1px solid rgba(var(--am-blue-66-rgb), .22);
+        background: rgba(var(--am-blue-66-rgb), .06);
+
+        > i { font-size: 1.15rem; margin-top: 1px; flex: 0 0 auto; }
+
+        &--ok {
+            border-color: rgba(var(--am-green-44-rgb), .3);
+            background: rgba(var(--am-green-44-rgb), .08);
+        }
+
+        &--warn {
+            border-color: rgba(var(--am-amber-69-rgb), .35);
+            background: rgba(var(--am-amber-69-rgb), .08);
+        }
+    }
+
+    &__posture-title {
+        font-weight: 700;
+        font-size: 0.92rem;
+        color: var(--am-slate-95);
+        margin-bottom: 0.15rem;
+    }
+
+    &__posture-sub {
+        font-size: 0.79rem;
+        line-height: 1.45;
+        color: var(--am-slate-74);
+    }
+
+    // ---- policy summary ----
+    &__policy {
+        border: 1px solid rgba(var(--am-blue-66-rgb), .18);
+        border-radius: 8px;
+        overflow: hidden;
+    }
+
+    &__policy-row {
+        display: flex;
+        align-items: center;
+        gap: 0.7rem;
+        padding: 0.6rem 0.85rem;
+        background: rgba(var(--am-blue-66-rgb), .02);
+
+        & + & { border-top: 1px solid rgba(var(--am-blue-66-rgb), .12); }
+    }
+
+    &__policy-body { min-width: 0; }
+
+    &__policy-name {
+        font-size: 0.85rem;
+        color: var(--am-slate-90);
+    }
+
+    &__policy-why {
+        font-size: 0.73rem;
+        line-height: 1.35;
+        color: var(--am-slate-59);
+    }
+
+    // ---- on / off pill ----
+    &__pill {
+        margin-left: auto;
+        flex: 0 0 auto;
+        padding: 0.1rem 0.5rem;
+        border-radius: 999px;
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+        text-transform: uppercase;
+        color: var(--am-slate-59);
+        border: 1px solid rgba(var(--am-slate-59-rgb), .35);
+        background: rgba(var(--am-slate-59-rgb), .1);
+
+        &--on {
+            color: var(--am-green-44);
+            border-color: rgba(var(--am-green-44-rgb), .45);
+            background: rgba(var(--am-green-44-rgb), .12);
+        }
+
+        &--warn {
+            color: var(--am-amber-69);
+            border-color: rgba(var(--am-amber-69-rgb), .45);
+            background: rgba(var(--am-amber-69-rgb), .12);
+        }
+
+        &--bad {
+            color: var(--am-red-74);
+            border-color: rgba(var(--am-red-61-rgb), .45);
+            background: rgba(var(--am-red-61-rgb), .12);
+        }
+
+        // Sitting at the end of a section heading rather than inside a row.
+        &--trail { font-size: 0.65rem; }
+    }
+
+    // ---- status rows (linked / not linked / codes remaining) ----
+    &__state {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.75rem 1rem;
+        border-radius: 10px;
+        border: 1px solid rgba(var(--am-blue-66-rgb), .2);
+        background: rgba(var(--am-blue-66-rgb), .04);
+
+        &--ok {
+            border-color: rgba(var(--am-green-44-rgb), .3);
+            background: rgba(var(--am-green-44-rgb), .06);
+        }
+
+        &--warn {
+            border-color: rgba(var(--am-amber-69-rgb), .3);
+            background: rgba(var(--am-amber-69-rgb), .08);
+        }
+
+        &--bad {
+            border-color: rgba(var(--am-red-61-rgb), .3);
+            background: rgba(var(--am-red-61-rgb), .08);
+        }
+
+        > i { font-size: 1.2rem; flex: 0 0 auto; }
+    }
+
+    &__state-title {
+        font-weight: 600;
+        font-size: 0.9rem;
+        color: var(--am-slate-95);
+    }
+
+    &__state-sub {
+        font-size: 0.78rem;
+        color: var(--am-slate-59);
+        line-height: 1.4;
+    }
+
+    &__state-actions {
+        margin-left: auto;
+        display: flex;
+        gap: 0.4rem;
+        flex: 0 0 auto;
+    }
+
+    // ---- hints & warnings ----
+    &__hint {
+        display: flex;
+        gap: 0.5rem;
+        align-items: flex-start;
+        margin-top: 0.6rem;
+        font-size: 0.76rem;
+        line-height: 1.45;
+        color: var(--am-slate-59);
+
+        i { color: var(--am-blue-66); margin-top: 2px; }
+    }
+
+    &__warn {
+        display: flex;
+        gap: 0.6rem;
+        align-items: flex-start;
+        padding: 0.75rem 1rem;
+        margin-bottom: 1rem;
+        border-radius: 8px;
+        border: 1px solid rgba(var(--am-amber-69-rgb), .4);
+        background: rgba(var(--am-amber-69-rgb), .1);
+        font-size: 0.84rem;
+        line-height: 1.5;
+        color: var(--am-slate-86);
+
+        i { color: var(--am-amber-69); margin-top: 2px; }
+    }
+
+    // ---- enrolment ----
+    &__enroll { padding-top: 0.2rem; }
+
+    &__steps {
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
+        margin-bottom: 0.9rem;
+    }
+
+    &__step {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.55rem;
+        font-size: 0.82rem;
+        line-height: 1.45;
+        color: var(--am-slate-74);
+    }
+
+    &__step-no {
+        width: 19px;
+        height: 19px;
+        flex: 0 0 auto;
+        margin-top: 1px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        font-size: 0.68rem;
+        font-weight: 700;
+        color: var(--am-blue-66);
+        border: 1px solid rgba(var(--am-blue-66-rgb), .45);
+        background: rgba(var(--am-blue-35-rgb), .18);
+    }
+
+    &__qr-wrap {
+        display: flex;
+        justify-content: center;
+        margin-bottom: 0.6rem;
+    }
+
+    &__qr {
+        padding: 8px;
+        background: var(--am-slate-100); // the quiet zone must stay light in both themes or scanners struggle
+        border-radius: 8px;
+        line-height: 0;
+        box-shadow: 0 2px 10px rgba(var(--am-slate-00-rgb), .28);
+
+        svg {
+            display: block;
+            width: 180px;
+            height: 180px;
+        }
+    }
+
+    &__secret {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        padding: 0.5rem 0.7rem;
+        border-radius: 6px;
+        border: 1px dashed rgba(var(--am-blue-66-rgb), .35);
+        background: rgba(var(--am-blue-35-rgb), .1);
+    }
+
+    &__secret-value {
+        font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+        font-size: 0.8rem;
+        letter-spacing: 1px;
+        color: var(--am-slate-95);
+        word-break: break-all;
+    }
+
+    // ---- confirmation rows ----
+    &__confirm {
+        margin-top: 0.7rem;
+        padding: 0.75rem 1rem;
+        border-radius: 8px;
+        border: 1px solid rgba(var(--am-red-61-rgb), .3);
+        background: rgba(var(--am-red-61-rgb), .06);
+    }
+
+    &__confirm-text {
+        font-size: 0.8rem;
+        color: var(--am-slate-74);
+        margin-bottom: 0.5rem;
+    }
+
+    &__confirm-row {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+
+        &--center { justify-content: center; }
+    }
+
+    &__code-input {
+        max-width: 150px;
+        text-align: center;
+        letter-spacing: 4px;
+        font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+        padding-left: 4px;
+    }
+
+    // ---- recovery code grid ----
+    &__codes {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 0.5rem;
+        margin-bottom: 0.9rem;
+    }
+
+    &__code {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        padding: 0.5rem 0.3rem;
+        border-radius: 5px;
+        border: 1px solid rgba(var(--am-blue-66-rgb), .2);
+        background: rgba(var(--am-blue-35-rgb), .12);
+        font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+        font-size: 0.82rem;
+        letter-spacing: 0.5px;
+        color: var(--am-slate-95);
+        user-select: all; // one click selects a whole code
+    }
+
+    // Ordinal, so a user reading codes aloud or ticking them off on paper keeps their place.
+    &__code-no {
+        font-size: 0.68rem;
+        letter-spacing: 0;
+        color: var(--am-slate-59);
+        user-select: none;
+    }
+
+    &__code-actions {
+        display: flex;
+        gap: 0.5rem;
+
+        .btn { flex: 1 1 0; }
+    }
+}
+
+// ===== Light theme =====
+:host-context(html.LIGHT) {
+    .mfa-set {
+        &__title { color: var(--am-slate-17); border-bottom-color: rgba(var(--am-blue-35-rgb), .14); }
+        &__title-note { color: var(--am-slate-43); }
+        &__ico-off { color: var(--am-slate-59); }
+        &__posture { border-color: rgba(var(--am-blue-35-rgb), .2); background: rgba(var(--am-blue-35-rgb), .04); }
+        &__posture--ok { border-color: rgba(var(--am-green-27-rgb), .28); background: rgba(var(--am-green-27-rgb), .06); }
+        &__posture--warn { border-color: rgba(var(--am-amber-69-rgb), .45); background: rgba(var(--am-amber-69-rgb), .16); }
+        &__posture-title { color: var(--am-slate-17); }
+        &__posture-sub { color: var(--am-slate-43); }
+        &__policy { border-color: rgba(var(--am-blue-35-rgb), .18); }
+        &__policy-row { background: rgba(var(--am-blue-35-rgb), .02); border-top-color: rgba(var(--am-blue-35-rgb), .1); }
+        &__policy-name { color: var(--am-slate-24); }
+        &__policy-why { color: var(--am-slate-43); }
+        &__pill { color: var(--am-slate-43); border-color: rgba(var(--am-slate-43-rgb), .35); background: rgba(var(--am-slate-43-rgb), .08); }
+        &__pill--on { color: var(--am-green-27); border-color: rgba(var(--am-green-27-rgb), .4); background: rgba(var(--am-green-27-rgb), .1); }
+        &__pill--warn { color: var(--am-amber-38); border-color: rgba(var(--am-amber-38-rgb), .4); background: rgba(var(--am-amber-69-rgb), .18); }
+        &__pill--bad { color: var(--am-red-46); border-color: rgba(var(--am-red-61-rgb), .4); background: rgba(var(--am-red-61-rgb), .1); }
+        &__state { border-color: rgba(var(--am-blue-35-rgb), .2); background: rgba(var(--am-blue-35-rgb), .02); }
+        &__state--ok { border-color: rgba(var(--am-green-27-rgb), .28); background: rgba(var(--am-green-27-rgb), .06); }
+        &__state--warn { border-color: rgba(var(--am-amber-38-rgb), .3); background: rgba(var(--am-amber-69-rgb), .14); }
+        &__state--bad { border-color: rgba(var(--am-red-61-rgb), .3); background: rgba(var(--am-red-61-rgb), .06); }
+        &__state-title { color: var(--am-slate-17); }
+        &__state-sub { color: var(--am-slate-43); }
+        &__hint { color: var(--am-slate-43); i { color: var(--am-blue-35); } }
+        &__warn { background: rgba(var(--am-amber-69-rgb), .16); color: var(--am-slate-34); i { color: var(--am-amber-38); } }
+        &__step { color: var(--am-slate-34); }
+        &__step-no { color: var(--am-blue-35); border-color: rgba(var(--am-blue-35-rgb), .4); background: rgba(var(--am-blue-35-rgb), .08); }
+        &__qr { box-shadow: 0 2px 10px rgba(var(--am-blue-35-rgb), .16); }
+        &__secret { border-color: rgba(var(--am-blue-35-rgb), .3); background: rgba(var(--am-blue-35-rgb), .04); }
+        &__secret-value { color: var(--am-slate-21); }
+        &__confirm { border-color: rgba(var(--am-red-61-rgb), .28); background: rgba(var(--am-red-61-rgb), .06); }
+        &__confirm-text { color: var(--am-slate-34); }
+        &__code { border-color: rgba(var(--am-blue-35-rgb), .22); background: rgba(var(--am-blue-35-rgb), .06); color: var(--am-slate-21); }
+        &__code-no { color: var(--am-slate-59); }
+    }
+}

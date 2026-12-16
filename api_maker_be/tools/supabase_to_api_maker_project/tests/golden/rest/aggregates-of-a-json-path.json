@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "42883",
+    "details": null,
+    "hint": "No function matches the given name and argument types. You might need to add explicit type casts.",
+    "message": "function max(jsonb) does not exist"
+  },
+  "status": 404
+}

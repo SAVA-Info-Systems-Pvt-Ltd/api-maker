@@ -1,0 +1,14 @@
+{
+  "data": null,
+  "error": {
+    "answer": {
+      "body": {
+        "error": "You asked for an error"
+      },
+      "headers": {},
+      "status": 400
+    },
+    "message": "Edge Function returned a non-2xx status code",
+    "name": "FunctionsHttpError"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "data": {
+    "friendly_name": "Phone app",
+    "id": "<uuid:1>",
+    "totp": {
+      "qr_code": "<volatile>",
+      "secret": "<volatile>",
+      "uri": "<volatile>"
+    },
+    "type": "totp"
+  },
+  "error": null
+}

@@ -1,0 +1,117 @@
+<div class="kit-page cicd-page" data-test="cicd-page">
+    <!-- What the page is, and its actions -->
+    <div class="kit-bar">
+        <div class="kit-bar__title">
+            <img class="kit-bar__ico" [src]="'/assets/images/icons/cicd-deployment.svg' | themeIcon" alt=""/>
+            <span>CI/CD Integration</span>
+        </div>
+        <span class="kit-fact" *ngIf="!loading || hooks.length" data-test="cicd-fact-hooks"><i class="fas fa-link"></i> {{ hooks.length }} deployment hook{{ hooks.length === 1 ? '' : 's' }}</span>
+        <div class="kit-bar__tools">
+            <a [href]="docsUrl" target="_blank" rel="noopener" class="mr-2" pTooltip="Documentation" tooltipPosition="bottom">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="kit-docs-logo" alt="Docs">
+            </a>
+            <button type="button" class="btn btn-outline-secondary btn-sm" (click)="load()" [disabled]="loading" data-test="cicd-refresh">
+                <i class="fas fa-sync-alt text-info fa-fw" [class.fa-spin]="loading"></i> Refresh
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-success" (click)="add()" data-test="cicd-hook-add">
+                <i class="fas fa-plus fa-fw"></i> New hook
+            </button>
+        </div>
+    </div>
+
+    <div class="dlg-note dlg-note--bad" *ngIf="loadError" role="alert" data-test="cicd-error">
+        <i class="fas fa-exclamation-triangle fa-fw"></i><span>{{ loadError }}</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary ml-2" (click)="load()"><i class="fas fa-sync-alt fa-fw"></i> Try again</button>
+    </div>
+
+    <!-- The one repository every hook pulls -->
+    <div class="card" data-test="cicd-repository">
+        <div class="card-header">
+            <span><i class="fas fa-code-branch fa-fw text-info mr-1"></i> Repository</span>
+        </div>
+        <div class="card-body cicd-repo">
+            <ng-container *ngIf="hasRepository; else noRepository">
+                <div class="cicd-repo__row">
+                    <span class="kit-tile__ico kit-tone--brand" aria-hidden="true"><i [ngClass]="repo?.faIcon || 'fab fa-git-alt'"></i></span>
+                    <div class="cicd-repo__names">
+                        <a *ngIf="repo; else plainRepository" class="cicd-repo__name" [href]="repo.webUrl" target="_blank" rel="noopener" data-test="cicd-repo-link">{{ repo.host }}/{{ repo.path }}</a>
+                        <ng-template #plainRepository><span class="cicd-repo__name" data-test="cicd-repo-plain">The repository of the Git settings</span></ng-template>
+                        <span class="kit-muted cicd-repo__sub">The repository of this project. Every hook pulls it. Change it on the page Git Integration.</span>
+                    </div>
+                    <span class="kit-fact" data-test="cicd-repo-branch" pTooltip="A call which names no branch pulls this one" tooltipPosition="left">
+                        <i class="fas fa-code-branch"></i> {{ branch || 'No working branch' }}
+                    </span>
+                    <ng-container *ngTemplateOutlet="openGit"></ng-container>
+                </div>
+            </ng-container>
+            <ng-template #noRepository>
+                <div class="cicd-repo__row" data-test="cicd-no-repository">
+                    <span class="kit-tile__ico kit-tone--warn" aria-hidden="true"><i class="fas fa-exclamation-triangle"></i></span>
+                    <div class="cicd-repo__names">
+                        <span class="cicd-repo__name">No repository yet</span>
+                        <span class="kit-muted cicd-repo__sub">A hook pulls the repository of this project. Connect it on the page Git Integration first.</span>
+                    </div>
+                    <ng-container *ngTemplateOutlet="openGit"></ng-container>
+                </div>
+            </ng-template>
+            <ng-template #openGit>
+                <a routerLink="/utility/git/main" class="btn btn-sm btn-outline-secondary" data-test="cicd-open-git"><i class="fab fa-git-alt fa-fw text-info"></i> Git Integration</a>
+            </ng-template>
+        </div>
+    </div>
+
+    <!-- The deployment hooks -->
+    <div class="card am-page-bottom" data-test="cicd-hooks">
+        <div class="card-header">
+            <span><i class="fas fa-link fa-fw text-info mr-1"></i> Deployment hooks <span *ngIf="hooks.length" class="g-count">{{ hooks.length }}</span></span>
+        </div>
+        <div class="card-body cicd-hooks">
+            <div class="kit-muted cicd-hooks__about">A Git host calls a hook on a push. Another CI calls it when it is done. The hook pulls the branch into this server and runs its new migration scripts.</div>
+
+            <p-table [value]="hooks" [rowTrackBy]="trackHook" [loading]="loading" styleClass="p-datatable-striped g-table g-table--fixed" [tableStyle]="{ 'min-width': '48rem' }" data-test="cicd-hooks-table">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th class="g-col-index">#</th>
+                        <th style="width: 42%">Hook</th>
+                        <th style="width: 24%">Pulls</th>
+                        <th style="width: 20%">Who may call</th>
+                        <th style="width: 120px"></th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-hook let-i="rowIndex">
+                    <tr class="g-row--still" data-test="cicd-hook-row" (dblclick)="edit(hook)">
+                        <td class="g-col-index">{{ i + 1 }}</td>
+                        <td>
+                            <div class="g-cell">
+                                <span class="g-dot" [ngClass]="hook.active !== false ? 'g-dot--on' : 'g-dot--off'"></span>
+                                <span class="g-name g-mono" [title]="hook.hookUrl">{{ hook.hookUrl }}</span>
+                            </div>
+                            <div class="g-sub">{{ hook.active !== false ? 'Active' : 'Not active' }}</div>
+                        </td>
+                        <td>
+                            <span class="g-chip g-chip--muted" data-test="cicd-hook-branch"><i class="fas fa-code-branch fa-fw"></i> {{ branch || 'The branch of the call' }}</span>
+                            <div class="g-sub">Or the branch the call names</div>
+                        </td>
+                        <td>
+                            <span class="g-sub" data-test="cicd-hook-callers">{{ callers(hook) }}</span>
+                        </td>
+                        <td>
+                            <div class="g-actions g-actions--end">
+                                <button type="button" class="g-action" (click)="copy(hook)" aria-label="Copy the address" pTooltip="Copy the address" tooltipPosition="left" data-test="cicd-hook-copy"><i class="far fa-copy"></i></button>
+                                <button type="button" class="g-action" (click)="edit(hook)" aria-label="Edit" pTooltip="Edit, and how your Git host calls it" tooltipPosition="left" data-test="cicd-hook-edit"><i class="fas fa-pen"></i></button>
+                                <button type="button" class="g-action g-action--danger" (click)="remove(hook)" aria-label="Remove" pTooltip="Remove" tooltipPosition="left" data-test="cicd-hook-remove"><i class="fas fa-trash-alt"></i></button>
+                            </div>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr><td colspan="5">
+                        <div class="g-empty" data-test="cicd-hooks-empty">No deployment hook yet. Make one for your Git host : GitHub, GitLab, Bitbucket, Gitea, Azure DevOps, or any other caller.</div>
+                    </td></tr>
+                </ng-template>
+            </p-table>
+        </div>
+    </div>
+</div>
+
+<app-deployment-hooks-form #hookForm></app-deployment-hooks-form>

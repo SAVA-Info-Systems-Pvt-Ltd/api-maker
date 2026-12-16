@@ -1,0 +1,41 @@
+{
+  "body": {
+    "disable_signup": false,
+    "external": {
+      "anonymous_users": true,
+      "apple": false,
+      "azure": false,
+      "bitbucket": false,
+      "discord": false,
+      "email": true,
+      "facebook": false,
+      "figma": false,
+      "fly": false,
+      "github": true,
+      "gitlab": false,
+      "google": false,
+      "kakao": false,
+      "keycloak": false,
+      "linkedin": false,
+      "linkedin_oidc": false,
+      "notion": false,
+      "phone": true,
+      "slack": false,
+      "slack_oidc": false,
+      "snapchat": false,
+      "spotify": false,
+      "twitch": false,
+      "twitter": false,
+      "workos": false,
+      "zoom": false
+    },
+    "mailer_autoconfirm": false,
+    "passkeys_enabled": false,
+    "phone_autoconfirm": true,
+    "saml_enabled": false,
+    "saml_private_key_next_configured": true,
+    "sms_provider": "twilio"
+  },
+  "headers": {},
+  "status": 200
+}

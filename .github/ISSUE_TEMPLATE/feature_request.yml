@@ -1,0 +1,33 @@
+name: Feature request
+description: An idea for API Maker, or a change to how it works.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you want to do, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you propose
+      description: How it could work. An example of a request, a setting or a page helps.
+    validations:
+      required: true
+  - type: textarea
+    id: other
+    attributes:
+      label: What you tried instead
+      description: A custom API, a hook, another tool, or nothing yet.
+    validations:
+      required: false
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to send a pull request for this, once a maintainer agrees to the idea.
+          required: false

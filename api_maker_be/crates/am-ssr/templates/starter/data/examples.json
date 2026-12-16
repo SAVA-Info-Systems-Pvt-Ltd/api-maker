@@ -1,0 +1,17 @@
+[
+    { "title": "Loader", "path": "/examples/loader", "file": "pages/examples/loader.tsx", "tag": "Data", "summary": "Data read on the server before the page renders, the query of the address, pagination." },
+    { "title": "Dynamic routes", "path": "/examples/products/1", "file": "pages/examples/products/[id].tsx", "tag": "Routing", "summary": "[id] takes a part of the path ; notFound() ; a title made from the data." },
+    { "title": "Forms and actions", "path": "/examples/form", "file": "pages/examples/form.tsx", "tag": "Forms", "summary": "A form which posts to its page : checks, messages, the redirect after the post." },
+    { "title": "Components", "path": "/examples/components", "file": "pages/examples/components.tsx", "tag": "Basics", "summary": "Components, children, async components, lists, classes, styles and raw HTML." },
+    { "title": "Database grid", "path": "/examples/database", "file": "pages/examples/database/index.tsx", "tag": "Data", "summary": "The rows of a table in a grid : ctx.db with a search, a sort by column and pages." },
+    { "title": "Insert into the database", "path": "/examples/database/new", "file": "pages/examples/database/new.tsx", "tag": "Data", "summary": "A form for signed-in visitors which saves a row : its checks, the rule of data.write." },
+    { "title": "Cache", "path": "/examples/cache", "file": "pages/examples/cache.tsx", "tag": "Speed", "summary": "A page kept by the server for 30 seconds, dropped by a tag." },
+    { "title": "Catch-all routes", "path": "/examples/docs/guide/install", "file": "pages/examples/docs/[[...path]].tsx", "tag": "Routing", "summary": "[[...path]] takes any number of parts of the path." },
+    { "title": "Cookies", "path": "/examples/cookies", "file": "pages/examples/cookies.tsx", "tag": "Visitors", "summary": "A preference of the visitor, kept in a cookie of the website." },
+    { "title": "Scripts in the browser", "path": "/examples/client", "file": "pages/examples/client.tsx", "tag": "Browser", "summary": "Data handed to a script, and a fetch of an endpoint with the CSRF token." },
+    { "title": "UI libraries", "path": "/examples/ui-libraries", "file": "pages/examples/ui-libraries.tsx", "tag": "Browser", "summary": "Chart.js from libraries.json, loaded by this page only." },
+    { "title": "Partials", "path": "/examples/partials", "file": "pages/examples/partials.tsx", "tag": "Browser", "summary": "A piece of HTML from an endpoint, swapped into the page." },
+    { "title": "Sign in", "path": "/examples/login", "file": "pages/examples/login.tsx", "tag": "Visitors", "summary": "ctx.auth.login with an auth provider of the account, the session, the page asked for." },
+    { "title": "Private pages", "path": "/examples/private", "file": "pages/examples/private.tsx", "tag": "Visitors", "summary": "access : the server sends a visitor who is not signed in to the sign-in, before any code of the page runs." },
+    { "title": "Endpoints", "path": "/api/hello", "file": "pages/api/hello.ts", "tag": "Basics", "summary": "JSON for GET, the body of a POST, statuses." }
+]

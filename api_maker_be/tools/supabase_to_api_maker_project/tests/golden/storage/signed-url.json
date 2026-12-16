@@ -1,0 +1,6 @@
+{
+  "data": {
+    "signedUrl": "<api>/storage/v1/object/sign/attachments/<team:rocket>/plan.txt?token=<token>"
+  },
+  "error": null
+}

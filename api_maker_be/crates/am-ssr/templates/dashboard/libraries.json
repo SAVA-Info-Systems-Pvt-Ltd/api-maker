@@ -1,0 +1,8 @@
+{
+    "libraries": [
+        { "id": "bootstrap" },
+        { "id": "bootstrap-icons" },
+        { "id": "chartjs", "pages": ["/", "/reports"] },
+        { "id": "htmx", "pages": ["/tickets"] }
+    ]
+}

@@ -1,0 +1,465 @@
+@import "variables";
+
+// =====================================================================
+// LIGHT THEME — brand parity with the dark theme.
+// Surfaces are white / cool-grey; accents are brand blue (#0C53A4) + green (#00893F).
+// Text is dark for readability. Mirrors the dark-theme brand overrides.
+// =====================================================================
+html.LIGHT {
+    $default-font-color: var(--am-slate-21);
+    // firefox scrollbar (soft brand-blue thumb on light track) : in Chrome and Safari it would replace the gradient one.
+    @supports not selector(::-webkit-scrollbar) { scrollbar-color: var(--am-slate-74) var(--am-slate-95); }
+
+    // Light brand background: soft blue (top-left) -> white -> green (bottom-right) + faint streaks.
+    background-color: var(--am-slate-95);
+    background-image:
+        repeating-linear-gradient(135deg, transparent 0 140px, rgba(var(--am-blue-35-rgb), .02) 140px 141px, transparent 141px 320px),
+        var(--am-grad-canvas-glow-green),
+        var(--am-grad-canvas-glow-blue),
+        var(--am-grad-canvas);
+    background-repeat: no-repeat;
+    background-attachment: fixed;
+    background-size: cover;
+    color: $default-font-color;
+
+    a { color: var(--am-blue-35); }
+
+    // The page fits the window, like dark theme. With the 1349px of styles.scss a narrower or zoomed window scrolled
+    // sideways : the logo and the menus of the top bar left the screen, and a tooltip placed past the width of the
+    // window was narrowed to a letter a line.
+    body { min-width: calc(100vw - 19px); }
+
+    // Square-box grid overlay (behind everything, like dark theme).
+    body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: -1;
+        background-image:
+            linear-gradient(to right, rgba(var(--am-blue-35-rgb), .08) 1px, transparent 1px),
+            linear-gradient(to bottom, rgba(var(--am-blue-35-rgb), .08) 1px, transparent 1px);
+        background-size: 56px 56px;
+        -webkit-mask-image: var(--am-grad-grid-fade);
+        mask-image: var(--am-grad-grid-fade);
+    }
+
+    /* Scrollbar — muted brand gradient (light track) */
+    ::-webkit-scrollbar-track { background: var(--am-slate-95) !important; }
+    ::-webkit-scrollbar-thumb { background: linear-gradient(180deg, var(--am-slate-74) 0%, var(--am-accent-69) 100%) !important; }
+    ::-webkit-scrollbar-thumb:hover { background: linear-gradient(180deg, var(--am-blue-60) 0%, var(--am-accent-38) 100%) !important; }
+
+    // Cards / modals — clean white surface, brand-blue tinted border.
+    .modal-body, .modal-footer, .card {
+        background-color: var(--am-slate-100);
+        background-image: none;   // was a #ffffff->#f5f8fc gradient that read as a grey tint
+        color: $default-font-color;
+    }
+    // Visible brand-blue divider between the body and the footer (Close/Save bar).
+    .modal-footer { border-top: 1px solid rgba(var(--am-blue-35-rgb), .14); }
+    .card { border: 1px solid rgba(var(--am-blue-35-rgb), .18); }
+
+    // Card / modal header — subtle brand wash.
+    .modal-header, .card-header {
+        background-color: var(--am-slate-95);
+        background-image:
+            linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .12) 0%, rgba(var(--am-blue-35-rgb), .04) 45%, rgba(var(--am-accent-27-rgb), .04) 70%, rgba(var(--am-accent-27-rgb), .1) 100%),
+            linear-gradient(180deg, var(--am-slate-95) 0%, var(--am-slate-95) 100%);
+        border-bottom: 1px solid rgba(var(--am-blue-35-rgb), .18);
+        color: var(--am-slate-16);
+    }
+
+    // Round close button (light) — white surface + brand-blue hairline; danger wash on hover.
+    .modal-header .close,
+    .modal-content > .close,
+    .card-header > .close {
+        background-color: rgba(var(--am-slate-100-rgb), .75);
+        border: 1px solid rgba(var(--am-blue-35-rgb), .22);
+        color: var(--am-slate-43);
+        text-shadow: none;
+    }
+    .modal-header .close:hover,
+    .modal-content > .close:hover,
+    .card-header > .close:hover {
+        background-color: rgba(var(--am-red-46-rgb), .12);
+        border-color: rgba(var(--am-red-46-rgb), .45);
+        color: var(--am-red-46);
+    }
+    .modal-header .close:focus,
+    .modal-content > .close:focus,
+    .card-header > .close:focus {
+        border-color: rgba(var(--am-blue-35-rgb), .5);
+        box-shadow: 0 0 0 0.2rem rgba(var(--am-blue-35-rgb), .18);
+    }
+
+    // Header action info/help glyph — brand blue (not the harsh Bootstrap cyan).
+    .modal-header > .float-right > span,
+    .modal-header > .float-right > span i.text-info {
+        color: var(--am-blue-35) !important;
+    }
+    .modal-header > .float-right > span:hover i { color: var(--am-blue-35) !important; }
+
+    // Top nav bar — light brand wash.
+    .navbar {
+        background-color: var(--am-slate-100);
+        background-image:
+            linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .1) 0%, rgba(var(--am-blue-35-rgb), 0) 38%, rgba(var(--am-accent-27-rgb), 0) 70%, rgba(var(--am-accent-27-rgb), .1) 100%),
+            linear-gradient(180deg, var(--am-slate-100) 0%, var(--am-slate-95) 100%);
+        border-bottom: 1px solid var(--am-slate-83);
+    }
+    // Navbar menu text + icons must be dark on the light navbar (dark theme made them light/white).
+    .navbar .nav-link,
+    .navbar .navbar-nav .nav-link,
+    .navbar .nav-link .text-white,
+    .navbar .nav-link.text-white {
+        color: var(--am-slate-16);
+    }
+    // brand-blue dropdown-toggle menu labels
+    .navbar-nav .nav-item.dropdown > .nav-link.dropdown-toggle { color: var(--am-blue-35); }
+
+    // Separator between the logo and the first menu item (Dashboard) — light mode.
+    .navbar .navbar-brand {
+        border-right: 1px solid rgba(var(--am-blue-35-rgb), .2);
+        //margin-right: 0.75rem !important;
+    }
+
+    // Vertical separator between top-level navbar menu items (light mode).
+    // Applies to menu items that have a dropdown; skips the .ml-auto spacers and the first item.
+    // Drawn as a short, vertically-centered line (via ::before) instead of a full-height border.
+    .navbar-nav > .nav-item.dropdown:not(.ml-auto) + .nav-item.dropdown:not(.ml-auto) {
+        position: relative;
+    }
+    .navbar-nav > .nav-item.dropdown:not(.ml-auto) + .nav-item.dropdown:not(.ml-auto)::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 50%;
+        transform: translateY(-50%);
+        height: 22px;
+        width: 1px;
+        background: rgba(var(--am-blue-35-rgb), .2);
+    }
+    //.navbar-nav > .nav-item.dropdown:not(.ml-auto) + .nav-item.dropdown:not(.ml-auto) > .nav-link {
+    //    margin-left: 2px;
+    //}
+
+    // Targeted vertical separators on the right side (left of the moon toggle, and before the Admin menu).
+    // Drawn as a short, vertically-centered line (via ::before) instead of a full-height
+    // border so the divider doesn't span the whole navbar height.
+    .navbar-nav > .nav-item.nav-divider-left {
+        position: relative;
+    }
+    .navbar-nav > .nav-item.nav-divider-left::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 50%;
+        transform: translateY(-50%);
+        height: 22px;
+        width: 1px;
+        background: rgba(var(--am-blue-35-rgb), .2);
+    }
+    .navbar-nav > .nav-item.nav-divider-left > .nav-link { padding-left: 0.85rem !important; }
+
+    // Separator between each right-side icon button (consecutive plain .nav-item, not dropdown/spacer).
+    // Keep the icon padding identical to dark (global 1rem) so icon widths match across themes —
+    // the divider is drawn without shrinking the icon's left padding.
+    .navbar-nav > .nav-item:not(.dropdown):not(.ml-auto) + .nav-item:not(.dropdown):not(.ml-auto) {
+        position: relative;
+    }
+    .navbar-nav > .nav-item:not(.dropdown):not(.ml-auto) + .nav-item:not(.dropdown):not(.ml-auto)::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 50%;
+        transform: translateY(-50%);
+        height: 20px;
+        width: 1px;
+        background: rgba(var(--am-blue-35-rgb), .16);
+    }
+
+    .navbar-nav .nav-link:hover {
+        background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .14) 0%, rgba(var(--am-accent-27-rgb), .1) 100%);
+        border-radius: 2px;
+        color: var(--am-blue-35);
+    }
+    .navbar-nav .nav-item.active > .nav-link,
+    .navbar-nav .nav-item.show > .nav-link,
+    .navbar-nav .nav-link.active,
+    .navbar-nav .nav-link.show {
+        background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .3) 0%, rgba(var(--am-bridge-23-rgb), .25) 55%, rgba(var(--am-accent-27-rgb), .25) 100%);
+        border-radius: 2px;
+        color: var(--am-blue-35);
+        //box-shadow: inset 0 -2px 0 #0C53A4;
+    }
+
+    // Dropdown menu — light glass, brand-blue border.
+    // Frosted-glass menu popup — clearly translucent white so the blurred page
+    // shows through (a higher alpha just looked like flat white).
+    .dropdown-menu {
+        background: linear-gradient(160deg, rgba(var(--am-slate-100-rgb), .45) 0%, rgba(var(--am-slate-95-rgb), .4) 100%);
+        backdrop-filter: blur(22px) saturate(140%);
+        -webkit-backdrop-filter: blur(22px) saturate(140%);
+        border: 1px solid rgba(var(--am-blue-35-rgb), .22);
+        border-radius: 10px;
+        box-shadow: inset 0 1px 0 rgba(var(--am-slate-100-rgb), .9),
+                    0 12px 32px rgba(var(--am-blue-14-rgb), .14);
+    }
+    .dropdown-divider { border-top: 1px solid rgba(var(--am-blue-35-rgb), .18); }
+    .dropdown-item { color: var(--am-slate-21); border-radius: 2px; }
+    // Reduced-intensity brand wash on hover/active (was a full solid gradient).
+    .dropdown-item:hover, .dropdown-item:focus {
+        color: var(--am-blue-20) !important;
+        background-color: transparent !important;
+        background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .18) 0%, rgba(var(--am-accent-27-rgb), .12) 100%) !important;
+    }
+    .dropdown-item.active, .dropdown-item:active {
+        background-color: transparent !important;
+        background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .25) 0%, rgba(var(--am-accent-27-rgb), .16) 100%) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .3) !important;
+        color: var(--am-blue-20) !important;
+    }
+
+    // Inputs — white, brand-blue border + focus.
+    .form-control {
+        background-color: var(--am-slate-100);
+        border: 1px solid rgba(var(--am-blue-35-rgb), .25);
+        color: var(--am-slate-21);
+    }
+
+    // Input-group prefix/suffix boxes ("quiet for [360] minutes") read as labels, not as fields : a soft brand
+    // tint and muted words, so the white field between them is clearly the one to type in.
+    .input-group-text {
+        background-color: var(--am-slate-95);
+        background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .08) 0%, rgba(var(--am-accent-27-rgb), .05) 100%);
+        border: 1px solid rgba(var(--am-blue-35-rgb), .2);
+        color: var(--am-slate-43);
+        font-weight: 500;
+    }
+
+    // Password show/hide toggle — light surface + brand-blue hairline matching
+    // the adjacent .form-control (was flat grey).
+    .input-group-text.input-pwd-toggle {
+        background: var(--am-slate-95);
+        border: 1px solid rgba(var(--am-blue-35-rgb), .25);
+        color: var(--am-slate-34);
+        transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    .input-group-text.input-pwd-toggle:hover {
+        background: rgba(var(--am-blue-35-rgb), .1);
+        border-color: rgba(var(--am-blue-35-rgb), .45);
+        color: var(--am-blue-35);
+    }
+    .form-control:focus {
+        background-color: var(--am-slate-100);
+        border: 1px solid rgba(var(--am-blue-35-rgb), .6);
+        box-shadow: 0 0 0 0.2rem rgba(var(--am-blue-35-rgb), .18);
+    }
+
+    // Utility / structural borders.
+    .border, .border-left, .border-right, .border-top, .border-bottom {
+        border-color: rgba(var(--am-blue-35-rgb), .22) !important;
+    }
+    hr { border-top: 1px solid rgba(var(--am-blue-35-rgb), .14); }
+    .table-bordered th, .table-bordered td { border: 1px solid rgba(var(--am-blue-35-rgb), .14); }
+    .modal-content {
+        background-color: var(--am-slate-100);     // was inheriting the bootswatch cerulean shade (lavender-grey seam)
+        border-color: rgba(var(--am-blue-35-rgb), .2);
+    }
+
+    // Heading standard — brand blue (readable on the light surface).
+    h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 { color: var(--am-blue-35); }
+
+    // Buttons — brand blue->green gradient primary, brand green success, neutral secondary.
+    .btn-primary { background-color: var(--am-blue-35); background-image: var(--am-grad-brand-3); border: 1px solid rgba(var(--am-blue-35-rgb), .55); color: var(--am-slate-100); }
+    .btn-primary:not([disabled]):not(.disabled):hover,
+    .btn-primary:not([disabled]):not(.disabled):focus,
+    .btn-primary:not([disabled]):not(.disabled):active {
+        background-image: linear-gradient(135deg, var(--am-blue-39) 0%, var(--am-bridge-23) 55%, var(--am-accent-31) 100%); border-color: rgba(var(--am-blue-35-rgb), .7);
+    }
+    .btn-success { background-color: var(--am-green-27); background-image: linear-gradient(135deg, var(--am-green-31) 0%, var(--am-green-27) 60%, var(--am-green-28) 100%); border: 1px solid rgba(var(--am-green-27-rgb), .6); color: var(--am-slate-100); }
+    // SEND button (api-testing filter-section) — brand blue -> green standard gradient.
+    .send-request-btn.btn-success { background-color: var(--am-blue-35); background-image: var(--am-grad-brand-3); border: 1px solid rgba(var(--am-blue-35-rgb), .55); color: var(--am-slate-100); }
+    .send-request-btn.btn-success:not([disabled]):not(.disabled):hover,
+    .send-request-btn.btn-success:not([disabled]):not(.disabled):focus,
+    .send-request-btn.btn-success:not([disabled]):not(.disabled):active {
+        background-image: linear-gradient(135deg, var(--am-blue-39) 0%, var(--am-bridge-23) 55%, var(--am-accent-31) 100%); border-color: rgba(var(--am-blue-35-rgb), .7);
+    }
+    .btn-secondary {
+        background-color: var(--am-slate-95);
+        background-image: linear-gradient(180deg, var(--am-slate-95) 0%, var(--am-slate-96) 100%);
+        border: 1px solid rgba(var(--am-blue-35-rgb), .25);
+        color: var(--am-slate-21);
+    }
+    .btn-secondary:not([disabled]):not(.disabled):hover,
+    .btn-secondary:not([disabled]):not(.disabled):focus,
+    .btn-secondary:not([disabled]):not(.disabled):active {
+        background-image: linear-gradient(180deg, var(--am-slate-96) 0%, var(--am-slate-90) 100%);
+        border-color: rgba(var(--am-blue-35-rgb), .4);
+        color: var(--am-slate-16);
+        filter: none;
+    }
+
+    // Outline buttons — proper colored border + matching text on a transparent/white bg (light mode).
+    .btn-outline-primary {
+        color: var(--am-blue-35) !important;
+        border: 1px solid var(--am-blue-35) !important;
+        background-color: transparent !important; background-image: none !important;
+    }
+    .btn-outline-primary:not([disabled]):not(.disabled):hover,
+    .btn-outline-primary:not([disabled]):not(.disabled):focus,
+    .btn-outline-primary:not([disabled]):not(.disabled):active {
+        color: var(--am-slate-100) !important;
+        background-color: var(--am-blue-35) !important; background-image: none !important;
+        border-color: var(--am-blue-35) !important;
+    }
+    .btn-outline-warning {
+        color: var(--am-amber-35) !important;
+        border: 1px solid var(--am-amber-44) !important;
+        background-color: transparent !important; background-image: none !important;
+    }
+    .btn-outline-warning:not([disabled]):not(.disabled):hover,
+    .btn-outline-warning:not([disabled]):not(.disabled):focus,
+    .btn-outline-warning:not([disabled]):not(.disabled):active {
+        color: var(--am-slate-100) !important;
+        background-color: var(--am-amber-44) !important; background-image: none !important;
+        border-color: var(--am-amber-44) !important;
+    }
+    .btn-outline-danger {
+        color: var(--am-red-46) !important;
+        border: 1px solid var(--am-red-46) !important;
+        background-color: transparent !important; background-image: none !important;
+    }
+    .btn-outline-danger:not([disabled]):not(.disabled):hover,
+    .btn-outline-danger:not([disabled]):not(.disabled):focus,
+    .btn-outline-danger:not([disabled]):not(.disabled):active {
+        color: var(--am-slate-100) !important;
+        background-color: var(--am-red-46) !important; background-image: none !important;
+        border-color: var(--am-red-46) !important;
+    }
+    .btn-outline-secondary {
+        color: var(--am-slate-34) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .3) !important;
+        background-color: transparent !important; background-image: none !important;
+    }
+    .btn-outline-secondary:not([disabled]):not(.disabled):hover,
+    .btn-outline-secondary:not([disabled]):not(.disabled):focus,
+    .btn-outline-secondary:not([disabled]):not(.disabled):active {
+        color: var(--am-slate-16) !important;
+        background-color: var(--am-slate-96) !important; background-image: none !important;
+        border-color: rgba(var(--am-blue-35-rgb), .45) !important;
+    }
+    .btn-outline-info {
+        color: var(--am-blue-35) !important; border: 1px solid var(--am-blue-35) !important;
+        background-color: transparent !important; background-image: none !important;
+    }
+    .btn-outline-info:not([disabled]):not(.disabled):hover,
+    .btn-outline-info:not([disabled]):not(.disabled):focus,
+    .btn-outline-info:not([disabled]):not(.disabled):active {
+        color: var(--am-slate-100) !important; background-color: var(--am-blue-35) !important; background-image: none !important; border-color: var(--am-blue-35) !important;
+    }
+    .btn-outline-success {
+        color: var(--am-green-28) !important; border: 1px solid var(--am-green-27) !important;
+        background-color: transparent !important; background-image: none !important;
+    }
+    .btn-outline-success:not([disabled]):not(.disabled):hover,
+    .btn-outline-success:not([disabled]):not(.disabled):focus,
+    .btn-outline-success:not([disabled]):not(.disabled):active {
+        color: var(--am-slate-100) !important; background-color: var(--am-green-27) !important; background-image: none !important; border-color: var(--am-green-27) !important;
+    }
+    .btn-outline-light {
+        color: var(--am-slate-34) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .25) !important;
+        background-color: transparent !important; background-image: none !important;
+    }
+    .btn-outline-light:not([disabled]):not(.disabled):hover,
+    .btn-outline-light:not([disabled]):not(.disabled):focus,
+    .btn-outline-light:not([disabled]):not(.disabled):active {
+        color: var(--am-slate-16) !important; background-color: var(--am-slate-95) !important; background-image: none !important; border-color: rgba(var(--am-blue-35-rgb), .4) !important;
+    }
+
+    .footer {
+        box-shadow: 0 1px 4px 0 rgba(var(--am-slate-00-rgb), .14);
+        color: var(--am-slate-34);
+        background: var(--am-slate-95);
+    }
+
+    // Bright text-* utility colors that are unreadable on white → darker variants for light mode.
+    .text-yellow { color: var(--am-amber-38) !important; }   // bright yellow #dbdb37 -> dark gold
+    .text-warning { color: var(--am-amber-38) !important; }
+    .text-white, .text-light { color: var(--am-slate-16) !important; }   // white/light text -> dark on light surfaces
+    .text-muted { color: var(--am-slate-51) !important; }
+
+    // Request-method labels (GET/POST/PUT/DELETE) — darker, readable variants on white. Applies everywhere.
+    .get { color: var(--am-green-28) !important; }     // green  (was #26B47F)
+    .post { color: var(--am-amber-35) !important; }    // amber  (was #FFB400 — too light on white)
+    .put { color: var(--am-blue-35) !important; }     // blue   (was #097BED)
+    .delete { color: var(--am-red-46) !important; }  // red    (was #ED4B48)
+    .patch { color: var(--am-indigo-57) !important; }   // purple
+
+    // ALL white Font Awesome icons -> black/dark in light mode (via inline style OR .text-white/.text-light class).
+    i.fa, i.fas, i.far, i.fab, i.fa-solid, i.fa-regular, i.fa-brands,
+    .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands {
+        // These match the *authored* inline-style string in a template, not a
+        // colour value, so they stay literal. Both spellings are listed: the
+        // token form the app writes now, and the raw hex older markup may use.
+        &[style*="--am-slate-100"],
+        &[style*="color: #fff"], &[style*="color:#fff"],
+        &[style*="color: white"], &[style*="color:white"],
+        &[style*="color: #FFF"], &[style*="color:#FFF"],
+        &[style*="color: #ffffff"], &[style*="color:#ffffff"],
+        &[style*="color: #FFFFFF"], &[style*="color:#FFFFFF"],
+        &.text-white, &.text-light {
+            color: var(--am-slate-16) !important;
+        }
+    }
+
+    // ...but FA icons INSIDE buttons / colored badges (brand gradient/colored bg) must stay WHITE.
+    .btn-primary, .btn-success, .btn-danger, .btn-info,
+    .p-button:not(.p-button-text):not(.p-button-outlined),
+    .badge, .p-tag, .login-submit-btn {
+        i.fa, i.fas, i.far, i.fab, .text-white, .text-light { color: var(--am-slate-100) !important; }
+        color: var(--am-slate-100) !important;
+    }
+    // outline buttons keep white icons only when filled (hover/focus/active).
+    // secondary & light fill with a LIGHT color, so their icons stay dark — excluded here.
+    .btn-outline-primary:hover, .btn-outline-primary:focus, .btn-outline-primary:active,
+    .btn-outline-warning:hover, .btn-outline-warning:focus, .btn-outline-warning:active,
+    .btn-outline-danger:hover, .btn-outline-danger:focus, .btn-outline-danger:active,
+    .btn-outline-info:hover, .btn-outline-info:focus, .btn-outline-info:active,
+    .btn-outline-success:hover, .btn-outline-success:focus, .btn-outline-success:active {
+        i.fa, i.fas, i.far, i.fab { color: var(--am-slate-100) !important; }
+    }
+
+    // ===== Prism.js code blocks — light theme =====
+    // index.html globally loads the dark "okaidia" Prism theme, so highlighted code
+    // (e.g. the integrations of API Testing) stays dark even in light mode. Override the okaidia
+    // surface + token colors with a readable light scheme when the app is in light mode.
+    code[class*="language-"],
+    pre[class*="language-"] {
+        color: var(--am-slate-21) !important;
+        text-shadow: none !important;
+    }
+    // A <code> INSIDE a <pre> must stay transparent — only the <pre> carries the surface
+    // colour. Otherwise the inline <code> paints light boxes behind each text line, which
+    // show up as an unwanted highlight (esp. over the selected blue->green wash).
+    pre[class*="language-"] > code[class*="language-"] {
+        background: transparent !important;
+    }
+    :not(pre) > code[class*="language-"],
+    pre[class*="language-"] {
+        background: var(--am-slate-95) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .14);
+    }
+    // Tokens — a calm light palette (brand-leaning) readable on the light surface.
+    .token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--am-slate-51) !important; }
+    .token.punctuation { color: var(--am-slate-43) !important; }
+    .token.namespace { opacity: .7; }
+    .token.property, .token.tag, .token.constant, .token.symbol, .token.deleted { color: var(--am-pink-45) !important; }
+    .token.boolean, .token.number { color: var(--am-violet-44) !important; }
+    .token.selector, .token.attr-name, .token.string, .token.char, .token.builtin, .token.inserted { color: var(--am-green-27) !important; }
+    .token.operator, .token.entity, .token.url,
+    .language-css .token.string, .style .token.string, .token.variable { color: var(--am-slate-43) !important; }
+    .token.atrule, .token.attr-value, .token.function, .token.class-name { color: var(--am-amber-35) !important; }
+    .token.keyword { color: var(--am-blue-35) !important; }
+    .token.regex, .token.important { color: var(--am-orange-38) !important; }
+}

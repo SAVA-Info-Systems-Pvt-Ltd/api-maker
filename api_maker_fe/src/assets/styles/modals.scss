@@ -1,0 +1,1720 @@
+// =============================================================================
+// DIALOG DESIGN SYSTEM
+//
+// Shared presentation primitives for what sits INSIDE a Bootstrap modal, so a
+// form, a list or a code dialog reads the same wherever it opens. The chrome of
+// a modal (header wash, round close button, footer bar) lives in
+// bootstrap-overrides.scss and colors-*.scss ; this file is what goes between.
+//
+// Same brand language as "My Security", "Debug Settings" and "Edit User Info" :
+// a headline card, titled sections with a gradient icon chip, pills, quiet
+// notes. (shared/c/_dev-modal.scss is the component-scoped twin of it : `dm-*`.)
+//
+// Rules of the system:
+//   1. Opt in. Nothing here touches a modal which does not carry the classes.
+//   2. A dialog says what it is about before it asks for input : `.dlg-hero`.
+//   3. A form row is label on the left, control on the right. What a field is
+//      for, and what is wrong with it, is written under the field : `.dlg-hint`.
+//      The error text shows by itself once the field was touched (Angular puts
+//      ng-invalid / ng-touched on the control), no code needed.
+//   4. The footer says why Save can not be pressed : `<app-dlg-status>`.
+//   5. Never a transform, filter or backdrop-filter on `.modal-dialog`,
+//      `.modal-content` or `.modal-header` : the git history button carries its
+//      own fixed dialog inside the header, and those would re-anchor it.
+//
+// Dark is the base ; html.LIGHT only re-points the tokens.
+// =============================================================================
+
+$dlg-mono: "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+// Names, paths and addresses : every character as typed, so no ligature turns "://" or "=>" into one glyph.
+@mixin dlg-mono {
+    font-family: $dlg-mono;
+    font-variant-ligatures: none;
+}
+
+:root {
+    --dlg-text: var(--am-slate-95);
+    --dlg-text-2: var(--am-slate-74);
+    --dlg-text-3: var(--am-slate-59);
+    --dlg-accent: var(--am-blue-66);
+    --dlg-accent-rgb: var(--am-blue-66-rgb);
+    --dlg-ok: var(--am-green-44);
+    --dlg-ok-rgb: var(--am-green-44-rgb);
+    --dlg-warn: var(--am-amber-69);
+    --dlg-warn-rgb: var(--am-amber-69-rgb);
+    --dlg-bad: var(--am-red-65);
+    --dlg-bad-rgb: var(--am-red-65-rgb);
+    --dlg-surface: rgba(var(--am-blue-66-rgb), .04);
+    --dlg-surface-2: rgba(var(--am-blue-66-rgb), .08);
+    --dlg-line: rgba(var(--am-blue-66-rgb), .18);
+    --dlg-line-soft: rgba(var(--am-blue-66-rgb), .12);
+    --dlg-code-bg: rgba(var(--am-slate-05-rgb), .45);
+    --dlg-code-text: var(--am-slate-83);
+    --dlg-chip-text: var(--am-blue-81);
+    --dlg-chip-bg: rgba(var(--am-blue-66-rgb), .12);
+    --dlg-hero: linear-gradient(120deg, rgba(var(--am-blue-35-rgb), .34) 0%, rgba(var(--am-blue-35-rgb), .1) 48%, rgba(var(--am-accent-27-rgb), .2) 100%);
+    --dlg-glow: 0 6px 18px rgba(var(--am-blue-35-rgb), .45);
+    --dlg-pill-line: rgba(var(--am-slate-59-rgb), .35);
+    --dlg-pill-bg: rgba(var(--am-slate-59-rgb), .1);
+    --dlg-avatar: linear-gradient(135deg, var(--am-blue-66) 0%, var(--am-accent-52) 100%);
+    --dlg-on-avatar: var(--am-slate-07);
+    --dlg-avatar-ring: rgba(var(--am-blue-66-rgb), .2);
+    --dlg-avatar-glow: rgba(var(--am-blue-66-rgb), .55);
+}
+
+html.LIGHT {
+    --dlg-text: var(--am-slate-17);
+    --dlg-text-2: var(--am-slate-34);
+    --dlg-text-3: var(--am-slate-43);
+    --dlg-accent: var(--am-blue-35);
+    --dlg-accent-rgb: var(--am-blue-35-rgb);
+    --dlg-ok: var(--am-green-27);
+    --dlg-ok-rgb: var(--am-green-27-rgb);
+    --dlg-warn: var(--am-amber-35);
+    --dlg-warn-rgb: var(--am-amber-44-rgb);
+    --dlg-bad: var(--am-red-46);
+    --dlg-bad-rgb: var(--am-red-46-rgb);
+    --dlg-surface: rgba(var(--am-blue-35-rgb), .03);
+    --dlg-surface-2: rgba(var(--am-blue-35-rgb), .06);
+    --dlg-line: rgba(var(--am-blue-35-rgb), .2);
+    --dlg-line-soft: rgba(var(--am-blue-35-rgb), .12);
+    --dlg-code-bg: var(--am-slate-95);
+    --dlg-code-text: var(--am-slate-21);
+    --dlg-chip-text: var(--am-blue-35);
+    --dlg-chip-bg: var(--am-slate-96);
+    --dlg-hero: linear-gradient(120deg, rgba(var(--am-blue-35-rgb), .13) 0%, rgba(var(--am-blue-35-rgb), .03) 48%, rgba(var(--am-accent-27-rgb), .1) 100%);
+    --dlg-glow: 0 6px 16px rgba(var(--am-blue-35-rgb), .28);
+    --dlg-pill-line: rgba(var(--am-slate-43-rgb), .35);
+    --dlg-pill-bg: rgba(var(--am-slate-43-rgb), .08);
+    --dlg-avatar: linear-gradient(135deg, var(--am-blue-35) 0%, var(--am-accent-27) 100%);
+    --dlg-on-avatar: var(--am-slate-100);
+    --dlg-avatar-ring: rgba(var(--am-blue-35-rgb), .18);
+    --dlg-avatar-glow: rgba(var(--am-blue-35-rgb), .45);
+}
+
+// ── Body ─────────────────────────────────────────────────────────────────────
+// The padded body of a form or text dialog. Long content scrolls inside it : the
+// header and the footer stay in reach and the dialog never leaves the window.
+.modal-body.dlg-body {
+    padding: 1rem 1.1rem 1.1rem;
+    overflow-y: auto;
+}
+
+// Whatever comes first in the body starts at its padding.
+.modal-body.dlg-body > :first-child { margin-top: 0; }
+
+// Everything of the kit which is a button : Bootstrap outlines a focused button, clicks included.
+.dlg-body button:focus,
+.dlg-bar button:focus { outline: none; }
+
+.dlg-body button:focus-visible,
+.dlg-bar button:focus-visible { box-shadow: 0 0 0 0.15rem rgba(var(--dlg-accent-rgb), .4); }
+
+// ── Headline : what this dialog is about ─────────────────────────────────────
+.dlg-hero {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.75rem 1rem;
+    border-radius: 12px;
+    border: 1px solid rgba(var(--dlg-accent-rgb), .32);
+    background-color: var(--dlg-surface);
+    background-image: var(--dlg-hero);
+    overflow: hidden;
+
+    // The square-box grid of the page canvas, fading in from the right.
+    &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background-image: var(--am-grad-grid-x), var(--am-grad-grid-y);
+        background-size: 22px 22px;
+        -webkit-mask-image: linear-gradient(90deg, transparent 35%, black 100%);
+        mask-image: linear-gradient(90deg, transparent 35%, black 100%);
+    }
+
+    > * { position: relative; z-index: 1; }
+}
+
+// The icon of the thing : a brand chip, larger than the one of a section title.
+.dlg-hero__ico {
+    width: 40px;
+    height: 40px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 11px;
+    font-size: 1rem;
+    color: var(--am-slate-100);
+    background-image: var(--am-grad-brand);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .5);
+    box-shadow: var(--dlg-glow);
+
+    // an image instead of a glyph : the logo of the thing, on a quiet chip
+    &--img {
+        background-image: none;
+        background-color: var(--dlg-surface-2);
+        border-color: var(--dlg-line);
+        box-shadow: none;
+    }
+
+    img {
+        width: 26px;
+        height: 26px;
+        object-fit: contain;
+    }
+}
+
+// A paragraph of the item itself (its description), under the headline.
+.dlg-lead {
+    margin-top: 0.75rem;
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: var(--dlg-text-2);
+}
+
+.dlg-hero__text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.dlg-hero__title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    font-weight: 700;
+    font-size: 1rem;
+    line-height: 1.3;
+    color: var(--dlg-text);
+}
+
+// The name of the item : follows the form as it is typed, shortens with an ellipsis.
+.dlg-hero__name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    // nothing typed yet
+    &--empty {
+        font-weight: 600;
+        color: var(--dlg-text-3);
+    }
+
+    // a name which is an identifier (a package, a field, a class)
+    &.dlg-mono,
+    .dlg-mono { font-size: 0.95rem; }
+}
+
+.dlg-hero__sub {
+    margin-top: 0.12rem;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--dlg-text-2);
+
+    b { color: var(--dlg-text); font-weight: 600; }
+}
+
+.dlg-hero__side {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+// A person instead of a thing : the initials, as the top header shows them.
+.dlg-avatar {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background-image: var(--dlg-avatar);
+    color: var(--dlg-on-avatar);
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: .02em;
+    box-shadow: 0 0 0 3px var(--dlg-avatar-ring), 0 8px 18px -6px var(--dlg-avatar-glow), inset 0 1px 0 rgba(var(--am-slate-100-rgb), .4);
+}
+
+// A fact of the item on the right of the headline : a small label over a monospaced value.
+.dlg-fact {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+}
+
+.dlg-fact__label {
+    font-size: 0.64rem;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    color: var(--dlg-text-3);
+}
+
+.dlg-fact__value {
+    max-width: 16rem;
+    @include dlg-mono;
+    font-size: 0.9rem;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--dlg-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+// A quiet headline : no wash, for a dialog which only informs.
+.dlg-hero--plain {
+    border-color: var(--dlg-line);
+    background-image: none;
+
+    &::after { display: none; }
+
+    .dlg-hero__ico {
+        color: var(--dlg-accent);
+        background-image: none;
+        background-color: var(--dlg-surface-2);
+        border-color: var(--dlg-line);
+        box-shadow: none;
+    }
+}
+
+// ── A → B → C : where the item lives (instance → database → collection) ──────
+.dlg-trail {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 0.35rem;
+    min-width: 0;
+    max-width: 100%;
+    white-space: nowrap;
+
+    > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    > span:last-of-type { color: var(--dlg-text); font-weight: 600; }
+
+    > i {
+        flex: 0 0 auto;
+        font-size: 0.55rem;
+        color: var(--dlg-text-3);
+    }
+}
+
+// The same trail in a modal header, after the title.
+.modal-header .dlg-trail {
+    margin-left: 0.9rem;
+    padding-left: 0.9rem;
+    border-left: 1px solid var(--dlg-line);
+    font-weight: 400;
+    font-size: 0.8rem;
+    color: var(--dlg-text-2);
+    vertical-align: middle;
+
+    > i { font-size: 0.55rem; }
+}
+
+// The name of the edited item beside the title of a modal header.
+.dlg-name {
+    display: inline-block;
+    max-width: 38vw;
+    margin-left: 0.6rem;
+    padding: 0 0.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--dlg-line);
+    background-color: var(--dlg-surface-2);
+    @include dlg-mono;
+    font-size: 0.72rem;
+    font-weight: 400;
+    line-height: 1.6;
+    color: var(--dlg-text-2);
+    vertical-align: middle;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &:empty { display: none; }
+}
+
+// A quiet line after the title of a modal header : what this dialog is for.
+.modal-header .dlg-head-note {
+    margin-left: 0.9rem;
+    padding-left: 0.9rem;
+    border-left: 1px solid var(--dlg-line);
+    font-weight: 400;
+    font-size: 0.78rem;
+    color: var(--dlg-text-2);
+    vertical-align: middle;
+}
+
+// ── The two sides of a comparison : a caption over each half ────────────────
+.dlg-sides {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    margin-bottom: 0.4rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--dlg-text-2);
+}
+
+.dlg-sides__one {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+
+    &::before {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background-color: var(--dlg-text-3);
+    }
+
+    &--ok::before { background-color: var(--dlg-ok); }
+    &--warn::before { background-color: var(--dlg-warn); }
+}
+
+// ── Pills ────────────────────────────────────────────────────────────────────
+.dlg-pill {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    line-height: 1.5;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--dlg-text-3);
+    border: 1px solid var(--dlg-pill-line);
+    background-color: var(--dlg-pill-bg);
+
+    i { font-size: 0.6rem; }
+}
+
+.dlg-pill--on {
+    color: var(--dlg-ok);
+    border-color: rgba(var(--dlg-ok-rgb), .45);
+    background-color: rgba(var(--dlg-ok-rgb), .12);
+}
+
+.dlg-pill--warn {
+    color: var(--dlg-warn);
+    border-color: rgba(var(--dlg-warn-rgb), .45);
+    background-color: rgba(var(--dlg-warn-rgb), .12);
+}
+
+.dlg-pill--info {
+    color: var(--dlg-accent);
+    border-color: rgba(var(--dlg-accent-rgb), .45);
+    background-color: rgba(var(--dlg-accent-rgb), .1);
+}
+
+.dlg-pill--bad {
+    color: var(--dlg-bad);
+    border-color: rgba(var(--dlg-bad-rgb), .45);
+    background-color: rgba(var(--dlg-bad-rgb), .12);
+}
+
+// ── Sections ─────────────────────────────────────────────────────────────────
+.dlg-section { margin-top: 1.1rem; }
+
+.dlg-title {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 2.25rem;
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--dlg-text);
+    padding-bottom: 0.5rem;
+    margin-bottom: 0.8rem;
+    border-bottom: 1px solid rgba(var(--dlg-accent-rgb), .14);
+
+    > .dlg-pill,
+    > .dlg-link { margin-left: auto; }
+}
+
+.dlg-title__ico {
+    width: 26px;
+    height: 26px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    color: var(--am-slate-100);
+    font-size: 0.78rem;
+    background-image: var(--am-grad-brand);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .45);
+}
+
+// Small explanatory text riding along the section heading.
+.dlg-title__note {
+    margin-left: auto;
+    min-width: 0;
+    font-weight: 400;
+    font-size: 0.72rem;
+    color: var(--dlg-text-3);
+    text-align: right;
+}
+
+// ── Form rows : label on the left, control on the right ──────────────────────
+// `--dlg-label` is the width of the label column, the same for every row of a form :
+// `--short` for a form of one-word labels, `--wide` for long ones. 7.5rem when nothing sets it. A form does not set it
+// itself : a dialog or a pane may set it once for all its forms (`.re-body { --dlg-label: 11rem; }`).
+.dlg-form {
+    margin-top: 1.1rem;
+
+    &--short { --dlg-label: 4.75rem; }
+    &--wide { --dlg-label: 9.5rem; }
+
+    // a section title already keeps its distance
+    > .dlg-section:first-child { margin-top: 0; }
+
+    // the monospaced inputs of the global styles
+    .font-monospaced,
+    .text-monospace { font-variant-ligatures: none; }
+}
+
+.dlg-row {
+    display: grid;
+    grid-template-columns: var(--dlg-label, 7.5rem) minmax(0, 1fr);
+    column-gap: 0.9rem;
+    align-items: start; // the label stays on the first line of a tall control
+    margin-bottom: 0.85rem;
+
+    &:last-child { margin-bottom: 0; }
+}
+
+// A third column : a button or a link which belongs to the control.
+.dlg-row--aux { grid-template-columns: var(--dlg-label, 7.5rem) minmax(0, 1fr) auto; }
+
+// Two rows side by side, when both are short. `--dlg-cols` gives the share of each (default : halves).
+.dlg-cols {
+    display: grid;
+    grid-template-columns: var(--dlg-cols, minmax(0, 1fr) minmax(0, 1fr));
+    column-gap: 1.5rem;
+    align-items: start;
+
+    > .dlg-row { margin-bottom: 0.85rem; }
+}
+
+.dlg-label {
+    margin: 0;
+    padding-top: calc(0.25rem + 1px); // the first line of a .form-control-sm
+    font-size: 0.875rem;
+    line-height: 1.5;
+    text-align: right;
+    color: var(--dlg-text-2);
+}
+
+.dlg-req { color: var(--dlg-bad); }
+
+// A form which is only read : nothing is required, nothing needs explaining.
+.dlg-form.is-view .dlg-req,
+.dlg-form.is-view .dlg-hint { display: none; }
+
+.dlg-field {
+    min-width: 0;
+
+    // a control which is not an input (a checkbox, a switch, plain text) sits on the line of its label
+    &--line {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        min-height: calc(1.5em + 0.5rem + 2px); // the height of .form-control-sm
+    }
+}
+
+.dlg-aux {
+    display: flex;
+    align-items: center;
+    min-height: calc(1.5em + 0.5rem + 2px);
+}
+
+// Helper text under a control.
+.dlg-hint {
+    display: block;
+    margin-top: 0.3rem;
+    font-size: 0.74rem;
+    line-height: 1.4;
+    color: var(--dlg-text-3);
+
+    b { color: var(--dlg-text-2); font-weight: 600; }
+    i { font-size: 0.7rem; }
+}
+
+.dlg-hint--warn { color: var(--dlg-warn); }
+
+// What is wrong with the control above it. Hidden until Angular marks the control invalid and touched ;
+// then it takes the place of the plain hint.
+.dlg-hint--error {
+    display: none;
+    color: var(--dlg-bad);
+}
+
+.dlg-field:has(.ng-invalid.ng-touched) > .dlg-hint--error { display: block; }
+.dlg-field:has(.ng-invalid.ng-touched) > .dlg-hint:not(.dlg-hint--error):not(.dlg-hint--keep) { display: none; }
+
+// Invalid control : brand error border. Bootstrap sizes and places the background of an invalid input for its
+// own warning icon, which would shrink the fill of the theme into a small square : that is why the class of
+// Angular is used, not `.is-invalid`. (`.dlg-quiet` : a control whose rule the dialog does not enforce.)
+.dlg-form .form-control.ng-invalid.ng-touched:not(.dlg-quiet) {
+    border-color: var(--dlg-bad) !important;
+}
+
+.dlg-form .form-control.ng-invalid.ng-touched:not(.dlg-quiet):focus {
+    box-shadow: 0 0 0 0.2rem rgba(var(--dlg-bad-rgb), .3) !important;
+}
+
+.dlg-form .ng-invalid.ng-touched > .p-dropdown,
+.dlg-form .ng-invalid.ng-touched > .p-multiselect,
+.dlg-form .ng-invalid.ng-touched > .p-treeselect,
+.dlg-form p-calendar.ng-invalid.ng-touched .p-inputtext {
+    border-color: var(--dlg-bad) !important;
+}
+
+// A label above its control : for several short controls side by side (inside `.dlg-cols`).
+.dlg-stack {
+    min-width: 0;
+    margin-bottom: 0.85rem;
+}
+
+.dlg-cap {
+    display: block;
+    margin-bottom: 0.2rem;
+    font-size: 0.74rem;
+    line-height: 1.4;
+    color: var(--dlg-text-2);
+}
+
+// A dropdown whose "nothing chosen" option carries words of its own : PrimeNG hides the label of an option without a name.
+.dlg-stack--prompt .p-dropdown-label-empty { visibility: visible; }
+
+// A unit after a short input ("seconds", "minutes") : the input keeps the width of its number.
+.dlg-unit {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    > .form-control { flex: 0 1 9rem; min-width: 0; }
+
+    > span {
+        flex: 0 0 auto;
+        font-size: 0.8rem;
+        color: var(--dlg-text-3);
+    }
+}
+
+// A read only input which is a value of its own (a version number) : it takes the room of its text only.
+.dlg-static > .form-control[readonly] {
+    flex: 0 1 7rem;
+    min-width: 0;
+    padding-left: 0 !important;
+    font-weight: 600;
+    color: var(--dlg-text);
+}
+
+// A value shown in the place of a control (read only, or kept hidden like a password).
+.dlg-static {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: calc(1.5em + 0.5rem + 2px);
+    font-size: 0.875rem;
+    color: var(--dlg-text);
+}
+
+// ── Option rows : an on / off choice with the words which explain it ─────────
+// One row per choice, the control on the right. Several of them stack into one bordered list.
+.dlg-opts {
+    border: 1px solid var(--dlg-line);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.dlg-opt {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    margin: 0;
+    padding: 0.55rem 0.85rem;
+    background-color: var(--dlg-surface);
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+
+    & + & { border-top: 1px solid var(--dlg-line-soft); }
+
+    &:hover { background-color: var(--dlg-surface-2); }
+}
+
+// a single option, on its own
+.dlg-opt--solo {
+    border: 1px solid var(--dlg-line);
+    border-radius: 10px;
+}
+
+.dlg-opt__ico {
+    width: 1.1rem;
+    flex: 0 0 auto;
+    text-align: center;
+    font-size: 0.82rem;
+    color: var(--dlg-text-3);
+}
+
+.dlg-opt__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.dlg-opt__name {
+    font-size: 0.85rem;
+    line-height: 1.4;
+    color: var(--dlg-text);
+}
+
+.dlg-opt__why {
+    font-size: 0.73rem;
+    line-height: 1.35;
+    color: var(--dlg-text-3);
+}
+
+.dlg-opt > p-checkbox,
+.dlg-opt > p-inputswitch {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+}
+
+.dlg-opt .p-inputswitch { display: block; }
+
+// the choice is a risky one : it says so while it is on
+.dlg-opt--danger.is-on {
+    background-color: rgba(var(--dlg-bad-rgb), .08);
+
+    .dlg-opt__ico,
+    .dlg-opt__name { color: var(--dlg-bad); }
+}
+
+.dlg-opt--warn.is-on {
+    background-color: rgba(var(--dlg-warn-rgb), .08);
+
+    .dlg-opt__ico,
+    .dlg-opt__name { color: var(--dlg-warn); }
+}
+
+// a read only form : the rows do not answer the pointer
+.dlg-opt.is-locked {
+    cursor: default;
+
+    &:hover { background-color: var(--dlg-surface); }
+}
+
+// ── The form of a tab in a wide code dialog : one readable column, in the middle ──
+.dlg-tab {
+    max-width: 46rem;
+    margin: 0 auto;
+    padding: 1rem 0.5rem 0.5rem;
+}
+
+// ── A dialog as tall as the window : a code dialog, a picker ─────────────────
+// `.modal-dialog.dlg-fill` takes all the height a dialog may have, and what grows (an editor, a list, a tab
+// view) takes the room the rest leaves. Nothing is measured per dialog : no `calc(100vh - Npx)`. A hint which
+// shows up, a row which wraps or a zoom level shrinks the editor, it never gives the body a scrollbar of its
+// own next to the one of the editor. Only a window too low for the smallest editor scrolls the body.
+.modal-dialog.dlg-fill > .modal-content { height: calc(100vh - 68px); } // the max-height of bootstrap-overrides
+
+.dlg-fill .modal-body.dlg-body {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+// What grows, and every level between the body and it : each passes the height on.
+.dlg-grow {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+// The code editor : `app-monaco-editor` is 100% of it.
+.dlg-editor {
+    flex: 1 1 auto;
+    min-height: 14rem;
+    position: relative;
+}
+
+// A tab view which fills the body : the tab strip stays, the open tab takes the rest and scrolls by itself.
+.dlg-tabs {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+
+    > .p-tabview,
+    .p-tabview-panels {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+    }
+
+    .p-tabview-nav-container { flex: 0 0 auto; }
+
+    // the panel of a tab, not its host element, is what sits in the column
+    p-tabpanel { display: contents; }
+
+    .p-tabview-panel:not([hidden]) {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        overflow-y: auto;
+    }
+
+    // a tab of the kit : an icon before its name
+    .p-tabview-left-icon {
+        margin-right: 0.45rem;
+        font-size: 0.78rem;
+        opacity: 0.8;
+    }
+}
+
+// the editor of a tab sits under the tab strip with a little air
+//.dlg-tabs .p-tabview-panel > .dlg-frame,
+//.dlg-tabs .p-tabview-panel > .dlg-editor,
+//.dlg-tabs .p-tabview-panel > app-quill-editor { margin-top: 0.75rem; }
+
+// A rich text editor in a tab : its toolbar, then the page takes the rest (over the height it sets on itself).
+.dlg-tabs .p-tabview-panel > app-quill-editor {
+    flex: 1 1 auto;
+    min-height: 14rem;
+    display: flex;
+    flex-direction: column;
+
+    > .ql-container {
+        flex: 1 1 auto;
+        min-height: 0;
+        height: auto !important;
+    }
+}
+
+// ── The tabs of a dialog : no gap between the dialog and its tab strip ───────
+// Every dialog whose body holds a tab view, with the kit classes or without : the tab strip starts right under
+// the header and runs from one side of the dialog to the other. The body gives its padding up, the open tab
+// takes it over (sides and bottom), so what is IN a tab keeps its distance to the dialog. Nothing to add in a
+// template ; only a `p-*` / `pt-*` utility on the body would win over it. A tab view inside a tab is left alone.
+.modal-content > .modal-body {
+    --dlg-tabs-pad-x: 0.5rem; // the padding of a body in bootstrap-overrides
+    --dlg-tabs-pad-y: 0.25rem;
+
+    &.dlg-body {
+        --dlg-tabs-pad-x: 1.1rem;
+        --dlg-tabs-pad-y: 1.1rem;
+    }
+
+    &:has(> p-tabview) {
+        padding: 0;
+
+        //> p-tabview > .p-tabview > .p-tabview-panels > p-tabpanel > .p-tabview-panel {
+        //    padding: 0 var(--dlg-tabs-pad-x) var(--dlg-tabs-pad-y);
+        //}
+
+        // what stands above or under the tab view (a toolbar) keeps the distance the body had
+        > div:not(.modal) {
+            margin-left: var(--dlg-tabs-pad-x);
+            margin-right: var(--dlg-tabs-pad-x);
+
+            &:first-child { margin-top: var(--dlg-tabs-pad-y); }
+        }
+    }
+
+    // Tabs beside a side pane (`dlg-panes dlg-panes--tabs` : a picker on the left, the tabs on the right) : the
+    // side pane keeps the padding of the body, the tab strip touches the header, the pane line and the dialog.
+    &:has(> .dlg-panes--tabs) { padding: 0; }
+}
+
+.dlg-panes--tabs {
+    gap: 0;
+
+    > * { padding: 1rem 1.1rem 1.1rem; }
+
+    > :has(> p-tabview) {
+        padding: 0;
+        border-left: 1px solid var(--dlg-line);
+
+        > p-tabview > .p-tabview > .p-tabview-panels > p-tabpanel > .p-tabview-panel { padding: 0 1.1rem 1.1rem; }
+    }
+}
+
+// the strip ends at the dialog (or at the pane line) : no tab border beside that line
+.modal-content > .modal-body:has(> p-tabview) > p-tabview,
+.dlg-panes--tabs > * > p-tabview {
+    > .p-tabview > .p-tabview-nav-container .p-tabview-nav > li:first-child > .p-tabview-nav-link {
+        border-left-color: transparent !important;
+        border-top-left-radius: 0;
+    }
+}
+
+// ── The fields of a code dialog : one band above the editor ──────────────────
+// A code dialog gives its height to the editor, so its few fields share one line : a headline band (the icon
+// chip and the wash of `.dlg-hero`) whose fields carry their caption above them. It wraps on a narrow window.
+// Put on the `<form>` together with `dlg-form` : the error rules of the form apply.
+.dlg-strip {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 0.7rem 1.15rem;
+    padding: 0.7rem 0.95rem 0.75rem;
+    border-radius: 12px;
+    border: 1px solid rgba(var(--dlg-accent-rgb), .32);
+    background-color: var(--dlg-surface);
+    background-image: var(--dlg-hero);
+    overflow: hidden;
+
+    &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background-image: var(--am-grad-grid-x), var(--am-grad-grid-y);
+        background-size: 22px 22px;
+        -webkit-mask-image: linear-gradient(90deg, transparent 45%, black 100%);
+        mask-image: linear-gradient(90deg, transparent 45%, black 100%);
+    }
+
+    > * { position: relative; z-index: 1; }
+
+    // the icon chip lines up with the inputs, not with their captions
+    > .dlg-hero__ico { margin-top: 0.4rem; }
+
+    .dlg-cap {
+        margin-bottom: 0.25rem;
+        font-size: 0.64rem;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+        text-transform: uppercase;
+        color: var(--dlg-text-3);
+        white-space: nowrap;
+    }
+
+    .dlg-hint { margin-top: 0.25rem; }
+}
+
+// The band under the dialog header : the editor follows it at the distance of a section.
+.dlg-strip + .dlg-note { margin-top: 0.6rem; }
+.dlg-strip ~ .dlg-frame { margin-top: 0.75rem; }
+
+.dlg-strip__field {
+    flex: 0 0 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+
+    // the field which takes the free width (the name)
+    &--grow { flex: 1 1 14rem; }
+
+    // a number : the input keeps the width of a few digits
+    .dlg-unit > .form-control { flex: 0 0 5.5rem; }
+}
+
+// An on / off choice of the band : the switch, then a word which says what it means now.
+.dlg-strip__switch {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: calc(1.5em + 0.5rem + 2px); // the height of .form-control-sm
+    margin: 0;
+    cursor: pointer;
+    font-size: 0.82rem;
+    white-space: nowrap;
+    color: var(--dlg-text-2);
+
+    p-inputswitch { display: inline-flex; }
+    .p-inputswitch { display: block; }
+
+    i { font-size: 0.74rem; }
+
+    // the risky side of the choice : it says so while it is on
+    &.is-bad { color: var(--dlg-bad); font-weight: 600; }
+    &.is-locked { cursor: default; }
+}
+
+// ── A few choices as tiles : what kind of thing, one click ───────────────────
+.dlg-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+    gap: 0.6rem;
+}
+
+.dlg-tile {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    min-width: 0;
+    padding: 0.55rem 0.75rem;
+    border-radius: 10px;
+    border: 1px solid var(--dlg-line);
+    background-color: var(--dlg-surface);
+    cursor: pointer;
+    text-align: left;
+    color: var(--dlg-text-2);
+    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+
+    &:hover {
+        border-color: rgba(var(--dlg-accent-rgb), .45);
+        background-color: var(--dlg-surface-2);
+    }
+
+    // the choice in effect : the wash and the glow of the headline
+    &.is-on {
+        color: var(--dlg-text);
+        border-color: rgba(var(--dlg-accent-rgb), .6);
+        background-image: var(--dlg-hero);
+        box-shadow: 0 0 0 1px rgba(var(--dlg-accent-rgb), .25), 0 6px 16px -8px rgba(var(--dlg-accent-rgb), .6);
+
+        .dlg-tile__ico {
+            color: var(--am-slate-100);
+            background-image: var(--am-grad-brand);
+            border-color: rgba(var(--am-blue-66-rgb), .5);
+        }
+    }
+}
+
+.dlg-tile__ico {
+    width: 30px;
+    height: 30px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    color: var(--dlg-accent);
+    background-color: var(--dlg-surface-2);
+    border: 1px solid var(--dlg-line);
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.dlg-tile__text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.dlg-tile__name {
+    font-size: 0.84rem;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dlg-tile__sub {
+    font-size: 0.7rem;
+    line-height: 1.35;
+    color: var(--dlg-text-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+// ── Two lists side by side : what can be picked, what was picked ─────────────
+.dlg-panes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.9rem;
+
+    > .dlg-frame {
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+    }
+}
+
+// the list of a frame : scrolls by itself under the caption of the frame
+.dlg-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.3rem;
+}
+
+.dlg-item {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    text-align: left;
+    color: var(--dlg-text);
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+
+    & + & { margin-top: 2px; }
+
+    &:hover {
+        background-color: var(--dlg-surface-2);
+        border-color: var(--dlg-line-soft);
+
+        .dlg-item__act { opacity: 1; }
+    }
+}
+
+// the whole row is the button : a click picks it
+button.dlg-item { cursor: pointer; }
+
+.dlg-item__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.dlg-item__name {
+    font-size: 0.84rem;
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dlg-item__sub {
+    @include dlg-mono;
+    font-size: 0.7rem;
+    line-height: 1.4;
+    color: var(--dlg-text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+// the action of a row (add, remove) : quiet until the row is pointed at
+.dlg-item__act {
+    flex: 0 0 auto;
+    opacity: 0.55;
+    transition: opacity 0.12s ease;
+}
+
+// a filter input in the caption of a frame
+.dlg-search {
+    position: relative;
+    flex: 0 1 13rem;
+    min-width: 7rem;
+    margin-left: auto;
+
+    > i {
+        position: absolute;
+        left: 0.55rem;
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 0.7rem;
+        color: var(--dlg-text-3);
+        pointer-events: none;
+    }
+
+    // the app pads its inputs with !important
+    > .form-control {
+        height: 1.65rem;
+        padding-left: 1.65rem !important;
+        font-size: 0.78rem;
+        font-weight: 400;
+    }
+
+    // the action after it stays beside it
+    + .dlg-link { margin-left: 0; }
+}
+
+// the captions of two panes side by side keep one height, with or without a filter
+.dlg-panes > .dlg-frame > .dlg-frame__head { min-height: 2.6rem; }
+
+@media (max-width: 767.98px) {
+    .dlg-panes { grid-template-columns: minmax(0, 1fr); }
+}
+
+// ── Callouts ─────────────────────────────────────────────────────────────────
+.dlg-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    margin-top: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--dlg-text-2);
+    border: 1px solid var(--dlg-line);
+    background-color: var(--dlg-surface);
+
+    > i {
+        flex: 0 0 auto;
+        margin-top: 0.2rem;
+        font-size: 0.8rem;
+        color: var(--dlg-accent);
+    }
+
+    b { color: var(--dlg-text); font-weight: 600; }
+}
+
+.dlg-note--warn {
+    border-color: rgba(var(--dlg-warn-rgb), .4);
+    background-color: rgba(var(--dlg-warn-rgb), .1);
+
+    > i { color: var(--dlg-warn); }
+}
+
+.dlg-note--bad {
+    border-color: rgba(var(--dlg-bad-rgb), .4);
+    background-color: rgba(var(--dlg-bad-rgb), .08);
+
+    > i { color: var(--dlg-bad); }
+}
+
+.dlg-note--ok {
+    border-color: rgba(var(--dlg-ok-rgb), .4);
+    background-color: rgba(var(--dlg-ok-rgb), .08);
+
+    > i { color: var(--dlg-ok); }
+}
+
+// ── Inline code chip (beats bootswatch `code { color: #e83e8c }`) ─────────────
+.dlg-code {
+    @include dlg-mono;
+    font-size: 0.76rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 4px;
+    color: var(--dlg-chip-text) !important;
+    background-color: var(--dlg-chip-bg) !important;
+    border: 1px solid rgba(var(--dlg-accent-rgb), .3);
+    word-break: break-all;
+}
+
+// A line of monospaced text which is a value, not prose : an address, a path.
+.dlg-mono {
+    @include dlg-mono;
+    font-size: 0.78rem;
+}
+
+// An address which opens in a new tab : the address itself, then what the click does.
+.dlg-url {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: calc(1.5em + 0.5rem + 2px);
+    padding: 0.2rem 0.6rem;
+    border-radius: 6px;
+    border: 1px solid var(--dlg-line);
+    background-color: var(--dlg-code-bg);
+    text-decoration: none !important;
+    transition: border-color 0.15s ease;
+
+    &:hover { border-color: rgba(var(--dlg-accent-rgb), .55); }
+}
+
+.dlg-url__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    @include dlg-mono;
+    font-size: 0.72rem;
+    color: var(--dlg-code-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dlg-url__open {
+    flex: 0 0 auto;
+    font-size: 0.76rem;
+    white-space: nowrap;
+    color: var(--dlg-accent);
+
+    i { font-size: 0.66rem; }
+}
+
+// the whole address on show, wrapped : it is there to be copied
+.dlg-url--wrap {
+    align-items: flex-start;
+    padding: 0.35rem 0.4rem 0.35rem 0.6rem;
+
+    .dlg-url__text {
+        align-self: center;
+        white-space: normal;
+        word-break: break-all;
+        line-height: 1.5;
+    }
+}
+
+// A value which is kept hidden, shown as dots.
+.dlg-dots {
+    font-size: 0.95rem;
+    line-height: 1;
+    letter-spacing: 2px;
+    color: var(--dlg-text-3);
+    user-select: none;
+}
+
+// ── Text button : a small action which belongs to a field or a section ───────
+.dlg-link {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: pointer;
+    font-size: 0.8rem;
+    font-weight: 400;
+    white-space: nowrap;
+    color: var(--dlg-accent);
+    text-decoration: none !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+
+    i { font-size: 0.74rem; }
+
+    &:hover {
+        color: var(--dlg-accent);
+        background-color: rgba(var(--dlg-accent-rgb), .12);
+        border-color: rgba(var(--dlg-accent-rgb), .3);
+    }
+
+    &[disabled] { opacity: 0.4; cursor: not-allowed; }
+}
+
+.dlg-link--danger {
+    color: var(--dlg-bad);
+
+    &:hover {
+        color: var(--dlg-bad);
+        background-color: rgba(var(--dlg-bad-rgb), .12);
+        border-color: rgba(var(--dlg-bad-rgb), .35);
+    }
+}
+
+// ── A few choices side by side : one click each ──────────────────────────────
+.dlg-seg {
+    flex: 0 0 auto;
+    display: inline-flex;
+    border: 1px solid var(--dlg-line);
+    border-radius: 7px;
+    overflow: hidden;
+}
+
+.dlg-seg__btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.2rem 0.6rem;
+    border: 0;
+    background-color: var(--dlg-surface);
+    cursor: pointer;
+    font-size: 0.76rem;
+    line-height: 1.5;
+    white-space: nowrap;
+    color: var(--dlg-text-2);
+    transition: background-color 0.15s ease, color 0.15s ease;
+
+    & + & { border-left: 1px solid var(--dlg-line-soft); }
+
+    i { font-size: 0.62rem; }
+
+    &:hover {
+        color: var(--dlg-text);
+        background-color: rgba(var(--dlg-accent-rgb), .16);
+    }
+
+    // the choice which is in effect
+    &.is-on {
+        color: var(--dlg-text);
+        background-color: rgba(var(--dlg-accent-rgb), .22);
+        font-weight: 600;
+    }
+
+    // a choice which can not be taken now
+    &:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+}
+
+// The tabs of a dialog : the buttons on a track, the one in effect on the brand gradient.
+.dlg-seg--tabs {
+    // more tabs than the width holds go on a second line, instead of running out of the dialog cut in half
+    flex-wrap: wrap;
+    max-width: 100%;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 10px;
+    background-color: var(--dlg-surface);
+
+    .dlg-seg__btn {
+        gap: 0.45rem;
+        padding: 0.32rem 0.95rem;
+        border-radius: 7px;
+        background-color: transparent;
+        font-size: 0.84rem;
+        font-weight: 500;
+        transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+
+        & + .dlg-seg__btn { border-left: 0; }
+
+        i { font-size: 0.8rem; color: var(--dlg-accent); }
+
+        &:focus-visible {
+            outline: 0;
+            box-shadow: 0 0 0 2px rgba(var(--dlg-accent-rgb), .45);
+        }
+
+        &.is-on {
+            color: var(--am-slate-100);
+            background-image: var(--am-grad-brand);
+            box-shadow: 0 2px 8px rgba(var(--am-blue-35-rgb), .35);
+            font-weight: 600;
+
+            i { color: inherit; }
+
+            &:hover { background-image: var(--am-grad-brand-3-hover); }
+        }
+    }
+}
+
+// How many there are behind a tab : a small pill, white on the gradient of the tab in effect.
+.dlg-seg__count {
+    min-width: 1.35rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1.25rem;
+    text-align: center;
+    color: var(--dlg-chip-text);
+    background-color: var(--dlg-chip-bg);
+
+    .is-on > & {
+        color: var(--am-slate-100);
+        background-color: rgba(var(--am-slate-100-rgb), .22);
+    }
+}
+
+// ── Square icon button : copy, generate, open ────────────────────────────────
+.dlg-btn {
+    width: 29px;
+    height: 29px; // the height of .form-control-sm
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.78rem;
+    text-decoration: none !important;
+    color: var(--dlg-text-2);
+    border: 1px solid rgba(var(--dlg-accent-rgb), .25);
+    background-color: rgba(var(--dlg-accent-rgb), .06);
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+
+    &:hover:not([disabled]) {
+        color: var(--dlg-text);
+        background-color: rgba(var(--dlg-accent-rgb), .2);
+        border-color: rgba(var(--dlg-accent-rgb), .55);
+    }
+
+    &[disabled] { opacity: 0.35; cursor: not-allowed; }
+
+    // Just copied : a short green tick instead of a toast to read.
+    &.is-copied,
+    &.is-copied:hover:not([disabled]) {
+        color: var(--dlg-ok);
+        border-color: rgba(var(--dlg-ok-rgb), .55);
+        background-color: rgba(var(--dlg-ok-rgb), .14);
+    }
+}
+
+// ── A code editor or a grid inside a padded body : one hairline frame ────────
+.dlg-frame {
+    position: relative;
+    border: 1px solid var(--dlg-line);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.dlg-note + .dlg-frame,
+.dlg-hero + .dlg-frame { margin-top: 0.75rem; }
+
+// its caption : what the frame holds, and the actions on it
+.dlg-frame__head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2rem;
+    padding: 0.25rem 0.75rem;
+    border-bottom: 1px solid var(--dlg-line);
+    background-color: var(--dlg-surface-2);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--dlg-text-2);
+
+    > i { font-size: 0.72rem; color: var(--dlg-accent); }
+    > .dlg-link,
+    > .dlg-pill { margin-left: auto; }
+}
+
+.dlg-frame__note {
+    margin-left: auto;
+    font-weight: 400;
+    font-size: 0.72rem;
+    color: var(--dlg-text-3);
+}
+
+// ── Nothing to show ──────────────────────────────────────────────────────────
+.dlg-empty {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-radius: 10px;
+    border: 1px dashed var(--dlg-line);
+    background-color: var(--dlg-surface);
+}
+
+.dlg-empty__ico {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    font-size: 0.9rem;
+    color: var(--dlg-text-3);
+    background-color: var(--dlg-surface-2);
+    border: 1px solid var(--dlg-line);
+}
+
+.dlg-empty__title {
+    font-weight: 600;
+    font-size: 0.86rem;
+    color: var(--dlg-text);
+}
+
+.dlg-empty__sub {
+    font-size: 0.76rem;
+    line-height: 1.45;
+    color: var(--dlg-text-3);
+}
+
+// The same, centred in the free room of a pane or a grid.
+.dlg-empty--center {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.35rem;
+    height: 100%;
+    padding: 2rem 1rem;
+    border: 0;
+    background: transparent;
+    text-align: center;
+
+    .dlg-empty__ico {
+        width: 44px;
+        height: 44px;
+        margin-bottom: 0.3rem;
+        font-size: 1.05rem;
+    }
+
+    .dlg-empty__sub { max-width: 30rem; }
+}
+
+// ── Numbers of a dialog : a strip of small tiles ─────────────────────────────
+.dlg-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.dlg-stat {
+    flex: 0 1 auto;
+    min-width: 7.5rem;
+    padding: 0.4rem 0.75rem 0.45rem;
+    border-radius: 9px;
+    border: 1px solid var(--dlg-line);
+    background-color: var(--dlg-surface);
+}
+
+.dlg-stat__label {
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    color: var(--dlg-text-3);
+    white-space: nowrap;
+}
+
+.dlg-stat__value {
+    @include dlg-mono;
+    font-size: 0.92rem;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--dlg-text);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.dlg-stat--ok .dlg-stat__value { color: var(--dlg-ok); }
+.dlg-stat--bad .dlg-stat__value { color: var(--dlg-bad); }
+
+// not known yet : the tile stays, quieter
+.dlg-stat--off {
+    border-style: dashed;
+
+    .dlg-stat__value { color: var(--dlg-text-3); font-weight: 400; }
+}
+
+// ── Tool strip above a list or an editor ─────────────────────────────────────
+.dlg-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 2.4rem;
+    padding: 0.35rem 0.75rem;
+    border-bottom: 1px solid var(--dlg-line);
+    background-color: var(--dlg-surface);
+    font-size: 0.8rem;
+    color: var(--dlg-text-2);
+}
+
+.dlg-bar__grow { margin-right: auto; }
+
+// ── Footer : what Save would do, or why it can not be pressed ────────────────
+// Bootstrap gives every child of a footer its own side margins : the class of the footer is repeated to pass it.
+.modal-footer > .dlg-status,
+.modal-footer > .dlg-foot,
+.modal-footer > .dlg-foot-error,
+.modal-footer > .dlg-foot-left,
+.modal-footer > .dlg-foot-side { margin-right: auto; }
+
+// Several things on the left of a footer (a status, the last error, the shortcuts) : one group, so only it is pushed.
+.dlg-foot-side {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.dlg-status {
+    min-width: 0;
+    display: inline-flex;
+}
+
+.dlg-foot {
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding-left: 0.35rem;
+    font-size: 0.76rem;
+    color: var(--dlg-text-3);
+
+    > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    i { font-size: 0.7rem; }
+}
+
+.dlg-foot--todo { color: var(--dlg-text-2); i { color: var(--dlg-accent); } }
+.dlg-foot--dirty { color: var(--dlg-text-2); i { color: var(--dlg-accent); } }
+.dlg-foot--ok i { color: var(--dlg-ok); }
+.dlg-foot--bad { color: var(--dlg-bad); }
+.dlg-foot--warn { color: var(--dlg-warn); }
+
+// The shortcuts of the code editor of a dialog : a quiet line, keys as small caps.
+.dlg-keys {
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding-left: 0.35rem;
+    font-size: 0.74rem;
+    color: var(--dlg-text-3);
+    white-space: nowrap;
+
+    kbd {
+        padding: 0.05rem 0.35rem;
+        border-radius: 4px;
+        border: 1px solid var(--dlg-line);
+        background-color: var(--dlg-surface-2);
+        box-shadow: none;
+        font-family: inherit;
+        font-size: 0.7rem;
+        font-weight: 600;
+        color: var(--dlg-text-2);
+    }
+}
+
+// The last error of a save, kept in reach : opens it.
+.dlg-foot-error {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.12rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    color: var(--dlg-bad) !important;
+    border: 1px solid rgba(var(--dlg-bad-rgb), .45);
+    background-color: rgba(var(--dlg-bad-rgb), .1);
+    text-decoration: none !important;
+    transition: background-color 0.15s ease;
+
+    &:hover { background-color: rgba(var(--dlg-bad-rgb), .2); }
+
+    i { font-size: 0.7rem; }
+}
+
+// after a status line the error sits with the buttons
+.modal-footer > .dlg-status + .dlg-foot-error,
+.modal-footer > .dlg-foot + .dlg-foot-error { margin-right: 0.25rem; }
+
+// the buttons of a footer never wrap or shrink under a long status
+.modal-footer:has(.dlg-foot) .btn,
+.modal-footer:has(.dlg-foot-error) .btn { flex: 0 0 auto; white-space: nowrap; }
+
+// A narrow window : the side of the headline goes under its text.
+@media (max-width: 575.98px) {
+    .dlg-hero { flex-wrap: wrap; }
+    .dlg-hero__side { margin-left: auto; }
+    .dlg-row,
+    .dlg-row--aux { grid-template-columns: minmax(0, 1fr); }
+    .dlg-label { text-align: left; padding-top: 0; }
+    .dlg-title__note { display: none; }
+}

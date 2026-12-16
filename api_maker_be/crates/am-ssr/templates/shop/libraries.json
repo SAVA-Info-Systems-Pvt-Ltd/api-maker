@@ -1,0 +1,6 @@
+{
+    "libraries": [
+        { "id": "bootstrap" },
+        { "id": "bootstrap-icons" }
+    ]
+}

@@ -1,0 +1,277 @@
+<div class="kit-page ap-page" data-test="appearance">
+    <!-- What the page is, whether what it shows is saved, and its action -->
+    <div class="kit-bar">
+        <div class="kit-bar__title">
+            <span class="ap-bar-ico" aria-hidden="true"><i class="fas fa-palette"></i></span>
+            <span>Appearance</span>
+        </div>
+        <span class="kit-fact" data-test="ap-saving"><i class="fas fa-fw" [ngClass]="savingIcon"></i> {{ savingText }}</span>
+        <div class="kit-bar__tools">
+            <button type="button" class="btn btn-outline-warning btn-sm" (click)="reset()" [disabled]="isDefault" data-test="ap-reset"
+                    pTooltip="Colours, corners, logo, font and size as they come. Your theme stays." tooltipPosition="bottom">
+                <i class="fas fa-undo fa-fw"></i> Reset to default
+            </button>
+        </div>
+    </div>
+
+    <div class="ap-layout">
+        <div class="ap-main">
+            <!-- ───────────── Light or dark -->
+            <section class="card ap-group" data-test="ap-mode">
+                <div class="card-header"><span><i class="fas fa-adjust text-info fa-fw mr-1"></i> Theme</span></div>
+                <div class="card-body">
+                    <div class="dlg-form dlg-form--wide">
+                        <div class="dlg-row">
+                            <span class="dlg-label">Mode</span>
+                            <div class="dlg-field">
+                                <div class="btn-group btn-group-sm" role="radiogroup" aria-label="Mode">
+                                    <button type="button" class="btn" *ngFor="let one of MODES" role="radio"
+                                            [ngClass]="current.mode === one.key ? 'btn-primary' : 'btn-outline-secondary'"
+                                            [attr.aria-checked]="current.mode === one.key" [attr.data-test]="'ap-mode-' + one.key"
+                                            (click)="pickMode(one.key)"><i class="fas fa-fw" [ngClass]="one.icon"></i> {{ one.label }}</button>
+                                </div>
+                                <small class="dlg-hint">{{ modeHint }}</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ───────────── Colours -->
+            <section class="card ap-group" data-test="ap-colours">
+                <div class="card-header"><span><i class="fas fa-palette text-warning fa-fw mr-1"></i> Colours</span></div>
+                <div class="card-body">
+                    <div class="ap-palettes" role="radiogroup" aria-label="Palette">
+                        <button type="button" class="ap-tile" *ngFor="let tile of tiles; trackBy: trackByKey" role="radio"
+                                [class.is-on]="tile.key === current.palette" [attr.aria-checked]="tile.key === current.palette"
+                                [attr.data-test]="'ap-palette-' + tile.key" (click)="pickPalette(tile.key)">
+                            <span class="ap-tile__art" [style.background]="tile.art">
+                                <span class="ap-tile__check" *ngIf="tile.key === current.palette"><i class="fas fa-check"></i></span>
+                                <i class="fas fa-eye-dropper ap-tile__pick" *ngIf="tile.key === CUSTOM && tile.key !== current.palette"></i>
+                            </span>
+                            <span class="ap-tile__name">{{ tile.name }}</span>
+                            <span class="ap-tile__mood">{{ tile.mood }}</span>
+                        </button>
+                    </div>
+
+                    <!-- A palette of the person's own : two colours, the panel finds the lightness of every part -->
+                    <div class="ap-custom" *ngIf="current.palette === CUSTOM" data-test="ap-custom">
+                        <div class="ap-custom__row" *ngFor="let field of COLOUR_FIELDS" [attr.data-test]="'ap-custom-' + field.key">
+                            <span class="ap-custom__label">{{ field.label }}</span>
+                            <div class="ap-swatches">
+                                <button type="button" class="ap-swatch" *ngFor="let swatch of SWATCHES" [style.background]="swatch"
+                                        [class.is-on]="custom[field.key] === swatch" [attr.aria-label]="field.label + ' ' + swatch"
+                                        (click)="pickColour(field.key, swatch)"></button>
+                            </div>
+                            <label class="ap-picker" [style.background]="custom[field.key]" pTooltip="Any colour" tooltipPosition="top">
+                                <input type="color" [value]="custom[field.key]" [attr.aria-label]="field.label + ', any colour'"
+                                       (input)="dragColour(field.key, valueOf($event))" (change)="pickColour(field.key, valueOf($event))">
+                                <i class="fas fa-eye-dropper"></i>
+                            </label>
+                            <input type="text" class="form-control form-control-sm ap-hex" maxlength="7" spellcheck="false" autocomplete="off"
+                                   [attr.aria-label]="field.label + ', as #rrggbb'" [attr.data-test]="'ap-hex-' + field.key"
+                                   [value]="typed[field.key]" (input)="pickColour(field.key, valueOf($event))" (blur)="restoreTyped(field.key)">
+                        </div>
+                        <small class="dlg-hint">The panel keeps the hue of each colour and chooses how light each part is, so text stays easy to read in both themes.</small>
+                    </div>
+
+                    <div class="dlg-form dlg-form--wide ap-style">
+                        <div class="dlg-row">
+                            <span class="dlg-label">Style</span>
+                            <div class="dlg-field">
+                                <div class="btn-group btn-group-sm" role="radiogroup" aria-label="Style">
+                                    <button type="button" class="btn" *ngFor="let one of STYLES" role="radio"
+                                            [ngClass]="current.flat === one.flat ? 'btn-primary' : 'btn-outline-secondary'"
+                                            [attr.aria-checked]="current.flat === one.flat" [attr.data-test]="one.flat ? 'ap-style-flat' : 'ap-style-gradients'"
+                                            (click)="pickStyle(one.flat)"><i class="fas fa-fw" [ngClass]="one.icon"></i> {{ one.label }}</button>
+                                </div>
+                                <small class="dlg-hint">{{ styleHint }}</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ───────────── Shape : how round the corners of every box, button and field are -->
+            <section class="card ap-group" data-test="ap-shape">
+                <div class="card-header"><span><i class="fas fa-vector-square text-primary fa-fw mr-1"></i> Shape</span></div>
+                <div class="card-body">
+                    <div class="dlg-form dlg-form--wide">
+                        <div class="dlg-row">
+                            <span class="dlg-label">Corners</span>
+                            <div class="dlg-field">
+                                <div class="btn-group btn-group-sm" role="radiogroup" aria-label="Corners">
+                                    <button type="button" class="btn ap-corner" *ngFor="let one of CORNERS; trackBy: trackByKey" role="radio"
+                                            [ngClass]="current.radius === one.key ? 'btn-primary' : 'btn-outline-secondary'"
+                                            [attr.aria-checked]="current.radius === one.key" [attr.data-test]="'ap-radius-' + one.key"
+                                            (click)="pickRadius(one.key)"><span class="ap-corner__glyph" [style.border-top-left-radius.px]="one.sample" aria-hidden="true"></span> {{ one.label }}</button>
+                                </div>
+                                <small class="dlg-hint">{{ radiusHint }}</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ───────────── Logo : one for each theme, on the colour of its top bar -->
+            <section class="card ap-group" data-test="ap-logo">
+                <div class="card-header"><span><i class="fas fa-rocket text-danger fa-fw mr-1"></i> Logo</span></div>
+                <div class="card-body">
+                    <div class="dlg-note" *ngIf="!logos.paintable" data-test="ap-logo-own">
+                        <i class="fas fa-info-circle fa-fw"></i><span>The logo of this panel keeps its own colours.</span>
+                    </div>
+                    <ng-container *ngIf="logos.paintable">
+                        <div class="ap-logo-row" *ngFor="let row of LOGO_ROWS" [attr.data-test]="row.dark ? 'ap-logos-dark' : 'ap-logos-light'">
+                            <span class="ap-logo-row__label"><i class="fas fa-fw" [ngClass]="row.dark ? 'fa-moon' : 'fa-sun'"></i> {{ row.label }}</span>
+                            <div class="ap-logos" role="radiogroup" [attr.aria-label]="'Logo of the ' + row.label">
+                                <button type="button" class="ap-logo" *ngFor="let one of logosOf(row.dark); trackBy: trackByKey" role="radio"
+                                        [class.ap-logo--dark]="row.dark" [class.is-on]="one.key === pickedLogo(row.dark)"
+                                        [attr.aria-checked]="one.key === pickedLogo(row.dark)"
+                                        [attr.data-test]="'ap-logo-' + (row.dark ? 'dark-' : 'light-') + one.key"
+                                        (click)="pickLogo(row.dark, one.key)">
+                                    <span class="ap-logo__art"><img [src]="one.src" alt=""></span>
+                                    <span class="ap-logo__name">{{ one.name }}</span>
+                                </button>
+                            </div>
+                        </div>
+                        <small class="dlg-hint">The logo of the top bar, in each theme. Palette takes the colours you picked above.</small>
+                    </ng-container>
+                </div>
+            </section>
+
+            <!-- ───────────── Text -->
+            <section class="card ap-group" data-test="ap-text">
+                <div class="card-header"><span><i class="fas fa-font text-success fa-fw mr-1"></i> Text</span></div>
+                <div class="card-body">
+                    <div class="dlg-form dlg-form--wide">
+                        <div class="dlg-row">
+                            <span class="dlg-label">Font</span>
+                            <div class="dlg-field">
+                                <!-- Grouped : the panel's own fonts, the computer's, then those of Google Fonts by kind. The search
+                                     finds one by name. A font of Google is asked for once its line comes into view. -->
+                                <p-dropdown class="ap-font" [options]="fontGroups" [group]="true" optionGroupLabel="label" optionGroupChildren="items"
+                                            optionLabel="name" optionValue="key" [ngModel]="current.font" [filter]="true" filterBy="name"
+                                            filterPlaceholder="Search {{ fonts.length }} fonts" scrollHeight="340px"
+                                            (onChange)="pickFont($event.value)" styleClass="w-100" appendTo="body" panelStyleClass="ap-font-panel"
+                                            data-test="ap-font">
+                                    <ng-template pTemplate="group" let-group>
+                                        <span class="ap-font-group">{{ group.label }} <span class="ap-font-group__count">{{ group.items.length }}</span></span>
+                                    </ng-template>
+                                    <ng-template pTemplate="selectedItem" let-one>
+                                        <span [style.font-family]="one?.stack" [apFontPreview]="one">{{ one?.name }}</span>
+                                    </ng-template>
+                                    <ng-template pTemplate="item" let-one>
+                                        <span class="ap-font-item" [attr.data-test]="'ap-font-' + one.key" [apFontPreview]="one">
+                                            <span class="ap-font-item__name" [style.font-family]="one.stack">{{ one.name }}</span>
+                                            <span class="ap-font-item__sample" [style.font-family]="one.stack">Aa Bb 123</span>
+                                            <span class="ap-font-item__note">{{ one.note }}</span>
+                                        </span>
+                                    </ng-template>
+                                </p-dropdown>
+                                <small class="dlg-hint">{{ font.note }}{{ sourceOf(font) }}</small>
+                            </div>
+                        </div>
+                        <div class="dlg-row">
+                            <span class="dlg-label">Weight</span>
+                            <div class="dlg-field">
+                                <!-- The weights the font has : each button draws "Aa" in the font at its weight. -->
+                                <div class="btn-group btn-group-sm ap-weights" role="radiogroup" aria-label="Weight of the text" data-test="ap-weight">
+                                    <button type="button" class="btn ap-weight" *ngFor="let one of weights; trackBy: trackByWeight" role="radio"
+                                            [ngClass]="weightDrawn === one.weight ? 'btn-primary' : 'btn-outline-secondary'"
+                                            [attr.aria-checked]="weightDrawn === one.weight" [attr.aria-label]="one.weight + ' ' + one.name"
+                                            [attr.data-test]="'ap-weight-' + one.weight" [pTooltip]="one.name" tooltipPosition="top"
+                                            (click)="pickWeight(one.weight)"><span class="ap-weight__glyph" [style.font-family]="font.stack"
+                                            [style.font-weight]="one.weight" aria-hidden="true">Aa</span> {{ one.weight }}</button>
+                                </div>
+                                <small class="dlg-hint">{{ weightHint }}</small>
+                            </div>
+                        </div>
+                        <div class="dlg-row">
+                            <span class="dlg-label">Size</span>
+                            <div class="dlg-field">
+                                <div class="btn-group btn-group-sm" role="radiogroup" aria-label="Size of the text">
+                                    <button type="button" class="btn ap-size" *ngFor="let one of SIZES; trackBy: trackBySize" role="radio"
+                                            [ngClass]="current.textSize === one.size ? 'btn-primary' : 'btn-outline-secondary'"
+                                            [attr.aria-checked]="current.textSize === one.size" [attr.data-test]="'ap-size-' + one.size"
+                                            (click)="pickSize(one.size)"><span class="ap-size__glyph" [style.font-size.px]="one.glyph" aria-hidden="true">A</span> {{ one.label }}</button>
+                                </div>
+                                <small class="dlg-hint">{{ sizeHint }}</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ───────────── Code editors : the font of the code (Monaco) and its weight -->
+            <section class="card ap-group" data-test="ap-editor">
+                <div class="card-header"><span><i class="fas fa-code text-info fa-fw mr-1"></i> Code editors</span></div>
+                <div class="card-body">
+                    <div class="dlg-form dlg-form--wide">
+                        <div class="dlg-row">
+                            <span class="dlg-label">Font</span>
+                            <div class="dlg-field">
+                                <p-dropdown class="ap-font" [options]="editorFontGroups" [group]="true" optionGroupLabel="label" optionGroupChildren="items"
+                                            optionLabel="name" optionValue="key" [ngModel]="current.editorFont" [filter]="true" filterBy="name"
+                                            filterPlaceholder="Search {{ editorFontCount }} code fonts" scrollHeight="340px"
+                                            (onChange)="pickEditorFont($event.value)" styleClass="w-100" appendTo="body" panelStyleClass="ap-font-panel"
+                                            data-test="ap-editor-font">
+                                    <ng-template pTemplate="group" let-group>
+                                        <span class="ap-font-group">{{ group.label }} <span class="ap-font-group__count">{{ group.items.length }}</span></span>
+                                    </ng-template>
+                                    <ng-template pTemplate="selectedItem" let-one>
+                                        <span [style.font-family]="one?.stack" [apFontPreview]="one">{{ one?.name }}</span>
+                                    </ng-template>
+                                    <ng-template pTemplate="item" let-one>
+                                        <span class="ap-font-item" [attr.data-test]="'ap-editor-font-' + one.key" [apFontPreview]="one">
+                                            <span class="ap-font-item__name" [style.font-family]="one.stack">{{ one.name }}</span>
+                                            <span class="ap-font-item__sample" [style.font-family]="one.stack">{{ '{ 0O 1lI => }' }}</span>
+                                            <span class="ap-font-item__note">{{ one.note }}</span>
+                                        </span>
+                                    </ng-template>
+                                </p-dropdown>
+                                <small class="dlg-hint">{{ editorFont.note }}{{ sourceOf(editorFont) }}</small>
+                            </div>
+                        </div>
+                        <div class="dlg-row">
+                            <span class="dlg-label">Weight</span>
+                            <div class="dlg-field">
+                                <div class="btn-group btn-group-sm ap-weights" role="radiogroup" aria-label="Weight of the code" data-test="ap-editor-weight">
+                                    <button type="button" class="btn ap-weight" *ngFor="let one of editorWeights; trackBy: trackByWeight" role="radio"
+                                            [ngClass]="editorWeightDrawn === one.weight ? 'btn-primary' : 'btn-outline-secondary'"
+                                            [attr.aria-checked]="editorWeightDrawn === one.weight" [attr.aria-label]="one.weight + ' ' + one.name"
+                                            [attr.data-test]="'ap-editor-weight-' + one.weight" [pTooltip]="one.name" tooltipPosition="top"
+                                            (click)="pickEditorWeight(one.weight)"><span class="ap-weight__glyph" [style.font-family]="editorFont.stack"
+                                            [style.font-weight]="one.weight" aria-hidden="true">Aa</span> {{ one.weight }}</button>
+                                </div>
+                                <small class="dlg-hint">{{ editorWeightHint }}</small>
+                            </div>
+                        </div>
+                        <div class="dlg-row">
+                            <span class="dlg-label">Sample</span>
+                            <div class="dlg-field">
+                                <!-- A div, not a pre : the panel draws every pre and code in JetBrains Mono, above any style of its own. -->
+                                <div class="ap-code" data-test="ap-code-sample" [style.font-family]="editorFont.stack"
+                                     [style.font-weight]="editorWeightDrawn">{{ CODE_SAMPLE }}</div>
+                                <small class="dlg-hint">Every code editor of the panel takes this font and weight. The size follows the text, until you zoom an editor.</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- ───────────── The panel in both themes, as it looks with these choices -->
+        <aside class="ap-side">
+            <section class="card ap-group" data-test="ap-preview">
+                <div class="card-header ap-preview-head">
+                    <span><i class="fas fa-eye text-info fa-fw mr-1"></i> Preview</span>
+                    <span class="kit-head__note">in both themes</span>
+                </div>
+                <div class="card-body ap-previews">
+                    <app-appearance-preview scheme="dark" [logo]="logos.dark"></app-appearance-preview>
+                    <app-appearance-preview scheme="light" [logo]="logos.light"></app-appearance-preview>
+                </div>
+            </section>
+        </aside>
+    </div>
+</div>

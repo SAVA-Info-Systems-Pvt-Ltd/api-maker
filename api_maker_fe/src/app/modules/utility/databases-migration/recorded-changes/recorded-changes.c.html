@@ -1,0 +1,105 @@
+<div aria-hidden="true" [attr.aria-labelledby]="modalId + 'Title'" class="modal" [id]="modalId" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-xl" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span [id]="modalId + 'Title'">
+                    <span class="rc-dot" aria-hidden="true"></span> Recorded changes
+                    <span class="dlg-name">{{ script }}</span>
+                </span>
+                <button aria-label="Close" class="close" type="button" (click)="hide()">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-route"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">What the panel did to tables and databases, for every server</div>
+                        <div class="dlg-hero__sub">
+                            Each server that deploys the project runs this script. It makes the changes it does not have yet, in this order. It skips the rest. Below is what this server has.
+                        </div>
+                    </div>
+                    <div class="dlg-hero__side" *ngIf="data">
+                        <span class="dlg-pill">{{ changes.length }} change{{ changes.length === 1 ? '' : 's' }}</span>
+                        <span class="dlg-pill dlg-pill--on" *ngIf="made">{{ made }} made here</span>
+                        <span class="dlg-pill dlg-pill--warn" *ngIf="data.pending">{{ data.pending }} to make here</span>
+                    </div>
+                </div>
+
+                <div class="dlg-note dlg-note--bad" *ngIf="data?.error">
+                    <i class="fas fa-exclamation-circle"></i>
+                    <div class="dlg-grow"><b>The list of the script can not be read.</b> <div>{{ data.error }}</div></div>
+                </div>
+
+                <div class="rc-empty" *ngIf="data && !changes.length && !data.error">
+                    No change is in {{ script }} yet. To record one, set "Record in migration script" to it. Then make, change or remove a table.
+                </div>
+
+                <ol class="rc-list" *ngIf="changes.length">
+                    <li *ngFor="let change of changes; let index = index" class="rc-item" [ngClass]="'rc-item--' + stateOf(change).tone">
+                        <span class="rc-step" aria-hidden="true">{{ index + 1 }}</span>
+                        <div class="rc-main">
+                            <div class="rc-line">
+                                <i class="fa-fw rc-op" [ngClass]="words(change).icon" aria-hidden="true"></i>
+                                <span class="rc-summary">{{ change.summary || words(change).label }}</span>
+                                <span class="dlg-pill rc-state" [ngClass]="'dlg-pill--' + stateOf(change).tone" [pTooltip]="stateOf(change).detail" tooltipPosition="left">
+                                    <i class="fa-fw" [ngClass]="stateOf(change).icon"></i> {{ stateOf(change).label }}
+                                </span>
+                            </div>
+                            <div class="rc-meta">
+                                <span class="rc-where">{{ where(change) }}</span>
+                                <span *ngIf="change.recordedBy">· {{ change.recordedBy }}</span>
+                                <span *ngIf="change.recordedAt">· {{ change.recordedAt | date:'d MMM y, HH:mm' }}</span>
+                                <span class="rc-id" [title]="'The id of the change in the log of each server'">· {{ change.id }}</span>
+                            </div>
+                            <div class="rc-error" *ngIf="change.here?.status === 'FAILED'"><i class="fas fa-times-circle"></i> {{ stateOf(change).detail }}</div>
+
+                            <div class="rc-actions">
+                                <button type="button" class="rc-act" (click)="toggle(change)" [attr.aria-expanded]="open.has(change.id)">
+                                    <i class="fas fa-fw" [ngClass]="open.has(change.id) ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
+                                    {{ statementTexts(change).length ? statementTexts(change).length + ' statement' + (statementTexts(change).length === 1 ? '' : 's') : 'What it holds' }}
+                                </button>
+                                <button type="button" class="rc-act" *ngIf="change.here?.status !== 'APPLIED'" (click)="markMade(change)" [disabled]="working"
+                                        pTooltip="This server has it already (made by hand) : a run here skips it" tooltipPosition="top">
+                                    <i class="fas fa-marker fa-fw"></i> Take as made here
+                                </button>
+                                <button type="button" class="rc-act" *ngIf="change.here" (click)="markNotMade(change)" [disabled]="working"
+                                        pTooltip="The next run of the script makes it on this server again" tooltipPosition="top">
+                                    <i class="fas fa-redo fa-fw"></i> Make again here
+                                </button>
+                                <button type="button" class="rc-act rc-act--bad" (click)="takeOut(change)" [disabled]="working"
+                                        pTooltip="The servers which did not make it yet never will" tooltipPosition="top">
+                                    <i class="far fa-trash-alt fa-fw"></i> Take out
+                                </button>
+                            </div>
+
+                            <div class="rc-code" *ngIf="open.has(change.id)">
+                                <div class="rc-stmt" *ngFor="let statement of viewsOf(change)">
+                                    <pre [attr.data-dialect]="statement.dialect"><span *ngFor="let token of statement.tokens" [ngClass]="token.kind ? 'rc-t--' + token.kind : ''">{{ token.text }}</span></pre>
+                                    <button type="button" class="rc-copy" (click)="copy(statement.text)" aria-label="Copy the statement"
+                                            pTooltip="Copy the statement : to run it by hand on a server, then take the change as made there" tooltipPosition="left">
+                                        <i class="far fa-copy fa-fw"></i>
+                                    </button>
+                                </div>
+                                <pre *ngIf="!statementTexts(change).length && designText(change)">{{ designText(change) }}</pre>
+                            </div>
+                        </div>
+                    </li>
+                </ol>
+                <p-progressSpinner *ngIf="loading" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+            <div class="modal-footer">
+                <span class="rc-foot-note">Kept by this server : every server has its own list of what it made, never in git.</span>
+                <span class="dlg-grow"></span>
+                <button class="btn btn-sm btn-secondary" type="button" (click)="hide()"><i class="fas fa-times fa-fw"></i> Close</button>
+                <button class="btn btn-sm btn-outline-secondary" type="button" (click)="markAllMade()" [disabled]="working || !data?.pending">
+                    <i class="fas fa-marker fa-fw"></i> Take all as made here
+                </button>
+                <button class="btn btn-sm btn-primary" type="button" (click)="runHere()" [disabled]="working || !data?.pending">
+                    <i class="fas fa-fw mr-1" [ngClass]="working ? 'fa-circle-notch fa-spin' : 'fa-play text-success'"></i>
+                    Make {{ data?.pending || '' }} here now
+                </button>
+            </div>
+        </div>
+    </div>
+</div>

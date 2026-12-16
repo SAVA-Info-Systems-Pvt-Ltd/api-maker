@@ -1,0 +1,13 @@
+{
+  "data": {
+    "currentAuthenticationMethods": [
+      {
+        "method": "password",
+        "timestamp": "<volatile>"
+      }
+    ],
+    "currentLevel": "aal1",
+    "nextLevel": "aal1"
+  },
+  "error": null
+}

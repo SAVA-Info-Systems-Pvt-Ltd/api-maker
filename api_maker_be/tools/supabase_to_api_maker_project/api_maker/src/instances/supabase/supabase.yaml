@@ -1,0 +1,14 @@
+# Written by `api-maker supabase import` : the project's database, so that its tables have API Maker's APIs too.
+name: supabase
+guid: 01M9V4SKGMK0W5XXW7GCK7Z2R2
+type: POSTGRE_SQL_DB
+# A name of a secret of the environment of the project : its value is never in a file.
+connectionString: SUPABASE_DB_URL
+connectionStringSandbox: SUPABASE_DB_URL
+maxPoolConnections: 10
+# Each request of its APIs runs as the role of the caller's token, with its claims : the policies of PostgreSQL
+# decide the rows, as on /rest/v1.
+rowLevelSecurity:
+  enabled: true
+  claimsFrom: authSupabase
+active: true

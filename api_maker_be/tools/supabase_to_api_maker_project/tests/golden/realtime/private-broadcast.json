@@ -1,0 +1,10 @@
+{
+  "heard": {
+    "event": "plan",
+    "payload": {
+      "text": "Launch at noon"
+    },
+    "type": "broadcast"
+  },
+  "sent": "ok"
+}

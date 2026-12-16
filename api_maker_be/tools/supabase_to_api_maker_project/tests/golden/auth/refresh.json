@@ -1,0 +1,39 @@
+{
+  "session": {
+    "claims": {
+      "aal": "aal1",
+      "amr": [
+        {
+          "method": "password",
+          "timestamp": "<volatile>"
+        }
+      ],
+      "app_metadata": {
+        "provider": "email",
+        "providers": [
+          "email"
+        ]
+      },
+      "aud": "authenticated",
+      "email": "bob@example.com",
+      "exp": "<volatile>",
+      "iat": "<volatile>",
+      "is_anonymous": false,
+      "iss": "<api>/auth/v1",
+      "phone": "",
+      "role": "authenticated",
+      "session_id": "<volatile>",
+      "sub": "<bob>",
+      "user_metadata": {
+        "email_verified": true,
+        "full_name": "Bob Brown",
+        "theme": "dark",
+        "username": "bob"
+      },
+      "user_role": "member"
+    },
+    "expires_in": 3600,
+    "has_refresh_token": true,
+    "token_type": "bearer"
+  }
+}

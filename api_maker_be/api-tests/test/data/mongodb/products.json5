@@ -1,0 +1,192 @@
+[
+    {
+        "id": 1,
+        "name": "Mariam66",
+        "description": "sdf",
+        "image_url": "http://lorempixel.com/640/480/food",
+        "price": 42187,
+        "category_id": 56572,
+        "owner_id": 1,
+        "created_at": "2021-02-03T21:07:00.000Z",
+        "status": 0,
+        "quantity": 50,
+        "attributes": {
+            "color": ['red', 'blue', 'green'],
+            "size": 250
+        },
+        "shipping": {
+            "isFreeShipping": true,
+            "uspsShipping": {
+                "withInCity": 50,
+                "outSideCity": 90
+            }
+        }
+    },
+    {
+        "id": 2,
+        "name": "Mariam33",
+        "description": "rtrtghrt",
+        "image_url": "http://lorempixel.com/640/480/food",
+        "price": 42187,
+        "category_id": 56572,
+        "owner_id": 2,
+        "created_at": "2021-02-03T21:07:00.000Z",
+        "status": 0,
+        "quantity": 11
+    },
+    {
+        "id": 3,
+        "name": "Mariam23",
+        "description": "iowe",
+        "image_url": "http://lorempixel.com/640/480/food",
+        "price": 42187,
+        "category_id": 56572,
+        "owner_id": 3,
+        "created_at": "2021-02-03T21:07:00.000Z",
+        "status": 0,
+        "quantity": 74
+    },
+    {
+        "id": 4,
+        "name": "Breanne",
+        "description": "Legacy",
+        "image_url": "http://placeimg.com/640/480/cats",
+        "price": 16047,
+        "category_id": 61764,
+        "owner_id": 4,
+        "created_at": "2021-02-07T15:40:00.000Z",
+        "status": 0,
+        "quantity": 69
+    },
+    {
+        "id": 5,
+        "name": "Norberto",
+        "description": "Product",
+        "image_url": "http://placeimg.com/640/480/people",
+        "price": 21410,
+        "category_id": 30384,
+        "owner_id": 5,
+        "created_at": "2021-02-07T21:44:00.000Z",
+        "status": 0,
+        "quantity": 51
+    },
+    {
+        "id": 6,
+        "name": "Jameson",
+        "description": "Chief",
+        "image_url": "http://placeimg.com/640/480/city",
+        "price": 20283,
+        "category_id": 48949,
+        "owner_id": 6,
+        "created_at": "2021-02-07T19:36:00.000Z",
+        "status": 0,
+        "quantity": 87
+    },
+    {
+        "id": 7,
+        "name": "Ramiro",
+        "description": "Internal",
+        "image_url": "http://placeimg.com/640/480/people",
+        "price": 30929,
+        "category_id": 33305,
+        "owner_id": 7,
+        "created_at": "2021-02-07T21:25:00.000Z",
+        "status": 0,
+        "quantity": 50
+    },
+    {
+        "id": 8,
+        "name": "Candelario",
+        "description": "Dynamic",
+        "image_url": "http://placeimg.com/640/480/nightlife",
+        "price": 44216,
+        "category_id": 54108,
+        "owner_id": 8,
+        "created_at": "2021-02-08T06:29:00.000Z",
+        "status": 1,
+        "quantity": 50
+    },
+    {
+        "id": 9,
+        "name": "Katelyn",
+        "description": "Internal",
+        "image_url": "http://placeimg.com/640/480/fashion",
+        "price": 60502,
+        "category_id": 44954,
+        "owner_id": 9,
+        "created_at": "2021-02-08T08:40:00.000Z",
+        "status": 1,
+        "quantity": 50
+    },
+    {
+        "id": 10,
+        "name": "Katlyn",
+        "description": "Future",
+        "image_url": "http://placeimg.com/640/480/animals",
+        "price": 55112,
+        "category_id": 89355,
+        "owner_id": 1,
+        "created_at": "2021-02-08T05:43:00.000Z",
+        "status": 0,
+        "quantity": 50
+    },
+    {
+        "id": 11,
+        "name": "Blanca",
+        "description": "Forward",
+        "image_url": "http://placeimg.com/640/480/nightlife",
+        "price": 76424,
+        "category_id": 43394,
+        "owner_id": 2,
+        "created_at": "2021-02-07T18:47:00.000Z",
+        "status": 0,
+        "quantity": 50
+    },
+    {
+        "id": 12,
+        "name": "Nicklaus",
+        "description": "Central",
+        "image_url": "http://placeimg.com/640/480/cats",
+        "price": 46690,
+        "category_id": 40600,
+        "owner_id": 3,
+        "created_at": "2021-02-07T20:32:00.000Z",
+        "status": 1,
+        "quantity": 50
+    },
+    {
+        "id": 13,
+        "name": "Bernadine",
+        "description": "Central",
+        "image_url": "http://placeimg.com/640/480/city",
+        "price": 60269,
+        "category_id": 95045,
+        "owner_id": 3,
+        "created_at": "2021-02-07T09:28:01.000Z",
+        "status": 1,
+        "quantity": 456
+    },
+    {
+        "id": 14,
+        "name": "Era",
+        "description": "Chief",
+        "image_url": "http://placeimg.com/640/480/cats",
+        "price": 83578,
+        "category_id": 74408,
+        "owner_id": 4,
+        "created_at": "2021-02-08T14:53:00.000Z",
+        "status": 1,
+        "quantity": 789
+    },
+    {
+        "id": 15,
+        "name": "Era",
+        "description": "abc",
+        "image_url": "http://placeimg.com/640/480/cats",
+        "price": 83578,
+        "category_id": 74408,
+        "owner_id": 20,
+        "created_at": "2021-02-08T14:53:00.000Z",
+        "status": 1
+    }
+]

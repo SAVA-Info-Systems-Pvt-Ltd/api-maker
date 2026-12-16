@@ -1,0 +1,66 @@
+# See http://help.github.com/ignore-files/ for more about ignoring files.
+
+# compiled output
+/dist
+/tmp
+/out-tsc
+# Only exists if Bazel was run
+/bazel-out
+
+# dependencies
+/node_modules
+
+# profiling files
+chrome-profiler-events.json
+speed-measure-plugin.json
+
+# IDEs and editors
+/.idea
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+v1.0.0_fe.tar
+
+# IDE - VSCode
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.history/*
+
+# misc
+/.angular/cache
+/.sass-cache
+/connect.lock
+/coverage
+/libpeerconnection.log
+npm-debug.log
+yarn-error.log
+testem.log
+/typings
+
+#Do not commit all map files
+src/assets/styles/**/*.map
+
+# Stale gulp-era compiled CSS output (SCSS is compiled directly by Angular now)
+src/assets/styles/out/
+
+# System Files
+.DS_Store
+Thumbs.db
+p.txt
+.claude
+v1.0.0_fe.tar
+
+# The links of common/ into src/ : scripts/links.js makes them
+common/app/interfaces/shared
+common/app/enums/shared
+common/assets
+
+# Files of one machine
+eleven_key.txt
+p_video.txt

@@ -1,0 +1,14 @@
+[
+  {
+    "subject": "Confirm your new TeamBoard email",
+    "to": [
+      "ivan@example.com"
+    ]
+  },
+  {
+    "subject": "Confirm your new TeamBoard email",
+    "to": [
+      "ivan.new@example.com"
+    ]
+  }
+]

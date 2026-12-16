@@ -1,0 +1,33 @@
+{
+    "extends": "./tsconfig.json",
+    "angularCompilerOptions": {
+        "entryModule": "./src/app/app.module#AppModule"
+    },
+    "compilerOptions": {
+        "outDir": "./out-tsc/app",
+        "allowSyntheticDefaultImports": true,
+        "types": [
+            "jquery",
+            "bootstrap",
+            "lodash"
+        ],
+        "plugins": [
+            {"name": "@angular/language-service"}
+        ]
+    },
+    "include": [
+        "src/**/*.ts"
+    ],
+    "files": [
+        "src/main.ts",
+        "src/polyfills.ts"
+    ],
+    "exclude": [
+        "src/test.ts",
+        "src/**/*.spec.ts",
+        "src/app/enums/**",
+        "src/environments/**",
+        "src/app/interfaces/**",
+        "src/assets/**"
+    ]
+}

@@ -1,0 +1,168 @@
+# The settings of tools/supabase_to_api_maker_project/supabase/config.jsonc as older versions of the Supabase CLI wrote
+# them : the tests read both, and both must give the same project.
+# TeamBoard : a Supabase project that uses most of Supabase.
+# API Maker's conformance suite records Supabase's answers on it, then checks API Maker against them.
+# Written for the Supabase CLI v3 ([local_smtp], [auth.email] enabled, gen types local by default).
+
+project_id = "teamboard"
+
+[api]
+enabled = true
+port = 54321
+# public and storage are always exposed ; reporting is the second schema the suite reads ; pgmq_public holds the
+# functions of the queues (migration 20260101000800).
+schemas = ["public", "graphql_public", "reporting", "pgmq_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 17
+
+[db.pooler]
+enabled = false
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[realtime]
+enabled = true
+
+[studio]
+# Off : the suite needs no dashboard, and its image is the largest.
+enabled = false
+port = 54323
+
+[local_smtp]
+# Mailpit : the suite reads the codes of the emails through its HTTP API.
+enabled = true
+port = 54324
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://localhost:3000/welcome"]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+enable_signup = true
+enable_anonymous_sign_ins = true
+enable_manual_linking = false
+minimum_password_length = 8
+
+[auth.rate_limit]
+# High : the suite signs in, sends codes and refreshes many times a minute.
+email_sent = 1000
+sms_sent = 1000
+anonymous_users = 1000
+token_refresh = 1000
+sign_in_sign_ups = 1000
+token_verifications = 1000
+
+[auth.email]
+enabled = true
+double_confirm_changes = true
+enable_confirmations = true
+secure_password_change = false
+max_frequency = "1s"
+otp_length = 6
+otp_expiry = 3600
+
+[auth.email.template.confirmation]
+subject = "Confirm your TeamBoard account"
+content_path = "./supabase/templates/confirmation.html"
+
+[auth.email.template.magic_link]
+subject = "Your TeamBoard sign-in code"
+content_path = "./supabase/templates/magic_link.html"
+
+[auth.email.template.recovery]
+subject = "Reset your TeamBoard password"
+content_path = "./supabase/templates/recovery.html"
+
+[auth.email.template.email_change]
+subject = "Confirm your new TeamBoard email"
+content_path = "./supabase/templates/email_change.html"
+
+[auth.email.template.invite]
+subject = "You are invited to TeamBoard"
+content_path = "./supabase/templates/invite.html"
+
+[auth.sms]
+enabled = true
+enable_confirmations = false
+template = "Your TeamBoard code is {{ .Code }}"
+max_frequency = "1s"
+
+[auth.sms.test_otp]
+# A test number : no SMS is sent, the code is always this one.
+15550001111 = "123456"
+
+[auth.sms.twilio]
+# Auth turns phone sign-in off without a provider. Fake values : the suite only uses the test number above, for which
+# nothing is sent.
+enabled = true
+account_sid = "sample-twilio-account-not-real"
+message_service_sid = "sample-twilio-service-not-real"
+auth_token = "sample-twilio-token-not-real"
+
+[auth.mfa]
+max_enrolled_factors = 10
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+[auth.hook.custom_access_token]
+enabled = true
+uri = "pg-functions://postgres/public/custom_access_token_hook"
+
+[auth.hook.send_sms]
+# The app's own way to send the codes by SMS : here a function which keeps them in a table (migration 20260101000900).
+enabled = true
+uri = "pg-functions://postgres/public/keep_sms"
+
+[auth.external.github]
+# Fake values : the suite only checks the redirect to GitHub, it never signs in there.
+enabled = true
+client_id = "sample-github-client-id"
+secret = "sample-github-secret-not-real"
+redirect_uri = ""
+
+[edge_runtime]
+enabled = true
+# per_worker : what a function does after its answer, and its WebSockets, go on.
+policy = "per_worker"
+inspector_port = 8083
+
+[functions.hello]
+verify_jwt = false
+
+[functions.task-digest]
+verify_jwt = true
+
+[functions.admin-report]
+# @supabase/server checks the secret key itself.
+verify_jwt = false
+
+[functions.on-comment]
+# Called by the database (pg_net) with a shared secret header.
+verify_jwt = false
+
+[functions.signed-webhook]
+# Checks an HMAC signature of the raw body.
+verify_jwt = false
+
+[functions.live]
+# Streams, a WebSocket, a file beside its code, a task after its answer.
+verify_jwt = false
+static_files = ["./functions/live/note.txt"]
+
+[analytics]
+enabled = false

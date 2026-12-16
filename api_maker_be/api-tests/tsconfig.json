@@ -1,0 +1,19 @@
+{
+    "$schema": "https://json.schemastore.org/tsconfig",
+    "compilerOptions": {
+        "target": "es2021",
+        "module": "CommonJS",
+        "lib": [
+            "ES2021",
+            "DOM"
+        ],
+        "moduleResolution": "Node",
+        "useDefineForClassFields": false, /* TypeScript's default for this target, written out so swc uses [[Set]] semantics too : a field declared without initializer must not reset what a constructor assigned. */
+        "skipLibCheck": true,
+        "preserveSymlinks": true, /* Same as --preserve-symlinks of the test-single script : folders linked into the project resolve their imports from where they are linked. */
+        "pretty": true
+    },
+    "exclude": [
+        "node_modules"
+    ]
+}

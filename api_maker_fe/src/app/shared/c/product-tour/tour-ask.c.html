@@ -1,0 +1,27 @@
+<div class="tour-overlay" data-tour-ui data-test="tour-ask">
+    <div class="modal-dialog tour-ask" role="dialog" aria-modal="true" aria-labelledby="idTourAskTitle">
+        <div class="modal-content">
+            <div class="modal-body tour-ask__body">
+                <span class="tour-ask__ico" aria-hidden="true"><i class="fas fa-route"></i></span>
+                <div class="tour-ask__title" id="idTourAskTitle" role="heading" aria-level="1">Shall we build your first API?</div>
+                <p class="tour-ask__text">Six small steps take you from an empty account to a working API. It takes about ten minutes, and you do every step yourself.</p>
+                <ul class="tour-ask__list">
+                    <li><i class="fas fa-check fa-fw"></i> You click the real page. Nothing is locked.</li>
+                    <li><i class="fas fa-check fa-fw"></i> Leave at any time. The tour keeps your place.</li>
+                    <li><i class="fas fa-check fa-fw"></i> The icon in the top bar brings it back.</li>
+                </ul>
+                <div class="tour-ask__actions">
+                    <button type="button" class="btn btn-success btn-sm" data-test="tour-ask-start" (click)="engine.answer('start')">
+                        <i class="fas fa-play fa-fw"></i> Start the tour
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-test="tour-ask-later" (click)="engine.answer('later')">
+                        Not now
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-test="tour-ask-off" (click)="engine.answer('off')">
+                        I know this product
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

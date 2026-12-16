@@ -1,0 +1,131 @@
+<div class="pt-1 pl-1 pr-1 overflow-auto">
+
+    <div class="am-page-bottom" style="width: max-content;">
+
+        <!-- log profiles -->
+        <div class="v-div w-groups">
+            <div class="vertical-height-max">
+                <app-w-groups></app-w-groups>
+            </div>
+        </div>
+
+        <!-- categories -->
+        <div class="v-div w-categories" [style.display]="eventCenterS.group.selectedGroups.value.length ? 'block': 'none'">
+            <div class="vertical-height-max">
+                <app-w-api-categories [typeIsGroup]="'GROUP'"></app-w-api-categories>
+            </div>
+        </div>
+
+        <!-- instances pane -->
+        <div class="v-div w-ins-db"
+             [style.display]="eventCenterS.group.selectedGroups.value.length && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.INSTANCES ? 'block': 'none'">
+            <p-splitter [panelSizes]="[50, 50]" layout="vertical">
+                <ng-template pTemplate>
+                    <div class="vertical-height-instances w-100">
+                        <app-w-instances
+                                [metaKeySelection]="false"
+                                [IsReadOnly]="true"
+                                [IsDependentOnGroup]="true"
+                                [showHooksCount]="true"
+                                [groupFilter]="selectedGroupName">
+                        </app-w-instances>
+                    </div>
+                </ng-template>
+                <ng-template pTemplate>
+                    <div class="vertical-height-db w-100">
+                        <app-w-databases
+                                [metaKeySelection]="false"
+                                [IsReadOnly]="true"
+                                [IsDependentOnGroup]="true"
+                                [showHooksCount]="true"
+                                [groupFilter]="selectedGroupName">
+                        </app-w-databases>
+                    </div>
+                </ng-template>
+            </p-splitter>
+        </div>
+
+        <!-- instances pane -->
+        <div class="v-div w-collection"
+             [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.INSTANCES ? 'block': 'none'">
+            <div class="vertical-height-max">
+                <app-w-collections
+                        [metaKeySelection]="false"
+                        [IsReadOnly]="true"
+                        [IsDependentOnGroup]="true"
+                        [showHooksCount]="true"
+                        [groupFilter]="selectedGroupName">
+                </app-w-collections>
+            </div>
+        </div>
+
+        <!-- supported apis (permission tree) pane -->
+        <div class="v-div w-ins-apis"
+             [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.INSTANCES ? 'block': 'none'">
+            <div class="vertical-height-max">
+                <app-w-supported-api
+                        [isLPM]="false"
+                        [isDependentOnGroup]="true"
+                        [treeViewId]="'treeViewFromGroupLayout'"
+                        [groupFilter]="selectedGroupName">
+                </app-w-supported-api>
+            </div>
+        </div>
+
+        <!-- instances pane -->
+        <div class="v-div w-schema-fields"
+             [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.INSTANCES ? 'block': 'none'">
+            <div class="vertical-height-max">
+                <app-w-schema-fields></app-w-schema-fields>
+            </div>
+        </div>
+
+        <!-- custom api pane -->
+        <div class="v-div w-custom-apis"
+             [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.CUSTOM_APIS ? 'block': 'none'">
+            <div class="vertical-height-max">
+                <app-custom-api-grid
+                        [metaKeySelection]="false"
+                        [IsReadOnly]="true"
+                        [IsDependentOnGroup]="true"
+                        [isLPM]="false">
+                </app-custom-api-grid>
+            </div>
+        </div>
+
+        <!-- system api pane -->
+        <div class="v-div w-system-apis"
+             [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.SYSTEM_APIS ? 'block': 'none'">
+            <div class="vertical-height-max">
+                <app-system-api-w
+                        [metaKeySelection]="false"
+                        [IsReadOnly]="true"
+                        [IsDependentOnGroup]="true"
+                        [isLPM]="false">
+                </app-system-api-w>
+            </div>
+        </div>
+
+        <!-- web socket events -->
+        <div class="v-div w-web-sockets"
+             [style.display]="eventCenterS.group.selectedGroups.value.length
+                 && eventCenterS.apiCategory?.selectedApiCategory?.value?.[0]?.id === EAPICategory.WEB_SOCKET_EVENT ? 'block': 'none'">
+            <div class="vertical-height-max">
+                <app-web-socket-events-grid
+                        [metaKeySelection]="false"
+                        [IsReadOnly]="true"
+                        [IsDependentOnGroup]="true"
+                        [showCheckbox]="true"
+                        [isLPM]="false">
+                </app-web-socket-events-grid>
+            </div>
+        </div>
+
+    </div>
+</div>
+<app-create-schema-form></app-create-schema-form>

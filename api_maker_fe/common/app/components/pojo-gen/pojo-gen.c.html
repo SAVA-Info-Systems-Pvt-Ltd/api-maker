@@ -1,0 +1,87 @@
+<div aria-hidden="true" aria-labelledby="idPojoGenerationModalTitle" class="modal" id="idPojoGenerationModal" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-xl dlg-fill" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idPojoGenerationModalTitle"><i class="fas fa-magic text-info fa-fw mr-1"></i> Generate Model from JSON</span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+                <!-- name + language on the left, the JSON and the model on the right : both fill the dialog -->
+                <div class="dlg-panes dlg-panes--tabs dlg-grow" style="grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);">
+                    <div class="dlg-grow">
+                        <div>
+                            <div class="form-group mb-2">
+                                <label class="dlg-cap" for="idPojoGenerationModelName">Model Name</label>
+
+                                <div class="input-group input-group-sm">
+                                    <input class="form-control form-control-sm" id="idPojoGenerationModelName" (keyup.enter)="generateModel()" [(ngModel)]="data.modelName" spellcheck="false" type="text"/>
+                                    <div class="input-group-append">
+                                        <button class="btn btn-outline-secondary" (click)="generateModel()" type="button">Generate</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="dlg-frame dlg-grow">
+                            <p-table class="dlg-grow" [selectionMode]="'multiple'"
+                                     [metaKeySelection]="true"
+                                     [(selection)]="selectedRows"
+                                     styleClass="p-datatable-striped g-table"
+                                     [dataKey]="gridKey"
+                                     [scrollable]="true"
+                                     scrollHeight="flex"
+                                     (selectionChange)="languageSelected()"
+                                     [value]="rows">
+                                <ng-template pTemplate="header">
+                                    <tr>
+                                        <th>Select Language</th>
+                                    </tr>
+                                </ng-template>
+                                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                                    <tr [pSelectableRow]="dataItem">
+                                        <td><div class="g-cell"><span class="g-name">{{ dataItem.name }}</span></div></td>
+                                    </tr>
+                                </ng-template>
+                            </p-table>
+                        </div>
+
+                    </div>
+                    <div class="dlg-grow">
+                        <p-tabView class="dlg-tabs">
+
+                            <!-- Manage JSON Object -->
+                            <p-tabPanel header="JSON Object">
+                                <div class="dlg-editor">
+                                    <app-monaco-editor (editorGenerated)="editorJson = $event" 
+                                                       (editorBlur)="jsonChanged()"
+                                                       [editorOptions]="editorOptionsJson"></app-monaco-editor>
+                                    <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+                                </div>
+                            </p-tabPanel>
+
+                            <!-- Generate model -->
+                            <p-tabPanel header="Generated Model">
+                                <div class="dlg-editor">
+                                    <app-monaco-editor (editorGenerated)="editorModel = $event" [editorOptions]="editorOptionsModel"></app-monaco-editor>
+                                    <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+                                </div>
+                            </p-tabPanel>
+                        </p-tabView>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <span class="dlg-foot" role="status"><i class="fas fa-sync-alt fa-fw"></i> <span>The model is written again when the JSON, the name or the language changes.</span></span>
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button (click)="copyModel()" class="btn btn-primary btn-sm" sava-no-dbl-click type="button">
+                    <i class="fas fa-copy text-warning fa-fw mr-1"></i>
+                    <span>Copy Model</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

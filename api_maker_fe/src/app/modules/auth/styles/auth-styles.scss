@@ -1,0 +1,866 @@
+// =====================================================================
+// AUTH / LOGIN — full-height 60/40 split: left branding, right form.
+// Brand palette: blue #0C53A4 + green #00893F on a blue-tinted dark canvas.
+// =====================================================================
+
+// Brand hero background for auth pages (also used by .my-form). Decorative & scoped to auth.
+.login-form,
+.my-form {
+    position: relative;
+    min-height: 100vh;
+    background-color: var(--am-slate-05);
+    background-image:
+        var(--am-grad-canvas-streaks),
+        var(--am-grad-canvas-glow-green),
+        var(--am-grad-canvas-glow-blue),
+        var(--am-grad-canvas);
+    background-repeat: no-repeat;
+    background-attachment: fixed;
+}
+
+// ===== Split layout =====
+.login-split {
+    display: flex;
+    align-items: stretch;
+    min-height: 100vh;
+    overflow: hidden;
+}
+
+// ---- LEFT branding panel (60%) ----
+.login-brand {
+    position: relative;
+    flex: 0 0 60%;
+    max-width: 60%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem 3.5rem;
+    color: var(--am-slate-95);
+    // richer brand gradient wash on top of the page backdrop
+    background-image:
+        radial-gradient(90% 80% at 15% 20%, rgba(var(--am-blue-35-rgb), .45) 0%, rgba(var(--am-blue-35-rgb), 0) 60%),
+        radial-gradient(90% 80% at 85% 90%, rgba(var(--am-green-27-rgb), .4) 0%, rgba(var(--am-green-27-rgb), 0) 60%),
+        linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .3) 0%, rgba(var(--am-slate-11-rgb), .2) 50%, rgba(var(--am-green-27-rgb), .25) 100%);
+    border-right: 1px solid rgba(var(--am-blue-66-rgb), .18);
+    overflow: hidden;
+}
+// square-grid overlay on the branding panel (fades toward edges)
+.login-brand::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image:
+        var(--am-grad-grid-x),
+        var(--am-grad-grid-y);
+    background-size: 56px 56px;
+    -webkit-mask-image: radial-gradient(ellipse at center, black 25%, transparent 80%);
+    mask-image: radial-gradient(ellipse at center, black 25%, transparent 80%);
+}
+// slow diagonal light sweep drifting across the panel for subtle life
+.login-brand__sheen {
+    content: "";
+    position: absolute;
+    inset: -20%;
+    pointer-events: none;
+    z-index: 0;
+    background: radial-gradient(40% 55% at 50% 50%, rgba(var(--am-green-71-rgb), .1) 0%, rgba(var(--am-blue-66-rgb), .06) 35%, transparent 70%);
+    animation: lbSheenDrift 16s ease-in-out infinite alternate;
+}
+@keyframes lbSheenDrift {
+    0%   { transform: translate(-12%, -8%) scale(1); }
+    100% { transform: translate(12%, 8%) scale(1.15); }
+}
+.login-brand__inner {
+    position: relative;
+    z-index: 1;
+    max-width: 680px;
+    width: 100%;
+}
+.login-brand__logo {
+    width: auto;
+    max-width: 200px;
+    margin-bottom: 1.25rem;
+    filter: drop-shadow(0 4px 16px rgba(var(--am-slate-00-rgb), .35));
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+    animation: lbFadeUp 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.1s forwards;
+}
+.login-brand__tagline {
+    font-size: 2.4rem;
+    font-weight: 700;
+    line-height: 1.15;
+    margin: 0 0 0.75rem;
+    color: var(--am-slate-100);
+    opacity: 0;
+    transform: translateY(12px);
+    animation: lbFadeUp 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.5s forwards;
+}
+.login-brand__tagline .lbt-accent {
+    background-image: linear-gradient(135deg, var(--am-blue-66) 0%, var(--am-green-71) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+@keyframes lbFadeUp {
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.login-brand__subtitle {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.85rem;
+    margin: 0 0 1.5rem;
+    max-width: 520px;
+}
+.login-brand__subtitle .lbs-word {
+    position: relative;
+    font-size: 1.35rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+    background-image: linear-gradient(135deg, var(--am-blue-66) 0%, var(--am-green-71) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    padding-bottom: 0.18rem;
+    opacity: 0;
+    transform: translateY(8px);
+    animation: lbsWordIn 0.7s ease forwards;
+}
+.login-brand__subtitle .lbs-word::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: 2px;
+    border-radius: 2px;
+    background-image: var(--am-grad-brand-h);
+    transform: scaleX(0);
+    transform-origin: left;
+    animation: lbsUnderline 0.7s ease forwards;
+}
+.login-brand__subtitle .lbs-word:nth-child(1),
+.login-brand__subtitle .lbs-word:nth-child(1)::after { animation-delay: 1.2s; }
+.login-brand__subtitle .lbs-word:nth-child(2),
+.login-brand__subtitle .lbs-word:nth-child(2)::after { animation-delay: 2.0s; }
+.login-brand__subtitle .lbs-word:nth-child(3),
+.login-brand__subtitle .lbs-word:nth-child(3)::after { animation-delay: 2.8s; }
+@keyframes lbsWordIn {
+    to { opacity: 1; transform: translateY(0); }
+}
+@keyframes lbsUnderline {
+    to { transform: scaleX(1); }
+}
+.login-brand__features {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.login-brand__features li {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    font-size: 1.02rem;
+    color: var(--am-slate-90);
+    padding: 0.55rem 0.65rem;
+    margin: 0.1rem 0;
+    border-radius: 12px;
+    transition: background-color 0.25s ease, transform 0.25s ease;
+    opacity: 0;
+    transform: translateX(-14px);
+    animation: lbSlideIn 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation-delay: calc(3.4s + (var(--fi) - 1) * 0.45s);
+}
+.login-brand__features li:hover {
+    background-color: rgba(var(--am-blue-66-rgb), .08);
+    transform: translateX(2px);
+}
+.login-brand__features li:hover .feat-ico {
+    box-shadow: 0 6px 18px rgba(var(--am-green-27-rgb), .4);
+    transform: scale(1.06);
+}
+@keyframes lbSlideIn {
+    to { opacity: 1; transform: translateX(0); }
+}
+.login-brand__features .feat-ico {
+    flex: 0 0 auto;
+    width: 38px;
+    height: 38px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+    font-size: 1rem;
+    color: var(--am-slate-100);
+    background-image: var(--am-grad-brand-3);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .45);
+    box-shadow: 0 4px 12px rgba(var(--am-blue-35-rgb), .3);
+    transition: box-shadow 0.25s ease, transform 0.25s ease;
+}
+// title line + muted detail line of a feature
+.login-brand__features .feat-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.35;
+}
+.login-brand__features .feat-title { font-weight: 500; }
+.login-brand__features .feat-sub {
+    font-size: 0.85rem;
+    color: var(--am-slate-74);
+    margin-top: 0.1rem;
+}
+// language chips of custom APIs: white tile behind each logo so dark logos (Rust) stay visible
+.login-brand__features .feat-runtimes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.4rem;
+}
+.login-brand__features .feat-runtime {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+    color: var(--am-slate-83);
+    padding: 0.15rem 0.5rem 0.15rem 0.2rem;
+    border-radius: 6px;
+    background-color: rgba(var(--am-slate-10-rgb), .35);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .25);
+}
+.login-brand__features .feat-runtime img {
+    width: 18px;
+    height: 18px;
+    padding: 2px;
+    border-radius: 4px;
+    background-color: var(--am-slate-100);
+}
+
+// Respect reduced-motion: show everything instantly, no drift/stagger.
+@media (prefers-reduced-motion: reduce) {
+    .login-brand__logo,
+    .login-brand__tagline,
+    .login-brand__subtitle .lbs-word,
+    .login-brand__subtitle .lbs-word::after,
+    .login-brand__features li {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+    }
+    .login-brand__sheen { animation: none !important; }
+}
+
+// ---- RIGHT form panel (40%) ----
+.login-panel {
+    flex: 0 0 40%;
+    max-width: 40%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2.5rem 3rem;
+}
+.login-panel .auth-card {
+    width: 100%;
+    max-width: 420px;
+}
+// compact logo inside the form card — hidden on wide screens (left panel has the logo),
+// shown when the branding panel is hidden (small screens).
+.login-panel__logo-wrap { display: none; text-align: center; }
+.login-panel__logo { max-width: 180px; margin: 0.25rem auto 1rem; }
+
+// Stacked form fields (label above input, full width).
+.login-panel .form-group { margin-bottom: 1.5rem; }
+.login-panel .login-label {
+    display: block;
+    font-size: 0.85rem;
+    font-weight: 400;
+    margin-bottom: 0.4rem;
+    color: var(--am-slate-83);
+}
+// Make standalone inputs full width.
+.login-panel .form-group > .form-control { width: 100%; }
+// Inside an input-group the captcha input must share the row with the reload button —
+// keep the group on one line and let the input flex (Bootstrap pattern) instead of 100% width.
+.login-panel .input-group {
+    flex-wrap: nowrap;
+    width: 100%;
+}
+.login-panel .input-group .form-control {
+    flex: 1 1 auto;
+    width: 1%;
+    min-width: 0;
+}
+.login-panel .input-group .input-group-text { flex: 0 0 auto; }
+
+// ===== Auth card colors (brand-tinted glass over the gradient backdrop) =====
+.login-form,
+.my-form {
+    .auth-card {
+        background-color: rgba(var(--am-slate-10-rgb), .55) !important;
+        border: 1px solid rgba(var(--am-blue-66-rgb), .25) !important;
+        border-radius: 8px !important;
+        overflow: hidden;
+        box-shadow: 0 0 0 1px rgba(var(--am-blue-35-rgb), .14),
+                    0 8px 32px rgba(var(--am-slate-00-rgb), .45);
+
+        .card-header {
+            background: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .3) 0%, rgba(var(--am-green-27-rgb), .22) 100%) !important;
+            border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .3);
+            color: var(--am-slate-86);
+        }
+
+        .form-control { border: 1px solid rgba(var(--am-blue-66-rgb), .45) !important; }
+        .form-control:focus { border: 1px solid rgba(var(--am-blue-66-rgb), .85) !important; }
+        .input-group-text { border-color: rgba(var(--am-blue-66-rgb), .45) !important; }
+
+        // captcha reload button — always brand gradient
+        .captcha-reload-btn {
+            border: 1px solid rgba(var(--am-blue-66-rgb), .45) !important;
+            background-image: var(--am-grad-brand-3) !important;
+        }
+
+        // Login button — always brand blue->green gradient (incl. hover/focus/active).
+        .login-submit-btn,
+        .login-submit-btn:hover,
+        .login-submit-btn:focus,
+        .login-submit-btn:active,
+        .login-submit-btn:not(:disabled):not(.disabled):active {
+            background-color: var(--am-blue-35) !important;
+            background-image: var(--am-grad-brand-3) !important;
+            border: 1px solid rgba(var(--am-blue-66-rgb), .45) !important;
+            color: var(--am-slate-100) !important;
+        }
+        .login-submit-btn:hover,
+        .login-submit-btn:focus {
+            background-image: var(--am-grad-brand-3-hover) !important;
+            border-color: rgba(var(--am-blue-66-rgb), .7) !important;
+            box-shadow: 0 4px 14px rgba(var(--am-blue-35-rgb), .35), 0 2px 8px rgba(var(--am-green-27-rgb), .25) !important;
+        }
+    }
+}
+
+.my-form { padding-top: 1.5rem; padding-bottom: 1.5rem; }
+.my-form .row { margin-left: 0; margin-right: 0; }
+
+// ===== Animated security emblem (decorative, top-right of the branding panel) =====
+// Shield + lock at the centre, two rotating dashed scan-rings, two counter-orbiting
+// chips (key + fingerprint), and a soft pulsing glow. Pure CSS — no assets.
+.security-emblem {
+    position: absolute;
+    top: 8%;
+    right: 6%;
+    width: 220px;
+    height: 220px;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0.95;
+}
+
+.security-emblem .se-ring {
+    position: absolute;
+    border-radius: 50%;
+    inset: 0;
+}
+.se-ring--outer {
+    border: 2px dashed rgba(var(--am-blue-66-rgb), .45);
+}
+.se-ring--inner {
+    inset: 26px;
+    border: 1.5px dashed rgba(var(--am-green-27-rgb), .45);
+}
+// orbit tracks hold the chips at fixed positions (no rotation).
+.security-emblem .se-orbit {
+    position: absolute;
+    inset: 6px;
+    border-radius: 50%;
+}
+.security-emblem .se-orbit--rev {
+    inset: 32px;
+    transform: rotate(150deg); // offset the second chip so they don't overlap
+}
+.security-emblem .se-dot {
+    position: absolute;
+    top: -16px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 34px;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    font-size: 0.85rem;
+    color: var(--am-slate-100);
+    background-image: var(--am-grad-brand);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .5);
+    box-shadow: 0 4px 12px rgba(var(--am-slate-00-rgb), .35);
+}
+// counter-rotate the offset chip so its icon stays upright.
+.se-orbit--rev .se-dot { transform: translateX(-50%) rotate(-150deg); }
+
+// central shield + lock
+.security-emblem .se-shield {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 96px;
+    height: 96px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background-image: radial-gradient(circle at 50% 35%, rgba(var(--am-blue-66-rgb), .3) 0%, rgba(var(--am-slate-10-rgb), .85) 70%);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .4);
+    box-shadow: 0 0 28px 6px rgba(var(--am-blue-35-rgb), .35), 0 0 52px 10px rgba(var(--am-green-27-rgb), .2);
+}
+.security-emblem .se-shield > .fa-shield-alt {
+    font-size: 3.4rem;
+    background-image: var(--am-grad-brand-bright);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 2px 6px rgba(var(--am-slate-00-rgb), .4));
+}
+.security-emblem .se-shield__lock {
+    position: absolute;
+    font-size: 1.15rem;
+    color: var(--am-slate-100);
+    margin-top: 4px;
+}
+
+// ===== "secure connection" reassurance line under the login button =====
+.login-panel .secure-note {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    margin-top: 1.1rem;
+    font-size: 0.78rem;
+    color: var(--am-slate-59);
+    letter-spacing: 0.01em;
+}
+.login-panel .secure-note strong { color: var(--am-blue-66); font-weight: 600; }
+.login-panel .secure-note .se-pulse-ico { color: var(--am-green-44); }
+
+// Captcha image — soft brand-tinted chip, the same field look as the inputs below it.
+// The BE sends a PNG of see-through paper and dark ink; the page draws that ink as a mask
+// (.captcha-ink) filled with a text colour of the theme, so the glyphs and noise take the
+// theme's colour instead of a CSS-inverted picture. The mask fades out left and right, so the
+// noise of the picture melts into the chip instead of showing as a hard-edged box.
+.login-form #idSvg.captcha-img,
+.my-form #idSvg.captcha-img {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 64px;
+    overflow: hidden;
+    background: linear-gradient(180deg, var(--am-slate-17) 0%, var(--am-slate-12) 100%) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .45) !important;
+    border-radius: 0.2rem; // as .form-control-sm
+}
+// The captcha is injected via jQuery, so it's outside Angular's template —
+// ::ng-deep is required to reach it under emulated view encapsulation.
+// The ink fills the chip's height, so the picture's top and bottom sit on the chip's border.
+.login-form #idSvg.captcha-img ::ng-deep .captcha-ink,
+.my-form #idSvg.captcha-img ::ng-deep .captcha-ink {
+    display: block;
+    height: 100%;
+    aspect-ratio: 240 / 90;
+    background-color: var(--am-slate-83);
+    -webkit-mask-image: var(--captcha-ink), linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+    mask-image: var(--captcha-ink), linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+    user-select: none;
+}
+// Fallback : an <svg> that holds no PNG (drawn as it comes), inverted for the dark page.
+.login-form #idSvg.captcha-img ::ng-deep svg,
+.my-form #idSvg.captcha-img ::ng-deep svg {
+    height: 52px !important;
+    width: auto !important;
+    display: block;
+    filter: invert(1) brightness(1.7) contrast(1.1);
+}
+
+// ===== Responsive — collapse to single column =====
+// Below 992px the branding panel hides and the form panel takes the full width,
+// showing the compact in-card logo instead.
+@media (max-width: 991.98px) {
+    .login-split { flex-direction: column; }
+    .login-brand { display: none; }
+    .login-panel {
+        flex: 0 0 100%;
+        max-width: 100%;
+        min-height: 100vh;
+        padding: 1.5rem;
+    }
+    .login-panel__logo-wrap { display: block; }
+}
+
+@media (max-width: 575.98px) {
+    .login-panel { padding: 0.75rem; }
+    .login-panel .auth-card .card-body { padding: 1rem; }
+    .login-panel__logo { max-width: 150px; }
+}
+
+// ===== LIGHT theme (:host-context matches the ancestor html.LIGHT under emulated encapsulation) =====
+:host-context(html.LIGHT) {
+    .login-form,
+    .my-form {
+        background-color: var(--am-slate-95) !important;
+        background-image:
+            repeating-linear-gradient(135deg, transparent 0 140px, rgba(var(--am-blue-35-rgb), .02) 140px 141px, transparent 141px 320px),
+            radial-gradient(120% 110% at 100% 100%, rgba(var(--am-green-27-rgb), .12) 0%, rgba(var(--am-green-27-rgb), 0) 55%),
+            radial-gradient(120% 110% at 0% 0%, rgba(var(--am-blue-35-rgb), .14) 0%, rgba(var(--am-blue-35-rgb), 0) 55%),
+            var(--am-grad-canvas) !important;
+    }
+
+    // Light branding panel — soft brand wash, dark text.
+    .login-brand {
+        color: var(--am-slate-16);
+        background-image:
+            radial-gradient(90% 80% at 15% 20%, rgba(var(--am-blue-35-rgb), .16) 0%, rgba(var(--am-blue-35-rgb), 0) 60%),
+            radial-gradient(90% 80% at 85% 90%, rgba(var(--am-green-27-rgb), .12) 0%, rgba(var(--am-green-27-rgb), 0) 60%),
+            linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .12) 0%, rgba(var(--am-slate-100-rgb), .3) 50%, rgba(var(--am-green-27-rgb), .1) 100%);
+        border-right: 1px solid rgba(var(--am-blue-35-rgb), .18);
+    }
+    .login-brand::before {
+        background-image:
+            linear-gradient(to right, rgba(var(--am-blue-35-rgb), .08) 1px, transparent 1px),
+            linear-gradient(to bottom, rgba(var(--am-blue-35-rgb), .08) 1px, transparent 1px);
+    }
+    // Light page: the dark theme's wide 16px halo smears over the pale panel — keep it tight and faint.
+    .login-brand__logo,
+    .login-panel__logo {
+        filter: drop-shadow(0 1px 1px rgba(var(--am-blue-14-rgb), .18)) drop-shadow(0 2px 4px rgba(var(--am-blue-14-rgb), .1));
+    }
+    .login-brand__tagline { color: var(--am-slate-17); }
+    .login-brand__subtitle .lbs-word {
+        background-image: var(--am-grad-brand);
+    }
+    .login-brand__features li { color: var(--am-slate-21); }
+    .login-brand__features .feat-sub { color: var(--am-slate-43); }
+    .login-brand__features .feat-runtime {
+        color: var(--am-slate-24);
+        background-color: rgba(var(--am-slate-100-rgb), .7);
+        border-color: rgba(var(--am-blue-35-rgb), .2);
+    }
+
+    // security emblem on light: dimmer rings, white shield disc, brand-blue shield glyph.
+    .se-ring--outer { border-color: rgba(var(--am-blue-35-rgb), .4); }
+    .se-ring--inner { border-color: rgba(var(--am-green-27-rgb), .4); }
+    .security-emblem .se-shield {
+        background-image: radial-gradient(circle at 50% 35%, rgba(var(--am-blue-35-rgb), .14) 0%, rgba(var(--am-slate-100-rgb), .9) 70%);
+        border-color: rgba(var(--am-blue-35-rgb), .3);
+    }
+    .security-emblem .se-shield > .fa-shield-alt {
+        background-image: var(--am-grad-brand);
+    }
+    .security-emblem .se-shield__lock { color: var(--am-blue-35); }
+
+    .login-panel .secure-note { color: var(--am-slate-43); }
+    .login-panel .secure-note strong { color: var(--am-blue-35); }
+    .login-panel .secure-note .se-pulse-ico { color: var(--am-green-27); }
+
+    // LIGHT page: light chip + dark BE glyphs (no inversion needed).
+    #idSvg.captcha-img {
+        background: linear-gradient(180deg, var(--am-slate-100) 0%, var(--am-slate-95) 100%) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .35) !important;
+    }
+    #idSvg.captcha-img ::ng-deep .captcha-ink { background-color: var(--am-slate-21); }
+    #idSvg.captcha-img ::ng-deep svg { filter: none !important; }
+
+    .login-panel .login-label { color: var(--am-slate-21); }
+
+    .auth-card {
+        background-color: rgba(var(--am-slate-100-rgb), .9) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .2) !important;
+        box-shadow: 0 0 0 1px rgba(var(--am-blue-35-rgb), .08), 0 8px 32px rgba(var(--am-blue-14-rgb), .12);
+
+        .card-header {
+            background: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .16) 0%, rgba(var(--am-green-27-rgb), .1) 100%) !important;
+            border-bottom: 1px solid rgba(var(--am-blue-35-rgb), .18);
+            color: var(--am-slate-16) !important;
+        }
+        .col-form-label, label, .login-label, .card-header span { color: var(--am-slate-21) !important; }
+        .form-control {
+            border: 1px solid rgba(var(--am-blue-35-rgb), .3) !important;
+            background: var(--am-slate-100) !important;
+            background-image: none !important;
+            color: var(--am-slate-21) !important;
+        }
+        .form-control::placeholder { color: var(--am-slate-59) !important; }
+        .form-control:focus { border: 1px solid rgba(var(--am-blue-35-rgb), .7) !important; }
+        .input-group-text { border-color: rgba(var(--am-blue-35-rgb), .3) !important; }
+
+        .card-header .fa-user-lock,
+        .card-header .fa-lock,
+        .card-header .fa-moon,
+        .card-header a > i { color: var(--am-blue-35) !important; }
+        .card-header .fa-sun { color: var(--am-amber-44) !important; }
+
+        // login button + captcha reload sit on the brand gradient → keep icons/text WHITE.
+        .login-submit-btn, .login-submit-btn i, .login-submit-btn .text-white,
+        .captcha-reload-btn, .captcha-reload-btn i, .captcha-reload-btn .text-white {
+            color: var(--am-slate-100) !important;
+        }
+    }
+}
+
+// =====================================================================
+// SECOND FACTOR — the verification / enrolment / recovery-code steps that
+// replace the credentials form inside the same auth card.
+// Palette matches the rest of this file: brand blue #0C53A4 + green #00893F.
+// =====================================================================
+
+.mfa-block {
+    margin-bottom: 1rem;
+}
+
+.mfa-intro {
+    font-size: 0.83rem;
+    line-height: 1.5;
+    color: rgba(var(--am-slate-100-rgb), .7);
+    margin-bottom: 0.9rem;
+
+    strong { color: var(--am-slate-100); }
+}
+
+// ---- method switcher (Email / App / Recovery) ----
+.mfa-methods {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 0.9rem;
+}
+
+.mfa-method {
+    flex: 1 1 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 6px;
+    font-size: 0.76rem;
+    border-radius: 6px;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .22);
+    background: rgba(var(--am-blue-35-rgb), .1);
+    color: rgba(var(--am-slate-100-rgb), .65);
+    cursor: pointer;
+    transition: background .18s ease, border-color .18s ease, color .18s ease;
+
+    &:hover {
+        background: rgba(var(--am-blue-35-rgb), .2);
+        color: var(--am-slate-100);
+    }
+
+    &--active {
+        border-color: rgba(var(--am-blue-66-rgb), .75);
+        background: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .55) 0%, rgba(var(--am-green-27-rgb), .35) 100%);
+        color: var(--am-slate-100);
+        box-shadow: 0 0 0 1px rgba(var(--am-blue-66-rgb), .25) inset;
+    }
+}
+
+// ---- the code box: wide tracking so digits are unambiguous ----
+.mfa-code-input {
+    text-align: center;
+    letter-spacing: 6px;
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    font-size: 1.05rem !important;
+    padding-left: 6px; // compensate for the trailing letter-space so text stays centred
+
+    &::placeholder {
+        letter-spacing: 1px;
+        font-size: 0.8rem;
+    }
+}
+
+// ---- QR code for authenticator enrolment ----
+.mfa-qr-wrap {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 0.7rem;
+}
+
+.mfa-qr {
+    padding: 8px;
+    background: var(--am-slate-100); // scanners need the quiet zone to stay light in both themes
+    border-radius: 8px;
+    line-height: 0;
+    box-shadow: 0 2px 10px rgba(var(--am-slate-00-rgb), .28);
+
+    svg {
+        display: block;
+        width: 168px;
+        height: 168px;
+    }
+}
+
+.mfa-secret-toggle {
+    text-align: center;
+    margin-bottom: 0.4rem;
+
+    a {
+        font-size: 0.76rem;
+        color: rgba(var(--am-blue-66-rgb), .9);
+    }
+}
+
+.mfa-secret {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px dashed rgba(var(--am-blue-66-rgb), .35);
+    background: rgba(var(--am-blue-35-rgb), .1);
+
+    &__value {
+        font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+        font-size: 0.78rem;
+        letter-spacing: 1px;
+        color: var(--am-slate-100);
+        word-break: break-all;
+    }
+
+    a { color: rgba(var(--am-amber-69-rgb), .95); }
+}
+
+// ---- resend / expiry row ----
+.mfa-actions {
+    display: flex;
+    align-items: center;
+    margin-top: 0.7rem;
+    font-size: 0.76rem;
+
+    &--center { justify-content: center; }
+
+    &__spacer { flex: 1 1 auto; }
+
+    a {
+        color: rgba(var(--am-blue-66-rgb), .9);
+
+        &:hover { color: var(--am-slate-100); }
+    }
+
+    &__disabled {
+        opacity: 0.45;
+        pointer-events: none;
+    }
+}
+
+.mfa-expiry {
+    color: rgba(var(--am-slate-100-rgb), .45);
+    font-variant-numeric: tabular-nums;
+
+    &--urgent { color: var(--am-amber-69); }
+}
+
+// ---- recovery codes hand-off ----
+.mfa-warning {
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+    padding: 10px 12px;
+    margin-bottom: 0.9rem;
+    border-radius: 6px;
+    border: 1px solid rgba(var(--am-amber-69-rgb), .4);
+    background: rgba(var(--am-amber-69-rgb), .1);
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: rgba(var(--am-slate-100-rgb), .8);
+
+    i { color: var(--am-amber-69); margin-top: 2px; }
+}
+
+.recovery-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+    margin-bottom: 0.8rem;
+}
+
+.recovery-code {
+    padding: 7px 4px;
+    text-align: center;
+    border-radius: 5px;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .2);
+    background: rgba(var(--am-blue-35-rgb), .12);
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    font-size: 0.76rem;
+    letter-spacing: 0.5px;
+    color: var(--am-slate-100);
+    user-select: all; // one click selects a whole code
+}
+
+.recovery-actions {
+    display: flex;
+    gap: 8px;
+
+    .btn { flex: 1 1 0; }
+}
+
+// ---- light theme overrides ----
+html.LIGHT {
+    .mfa-intro {
+        color: var(--am-slate-34);
+
+        strong { color: var(--am-slate-16); }
+    }
+
+    .mfa-method {
+        border-color: rgba(var(--am-blue-35-rgb), .25);
+        background: rgba(var(--am-blue-35-rgb), .06);
+        color: var(--am-slate-34);
+
+        &:hover { color: var(--am-blue-35); background: rgba(var(--am-blue-35-rgb), .1); }
+
+        &--active {
+            border-color: rgba(var(--am-blue-35-rgb), .55);
+            background: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .14) 0%, rgba(var(--am-green-27-rgb), .12) 100%);
+            color: var(--am-blue-35);
+        }
+    }
+
+    .mfa-qr { box-shadow: 0 2px 10px rgba(var(--am-blue-35-rgb), .16); }
+
+    .mfa-secret {
+        border-color: rgba(var(--am-blue-35-rgb), .3);
+        background: rgba(var(--am-blue-35-rgb), .06);
+
+        &__value { color: var(--am-slate-21); }
+
+        a { color: var(--am-amber-38); }
+    }
+
+    .mfa-secret-toggle a,
+    .mfa-actions a { color: var(--am-blue-35); }
+
+    .mfa-actions a:hover { color: var(--am-blue-20); }
+
+    .mfa-expiry {
+        color: var(--am-slate-59);
+
+        &--urgent { color: var(--am-amber-38); }
+    }
+
+    .mfa-warning {
+        background: rgba(var(--am-amber-69-rgb), .16);
+        color: var(--am-slate-34);
+
+        i { color: var(--am-amber-38); }
+    }
+
+    .recovery-code {
+        border-color: rgba(var(--am-blue-35-rgb), .22);
+        background: rgba(var(--am-blue-35-rgb), .06);
+        color: var(--am-slate-21);
+    }
+}

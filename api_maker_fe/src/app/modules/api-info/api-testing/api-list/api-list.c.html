@@ -1,0 +1,488 @@
+<div class="card shadow-sm h-100" id="idApiListPanel">
+    <div class="card-header">
+        <span>
+            <img [src]="'/assets/images/icons/testing.svg' | themeIcon" alt="API Testing" class="fa-fw mr-1">
+            <span [hidden]="maximizeApiTitle">API Testing</span>
+            <span class="text-info font-weight-normal ml-2">{{ maximizeApiTitle }}</span>
+        </span>
+
+        <app-filter-section-in-panel *ngIf="tab"
+                                     [tab]="tab"
+                                     (apiCategoryChanged)="apiCategoryChanged()"
+                                     (testHookChanged)="testHookChanged()">
+        </app-filter-section-in-panel>
+
+        <!-- show/hide response section -->
+        <!--<span (click)="showHideResponseSection()" class="float-right cursor-pointer ml-3" pTooltip="Show/Hide Response Section">
+            <i class="far fa-window-maximize fa-rotate-90 fa-fw align-middle" [ngClass]="{'text-success': !tab.showResponseSection}"></i>
+        </span>-->
+
+        <!-- The header icons sit in one row, in the order they are shown on screen, and "header-icons" puts the same
+             gap between every two of them. -->
+        <div class="float-right header-icons">
+
+            <!-- Sits immediately to the left of the git history icon. -->
+            <app-api-testing-states-btn [noMargin]="true" [fontSize]="'1em'"
+                                        [tab]="tab" [tooltipPosition]="'left'"
+                                        (applyState)="applyTestingState($event)"></app-api-testing-states-btn>
+
+            <!-- The history of whatever the selected tab is showing. "gitHistoryOfTab" is empty for the categories which
+                 are not stored in git on their own. A row which was never saved has no "itemId" nor "guid", and the
+                 button would then be an empty box which still takes a gap of the row, so it is left out too. -->
+            <app-git-history-btn *ngIf="gitHistoryOfTab?.itemId || gitHistoryOfTab?.guid" [noMargin]="true" [fontSize]="'1em'"
+                                 [gitSyncType]="gitHistoryOfTab.gitSyncType" [itemId]="gitHistoryOfTab.itemId"
+                                 [guid]="gitHistoryOfTab.guid" [hookId]="gitHistoryOfTab.hookId" [name]="gitHistoryOfTab.name"
+                                 [tooltipPosition]="'left'"
+                                 [tooltip]="'History of this ' + gitHistoryOfTab.label"></app-git-history-btn>
+
+            <!-- inset code -->
+            <span (click)="insetCode()" (keydown.enter)="insetCode()" role="button" tabindex="0" aria-label="Insert Code"
+                  class="cursor-pointer hdr-ico hdr-ico--blue" sava-no-dbl-click tooltipPosition="left" pTooltip="Insert Code">
+                <i class="fas fa-code fa-fw"></i>
+            </span>
+
+            <!-- Utility class -->
+            <span (click)="showUtilityClassesModal()" (keydown.enter)="showUtilityClassesModal()" role="button" tabindex="0"
+                  aria-label="Show Utility Classes" class="cursor-pointer hdr-ico hdr-ico--violet" sava-no-dbl-click
+                  tooltipPosition="left" pTooltip="Show Utility Classes" id="showutil">
+                <i class="fas fa-toolbox fa-fw"></i>
+            </span>
+
+            <!-- send request -->
+            <span *ngIf="panelState === EPanelState.maximize" (click)="sendRequest(tab)" (keydown.enter)="sendRequest(tab)" role="button"
+                  tabindex="0" class="cursor-pointer hdr-ico hdr-ico--send" tooltipPosition="left" pTooltip="Test API">
+                <i class="fas fa-play fa-fw mr-1"></i> SEND
+            </span>
+
+            <!-- show loading button -->
+            <!--<span *ngIf="showLoadingTypes" class="d-inline-block text-danger">
+                <i class="fas fa-spinner fa-fw fa-spin fa-lg" tooltipPosition="left" pTooltip="Loading types..."></i>
+            </span>-->
+
+            <!-- reload types -->
+            <!--<span (click)="reloadTypes()" class="cursor-pointer" sava-no-dbl-click tooltipPosition="left" pTooltip="Reload types">
+                <i class="fas fa-sync-alt text-info fa-fw"></i>
+            </span>-->
+
+            <!-- The layout of the page : a thin line apart from the tools before it. -->
+            <span class="hdr-ico-sep" aria-hidden="true"></span>
+
+            <!-- Toggle request section : a window with its left half filled. -->
+            <span (click)="toggleRequestTab()" (keydown.enter)="toggleRequestTab()" role="button" tabindex="0"
+                  aria-label="Toggle request panel" class="cursor-pointer hdr-ico" tooltipPosition="left" pTooltip="Toggle request panel">
+                <span class="hdr-pane-glyph hdr-pane-glyph--left"></span>
+            </span>
+
+            <!-- Toggle response section : a window with its right half filled. -->
+            <span (click)="toggleResponseTab()" (keydown.enter)="toggleResponseTab()" role="button" tabindex="0"
+                  aria-label="Toggle response panel" class="cursor-pointer hdr-ico" tooltipPosition="left" pTooltip="Toggle response panel">
+                <span class="hdr-pane-glyph hdr-pane-glyph--right"></span>
+            </span>
+
+            <!-- maximize -->
+            <span *ngIf="panelState === EPanelState.restore" (click)="changePanelState(EPanelState.maximize)"
+                  (keydown.enter)="changePanelState(EPanelState.maximize)" role="button" tabindex="0" aria-label="Maximize"
+                  class="cursor-pointer hdr-ico" tooltipPosition="left" pTooltip="Maximize">
+                <i class="fas fa-expand-alt fa-fw"></i>
+            </span>
+
+            <!-- restore -->
+            <span *ngIf="panelState === EPanelState.maximize" (click)="changePanelState(EPanelState.restore)"
+                  (keydown.enter)="changePanelState(EPanelState.restore)" role="button" tabindex="0" aria-label="Restore"
+                  class="cursor-pointer hdr-ico" tooltipPosition="left" pTooltip="Restore">
+                <i class="fas fa-compress-alt fa-fw"></i>
+            </span>
+
+            <span class="hdr-ico-sep" aria-hidden="true"></span>
+
+            <a aria-label="Read the docs" class="hdr-ico hdr-ico--docs" href="https://docs.apimaker.dev/v4/docs/features/developer-tools.html#api-testing-page" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="docs-logo">
+            </a>
+        </div>
+
+    </div>
+    <div class="card-body p-0 overflow-hidden panel-body-h" *ngIf="tab">
+        <div class="api-list">
+            <div class="pt-2 pl-2 pr-2 overflow-hidden tab-content-h">
+
+                <app-filter-section
+                        [tab]="tab"
+                        [events]="events"
+                        [panelState]="panelState"
+                        (apiList_NgModelChange)="apiList_NgModelChange($event)"
+                        (sendRequest)="sendRequest($event)"
+                        (authDBUsersLoaded)="authDBUsersLoaded($event)"
+                        (addEditDelete)="addUpdateDeleteCuMidSch($event)">
+                </app-filter-section>
+
+                <!-- request payload and response -->
+                <div class="overflow-hidden nameReqResSection_{{tab.id}}">
+
+                    <!-- The request and the response side by side : the line between them is dragged (or moved with the
+                         arrows) to give each its width, double-clicked to put it back in the middle. -->
+                    <div class="row m-0 tab-content-h flex-nowrap req-res" #requestResponse [class.req-res--resizing]="resizingSplit">
+
+                        <!-- request section -->
+                        <div class="p-0 h-100 req-res__pane" [class.d-none]="isRequestCollapsed" [style.flex]="requestFlex">
+                            <div class="overflow-hidden w-100" name="nameRequestParams">
+
+                                <p-tabView [(activeIndex)]="reqActiveIndex" (activeIndexChange)="requestTabSelected()">
+
+                                    <!-- Headers -->
+                                    <!-- if we give [selected]="true" it will conflict with requestTabStrip.selectTab -->
+                                    <p-tabPanel>
+                                        <ng-template pTemplate="header">
+                                            <i class="fab fa-hire-a-helper text-info fa-fw"></i>
+                                            <span class="line-height-1" *ngIf="reqActiveIndex === tabIndexReq.header"> Header</span>
+                                        </ng-template>
+
+                                        <div class="h-100 overflow-hidden">
+                                            <app-param-filler #headerParams *ngIf="tab?.api" [selectedTab]="reqActiveIndex" [tab]="tab" [api]="tab.api"
+                                                              [user_authorizations]="user_authorizations" [tabId]="tab.id"
+                                                              [am_authorizations]="am_authorizations"
+                                                              (bulkEditEvent)="bulkEditEvent(tab.api.headers, headerParams)"
+                                                              [params]="tab.api.headers" [autoAddNew]="tab.api.autoAddHeaders"
+                                                              (userSelected_ValueChange)="userSelected_ValueChange($event)"
+                                                              [projectType]="'AM'"
+                                            ></app-param-filler>
+                                        </div>
+                                    </p-tabPanel>
+
+                                    <!-- Params -->
+                                    <p-tabPanel
+                                            *ngIf="tab.apiCategory.id !== EAPICategory.EVENTS
+                                            && tab.apiCategory.id !== EAPICategory.SCHEDULERS
+                                            && tab.apiCategory.id !== EAPICategory.PROCESS_INITIALIZER
+                                            && tab.apiCategory.id !== EAPICategory.WEB_SOCKET_EVENT_CAN_USER_CONNECT_CODE
+                                            && tab.apiCategory.id !== EAPICategory.MIGRATION_SCRIPT">
+                                        <ng-template pTemplate="header">
+                                            <i class="fas fa-paragraph text-warning fa-fw fa-flip-horizontal"></i>
+                                            <span class="line-height-1" *ngIf="reqActiveIndex === tabIndexReq.params"> Params</span>
+                                        </ng-template>
+
+                                        <div class="h-100 overflow-hidden">
+                                            <app-param-filler #paramsParams *ngIf="tab?.api" [tabId]="tab.id" [selectedTab]="reqActiveIndex"
+                                                              (bulkEditEvent)="bulkEditEvent(tab.api.params, paramsParams)"
+                                                              [tab]="tab" [api]="tab.api" [params]="tab.api.params" [autoAddNew]="tab.api.autoAddParams" [projectType]="'AM'">
+                                            </app-param-filler>
+                                        </div>
+                                    </p-tabPanel>
+
+                                    <!-- Query Params -->
+                                    <p-tabPanel
+                                            *ngIf="tab.apiCategory.id !== EAPICategory.EVENTS
+                                            && tab.apiCategory.id !== EAPICategory.SCHEDULERS
+                                            && tab.apiCategory.id !== EAPICategory.PROCESS_INITIALIZER
+                                            && tab.apiCategory.id !== EAPICategory.WEB_SOCKET_EVENT_CAN_USER_CONNECT_CODE
+                                            && tab.apiCategory.id !== EAPICategory.MIGRATION_SCRIPT">
+                                        <ng-template pTemplate="header">
+                                            <i class="fas fa-paragraph text-warning fa-fw"></i>
+                                            <span class="line-height-1" *ngIf="reqActiveIndex === tabIndexReq.queryParams"> Query Params</span>
+                                        </ng-template>
+                                        <div class="h-100 overflow-hidden">
+                                            <app-param-filler #queryParams *ngIf="tab?.api"
+                                                              [tabId]="tab.id"
+                                                              [selectedTab]="reqActiveIndex"
+                                                              (bulkEditEvent)="bulkEditEvent(tab.api.queryParams, queryParams)"
+                                                              [tab]="tab" [api]="tab.api" [params]="tab.api.queryParams" [autoAddNew]="tab.api.autoAddQueryParams" [projectType]="'AM'">
+                                            </app-param-filler>
+                                        </div>
+                                    </p-tabPanel>
+
+                                    <!-- Body -->
+                                    <p-tabPanel
+                                            *ngIf="tab.apiCategory.id !== EAPICategory.SCHEDULERS
+                                            && tab.apiCategory.id !== EAPICategory.PROCESS_INITIALIZER
+                                            && tab.apiCategory.id !== EAPICategory.WEB_SOCKET_EVENT_CAN_USER_CONNECT_CODE
+                                            && tab.apiCategory.id !== EAPICategory.MIGRATION_SCRIPT">
+                                        <ng-template pTemplate="header">
+                                            <i *ngIf="tab.apiCategory.id !== EAPICategory.EVENTS
+                                                && tab.apiCategory.id !== EAPICategory.SCHEDULERS
+                                                && tab.apiCategory.id !== EAPICategory.PROCESS_INITIALIZER
+                                                && tab.apiCategory.id !== EAPICategory.WEB_SOCKET_EVENT_CAN_USER_CONNECT_CODE
+                                                && tab.apiCategory.id !== EAPICategory.MIGRATION_SCRIPT" data-tour="api-body-tab" class="fas fa-bold text-danger fa-fw"></i>
+                                            <i *ngIf="tab.apiCategory.id === EAPICategory.EVENTS" class="fas fa-bold text-danger fa-fw"></i>
+                                            <span class="line-height-1"
+                                                  *ngIf="tab.apiCategory.id !== EAPICategory.EVENTS && reqActiveIndex === tabIndexReq.body"> Body</span>
+                                            <span class="line-height-1"
+                                                  *ngIf="tab.apiCategory.id === EAPICategory.EVENTS && reqActiveIndex === tabIndexEvent.body"> Event Data</span>
+                                        </ng-template>
+                                        <app-body *ngIf="tab?.api && tab.api.isHavingBody" [tab]="tab" [HOST_PORT]="BE_HOST_PORT"
+                                                  (bulkEditEvent)="bulkEditEventOutFromBody($event)" (testCode)="testCode()"></app-body>
+                                    </p-tabPanel>
+
+                                    <!-- Code -->
+                                    <p-tabPanel>
+                                        <ng-template pTemplate="header">
+                                            <i class="fas fa-terminal text-success fa-fw"></i>
+                                            <!-- the language the code of the API is written in, and the runtime which runs it -->
+                                            <app-code-language-badge *ngIf="tab.api && holdsCode(tab.apiCategory?.id)" class="ml-1"
+                                                                     [language]="tab.api.codeLanguage" [runtime]="tab.api.codeRuntime" [compact]="true" [size]="13" tooltipPosition="bottom"></app-code-language-badge>
+                                            <span class="line-height-1"
+                                                  *ngIf="(tab.apiCategory.id !== EAPICategory.EVENTS && reqActiveIndex === tabIndexReq.code)
+                                                || (tab.apiCategory.id === EAPICategory.EVENTS && reqActiveIndex === tabIndexEvent.code)
+                                                || (tab.apiCategory.id === EAPICategory.SCHEDULERS)
+                                                || (tab.apiCategory.id === EAPICategory.PROCESS_INITIALIZER)
+                                                || (tab.apiCategory.id === EAPICategory.WEB_SOCKET_EVENT_CAN_USER_CONNECT_CODE)
+                                                || (tab.apiCategory.id === EAPICategory.INSTANCE_HOOKS)
+                                                || (tab.apiCategory.id === EAPICategory.DATABASE_HOOKS)
+                                                || (tab.apiCategory.id === EAPICategory.COLLECTION_HOOKS)
+                                                || (tab.apiCategory.id === EAPICategory.MIGRATION_SCRIPT)"> Code</span>
+                                        </ng-template>
+                                        <div class="h-100 overflow-hidden">
+                                            <app-version-man-w *ngIf="tab"
+                                                               [tab]="tab"
+                                                               [hostAndPort]="BE_HOST_PORT"
+                                                               [projectType]="projectType" [docsHostAndPort]="DOCS_HOST_PORT"
+                                                               (saveVersionCode)="saveVersionCode($event)"
+                                                               (insertCodeModelEvent)="showInsertCodeModel($event)"
+                                                               (utilityClassModalClosed)="utilityClassModalClosedNew()"
+                                                               [editorOptionsVersions]="editorOptionsVersions"
+                                                               [modalId]="modalId" [isModel]="true">
+                                            </app-version-man-w>
+
+                                            <div class="pr-2 pt-2 mb-2" *ngIf="tab.api
+                                            && (tab.apiCategory.id === EAPICategory.MIGRATION_SCRIPT
+                                            || tab.apiCategory.id === EAPICategory.INSTANCE_HOOKS
+                                            || tab.apiCategory.id === EAPICategory.DATABASE_HOOKS
+                                            || tab.apiCategory.id === EAPICategory.COLLECTION_HOOKS
+                                            || tab.apiCategory.id === EAPICategory.PROCESS_INITIALIZER
+                                            || tab.apiCategory.id === EAPICategory.TOKEN_GENERATORS)">
+                                                <div class="row m-0">
+                                                    <div class="col-4 p-0"></div>
+                                                    <div class="col-8 pr-1 text-right">
+                                                        <a *ngIf="dbmLastError" href="javascript:;" class="text-danger mr-2" pTooltip="View error" (click)="viewError()">View error</a>
+                                                        <button (click)="showInsertCodeModel(true)" class="btn btn-outline-warning btn-sm mr-1 mt-1px"
+                                                                pTooltip="Insert Code" sava-no-dbl-click type="button">
+                                                            <i class="fas fa-info fa-fw"></i>
+                                                        </button>
+                                                        <button (click)="updateMigrationOrInitializerCode(tab.api)" class="btn btn-outline-success btn-sm mt-1px"
+                                                                pTooltip="Update Code" sava-no-dbl-click type="button">
+                                                            <i class="fas fa-save text-success fa-fw"></i>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <!-- code: monaco editor-->
+                                            <div *ngIf="showsCode(tab)"
+                                                 class="overflow-hidden monaco-code-h">
+                                                <app-monaco-editor [isSchemaEditor]="true"
+                                                                   *ngIf="tab?.api"
+                                                                   (editorGenerated)="editorCodeGenerated(tab, $event)"
+                                                                   [editorOptions]="editorOptionsVersions">
+                                                </app-monaco-editor>
+                                            </div>
+                                        </div>
+                                    </p-tabPanel>
+
+                                    <!-- pre hooks -->
+                                    <p-tabPanel
+                                            *ngIf="!tab.testHook
+                                            && tab.apiCategory.id !== EAPICategory.EVENTS
+                                            && tab.apiCategory.id !== EAPICategory.SCHEDULERS
+                                            && tab.apiCategory.id !== EAPICategory.PROCESS_INITIALIZER
+                                            && tab.apiCategory.id !== EAPICategory.WEB_SOCKET_EVENT_CAN_USER_CONNECT_CODE
+                                            && tab.apiCategory.id !== EAPICategory.INSTANCE_HOOKS
+                                            && tab.apiCategory.id !== EAPICategory.DATABASE_HOOKS
+                                            && tab.apiCategory.id !== EAPICategory.COLLECTION_HOOKS
+                                            && tab.apiCategory.id !== EAPICategory.MIGRATION_SCRIPT">
+                                        <ng-template pTemplate="header">
+                                            <i class="fas fa-anchor text-yellow fa-fw fa-rotate-90"
+                                               [style.color]="(
+                                                       reqActiveIndex !== tabIndexReq?.hooksPre
+                                                       && hooksCountOf(tab, EHookType.PRE_REQUEST, false) > 0
+                                                   ) || (
+                                                       reqActiveIndex === tabIndexReq?.hooksPre
+                                                       && hooksCountOf(tab, EHookType.PRE_REQUEST, true) > 0
+                                                   )">
+                                                    <span [style.top]="reqActiveIndex === tabIndexReq?.hooksPre ? '-80px !important' : '-13px !important'"
+                                                          *ngIf="(reqActiveIndex !== tabIndexReq?.hooksPre
+                                                              && hooksCountOf(tab, EHookType.PRE_REQUEST, false) > 0
+                                                          ) || (
+                                                              reqActiveIndex === tabIndexReq?.hooksPre
+                                                              && hooksCountOf(tab, EHookType.PRE_REQUEST, true) > 0
+                                                          )" class="preHookCounter" role="status">{{ hooksCountOf(tab, EHookType.PRE_REQUEST, reqActiveIndex === tabIndexReq?.hooksPre) }}</span>
+                                            </i>
+                                            <span class="line-height-1" *ngIf="reqActiveIndex === tabIndexReq?.hooksPre"> Pre Hooks</span>
+                                        </ng-template>
+                                        <div class="overflow-hidden">
+                                            <app-hooks [tab]="tab" [events]="events" [hookType]="EHookType.PRE_REQUEST"></app-hooks>
+                                        </div>
+                                    </p-tabPanel>
+
+                                    <!-- post hooks -->
+                                    <p-tabPanel
+                                            *ngIf="!tab.testHook
+                                            && tab.apiCategory.id !== EAPICategory.EVENTS
+                                            && tab.apiCategory.id !== EAPICategory.SCHEDULERS
+                                            && tab.apiCategory.id !== EAPICategory.PROCESS_INITIALIZER
+                                            && tab.apiCategory.id !== EAPICategory.WEB_SOCKET_EVENT_CAN_USER_CONNECT_CODE
+                                            && tab.apiCategory.id !== EAPICategory.INSTANCE_HOOKS
+                                            && tab.apiCategory.id !== EAPICategory.DATABASE_HOOKS
+                                            && tab.apiCategory.id !== EAPICategory.COLLECTION_HOOKS
+                                            && tab.apiCategory.id !== EAPICategory.MIGRATION_SCRIPT">
+                                        <ng-template pTemplate="header">
+                                            <i class="fas fa-anchor text-yellow fa-fw fa-rotate-270"
+                                               [style.color]="(
+                                                   reqActiveIndex !== tabIndexReq?.hooksPost
+                                                   && hooksCountOf(tab, EHookType.POST_REQUEST, false) > 0
+                                                   ) || (
+                                                    reqActiveIndex === tabIndexReq?.hooksPost
+                                                    && hooksCountOf(tab, EHookType.POST_REQUEST, true) > 0
+                                                    )">
+                                                    <span [style.top]="reqActiveIndex === tabIndexReq?.hooksPost ? '80px !important' : '13px !important'"
+                                                          *ngIf="(
+                                                              reqActiveIndex !== tabIndexReq?.hooksPost
+                                                              && hooksCountOf(tab, EHookType.POST_REQUEST, false) > 0
+                                                          ) || (
+                                                              reqActiveIndex === tabIndexReq?.hooksPost
+                                                              && hooksCountOf(tab, EHookType.POST_REQUEST, true) > 0
+                                                          )" class="postHookCounter" role="status">{{ hooksCountOf(tab, EHookType.POST_REQUEST, reqActiveIndex === tabIndexReq?.hooksPost) }}</span>
+                                            </i>
+                                            <span class="line-height-1" *ngIf="reqActiveIndex === tabIndexReq?.hooksPost"> Post Hooks</span>
+                                        </ng-template>
+                                        <div class="overflow-hidden">
+                                            <app-hooks [tab]="tab" [events]="events" [hookType]="EHookType.POST_REQUEST"></app-hooks>
+                                        </div>
+                                    </p-tabPanel>
+
+                                    <!-- Integrations -->
+                                    <p-tabPanel
+                                            *ngIf="!tab.testHook
+                                            && tab.apiCategory.id !== EAPICategory.EVENTS
+                                            && tab.apiCategory.id !== EAPICategory.SCHEDULERS
+                                            && tab.apiCategory.id !== EAPICategory.PROCESS_INITIALIZER
+                                            && tab.apiCategory.id !== EAPICategory.WEB_SOCKET_EVENT_CAN_USER_CONNECT_CODE
+                                            && tab.apiCategory.id !== EAPICategory.INSTANCE_HOOKS
+                                            && tab.apiCategory.id !== EAPICategory.DATABASE_HOOKS
+                                            && tab.apiCategory.id !== EAPICategory.COLLECTION_HOOKS
+                                            && tab.apiCategory.id !== EAPICategory.MIGRATION_SCRIPT">
+                                        <ng-template pTemplate="header">
+                                            <i class="fas fa-code text-info fa-fw"></i>
+                                            <span class="line-height-1" *ngIf="reqActiveIndex === tabIndexReq.integrations"> Integrations</span>
+                                        </ng-template>
+                                        <div class="overflow-hidden">
+                                            <app-integrations #integrationsC *ngIf="tab?.api" [tabData]="tab" [hostAndPort]="BE_HOST_PORT"></app-integrations>
+                                        </div>
+                                    </p-tabPanel>
+                                </p-tabView>
+
+                            </div>
+                        </div>
+
+                        <!-- the line between the request and the response -->
+                        <div *ngIf="!isRequestCollapsed && !isResponseCollapsed" class="req-res__line" role="separator" tabindex="0"
+                             aria-orientation="vertical" aria-label="Resize the request and the response" [attr.aria-valuenow]="requestShare"
+                             (pointerdown)="startSplit($event)" (dblclick)="resetSplit()" (keydown)="splitKey($event)"
+                             title="Drag to resize · double-click : half and half" data-test="request-response-line"></div>
+
+                        <!-- response section -->
+                        <div class="p-0 h-100 req-res__pane req-res__pane--response" #responsePane [class.d-none]="isResponseCollapsed">
+                            <div class="overflow-hidden w-100">
+
+                                <p-tabView [activeIndex]="respActiveIndex" (activeIndexChange)="respActiveIndex = $event; responseTabSelected()">
+
+                                    <!-- Response -->
+                                    <p-tabPanel>
+                                        <ng-template pTemplate="header">
+                                            <span class="line-height-1 d-inline-flex align-items-center" data-test="response-tab">
+                                                <i class="fas fa-reply text-success fa-fw"></i>
+                                                <span class="ml-1" [class.tab-label--hidden]="responseCompact && respActiveIndex !== tabIndexResp.response">Response</span>
+                                                <span *ngIf="responseUnseen" class="g-dot g-dot--on ml-1" aria-label="A new response"></span>
+                                            </span>
+                                        </ng-template>
+
+                                        <div class="h-100 overflow-hidden">
+                                            <app-response class="w-100" [tab]="tab" [pojoGenC]="pojoGenC"
+                                                          [editorOptionsResponse]="editorOptionsResponse">
+                                            </app-response>
+                                        </div>
+                                    </p-tabPanel>
+
+                                    <!-- Logs -->
+                                    <p-tabPanel>
+                                        <ng-template pTemplate="header">
+                                            <span class="line-height-1">
+                                                <i class="fas fa-align-left text-warning fa-fw"></i><span [class.tab-label--hidden]="responseCompact && respActiveIndex !== tabIndexResp.logs"> Logs</span>
+                                            </span>
+                                        </ng-template>
+                                        <app-logs class="w-100" #logsC [tab]="tab" [editorOptionsLogs]="editorOptionsLogs"></app-logs>
+                                    </p-tabPanel>
+
+                                    <!-- Docs -->
+                                    <p-tabPanel>
+                                        <ng-template pTemplate="header">
+                                            <span class="line-height-1">
+                                                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw" style="height: 1.1em; width: auto; vertical-align: -0.18em;"><span [class.tab-label--hidden]="responseCompact && respActiveIndex !== tabIndexResp.docs"> Docs</span>
+                                            </span>
+                                        </ng-template>
+                                        <app-docs-loading class="w-100"
+                                                          *ngIf="tab?.id" [tab]="tab" [frameId]="tab.docsFrameId"
+                                                          [docsHostPort]="DOCS_HOST_PORT">
+                                        </app-docs-loading>
+                                    </p-tabPanel>
+
+                                    <!-- API Docs -->
+                                    <p-tabPanel *ngIf="tab?.apiCategory.id === EAPICategory.CUSTOM_APIS">
+                                        <ng-template pTemplate="header">
+                                            <span class="line-height-1">
+                                                <i class="fas fa-info-circle text-info fa-fw"></i><span [class.tab-label--hidden]="responseCompact && respActiveIndex !== tabIndexResp.apiDocs"> API Docs</span>
+                                            </span>
+                                        </ng-template>
+                                        <app-quill-editor class="w-100" #QuillEditorC [value]="tab?.api?.apiDocs || ''" (textChange)="apiDocsTyped($event)"></app-quill-editor>
+                                    </p-tabPanel>
+
+                                </p-tabView>
+
+                                <p-progressSpinner *ngIf="loading.response" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s">
+                                    <div class="position-relative w-100 h-100">
+                                        <button (click)="unsubscribeFromRequest()" class="btn btn-sm btn-primary request-cancel-button" type="button"><i class="far fa-hand-paper"></i> Cancel</button>
+                                    </div>
+                                </p-progressSpinner>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- todo: isResponseCollapsed can hide right section -->
+                    <!--<p-splitter [panelSizes]="[50, 50]" styleClass="tab-content-h border-0">
+                        <ng-template pTemplate>
+
+                        </ng-template>
+                        <ng-template pTemplate>
+
+                        </ng-template>
+                    </p-splitter>-->
+
+                </div>
+            </div>
+        </div>
+        <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </div>
+</div>
+
+<app-modal-pojo-gen #pojoGenC [HOST_PORT]="BE_HOST_PORT"></app-modal-pojo-gen>
+
+<app-w-hook-form [events]="events"
+                 [hookType]="EHookType.PRE_REQUEST"
+                 [data]="tab?.hookFormData" [tab]="tab"></app-w-hook-form>
+
+<app-w-hook-form [events]="events"
+                 [hookType]="EHookType.POST_REQUEST"
+                 [data]="tab?.hookFormData" [tab]="tab"></app-w-hook-form>
+
+<app-w-bulk-edit-generator #bulkEditGeneratorC></app-w-bulk-edit-generator>
+
+<app-create-schema-form></app-create-schema-form>
+<app-w-fun-man-form #funManFormC [data]="dataItem"></app-w-fun-man-form>
+<app-w-scheduler-man-form #schedulerManFormC [data]="schDataItem"></app-w-scheduler-man-form>
+<app-databases-migration-form #databasesMigrationFormC [data]="dbMDataItem"></app-databases-migration-form>
+<app-process-initializers-form #processInitializersFormC [data]="PIDataItem"></app-process-initializers-form>
+<app-db-token-generator-form #dbTokenGeneratorFormC [data]="tokenGenDataItem"></app-db-token-generator-form>
+<app-custom-token-generator-form #customTokenGeneratorFormC [data]="tokenGenDataItem"></app-custom-token-generator-form>
+<app-insert-code-modal *ngIf="tab?.id" #insertCodeModalC [frameId]="'IdInsertCode'" [modalId]="'IdInsertCodeApiList'" [docsHostPort]="DOCS_HOST_PORT"></app-insert-code-modal>
+<app-monaco-editor-modal #monacoEditorModalC [modalId]="'idMonacoEditorModalInDbM'" [editorOptionsMonacoEditorModal]="editorOptionsMonacoEditorModal" [modalTitle]="'Error info'"></app-monaco-editor-modal>
+<app-utility-classes-modal #utilityClassesModalC [hidden]="!isModelOpen || projectType !== 'AM'"
+                           [modalId]="modalId + 'Layout'" [isModel]="true" [projectType]="projectType"
+                           [hostAndPort]="BE_HOST_PORT" [docsHostAndPort]="DOCS_HOST_PORT" [editorOptionsVersions]="editorOptionsVersions"
+                           (hideUtilityModelEvent)="utilityClassModalIsHidden($event)"></app-utility-classes-modal>

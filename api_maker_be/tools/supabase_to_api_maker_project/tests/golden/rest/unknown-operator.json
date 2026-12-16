@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "PGRST100",
+    "details": "unexpected \"p\" expecting \"not\" or operator (eq, gt, ...)",
+    "hint": null,
+    "message": "\"failed to parse filter (nope.1)\" (line 1, column 1)"
+  },
+  "status": 400
+}

@@ -1,0 +1,132 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><i class="fas fa-headphones-alt text-info fa-fw mr-1"></i> Listeners</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows?.length"
+              [pTooltip]="selectedRows?.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' listeners'" tooltipPosition="right">
+            {{ selectedRows?.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+
+        <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/events/user-created-events-api.html#event-listener" target="_blank">
+            <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px">
+        </a>
+
+        <span *ngIf="!isReadOnly">
+
+            <!-- add -->
+            <span data-tour="listener-add" (click)="add()" *ngIf="eventCenterS.amEvents.selectedEvents.value[0]?._id" class="float-right cursor-pointer ml-3" pTooltip="Add New">
+                <i class="fas fa-plus text-success fa-fw"></i>
+            </span>
+
+            <!-- edit -->
+            <span (click)="edit()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Edit">
+                <i class="fas fa-pencil-alt text-light fa-fw"></i>
+            </span>
+
+            <!-- permanent delete (single or bulk) -->
+            <span (click)="removePermanentDialog()" *ngIf="selectedRows.length >= 1" class="float-right cursor-pointer ml-3" [pTooltip]="selectedRows.length > 1 ? 'Permanent Delete (' + selectedRows.length + ' selected)' : 'Permanent Delete'">
+                <i class="far fa-trash-alt fa-fw text-danger"></i>
+            </span>
+
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div class="h-100">
+            <p-table [selectionMode]="'multiple'"
+                     [metaKeySelection]="true"
+                     [(selection)]="selectedRows"
+                     styleClass="p-datatable-striped g-table"
+                     [dataKey]="gridKey"
+                     [scrollable]="true"
+                     scrollHeight="calc(100vh - 90px)"
+                     (selectionChange)="eventListenerSelected()"
+                     (dblclick)="dblClickListeners()"
+                     [value]="rows">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th style="width: 45px;">
+                            <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                        </th>
+                        <th class="g-col-index" pTooltip="Listeners run top to bottom" tooltipPosition="right">#</th>
+                        <th>Name</th>
+                        <th style="width: 100px;" class="text-center">Timeout</th>
+                        <th style="width: 52px;"></th>
+                        <th style="width: 84px;" class="text-center">Order</th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                    <tr [pSelectableRow]="dataItem">
+                        <td>
+                            <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                        </td>
+                        <td class="g-col-index">
+                            <span class="g-index">{{ rowIndex + 1 }}</span>
+                        </td>
+                        <td>
+                            <div class="g-cell">
+                                <app-code-language-badge class="mr-1" [language]="dataItem.codeLanguage" [runtime]="dataItem.codeRuntime" [compact]="true" [size]="14"></app-code-language-badge><span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                                <i *ngIf="dataItem.name" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.name)" pTooltip="Copy name" tooltipPosition="top"></i>
+                                <span class="g-chips">
+                                    <span *ngIf="dataItem.runOnNativeProcess" class="g-chip g-chip--danger" pTooltip="Runs on the native process" tooltipPosition="top">
+                                        <i class="fas fa-microchip"></i>Native
+                                    </span>
+                                    <span *ngIf="dataItem.versions?.length" class="g-chip g-chip--muted"
+                                          [pTooltip]="dataItem.versions.length + ' version(s)'" tooltipPosition="top">
+                                        <i class="fas fa-code-branch"></i>{{ dataItem.versions.length }}
+                                    </span>
+                                </span>
+                            </div>
+                        </td>
+                        <td class="text-center">
+                            <span *ngIf="dataItem.eventListenerTimeoutInMinutes" class="g-num"
+                                  [pTooltip]="'Killed after ' + dataItem.eventListenerTimeoutInMinutes + ' minute(s)'" tooltipPosition="top">
+                                {{ dataItem.eventListenerTimeoutInMinutes }} min
+                            </span>
+                            <span *ngIf="!dataItem.eventListenerTimeoutInMinutes" class="g-dash" pTooltip="System default" tooltipPosition="top">—</span>
+                        </td>
+                        <td>
+                            <div class="g-actions">
+                                <a *ngIf="dataItem?._id" class="g-action" href="javascript:" [routerLink]="['/api-info/api-testing/testing']" (click)="$event.stopPropagation();" tooltipPosition="left" pTooltip="Test API"
+                                   [queryParams]="{
+                                    at_category: 'EVENTS',
+                                    at_user:this.authCS.getUserId(),
+                                    at_event: this.eventCenterS.amEvents.selectedEvents.value[0]._id,
+                                    at_api: dataItem._id
+                                   }">
+                                    <i class="fas fa-vial"></i>
+                                </a>
+                            </div>
+                        </td>
+                        <!-- both arrows always occupy their slot, disabled at the ends — otherwise the
+                             single remaining button slides across and the column stops reading as a column -->
+                        <td>
+                            <div class="g-actions">
+                                <button class="g-action g-action--muted" [disabled]="rowIndex === 0"
+                                        pTooltip="Move up" tooltipPosition="left"
+                                        (click)="moveS.moveUP($event, rowIndex, rows, selectedRows); saveEventListenersState();">
+                                    <i class="fas fa-arrow-up fa-fw"></i>
+                                </button>
+                                <button class="g-action g-action--muted" [disabled]="rowIndex === rows.length - 1"
+                                        pTooltip="Move down" tooltipPosition="left"
+                                        (click)="moveS.moveDown($event, rowIndex, rows, selectedRows); saveEventListenersState()">
+                                    <i class="fas fa-arrow-down fa-fw"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No event listeners to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+            </p-table>
+
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-w-event-listener-form #eventListenerFormC [data]="data"></app-w-event-listener-form>

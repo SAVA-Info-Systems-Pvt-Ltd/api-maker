@@ -1,0 +1,496 @@
+// =============================================================================
+// CUSTOM APIS : GRID AND TREE AT EVERY WIDTH
+//
+// The card of the Custom APIs grid (custom-api-grid.c.html) and tree (custom-api-tree.c.html) is a size container
+// named `capi`. Its rows read its width, not the width of the window : the same rules work beside an open menu, in a
+// split window and on a phone.
+//
+//   Tree rows                               Grid (the full page only, not the pickers of groups / log profiles)
+//   > 1320  one line, every column           > 1300  every column
+//   ≤ 1320  one line, no details             ≤ 1300  no # and no Details column
+//   ≤ 1100  two lines : name over path,      ≤ 1050  no Access column
+//           access + stats beside them,
+//           details under them
+//   ≤  680  a small card : name and buttons, ≤  700  one small card per API : name and buttons, endpoint, access
+//           endpoint, then the facts                 and details, then speed / calls / data ; the head row keeps
+//                                                    the select-all box and the sort buttons
+//
+// The header : a tree with room shows its view actions (grid view, expand, collapse, clone) as buttons ; a narrow
+// card folds them into the three-dot menu. The speed pill of the header goes first when the header runs short.
+// The WebSocket Events tree (web-socket-events-tree.c.html) puts `g-capi` on its card for the same header.
+// =============================================================================
+
+.g-capi {
+    container-type: inline-size;
+    container-name: capi;
+}
+
+// ── Header ───────────────────────────────────────────────────────────────────
+// `g-capi-narrow` : only when the card is narrow ; `g-capi-wide` : only when it is wide.
+.g-capi .card-header .g-capi-narrow {
+    display: none !important;
+}
+
+// A thin line between the view actions and the actions on the APIs.
+.g-capi .card-header .g-head-sep::before {
+    content: "";
+    display: block;
+    width: 1px;
+    height: 14px;
+    background: var(--g-line);
+}
+
+@container capi (max-width: 760px) {
+    .g-capi .card-header .g-capi-wide {
+        display: none !important;
+    }
+
+    .g-capi .card-header .g-capi-narrow {
+        display: inline-flex !important;
+    }
+}
+
+@container capi (max-width: 400px) {
+    .g-capi .card-header a[aria-label="Read the docs"] {
+        display: none;
+    }
+
+    .g-capi .card-header > span > span.float-right {
+        margin-left: 0.6rem !important;
+    }
+}
+
+// ── Flags beside a name ──────────────────────────────────────────────────────
+// Every flag of an API stays in sight, at every width : the flags which do not fit beside the name go on a line under
+// it and the row grows, instead of dropping out on the hidden second line of `g-chips--fit` (grids.scss).
+.g-capi .g-cell:has(> .g-chips--fit) {
+    flex-wrap: wrap;
+    row-gap: 3px;
+}
+
+.g-capi .g-chips--fit {
+    flex: 0 1 auto;
+    max-width: 100%;
+    max-height: none;
+    row-gap: 3px;
+}
+
+// The logo, the name and its copy button stay together on the first line : a long name ends in an ellipsis there
+// rather than going under the logo, and only the flags wrap. (Room left : the copy button, 0.68rem wide + its gap ;
+// in the grid also the logo of the language, up to 23 px with its runtime + its margin and gap.)
+.g-capi .g-cell:has(> .g-chips--fit) > .g-name {
+    max-width: calc(100% - 20px);
+}
+
+.g-capi .g-cell:has(> .g-chips--fit):has(> app-code-language-badge) > .g-name {
+    max-width: calc(100% - 54px);
+}
+
+// An API without flags : no empty box to push a line under its name.
+.g-capi .g-chips--fit:not(:has(.g-chip)) {
+    display: none;
+}
+
+// ── Tree rows ────────────────────────────────────────────────────────────────
+// The wide row : what the API is (access, details, stats) and its buttons pinned to the right edge.
+.g-capi--tree {
+    .g-node-info,
+    .g-node-acts {
+        display: flex;
+        align-items: center;
+        flex-wrap: nowrap;
+        flex: 0 0 auto;
+        gap: 0.9rem;
+    }
+
+    .g-node-access {
+        width: 140px;
+    }
+
+    .g-node-meta {
+        width: 190px;
+    }
+
+    .g-node-stat--speed {
+        width: 76px;
+    }
+
+    .g-node-stat--calls {
+        width: 106px;
+    }
+
+    .g-node-stat--size {
+        width: 88px;
+    }
+
+    // A folder whose added-up stats do not fit beside its name puts them on a line of their own.
+    .g-folder {
+        flex-wrap: wrap;
+        row-gap: 2px;
+        max-width: 100%;
+    }
+}
+
+// Less room : the details go first, the row stays one line.
+@container capi (max-width: 1320px) {
+    .g-capi--tree .g-node-meta {
+        display: none;
+    }
+}
+
+// Two lines : the name over its endpoint, so both keep a readable width ; access and stats beside them, the details
+// back under the access.
+//
+//   [✓] (logo)  Name  chips                 Public AM-User   ● 3 ms  ▁▃▅ 120  ▮ 2 KB   [log] [test]
+//               POST /path/of/the/api       ⑂ 2  ⏱ 30s  🕓 12 Nov 26
+@container capi (max-width: 1100px) {
+    .g-capi--tree {
+        .g-node {
+            display: grid;
+            grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+            grid-template-areas:
+                "check badge name info acts"
+                "check badge path info acts";
+            column-gap: 0.5rem;
+            row-gap: 1px;
+            padding-top: 3px;
+            padding-bottom: 3px;
+
+            > p-checkbox {
+                grid-area: check;
+                align-self: center;
+            }
+
+            > app-code-language-badge {
+                grid-area: badge;
+                align-self: center;
+            }
+        }
+
+        .g-node-name {
+            grid-area: name;
+        }
+
+        .g-node-path {
+            grid-area: path;
+        }
+
+        .g-node-right {
+            display: contents;
+        }
+
+        .g-node-info {
+            grid-area: info;
+            display: grid;
+            grid-template-columns: 140px auto;
+            grid-template-areas:
+                "access stats"
+                "meta meta";
+            column-gap: 0.9rem;
+            row-gap: 1px;
+            align-items: center;
+        }
+
+        .g-node-access {
+            grid-area: access;
+        }
+
+        .g-node-meta {
+            grid-area: meta;
+            display: flex;
+            width: auto;
+        }
+
+        .g-node-stats {
+            grid-area: stats;
+        }
+
+        .g-node-acts {
+            grid-area: acts;
+            align-self: center;
+            gap: 0.4rem;
+        }
+    }
+}
+
+// A phone : a small card per API. The name and its buttons, the endpoint under the name, then what the API is, on as
+// many lines as it needs. Nested folders indent less, so a deep API keeps its width.
+//
+//   [✓] (logo)  Name  chips              [log] [test]
+//               POST /path/of/the/api
+//               Public AM-User  ⑂ 2  ⏱ 30s
+//               ● 3 ms  ▁▃▅ 120  ▮ 2 KB
+@container capi (max-width: 680px) {
+    .g-capi--tree {
+        .p-tree .p-treenode-children {
+            padding-left: 0.55rem;
+        }
+
+        .g-node {
+            grid-template-columns: auto auto minmax(0, 1fr) auto;
+            grid-template-areas:
+                "check badge name acts"
+                "check badge path path"
+                ". . info info";
+            row-gap: 3px;
+            padding-top: 5px;
+            padding-bottom: 6px;
+
+            > p-checkbox,
+            > app-code-language-badge {
+                align-self: start;
+                margin-top: 2px;
+            }
+        }
+
+        .g-node-info {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px 0.75rem;
+            min-width: 0;
+        }
+
+        .g-node-access,
+        .g-node-meta {
+            width: auto;
+            max-width: 100%;
+        }
+
+        .g-node-meta .g-meta-item:last-child:not(:first-child) {
+            // The date of the last change : the least needed, it goes on a narrow phone.
+            display: none;
+        }
+
+        // The stats of the API on a line of their own, a slot each as wide as what it shows.
+        .g-node-stats {
+            flex: 1 0 100%;
+            gap: 0.9rem;
+
+            > .g-node-stat {
+                width: auto;
+            }
+        }
+
+        // An API never called : no line of three dashes, the card ends with its facts.
+        .g-node-stats:not(:has(.g-stats)) {
+            display: none;
+        }
+
+        .g-folder {
+            padding: 3px 0;
+        }
+    }
+}
+
+// ── Grid : columns on a narrower page ────────────────────────────────────────
+@container capi (max-width: 1300px) {
+    .g-capi--full .g-table {
+        .g-capi-c-index,
+        .g-capi-c-details {
+            display: none;
+        }
+    }
+}
+
+@container capi (max-width: 1050px) {
+    .g-capi--full .g-table {
+        .g-capi-c-access {
+            display: none;
+        }
+    }
+}
+
+// ── Grid : one small card per API on a phone ─────────────────────────────────
+//
+//   [✓]  (logo) Name  chips                  [log] [test]
+//        POST /path/of/the/api
+//        ACCESS            DETAILS
+//        Public AM-User    ⑂ 2  ⏱ 30s
+//        SPEED     CALLS       DATA
+//        ● 3 ms    ▁▃▅ 120     ▮ 2 KB
+//
+// The head row keeps the select-all box on the left and the three sort buttons on the right, as pills.
+@container capi (max-width: 700px) {
+    .g-capi--full .g-table {
+        .p-datatable-table {
+            display: block;
+            width: 100%;
+            table-layout: auto;
+        }
+
+        .p-datatable-thead,
+        .p-datatable-tbody {
+            display: block;
+        }
+
+        // ── the head row : select all + sort pills
+        .p-datatable-thead > tr {
+            display: flex;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.3rem 0.6rem;
+            border-bottom: 1px solid var(--g-line);
+            background: var(--surface-card);
+        }
+
+        .p-datatable-thead > tr > th {
+            display: none;
+        }
+
+        .p-datatable-thead > tr > th.g-capi-c-check {
+            display: flex;
+            align-items: center;
+            width: auto !important;
+            padding: 0 !important;
+            border: 0 !important;
+            background: transparent !important;
+        }
+
+        .p-datatable-thead > tr > th.g-capi-c-speed,
+        .p-datatable-thead > tr > th.g-capi-c-calls,
+        .p-datatable-thead > tr > th.g-capi-c-size {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.25rem;
+            width: auto !important;
+            height: 22px;
+            padding: 0 0.6rem !important;
+            border: 1px solid var(--g-line) !important;
+            border-radius: 999px;
+            background: var(--g-fill) !important;
+        }
+
+        .p-datatable-thead > tr > th.g-capi-c-speed {
+            margin-left: auto;
+        }
+
+        .p-datatable-thead > tr > th.p-highlight {
+            border-color: var(--g-blue) !important;
+            color: var(--g-blue);
+        }
+
+        // ── a row : a small card
+        .p-datatable-tbody > tr {
+            display: grid;
+            grid-template-columns: 26px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+            grid-template-areas:
+                "check name   name    name    acts"
+                "check endp   endp    endp    endp"
+                "check access access  details details"
+                "check speed  calls   size    size";
+            column-gap: 0.6rem;
+            row-gap: 5px;
+            padding: 0.55rem 0.6rem 0.6rem;
+            border-bottom: 1px solid var(--g-line);
+        }
+
+        .p-datatable-tbody > tr > td {
+            display: flex;
+            align-items: center;
+            min-width: 0;
+            width: auto !important;
+            padding: 0 !important;
+            border: 0 !important;
+        }
+
+        .p-datatable-tbody > tr > td.g-capi-c-check {
+            grid-area: check;
+            align-items: flex-start;
+            padding-top: 1px !important;
+        }
+
+        .p-datatable-tbody > tr > td.g-capi-c-index {
+            display: none;
+        }
+
+        .p-datatable-tbody > tr > td.g-capi-c-name {
+            grid-area: name;
+        }
+
+        .p-datatable-tbody > tr > td.g-capi-c-endpoint {
+            grid-area: endp;
+        }
+
+        .p-datatable-tbody > tr > td > .g-cell {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        // The access tokens and the details wrap inside the card rather than being cut.
+        .p-datatable-tbody > tr > td .g-access,
+        .p-datatable-tbody > tr > td .g-meta {
+            flex-wrap: wrap;
+            row-gap: 3px;
+        }
+
+        // Every column the access, details and stats were : back in the card, under a small label of its own.
+        .p-datatable-tbody > tr > td.g-capi-c-access,
+        .p-datatable-tbody > tr > td.g-capi-c-details {
+            display: flex;
+        }
+
+        .p-datatable-tbody > tr > td.g-capi-c-access {
+            grid-area: access;
+        }
+
+        .p-datatable-tbody > tr > td.g-capi-c-details {
+            grid-area: details;
+        }
+
+        .p-datatable-tbody > tr > td.g-capi-c-speed {
+            grid-area: speed;
+        }
+
+        .p-datatable-tbody > tr > td.g-capi-c-calls {
+            grid-area: calls;
+        }
+
+        .p-datatable-tbody > tr > td.g-capi-c-size {
+            grid-area: size;
+        }
+
+        .p-datatable-tbody > tr > td[data-label] {
+            flex-direction: column;
+            align-items: flex-start;
+            justify-content: flex-start;
+            gap: 1px;
+            margin-top: 2px;
+        }
+
+        .p-datatable-tbody > tr > td[data-label]::before {
+            content: attr(data-label);
+            color: var(--g-faint);
+            font-size: 0.56rem;
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            line-height: 1.4;
+            text-transform: uppercase;
+        }
+
+        .p-datatable-tbody > tr > td[data-label] > * {
+            max-width: 100%;
+        }
+
+        // An API never called : no line of three dashes, the card ends with its access and details.
+        .p-datatable-tbody > tr:not(:has(.g-stats)) > td.g-capi-c-speed,
+        .p-datatable-tbody > tr:not(:has(.g-stats)) > td.g-capi-c-calls,
+        .p-datatable-tbody > tr:not(:has(.g-stats)) > td.g-capi-c-size {
+            display: none;
+        }
+
+        .p-datatable-tbody > tr > td.g-capi-c-acts {
+            grid-area: acts;
+            align-self: start;
+        }
+
+        // The row of "No custom APIs to show." is not a card.
+        .p-datatable-tbody > tr.g-capi-empty-row {
+            display: block;
+            border-bottom: 0;
+
+            > td {
+                display: block;
+            }
+        }
+    }
+}

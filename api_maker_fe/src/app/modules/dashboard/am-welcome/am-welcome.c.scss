@@ -1,0 +1,1203 @@
+/* ════════════════════════════════════════════════════════════════════════
+   Welcome dashboard — the five sections of the website, side by side.
+
+   greeting · search · docs links
+   ┌───────────┐┌────────┐┌────────┐┌────────┐┌────────┐   a soft light of the colour of the section at the top
+   │◆ Develop… ││◆ Test… ││◆ Depl… ││◆ Secu… ││◆ Main… │   icon · title · count
+   │ ▣ large   ││ ▣      ││ ▣      ││ ▣      ││ ▣      │   the most used pages : large, with their description
+   │ ▣ large   ││ ▣      ││ ▣      ││ ▣      ││ ▣      │
+   │ ▤ list ▤  ││ ▤ list ││ ▤ list ││ ▤ list ││ ▤ list │   the other ones : a list on a recessed shelf
+   └───────────┘└────────┘└────────┘└────────┘└────────┘
+   website · deprecated pages · keyboard hints
+
+   One colour per section, the ones of the website : Development cyan (brand), Testing deep green, Deployment orange,
+   Security violet, Maintenance dark yellow. Development has the most pages : its column is wider and its list
+   takes two columns. The heads of the five columns are one row of the grid (subgrid), so the large pages
+   start on the same line ; the lists end on the same line.
+
+   Under 1280px the page is another view : the five sections are tabs, one section at a
+   time, and every page is a row with its description (see "Small window" at the end).
+   ════════════════════════════════════════════════════════════════════════ */
+
+:host {
+    display: block;
+
+    /* ── Sizes : fluid with the window height, from a small laptop to a large monitor ── */
+    --d-gap: clamp(10px, 1.7vh, 18px);         /* between the columns, the greeting and the bottom row */
+    --d-pad: clamp(11px, 1.5vh, 15px);         /* inside a column */
+    --d-in: clamp(6px, .9vh, 9px);             /* between the large pages of a column */
+    --d-box: clamp(34px, 4.8vh, 46px);         /* box of the icon of a large page */
+    --d-row: clamp(28px, 3.6vh, 35px);         /* height of an entry of a list */
+    --d-label: clamp(13px, 1.7vh, 14.5px);     /* name of a large page */
+    --d-ctl: clamp(34px, 5.2vh, 42px);         /* height of the search box and of the links next to it */
+    --d-top: clamp(10px, 2.2vh, 22px);         /* space over the page */
+
+    /* ── Colours (dark). The LIGHT block at the end re-points them. ── */
+    --d-text: var(--am-slate-95);
+    --d-text-2: var(--am-slate-74);
+    --d-text-3: var(--am-slate-59);
+    --d-panel-bg: linear-gradient(170deg, rgba(var(--am-slate-17-rgb), .6) 0%, rgba(var(--am-slate-10-rgb), .66) 100%);
+    --d-panel-border: rgba(var(--am-slate-100-rgb), .09);
+    --d-panel-shadow: 0 22px 44px -24px rgba(var(--am-slate-00-rgb), .7), inset 0 1px 0 rgba(var(--am-slate-100-rgb), .07);
+    --d-tile-bg: rgba(var(--am-slate-100-rgb), .035);
+    --d-tile-border: rgba(var(--am-slate-100-rgb), .08);
+    --d-tile-shadow: inset 0 1px 0 rgba(var(--am-slate-100-rgb), .05);
+    --d-well-bg: rgba(var(--am-slate-00-rgb), .24);
+    --d-well-border: rgba(var(--am-slate-100-rgb), .06);
+    --d-on-accent: var(--am-slate-07);          /* glyph on an accent filled mark */
+    /* behind every icon (column chip, box of a large page) : the standard brand colours, the same in every column
+       (user, 13 Dec : no section colour behind icons ; as the chips of the top bar) */
+    --d-ico-a: var(--am-blue-60-rgb);
+    --d-ico-b: var(--am-accent-44-rgb);
+    --d-glow: .11;                              /* strength of the light under the top of a column */
+    --d-tint: .1;                               /* strength of the accent wash of a hovered page */
+    --d-sheen: .07;                             /* light which sweeps over a large page under the pointer */
+    --d-bar-bg: rgba(var(--am-slate-10-rgb), .94);   /* bar of the tabs, over the rows which scroll under it */
+    --d-field: var(--am-slate-10);              /* search field */
+    --d-field-line: .5;                         /* strength of the gradient hairline around it */
+
+    /* accent of whatever sits outside the columns (links, deprecated row) */
+    --acc: var(--am-blue-66-rgb);
+    --acc2: var(--am-accent-52-rgb);
+}
+
+/* One colour per section (and per tab of the small view), the ones of the website : --acc leads, --acc2 is where its gradients end. */
+.dash-panel--development, .dash-tab--development { --acc: var(--am-cyan-53-rgb); --acc2: var(--am-azure-66-rgb); }
+.dash-panel--testing, .dash-tab--testing { --acc: var(--am-green-44-rgb); --acc2: var(--am-green-33-rgb); }
+.dash-panel--deployment, .dash-tab--deployment { --acc: var(--am-orange-62-rgb); --acc2: var(--am-amber-52-rgb); }
+.dash-panel--security, .dash-tab--security { --acc: var(--am-violet-75-rgb); --acc2: var(--am-violet-57-rgb); }
+.dash-panel--maintenance, .dash-tab--maintenance { --acc: var(--am-amber-39-rgb); --acc2: var(--am-amber-36-rgb); }
+
+/* ── Page frame ─────────────────────────────────────────────────────────── */
+.dash {
+    box-sizing: border-box;
+    height: calc(100vh - 44px);                 /* the navbar is 44px */
+    max-width: 1760px;
+    margin: 0 auto;
+    padding: var(--d-top) clamp(14px, 2vw, 32px);
+    display: flex;
+    flex-direction: column;
+    gap: var(--d-gap);
+    overflow: auto;                             /* a short window scrolls instead of crushing the columns */
+    color: var(--d-text);
+
+    > * { flex: none; }
+}
+
+@keyframes dash-rise {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
+}
+
+/* the large pages come in one after the other ; `translate`, so the lift of a hovered page (`transform`) stays free */
+@keyframes dash-pop {
+    from { opacity: 0; translate: 0 10px; }
+    to { opacity: 1; translate: none; }
+}
+
+.dash-hero,
+.dash-panel,
+.dash-foot {
+    animation: dash-rise .5s cubic-bezier(.2, .7, .2, 1) both;
+}
+
+/* ── Greeting · search · links ──────────────────────────────────────────── */
+.dash-hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 480px) minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(12px, 2vw, 28px);
+}
+
+.dash-hello {
+    min-width: 0;
+
+    &__title {
+        margin: 0;
+        font-size: clamp(18px, 2.9vh, 25px) !important;   /* beat the global heading sizes */
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: -.01em;
+        color: var(--d-text);
+        text-shadow: none;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    &__name {
+        background-image: linear-gradient(90deg, var(--am-blue-77) 0%, var(--am-accent-65) 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+    &__sub {
+        margin: 2px 0 0;
+        font-size: 12.5px;
+        line-height: 1.4;
+        color: var(--d-text-3);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+.dash-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: var(--d-ctl);
+    padding: 0 10px 0 14px;
+    border-radius: 13px;
+    /* brand blue -> green hairline : the field is painted on the padding box, the gradient on the border box */
+    border: 1px solid transparent;
+    background:
+        linear-gradient(var(--d-field), var(--d-field)) padding-box,
+        linear-gradient(90deg, rgba(var(--am-blue-66-rgb), var(--d-field-line)) 0%, rgba(var(--am-accent-52-rgb), var(--d-field-line)) 100%) border-box;
+    box-shadow: 0 10px 26px -14px rgba(var(--am-slate-00-rgb), .7);
+    transition: box-shadow .15s ease;
+
+    &:focus-within {
+        --d-field-line: .95;
+        box-shadow: 0 0 0 3px rgba(var(--am-blue-66-rgb), .16),
+                    0 10px 30px -10px rgba(var(--am-blue-60-rgb), .55);
+    }
+    &--none,
+    &--none:focus-within {
+        background:
+            linear-gradient(var(--d-field), var(--d-field)) padding-box,
+            linear-gradient(rgba(var(--am-amber-56-rgb), .7), rgba(var(--am-amber-56-rgb), .7)) border-box;
+    }
+
+    &__icon { color: var(--am-blue-66); font-size: 14px; }
+
+    &__input {
+        flex: 1;
+        min-width: 0;
+        border: none;
+        outline: none;
+        background: transparent;
+        color: var(--d-text);
+        font-size: 14px;
+        line-height: 1.4;
+        padding: 0;
+        margin: 0;
+
+        &::placeholder { color: var(--d-text-3); }
+    }
+
+    &__count {
+        flex: 0 0 auto;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--d-text-2);
+        white-space: nowrap;
+    }
+    &--none &__count { color: var(--am-amber-62); }
+
+    &__clear {
+        flex: 0 0 auto;
+        width: 22px;
+        height: 22px;
+        border: none;
+        border-radius: 50%;
+        background: rgba(var(--am-slate-100-rgb), .08);
+        color: var(--d-text-2);
+        cursor: pointer;
+        font-size: 11px;
+        padding: 0;
+        line-height: 1;
+
+        &:hover { color: var(--d-text); background: rgba(var(--am-slate-100-rgb), .16); }
+    }
+}
+
+/* Key cap (⌘K, ↵, esc, arrows). */
+.dash-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border: 1px solid rgba(var(--am-slate-74-rgb), .3);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    background: rgba(var(--am-slate-100-rgb), .04);
+    color: var(--d-text-2);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.dash-links {
+    justify-self: end;
+    display: flex;
+    gap: 8px;
+    min-width: 0;
+}
+
+.dash-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: var(--d-ctl);
+    padding: 0 14px;
+    border-radius: 13px;
+    border: 1px solid var(--d-tile-border);
+    background: var(--d-tile-bg);
+    box-shadow: var(--d-tile-shadow);
+    color: var(--d-text-2);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: color .15s ease, border-color .15s ease, background .15s ease, transform .15s ease, opacity .2s ease;
+
+    &__ico {
+        font-size: 14px;
+        background-image: linear-gradient(135deg, var(--am-blue-77) 0%, var(--am-accent-65) 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+
+    &:hover,
+    &:focus-visible,
+    &.is-active {
+        color: var(--d-text);
+        border-color: rgba(var(--acc), .55);
+        background: linear-gradient(135deg, rgba(var(--acc), var(--d-tint)) 0%, rgba(var(--acc2), calc(var(--d-tint) * .6)) 100%);
+        transform: translateY(-1px);
+        text-decoration: none;
+        outline: none;
+    }
+}
+
+/* "opens in a new tab" mark */
+.dash-ext {
+    flex: 0 0 auto;
+    font-size: 9px;
+    opacity: .55;
+}
+
+/* ── The five columns ───────────────────────────────────────────────────── */
+/* Two rows for all five : the heads, then the bodies. Every column is a subgrid of both, so the
+   large pages of every column start on one line whatever the length of the line under a title,
+   and the columns end together (the list of a shorter column takes the room left). */
+.dash-bento {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) repeat(4, minmax(0, 1fr));
+    grid-template-rows: auto auto;
+    column-gap: var(--d-gap);
+}
+
+.dash-panel {
+    position: relative;
+    min-width: 0;
+    grid-row: span 2;
+    display: grid;
+    grid-template-rows: subgrid;
+    row-gap: clamp(10px, 1.5vh, 14px);
+    padding: var(--d-pad);
+    border-radius: 20px;
+    border: 1px solid var(--d-panel-border);
+    background: var(--d-panel-bg);
+    backdrop-filter: blur(16px) saturate(125%);
+    -webkit-backdrop-filter: blur(16px) saturate(125%);
+    box-shadow: var(--d-panel-shadow);
+    overflow: hidden;
+
+    /* the columns rise one after the other, left to right */
+    &:nth-child(1) { animation-delay: .04s; }
+    &:nth-child(2) { animation-delay: .09s; }
+    &:nth-child(3) { animation-delay: .14s; }
+    &:nth-child(4) { animation-delay: .19s; }
+    &:nth-child(5) { animation-delay: .24s; }
+
+    /* light of the section, falling from the top edge */
+    &::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(95% 42% at 50% 0%, rgba(var(--acc), var(--d-glow)) 0%, rgba(var(--acc), 0) 72%);
+        transition: opacity .2s ease;
+    }
+
+    /* light which follows the pointer (--mx / --my are written by the component) */
+    &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(360px circle at var(--mx, 50%) var(--my, 0px), rgba(var(--acc), .06) 0%, rgba(var(--acc), 0) 68%);
+        opacity: 0;
+        transition: opacity .3s ease;
+    }
+    &:hover::after { opacity: 1; }
+
+    > * {
+        position: relative;
+        z-index: 1;
+        min-width: 0;
+    }
+
+    /* icon · title · count */
+    &__head {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas: "chip title count";
+        align-items: center;
+        align-content: start;
+        column-gap: clamp(9px, .7vw, 12px);
+        transition: opacity .2s ease;
+    }
+    &__chip {
+        grid-area: chip;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: clamp(30px, 4.3vh, 37px);
+        height: clamp(30px, 4.3vh, 37px);
+        border-radius: 11px;
+        background: var(--am-grad-brand);
+        color: var(--am-slate-100);
+        font-size: clamp(12px, 1.8vh, 15px);
+        box-shadow: 0 6px 14px -8px rgba(var(--am-blue-35-rgb), .4), inset 0 1px 0 rgba(var(--am-slate-100-rgb), .25);
+    }
+    &__title {
+        grid-area: title;
+        min-width: 0;
+        margin: 0;
+        font-size: clamp(14.5px, 2vh, 16.5px) !important;   /* beat the global heading sizes */
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: .005em;
+        color: var(--d-text);
+        text-shadow: none;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    &__count {
+        grid-area: count;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 24px;
+        height: 20px;
+        padding: 0 7px;
+        border-radius: 999px;
+        border: 1px solid rgba(var(--acc), .28);
+        background: rgba(var(--acc), .1);
+        color: rgb(var(--acc));
+        font-size: 11px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        line-height: 1;
+    }
+    &__body {
+        display: flex;
+        flex-direction: column;
+        gap: clamp(9px, 1.3vh, 13px);
+        min-height: 0;
+    }
+
+    &__tiles {
+        display: flex;
+        flex-direction: column;
+        gap: var(--d-in);
+    }
+
+    /* the other pages : a recessed shelf under the large ones, down to the bottom of the column */
+    &__more {
+        flex: 1 1 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 4px;
+        border-radius: 13px;
+        border: 1px solid var(--d-well-border);
+        background: var(--d-well-bg);
+    }
+
+    /* Development has the most pages : its list reads in two columns, top to bottom, a little closer */
+    &--development &__more {
+        display: block;
+        columns: 2;
+        column-gap: 4px;
+
+        > .dash-row {
+            gap: 7px;
+            margin-bottom: 2px;
+            padding: 0 7px;
+            break-inside: avoid;
+        }
+        .dash-row__ico { width: calc(var(--d-ico) * 1.12); }
+    }
+}
+
+/* ── A large page : icon in a box of the colour of the section, name, what it is for ── */
+.dash-tile {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: clamp(10px, .75vw, 13px);
+    min-width: 0;
+    --d-tile-px: clamp(10px, .8vw, 13px);       /* room on the sides */
+    --d-new-w: 28px;                            /* width of the "new" mark : the first line of the name stops before it */
+    padding: clamp(8px, 1.1vh, 11px) var(--d-tile-px);
+    border-radius: 14px;
+    border: 1px solid rgba(var(--acc), .14);
+    background:
+        linear-gradient(125deg, rgba(var(--acc), .07) 0%, rgba(var(--acc2), .03) 62%, rgba(var(--acc2), 0) 100%),
+        var(--d-tile-bg);
+    box-shadow: var(--d-tile-shadow);
+    color: var(--d-text);
+    text-decoration: none;
+    overflow: hidden;
+    animation: dash-pop .45s cubic-bezier(.2, .7, .2, 1) backwards;
+    animation-delay: calc(.16s + var(--i, 0) * .05s);
+    transition: transform .16s ease, border-color .16s ease, background .16s ease, box-shadow .16s ease, opacity .2s ease, filter .2s ease;
+
+    /* a light which sweeps over the page under the pointer */
+    &::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: linear-gradient(105deg, rgba(var(--am-slate-100-rgb), 0) 30%, rgba(var(--am-slate-100-rgb), var(--d-sheen)) 50%, rgba(var(--am-slate-100-rgb), 0) 70%);
+        transform: translateX(-110%);
+        transition: transform .7s cubic-bezier(.2, .7, .2, 1);
+    }
+
+    &__ico {
+        --d-ico: calc(var(--d-box) * .58);
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: var(--d-box);
+        height: var(--d-box);
+        border-radius: 12px;
+        border: 1px solid rgba(var(--d-ico-a), .2);
+        background: linear-gradient(145deg, rgba(var(--d-ico-a), .16) 0%, rgba(var(--d-ico-b), .04) 100%);
+        box-shadow: inset 0 1px 0 rgba(var(--am-slate-100-rgb), .1), 0 6px 14px -9px rgba(var(--d-ico-a), .3);
+        transition: transform .22s cubic-bezier(.2, .7, .2, 1.4);
+    }
+
+    &__text {
+        flex: 1 1 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+    }
+
+    /* the "new" mark : a filled tag in the top right corner of the card */
+    > .dash-new {
+        position: absolute;
+        z-index: 1;
+        top: 7px;
+        right: 7px;
+        width: var(--d-new-w);
+        padding: 2px 0;
+        border: none;
+        text-align: center;
+        background: linear-gradient(135deg, rgb(var(--acc)) 0%, rgb(var(--acc2)) 100%);
+        color: var(--d-on-accent);
+        font-size: 7.5px;
+        letter-spacing: .07em;
+        box-shadow: 0 3px 8px -2px rgba(var(--acc), .3);
+    }
+
+    /* the name : whole words on two lines at most */
+    &__name {
+        font-size: var(--d-label);
+        font-weight: 700;
+        line-height: 1.22;
+        color: var(--d-text);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        overflow-wrap: break-word;
+
+        .dash-ext { margin-left: 5px; vertical-align: 1px; }
+    }
+
+    /* with the "new" mark : the first line of the name stops before it, the second one has the whole width */
+    &--new &__name {
+        display: block;
+        max-height: calc(2 * 1.22em);
+
+        &::before {
+            content: "";
+            float: right;
+            width: calc(7px + var(--d-new-w) + 4px - var(--d-tile-px));   /* the mark sits 7px from the edge */
+            height: 1em;
+        }
+    }
+
+    &__desc {
+        font-size: clamp(11.5px, 1.5vh, 12.5px);
+        font-weight: 400;
+        line-height: 1.35;
+        color: var(--d-text-2);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+
+    &:hover,
+    &:focus-visible,
+    &.is-active {
+        transform: translateY(-2px);
+        border-color: rgba(var(--acc), .42);
+        background:
+            linear-gradient(125deg, rgba(var(--acc), calc(var(--d-tint) + .06)) 0%, rgba(var(--acc2), calc(var(--d-tint) * .45)) 100%),
+            var(--d-tile-bg);
+        box-shadow: inset 0 1px 0 rgba(var(--am-slate-100-rgb), .12),
+                    0 14px 28px -14px rgba(var(--acc), .38);
+        color: var(--d-text);
+        text-decoration: none;
+        outline: none;
+
+        &::before { transform: translateX(110%); }
+        .dash-tile__ico { transform: scale(1.06); }
+    }
+    &:focus-visible,
+    &.is-active {
+        box-shadow: 0 0 0 2px rgba(var(--acc), .45), 0 14px 28px -14px rgba(var(--acc), .38);
+    }
+}
+
+/* Icons : every SVG is normalised to the same HEIGHT (the dominant size cue) with a capped
+   width, since their aspect ratios differ a lot; the widest ones get a higher cap. */
+.dash-tile__ico,
+.dash-row__ico {
+    img {
+        height: var(--d-ico);
+        width: auto;
+        max-width: calc(var(--d-ico) * 1.2);
+        object-fit: contain;
+    }
+    img.dash-ico--wide-md { max-width: calc(var(--d-ico) * 1.32); }
+    img.dash-ico--wide-lg { max-width: calc(var(--d-ico) * 1.45); }
+    img.dash-ico--wide-xl { height: calc(var(--d-ico) * .9); max-width: calc(var(--d-ico) * 1.6); }
+}
+
+/* Font Awesome glyph used as a page icon : same footprint as the SVGs, brand gradient. */
+.dash-fa {
+    font-size: calc(var(--d-ico) * .9);
+    line-height: 1;
+    background-image: linear-gradient(135deg, var(--am-blue-66) 0%, var(--am-bridge-41) 50%, var(--am-accent-44) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+}
+
+/* "new" mark : a small tag in the colour of the section, in the top right corner of a large page, at the end of a row */
+.dash-new {
+    display: inline-block;
+    flex: 0 0 auto;
+    padding: 2px 6px;
+    border-radius: 999px;
+    border: 1px solid rgba(var(--acc), .36);
+    background: rgba(var(--acc), .13);
+    color: rgb(var(--acc));
+    font-size: 8.5px;
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+/* A new version of the engine : a small dot on the corner of the icon of Upgrade Engine. Calm green, it never moves. */
+.dash-tile__ico,
+.dash-row__ico { position: relative; }
+.dash-dot {
+    position: absolute;
+    top: -2px;
+    right: -4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--am-green-44);
+    box-shadow: 0 0 0 2px var(--d-field);
+    pointer-events: none;
+}
+
+/* ↵ on the match which Enter opens */
+.dash-enter {
+    position: absolute;
+    right: 7px;
+    bottom: 7px;
+    border-color: rgba(var(--acc), .7);
+    background: rgba(var(--acc), .2);
+    color: var(--d-text);
+}
+
+/* ── An entry of a list ─────────────────────────────────────────────────── */
+.dash-row {
+    --d-ico: clamp(15px, 2.1vh, 18px);
+
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    height: var(--d-row);
+    padding: 0 9px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    color: var(--d-text-2);
+    font-size: clamp(12px, 1.6vh, 13px);
+    font-weight: 600;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: color .15s ease, background .15s ease, border-color .15s ease, opacity .2s ease, filter .2s ease;
+
+    &__ico {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: calc(var(--d-ico) * 1.25);
+        transition: transform .2s cubic-bezier(.2, .7, .2, 1.4);
+    }
+    &__label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* the "new" mark and the ↵ go to the end of the row ; a row with the mark keeps the same gap after its icon
+       (every name of a list starts on one line), only the room before the mark is a little smaller, so its name fits */
+    .dash-new,
+    .dash-enter { margin-left: auto; }
+    .dash-new { padding: 2px 4px; letter-spacing: .04em; }
+    &:has(.dash-new) .dash-row__label { margin-right: -3px; }
+    .dash-new ~ .dash-enter { margin-left: 0; }
+
+    &:hover,
+    &:focus-visible,
+    &.is-active {
+        color: var(--d-text);
+        border-color: rgba(var(--acc), .45);
+        background: linear-gradient(135deg, rgba(var(--acc), var(--d-tint)) 0%, rgba(var(--acc2), calc(var(--d-tint) * .5)) 100%);
+        text-decoration: none;
+        outline: none;
+
+        .dash-row__ico { transform: scale(1.12); }
+    }
+
+    .dash-enter {
+        position: static;
+        height: 16px;
+        min-width: 16px;
+        padding: 0 4px;
+    }
+}
+
+/* ── Bottom row : website · deprecated pages · keyboard hints ───────────── */
+.dash-foot {
+    margin-top: auto;                           /* the bottom of the window, however short the columns */
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--d-text-3);
+    animation-delay: .3s;
+}
+
+/* Product website : muted text, lights up on hover, the out-arrow slides in. */
+.dash-site {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px 3px 8px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    color: var(--d-text-3);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    line-height: 1.5;
+    white-space: nowrap;
+    text-decoration: none;
+    opacity: .8;
+    transition: color .15s ease, border-color .15s ease, background .15s ease, opacity .15s ease;
+
+    &__ico { font-size: 11px; opacity: .8; }
+    &__out {
+        font-size: 9px;
+        opacity: 0;
+        transform: translate(-3px, 2px);
+        transition: opacity .15s ease, transform .15s ease;
+    }
+
+    &:hover,
+    &:focus-visible {
+        opacity: 1;
+        color: var(--d-text);
+        border-color: rgba(var(--am-slate-74-rgb), .32);
+        background: rgba(var(--am-slate-100-rgb), .05);
+        text-decoration: none;
+        outline: none;
+
+        .dash-site__out { opacity: .8; transform: none; }
+    }
+}
+
+.dash-old {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+
+    &__label {
+        margin-right: 4px;
+        white-space: nowrap;
+
+        > i { margin-right: 4px; font-size: 11px; }
+    }
+    &__note { opacity: .75; }
+
+    &__item {
+        padding: 2px 10px;
+        border-radius: 999px;
+        border: 1px dashed rgba(var(--am-slate-74-rgb), .32);
+        color: var(--d-text-3);
+        font-size: 11.5px;
+        font-weight: 600;
+        line-height: 1.5;
+        white-space: nowrap;
+        text-decoration: none;
+        transition: color .15s ease, border-color .15s ease, background .15s ease, opacity .2s ease;
+
+        &:hover,
+        &:focus-visible,
+        &.is-active {
+            color: var(--d-text);
+            border-style: solid;
+            border-color: rgba(var(--am-slate-74-rgb), .6);
+            background: rgba(var(--am-slate-100-rgb), .06);
+            text-decoration: none;
+            outline: none;
+        }
+    }
+}
+
+.dash-keys {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-left: auto;
+    white-space: nowrap;
+
+    > span {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+    }
+    .dash-kbd {
+        height: 18px;
+        min-width: 18px;
+        padding: 0 5px;
+        font-size: 10.5px;
+    }
+}
+
+/* ── Search on : the pages which do not match fade, the matches stay lit ── */
+.dash--searching {
+    .is-dim {
+        opacity: .26;
+        filter: saturate(.2);
+    }
+    .is-quiet .dash-panel__head { opacity: .4; }
+    .is-quiet::before { opacity: .35; }
+}
+
+/* ── Window sizes ───────────────────────────────────────────────────────── */
+/* Short window : the greeting loses its second line. */
+@media (max-height: 640px) {
+    .dash-hello__sub { display: none; }
+}
+
+@media (min-width: 1280px) and (max-width: 1299.98px) {
+    /* the links (tour, docs, learn) take the room they need, the search the rest : they never lie over each other */
+    .dash-hero { grid-template-columns: minmax(0, 1fr) minmax(200px, 380px) auto; }
+}
+@media (max-width: 1320px) {
+    .dash-old__note { display: none; }
+}
+/* Narrow columns : a little less room around the words, and a little more width for the two lists of Development. */
+@media (min-width: 1280px) and (max-width: 1439.98px) {
+    :host {
+        --d-label: clamp(13px, 1.7vh, 13.5px);
+        --d-box: clamp(34px, 4.8vh, 40px);
+    }
+    .dash-bento {
+        grid-template-columns: minmax(0, 1.75fr) repeat(4, minmax(0, 1fr));
+        column-gap: min(var(--d-gap), 14px);
+    }
+    .dash-panel { --d-pad: 10px; }
+    .dash-tile { --d-tile-px: 9px; gap: 9px; }
+    .dash-row {
+        --d-ico: clamp(15px, 2.1vh, 16px);
+        gap: 7px;
+        padding: 0 7px;
+        font-size: 12px;
+
+        .dash-new { padding: 2px 3px; font-size: 8px; letter-spacing: .02em; }
+        &:has(.dash-new) .dash-row__label { margin-right: -2px; }
+    }
+}
+
+/* Large monitor : everything a little larger, and three lines for what a large page is for. */
+@media (min-width: 1536px) and (min-height: 940px) {
+    :host {
+        --d-box: clamp(44px, 4.9vh, 54px);
+        --d-row: clamp(34px, 3.7vh, 41px);
+        --d-label: clamp(14.5px, 1.55vh, 16px);
+        --d-in: clamp(8px, .95vh, 12px);
+    }
+    .dash-tile { padding-block: clamp(11px, 1.2vh, 15px); }
+    .dash-tile__desc {
+        font-size: clamp(12.5px, 1.3vh, 13.5px);
+        -webkit-line-clamp: 3;
+    }
+    .dash-row {
+        --d-ico: clamp(17px, 1.85vh, 20px);
+        font-size: clamp(13px, 1.35vh, 14px);
+    }
+    .dash-panel__chip {
+        width: clamp(36px, 3.9vh, 42px);
+        height: clamp(36px, 3.9vh, 42px);
+        font-size: clamp(15px, 1.6vh, 17px);
+    }
+    .dash-panel__title { font-size: clamp(16.5px, 1.75vh, 18.5px) !important; }
+}
+
+/* Tall window : the greeting and the columns sit in the middle of the height, the bottom row stays at the bottom. */
+@media (min-width: 1280px) and (min-height: 1000px) {
+    .dash-hero { margin-top: auto; }
+}
+
+/* ── Small window : another view ────────────────────────────────────────── */
+/* Under 1280px the five columns do not fit side by side. The page becomes an app list :
+     greeting · search · links (a row you swipe)
+     [ Development | Testing | Deployment | Security | Maintenance ]   the tabs : one section at a time
+     icon  Name                       NEW                               one row for every page, with
+           what the page is for                                       its description
+   A search lists the matches of every section (tabs aside), the pages which do not match are gone. */
+.dash-tabs { display: none; }
+.dash-tab__short { display: none; }
+
+@media (max-width: 1279.98px) {
+    .dash {
+        --d-gap: 12px;
+        --d-pad: 14px;
+        --d-in: 8px;
+        --d-box: 44px;
+    }
+
+    .dash-hero { grid-template-columns: minmax(0, 1fr) auto; }
+    .dash-search { grid-column: 1 / -1; grid-row: 2; }
+
+    /* the tabs : the five sections, always in sight under the search */
+    .dash-tabs {
+        position: sticky;
+        top: calc(-1 * var(--d-top));      /* the bar stops at the edge of the page, not under the padding */
+        z-index: 5;
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 6px;
+        padding: 6px;
+        border-radius: 16px;
+        border: 1px solid var(--d-panel-border);
+        background: var(--d-bar-bg);
+        backdrop-filter: blur(16px) saturate(125%);
+        -webkit-backdrop-filter: blur(16px) saturate(125%);
+        box-shadow: var(--d-panel-shadow);
+    }
+    .dash--searching .dash-tabs { display: none; }
+
+    .dash-tab {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-width: 0;
+        height: 42px;
+        padding: 0 8px;
+        border-radius: 11px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--d-text-2);
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.1;
+        cursor: pointer;
+        transition: color .15s ease, background .15s ease, border-color .15s ease;
+
+        &__ico { flex: 0 0 auto; font-size: 14px; color: rgb(var(--acc)); }
+        &__label,
+        &__short {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        &:hover { color: var(--d-text); background: rgba(var(--acc), var(--d-tint)); }
+        &:focus-visible { outline: none; border-color: rgba(var(--acc), .7); }
+        &.is-on {
+            color: var(--d-on-accent);
+            background: linear-gradient(135deg, rgb(var(--acc)) 0%, rgb(var(--acc2)) 100%);
+            box-shadow: 0 6px 16px -6px rgba(var(--acc), .7), inset 0 1px 0 rgba(var(--am-slate-100-rgb), .3);
+            .dash-tab__ico { color: inherit; }
+        }
+    }
+
+    /* one section at a time ; a search shows every section which has a match */
+    .dash-bento {
+        display: flex;
+        flex-direction: column;
+        gap: var(--d-gap);
+    }
+    .dash-panel {
+        display: none;
+        flex-direction: column;
+        gap: 14px;
+        border-radius: 18px;
+
+        &.is-current { display: flex; }
+    }
+    .dash--searching .dash-panel { display: flex; }
+    .dash--searching .dash-panel.is-quiet { display: none; }
+    .dash--searching .is-dim { display: none; }
+    .dash--searching .dash-panel__more:not(:has(.dash-row:not(.is-dim))) { display: none; }
+
+    /* the large pages : rows of 280px or more, as many to a line as the width holds (one on a phone) */
+    .dash-panel__tiles {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+        gap: var(--d-in);
+    }
+    .dash-tile { min-height: 66px; }
+
+    /* the other pages : a plain list under them, as many to a line as the width holds */
+    .dash-panel__more,
+    .dash-panel--development .dash-panel__more {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+        gap: 2px;
+        columns: auto;
+
+        > .dash-row { margin-bottom: 0; }
+    }
+    .dash-row {
+        gap: 10px;
+        height: 40px;
+        padding: 0 12px;
+        font-size: 13px;
+    }
+
+    .dash-foot { flex-wrap: wrap; }
+    .dash-old { flex-wrap: wrap; }
+    .dash-keys { display: none; }
+}
+
+/* Phone : one column. The greeting, the search and the links each get a line (the links swipe sideways). */
+@media (max-width: 699.98px) {
+    .dash-hero { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .dash-search { grid-row: auto; }
+    .dash-search .dash-kbd { display: none; }
+    .dash-links {
+        justify-self: stretch;
+        overflow-x: auto;
+        scrollbar-width: none;
+        margin: 0 calc(-1 * clamp(14px, 2vw, 32px));
+        padding: 0 clamp(14px, 2vw, 32px);
+
+        &::-webkit-scrollbar { display: none; }
+    }
+    .dash-link { flex: 0 0 auto; }
+
+    /* the label goes under the icon, in its short form : five tabs in a phone width */
+    .dash-tabs { gap: 4px; padding: 5px; }
+    .dash-tab {
+        flex-direction: column;
+        gap: 4px;
+        height: 52px;
+        padding: 0 2px;
+        font-size: 11px;
+
+        &__ico { font-size: 15px; }
+        &__label { display: none; }
+        &__short { display: block; }
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dash-hero,
+    .dash-panel,
+    .dash-tile,
+    .dash-foot { animation: none; }
+    .dash-tile,
+    .dash-tile::before,
+    .dash-tile__ico,
+    .dash-row__ico,
+    .dash-link { transition: none; }
+    .dash-tile::before { display: none; }
+    .dash-tile:hover,
+    .dash-tile:focus-visible,
+    .dash-tile.is-active,
+    .dash-link:hover { transform: none; }
+    .dash-tile:hover .dash-tile__ico,
+    .dash-row:hover .dash-row__ico { transform: none; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   LIGHT theme : white glass on the light canvas, deeper accents for contrast.
+   ════════════════════════════════════════════════════════════════════════ */
+:host-context(html.LIGHT) {
+    --d-text: var(--am-slate-16);
+    --d-text-2: var(--am-slate-34);
+    --d-text-3: var(--am-slate-51);
+    --d-panel-bg: linear-gradient(170deg, rgba(var(--am-slate-100-rgb), .9) 0%, rgba(var(--am-slate-100-rgb), .7) 100%);
+    --d-panel-border: rgba(var(--am-blue-35-rgb), .14);
+    --d-panel-shadow: 0 20px 40px -26px rgba(var(--am-blue-14-rgb), .38), inset 0 1px 0 rgba(var(--am-slate-100-rgb), .9);
+    --d-tile-bg: rgba(var(--am-slate-100-rgb), .8);
+    --d-tile-border: rgba(var(--am-blue-35-rgb), .13);
+    --d-tile-shadow: 0 1px 2px rgba(var(--am-blue-14-rgb), .05);
+    --d-well-bg: rgba(var(--am-blue-35-rgb), .04);
+    --d-well-border: rgba(var(--am-blue-35-rgb), .1);
+    --d-on-accent: var(--am-slate-100);
+    --d-ico-a: var(--am-blue-35-rgb);
+    --d-ico-b: var(--am-accent-27-rgb);
+    --d-glow: .1;
+    --d-tint: .09;
+    --d-sheen: .55;
+    --d-bar-bg: rgba(var(--am-slate-100-rgb), .94);
+    --d-field: var(--am-slate-100);
+    --acc: var(--am-blue-35-rgb);
+    --acc2: var(--am-accent-27-rgb);
+
+    .dash-panel--development, .dash-tab--development { --acc: var(--am-cyan-41-rgb); --acc2: var(--am-azure-35-rgb); }
+    .dash-panel--testing, .dash-tab--testing { --acc: var(--am-green-27-rgb); --acc2: var(--am-green-18-rgb); }
+    .dash-panel--deployment, .dash-tab--deployment { --acc: var(--am-orange-38-rgb); --acc2: var(--am-amber-42-rgb); }
+    .dash-panel--security, .dash-tab--security { --acc: var(--am-violet-44-rgb); --acc2: var(--am-violet-47-rgb); }
+    .dash-panel--maintenance, .dash-tab--maintenance { --acc: var(--am-amber-36-rgb); --acc2: var(--am-amber-28-rgb); }
+
+    .dash-hello__name,
+    .dash-link__ico { background-image: var(--am-grad-brand-h); }
+
+    .dash-search {
+        background:
+            linear-gradient(var(--d-field), var(--d-field)) padding-box,
+            linear-gradient(90deg, rgba(var(--am-blue-35-rgb), var(--d-field-line)) 0%, rgba(var(--am-accent-27-rgb), var(--d-field-line)) 100%) border-box;
+        box-shadow: 0 8px 22px -14px rgba(var(--am-blue-14-rgb), .35);
+
+        &:focus-within {
+            box-shadow: 0 0 0 3px rgba(var(--am-blue-35-rgb), .12), 0 10px 26px -14px rgba(var(--am-blue-35-rgb), .45);
+        }
+        &--none,
+        &--none:focus-within {
+            background:
+                linear-gradient(var(--d-field), var(--d-field)) padding-box,
+                linear-gradient(rgba(var(--am-orange-44-rgb), .7), rgba(var(--am-orange-44-rgb), .7)) border-box;
+        }
+        &--none .dash-search__count { color: var(--am-orange-38); }
+
+        &__icon { color: var(--am-blue-35); }
+        &__clear {
+            background: rgba(var(--am-blue-35-rgb), .08);
+            &:hover { background: rgba(var(--am-blue-35-rgb), .16); }
+        }
+    }
+
+    .dash-kbd {
+        border-color: rgba(var(--am-blue-35-rgb), .22);
+        background: rgba(var(--am-slate-100-rgb), .7);
+    }
+
+    .dash-panel__chip { box-shadow: 0 7px 16px -7px rgba(var(--am-blue-35-rgb), .6), inset 0 1px 0 rgba(var(--am-slate-100-rgb), .3); }
+    .dash-panel::after { background: radial-gradient(360px circle at var(--mx, 50%) var(--my, 0px), rgba(var(--acc), .11) 0%, rgba(var(--acc), 0) 68%); }
+    .dash-tile > .dash-new { box-shadow: 0 3px 8px -2px rgba(var(--acc), .7); }
+    .dash-panel__count {
+        border-color: rgba(var(--acc), .22);
+        background: rgba(var(--acc), .07);
+    }
+
+    .dash-tile {
+        border-color: rgba(var(--acc), .16);
+        background:
+            linear-gradient(125deg, rgba(var(--acc), .08) 0%, rgba(var(--acc2), .02) 62%, rgba(var(--acc2), 0) 100%),
+            var(--d-tile-bg);
+
+        &__ico {
+            border-color: rgba(var(--d-ico-a), .22);
+            background: linear-gradient(145deg, rgba(var(--d-ico-a), .15) 0%, rgba(var(--d-ico-b), .04) 100%);
+            box-shadow: inset 0 1px 0 rgba(var(--am-slate-100-rgb), .8), 0 6px 14px -10px rgba(var(--d-ico-a), .55);
+        }
+
+        &:hover,
+        &:focus-visible,
+        &.is-active {
+            border-color: rgba(var(--acc), .45);
+            background:
+                linear-gradient(125deg, rgba(var(--acc), calc(var(--d-tint) + .03)) 0%, rgba(var(--acc2), calc(var(--d-tint) * .4)) 100%),
+                var(--d-tile-bg);
+            box-shadow: 0 14px 24px -16px rgba(var(--acc), .7);
+        }
+        &:focus-visible,
+        &.is-active {
+            box-shadow: 0 0 0 2px rgba(var(--acc), .4), 0 14px 24px -16px rgba(var(--acc), .7);
+        }
+    }
+
+    .dash-row .dash-new {
+        border-color: rgba(var(--acc), .28);
+        background: rgba(var(--acc), .08);
+    }
+
+    .dash-fa { background-image: linear-gradient(135deg, var(--am-blue-35) 0%, var(--am-bridge-23) 50%, var(--am-accent-27) 100%); }
+
+    .dash-site:hover,
+    .dash-site:focus-visible {
+        border-color: rgba(var(--am-slate-51-rgb), .4);
+        background: rgba(var(--am-blue-35-rgb), .06);
+    }
+
+    .dash-old__item {
+        border-color: rgba(var(--am-slate-51-rgb), .4);
+
+        &:hover,
+        &:focus-visible,
+        &.is-active {
+            border-color: rgba(var(--am-slate-43-rgb), .7);
+            background: rgba(var(--am-blue-35-rgb), .06);
+        }
+    }
+}
+
+/* Flat colours (Appearance page) : the bar of the tabs is solid, so the rows which scroll under it never show through
+   once its blur is gone. */
+:host-context(html.am-flat) {
+    --d-bar-bg: var(--am-slate-10);
+}
+
+:host-context(html.am-flat.LIGHT) {
+    --d-bar-bg: var(--am-slate-100);
+}

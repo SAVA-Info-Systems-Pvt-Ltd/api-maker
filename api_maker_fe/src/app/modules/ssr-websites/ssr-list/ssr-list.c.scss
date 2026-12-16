@@ -1,0 +1,26 @@
+.sw-page { padding: 4px; height: calc(100vh - 44px); display: flex; flex-direction: column; }
+.sw-list-card { flex: 1 1 auto; min-height: 0; }
+.sw-list-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 14px; }
+/* The filter of the header : as high as its line. */
+.sw-filter { position: relative; }
+.sw-filter > i { position: absolute; left: 7px; top: 50%; transform: translateY(-50%); font-size: 10px; color: var(--content-tertiary); pointer-events: none; }
+.sw-filter > input { width: 200px; height: 21px; padding: 0 6px 0 22px; border-radius: 5px; border: 1px solid var(--sw-card-border); background: var(--surface-2); color: var(--content-primary); font-size: 11.5px; font-weight: 400; outline: none; }
+.sw-filter > input:focus { border-color: rgba(var(--sw-accent-rgb), .6); }
+.sw-switch { display: inline-flex; }
+
+.sw-welcome h4 { margin: 4px 0 0; color: var(--content-primary); font-weight: 700; }
+.sw-welcome p { max-width: 620px; line-height: 1.6; margin: 0 0 6px; }
+
+.sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.sw-site { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 10px; border: 1px solid var(--sw-card-border); background: var(--surface-2); cursor: pointer; transition: border-color .12s, transform .12s, box-shadow .12s; }
+.sw-site:hover { border-color: rgba(var(--sw-accent-rgb), .5); transform: translateY(-1px); box-shadow: 0 6px 18px var(--sw-shadow); }
+.sw-site-top { display: flex; align-items: center; gap: 10px; }
+.sw-site-icon { flex: 0 0 38px; height: 38px; display: grid; place-items: center; border-radius: 9px; color: var(--content-on-brand); background-image: var(--am-grad-brand); font-size: 15px; }
+.sw-site-names { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sw-site-title { font-weight: 700; color: var(--content-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sw-site-url { font-size: 11.5px; color: var(--content-link); }
+.sw-site-description { margin: 0; font-size: 12.5px; color: var(--content-secondary); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 37px; }
+.sw-site-facts { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11.5px; color: var(--content-tertiary); }
+.sw-site-facts i { margin-right: 3px; opacity: .8; }
+.sw-site-actions { display: flex; align-items: center; gap: 6px; padding-top: 8px; border-top: 1px solid var(--sw-hairline); }
+.sw-spacer { flex: 1; }

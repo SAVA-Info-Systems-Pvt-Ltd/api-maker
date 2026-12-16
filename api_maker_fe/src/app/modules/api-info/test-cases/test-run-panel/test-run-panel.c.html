@@ -1,0 +1,135 @@
+<section class="tc-card rp-card">
+    <header class="tc-head">
+        <span class="tc-head-title">
+            <i class="fas fa-flask" style="color: var(--content-link);"></i>
+            <span>Run</span>
+            <span class="tc-pill" [ngClass]="stateClass()"><i class="dot"></i>{{ stateLabel() }}</span>
+        </span>
+        <span class="tc-tools">
+            <button type="button" class="tc-primary-btn stop" *ngIf="isRunning" (click)="testRunS.cancel()" pTooltip="Stop after the file which is running" tooltipPosition="bottom"><i class="fas fa-stop"></i> Cancel</button>
+            <button type="button" class="tc-primary-btn" *ngIf="!isRunning" (click)="runAll.emit()" pTooltip="Run every test case of the account" tooltipPosition="bottom"><i class="fas fa-play"></i> Run all</button>
+        </span>
+    </header>
+
+    <!-- state : progress bar and counts -->
+    <div class="rp-state" *ngIf="view?.runId || isRunning">
+        <div class="rp-state-row">
+            <span class="rp-state-text">
+                <ng-container *ngIf="isRunning && view.total">Test <b>{{ view.done }}</b> of <b>{{ view.total }}</b> · {{ liveCounts.filesDone }} of {{ liveCounts.files }} files</ng-container>
+                <ng-container *ngIf="isRunning && !view.total">Planning the run…</ng-container>
+                <ng-container *ngIf="!isRunning && view.summary"><b>{{ view.summary.total }}</b> test{{ view.summary.total === 1 ? '' : 's' }} in <b>{{ view.summary.testCases }}</b> file{{ view.summary.testCases === 1 ? '' : 's' }} · {{ duration(view.durationMS) }}</ng-container>
+                <ng-container *ngIf="!isRunning && !view.summary && view.error">{{ view.error }}</ng-container>
+            </span>
+            <span class="tc-muted" style="font-size: 11px; white-space: nowrap;" *ngIf="view.finishedAt && !isRunning">{{ view.finishedAt | date: 'MMM d, h:mm a' }}</span>
+        </div>
+        <div class="rp-bar" [pTooltip]="percent + ' %'" tooltipPosition="bottom">
+            <span class="ok" [style.width.%]="view.total ? (liveCounts.passed / view.total) * 100 : (view.status === ETestRunStatus.PASSED ? 100 : 0)"></span>
+            <span class="ko" [style.width.%]="view.total ? (liveCounts.failed / view.total) * 100 : (view.status === ETestRunStatus.FAILED ? 100 : 0)"></span>
+            <span class="go" *ngIf="isRunning" [style.width.%]="view.total ? (100 - percent) : 100"></span>
+        </div>
+        <div class="rp-counts">
+            <span class="pass"><b>{{ liveCounts.passed }}</b> passed</span>
+            <span class="fail" *ngIf="liveCounts.failed"><b>{{ liveCounts.failed }}</b> failed</span>
+            <span *ngIf="view.summary?.testCasesFailed"><b>{{ view.summary.testCasesFailed }}</b> file{{ view.summary.testCasesFailed === 1 ? '' : 's' }} failed</span>
+            <span *ngIf="view.coverage"><i class="fas fa-bullseye" style="font-size: 10px;"></i> <b>{{ view.coverage.totals.percent }} %</b> covered</span>
+        </div>
+    </div>
+
+    <div class="rp-tabs" *ngIf="view?.runId">
+        <div class="dlg-seg dlg-seg--tabs rp-seg" role="tablist" aria-label="What the run shows">
+            <button type="button" class="dlg-seg__btn" role="tab" [class.on]="tab === 'results'" [class.is-on]="tab === 'results'" [attr.aria-selected]="tab === 'results'" (click)="setTab('results')"><i class="fas fa-list-ul"></i> Results<span class="dlg-seg__count" *ngIf="view.files.length">{{ view.files.length }}</span></button>
+            <button type="button" class="dlg-seg__btn" role="tab" [class.on]="tab === 'coverage'" [class.is-on]="tab === 'coverage'" [attr.aria-selected]="tab === 'coverage'" (click)="setTab('coverage')" [disabled]="!view.coverage" [pTooltip]="view.coverage ? '' : 'This run collected no coverage'" tooltipPosition="bottom"><i class="fas fa-chart-bar"></i> Coverage<span class="dlg-seg__count" *ngIf="view.coverage">{{ view.coverage.files.length }}</span></button>
+        </div>
+        <ng-container *ngIf="!isRunning">
+            <button type="button" class="tc-icon-btn danger rp-clear" *ngIf="tab === 'coverage' && view.coverage" (click)="clear.emit('coverage')" pTooltip="Clear the coverage of this run, its results stay" tooltipPosition="bottom"><i class="far fa-trash-alt"></i> Clear coverage</button>
+            <button type="button" class="tc-icon-btn danger rp-clear" *ngIf="tab !== 'coverage' || !view.coverage" (click)="clear.emit('run')" pTooltip="Clear the results and the coverage of this run" tooltipPosition="bottom"><i class="far fa-trash-alt"></i> Clear results</button>
+        </ng-container>
+    </div>
+
+    <!-- results -->
+    <div class="rp-list" *ngIf="tab === 'results' || !view?.coverage">
+        <div class="rp-empty" *ngIf="!view?.runId && !isRunning">
+            <div class="icon"><i class="fas fa-flask"></i></div>
+            <div class="t">No run yet</div>
+            <div>Run a test case with the play button next to it, or every test case with <b>Run all</b>. The results and the coverage show here, and in the terminal with <code>npm run test</code>.</div>
+        </div>
+        <div class="rp-empty" *ngIf="view?.isPartial && isRunning && !view.files.length">
+            <div class="icon"><i class="fas fa-circle-notch fa-spin"></i></div>
+            <div class="t">A run is going on</div>
+            <div>It was started before this page opened : its files show as they finish.</div>
+        </div>
+        <div class="rp-empty" *ngIf="view?.runId && !isRunning && !view.files.length && !view.error">
+            <div class="icon"><i class="fas fa-filter"></i></div>
+            <div class="t">Nothing to run</div>
+            <div>No test case matched this run.</div>
+        </div>
+
+        <div class="rp-file" *ngFor="let file of view?.files; trackBy: trackByFile" [class.selected]="file._id === selectedId">
+            <div class="rp-file-head" (click)="onFileClick(file)">
+                <i class="fas fa-chevron-right rp-caret" [class.open]="file.open" (click)="toggleFile(file, $event)"></i>
+                <span class="rp-mark" [ngClass]="'st-' + file.state">
+                    <i class="fas fa-check" *ngIf="file.state === 'passed'"></i>
+                    <i class="fas fa-times" *ngIf="file.state === 'failed'"></i>
+                    <i class="fas fa-circle-notch fa-spin" *ngIf="file.state === 'running'"></i>
+                    <i class="fas fa-minus" *ngIf="file.state === 'skipped'"></i>
+                </span>
+                <app-code-language-badge *ngIf="written[file._id]" class="rp-file-lang" [language]="written[file._id].codeLanguage" [runtime]="written[file._id].codeRuntime"
+                                         [compact]="true" [size]="14" tooltipPosition="left"></app-code-language-badge>
+                <span class="rp-file-name">{{ file.name }}<small *ngIf="file.target">{{ file.target }}</small></span>
+                <span class="rp-file-meta" [class.fail]="file.state === 'failed'">{{ fileMeta(file) }}</span>
+            </div>
+            <div class="rp-file-error" *ngIf="file.open && file.planError">{{ file.planError }}</div>
+            <div class="rp-tests" *ngIf="file.open && file.smallTests.length">
+                <ng-container *ngFor="let test of file.smallTests">
+                    <div class="rp-test" [ngClass]="test.state" (click)="onTestClick(file, test)" [pTooltip]="test.state === 'failed' ? 'Show what was expected and what came' : ''" tooltipPosition="left">
+                        <span class="rp-mark" [ngClass]="'st-' + test.state">
+                            <i class="fas fa-check" *ngIf="test.state === 'passed'"></i>
+                            <i class="fas fa-times" *ngIf="test.state === 'failed'"></i>
+                        </span>
+                        <span class="rp-test-name">{{ test.name }}</span>
+                        <span class="rp-mocks" *ngIf="test.result?.codeMocks?.length" [pTooltip]="'Mocks in the code : ' + test.result.codeMocks.join(', ')" tooltipPosition="left">{{ test.result.codeMocks.length }} mock{{ test.result.codeMocks.length === 1 ? '' : 's' }}</span>
+                        <span class="rp-test-ms" *ngIf="test.result?.durationMS !== undefined" [class.slow]="test.result.durationMS > 1000">{{ duration(test.result.durationMS) }}</span>
+                    </div>
+                    <div class="rp-test-msg" *ngIf="test.state === 'failed' && test.result?.message">{{ firstLine(test.result.message) }}</div>
+                </ng-container>
+            </div>
+        </div>
+    </div>
+
+    <!-- coverage -->
+    <div class="rp-list" *ngIf="tab === 'coverage' && view?.coverage as coverage">
+        <div class="cv-total" [ngClass]="coverageClass(coverage.totals.percent)">
+            <div class="cv-ring">
+                <svg viewBox="0 0 70 70" aria-hidden="true">
+                    <circle class="track" cx="35" cy="35" r="30"></circle>
+                    <circle class="value" *ngIf="coverage.totals.percent > 0" cx="35" cy="35" r="30" [attr.stroke-dasharray]="ringDash(coverage.totals.percent)"></circle>
+                </svg>
+                <div class="cv-ring-txt">{{ coverage.totals.percent | number: '1.0-0' }}<small>%</small></div>
+            </div>
+            <div class="cv-total-text">
+                <div class="cv-total-title">{{ coverage.totals.covered }} of {{ coverage.totals.lines }} lines ran</div>
+                <div class="cv-total-sub">In {{ coverage.files.length }} file{{ coverage.files.length === 1 ? '' : 's' }} : the test cases, the custom APIs they ran and the utility classes they used. Open a file to see its lines, or run <code>npm run test</code> to get the same in your IDE.</div>
+            </div>
+        </div>
+        <div class="cv-legend">
+            <span><i style="background: var(--tc-pass);"></i> ran</span>
+            <span><i style="background: var(--tc-fail);"></i> did not run</span>
+        </div>
+        <div class="cv-warn" *ngFor="let warning of coverage.warnings"><i class="fas fa-exclamation-triangle" style="margin-right: 5px;"></i>{{ warning }}</div>
+        <div class="rp-empty" *ngIf="!coverage.files.length && !coverage.warnings.length">
+            <div class="icon"><i class="fas fa-bullseye"></i></div>
+            <div class="t">Nothing was covered</div>
+        </div>
+        <div class="cv-file" *ngFor="let file of coverageFiles(); trackBy: trackByPath" [ngClass]="coverageClass(file.totals.percent)" (click)="openCoverage.emit(file)" [pTooltip]="file.path" tooltipPosition="left" tooltipStyleClass="tc-tooltip-wide">
+            <span class="cv-file-name"><i [class]="kindIcon(file.kind)"></i><app-code-language-badge [language]="file.language" [showRuntime]="false" [compact]="true" [size]="13" tooltipPosition="left"></app-code-language-badge>{{ file.name }} <small>{{ kindLabel(file.kind) }}</small></span>
+            <span class="cv-file-pct">{{ file.totals.percent | number: '1.0-1' }} %<small>{{ file.totals.covered }}/{{ file.totals.lines }}</small></span>
+            <span class="cv-bar"><span [style.width.%]="file.totals.percent"></span></span>
+        </div>
+    </div>
+
+    <div class="rp-foot" *ngIf="view?.runId" [title]="sourceLabel() + (view.serverName ? ' · ' + view.serverName : '')">
+        <span><i class="far fa-clock"></i>{{ (view.startedAt || 0) | date: 'MMM d, h:mm a' }}</span>
+        <span class="term" *ngIf="sourceLabel()">· {{ sourceLabel() }}</span>
+        <span *ngIf="view.serverName">· {{ view.serverName }}</span>
+    </div>
+</section>

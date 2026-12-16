@@ -1,0 +1,38 @@
+{
+  "claims": {
+    "aal": "aal2",
+    "amr": [
+      {
+        "method": "password",
+        "timestamp": "<volatile>"
+      },
+      {
+        "method": "totp",
+        "timestamp": "<volatile>"
+      }
+    ],
+    "app_metadata": {
+      "provider": "email",
+      "providers": [
+        "email"
+      ]
+    },
+    "aud": "authenticated",
+    "email": "alice@example.com",
+    "exp": "<volatile>",
+    "iat": "<volatile>",
+    "is_anonymous": false,
+    "iss": "<api>/auth/v1",
+    "phone": "",
+    "role": "authenticated",
+    "session_id": "<volatile>",
+    "sub": "<alice>",
+    "user_metadata": {
+      "email_verified": true,
+      "full_name": "Alice Ames",
+      "username": "alice"
+    },
+    "user_role": "member"
+  },
+  "error": null
+}

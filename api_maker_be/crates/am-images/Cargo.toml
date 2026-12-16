@@ -1,0 +1,40 @@
+[package]
+name = "am-images"
+description = "Images made smaller for the web : read with `image`, turned as their EXIF says, made to fit a box, and written again as JPEG with MozJPEG, as WebP with libwebp, or as PNG after the reductions which lose nothing. The server reads the headers of images (`info`) ; making them smaller (the feature `codec`) is done by the program am_tools."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Reads the images (JPEG with zune-jpeg, PNG, WebP, GIF, BMP : all in Rust), their EXIF orientation and colour
+# profile, and resizes them. Without its default formats : TIFF, AVIF (dav1d), OpenEXR... are not read here.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+# JPEG as MozJPEG writes it : trellis quantisation, optimised Huffman tables and progressive scans, 10-20 % smaller
+# than libjpeg-turbo at the same quality. Built from its C sources ; its SIMD needs `nasm` on x86 and nothing on ARM
+# (without `nasm` it is built without SIMD, slower, the same files).
+mozjpeg = { version = "0.10", optional = true }
+# WebP as libwebp writes it, lossy and lossless (its C sources are built in). `image` is not taken through it.
+webp = { version = "0.3", default-features = false, optional = true }
+# PNG written by hand : a palette, greys, the bit depths below 8, which the encoder of `image` does not write.
+png = { version = "0.18", optional = true }
+# The palette of 256 colours of a PNG made smaller with loss (NeuQuant) : the crate `image` uses for GIF.
+color_quant = { version = "1.1", optional = true }
+# The options, the facts and the errors cross between the server and the program am_tools as JSON.
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+# `codec` : images made smaller ([`compress`]), with the encoders of the three formats. Without it, what the server
+# needs : the format of a file, what its header says ([`info`]), the box an image is fit in, and the types of the
+# requests and answers of am_tools. The server is built without it : the encoders are no part of it.
+[features]
+default = ["codec"]
+codec = ["dep:mozjpeg", "dep:webp", "dep:png", "dep:color_quant"]
+
+[lints]
+workspace = true

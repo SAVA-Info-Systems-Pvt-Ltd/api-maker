@@ -1,0 +1,115 @@
+/* ═══════════════════════════ The languages of the native code ═══════════════════════════
+   Inside the first card of a language on the Sandbox Settings page : the tokens of that page (var(--sb-…)) are read
+   from its host, the semantic ones of the app for the rest. Dark theme first, the light one below. */
+:host {
+    display: block;
+    --nl-accent: var(--sb-accent, var(--am-blue-66));
+    --nl-accent-rgb: var(--sb-accent-rgb, var(--am-blue-66-rgb));
+    --nl-good: var(--sb-good, var(--am-green-44));
+    --nl-good-rgb: var(--sb-good-rgb, var(--am-green-44-rgb));
+    --nl-warn: var(--sb-warn, var(--am-amber-56));
+    --nl-warn-rgb: var(--sb-warn-rgb, var(--am-amber-56-rgb));
+    --nl-bad: var(--sb-bad, var(--am-red-61));
+    --nl-bad-rgb: var(--sb-bad-rgb, var(--am-red-61-rgb));
+    --nl-hairline: var(--sb-hairline, rgba(var(--am-blue-66-rgb), .1));
+    --nl-border: var(--sb-card-border, rgba(var(--am-blue-66-rgb), .16));
+    --nl-mono: 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+}
+
+:host-context(html.LIGHT) {
+    --nl-accent: var(--sb-accent, var(--am-blue-39));
+    --nl-accent-rgb: var(--sb-accent-rgb, var(--am-blue-39-rgb));
+}
+
+.nl { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--nl-border); }
+
+/* The buttons, the dropdown and the actions of a row are the ones of the app (.btn-sm, PrimeNG, .g-action). */
+.nl-mono { font-family: var(--nl-mono); }
+
+/* ───────── The head ───────── */
+.nl-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nl-title { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; color: var(--content-primary); }
+.nl-title > i { font-size: 12px; color: var(--nl-accent); }
+.nl-scope { padding: 0 8px; border-radius: 999px; font-size: 10.5px; font-weight: 600; line-height: 18px; letter-spacing: .02em; color: var(--nl-accent); background: rgba(var(--nl-accent-rgb), .12); font-family: var(--nl-mono); cursor: help; }
+.nl-runs { font-size: 12px; color: var(--content-secondary); }
+.nl-runs b { color: var(--content-primary); font-weight: 600; }
+/* The documentation and Ask again : on the scale of the actions in the head of a card. */
+.nl-head-tools { margin-left: auto; display: inline-flex; align-items: center; gap: 12px; font-size: 1rem; line-height: 1; }
+.nl-head-tools > * { display: inline-flex; align-items: center; }
+.nl-head-tools > :focus { outline: none; }
+.nl-head-tools > :focus-visible { outline: none; border-radius: 4px; box-shadow: 0 0 0 3px rgba(var(--nl-accent-rgb), .3); }
+.nl-docs-logo { height: 20px; width: auto; }
+.nl-title .nl-mono { padding: 0 4px; border-radius: 4px; background: var(--g-fill); color: var(--content-secondary); font-size: 11px; }
+.nl-empty { padding: 8px 0; font-size: 12px; color: var(--content-tertiary); }
+
+/* ───────── Alerts and notes ───────── */
+.nl-alert { display: flex; align-items: center; gap: 8px; margin: 8px 0; padding: 7px 10px; border-radius: 8px; font-size: 12px; line-height: 1.45; }
+.nl-alert.is-bad { color: var(--nl-bad); background: rgba(var(--nl-bad-rgb), .08); border: 1px solid rgba(var(--nl-bad-rgb), .3); }
+.nl-alert.is-warn { color: var(--nl-warn); background: rgba(var(--nl-warn-rgb), .08); border: 1px solid rgba(var(--nl-warn-rgb), .3); }
+.nl-notes { display: flex; flex-direction: column; gap: 3px; margin: 0 0 10px; }
+.nl-note { display: flex; align-items: baseline; gap: 7px; font-size: 11.5px; line-height: 1.45; color: var(--content-secondary); }
+.nl-note > i { flex: none; width: 12px; font-size: 10.5px; color: var(--nl-accent); text-align: center; }
+.nl-note.is-bad, .nl-note.is-bad > i { color: var(--nl-bad); }
+
+/* ───────── What the code runs on ───────── */
+.nl-choices { display: flex; flex-direction: column; gap: 6px; }
+/* A choice sits on the card itself : its line, and the tint of the grids when it is hovered or chosen. */
+.nl-choice { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--g-line); background: transparent; cursor: pointer; transition: border-color .12s, background-color .12s, box-shadow .12s; }
+.nl-choice:hover { border-color: rgba(var(--nl-accent-rgb), .35); background: var(--surface-hover); }
+.nl-choice:focus { outline: none; }
+.nl-choice:focus-visible { box-shadow: 0 0 0 3px rgba(var(--nl-accent-rgb), .3); }
+.nl-choice.is-on { border-color: rgba(var(--nl-accent-rgb), .6); background: rgba(var(--nl-accent-rgb), .08); }
+.nl-choice.is-disabled { cursor: default; }
+.nl-choice.is-disabled .nl-radio { opacity: .4; }
+.nl-radio { flex: none; width: 15px; height: 15px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--content-muted); transition: border-color .12s; }
+.nl-choice.is-on .nl-radio { border: 5px solid var(--nl-accent); }
+.nl-choice-icon { flex: none; width: 20px; display: inline-flex; justify-content: center; margin-top: 1px; font-size: 13px; color: var(--content-secondary); }
+.nl-choice-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.nl-choice-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; font-weight: 600; color: var(--content-primary); }
+.nl-choice-title .nl-mono { font-weight: 600; }
+.nl-choice-sub { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.nl-choice-tools { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+
+.nl-tag { padding: 0 6px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 16px; letter-spacing: .03em; color: var(--content-secondary); background: rgba(var(--nl-accent-rgb), .12); }
+.nl-tag.is-star { color: var(--am-amber-36); background: rgba(var(--am-amber-39-rgb), .14); }
+.nl-tag.is-star > i { font-size: 8.5px; }
+
+.nl-state { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: 999px; font-size: 10.5px; font-weight: 600; line-height: 18px; color: var(--content-tertiary); background: var(--g-fill); }
+.nl-state[data-state='ready'] { color: var(--nl-good); background: rgba(var(--nl-good-rgb), .12); }
+.nl-state[data-state='installing'] { color: var(--nl-warn); background: rgba(var(--nl-warn-rgb), .12); }
+.nl-state[data-state='failed'] { color: var(--nl-bad); background: rgba(var(--nl-bad-rgb), .12); }
+
+.nl-server { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--g-line); background: var(--g-fill); font-size: 11px; color: var(--content-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nl-server > i { font-size: 9.5px; color: var(--nl-good); }
+.nl-server b { font-weight: 600; color: var(--content-primary); }
+.nl-server.is-missing > i, .nl-server[data-state='failed'] > i { color: var(--nl-bad); }
+.nl-server[data-state='installing'] > i { color: var(--nl-warn); }
+.nl-server[data-state='waiting'] > i { color: var(--content-muted); }
+.nl-server .nl-mono { font-size: 10.5px; color: var(--content-tertiary); overflow: hidden; text-overflow: ellipsis; }
+.nl-here { padding: 0 5px; border-radius: 999px; font-size: 9.5px; font-weight: 600; color: var(--nl-accent); background: rgba(var(--nl-accent-rgb), .12); }
+
+.nl-bar { position: relative; height: 4px; border-radius: 999px; overflow: hidden; background: rgba(var(--nl-warn-rgb), .14); }
+.nl-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: linear-gradient(90deg, var(--nl-warn), var(--nl-accent)); transition: width .4s ease; }
+.nl-bar > span.is-indeterminate { animation: nlSlide 1.3s ease-in-out infinite; }
+@keyframes nlSlide { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .nl-bar > span.is-indeterminate { animation: none; } }
+
+.nl-error { font-size: 11px; line-height: 1.45; color: var(--nl-bad); word-break: break-word; }
+
+/* ───────── The install ───────── */
+.nl-install { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.nl-pick { display: block; flex: 1 1 auto; min-width: 0; max-width: 380px; }
+.nl-picked { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 7px; font-size: 11.5px; color: var(--content-tertiary); }
+.nl-picked > span > i { margin-right: 4px; font-size: 10.5px; color: var(--nl-accent); }
+.nl-picked-note { flex-basis: 100%; color: var(--content-secondary); }
+.nl-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 11px; color: var(--content-tertiary); }
+.nl-foot > span > i { margin-right: 4px; font-size: 10px; }
+
+/* The list of a dropdown is put on <body> : styled from here all the same. */
+::ng-deep .nl-dd-panel .nl-release { display: flex; align-items: center; gap: 6px; width: 100%; }
+::ng-deep .nl-dd-panel .nl-release-version { font-weight: 600; }
+::ng-deep .nl-dd-panel .nl-tag { padding: 0 6px; border-radius: 999px; font-family: inherit; font-size: 10px; font-weight: 700; line-height: 16px; background: rgba(var(--am-blue-66-rgb), .14); }
+::ng-deep .nl-dd-panel .nl-tag.is-star { color: var(--am-amber-36); background: rgba(var(--am-amber-39-rgb), .14); }
+::ng-deep .nl-dd-panel .nl-release-note { font-size: 10.5px; color: var(--am-green-44); }
+::ng-deep .nl-dd-panel .nl-release-size { margin-left: auto; font-size: 11px; opacity: .75; }
+::ng-deep .nl-dd-panel .nl-release-date { font-size: 11px; opacity: .55; }

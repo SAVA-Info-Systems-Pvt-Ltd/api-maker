@@ -1,0 +1,15 @@
+{
+  "count": null,
+  "data": [
+    {
+      "archived": false,
+      "average": 2
+    },
+    {
+      "archived": true,
+      "average": 5
+    }
+  ],
+  "error": null,
+  "status": 200
+}

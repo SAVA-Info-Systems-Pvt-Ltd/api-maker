@@ -1,0 +1,1614 @@
+{
+ "am_admin_dashboards": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "user_AdminDashboards"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_api_testing_states": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "user": 1,
+    "kind": 1,
+    "targetKey": 1,
+    "createdAt": -1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_api_testing_states_i1"
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "kind": 1,
+     "targetKey": 1,
+     "createdAt": -1
+    },
+    "options": {
+     "name": "user_kind_target_api_testing_states_i2"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_api_users": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "username": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "username": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "username_api_users"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_api_users"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_auth_providers": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_token_generators_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_token_generators_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_collection_hooks": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "instanceName": 1,
+    "databaseName": 1,
+    "collectionName": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "name": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "instanceName": 1,
+     "databaseName": 1,
+     "collectionName": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "instance_db_col_collection_hooks_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_collection_hooks_i1"
+    }
+   },
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "name": {
+       "$exists": true
+      }
+     },
+     "name": "name_user_collection_hooks_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_custom_apis": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "path": 1,
+    "requestMethod": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_functions_index1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_functions_index1"
+    }
+   },
+   {
+    "key": {
+     "path": 1,
+     "requestMethod": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "path_requestMethod_user_index_1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_database_hooks": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "instanceName": 1,
+    "databaseName": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "name": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "instanceName": 1,
+     "databaseName": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "instance_db_database_hooks_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_hooks_i1"
+    }
+   },
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "name": {
+       "$exists": true
+      }
+     },
+     "name": "name_user_database_hooks_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_database_migrations": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "user": 1,
+    "order": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_db_migrations_index_1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_db_migrations_index_1"
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "order": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_db_migrations_index_2"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_deployment_hooks": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "hookUrl": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "hookUrl": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "deployment_hook_url_users"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_engine_hooks": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "hookUrl": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "hookUrl": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "engine_hook_url_users"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_events": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "user": 1,
+    "active": 1,
+    "isAutomaticallyTriggerOnApiHit": 1,
+    "triggerOnApis.apiCategory": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_am_event_index_1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_am_event_index_1"
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "active": 1,
+     "isAutomaticallyTriggerOnApiHit": 1,
+     "triggerOnApis.apiCategory": 1
+    },
+    "options": {
+     "name": "user_active_am_event_index_2"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_groups": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_groups_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_groups_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_instance_api_hooks": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "instanceName": 1,
+    "databaseName": 1,
+    "collectionName": 1,
+    "apiId": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "name": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "instanceName": 1,
+     "databaseName": 1,
+     "collectionName": 1,
+     "apiId": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "instance_db_col_apiId_ins_api_hooks_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_apiId_ins_api_hooks_i1"
+    }
+   },
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "name": {
+       "$exists": true
+      }
+     },
+     "name": "name_user_ins_api_hooks_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_instance_api_settings": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "instanceName": 1,
+    "databaseName": 1,
+    "collectionName": 1,
+    "apiId": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "name": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "instanceName": 1,
+     "databaseName": 1,
+     "collectionName": 1,
+     "apiId": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "instance_db_col_apiId_ins_api_sett_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_ins_api_sett_i1"
+    }
+   },
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "name": {
+       "$exists": true
+      }
+     },
+     "name": "name_user_ins_api_sett_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_instance_hooks": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "instanceName": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "name": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "instanceName": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "instance_ins_hooks_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_ins_hooks_i1"
+    }
+   },
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "name": {
+       "$exists": true
+      }
+     },
+     "name": "name_user_ins_hooks_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_instances": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_active_instance_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_active_instance_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_local_client_sync_tokens": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "user": 1,
+    "active": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "user": 1,
+     "active": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "local_client_sync_token_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_log_profiles": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "user": 1,
+    "isDefault": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_log_profile_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_log_profile_i1"
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "isDefault": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "isDefault": true
+     },
+     "name": "user_isDefault_log_profile_i2"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_logs": {
+  "databases": [
+   "logs"
+  ],
+  "kind": "missing",
+  "compare": [],
+  "indexes": [
+   {
+    "key": {
+     "user": 1,
+     "_id": 1
+    },
+    "options": {
+     "name": "user_id_am_logs_i1",
+     "background": true
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "createdAt": -1,
+     "_id": -1,
+     "success": 1
+    },
+    "options": {
+     "name": "user_createdAt_id_am_logs_i3",
+     "background": true
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "success": 1,
+     "createdAt": -1
+    },
+    "options": {
+     "name": "user_success_createdAt_am_logs_i4",
+     "background": true
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "category": 1,
+     "createdAt": -1
+    },
+    "options": {
+     "name": "user_category_createdAt_am_logs_i5",
+     "background": true
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "apiIdentity": 1,
+     "createdAt": -1
+    },
+    "options": {
+     "name": "user_apiIdentity_createdAt_am_logs_i6",
+     "background": true
+    }
+   }
+  ],
+  "drops": [
+   "user_createdAt_am_logs_i2"
+  ]
+ },
+ "am_process_initializers": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "user": 1,
+    "order": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_process_initializers_index_1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_process_initializers_index_1"
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "order": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_process_initializers_index_2"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_recorded_change_runs": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "user": 1,
+    "changeId": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "user": 1,
+     "changeId": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "user_changeId_recorded_change_runs_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_schedulers": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "isActive": 1,
+    "isRunning": 1,
+    "isDevUserItem": 1,
+    "active": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_schedulers_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_schedulers_i1"
+    }
+   },
+   {
+    "key": {
+     "isActive": 1,
+     "isRunning": 1,
+     "isDevUserItem": 1,
+     "active": 1
+    },
+    "options": {
+     "name": "isActive_isRunning_schedulers_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_schemas": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "instanceName": 1,
+    "databaseName": 1,
+    "collectionName": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "name": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "instanceName": 1,
+     "databaseName": 1,
+     "collectionName": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "ins_db_col_schemas_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_schemas_i1"
+    }
+   },
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "name": {
+       "$exists": true
+      }
+     },
+     "name": "name_user_schemas_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_secrets": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "user": 1
+   },
+   {
+    "isDefault": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_secrets_i1"
+    }
+   },
+   {
+    "key": {
+     "isDefault": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "isDefault": true
+     },
+     "name": "isDefault_user_secrets_i2"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_security_reports": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_security_reports_i1"
+    }
+   },
+   {
+    "key": {
+     "user": 1
+    },
+    "options": {
+     "name": "user_security_reports_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_ssr_files": {
+  "databases": [
+   "main"
+  ],
+  "kind": "missing",
+  "compare": [],
+  "indexes": [
+   {
+    "key": {
+     "website": 1,
+     "path": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "website_path_ssr_files_i1"
+    }
+   },
+   {
+    "key": {
+     "user": 1
+    },
+    "options": {
+     "name": "user_ssr_files_i2"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_ssr_websites": {
+  "databases": [
+   "main"
+  ],
+  "kind": "missing",
+  "compare": [],
+  "indexes": [
+   {
+    "key": {
+     "user": 1
+    },
+    "options": {
+     "name": "user_ssr_websites_i2"
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "name": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "user_name_ssr_websites_i3"
+    }
+   }
+  ],
+  "drops": [
+   "name_ssr_websites_i1"
+  ]
+ },
+ "am_system_api_hooks": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "user": 1,
+    "apiId": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "user": 1,
+     "apiId": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "user_apiID_system_api_sett_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_apiID_system_api_sett_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_system_api_settings": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "user": 1,
+    "apiId": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "user": 1,
+     "apiId": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "user_apiID_system_api_sett_i1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_apiID_system_api_sett_i1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_test_cases": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_am_test_case_index_1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_am_test_case_index_1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_user_sessions": {
+  "databases": [
+   "main"
+  ],
+  "kind": "missing",
+  "compare": [],
+  "indexes": [
+   {
+    "key": {
+     "user": 1,
+     "lastSeenAt": -1
+    },
+    "options": {
+     "name": "user_lastSeenAt_user_sessions_i1",
+     "background": true
+    }
+   },
+   {
+    "key": {
+     "account": 1,
+     "lastSeenAt": -1
+    },
+    "options": {
+     "name": "account_lastSeenAt_user_sessions_i2",
+     "background": true
+    }
+   },
+   {
+    "key": {
+     "lastSeenAt": -1
+    },
+    "options": {
+     "name": "lastSeenAt_user_sessions_i3",
+     "background": true
+    }
+   },
+   {
+    "key": {
+     "expireAt": 1
+    },
+    "options": {
+     "name": "expireAt_user_sessions_ttl",
+     "expireAfterSeconds": 0,
+     "background": true
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_users": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "email": 1
+   },
+   {
+    "apiPath": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "email": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "email_users_index_1"
+    }
+   },
+   {
+    "key": {
+     "apiPath": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "apiPath_users_index_2"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_utility_classes": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "name": 1,
+    "folderPath": 1,
+    "user": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "name": 1,
+     "folderPath": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "name_user_utility_classes_index_1"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "guid_user_utility_classes_index_1"
+    }
+   }
+  ],
+  "drops": []
+ },
+ "am_web_socket_events": {
+  "databases": [
+   "main"
+  ],
+  "kind": "rebuild",
+  "compare": [
+   {
+    "user": 1,
+    "instanceName": 1,
+    "databaseName": 1,
+    "collectionName": 1,
+    "instanceApiName": 1,
+    "apiCategory": 1
+   },
+   {
+    "customApiName": 1,
+    "apiCategory": 1,
+    "user": 1
+   },
+   {
+    "user": 1,
+    "systemApiName": 1,
+    "apiCategory": 1
+   },
+   {
+    "user": 1,
+    "name": 1,
+    "apiCategory": 1
+   },
+   {
+    "guid": 1,
+    "user": 1
+   },
+   {
+    "name": 1,
+    "user": 1
+   }
+  ],
+  "indexes": [
+   {
+    "key": {
+     "user": 1,
+     "instanceName": 1,
+     "databaseName": 1,
+     "collectionName": 1,
+     "instanceApiName": 1,
+     "apiCategory": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "apiCategory": "INSTANCES",
+      "instanceName": {
+       "$exists": true
+      },
+      "databaseName": {
+       "$exists": true
+      },
+      "collectionName": {
+       "$exists": true
+      },
+      "instanceApiName": {
+       "$exists": true
+      }
+     },
+     "name": "wse_instance_apis"
+    }
+   },
+   {
+    "key": {
+     "customApiName": 1,
+     "apiCategory": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "apiCategory": "CUSTOM_APIS",
+      "customApiName": {
+       "$exists": true
+      }
+     },
+     "name": "wse_custom_apis"
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "systemApiName": 1,
+     "apiCategory": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "apiCategory": "SYSTEM_APIS",
+      "systemApiName": {
+       "$exists": true
+      }
+     },
+     "name": "wse_system_apis"
+    }
+   },
+   {
+    "key": {
+     "user": 1,
+     "name": 1,
+     "apiCategory": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "apiCategory": "WEB_SOCKET_EVENT",
+      "name": {
+       "$exists": true
+      }
+     },
+     "name": "wse_custom_ws_event"
+    }
+   },
+   {
+    "key": {
+     "guid": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "name": "wse_custom_ws_event_guid"
+    }
+   },
+   {
+    "key": {
+     "name": 1,
+     "user": 1
+    },
+    "options": {
+     "unique": true,
+     "partialFilterExpression": {
+      "name": {
+       "$exists": true
+      }
+     },
+     "name": "name_user_wse_i1"
+    }
+   }
+  ],
+  "drops": []
+ }
+}

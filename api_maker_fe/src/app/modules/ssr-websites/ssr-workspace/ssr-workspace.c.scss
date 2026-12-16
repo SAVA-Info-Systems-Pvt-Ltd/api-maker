@@ -1,0 +1,204 @@
+.sw-workspace { height: calc(100vh - 44px); padding: 4px; display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+.sw-bar { flex: 0 0 auto; }
+.sw-good { color: var(--sw-good); }
+.sw-bad { color: var(--sw-bad); }
+.sw-spacer { flex: 1; }
+
+// While a side is dragged, no frame (the editor, the preview) takes the pointer.
+.sw-workspace.is-resizing { user-select: none; }
+.sw-workspace.is-resizing ::ng-deep iframe { pointer-events: none; }
+
+// ── The bar of the website ───────────────────────────────────────────────────
+.sw-bar-head { white-space: nowrap; }
+// The back arrow, the title and the address : each centred in the line of the header, as a title is in the other
+// panels (the smaller mono address on the baseline pushed the title off the middle).
+.sw-bar-head > span:not(.float-right):not(.sw-badge),
+.sw-bar-head > a.sw-address { display: inline-flex; align-items: center; height: 100%; vertical-align: top; }
+.sw-bar-head > .sw-badge { vertical-align: middle; }
+.sw-address { gap: 4px; margin-left: 8px; font-size: 11.5px; font-weight: 400; color: var(--content-link); text-decoration: none; }
+.sw-address i { font-size: 9px; }
+
+// The views : the kit tabs (dlg-seg--tabs), made low enough for the line of the header.
+.sw-views {
+    padding: 2px;
+
+    .dlg-seg__btn { gap: 0.35rem; padding: 0.1rem 0.7rem; font-size: 0.76rem; }
+    .dlg-seg__btn i { font-size: 0.7rem; }
+    .dlg-seg__count { min-width: 1.1rem; line-height: 1rem; font-size: 0.66rem; }
+}
+
+.sw-problem-count { margin-left: 4px; font-size: 12px; font-weight: 700; color: var(--content-secondary); }
+.sw-problem-count.bad { color: var(--sw-bad); }
+
+.sw-problems { max-height: 180px; overflow: auto; padding: 6px 10px; display: flex; flex-direction: column; gap: 3px; }
+.sw-problem { display: flex; align-items: baseline; gap: 8px; text-align: left; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--content-secondary); font-size: 12px; cursor: pointer; }
+.sw-problem:hover { background: var(--surface-hover); }
+.sw-problem > i { color: var(--sw-warn); font-size: 11px; }
+.sw-problem-file { color: var(--content-link); white-space: nowrap; }
+.sw-problem-message { white-space: pre-wrap; }
+
+// ── The code : files, editor and preview ─────────────────────────────────────
+// A grid : the files and the editor side by side, the preview beside them or under both (as wide as the page). The
+// sizes are the ones the sides were dragged to (`gridStyle`), else these shares.
+.sw-code {
+    --sw-files-w: 250px;
+    --sw-preview-w: 42%;
+    --sw-preview-h: 45%;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    gap: 4px;
+    grid-template-columns: var(--sw-files-w) minmax(0, 1fr) var(--sw-preview-w);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "files editor preview";
+}
+.sw-code.no-files { grid-template-columns: minmax(0, 1fr) var(--sw-preview-w); grid-template-areas: "editor preview"; }
+.sw-code.no-preview { grid-template-columns: var(--sw-files-w) minmax(0, 1fr); grid-template-areas: "files editor"; }
+.sw-code.no-files.no-preview { grid-template-columns: minmax(0, 1fr); grid-template-areas: "editor"; }
+.sw-code.dock-bottom:not(.no-preview) {
+    grid-template-columns: var(--sw-files-w) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) var(--sw-preview-h);
+    grid-template-areas: "files editor" "preview preview";
+}
+.sw-code.dock-bottom.no-files:not(.no-preview) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "editor" "preview"; }
+
+.sw-area-files { grid-area: files; position: relative; min-width: 0; min-height: 0; }
+.sw-area-editor { grid-area: editor; min-width: 0; }
+.sw-area-preview { grid-area: preview; min-width: 0; }
+
+// The side of a panel which is dragged : in the gap between two panels.
+.sw-resizer { position: absolute; z-index: 5; touch-action: none; transition: background-color .15s; }
+.sw-resizer:hover, .is-resizing .sw-resizer:active { background: rgba(var(--sw-accent-rgb), .45); }
+.sw-resizer--right { top: 0; bottom: 0; right: -4px; width: 4px; cursor: col-resize; }
+.sw-resizer--left { top: 0; bottom: 0; left: -4px; width: 4px; cursor: col-resize; }
+.sw-resizer--top { left: 0; right: 0; top: -4px; height: 4px; cursor: row-resize; }
+
+// ── The editor ───────────────────────────────────────────────────────────────
+// The tabs of the files are the header of the editor : as high as the headers of the panels beside it.
+.card-header.sw-tabs { display: flex; align-items: stretch; padding: 0; overflow-x: auto; overflow-y: hidden; font-weight: 400; }
+.sw-tab { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 12px; border-right: 1px solid var(--sw-hairline); font-size: 12px; line-height: 1; color: var(--content-tertiary); cursor: pointer; white-space: nowrap; user-select: none; }
+// The name is no target of its own (no text to select) : the click goes to the tab. `line-height: 1` centres it in the row.
+.sw-tab-name { pointer-events: none; line-height: 1; }
+.sw-tab:hover { color: var(--content-primary); }
+.sw-tab.active { color: var(--content-primary); background: var(--surface-1); box-shadow: inset 0 -2px 0 var(--sw-accent); }
+.sw-tab .sw-mini { width: 18px; height: 18px; }
+.sw-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sw-warn); }
+.sw-tab-tools { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; }
+.sw-tabs-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 30px; color: var(--content-secondary); cursor: pointer; }
+// The action glyphs of the tab row : the size of the actions of every panel header.
+.sw-tabs-btn > i { font-size: 1rem; line-height: 1; }
+.sw-tabs-btn:hover { color: var(--content-primary); }
+.sw-tabs-btn.active { color: var(--sw-accent); }
+.sw-path { font-size: 11px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-btn--small { height: 22px; padding: 0 9px; font-size: 11.5px; }
+
+.sw-compile-error { flex: 0 0 auto; max-height: 120px; overflow: auto; padding: 8px 12px; font-size: 11.5px; white-space: pre-wrap; color: var(--sw-bad); background: rgba(var(--sw-bad-rgb), .08); border-bottom: 1px solid rgba(var(--sw-bad-rgb), .3); }
+.sw-editor-body { position: relative; flex: 1 1 auto; min-height: 0; }
+.sw-monaco { position: absolute; inset: 0; }
+.sw-image { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; background: repeating-conic-gradient(var(--sw-well) 0% 25%, transparent 0% 50%) 50% / 16px 16px; }
+.sw-image img { max-width: 100%; max-height: 100%; object-fit: contain; }
+// What the image is, and what to do with it : above it, out of its way.
+.sw-image { padding-top: 58px; }
+.sw-image-bar {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 6px 5px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--sw-card-border);
+    background: var(--surface-1);
+    box-shadow: 0 6px 18px var(--sw-shadow);
+}
+.sw-image-facts {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 11.5px;
+    color: var(--content-tertiary);
+    font-variant-numeric: tabular-nums;
+
+    > b { overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--content-primary); }
+}
+
+// ── The preview ──────────────────────────────────────────────────────────────
+.sw-preview-head { white-space: nowrap; padding-left: 10px; padding-right: 10px; }
+.sw-preview-address { display: flex; align-items: center; gap: 4px; height: 21px; overflow: hidden; font-size: 11.5px; font-weight: 400; }
+/* The base path gives its room to the path typed first : it is the same for every page. */
+.sw-base { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sw-path-input { flex: 1 1 60px; min-width: 70px; height: 21px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--sw-card-border); background: var(--surface-2); color: var(--content-primary); font-size: 11.5px; outline: none; }
+.sw-path-input:focus { border-color: rgba(var(--sw-accent-rgb), .6); }
+.sw-device { gap: 5px; }
+// The kit's dropdown, narrow enough to leave room to the path ; its text is not the header's (bold, upper case).
+// The actions of the preview header : a little smaller than the kit's 1rem, beside the size dropdown and the path.
+.sw-preview-head > span.float-right > i { font-size: 0.875rem !important; }
+// The kit's dropdown, made as low as the line of the header (31 px would make the header taller than the others) ;
+// narrow enough to leave room to the path ; its text is not the header's (bold, upper case).
+:host ::ng-deep .sw-device-dd { width: 150px; height: 22px !important; min-height: 0 !important; align-items: center; text-transform: none; font-weight: 400; }
+:host ::ng-deep .sw-device-dd .p-dropdown-label { padding: 0 6px !important; font-size: 12px !important; line-height: 20px !important; }
+:host ::ng-deep .sw-device-dd .p-dropdown-trigger { width: 22px; }
+:host ::ng-deep .sw-device-dd .p-dropdown-trigger-icon { font-size: 10px; }
+.sw-device-opt > i { font-size: 0.8125rem; }
+.sw-device-opt { white-space: nowrap; text-transform: none; font-weight: 400; }
+
+.sw-device-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-bottom: 1px solid var(--sw-hairline); font-size: 11.5px; color: var(--content-secondary); }
+.sw-side { width: 66px; height: 22px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--sw-card-border); background: var(--surface-2); color: var(--content-primary); font-size: 11.5px; outline: none; }
+.sw-side:focus { border-color: rgba(var(--sw-accent-rgb), .6); }
+
+// The page fills the panel, or has the size of a device : made smaller to fit, in the middle.
+.sw-frame-holder { flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; justify-content: center; overflow: hidden; background: var(--sw-well); }
+// `margin: auto` centres the page and, unlike the centring of the box, keeps all of it in reach when it scrolls.
+.sw-frame-holder.sized { align-items: flex-start; justify-content: flex-start; padding: 12px; }
+.sw-frame-holder.scrolls { overflow: auto; }
+.sw-frame-box { position: relative; flex: 1 1 auto; }
+.sw-frame-holder.sized .sw-frame-box { flex: 0 0 auto; margin: auto; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1px var(--sw-card-border), 0 8px 24px var(--sw-shadow); }
+.sw-fit.active { color: var(--sw-accent); }
+.sw-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--am-slate-100); }
+.sw-frame-holder.sized .sw-frame { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.sw-preview-note { flex: 0 0 auto; padding: 6px 10px; font-size: 11px; color: var(--content-tertiary); border-top: 1px solid var(--sw-hairline); }
+
+// ── The other views take the whole page ──────────────────────────────────────
+.sw-view { flex: 1 1 auto; min-height: 0; }
+.sw-view-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 14px; }
+.sw-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.sw-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--content-tertiary); padding: 8px; border-bottom: 1px solid var(--sw-hairline); }
+.sw-table td { padding: 7px 8px; border-bottom: 1px solid var(--sw-hairline); color: var(--content-secondary); }
+.sw-table tr:hover td { background: var(--surface-hover); }
+
+.sw-settings { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 24px; align-items: start; }
+.sw-settings-form { display: flex; flex-direction: column; gap: 12px; }
+.sw-settings-facts h6 { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--content-tertiary); margin: 0 0 8px; }
+.sw-settings-facts h6 a { text-transform: none; letter-spacing: 0; font-weight: 600; margin-left: 6px; }
+.sw-settings-facts dl { display: grid; grid-template-columns: 170px 1fr; gap: 6px 12px; font-size: 12.5px; margin: 0 0 18px; }
+.sw-settings-facts dt { color: var(--content-tertiary); font-weight: 600; }
+.sw-settings-facts dd { margin: 0; color: var(--content-primary); word-break: break-word; }
+.sw-snippet { border: 1px solid var(--sw-card-border); border-radius: 8px; margin-bottom: 10px; overflow: hidden; }
+.sw-snippet-head { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; font-size: 11px; font-weight: 700; color: var(--content-tertiary); background: var(--sw-well); }
+.sw-snippet pre { margin: 0; padding: 10px 12px; font-size: 11.5px; color: var(--content-primary); background: var(--surface-2); overflow: auto; }
+
+@media (max-width: 960px) {
+    // A narrow window : the panels one under the other, the page scrolls.
+    .sw-workspace { height: auto; min-height: calc(100vh - 44px); }
+    .sw-code,
+    .sw-code.no-files,
+    .sw-code.no-preview,
+    .sw-code.dock-bottom:not(.no-preview) {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto;
+        grid-auto-rows: auto;
+        grid-template-areas: "files" "editor" "preview";
+    }
+    .sw-area-files { height: 260px; }
+    .sw-area-editor { height: 60vh; }
+    .sw-area-preview { height: 480px; }
+    .sw-resizer { display: none; }
+    .sw-settings { grid-template-columns: 1fr; }
+}

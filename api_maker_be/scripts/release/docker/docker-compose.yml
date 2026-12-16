@@ -1,0 +1,77 @@
+# API Maker with Docker Compose : API Maker and its Redis, on a Linux server with Docker.
+#
+#   mkdir -p /opt/api-maker && cd /opt/api-maker      (this file in it)
+#   docker compose up -d
+#
+# Then open the admin panel : http://<the address of the server>:4626
+#
+# Upgrade : docker compose pull && docker compose up -d   (the tag 4 follows every 4.x release ; name one, 4.7.0, to
+# stay on it). Your data stays in /var/lib/api-maker : the settings (.env, its secrets made at the first start), the
+# uploads and the data of SQLite, which is copied into backups/ before another version opens it.
+#
+# Both containers share the network of the server : API Maker reaches the containers of its sandboxes (where the code of
+# the custom APIs runs) on 127.0.0.1.
+#
+# Redis listens on 127.0.0.1 and on the address of docker0 (the sandboxes reach it there), with a password : Redis
+# writes it in /var/lib/api-maker-redis/password at its first start, API Maker reads it from there. With ufw on, let
+# the sandboxes in : ufw allow in on docker0 to any port 7479 proto tcp
+# Docs : https://docs.apimaker.dev/v4/docs/getting-started/install-with-docker.html
+name: api-maker
+
+services:
+  api-maker:
+    image: savainfosystems/api-maker:4
+    container_name: api-maker
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - redis
+    environment:
+      # Read at the first start only (they go into /var/lib/api-maker/.env) :
+      # AM_API_PORT: "38246"      # the APIs and the web sockets
+      # AM_PANEL_PORT: "4626"     # the admin panel
+      # AM_BE_HOST_PORT: "https://api.example.com"   # where browsers reach the APIs, when a web server is in front
+      # Read at every start : the password of the Redis below (remove it when API Maker uses another Redis)
+      AM_REDIS_PASSWORD_FILE: /var/lib/api-maker-redis/password
+      # Read at every start :
+      # TZ: "Asia/Kolkata"
+    volumes:
+      # The folder of what lasts, at the same path inside and outside : API Maker hands its uploads folder to the
+      # containers of its sandboxes by its path.
+      - /var/lib/api-maker:/var/lib/api-maker
+      # Docker : API Maker starts the containers of its sandboxes.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # The password of the Redis below, which writes it.
+      - /var/lib/api-maker-redis:/var/lib/api-maker-redis:ro
+    ulimits:
+      nofile: { soft: 1048576, hard: 1048576 } # every client of the web sockets is an open file
+    stop_grace_period: 90s # the requests in flight end, the logs are written
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5" }
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: api-maker-redis
+    restart: unless-stopped
+    network_mode: host
+    # Its password : made once, in /data/password (letters and digits), given to Redis in a file, never on the command
+    # line. It listens on 127.0.0.1 and on docker0 (- : that address may come later).
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        umask 077
+        if [ ! -s /data/password ]; then
+          tr -dc A-Za-z0-9 </dev/urandom | head -c 32 >/data/password.new
+          mv -f /data/password.new /data/password
+        fi
+        printf 'requirepass %s\n' "$$(cat /data/password)" >/data/api-maker.conf
+        bridge=$$(ip -4 -o addr show docker0 2>/dev/null | awk '{ sub(/\/.*/, "", $$4); print $$4; exit }')
+        exec docker-entrypoint.sh redis-server /data/api-maker.conf --bind 127.0.0.1 $${bridge:+-$$bridge} \
+          --port 7479 --save 60 1 --appendonly no
+    volumes:
+      - /var/lib/api-maker-redis:/data
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

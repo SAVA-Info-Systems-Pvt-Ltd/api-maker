@@ -1,0 +1,300 @@
+<div class="snc">
+
+    <!-- ── Loading ─────────────────────────────────────────────────────── -->
+    <div *ngIf="loading.grid" class="snc-loading">
+        <p-progressSpinner styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </div>
+
+    <!-- ── Empty ───────────────────────────────────────────────────────── -->
+    <div *ngIf="!loading.grid && !servers?.length" class="snc-empty">
+        <i class="fas fa-server"></i>
+        <div>No servers reported.</div>
+    </div>
+
+    <ng-container *ngIf="!loading.grid && servers?.length">
+
+        <!-- ── Server rail : one pill per server. A server runs one process of API Maker. ── -->
+        <div class="snc-rail snc-rail--servers">
+            <span class="snc-rail__label"><i class="fas fa-server fa-fw"></i> Servers</span>
+            <div class="snc-rail__items">
+                <a href="javascript:" *ngFor="let server of servers; let i = index"
+                   class="snc-pill snc-pill--host"
+                   [class.snc-pill--active]="i === selectedIdx"
+                   (click)="selectServer(i)"
+                   [pTooltip]="server.serverId || server.hostName">
+                    <span class="snc-pill__text">{{ server.hostName || server.serverId }}</span>
+                    <span class="snc-pill__count" *ngIf="server.threads" pTooltip="Threads of its process">{{ server.threads }}</span>
+                </a>
+            </div>
+        </div>
+
+        <!-- ── Selected server ─────────────────────────────────────────── -->
+        <div class="snc-body" *ngIf="selectedServer as node">
+
+            <!-- Identity strip -->
+            <div class="snc-hero">
+                <span class="snc-hero__ico">
+                    <i class="fab fa-linux" *ngIf="node.platform === 'linux'"></i>
+                    <i class="fab fa-apple" *ngIf="node.platform === 'darwin'"></i>
+                    <i class="fab fa-windows" *ngIf="node.platform === 'win32'"></i>
+                    <i class="fas fa-server" *ngIf="node.platform !== 'linux' && node.platform !== 'darwin' && node.platform !== 'win32'"></i>
+                </span>
+                <div class="snc-hero__meta">
+                    <div class="snc-hero__title">
+                        <span class="snc-hero__host" [pTooltip]="node.serverId">{{ node.hostName }}</span>
+                        <span class="snc-badge snc-badge--threads" *ngIf="node.threads"><i class="fas fa-microchip fa-fw"></i> {{ node.threads }} thread(s)</span>
+                    </div>
+                    <div class="snc-hero__sub">
+                        <span class="snc-hero__chip"><i class="fas fa-network-wired fa-fw"></i> {{ node.beHostPort }}</span>
+                        <span class="snc-hero__chip" *ngIf="node.processUpTime" pTooltip="Running since"><i class="fas fa-hourglass-start fa-fw"></i> {{ node.processUpTime }}</span>
+                        <span class="snc-hero__chip" *ngIf="node.version"><i class="fas fa-code-branch fa-fw"></i> v{{ node.version }}</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="snc-grid">
+
+                <!-- ── Server Information ─────────────────────────────── -->
+                <section class="snc-panel">
+                    <header class="snc-panel__head">
+                        <i class="fas fa-server fa-fw"></i>
+                        <span>Server Information</span>
+                    </header>
+                    <div class="snc-panel__body">
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-code-branch fa-fw"></i> Version</span>
+                            <span class="snc-kv__v snc-kv__v--ok">{{ node.version || '-' }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-fingerprint fa-fw"></i> Server Id</span>
+                            <span class="snc-kv__v snc-kv__v--mono">{{ node.serverId || node.uniqueServerId }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-redo fa-fw"></i> Process Id (this run)</span>
+                            <span class="snc-kv__v snc-kv__v--mono">{{ node.uniqueProcessId }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-microchip fa-fw"></i> Threads</span>
+                            <span class="snc-kv__v">{{ node.threads }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-network-wired fa-fw"></i> Host + Port</span>
+                            <span class="snc-kv__v snc-kv__v--mono">{{ node.beHostPort }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-play fa-fw"></i> Started</span>
+                            <span class="snc-kv__v">{{ node.startedAt ? (node.startedAt | date:'medium') : '-' }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-hourglass-half fa-fw"></i> Running For</span>
+                            <span class="snc-kv__v">{{ node.processUpTime || '-' }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-cogs fa-fw"></i> Runtime</span>
+                            <span class="snc-kv__v">{{ node.runtime || '-' }}</span>
+                        </div>
+                        <div class="snc-kv" *ngFor="let sandbox of node.sandboxRuntimes">
+                            <span class="snc-kv__k"><i class="fas fa-box fa-fw"></i> Sandbox · {{ sandbox.language }}</span>
+                            <span class="snc-kv__v snc-kv__v--ok">{{ sandbox.runtime }}</span>
+                        </div>
+                        <!-- Where API Maker keeps its own data : the embedded store (SQLite) or MongoDB. Never a URL. -->
+                        <div class="snc-kv" *ngIf="node.dataStore">
+                            <span class="snc-kv__k"><i class="fas fa-database fa-fw"></i> API Maker's data</span>
+                            <span class="snc-kv__v snc-kv__v--ok">
+                                <img *ngIf="node.dataStore.kind === 'embedded'" src="assets/images/svg/SQLITE.svg" alt="" class="mr-1" style="height: 14px; margin-top: -2px">
+                                <img *ngIf="node.dataStore.kind === 'mongodb'" src="assets/images/svg/MONGO_DB.svg" alt="" class="mr-1" style="height: 14px; margin-top: -2px">
+                                {{ node.dataStore.label }}
+                            </span>
+                        </div>
+                        <div class="snc-kv" *ngIf="node.dataStore?.hosts">
+                            <span class="snc-kv__k"><i class="fas fa-network-wired fa-fw"></i> Data hosts</span>
+                            <span class="snc-kv__v snc-kv__v--mono">{{ node.dataStore.hosts }} · {{ node.dataStore.database }}</span>
+                        </div>
+                        <div class="snc-kv" *ngIf="node.dataStore?.file">
+                            <span class="snc-kv__k"><i class="fas fa-file fa-fw"></i> Data file</span>
+                            <span class="snc-kv__v snc-kv__v--mono" [pTooltip]="node.dataStore.sizeMB + ' MB'">{{ node.dataStore.file }}</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ── Platform Information ───────────────────────────── -->
+                <section class="snc-panel">
+                    <header class="snc-panel__head">
+                        <i class="fab fa-linux fa-fw" *ngIf="node.platform === 'linux'"></i>
+                        <i class="fab fa-apple fa-fw" *ngIf="node.platform === 'darwin'"></i>
+                        <i class="fab fa-windows fa-fw" *ngIf="node.platform === 'win32'"></i>
+                        <i class="fas fa-desktop fa-fw" *ngIf="node.platform !== 'linux' && node.platform !== 'darwin' && node.platform !== 'win32'"></i>
+                        <span>Platform Information</span>
+                    </header>
+                    <div class="snc-panel__body">
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-desktop fa-fw"></i> Platform</span>
+                            <span class="snc-kv__v">
+                                <i class="fab fa-linux fa-fw" *ngIf="node.platform === 'linux'"></i>
+                                <i class="fab fa-apple fa-fw" *ngIf="node.platform === 'darwin'"></i>
+                                <i class="fab fa-windows fa-fw" *ngIf="node.platform === 'win32'"></i>
+                                {{ node.platform }}
+                            </span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="far fa-user fa-fw"></i> Machine Name</span>
+                            <span class="snc-kv__v">{{ node.machineName || node.hostName }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-home fa-fw"></i> Home Directory</span>
+                            <span class="snc-kv__v snc-kv__v--mono">{{ node.homeDir }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-folder fa-fw"></i> Temp Directory</span>
+                            <span class="snc-kv__v snc-kv__v--mono">{{ node.tempDir }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-microchip fa-fw"></i> CPU Count</span>
+                            <span class="snc-kv__v">{{ node.countCPUs }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-microchip fa-fw"></i> CPU Info</span>
+                            <span class="snc-kv__v snc-kv__v--ok">{{ node.cpuModel }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k"><i class="fas fa-hourglass-start fa-fw"></i> Machine Up Time</span>
+                            <span class="snc-kv__v">{{ node.upTime }}</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ── Environment Variables ──────────────────────────── -->
+                <section class="snc-panel snc-panel--wide">
+                    <header class="snc-panel__head">
+                        <i class="fas fa-microchip fa-fw"></i>
+                        <span>Some Important Environment Variables</span>
+                    </header>
+                    <div class="snc-panel__body snc-panel__body--2col">
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Max Memory Limit Of Sandbox Node.js Process</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.sandbox__sandboxMaxOldSpaceMB }} MB</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Env File Path</span>
+                            <span class="snc-kv__v snc-kv__v--mono">{{ node.usefulEnv.envPath }}</span>
+                        </div>
+                        <div class="snc-kv" *ngIf="node.usefulEnv.logs__enable">
+                            <span class="snc-kv__k">Process Logs Path</span>
+                            <span class="snc-kv__v snc-kv__v--mono">{{ node.usefulEnv.logFilePath }}</span>
+                        </div>
+
+                        <!-- logging -->
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Logging enabled</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.logs__enable }}</span>
+                        </div>
+                        <div class="snc-kv" *ngIf="node.usefulEnv.logs__enable">
+                            <span class="snc-kv__k">Logs Cleanup Interval</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.logs__logRemoveSchedulerInterval }}</span>
+                        </div>
+                        <div class="snc-kv" *ngIf="node.usefulEnv.logs__enable">
+                            <span class="snc-kv__k">Max Logs Count To Keep In Log DB</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.logs__maxLogsCount.toLocaleString('en-IN') }}</span>
+                        </div>
+
+                        <!-- external redis -->
+                        <div class="snc-kv" *ngIf="node.usefulEnv.externalResiProvided">
+                            <span class="snc-kv__k">Redis Value Expires In</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.redisExternal__redisValueExpireInSeconds.toLocaleString('en-IN') }} Seconds</span>
+                        </div>
+                        <div class="snc-kv" *ngIf="node.usefulEnv.externalResiProvided">
+                            <span class="snc-kv__k">Max Chars To Cache In Redis</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.redisExternal__maxCharsResToCache.toLocaleString('en-IN') }}</span>
+                        </div>
+
+                        <!-- jwtOptions -->
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">JWT Expires In</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.jwtOptions__expiresIn.toLocaleString('en-IN') }} Seconds</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">JWT Issuer</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.jwtOptions__issuer }}</span>
+                        </div>
+
+                        <!-- Other -->
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Encrypted Data Valid Till Sent By FE</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.feTransferDataValidityInSecondsDefault.toLocaleString('en-IN') }} Seconds</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Refresh Token Is Valid Till</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.refreshTokenValidForS }} Seconds</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Response Compress If Larger Than These Many Bytes</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.compressThreshold.toLocaleString('en-IN') }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Maximum Body Size Allowed To Accept</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.bodyLimit.toLocaleString('en-IN') }} Byte</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Cron Time Zone</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.cron_job_time_zone }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Maximum Test Users For UI</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.maximum_test_user_count.toLocaleString('en-IN') }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Uploaded File Cleaning Scheduler Cron</span>
+                            <span class="snc-kv__v snc-kv__v--mono">{{ node.usefulEnv.uploadedFileCleaningSchedulerCron }}</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Uploaded File Remove Older Than This Time</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.uploadedFileRemoveOlderThanThisTimeInSeconds.toLocaleString('en-IN') }} Seconds</span>
+                        </div>
+                        <div class="snc-kv">
+                            <span class="snc-kv__k">Maximum characters allowed in console.log</span>
+                            <span class="snc-kv__v">{{ node.usefulEnv.redisInternal__maxCharsToStoreInConsoleLogs.toLocaleString('en-IN') }} Characters</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ── DB Connections ─────────────────────────────────── -->
+                <section class="snc-panel snc-panel--wide">
+                    <header class="snc-panel__head">
+                        <i class="fas fa-database fa-fw"></i>
+                        <span>DB Connections</span>
+                        <span class="snc-panel__badge" *ngIf="node.dbConnections?.length">{{ node.dbConnections.length }}</span>
+                    </header>
+                    <div class="snc-panel__body snc-panel__body--flush">
+                        <table class="snc-table">
+                            <thead>
+                            <tr>
+                                <th style="width: 250px;">Type</th>
+                                <th>Name</th>
+                                <th class="text-center" style="width: 70px;">Max</th>
+                                <th class="text-center" style="width: 70px;">Shared</th>
+                                <th class="text-center" style="width: 70px;">Available</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            <tr *ngFor="let dbConnInfo of node.dbConnections">
+                                <td>
+                                    <img src="{{ this.getInstanceIconUrl(dbConnInfo.type) }}" alt="{{ dbConnInfo.type }}"
+                                         [style]="dbConnInfo.type == 'MONGO_DB' ? 'width:0.5rem; margin-right: 6px;' : 'width:1rem'">
+                                    {{ dbConnInfo.type }}
+                                </td>
+                                <td>{{ dbConnInfo.instanceName }}<span *ngIf="dbConnInfo.databaseName"> → {{ dbConnInfo.databaseName }}</span></td>
+                                <td class="text-center">{{ dbConnInfo.cMax }}</td>
+                                <td class="text-center" [ngClass]="{'snc-num--danger': dbConnInfo.cMax === dbConnInfo.cShared}">{{ dbConnInfo.cShared }}</td>
+                                <td class="text-center" [ngClass]="{'snc-num--ok': dbConnInfo.cAvailable > 0}">{{ dbConnInfo.cAvailable }}</td>
+                            </tr>
+                            </tbody>
+                        </table>
+
+                        <div class="snc-table__empty" *ngIf="!node.dbConnections?.length">No DB connections.</div>
+                    </div>
+                </section>
+
+            </div>
+        </div>
+    </ng-container>
+</div>

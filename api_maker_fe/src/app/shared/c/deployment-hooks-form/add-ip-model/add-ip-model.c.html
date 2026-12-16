@@ -1,0 +1,44 @@
+<div aria-hidden="true" aria-labelledby="idAddPsModalTitle" class="modal" id="idAddPsModal" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-md" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idAddPsModalTitle"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add IP</span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- what an allowed IP does -->
+                <div class="dlg-hero dlg-hero--plain">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-shield-alt"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">Allowed IP</div>
+                        <div class="dlg-hero__sub">Once one IP is listed, the hook answers only callers from the listed IPs.</div>
+                    </div>
+                </div>
+
+                <form [formGroup]="form" class="dlg-form dlg-form--short" autocomplete="off">
+                    <!--IP-->
+                    <div class="dlg-row">
+                        <label class="dlg-label" for="idAddPsModalIp">IP <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm font-monospaced" formControlName="hookAllowedIP" id="idAddPsModalIp" name="hookAllowedIP" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide ip" data-dlg-focus/>
+                            <small class="dlg-hint dlg-hint--error">IP is required.</small>
+                            <small class="dlg-hint">As the server sees the caller : see Recent Hits From IPs.</small>
+                        </div>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <app-dlg-status [form]="form" [mode]="EFormMode.ADD" [labels]="{ hookAllowedIP: 'IP' }"></app-dlg-status>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button (click)="save()" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default>
+                    <i class="fas fa-save text-success fa-fw mr-1"></i> Save
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

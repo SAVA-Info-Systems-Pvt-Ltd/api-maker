@@ -1,0 +1,397 @@
+//! The errors of `/rest/v1`, as PostgREST answers them : `{ code, details, hint, message }` and a status. supabase-js
+//! reads `code` and `message` of this body, so the error handling of an app keeps working.
+
+use serde_json::{Value, json};
+
+/// An error of `/rest/v1` : its status and its body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApiError {
+    /// The HTTP status.
+    pub status: u16,
+    /// `PGRST116`, or the SQLSTATE of an error of the database (`23505`).
+    pub code: String,
+    /// What went wrong.
+    pub message: String,
+    /// More of it : a text, or a list (the relationships of `PGRST201`). `null` when there is nothing more. Boxed, as
+    /// the hint : an error stays small, for every `Result` which carries one.
+    pub details: Box<Value>,
+    /// What to do.
+    pub hint: Box<Value>,
+    /// The headers a function of the database gives its error (`RAISE SQLSTATE 'PGRST'`).
+    pub headers: Vec<(String, String)>,
+}
+
+impl ApiError {
+    /// An error of PostgREST itself.
+    #[must_use]
+    pub fn new(status: u16, code: &str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code: code.to_owned(),
+            message: message.into(),
+            details: Box::new(Value::Null),
+            hint: Box::new(Value::Null),
+            headers: Vec::new(),
+        }
+    }
+
+    /// With details.
+    #[must_use]
+    pub fn details(mut self, details: impl Into<Value>) -> Self {
+        self.details = Box::new(details.into());
+        self
+    }
+
+    /// With a hint.
+    #[must_use]
+    pub fn hint(mut self, hint: impl Into<Value>) -> Self {
+        self.hint = Box::new(hint.into());
+        self
+    }
+
+    /// The body of the answer.
+    #[must_use]
+    pub fn body(&self) -> Value {
+        json!({ "code": self.code, "details": self.details, "hint": self.hint, "message": self.message })
+    }
+
+    /// `PGRST100` : the query string can not be read. `what` names the part (`filter`, `select`, `order`), `text` is the
+    /// part as it was written.
+    #[must_use]
+    pub fn parse(what: &str, text: &str, column: usize, details: impl Into<String>) -> Self {
+        Self::new(400, "PGRST100", format!("\"failed to parse {what} ({text})\" (line 1, column {column})"))
+            .details(details.into())
+    }
+
+    /// `PGRST102` : the body is no JSON this request takes.
+    #[must_use]
+    pub fn invalid_body(message: impl Into<String>) -> Self {
+        Self::new(400, "PGRST102", message)
+    }
+
+    /// `PGRST106` : a schema which is not exposed.
+    #[must_use]
+    pub fn invalid_schema(schemas: &[String]) -> Self {
+        Self::new(406, "PGRST106", format!("The schema must be one of the following: {}", schemas.join(", ")))
+    }
+
+    /// `PGRST116` : one object was asked for, and the result has another number of rows.
+    #[must_use]
+    pub fn singular(rows: i64) -> Self {
+        Self::new(406, "PGRST116", "Cannot coerce the result to a single JSON object")
+            .details(format!("The result contains {rows} rows"))
+    }
+
+    /// `PGRST204` : a column of the body which the table does not have.
+    #[must_use]
+    pub fn unknown_column(column: &str, table: &str) -> Self {
+        Self::new(400, "PGRST204", format!("Could not find the '{column}' column of '{table}' in the schema cache"))
+    }
+
+    /// `PGRST205` : a table which is not in the schema cache.
+    #[must_use]
+    pub fn unknown_table(schema: &str, table: &str) -> Self {
+        Self::new(404, "PGRST205", format!("Could not find the table '{schema}.{table}' in the schema cache"))
+    }
+
+    /// `PGRST200` : no relationship joins two tables (by the `hint` of the request, when it gives one).
+    #[must_use]
+    pub fn no_relationship(parent: &str, child: &str, schema: &str, hint: Option<&str>) -> Self {
+        let by_hint = hint.map(|hint| format!(" using the hint '{hint}'")).unwrap_or_default();
+        Self::new(
+            400,
+            "PGRST200",
+            format!("Could not find a relationship between '{parent}' and '{child}' in the schema cache"),
+        )
+        .details(format!(
+            "Searched for a foreign key relationship between '{parent}' and '{child}'{by_hint} in the schema '{schema}', but no matches were found."
+        ))
+    }
+
+    /// `PGRST108` : a filter, an order or a range names an embedded table the `select` does not have.
+    #[must_use]
+    pub fn not_embedded(name: &str) -> Self {
+        Self::new(400, "PGRST108", format!("'{name}' is not an embedded resource in this request"))
+            .hint(format!("Verify that '{name}' is included in the 'select' query parameter."))
+    }
+
+    /// `PGRST118` : an order by a column of an embedded table which may have several rows.
+    #[must_use]
+    pub fn order_not_to_one(origin: &str, name: &str) -> Self {
+        Self::new(400, "PGRST118", format!("A related order on '{name}' is not possible"))
+            .details(format!("'{origin}' and '{name}' do not form a many-to-one or one-to-one relationship"))
+    }
+
+    /// `PGRST123` : an aggregate function where they are not allowed (`pgrst.db_aggregates_enabled`).
+    #[must_use]
+    pub fn aggregates_not_allowed() -> Self {
+        Self::new(400, "PGRST123", "Use of aggregate functions is not allowed")
+    }
+
+    /// A `DELETE` or an `UPDATE` of every row (`21000`) : Supabase's `safeupdate` refuses it.
+    #[must_use]
+    pub fn needs_a_filter(statement: &str) -> Self {
+        Self::new(400, "21000", format!("{statement} requires a WHERE clause"))
+    }
+
+    /// `PGRST105` : a `PUT` whose filters are not its primary key.
+    #[must_use]
+    pub fn put_filters() -> Self {
+        Self::new(405, "PGRST105", "Filters must include all and only primary key columns with 'eq' operators")
+    }
+
+    /// `PGRST114` : a `PUT` with a range.
+    #[must_use]
+    pub fn put_range() -> Self {
+        Self::new(400, "PGRST114", "limit/offset querystring parameters are not allowed for PUT")
+    }
+
+    /// `PGRST115` : a `PUT` whose body has another primary key than its URL.
+    #[must_use]
+    pub fn put_other_key() -> Self {
+        Self::new(400, "PGRST115", "Payload values do not match URL in primary key column(s)")
+    }
+
+    /// `PGRST122` : `handling=strict` with preferences which are not known.
+    #[must_use]
+    pub fn unknown_preferences(listed: &[String]) -> Self {
+        Self::new(400, "PGRST122", "Invalid preferences given with handling=strict")
+            .details(format!("Invalid preferences: {}", listed.join(", ")))
+    }
+
+    /// `PGRST301` : a JWT which can not be used.
+    #[must_use]
+    pub fn jwt(message: impl Into<String>) -> Self {
+        Self::new(401, "PGRST301", message)
+    }
+
+    /// `PGRST303` : a JWT whose claims can not be used (it expired).
+    #[must_use]
+    pub fn jwt_claims(message: impl Into<String>) -> Self {
+        Self::new(401, "PGRST303", message)
+    }
+
+    /// `PGRST127` : a feature which is not done.
+    #[must_use]
+    pub fn not_implemented(what: impl Into<String>) -> Self {
+        Self::new(400, "PGRST127", "Feature not implemented").details(what.into())
+    }
+}
+
+/// An error PostgreSQL answered a statement with, by its fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DatabaseError {
+    /// The SQLSTATE : `23505`.
+    pub code: String,
+    /// `M`.
+    pub message: String,
+    /// `D`.
+    pub detail: Option<String>,
+    /// `H`.
+    pub hint: Option<String>,
+}
+
+impl DatabaseError {
+    /// The error of `/rest/v1` for it, as PostgREST answers it. `authenticated` : the caller is not the anonymous role
+    /// (a refused right is then 403, else 401).
+    #[must_use]
+    pub fn to_api(&self, authenticated: bool) -> ApiError {
+        if self.code == "PGRST" {
+            return self.raised().unwrap_or_else(|refused| refused);
+        }
+        // `RAISE … USING ERRCODE = 'PT404'` names the status itself.
+        if let Some(status) = self.code.strip_prefix("PT").and_then(|status| status.parse::<u16>().ok())
+            && (100..600).contains(&status)
+        {
+            return ApiError {
+                status,
+                code: self.code.clone(),
+                message: self.message.clone(),
+                details: Box::new(self.detail.clone().map_or(Value::Null, Value::String)),
+                hint: Box::new(self.hint.clone().map_or(Value::Null, Value::String)),
+                headers: Vec::new(),
+            };
+        }
+        ApiError {
+            status: status_of(&self.code, &self.message, authenticated),
+            code: self.code.clone(),
+            message: self.message.clone(),
+            details: Box::new(self.detail.clone().map_or(Value::Null, Value::String)),
+            hint: Box::new(self.hint.clone().map_or(Value::Null, Value::String)),
+            headers: Vec::new(),
+        }
+    }
+
+    /// `RAISE SQLSTATE 'PGRST'` : the whole error is the function's. Its message is the body as JSON (`code`, `message`,
+    /// and maybe `details`, `hint`), its detail the status and the headers (`status`, `headers`). What is none of that
+    /// is said as PostgREST says it (`PGRST121`).
+    fn raised(&self) -> Result<ApiError, ApiError> {
+        const MESSAGE: &str = "MESSAGE must be a JSON object with obligatory keys: 'code', 'message' and optional keys: 'details', 'hint'.";
+        const DETAIL: &str =
+            "DETAIL must be a JSON object with obligatory keys: 'status', 'headers' and optional key: 'status_text'.";
+        let refused = |details: String, hint: &str| {
+            ApiError::new(500, "PGRST121", "Could not parse JSON in the \"RAISE SQLSTATE 'PGRST'\" error")
+                .details(details)
+                .hint(hint)
+        };
+        let bad_message = || refused(format!("Invalid JSON value for MESSAGE: '{}'", self.message), MESSAGE);
+        let body: Value = serde_json::from_str(&self.message).map_err(|_| bad_message())?;
+        let text = |name: &str| body.get(name).and_then(Value::as_str);
+        let (Some(code), Some(message)) = (text("code"), text("message")) else { return Err(bad_message()) };
+        let Some(detail) = &self.detail else {
+            return Err(refused("DETAIL is missing in the RAISE statement".to_owned(), DETAIL));
+        };
+        let bad_detail = || refused(format!("Invalid JSON value for DETAIL: '{detail}'"), DETAIL);
+        let answer: Value = serde_json::from_str(detail).map_err(|_| bad_detail())?;
+        let status = answer.get("status").and_then(Value::as_u64).and_then(|status| u16::try_from(status).ok());
+        let (Some(status), Some(Value::Object(headers))) =
+            (status.filter(|status| (100..600).contains(status)), answer.get("headers"))
+        else {
+            return Err(bad_detail());
+        };
+        let mut error = ApiError::new(status, code, message);
+        error.details = Box::new(body.get("details").cloned().unwrap_or(Value::Null));
+        error.hint = Box::new(body.get("hint").cloned().unwrap_or(Value::Null));
+        error.headers = headers
+            .iter()
+            .filter_map(|(name, value)| value.as_str().map(|value| (name.to_ascii_lowercase(), value.to_owned())))
+            .collect();
+        Ok(error)
+    }
+}
+
+/// The status PostgREST answers an error of the database with, by its SQLSTATE.
+#[must_use]
+pub fn status_of(code: &str, message: &str, authenticated: bool) -> u16 {
+    let starts = |prefix: &str| code.starts_with(prefix);
+    match code {
+        "23503" | "23505" => 409,
+        "25006" => 405,
+        "21000" if message.ends_with("requires a WHERE clause") => 400,
+        "21000" => 500,
+        "53400" => 500,
+        "57P01" => 503,
+        "P0001" => 400,
+        "42883" => 404,
+        "42P01" => 404,
+        "42P17" => 500,
+        "42501" => {
+            if authenticated {
+                403
+            } else {
+                401
+            }
+        }
+        _ if starts("08") => 503,
+        _ if starts("09") => 500,
+        _ if starts("0L") || starts("0P") => 403,
+        _ if starts("25") => 500,
+        _ if starts("28") => 403,
+        _ if starts("2D") || starts("38") || starts("39") || starts("3B") || starts("40") => 500,
+        _ if starts("53") => 503,
+        _ if starts("54") || starts("55") || starts("57") || starts("58") => 500,
+        _ if starts("F0") || starts("HV") || starts("P0") || starts("XX") => 500,
+        _ => 400,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn database(code: &str, message: &str, detail: Option<&str>) -> DatabaseError {
+        DatabaseError {
+            code: code.to_owned(),
+            message: message.to_owned(),
+            detail: detail.map(str::to_owned),
+            hint: None,
+        }
+    }
+
+    /// The answers the suite recorded on Supabase (`tests/golden/rest`, `rls`, `rpc`).
+    #[test]
+    fn errors_of_the_database_get_the_status_postgrest_gives_them() {
+        let unique = database(
+            "23505",
+            "duplicate key value violates unique constraint \"labels_name_key\"",
+            Some("Key (name)=(bug) already exists."),
+        )
+        .to_api(true);
+        assert_eq!(unique.status, 409);
+        assert_eq!(
+            unique.body(),
+            json!({ "code": "23505", "details": "Key (name)=(bug) already exists.", "hint": null, "message": "duplicate key value violates unique constraint \"labels_name_key\"" })
+        );
+        assert_eq!(database("23503", "", None).to_api(true).status, 409);
+        assert_eq!(database("23502", "", None).to_api(true).status, 400);
+        assert_eq!(database("23514", "", None).to_api(true).status, 400);
+        assert_eq!(database("428C9", "", None).to_api(true).status, 400);
+        assert_eq!(database("22P02", "", None).to_api(true).status, 400);
+        assert_eq!(database("42703", "", None).to_api(true).status, 400);
+        assert_eq!(database("P0001", "", None).to_api(true).status, 400);
+        // A refused right : 401 for the anonymous role, 403 for a signed-in user or the service role.
+        assert_eq!(database("42501", "", None).to_api(false).status, 401);
+        assert_eq!(database("42501", "", None).to_api(true).status, 403);
+        // `RAISE … USING ERRCODE = 'PT402'`.
+        assert_eq!(database("PT402", "pay first", None).to_api(true).status, 402);
+    }
+
+    /// Recorded on PostgREST 16.7 (16 Dec 2026).
+    #[test]
+    fn a_function_may_raise_a_whole_error() {
+        let raise = |message: &str, detail: Option<&str>| database("PGRST", message, detail).to_api(false);
+        let full = raise(
+            r#"{"code":"123","message":"Payment Required","details":"Quota exceeded","hint":"Upgrade your plan"}"#,
+            Some(r#"{"status":402,"headers":{"X-Powered-By":"Nerd Rage"}}"#),
+        );
+        assert_eq!(full.status, 402);
+        assert_eq!(full.headers, [("x-powered-by".to_owned(), "Nerd Rage".to_owned())]);
+        assert_eq!(
+            full.body(),
+            json!({ "code": "123", "details": "Quota exceeded", "hint": "Upgrade your plan", "message": "Payment Required" })
+        );
+        let short = raise(r#"{"code":"9","message":"m"}"#, Some(r#"{"status":418,"headers":{}}"#));
+        assert_eq!(
+            (short.status, short.body()),
+            (418, json!({ "code": "9", "details": null, "hint": null, "message": "m" }))
+        );
+        // What is missing or no JSON.
+        for (message, detail, said) in [
+            (r#"{"message":"m"}"#, Some("{}"), "Invalid JSON value for MESSAGE: '{\"message\":\"m\"}'"),
+            ("nope", Some(r#"{"status":402,"headers":{}}"#), "Invalid JSON value for MESSAGE: 'nope'"),
+            (r#"{"code":"9","message":"m"}"#, Some("nope"), "Invalid JSON value for DETAIL: 'nope'"),
+            (
+                r#"{"code":"9","message":"m"}"#,
+                Some(r#"{"status":402}"#),
+                "Invalid JSON value for DETAIL: '{\"status\":402}'",
+            ),
+            (r#"{"code":"9","message":"m"}"#, None, "DETAIL is missing in the RAISE statement"),
+        ] {
+            let refused = raise(message, detail);
+            assert_eq!((refused.status, refused.code.as_str()), (500, "PGRST121"), "{message}");
+            assert_eq!(*refused.details, json!(said));
+        }
+    }
+
+    #[test]
+    fn errors_of_postgrest_say_what_postgrest_says() {
+        assert_eq!(
+            ApiError::singular(6).body(),
+            json!({ "code": "PGRST116", "details": "The result contains 6 rows", "hint": null, "message": "Cannot coerce the result to a single JSON object" })
+        );
+        assert_eq!(ApiError::singular(6).status, 406);
+        assert_eq!(
+            ApiError::unknown_table("public", "nope").body()["message"],
+            "Could not find the table 'public.nope' in the schema cache"
+        );
+        assert_eq!(
+            ApiError::unknown_column("nope", "labels").body()["message"],
+            "Could not find the 'nope' column of 'labels' in the schema cache"
+        );
+        assert_eq!(
+            ApiError::parse("filter", "nope.1", 1, "unexpected \"p\" expecting \"not\" or operator (eq, gt, ...)")
+                .body(),
+            json!({ "code": "PGRST100", "details": "unexpected \"p\" expecting \"not\" or operator (eq, gt, ...)", "hint": null, "message": "\"failed to parse filter (nope.1)\" (line 1, column 1)" })
+        );
+    }
+}

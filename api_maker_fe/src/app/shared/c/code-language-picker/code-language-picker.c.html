@@ -1,0 +1,27 @@
+<span *ngIf="!runtimeOnly" class="clp clp-language" [class.is-disabled]="disabled || locked" [class.is-locked]="locked" [title]="languageTitle" [attr.data-language]="current">
+    <!-- What is shown is what the code is written in : a choice which is refused goes back by itself (`choose`). -->
+    <p-dropdown styleClass="clp-dd" panelStyleClass="clp-panel" [options]="languages" optionLabel="label" optionValue="language"
+                [(ngModel)]="shownLanguage" (onChange)="choose($event.value)" [disabled]="disabled || locked" [placeholder]="currentLabel"
+                [autoDisplayFirst]="false" appendTo="body" scrollHeight="320px" ariaLabel="Language of the code"
+                [dropdownIcon]="locked ? 'fas fa-lock' : 'fas fa-chevron-down'">
+        <ng-template pTemplate="selectedItem" let-item>
+            <span class="clp-item"><app-code-logo class="clp-logo" [name]="item.language" [size]="14"></app-code-logo><span class="clp-name">{{ item.label }}</span></span>
+        </ng-template>
+        <ng-template pTemplate="item" let-item>
+            <span class="clp-item" [attr.data-language]="item.language"><app-code-logo class="clp-logo" [name]="item.language" [size]="15"></app-code-logo><span class="clp-name">{{ item.label }}</span></span>
+        </ng-template>
+    </p-dropdown>
+</span>
+<span *ngIf="!languageOnly && runtimes.length > 1" class="clp clp-runtime" [class.is-disabled]="disabled || locked" [class.is-locked]="locked" [title]="runtimeTitle" [attr.data-runtime]="currentRuntime">
+    <p-dropdown styleClass="clp-dd" panelStyleClass="clp-panel" [options]="runtimeChoices" optionLabel="label" optionValue="value"
+                [(ngModel)]="shownRuntime" (onChange)="chooseRuntime($event.value)" [disabled]="disabled || locked"
+                [autoDisplayFirst]="false" appendTo="body" ariaLabel="Runtime of the code"
+                [dropdownIcon]="locked ? 'fas fa-lock' : 'fas fa-chevron-down'">
+        <ng-template pTemplate="selectedItem" let-item>
+            <span class="clp-item"><app-code-logo class="clp-logo" [name]="item.logo" [size]="14"></app-code-logo><span class="clp-name">{{ item.label }}</span></span>
+        </ng-template>
+        <ng-template pTemplate="item" let-item>
+            <span class="clp-item" [attr.data-runtime]="item.name"><app-code-logo class="clp-logo" [name]="item.logo" [size]="15"></app-code-logo><span class="clp-name">{{ item.label }}</span></span>
+        </ng-template>
+    </p-dropdown>
+</span>

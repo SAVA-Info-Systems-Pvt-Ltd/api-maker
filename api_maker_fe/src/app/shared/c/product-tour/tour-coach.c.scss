@@ -1,0 +1,330 @@
+// The coach : above everything of the page, a dialog included, and in nobody's way. Nothing here takes a click but the card.
+
+.tc-ring {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1200;
+    border-radius: 10px;
+    pointer-events: none;
+    box-shadow:
+        0 0 0 2px var(--dlg-ok),
+        0 0 0 6px rgba(var(--dlg-ok-rgb), .3),
+        0 0 0 200vmax rgba(var(--am-slate-05-rgb), .42);
+    transition: transform .25s ease, width .25s ease, height .25s ease;
+}
+
+:host-context(html.LIGHT) .tc-ring {
+    box-shadow:
+        0 0 0 2px var(--dlg-ok),
+        0 0 0 6px rgba(var(--dlg-ok-rgb), .25),
+        0 0 0 200vmax rgba(var(--am-slate-43-rgb), .3);
+}
+
+.tc-hand {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1210;
+    width: 0;
+    height: 0;
+    color: var(--dlg-text);
+    font-size: 24px;
+    pointer-events: none;
+    filter: drop-shadow(0 2px 4px rgba(var(--am-slate-05-rgb), .5));
+
+    > i {
+        position: absolute;
+        top: -2px;
+        left: -8px;
+    }
+    &.is-pressing > i { transform: scale(.82); }
+    &.is-pressing::after {
+        position: absolute;
+        top: -14px;
+        left: -14px;
+        width: 28px;
+        height: 28px;
+        border: 2px solid var(--dlg-ok);
+        border-radius: 50%;
+        content: "";
+        animation: tc-press .7s ease-out both;
+    }
+}
+
+@keyframes tc-press {
+    from { opacity: 1; transform: scale(.4); }
+    to { opacity: 0; transform: scale(1.8); }
+}
+
+.tc-card {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 1220;
+    display: flex;
+    flex-direction: column;
+    width: 352px;
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 92px);
+    border: 1px solid var(--dlg-line);
+    border-radius: 12px;
+    color: var(--dlg-text-2);
+    font-size: .875rem;
+    background: var(--tc-fill);
+    box-shadow: 0 12px 32px rgba(var(--am-slate-05-rgb), .5);
+    --tc-fill: var(--am-slate-13);
+
+    &.is-wide { width: 440px; }
+    &.is-dodged {
+        right: auto;
+        left: 20px;
+    }
+    &.is-folded { width: 240px; }
+}
+
+:host-context(html.LIGHT) .tc-card {
+    --tc-fill: var(--am-slate-100);
+    box-shadow: 0 12px 32px rgba(var(--am-slate-43-rgb), .3);
+}
+
+.tc-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    padding: 7px 8px 7px 10px;
+    border-bottom: 1px solid var(--dlg-line-soft);
+
+    &__ico {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 22px;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        color: var(--dlg-on-avatar);
+        font-size: 11px;
+        background: var(--dlg-avatar);
+    }
+    &__where {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        color: var(--dlg-text-3);
+        font-size: .78rem;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+.tc-icon {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    color: var(--dlg-text-3);
+    background: transparent;
+    outline: none;
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+        color: var(--dlg-text);
+        background: var(--dlg-surface-2);
+    }
+}
+
+.tc-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 10px 12px 12px;
+    overflow-y: auto;
+}
+
+.tc-title {
+    color: var(--dlg-text);
+    font-size: .98rem;
+    font-weight: 600;
+}
+
+.tc-what {
+    margin: 0;
+    line-height: 1.45;
+}
+
+.tc-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.tc-line {
+    display: flex;
+    gap: 8px;
+    padding: 3px 6px;
+    border-radius: 7px;
+    line-height: 1.4;
+
+    &__mark {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 16px;
+        width: 16px;
+        height: 16px;
+        margin-top: 2px;
+        border: 1.5px solid var(--dlg-pill-line);
+        border-radius: 50%;
+        color: var(--dlg-on-avatar);
+        font-size: 8px;
+    }
+    &.is-done {
+        color: var(--dlg-text-3);
+
+        .tc-line__mark {
+            border-color: var(--dlg-ok);
+            background: var(--dlg-ok);
+        }
+    }
+    &.is-now {
+        color: var(--dlg-text);
+        background: rgba(var(--dlg-ok-rgb), .1);
+
+        .tc-line__mark { border-color: var(--dlg-ok); }
+    }
+}
+
+// The way to the page of the step : where it is, then what to click.
+.tc-way {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border: 1px solid var(--dlg-line);
+    border-radius: 8px;
+    background: var(--dlg-surface-2);
+
+    &__head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--dlg-text);
+        font-weight: 600;
+
+        > i { color: var(--dlg-accent); }
+    }
+    &__or {
+        margin: 0;
+        color: var(--dlg-text-3);
+        font-size: .8rem;
+    }
+}
+
+.tc-crumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    color: var(--dlg-text-3);
+    font-size: .8rem;
+    list-style: none;
+}
+
+.tc-crumb {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+
+    > i { font-size: .7rem; }
+    &.is-last {
+        color: var(--dlg-text);
+        font-weight: 600;
+    }
+}
+
+.tc-look,
+.tc-missing {
+    display: flex;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    line-height: 1.4;
+
+    > i { margin-top: 2px; }
+}
+.tc-look {
+    border: 1px solid var(--dlg-line);
+    background: var(--dlg-surface-2);
+
+    > i { color: var(--dlg-accent); }
+
+    // A way to do the step after all : a table of the tour data.
+    &--offer {
+        align-items: center;
+        border-color: rgba(var(--dlg-ok-rgb), .35);
+        background: rgba(var(--dlg-ok-rgb), .08);
+
+        > i { color: var(--dlg-ok); }
+        > .btn { flex: none; }
+    }
+}
+.tc-missing {
+    border: 1px solid rgba(var(--dlg-warn-rgb), .35);
+    background: rgba(var(--dlg-warn-rgb), .1);
+
+    > i { color: var(--dlg-warn); }
+}
+
+.tc-pick {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    color: var(--dlg-text-3);
+    font-size: .8rem;
+}
+
+.tc-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+
+    &__space { flex: 1 1 auto; }
+}
+
+.tc-done {
+    display: flex;
+    gap: 10px;
+
+    &__ico {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 30px;
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        color: var(--dlg-on-avatar);
+        background: var(--dlg-ok);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tc-ring { transition: none; }
+    .tc-hand.is-pressing::after { animation: none; opacity: 0; }
+}

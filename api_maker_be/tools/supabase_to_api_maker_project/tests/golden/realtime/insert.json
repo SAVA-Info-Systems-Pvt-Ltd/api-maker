@@ -1,0 +1,27 @@
+{
+  "commit_timestamp": "<time>",
+  "errors": null,
+  "eventType": "INSERT",
+  "new": {
+    "archived": false,
+    "assignee_id": null,
+    "created_at": "<time>",
+    "created_by": "<bob>",
+    "description": null,
+    "due_on": null,
+    "estimate": null,
+    "id": 7,
+    "metadata": {},
+    "priority": 2,
+    "project_id": 1,
+    "search": "'check':1 'weather':3",
+    "status": "todo",
+    "tags": [],
+    "team_id": "<team:rocket>",
+    "title": "Check the weather",
+    "updated_at": "<time>"
+  },
+  "old": {},
+  "schema": "public",
+  "table": "tasks"
+}

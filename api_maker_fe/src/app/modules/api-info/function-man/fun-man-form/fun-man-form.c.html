@@ -1,0 +1,80 @@
+<ng-template #template let-dataItem>
+    <span [innerHTML]="userNoteHtml"></span>
+</ng-template>
+
+<div aria-hidden="true" aria-labelledby="idFunctionFormTitle" class="modal" id="idFunctionForm" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-full dlg-fill" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idFunctionFormTitle">
+                    <ng-container *ngIf="data.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add Custom API</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.VIEW"><i class="far fa-eye text-info fa-fw mr-1"></i> View Custom API</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.EDIT"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Custom API</ng-container>
+                    <span *ngIf="data.mode !== EFormMode.ADD" class="dlg-name">{{ updateObj?.name || '' }}</span>
+                    <!-- The picker of the editor which is open : the code chooses its language and its runtime, the settings (Basic Info) are TypeScript, run by API Maker itself (no runtime), and say so. -->
+                    <app-code-language-picker *ngIf="activeTab !== 0" class="ml-2" [what]="hookCount ? 'code, and of the ' + hookCount + ' hook(s) of this API : an API and all its hooks are one language on one runtime' : 'code'"
+                                              [language]="codeLanguage" [runtime]="codeRuntime" [disabled]="data.mode === EFormMode.VIEW"
+                                              (languageChange)="languageChanged($event)" (runtimeChange)="runtimeChanged($event)"></app-code-language-picker>
+                    <app-code-language-picker *ngIf="activeTab === 0" class="ml-2" what="settings" [language]="BASIC_INFO_LANGUAGE" [languageOnly]="true" [lockedBy]="BASIC_INFO_LOCKED_BY"></app-code-language-picker>
+                </span>
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button" (click)="hideModal()">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+
+                    <app-git-history-btn [gitSyncType]="EGitSyncType.CUSTOM_APIS" [itemId]="data?.formData?._id"
+                                         [name]="updateObj?.name"
+                                         [tooltip]="'History of this API'"></app-git-history-btn>
+
+                    <span (click)="showInsertCodeModel()" style="font-size: 1.4em;" class="cursor-pointer mr-1" pTooltip="Insert Code" sava-no-dbl-click>
+                        <i class="fas fa-info-circle text-info fa-fw"></i>
+                    </span>
+
+                    <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/custom-apis/user-created-custom-api.html" target="_blank">
+                        <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-2 mr-1 mt-n2" style="font-size: 25px">
+                    </a>
+
+                </div>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <p-tabView class="dlg-tabs" (onChange)="tabSelected($event)">
+                    <p-tabPanel header="Basic Info">
+                        <div *ngIf="shouldLoadMonacoEditor" class="dlg-editor">
+                            <app-monaco-editor [isSchemaEditor]="true" typesFor="settings" (editorGenerated)="editorGeneratedBasicInfo($event)" [editorOptions]="editorOptionsSchema"></app-monaco-editor>
+                        </div>
+                    </p-tabPanel>
+                    <p-tabPanel header="Code">
+                        <div *ngIf="shouldLoadMonacoEditor" class="dlg-editor">
+                            <app-monaco-editor [isSchemaEditor]="true" (editorGenerated)="editorGenerated($event)" [editorOptions]="editorOptionsSchema"></app-monaco-editor>
+                        </div>
+                    </p-tabPanel>
+                    <p-tabPanel header="Docs">
+                        <app-quill-editor #QuillEditorC></app-quill-editor>
+                    </p-tabPanel>
+                </p-tabView>
+            </div>
+            <div class="modal-footer">
+                <div class="dlg-foot-side">
+                    <a *ngIf="lastError" href="javascript:;" class="dlg-foot-error" (click)="viewError()"><i class="fas fa-exclamation-triangle"></i> View error</a>
+                    <span *ngIf="data.mode === EFormMode.VIEW" class="dlg-foot" role="status"><i class="fas fa-lock fa-fw"></i> <span>Read only</span></span>
+                    <span *ngIf="data.mode !== EFormMode.VIEW" class="dlg-keys">In the editor : <kbd>{{ 'S' | shortcut }}</kbd> saves · <kbd>{{ 'I' | shortcut }}</kbd> inserts code</span>
+                </div>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button" (click)="hideModal()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button *ngIf="data.mode !== EFormMode.VIEW" (click)="save()" class="btn btn-primary btn-sm" sava-no-dbl-click type="button">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="data.mode === EFormMode.ADD">Save</span>
+                    <span *ngIf="data.mode ===  EFormMode.EDIT">Update</span>
+                </button>
+
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-insert-code-modal #insertCodeModalC [frameId]="'idInsertCodeCusApi'" [modalId]="'idInsertCodeCusApiForm'" [docsHostPort]="DOCS_HOST_PORT"></app-insert-code-modal>
+<app-monaco-editor-modal #monacoEditorModalC [modalId]="'idMonacoEditorModalInCustomApi'"
+                         [editorOptionsMonacoEditorModal]="editorOptionsMonacoEditorModal"
+                         [modalTitle]="'Error info'"></app-monaco-editor-modal>

@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "23502",
+    "details": "Failing row contains (7, 1, <team:rocket>, null, null, todo, 2, {}, null, {}, null, null, <alice>, f, , <time>, <time>).",
+    "hint": null,
+    "message": "null value in column \"title\" of relation \"tasks\" violates not-null constraint"
+  },
+  "status": 400
+}

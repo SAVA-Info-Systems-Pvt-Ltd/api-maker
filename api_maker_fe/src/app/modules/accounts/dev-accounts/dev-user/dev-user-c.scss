@@ -1,0 +1,215 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   Developer Users — card grid (replaces the old p-table). Mirrors the Secrets
+   card grid so the accounts pages read as one system. Brand navy surfaces
+   (dark) / white (light), blue→green accents, per-card hover actions.
+   Default (no override) = dark; light theme via :host-context(html.LIGHT).
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* Scrollable grid area filling the card body. */
+.dev-grid {
+    height: 100%;
+    overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 14px;
+    padding: 14px;
+    align-content: start;
+}
+
+/* ── Card ─────────────────────────────────────────────────────────────────── */
+.dev-card {
+    position: relative;
+    background-color: var(--am-slate-12);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .18);
+    border-radius: 10px;
+    padding: 12px 14px;
+    cursor: pointer;
+    overflow: hidden;
+    box-shadow: 0 2px 10px rgba(var(--am-slate-00-rgb), .2);
+    transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease, background-color .15s ease;
+}
+
+.dev-card:hover {
+    border-color: rgba(var(--am-blue-66-rgb), .45);
+    box-shadow: 0 6px 18px rgba(var(--am-slate-00-rgb), .3);
+    transform: translateY(-2px);
+}
+
+.dev-card--selected {
+    border-color: var(--am-blue-66);
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .22) 0%, rgba(var(--am-accent-27-rgb), .14) 100%);
+    box-shadow: 0 0 0 1px rgba(var(--am-blue-66-rgb), .55), 0 6px 18px rgba(var(--am-slate-00-rgb), .3);
+}
+
+/* ── Title row: user icon + name ──────────────────────────────────────────── */
+.dev-card__title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    /* leave room for the absolutely-positioned action cluster on the right */
+    padding-right: 56px;
+    min-height: 26px;
+}
+.dev-card__icon {
+    position: relative;
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    background-color: rgba(var(--am-blue-66-rgb), .12);
+    color: var(--am-blue-66);
+    font-size: 0.82rem;
+}
+.dev-card__name {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--am-slate-95);
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ── Meta rows: label + value + copy (Email, API Path) ────────────────────── */
+.dev-card__meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+/* First meta row carries the divider from the title above it. */
+.dev-card__meta:first-of-type {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(var(--am-blue-66-rgb), .1);
+}
+.dev-card__meta-label {
+    flex: 0 0 auto;
+    /* fixed column so both rows' values line up; badge fills it and never wraps */
+    width: 66px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    font-size: 0.58rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--am-blue-77);
+    background-color: rgba(var(--am-blue-66-rgb), .1);
+    border-radius: 4px;
+}
+.dev-card__meta-value {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.78rem;
+    color: var(--am-slate-74);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dev-card__meta-value--mono {
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    font-size: 0.76rem;
+}
+.dev-card__copy {
+    flex: 0 0 auto;
+    cursor: pointer;
+    color: var(--am-slate-51);
+    font-size: 0.78rem;
+    padding: 2px;
+    border-radius: 5px;
+    transition: color .12s ease, background-color .12s ease;
+}
+.dev-card__copy:hover { color: var(--am-blue-66); background-color: rgba(var(--am-blue-66-rgb), .12); }
+
+/* ── Per-card action cluster (top-right, revealed on hover / selection) ────── */
+.dev-card__actions {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: flex;
+    gap: 4px;
+    opacity: 0;
+    transform: translateY(-2px);
+    transition: opacity .12s ease, transform .12s ease;
+}
+.dev-card:hover .dev-card__actions,
+.dev-card--selected .dev-card__actions {
+    opacity: 1;
+    transform: translateY(0);
+}
+.dev-card__act {
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.74rem;
+    color: var(--am-slate-74);
+    background-color: rgba(var(--am-slate-10-rgb), .7);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .18);
+    transition: color .12s ease, background-color .12s ease, border-color .12s ease;
+}
+.dev-card__act--edit:hover   { color: var(--am-slate-95); border-color: rgba(var(--am-blue-66-rgb), .55); background-color: rgba(var(--am-blue-35-rgb), .4); }
+.dev-card__act--delete:hover { color: var(--am-red-71); border-color: rgba(var(--am-red-71-rgb), .55); background-color: rgba(var(--am-red-24-rgb), .35); }
+
+/* ── Empty state ──────────────────────────────────────────────────────────── */
+.dev-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: var(--am-slate-51);
+    font-size: 0.9rem;
+    padding: 20px;
+}
+.dev-empty i.fa-user-cog { font-size: 1.8rem; color: rgba(var(--am-blue-66-rgb), .55); }
+
+/* ════════════════════════════════════ LIGHT THEME ════════════════════════════════════ */
+:host-context(html.LIGHT) .dev-card {
+    background-color: var(--am-slate-100);
+    border-color: rgba(var(--am-blue-35-rgb), .16);
+    box-shadow: 0 2px 10px rgba(var(--am-blue-14-rgb), .06);
+}
+:host-context(html.LIGHT) .dev-card:hover {
+    border-color: rgba(var(--am-blue-35-rgb), .4);
+    box-shadow: 0 6px 18px rgba(var(--am-blue-14-rgb), .12);
+}
+:host-context(html.LIGHT) .dev-card--selected {
+    border-color: var(--am-blue-35);
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .08) 0%, rgba(var(--am-accent-27-rgb), .06) 100%);
+    box-shadow: 0 0 0 1px rgba(var(--am-blue-35-rgb), .45), 0 6px 18px rgba(var(--am-blue-14-rgb), .12);
+}
+:host-context(html.LIGHT) .dev-card__icon {
+    background-color: rgba(var(--am-blue-35-rgb), .1);
+    color: var(--am-blue-35);
+}
+:host-context(html.LIGHT) .dev-card__name { color: var(--am-slate-17); }
+:host-context(html.LIGHT) .dev-card__meta:first-of-type { border-top-color: rgba(var(--am-blue-35-rgb), .1); }
+:host-context(html.LIGHT) .dev-card__meta-label {
+    color: var(--am-blue-35);
+    background-color: rgba(var(--am-blue-35-rgb), .08);
+}
+:host-context(html.LIGHT) .dev-card__meta-value { color: var(--am-slate-43); }
+:host-context(html.LIGHT) .dev-card__copy { color: var(--am-slate-59); }
+:host-context(html.LIGHT) .dev-card__copy:hover { color: var(--am-blue-35); background-color: rgba(var(--am-blue-35-rgb), .1); }
+:host-context(html.LIGHT) .dev-card__act {
+    color: var(--am-slate-43);
+    background-color: rgba(var(--am-slate-95-rgb), .9);
+    border-color: rgba(var(--am-blue-35-rgb), .18);
+}
+:host-context(html.LIGHT) .dev-card__act--edit:hover   { color: var(--am-slate-17); border-color: rgba(var(--am-blue-35-rgb), .55); background-color: rgba(var(--am-blue-35-rgb), .12); }
+:host-context(html.LIGHT) .dev-card__act--delete:hover { color: var(--am-red-53); border-color: rgba(var(--am-red-53-rgb), .55); background-color: rgba(var(--am-red-53-rgb), .1); }
+:host-context(html.LIGHT) .dev-empty { color: var(--am-slate-59); }
+:host-context(html.LIGHT) .dev-empty i.fa-user-cog { color: rgba(var(--am-blue-35-rgb), .45); }

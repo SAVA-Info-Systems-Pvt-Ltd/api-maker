@@ -1,0 +1,9 @@
+{
+  "body": {
+    "bytes": 52,
+    "event": "invoice.paid",
+    "valid": true
+  },
+  "headers": {},
+  "status": 200
+}

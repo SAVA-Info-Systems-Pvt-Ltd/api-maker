@@ -1,0 +1,613 @@
+[
+ {
+  "expr": "* * * * *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "*",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "* * * * * *",
+  "valid": true,
+  "parsed": [
+   "*",
+   "*",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "0 0 * * *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "*/5 * * * *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0,5,10,15,20,25,30,35,40,45,50,55",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "0 */2 * * * *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "5/10 * * * * *",
+  "valid": true,
+  "parsed": [
+   "5,15,25,35,45,55",
+   "*",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "1-5 * * * *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "1,2,3,4,5",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "0 0 1 1 *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "1",
+   "1",
+   "*"
+  ]
+ },
+ {
+  "expr": "0 0 0 1 1 *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "1",
+   "1",
+   "*"
+  ]
+ },
+ {
+  "expr": "@yearly",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "1",
+   "1",
+   "*"
+  ]
+ },
+ {
+  "expr": "@MONTHLY",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "1",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "@weekly",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "0"
+  ]
+ },
+ {
+  "expr": "@daily",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "@hourly",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "@minutely",
+  "valid": true,
+  "parsed": [
+   "0",
+   "*",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "@secondly",
+  "valid": true,
+  "parsed": [
+   "*",
+   "*",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "@weekdays",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "1,2,3,4,5"
+  ]
+ },
+ {
+  "expr": "@weekends",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "0,6"
+  ]
+ },
+ {
+  "expr": "@unknown",
+  "valid": false,
+  "error": "Unknown alias: unk"
+ },
+ {
+  "expr": "0 0 * * sun",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "0"
+  ]
+ },
+ {
+  "expr": "0 0 * * SUN-SAT",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "0 0 * * mon,wed,fri",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "1,3,5"
+  ]
+ },
+ {
+  "expr": "0 0 * jan,dec *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "1,12",
+   "*"
+  ]
+ },
+ {
+  "expr": "0 0 * JAN-mar *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "1,2,3",
+   "*"
+  ]
+ },
+ {
+  "expr": "0 0 * * 7",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "0"
+  ]
+ },
+ {
+  "expr": "0 0 * * 0,7",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "0"
+  ]
+ },
+ {
+  "expr": "0 0 * * 6-7",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "0,6"
+  ]
+ },
+ {
+  "expr": "0 0 * * 5-7",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "0,5,6"
+  ]
+ },
+ {
+  "expr": "0 0 * * 1-7/2",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "0",
+   "*",
+   "*",
+   "0,1,3,5"
+  ]
+ },
+ {
+  "expr": "60 * * * *",
+  "valid": false,
+  "error": "Field value (60) is out of range"
+ },
+ {
+  "expr": "* 24 * * *",
+  "valid": false,
+  "error": "Field value (24) is out of range"
+ },
+ {
+  "expr": "* * 0 * *",
+  "valid": false,
+  "error": "Field value (0) is out of range"
+ },
+ {
+  "expr": "* * 32 * *",
+  "valid": false,
+  "error": "Field value (32) is out of range"
+ },
+ {
+  "expr": "* * * 13 *",
+  "valid": false,
+  "error": "Field value (13) is out of range"
+ },
+ {
+  "expr": "* * * 0 *",
+  "valid": false,
+  "error": "Field value (0) is out of range"
+ },
+ {
+  "expr": "* * * * 8",
+  "valid": false,
+  "error": "Field value (8) is out of range"
+ },
+ {
+  "expr": "5-1 * * * *",
+  "valid": false,
+  "error": "Field (minute) has an invalid range"
+ },
+ {
+  "expr": "*/0 * * * *",
+  "valid": false,
+  "error": "Field (minute) has a step of zero"
+ },
+ {
+  "expr": "1-3/0 * * * *",
+  "valid": false,
+  "error": "Field (minute) has a step of zero"
+ },
+ {
+  "expr": "1,,2 * * * *",
+  "valid": false,
+  "error": "Field (minute) cannot be parsed"
+ },
+ {
+  "expr": "1, * * * *",
+  "valid": false,
+  "error": "Field (minute) cannot be parsed"
+ },
+ {
+  "expr": "a * * * *",
+  "valid": false,
+  "error": "Unknown alias: a"
+ },
+ {
+  "expr": "abcd * * * *",
+  "valid": false,
+  "error": "Unknown alias: abc"
+ },
+ {
+  "expr": "x * * * *",
+  "valid": false,
+  "error": "Unknown alias: x"
+ },
+ {
+  "expr": "1*/2 * * * *",
+  "valid": false,
+  "error": "Field (1*/2) has an invalid wildcard expression"
+ },
+ {
+  "expr": "2* * * * *",
+  "valid": false,
+  "error": "Field (2*) has an invalid wildcard expression"
+ },
+ {
+  "expr": "* * * *",
+  "valid": false,
+  "error": "Too few fields"
+ },
+ {
+  "expr": "* * * * * * *",
+  "valid": false,
+  "error": "Too many fields"
+ },
+ {
+  "expr": "",
+  "valid": false,
+  "error": "Too few fields"
+ },
+ {
+  "expr": "   ",
+  "valid": false,
+  "error": "Too few fields"
+ },
+ {
+  "expr": "  * * * * *  ",
+  "valid": true,
+  "parsed": [
+   "0",
+   "*",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "*\t*\t*\t*\t*",
+  "valid": true,
+  "parsed": [
+   "0",
+   "*",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "1-59/15 * * * * *",
+  "valid": true,
+  "parsed": [
+   "1,16,31,46",
+   "*",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "0-59 * * * *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "*",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "99999999999999999999 * * * *",
+  "valid": false,
+  "error": "Field value (99999999999999999999) is out of range"
+ },
+ {
+  "expr": "00 * * * *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "001 * * * *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "1",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "1-1 * * * *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "1",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "30-59/7,0 * * * *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0,30,37,44,51,58",
+   "*",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "*/7 */3 * * *",
+  "valid": true,
+  "parsed": [
+   "0",
+   "0,7,14,21,28,35,42,49,56",
+   "0,3,6,9,12,15,18,21",
+   "*",
+   "*",
+   "*"
+  ]
+ },
+ {
+  "expr": "0 30 9 * * 1-5",
+  "valid": true,
+  "parsed": [
+   "0",
+   "30",
+   "9",
+   "*",
+   "*",
+   "1,2,3,4,5"
+  ]
+ },
+ {
+  "expr": "15 10 L * *",
+  "valid": false,
+  "error": "Unknown alias: l"
+ },
+ {
+  "expr": "15 10 ? * *",
+  "valid": false,
+  "error": "Field (dayOfMonth) cannot be parsed"
+ },
+ {
+  "expr": "#",
+  "valid": false,
+  "error": "Too few fields"
+ },
+ {
+  "expr": "0 0 * * mon#2",
+  "valid": false,
+  "error": "Field (dayOfWeek) cannot be parsed"
+ },
+ {
+  "expr": "* * * * * ,",
+  "valid": false,
+  "error": "Field (dayOfWeek) cannot be parsed"
+ },
+ {
+  "expr": "-1 * * * *",
+  "valid": false,
+  "error": "Field (minute) cannot be parsed"
+ },
+ {
+  "expr": "1-2-3 * * * *",
+  "valid": false,
+  "error": "Field (minute) cannot be parsed"
+ },
+ {
+  "expr": "1/2/3 * * * *",
+  "valid": false,
+  "error": "Field (minute) cannot be parsed"
+ }
+]

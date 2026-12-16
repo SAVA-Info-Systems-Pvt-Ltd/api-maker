@@ -1,0 +1,271 @@
+<!--
+Need to override z-index to show secret modal on top of it.
+-->
+<div aria-hidden="true" aria-labelledby="idInstancesFormTitle" class="modal" id="idInstancesForm" role="dialog" data-backdrop="static"
+     style="z-index: 1049;"
+     data-keyboard="false">
+    <div class="modal-dialog modal-lg ins-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+
+                <span id="idInstancesFormTitle">
+                    <span *ngIf="data.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add Instance</span>
+                    <span *ngIf="data.mode === EFormMode.VIEW"><i class="far fa-eye text-info fa-fw mr-1"></i> View Instance</span>
+                    <span *ngIf="data.mode === EFormMode.EDIT"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Instance</span>
+                </span>
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+
+                    <app-git-history-btn [gitSyncType]="EGitSyncType.INSTANCES" [itemId]="data?.formData?._id"
+                                         [name]="data?.formData?.name"></app-git-history-btn>
+                </div>
+            </div>
+            <div #body class="modal-body dm ins" [class.is-loading]="loading.data">
+
+                <!-- ===== The instance could not be read ===== -->
+                <div *ngIf="loadFailed" class="ins-fail">
+                    <span class="ins-fail__ico"><i class="fas fa-unlink"></i></span>
+                    <div class="ins-fail__title">The instance could not be loaded</div>
+                    <div class="ins-fail__sub">Nothing was changed. Check the connection to the server, then try again.</div>
+                    <button type="button" class="btn btn-sm btn-primary" (click)="retryOpen()">
+                        <i class="fas fa-sync-alt fa-fw"></i> Try again
+                    </button>
+                </div>
+
+                <form *ngIf="!loadFailed" [formGroup]="form" class="ins-form" [class.is-view]="data.mode === EFormMode.VIEW" autocomplete="off">
+
+                    <!-- ===== The instance as it will be saved : follows the form as it is filled ===== -->
+                    <div class="dm-hero ins-hero" [class.dm-hero--on]="test.state === 'ok'" [class.ins-hero--bad]="test.state === 'failed'">
+                        <span class="ins-logo" aria-hidden="true" [attr.data-type]="view.type?.value"><img *ngIf="view.type" [src]="view.type.icon" alt=""></span>
+                        <div class="dm-hero__text">
+                            <div class="dm-hero__title">
+                                <span class="ins-hero__name" [class.ins-hero__name--empty]="!view.name">{{ view.name || 'New instance' }}</span>
+                                <span *ngIf="view.type" class="dm-pill dm-pill--info">{{ view.type.short }}</span>
+                            </div>
+                            <!-- where its APIs answer -->
+                            <div class="ins-url" pTooltip="The address of its APIs" tooltipPosition="bottom">{{ apiUrlStart }}{{ apiPath }}/<b>{{ view.name || namePlaceholder }}</b>/&lt;database&gt;/&lt;table&gt;</div>
+                        </div>
+                        <div class="dm-hero__side" role="status">
+                            <span *ngIf="test.state === 'ok'" class="ins-took">in {{ test.took }}</span>
+                            <span *ngIf="test.state === 'idle'" class="dm-pill">Not tested</span>
+                            <span *ngIf="test.state === 'testing'" class="dm-pill dm-pill--info"><span class="dm-live"></span> Connecting</span>
+                            <span *ngIf="test.state === 'ok'" class="dm-pill dm-pill--on"><i class="fas fa-check"></i> Connected</span>
+                            <span *ngIf="test.state === 'failed'" class="dm-pill ins-pill--bad"><i class="fas fa-times"></i> Not connected</span>
+                        </div>
+                    </div>
+
+                    <!-- the answer of a failed test stays here until the form changes -->
+                    <div *ngIf="test.state === 'failed'" class="ins-result" role="alert">
+                        <span class="ins-result__ico"><i class="fas fa-unlink"></i></span>
+                        <div class="ins-result__text">
+                            <div class="ins-result__title">{{ test.forSave ? 'Not saved : the database could not be reached' : 'The database could not be reached' }}</div>
+                            <div class="ins-result__message">{{ test.message }}</div>
+                            <div class="ins-result__tip">
+                                Check the value of <ng-container *ngIf="form.get('connectionString').value; else theKey"><code class="dm-code">{{ form.get('connectionString').value }}</code></ng-container> in your default secret, and that this server can reach the database.
+                                <ng-template #theKey>the Connection String</ng-template>
+                            </div>
+                        </div>
+                        <div class="ins-result__side">
+                            <button *ngIf="data.mode !== EFormMode.VIEW" type="button" class="ins-link" (click)="openSecret()"><i class="fas fa-key"></i> Open Secret</button>
+                            <button type="button" class="ins-link" (click)="testInstance()"><i class="fas fa-sync-alt"></i> Test again</button>
+                        </div>
+                    </div>
+
+                    <!-- ===== No instance yet : a database made in one click, with this instance ===== -->
+                    <div *ngIf="data.mode === EFormMode.ADD && canInstallDatabase && noInstanceYet && !loading.data" class="ins-quick" data-test="instance-quick-db">
+                        <span class="ins-quick__ico" aria-hidden="true"><i class="fas fa-magic"></i></span>
+                        <div class="ins-quick__text">
+                            <div class="ins-quick__title">No database yet? Create one in one click.</div>
+                            <div class="ins-quick__sub">API Maker installs it in Docker on your server. Then it makes this instance for you.</div>
+                        </div>
+                        <div class="ins-quick__engines">
+                            <button *ngFor="let engine of quickEngines" type="button" class="ins-quick__engine" (click)="createDatabase(engine.id)" [attr.data-engine]="engine.id">
+                                <span class="ins-quick__plate" aria-hidden="true"><img [src]="engine.logo" alt=""></span> {{ engine.name }}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="ins-cols">
+
+                        <!-- ===== Which database, under which name ===== -->
+                        <section class="dm-section ins-section ins-section--db">
+                            <div class="dm-title">
+                                <span class="dm-title__ico"><i class="fas fa-database"></i></span>
+                                <span id="idInstancesFormType">Database Type</span>
+                            </div>
+
+                            <!-- type -->
+                            <div class="ins-types" role="radiogroup" aria-labelledby="idInstancesFormType">
+                                <button *ngFor="let type of types; let i = index; trackBy: trackByType" type="button" role="radio" class="ins-type"
+                                        [class.is-on]="view.type?.value === type.value"
+                                        [attr.aria-checked]="view.type?.value === type.value"
+                                        [attr.tabindex]="view.type?.value === type.value || (!view.type && i === 0) ? 0 : -1"
+                                        [attr.data-type]="type.value" [attr.title]="type.name"
+                                        [disabled]="form.disabled"
+                                        (click)="setType(type.value)" (keydown)="onTypeKey($event, i)">
+                                    <span class="ins-type__logo"><img [src]="type.icon" alt=""></span>
+                                    <span class="ins-type__text">
+                                        <span class="ins-type__name">{{ type.short }}</span>
+                                        <span *ngIf="type.also" class="ins-type__also">{{ type.also }}</span>
+                                    </span>
+                                    <span class="ins-type__tick" aria-hidden="true"><i class="fas fa-check"></i></span>
+                                </button>
+                            </div>
+
+                            <!-- name -->
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right ins-label" for="idInstancesFormName">Instance Name <span class="text-danger">*</span></label>
+                                <div class="col">
+                                    <input #nameInput class="form-control form-control-sm" formControlName="name" id="idInstancesFormName" name="name" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide instance name"
+                                           [class.is-invalid]="invalid('name')"/>
+                                    <small *ngIf="invalid('name')" class="ins-hint ins-hint--error">{{ nameError }}</small>
+                                    <small *ngIf="!invalid('name') && !view.isRenamed" class="ins-hint ins-hint--edit">Part of every API URL. Letters, digits, spaces, _ and -</small>
+                                    <small *ngIf="!invalid('name') && view.isRenamed" class="ins-hint ins-hint--warn">
+                                        <i class="fas fa-exclamation-triangle fa-fw"></i> Every API URL of this instance changes with its name.
+                                    </small>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ===== How it is reached : keys of the secret, never the strings themselves ===== -->
+                        <section class="dm-section ins-section ins-section--conn">
+                            <div class="dm-title">
+                                <span class="dm-title__ico"><i class="fas fa-plug"></i></span>
+                                <span>Connection</span>
+                                <span *ngIf="data.mode === EFormMode.VIEW" class="dm-title__note">Keys of your default secret</span>
+                                <button *ngIf="data.mode === EFormMode.ADD && canInstallDatabase" type="button" class="ins-link ins-link--new" (click)="createDatabase()" data-test="instance-create-db"
+                                        pTooltip="Installs a new database in Docker on your server, then makes this instance of it" tooltipPosition="left">
+                                    <i class="fas fa-magic"></i> New database
+                                </button>
+                                <button *ngIf="data.mode !== EFormMode.VIEW" type="button" class="ins-link" (click)="openSecret()" sava-no-dbl-click
+                                        pTooltip="The strings live in your default secret : here you pick their keys" tooltipPosition="left">
+                                    <i class="fas fa-key"></i> Open Secret
+                                </button>
+                            </div>
+
+                            <!-- nothing to pick from -->
+                            <div *ngIf="!loading.data && !connectionStringSecrets.length && data.mode !== EFormMode.VIEW" class="ins-empty mb-3">
+                                <i class="fas fa-key"></i>
+                                <span><b>Your default secret has no text value yet.</b> Add the connection string to it first, then pick its key here.</span>
+                                <button *ngIf="canInstallDatabase && data.mode === EFormMode.ADD" type="button" class="ins-link ins-link--new" (click)="createDatabase()"><i class="fas fa-magic"></i> Or create a new database</button>
+                            </div>
+
+                            <!-- connection string -->
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right ins-label">Connection String <span class="text-danger">*</span></label>
+                                <div class="col">
+                                    <p-dropdown [options]="connectionStringSecrets"
+                                                formControlName="connectionString"
+                                                optionValue="value"
+                                                optionLabel="name"
+                                                filterBy="name"
+                                                appendTo="body"
+                                                [autoDisplayFirst]="false"
+                                                placeholder="Select a key of your secret"
+                                                emptyMessage="No text value in your default secret"
+                                                styleClass="w-100 p-input-filled"
+                                                (onChange)="keyPicked('connectionString')"
+                                                [filter]="true">
+                                        <ng-template pTemplate="selectedItem" let-key><ng-container *ngTemplateOutlet="keyTpl; context: { $implicit: key }"></ng-container></ng-template>
+                                        <ng-template pTemplate="item" let-key><ng-container *ngTemplateOutlet="keyTpl; context: { $implicit: key }"></ng-container></ng-template>
+                                    </p-dropdown>
+                                    <small *ngIf="view.missing.connectionString" class="ins-hint ins-hint--warn">
+                                        <i class="fas fa-exclamation-triangle fa-fw"></i> Its saved key is not in your default secret any more :
+                                        <code class="dm-code ins-example">{{ view.missing.connectionString }}</code>
+                                    </small>
+                                    <small *ngIf="!view.missing.connectionString && view.type?.example" class="ins-hint ins-hint--edit">
+                                        Its value in the secret looks like this.
+                                        <a [href]="view.type.docs" target="_blank" rel="noopener">More formats <i class="fas fa-external-link-alt"></i></a>
+                                        <code class="dm-code ins-example">{{ view.type.example }}</code>
+                                    </small>
+                                </div>
+                            </div>
+
+                            <!-- connection string sandbox : used instead of connection string when executed inside sandbox. Optional, falls back to connection string when empty. -->
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right ins-label">Connection String Sandbox</label>
+                                <div class="col">
+                                    <p-dropdown [options]="connectionStringSecrets"
+                                                formControlName="connectionStringSandbox"
+                                                optionValue="value"
+                                                optionLabel="name"
+                                                filterBy="name"
+                                                [showClear]="true"
+                                                [autoDisplayFirst]="false"
+                                                appendTo="body"
+                                                placeholder="Same as Connection String"
+                                                emptyMessage="No text value in your default secret"
+                                                styleClass="w-100 p-input-filled"
+                                                [filter]="true">
+                                        <ng-template pTemplate="selectedItem" let-key><ng-container *ngTemplateOutlet="keyTpl; context: { $implicit: key }"></ng-container></ng-template>
+                                        <ng-template pTemplate="item" let-key><ng-container *ngTemplateOutlet="keyTpl; context: { $implicit: key }"></ng-container></ng-template>
+                                    </p-dropdown>
+                                    <small *ngIf="view.missing.connectionStringSandbox" class="ins-hint ins-hint--warn">
+                                        <i class="fas fa-exclamation-triangle fa-fw"></i> Its saved key is not in your default secret any more :
+                                        <code class="dm-code ins-example">{{ view.missing.connectionStringSandbox }}</code>
+                                    </small>
+                                    <small *ngIf="!view.missing.connectionStringSandbox" class="ins-hint ins-hint--edit">Optional. Code running in the sandbox connects with it.</small>
+                                </div>
+                            </div>
+
+                            <div [hidden]="view.isMongo" class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right ins-label" for="idInstancesFormPool">Max Pool Connections <span class="text-danger">*</span></label>
+                                <div class="col ins-inline">
+                                    <input class="form-control form-control-sm ins-pool" formControlName="maxPoolConnections" id="idInstancesFormPool" [min]="minPoolConnections" name="maxPoolConnections" spellcheck="false" type="number"
+                                           [class.is-invalid]="invalid('maxPoolConnections')"/>
+                                    <small *ngIf="invalid('maxPoolConnections')" class="ins-hint ins-hint--error">{{ poolError }}</small>
+                                    <small *ngIf="!invalid('maxPoolConnections')" class="ins-hint ins-hint--edit">The most a pool opens. {{ minPoolConnections }} or more.</small>
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+
+                </form>
+
+                <!-- a key of the secret : its path quieter than its last name -->
+                <ng-template #keyTpl let-key>
+                    <span class="font-monospaced ins-key" [title]="key.name"><span class="ins-key__path">{{ keyPath(key.name) }}</span><span class="ins-key__name">{{ keyName(key.name) }}</span></span>
+                </ng-template>
+
+                <!-- reading the instance and the keys : the header and the footer stay in reach -->
+                <p-progressSpinner *ngIf="loading.data" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+            <div class="modal-footer">
+                <button data-tour="instance-test" *ngIf="!loadFailed" class="btn btn-sm btn-secondary ins-test" (click)="testInstance()" [disabled]="form.invalid || loading.form || loading.data" type="button"
+                        pTooltip="Connects with the Connection String, then disconnects" tooltipPosition="top">
+                    <i *ngIf="instanceTested" class="fas fa-check fa-fw text-success"></i>
+                    <i *ngIf="!instanceTested" class="fas fa-question fa-fw text-warning"></i>
+                    Test Instance
+                </button>
+
+                <!--<a class="text-muted float-left mt-1 ml-2" href="javascript:" (click)="markInstanceTested()" sava-no-dbl-click>
+                    <i class="fas fa-check fa-fw mr-1"></i> Mark Tested
+                </a>-->
+
+                <!-- what is still to do, or how the last test went -->
+                <span class="ins-foot" role="status"
+                      [class.ins-foot--todo]="view.todo.length" [class.ins-foot--ok]="!view.todo.length && test.state === 'ok'" [class.ins-foot--bad]="!view.todo.length && test.state === 'failed'">
+                    <ng-container *ngIf="view.todo.length && !loading.data && !loadFailed"><i class="fas fa-pen fa-fw"></i> <span>{{ view.todoLabel }} : {{ view.todo.join(', ') }}</span></ng-container>
+                    <ng-container *ngIf="!view.todo.length && !loading.data && !loadFailed">
+                        <ng-container *ngIf="test.state === 'ok'"><i class="fas fa-check fa-fw"></i> <span>The connection works</span></ng-container>
+                        <ng-container *ngIf="test.state === 'failed'"><i class="fas fa-times fa-fw"></i> <span>The connection failed</span></ng-container>
+                        <ng-container *ngIf="test.state !== 'ok' && test.state !== 'failed' && data.mode !== EFormMode.VIEW"><i class="fas fa-info-circle fa-fw"></i> <span>Saving tests the connection first</span></ng-container>
+                    </ng-container>
+                </span>
+
+                <button [disabled]="loading.form" class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button data-tour="instance-save" *ngIf="data.mode !== EFormMode.VIEW && !loadFailed" (click)="save()" [disabled]="form.invalid || loading.form || loading.data" class="btn btn-primary btn-sm" type="button">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="data.mode === EFormMode.ADD">Save Instance</span>
+                    <span *ngIf="data.mode ===  EFormMode.EDIT">Update Instance</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+
+<!-- A new database and its instance, in one click : above this dialog -->
+<app-db-install-dialog #dbInstall [fromInstanceForm]="true" (installed)="onDatabaseInstalled($event)"></app-db-install-dialog>

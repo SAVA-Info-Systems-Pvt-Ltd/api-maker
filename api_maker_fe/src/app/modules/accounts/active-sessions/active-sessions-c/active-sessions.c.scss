@@ -1,0 +1,132 @@
+// The look of Active Sessions : the page kit (bar, tiles, tabs head) and the tables of the panel
+// (g-table). A tone is an icon chip tinted with it, never a stripe on one side.
+@import '../../../../shared/styles/page-kit';
+
+// The mark of the page, in the bar : a chip of the brand.
+.as-bar-ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    border-radius: 8px;
+    border: 1px solid var(--g-line);
+    background: var(--am-grad-brand-tint-16);
+    color: var(--brand-primary);
+    width: 30px;
+    height: 30px;
+    font-size: .95rem;
+}
+
+.as-loading {
+    display: flex;
+    justify-content: center;
+    position: relative;
+    min-height: 120px;
+}
+
+// The card of the tabs : its head holds the tabs and the sign out of the person of the filter.
+.as-tabs {
+    overflow: hidden;
+    border-bottom-left-radius: var(--am-page-radius) !important;
+    border-bottom-right-radius: var(--am-page-radius) !important;
+
+    .kit-head {
+        flex-wrap: wrap;
+    }
+}
+
+.as-tab-ico {
+    font-size: .72rem;
+    opacity: .8;
+
+    &--on {
+        font-size: .5rem;
+        color: var(--accent-success);
+        opacity: 1;
+    }
+}
+
+// The person filter sits in a header cell, which writes in capitals : the dropdown does not.
+:host ::ng-deep .as-person {
+    display: block;
+    text-transform: none;
+}
+
+// A device : its kind in a chip, then the browser and the system, then what is worth a look.
+.as-device {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+
+    &__ico {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 30px;
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        border: 1px solid var(--g-line);
+        background: var(--g-fill);
+        color: var(--g-muted);
+        font-size: .9rem;
+
+        &.is-current {
+            color: var(--accent-success);
+            background: var(--accent-success-soft);
+            border-color: rgba(var(--am-green-44-rgb), .32);
+        }
+    }
+
+    &__text {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+    }
+}
+
+.as-browser {
+    flex: 0 0 auto;
+    color: var(--g-muted);
+    font-size: .8rem;
+}
+
+.as-marks {
+    flex-wrap: wrap;
+    row-gap: 3px;
+}
+
+// Two lines in a cell : what happened, then where.
+.as-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+
+    .g-sub {
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+.as-reason {
+    color: var(--g-strong);
+    font-size: .78rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+// What the table does not say : how long ended sessions stay.
+.as-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px 10px;
+    border-top: 1px solid var(--g-line);
+    color: var(--content-tertiary);
+    font-size: .75rem;
+}

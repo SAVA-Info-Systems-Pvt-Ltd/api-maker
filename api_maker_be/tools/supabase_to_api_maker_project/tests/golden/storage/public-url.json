@@ -1,0 +1,9 @@
+{
+  "size": {
+    "height": 64,
+    "width": 64
+  },
+  "status": 200,
+  "type": "image/png",
+  "url": "<api>/storage/v1/object/public/avatars/<alice>/avatar.png"
+}

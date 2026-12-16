@@ -1,0 +1,16 @@
+{
+  "body": {
+    "data": {
+      "insertIntocommentsCollection": {
+        "affectedCount": 1,
+        "records": [
+          {
+            "body": "Concrete booked for Monday."
+          }
+        ]
+      }
+    }
+  },
+  "headers": {},
+  "status": 200
+}

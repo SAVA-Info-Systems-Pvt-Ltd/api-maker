@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "PGRST108",
+    "details": null,
+    "hint": "Verify that 'projects' is included in the 'select' query parameter.",
+    "message": "'projects' is not an embedded resource in this request"
+  },
+  "status": 400
+}

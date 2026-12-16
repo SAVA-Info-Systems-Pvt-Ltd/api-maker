@@ -1,0 +1,29 @@
+{
+  "data": [
+    {
+      "archived_at": null,
+      "bucket_id": "attachments",
+      "created_at": "<time>",
+      "id": "<uuid:1>",
+      "is_delete_marker": false,
+      "is_versioned": false,
+      "last_accessed_at": "<time>",
+      "metadata": {
+        "cacheControl": "max-age=3600",
+        "contentLength": 15,
+        "eTag": "<volatile>",
+        "httpStatusCode": 200,
+        "lastModified": "<time>",
+        "mimetype": "text/plain",
+        "size": 15
+      },
+      "name": "<team:rocket>/docs/plan-copy.txt",
+      "owner": "<bob>",
+      "owner_id": "<bob>",
+      "updated_at": "<time>",
+      "user_metadata": {},
+      "version": "<volatile>"
+    }
+  ],
+  "error": null
+}

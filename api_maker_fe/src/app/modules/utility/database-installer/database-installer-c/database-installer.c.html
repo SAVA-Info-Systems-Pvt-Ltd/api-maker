@@ -1,0 +1,384 @@
+<div class="dbi-page">
+    <!-- What the page is, and its actions -->
+    <div class="dbi-bar">
+        <div class="dbi-bar__title">
+            <img class="dbi-bar__ico" [src]="'/assets/images/icons/database-installer.svg' | themeIcon" alt=""/>
+            <span>Database Installer</span>
+        </div>
+        <span class="dbi-fact" *ngIf="list"><i class="fas fa-database"></i> {{ databases.length }} installed · <span class="g-dot" [ngClass]="runningCount ? 'g-dot--on' : 'g-dot--off'"></span> {{ runningCount }} running</span>
+        <span class="dbi-fact" *ngIf="catalog"><i class="fas fa-server"></i> {{ catalog.servers.length }} server{{ catalog.servers.length === 1 ? '' : 's' }}</span>
+        <div class="dbi-bar__tools">
+            <a [href]="docsUrl" target="_blank" rel="noopener" class="mr-2" pTooltip="Documentation" tooltipPosition="bottom">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="dbi-docs-logo" alt="Docs">
+            </a>
+            <button type="button" class="btn btn-outline-secondary btn-sm" (click)="refreshCatalog()" [disabled]="loading" data-test="dbi-refresh">
+                <i class="fas fa-sync-alt text-info fa-fw"></i> Refresh
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-success" (click)="install()" [disabled]="!catalog" data-test="dbi-install">
+                <i class="fas fa-plus fa-fw"></i> Install a database
+            </button>
+        </div>
+    </div>
+
+    <div class="dbi-note is-bad" *ngIf="loadError && !list" role="alert">
+        <i class="fas fa-exclamation-triangle"></i> {{ loadError }}
+        <button type="button" class="btn btn-sm btn-outline-secondary ml-2" (click)="load()"><i class="fas fa-sync-alt text-info fa-fw"></i> Try again</button>
+    </div>
+    <div class="dbi-note is-warn" *ngFor="let server of dockerMissing" role="status">
+        <i class="fab fa-docker"></i> <b>{{ server.name }}</b> : {{ server.error || 'Docker does not answer on this server.' }}
+    </div>
+    <div class="dbi-note is-warn" *ngFor="let server of silentServers" role="status">
+        <i class="fas fa-plug"></i> <b>{{ server.name || server.id }}</b> : {{ server.error || 'The server did not answer.' }} Its databases are not listed.
+    </div>
+
+    <!-- One click : an engine, then the dialog has everything filled in -->
+    <div class="dbi-engines" *ngIf="catalog" data-test="dbi-engines">
+        <button type="button" class="dbi-engine" *ngFor="let engine of engines" (click)="install(engine.id)" [attr.data-engine]="engine.id"
+                [attr.aria-label]="'Install ' + engine.name">
+            <span class="dbi-engine__head">
+                <span class="dbi-engine__logo"><img [src]="logo(engine.id)" alt=""></span>
+                <span class="dbi-engine__title">
+                    <span class="dbi-engine__name">{{ engine.name }}</span>
+                    <span class="dbi-engine__sub">Version {{ versionOf(engine) }}</span>
+                </span>
+                <span class="g-chip g-chip--info dbi-engine__count" *ngIf="countOf(engine.id) as count">{{ count }} installed</span>
+            </span>
+            <span class="dbi-engine__tagline">{{ engine.tagline }}</span>
+            <span class="dbi-engine__go"><i class="fas fa-plus fa-fw"></i> Install {{ engine.name }}</span>
+        </button>
+    </div>
+
+    <!-- The databases of every server -->
+    <div class="card dbi-card" data-test="dbi-table">
+        <div class="card-header">
+            <span><i class="fas fa-database fa-fw text-info"></i> Installed databases</span>
+            <span class="g-chip g-chip--muted ml-2" *ngIf="databases.length">{{ databases.length }}</span>
+        </div>
+        <div class="card-body p-0 dbi-table-wrap">
+            <!-- Nothing installed yet : how it works, in three steps -->
+            <div class="dbi-empty" *ngIf="showEmpty" data-test="dbi-empty">
+                <div class="dbi-empty__title">No database installed yet</div>
+                <div class="dbi-empty__sub">It takes about a minute. Here is how it works.</div>
+                <ol class="dbi-steps">
+                    <li class="dbi-step">
+                        <span class="dbi-step__num">1</span>
+                        <span class="dbi-step__text"><b>Pick a database</b><span>Click one of the cards above.</span></span>
+                    </li>
+                    <li class="dbi-step">
+                        <span class="dbi-step__num">2</span>
+                        <span class="dbi-step__text"><b>Check the form</b><span>Everything is filled in. Change it if you like.</span></span>
+                    </li>
+                    <li class="dbi-step">
+                        <span class="dbi-step__num">3</span>
+                        <span class="dbi-step__text"><b>Use its APIs</b><span>Its instance is made too. Its APIs work at once.</span></span>
+                    </li>
+                </ol>
+                <button type="button" class="btn btn-sm btn-outline-success" (click)="install()" [disabled]="!catalog"><i class="fas fa-plus fa-fw"></i> Install your first database</button>
+            </div>
+
+            <p-table *ngIf="!showEmpty" [value]="databases" [rowTrackBy]="trackDb" styleClass="p-datatable-striped g-table g-table--fixed" [tableStyle]="{ 'min-width': '64rem' }">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th style="width: 24%">Database</th>
+                        <th style="width: 14%">Server</th>
+                        <th style="width: 8%">Port</th>
+                        <th style="width: 15%">State</th>
+                        <th style="width: 17%">Instance</th>
+                        <th style="width: 9%">Created</th>
+                        <th style="width: 13%" class="text-right">Actions</th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-db>
+                    <tr [attr.data-container]="db.container" class="g-row--still">
+                        <td>
+                            <div class="g-cell">
+                                <span class="dbi-logo"><img [src]="logo(db.engine)" alt=""></span>
+                                <span class="g-name">{{ db.name }}</span>
+                                <span class="g-chip g-chip--info">{{ nameOf(db.engine) }} {{ db.version }}</span>
+                                <span *ngIf="db.engine === 'mongodb' && db.replicaSet" class="g-chip g-chip--info" data-test="dbi-replica-set">replica set</span>
+                            </div>
+                            <div class="g-sub g-mono">{{ db.container }}</div>
+                        </td>
+                        <td><span class="g-sub">{{ db.serverName || db.server }}</span></td>
+                        <td><span class="g-mono">{{ db.port }}</span></td>
+                        <td>
+                            <span class="g-cell">
+                                <span class="g-dot" [ngClass]="'g-dot--' + tone(db.state)"></span>
+                                <span>{{ busy[db.container] ? busy[db.container] + '…' : db.state }}</span>
+                            </span>
+                            <div class="g-sub">{{ db.status }}</div>
+                        </td>
+                        <td>
+                            <span *ngIf="db.instance" class="g-chip g-chip--info dbi-link" (click)="openInstances()" pTooltip="Open the instances" tooltipPosition="top" role="link" tabindex="0" (keydown.enter)="openInstances()">
+                                <i class="fas fa-link"></i> {{ db.instance }}
+                            </span>
+                            <button *ngIf="!db.instance && catalog?.canAttach" type="button" class="btn btn-sm btn-outline-success dbi-attach" (click)="attach(db)" [disabled]="!!busy[db.container] || db.state !== 'running'" data-test="dbi-attach"
+                                    [pTooltip]="db.state === 'running' ? 'Makes its instance : its APIs work at once' : 'Start it first'" tooltipPosition="top">
+                                <i class="fas fa-link fa-fw"></i> Create instance
+                            </button>
+                            <span *ngIf="!db.instance && !catalog?.canAttach" class="g-sub">—</span>
+                        </td>
+                        <td><span class="g-sub" [title]="db.createdAt | date:'medium'">{{ relative(db.createdAt) }}</span></td>
+                        <td class="text-right">
+                            <span class="g-actions">
+                                <span *ngIf="db.state !== 'running'" class="g-action" (click)="act(db, 'start')" (keydown.enter)="act(db, 'start')" pTooltip="Start" tooltipPosition="top" role="button" tabindex="0" aria-label="Start" data-test="dbi-start"><i class="fas fa-play text-success"></i></span>
+                                <span *ngIf="db.state === 'running'" class="g-action" (click)="act(db, 'stop')" (keydown.enter)="act(db, 'stop')" pTooltip="Stop" tooltipPosition="top" role="button" tabindex="0" aria-label="Stop" data-test="dbi-stop"><i class="fas fa-stop text-warning"></i></span>
+                                <span class="g-action" (click)="act(db, 'restart')" (keydown.enter)="act(db, 'restart')" pTooltip="Restart" tooltipPosition="top" role="button" tabindex="0" aria-label="Restart" data-test="dbi-restart"><i class="fas fa-redo text-info"></i></span>
+                                <span class="g-action" (click)="showDetails(db)" (keydown.enter)="showDetails(db)" pTooltip="Connect : password and connection strings" tooltipPosition="top" role="button" tabindex="0" aria-label="Connect" data-test="dbi-details"><i class="fas fa-key"></i></span>
+                                <span class="g-action" (click)="showLogs(db)" (keydown.enter)="showLogs(db)" pTooltip="Logs" tooltipPosition="top" role="button" tabindex="0" aria-label="Logs" data-test="dbi-logs"><i class="fas fa-stream"></i></span>
+                                <span class="g-action g-action--danger" (click)="askRemove(db)" (keydown.enter)="askRemove(db)" pTooltip="Remove" tooltipPosition="top" role="button" tabindex="0" aria-label="Remove" data-test="dbi-remove"><i class="far fa-trash-alt"></i></span>
+                            </span>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="7">
+                            <div class="g-empty" *ngIf="!loading && !runningJobs.length">No database installed yet.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+            </p-table>
+
+            <!-- the installs which run, and the ones which failed : opened to follow them -->
+            <div class="dbi-jobs" *ngIf="runningJobs.length || failedJobs.length">
+                <button type="button" class="dbi-job" *ngFor="let job of runningJobs" (click)="follow(job)" data-test="dbi-job">
+                    <span class="dbi-logo"><img [src]="logo(job.engine)" alt=""></span>
+                    <span class="dbi-job__text"><b>{{ job.name }}</b> · {{ job.message }}</span>
+                    <p-progressBar [value]="job.progress" [showValue]="false" styleClass="dbi-job__bar"></p-progressBar>
+                    <span class="g-chip g-chip--info"><span class="dbi-live"></span> Installing</span>
+                </button>
+                <button type="button" class="dbi-job is-bad" *ngFor="let job of failedJobs" (click)="follow(job)">
+                    <span class="dbi-logo"><img [src]="logo(job.engine)" alt=""></span>
+                    <span class="dbi-job__text"><b>{{ job.name }}</b> · {{ job.error }}</span>
+                    <span class="g-chip g-chip--danger">Failed {{ relative(job.endedAt) }}</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+
+    <!-- The databases Launchpad runs : read here, managed from Launchpad -->
+    <div class="card dbi-card" *ngIf="launchpad.length" data-test="dbi-launchpad">
+        <div class="card-header">
+            <span><i class="fas fa-rocket fa-fw text-info"></i> Databases of API Maker Launchpad</span>
+        </div>
+        <div class="card-body p-0">
+            <p-table [value]="launchpad" styleClass="p-datatable-striped g-table g-table--fixed">
+                <ng-template pTemplate="header">
+                    <tr><th>Database</th><th>Server</th><th>Port</th><th>State</th><th>Managed from</th></tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-db>
+                    <tr class="g-row--still">
+                        <td><div class="g-cell"><span class="dbi-logo"><img [src]="logo(db.engine)" alt=""></span><span class="g-name">{{ db.name }}</span> <span class="g-sub">{{ db.image }}</span></div></td>
+                        <td><span class="g-sub">{{ db.serverName }}</span></td>
+                        <td><span class="g-mono">{{ db.port || '—' }}</span></td>
+                        <td><span class="g-cell"><span class="g-dot" [ngClass]="'g-dot--' + tone(db.state)"></span> {{ db.state }}</span></td>
+                        <td><span class="g-sub">Launchpad ({{ db.layout === 'cloud' ? 'Cloud' : 'Local' }})</span></td>
+                    </tr>
+                </ng-template>
+            </p-table>
+        </div>
+    </div>
+</div>
+
+<app-db-install-dialog #installDialog (installed)="onInstalled()" (closed)="onDialogClosed()"></app-db-install-dialog>
+
+<!-- ===== Connect : the password and every connection string ===== -->
+<ng-container *ngIf="detailsOf">
+    <div class="modal d-block dbi-modal" role="dialog" aria-modal="true" (keydown.escape)="closeDetails()" data-test="dbi-details-dialog">
+        <div class="modal-dialog modal-lg" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <span><i class="fas fa-key text-warning fa-fw mr-1"></i> Connect to {{ detailsOf.name }}</span>
+                    <button aria-label="Close" class="close" type="button" (click)="closeDetails()"><span aria-hidden="true"><i class="fas fa-window-close"></i></span></button>
+                </div>
+                <div class="modal-body dm dbi-dialog">
+                    <ng-container *ngIf="details">
+                        <!-- Which database : engine, state, server -->
+                        <div class="dm-hero dbi-hero" [class.dm-hero--on]="details.database.state === 'running'">
+                            <span class="dm-hero__ico dbi-hero__logo"><img [src]="logo(details.database.engine)" alt=""></span>
+                            <div class="dm-hero__text">
+                                <div class="dm-hero__title">
+                                    {{ details.database.name }}
+                                    <span class="dm-pill" [ngClass]="{ 'dm-pill--on': tone(details.database.state) === 'on', 'dm-pill--warn': tone(details.database.state) === 'warn' }">{{ details.database.state || 'unknown' }}</span>
+                                </div>
+                                <div class="dm-hero__sub">{{ details.database.image }}<ng-container *ngIf="details.database.serverName"> on {{ details.database.serverName }}</ng-container></div>
+                            </div>
+                        </div>
+
+                        <!-- The facts, each one to copy -->
+                        <div class="dbi-facts" data-test="dbi-facts">
+                            <div class="dbi-fact-tile">
+                                <span class="dbi-fact-tile__label">Host</span>
+                                <span class="dbi-fact-tile__value">{{ details.database.host || '127.0.0.1' }}</span>
+                                <button type="button" class="dm-btn dbi-fact-tile__copy" [class.is-copied]="copied === 'host'" (click)="copy(details.database.host || '127.0.0.1', 'host')" pTooltip="Copy" tooltipPosition="top" aria-label="Copy the host"><i class="fa-fw" [ngClass]="copied === 'host' ? 'fas fa-check' : 'far fa-copy'"></i></button>
+                            </div>
+                            <div class="dbi-fact-tile">
+                                <span class="dbi-fact-tile__label">Port</span>
+                                <span class="dbi-fact-tile__value">{{ details.database.port }}</span>
+                                <button type="button" class="dm-btn dbi-fact-tile__copy" [class.is-copied]="copied === 'port'" (click)="copy('' + details.database.port, 'port')" pTooltip="Copy" tooltipPosition="top" aria-label="Copy the port"><i class="fa-fw" [ngClass]="copied === 'port' ? 'fas fa-check' : 'far fa-copy'"></i></button>
+                            </div>
+                            <div class="dbi-fact-tile">
+                                <span class="dbi-fact-tile__label">User</span>
+                                <span class="dbi-fact-tile__value">{{ details.database.username }}</span>
+                                <button type="button" class="dm-btn dbi-fact-tile__copy" [class.is-copied]="copied === 'user'" (click)="copy(details.database.username, 'user')" pTooltip="Copy" tooltipPosition="top" aria-label="Copy the user"><i class="fa-fw" [ngClass]="copied === 'user' ? 'fas fa-check' : 'far fa-copy'"></i></button>
+                            </div>
+                            <div class="dbi-fact-tile">
+                                <span class="dbi-fact-tile__label">Database</span>
+                                <span class="dbi-fact-tile__value">{{ details.database.database }}</span>
+                                <button type="button" class="dm-btn dbi-fact-tile__copy" [class.is-copied]="copied === 'database'" (click)="copy(details.database.database, 'database')" pTooltip="Copy" tooltipPosition="top" aria-label="Copy the database"><i class="fa-fw" [ngClass]="copied === 'database' ? 'fas fa-check' : 'far fa-copy'"></i></button>
+                            </div>
+                            <div class="dbi-fact-tile dbi-fact-tile--password">
+                                <span class="dbi-fact-tile__label">Password</span>
+                                <span class="dbi-fact-tile__value" data-test="dbi-password">{{ showPassword ? details.password : '••••••••••••••••' }}</span>
+                                <button type="button" class="dm-btn" (click)="showPassword = !showPassword" [pTooltip]="showPassword ? 'Hide the password' : 'Show the password'" tooltipPosition="top" [attr.aria-label]="showPassword ? 'Hide the password' : 'Show the password'" data-test="dbi-password-toggle"><i class="far fa-fw" [ngClass]="showPassword ? 'fa-eye-slash' : 'fa-eye'"></i></button>
+                                <button type="button" class="dm-btn" [class.is-copied]="copied === 'password'" (click)="copy(details.password, 'password')" pTooltip="Copy" tooltipPosition="top" aria-label="Copy the password"><i class="fa-fw" [ngClass]="copied === 'password' ? 'fas fa-check' : 'far fa-copy'"></i></button>
+                            </div>
+                            <div class="dbi-fact-tile dbi-fact-tile--data">
+                                <span class="dbi-fact-tile__label">Data volume</span>
+                                <span class="dbi-fact-tile__value">{{ details.database.storage }}</span>
+                                <button type="button" class="dm-btn dbi-fact-tile__copy" [class.is-copied]="copied === 'storage'" (click)="copy(details.database.storage, 'storage')" pTooltip="Copy" tooltipPosition="top" aria-label="Copy the data volume"><i class="fa-fw" [ngClass]="copied === 'storage' ? 'fas fa-check' : 'far fa-copy'"></i></button>
+                            </div>
+                        </div>
+
+                        <!-- The connection strings, in groups -->
+                        <div class="dm-section" *ngFor="let group of connGroups" [attr.data-test]="'dbi-group-' + group.key">
+                            <div class="dm-title">
+                                <span class="dm-title__ico"><i class="fa-fw" [ngClass]="group.icon"></i></span>
+                                {{ group.title }}
+                                <span class="dm-title__note">{{ group.note }}</span>
+                            </div>
+                            <div class="dbi-conn" *ngFor="let row of group.rows" [class.dbi-conn--main]="row.connection.kind === 'apimaker'">
+                                <div class="dbi-conn__label" *ngIf="row.connection.kind !== 'apimaker'"><i class="fa-fw" [ngClass]="row.icon"></i> {{ row.connection.label }}</div>
+                                <div class="dbi-conn__field">
+                                    <span class="dbi-conn__prompt" *ngIf="group.key === 'terminal'">$</span>
+                                    <code class="dbi-conn__value"><ng-container *ngFor="let part of row.parts"><span *ngIf="!part.secret">{{ part.text }}</span><span *ngIf="part.secret" class="dbi-conn__secret">{{ showPassword ? part.text : '••••••' }}</span></ng-container></code>
+                                    <button type="button" class="dbi-conn__copy" *ngIf="row.connection.kind === 'docker'" (click)="openLogsFromDetails()" pTooltip="Show the logs here" tooltipPosition="top" aria-label="Show the logs here"><i class="fas fa-stream fa-fw"></i></button>
+                                    <button type="button" class="dbi-conn__copy" [class.is-copied]="copied === row.connection.kind" (click)="copy(row.connection.value, row.connection.kind)" pTooltip="Copy" tooltipPosition="top" aria-label="Copy"><i class="fa-fw" [ngClass]="copied === row.connection.kind ? 'fas fa-check' : 'far fa-copy'"></i></button>
+                                </div>
+                            </div>
+                            <div class="dm-note" *ngIf="group.key === 'apimaker' && details.database.instance">
+                                <i class="fas fa-link"></i>
+                                <span>The instance <b>{{ details.database.instance }}</b> uses this string. It reads it from <code class="dm-code">{{ details.secretPath }}</code> of your default secret.</span>
+                            </div>
+                        </div>
+                    </ng-container>
+                    <p-progressSpinner *ngIf="detailsLoading" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-outline-secondary mr-auto" (click)="openLogsFromDetails()" [disabled]="!details" data-test="dbi-details-logs"><i class="fas fa-stream text-info fa-fw"></i> Logs</button>
+                    <button type="button" class="btn btn-sm btn-secondary" (click)="closeDetails()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop show dbi-backdrop"></div>
+</ng-container>
+
+<!-- ===== Logs : in a read-only editor, to find, select and follow ===== -->
+<ng-container *ngIf="logsOf">
+    <div class="modal d-block dbi-modal" role="dialog" aria-modal="true" (keydown.escape)="closeLogs()" data-test="dbi-logs-dialog">
+        <div class="modal-dialog modal-xl" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <span><i class="fas fa-stream text-info fa-fw mr-1"></i> Logs of {{ logsOf.name }}</span>
+                    <button aria-label="Close" class="close" type="button" (click)="closeLogs()"><span aria-hidden="true"><i class="fas fa-window-close"></i></span></button>
+                </div>
+                <div class="modal-body dbi-logs-body">
+                    <div class="dbi-logs-tools">
+                        <p-dropdown [options]="logLineOptions" [(ngModel)]="logLines" (onChange)="readLogs()" optionLabel="label" optionValue="value" appendTo="body" styleClass="dbi-lines"></p-dropdown>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="readLogs()" [disabled]="logsLoading" data-test="dbi-logs-refresh"><i class="fas fa-sync-alt text-info fa-fw"></i> Refresh</button>
+                        <button type="button" class="btn btn-sm" [ngClass]="followLogs ? 'btn-primary' : 'btn-outline-secondary'" (click)="toggleFollow()" pTooltip="Read the logs again every 5 seconds" tooltipPosition="bottom" data-test="dbi-logs-follow">
+                            <i class="fa-fw" [ngClass]="followLogs ? 'fas fa-pause' : 'fas fa-play text-success'"></i> {{ followLogs ? 'Following' : 'Follow' }}
+                        </button>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="View">
+                            <button type="button" class="btn" [ngClass]="logTimes ? 'btn-primary' : 'btn-outline-secondary'" (click)="toggleLogTimes()" pTooltip="Show the time of each line" tooltipPosition="bottom" data-test="dbi-logs-times"><i class="far fa-clock fa-fw"></i> Times</button>
+                            <button type="button" class="btn" [ngClass]="logWrap ? 'btn-primary' : 'btn-outline-secondary'" (click)="toggleLogWrap()" pTooltip="Wrap long lines" tooltipPosition="bottom" data-test="dbi-logs-wrap"><i class="fas fa-paragraph fa-fw"></i> Wrap</button>
+                        </div>
+                        <span class="dbi-logs-meta">
+                            <ng-container *ngIf="logsReadAt">
+                                <span *ngIf="followLogs" class="dbi-logs-live"></span>
+                                {{ logLineCount }} {{ logLineCount === 1 ? 'line' : 'lines' }} · read at {{ logsReadAt | date:'HH:mm:ss' }}
+                            </ng-container>
+                        </span>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="copy(shownLogs, 'logs')" [disabled]="!logs"><i class="fa-fw" [ngClass]="copied === 'logs' ? 'fas fa-check text-success' : 'far fa-copy text-info'"></i> Copy</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" (click)="downloadLogs()" [disabled]="!logs" data-test="dbi-logs-download"><i class="fas fa-download text-info fa-fw"></i> Download</button>
+                    </div>
+                    <div class="dbi-logs" data-test="dbi-logs-editor">
+                        <app-monaco-editor [editorOptions]="logOptions" (editorGenerated)="logsEditorReady($event)"></app-monaco-editor>
+                        <div class="dbi-logs-empty" *ngIf="!logs && !logsLoading && logsReadAt"><i class="far fa-file-alt"></i> Nothing printed yet.</div>
+                    </div>
+                    <div class="dbi-logs-hint"><i class="fas fa-search fa-fw"></i> Click in the logs, then press Ctrl+F (⌘F on a Mac) to find a word.</div>
+                    <p-progressSpinner *ngIf="logsLoading" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" (click)="closeLogs()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop show dbi-backdrop"></div>
+</ng-container>
+
+<!-- ===== Remove ===== -->
+<ng-container *ngIf="removing">
+    <div class="modal d-block dbi-modal" role="dialog" aria-modal="true" (keydown.escape)="removing = undefined" data-test="dbi-remove-dialog">
+        <div class="modal-dialog" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <span><i class="far fa-trash-alt text-danger fa-fw mr-1"></i> Remove {{ removing.name }}?</span>
+                    <button aria-label="Close" class="close" type="button" (click)="removing = undefined"><span aria-hidden="true"><i class="fas fa-window-close"></i></span></button>
+                </div>
+                <div class="modal-body dlg-body">
+
+                    <!-- what goes away -->
+                    <div class="dlg-hero">
+                        <span class="dlg-hero__ico dlg-hero__ico--img" aria-hidden="true"><img [src]="logo(removing.engine)" alt=""></span>
+                        <div class="dlg-hero__text">
+                            <div class="dlg-hero__title"><span class="dlg-hero__name">{{ removing.name }}</span></div>
+                            <div class="dlg-hero__sub">{{ nameOf(removing.engine) }} {{ removing.version }} · its container <span class="dlg-code">{{ removing.container }}</span> stops and is removed.</div>
+                        </div>
+                    </div>
+
+                    <!-- what else goes with it -->
+                    <div class="dlg-section">
+                        <span class="dlg-cap">Also remove</span>
+                        <div class="dlg-opts">
+                            <label class="dlg-opt" [class.is-on]="removeInstance" *ngIf="removing.instance" data-test="dbi-remove-instance">
+                                <span class="dlg-opt__ico"><i class="fas fa-plug"></i></span>
+                                <span class="dlg-opt__text">
+                                    <span class="dlg-opt__name">Its instance <b>{{ removing.instance }}</b></span>
+                                    <span class="dlg-opt__why">Its connection string is also taken out of the default secret.</span>
+                                </span>
+                                <p-inputSwitch [(ngModel)]="removeInstance"></p-inputSwitch>
+                            </label>
+                            <label class="dlg-opt dlg-opt--danger" [class.is-on]="removeData" data-test="dbi-remove-data">
+                                <span class="dlg-opt__ico"><i class="fas fa-hdd"></i></span>
+                                <span class="dlg-opt__text">
+                                    <span class="dlg-opt__name">Its data</span>
+                                    <span class="dlg-opt__why">Deletes the volume <span class="dlg-code">{{ removing.storage }}</span>.</span>
+                                </span>
+                                <p-inputSwitch [(ngModel)]="removeData"></p-inputSwitch>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="dlg-note" *ngIf="!removeData">
+                        <i class="fas fa-info-circle"></i>
+                        <span>The data stays on the server. No new database can use the name <b>{{ removing.name }}</b> until the data is deleted.</span>
+                    </div>
+                    <div class="dlg-note dlg-note--bad" *ngIf="removeData">
+                        <i class="fas fa-exclamation-triangle"></i>
+                        <span>All the data of <b>{{ removing.name }}</b> is deleted for good. This can not be undone.</span>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" (click)="removing = undefined"><i class="fas fa-times text-danger fa-fw"></i> Cancel</button>
+                    <button type="button" class="btn btn-sm btn-danger" (click)="remove()" data-test="dbi-remove-confirm"><i class="far fa-trash-alt fa-fw"></i> {{ removeData ? 'Remove and delete data' : 'Remove' }}</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop show dbi-backdrop"></div>
+</ng-container>

@@ -1,0 +1,46 @@
+<div class="gs-overlay" *ngIf="open" [class.light]="isLight" (click)="close()">
+    <div class="gs-panel" (click)="$event.stopPropagation()">
+
+        <div class="gs-input-wrap">
+            <i class="fas fa-search gs-search-icon"></i>
+            <input #searchInput type="text" class="gs-input"
+                   [(ngModel)]="query" (ngModelChange)="onQueryChange()"
+                   placeholder="Search pages… (type to filter)"
+                   autocomplete="off" spellcheck="false"/>
+            <span class="gs-esc">Esc</span>
+        </div>
+
+        <div class="gs-results">
+            <ng-container *ngIf="flat.length; else empty">
+                <div class="gs-empty" *ngIf="!grouped.length">No pages match “{{ query }}”.</div>
+                <div class="gs-group" *ngFor="let group of grouped">
+                    <div class="gs-group-title" [ngClass]="group.band ? 'gs-band--' + group.band : ''">
+                        <span class="gs-group-chip"><i [ngClass]="group.faIcon"></i></span>{{ group.title }}
+                    </div>
+                    <button type="button" class="gs-row"
+                            *ngFor="let page of group.pages; trackBy: trackByLabel"
+                            [class.active]="indexOf(page) === activeIndex"
+                            (mouseenter)="setActive(indexOf(page))"
+                            (click)="go(page)">
+                        <span class="gs-row-icon">
+                            <img *ngIf="page.icon" [src]="iconSrc(page)" alt=""/>
+                            <i *ngIf="!page.icon && page.faIcon" [ngClass]="page.faIcon"></i>
+                        </span>
+                        <span class="gs-row-label">{{ page.label }}</span>
+                        <i *ngIf="page.href" class="fas fa-external-link-alt gs-row-ext"></i>
+                        <span class="gs-row-enter" *ngIf="indexOf(page) === activeIndex">↵</span>
+                    </button>
+                </div>
+            </ng-container>
+            <ng-template #empty>
+                <div class="gs-empty">No pages match “{{ query }}”.</div>
+            </ng-template>
+        </div>
+
+        <div class="gs-footer">
+            <span><span class="gs-kbd">↑</span><span class="gs-kbd">↓</span> navigate</span>
+            <span><span class="gs-kbd">↵</span> open</span>
+            <span><span class="gs-kbd">esc</span> close</span>
+        </div>
+    </div>
+</div>

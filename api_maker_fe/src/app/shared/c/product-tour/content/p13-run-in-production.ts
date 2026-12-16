@@ -1,0 +1,152 @@
+import { ITourSection } from '../tour-types';
+import { CICD, CUSTOM_API, ENGINE, GIT, LOG_EXPLORER, SANDBOXES, SERVERS } from './pages';
+
+export const P13: ITourSection = {
+    id: 'p13',
+    title: 'Run in production',
+    sub: 'Watch it, size it, upgrade it.',
+    icon: 'fas fa-server',
+    finish: 'You can run it, watch it and grow it.',
+    steps: [
+        {
+            id: 'servers',
+            title: 'Watch your server',
+            what: 'Servers shows this machine : its version, its memory and its processes.',
+            doIt: ['Open Servers.', 'Read the memory and the processes.'],
+            route: SERVERS,
+            tick: {
+                kind: 'route',
+                route: SERVERS,
+            },
+            docs: ['v4/docs/logs/logs-and-dashboards'],
+            covers: ['Servers'],
+        },
+        {
+            id: 'logs',
+            title: 'Follow one call',
+            what: 'Log Explorer finds any call with its request, answer and timings. A Log Profile says what is kept.',
+            doIt: ['Find your call in Log Explorer.', 'Set a Log Profile.', 'Read Native Process Logs.'],
+            route: LOG_EXPLORER,
+            spots: [{
+                at: '[data-tour="logs-search"]',
+                line: 0,
+            }],
+            videos: ['logging'],
+            docs: ['v4/docs/logs/logs-and-dashboards#log-explorer'],
+            covers: ['Log Explorer', 'Log Profile', 'Native Process Logs'],
+        },
+        {
+            id: 'sandboxes',
+            title: 'Size your sandboxes',
+            what: 'Your code runs in sandboxes. Their tabs set how many run, what they hold, and when they sleep.',
+            doIt: ['Open Sandbox Settings.', 'Read its tabs.'],
+            route: SANDBOXES,
+            tick: {
+                kind: 'route',
+                route: SANDBOXES,
+            },
+            videos: ['sandboxes-and-runtimes'],
+            docs: ['v4/docs/settings/sandboxSettings'],
+            covers: ['Sandbox Settings'],
+        },
+        {
+            id: 'separate-sandboxes',
+            title: 'Give a heavy API its own sandbox',
+            what: 'A heavy custom API can run alone, so it never slows the others down.',
+            doIt: ['Mark a heavy custom API to run in its own sandbox.'],
+            route: CUSTOM_API,
+            videos: ['separate-sandboxes'],
+            docs: ['v4/docs/settings/customApiSettings'],
+        },
+        {
+            id: 'upgrade-engine',
+            title: 'Upgrade every server',
+            what: 'Install another version on every server from this page, without stopping your callers.',
+            doIt: ['Open Upgrade Engine.', 'Read what it does.'],
+            route: ENGINE,
+            spots: [{
+                at: '[data-tour="engine-deploy"]',
+                line: 1,
+            }],
+            videos: ['upgrade-every-server'],
+            docs: ['v4/docs/features/deploy-api-maker'],
+            covers: ['Upgrade/Downgrade Engine'],
+        },
+        {
+            id: 'engine-webhooks',
+            title: 'Upgrade from your pipeline',
+            what: 'An engine webhook lets your pipeline install another version with one call.',
+            doIt: ['Make an engine webhook.'],
+            route: ENGINE,
+            spots: [{
+                at: '[data-test="engine-hook-add"]',
+                line: 0,
+            }],
+            videos: ['engine-webhooks'],
+            docs: ['v4/docs/features/deploy-api-maker'],
+        },
+        {
+            id: 'install-server',
+            title: 'Install on a server',
+            what: 'One command installs everything on a new Ubuntu server.',
+            doIt: ['Read the install in one command.'],
+            videos: ['install-on-ubuntu'],
+            docs: ['v4/docs/getting-started/install-on-server'],
+        },
+        {
+            // What a new server lacks : the work of this one. Git carries it, the secrets stay behind.
+            id: 'ship-to-production',
+            title: 'Ship your work to production',
+            what: 'Your schemas, APIs and code travel by git. The production server pulls the branch. Secrets never travel : set them there.',
+            doIt: [
+                'Commit your work to a branch on this Git page.',
+                'On the production server, connect the same repository. Press Pull.',
+                'Another installation? Pick Pull without secret in the menu of Pull.',
+                'Fill the Default secret of that server : connection strings, API passwords.',
+            ],
+            route: GIT,
+            spots: [
+                {
+                    at: '[data-tour="git-pull"]',
+                    line: 1,
+                    open: 'Connect a repository first : Pull comes with it.',
+                },
+            ],
+            docs: ['v4/docs/Git/git#pull'],
+        },
+        {
+            // A push ships by itself : a deployment hook pulls the branch into the server.
+            id: 'cicd',
+            title: 'Deploy on every push',
+            what: 'A deployment hook pulls your branch into this server. Your Git host calls it on a push. Your CI can call it too.',
+            doIt: [
+                'Open CI/CD Integration. Press New hook.',
+                'Copy its address to your Git host. Put the secret in its own field.',
+                'Push to your branch. The server pulls it and runs its new migration scripts.',
+            ],
+            route: CICD,
+            spots: [{
+                at: '[data-test="cicd-hook-add"]',
+                line: 1,
+            }],
+            docs: ['v4/docs/Git/git#deployment-hooks'],
+            covers: ['CI/CD Integration'],
+        },
+        {
+            id: 'root-accounts',
+            title: 'Know the root user',
+            what: 'The root user owns the server : its admins, its settings, its security. It has no APIs of its own.',
+            doIt: ['Read what the root user does.'],
+            videos: ['root-and-admin-accounts'],
+            docs: ['v4/docs/am-resources/api-maker-configurations'],
+        },
+        {
+            id: 'management-api',
+            title: 'Make accounts from your code',
+            what: 'Another program can make accounts and deploy to them, so a new customer needs no click.',
+            doIt: ['Read how accounts are made from your own code.'],
+            videos: ['management-api'],
+            docs: ['v4/docs/am-resources/operate-api-maker-using-api'],
+        },
+    ],
+};

@@ -1,0 +1,91 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><i class="fas fa-users text-info fa-fw mr-1"></i> Users</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows?.length"
+              [pTooltip]="selectedRows?.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' users'" tooltipPosition="right">
+            {{ selectedRows?.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+        <!-- add -->
+        <span data-tour="admin-add" (click)="add()" class="float-right cursor-pointer ml-3" pTooltip="Add New" tooltipPosition="left">
+            <i class="fas fa-plus text-success fa-fw"></i>
+        </span>
+
+        <!-- view -->
+        <!--<span (click)="view()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="View">
+            <i class="far fa-eye text-info fa-fw"></i>
+        </span>-->
+
+        <!-- edit -->
+        <span (click)="edit()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Edit" tooltipPosition="left">
+            <i class="fas fa-pencil-alt text-light fa-fw"></i>
+        </span>
+
+        <!-- permanently delete -->
+        <span (click)="removePermanentDialog()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Remove permananent" tooltipPosition="left">
+            <i class="far fa-trash-alt fa-fw text-danger"></i>
+        </span>
+
+        <!-- show all (active + inactive) -->
+        <!--<span (click)="showAll = !showAll; loadGridData()" class="float-right cursor-pointer ml-3" [pTooltip]="showAll ? 'Showing All' : 'Showing Active Only'" tooltipPosition="left">
+            <i class="fas fa-filter fa-fw" [ngClass]="showAll ? 'text-warning' : 'text-secondary'"></i>
+        </span>-->
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <p-table [selectionMode]="'multiple'"
+                 [metaKeySelection]="true"
+                 [(selection)]="selectedRows"
+                 styleClass="p-datatable-striped g-table"
+                 [dataKey]="gridKey"
+                 [scrollable]="true"
+                 scrollHeight="calc(100vh - 94px)"
+                 (dblclick)="dblClickUsers()"
+                 (selectionChange)="adminUserSelected($event)"
+                 [value]="rows">
+            <ng-template pTemplate="header">
+                <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>API Path</th>
+                    <th style="width: 70px;" class="text-center">Active</th>
+                </tr>
+            </ng-template>
+            <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                <tr [pSelectableRow]="dataItem">
+                    <td>
+                        <span class="g-cell">
+                            <span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                            <i *ngIf="dataItem.name" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.name)" pTooltip="Copy name" tooltipPosition="top"></i>
+                        </span>
+                    </td>
+                    <td>
+                        <span class="g-cell">
+                            <span class="g-name" [title]="dataItem.email">{{ dataItem.email }}</span>
+                            <i *ngIf="dataItem.email" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.email)" pTooltip="Copy email" tooltipPosition="top"></i>
+                        </span>
+                    </td>
+                    <td>
+                        <span class="g-cell">
+                            <span class="g-name" [title]="dataItem.apiPath">{{ dataItem.apiPath }}</span>
+                            <i *ngIf="dataItem.apiPath" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.apiPath)" pTooltip="Copy API path" tooltipPosition="top"></i>
+                        </span>
+                    </td>
+                    <td class="text-center">
+                        <i class="fas fa-fw" [ngClass]="dataItem.active ? 'fa-check-circle text-success' : 'fa-times-circle text-danger'"
+                           [pTooltip]="dataItem.active ? 'Active' : 'Inactive'"></i>
+                    </td>
+                </tr>
+            </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No users to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+        </p-table>
+        <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </div>
+</div>
+<app-w-admin-user-form #adminUserFormC [data]="data"></app-w-admin-user-form>

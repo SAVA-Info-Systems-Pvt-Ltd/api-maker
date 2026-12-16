@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "P0001",
+    "details": null,
+    "hint": "Call another function",
+    "message": "This function always fails"
+  },
+  "status": 400
+}

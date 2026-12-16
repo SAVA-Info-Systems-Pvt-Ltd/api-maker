@@ -1,0 +1,57 @@
+<div class="cc" data-test="tour-clean-card">
+    <p-progressSpinner *ngIf="loading || removing" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+
+    <p class="cc-bad" *ngIf="failed">{{ failed }}</p>
+
+    <ng-container *ngIf="list && !done">
+        <p class="cc-none" *ngIf="!going.length" data-test="tour-clean-none">No sample item is on this account.</p>
+
+        <ng-container *ngIf="going.length">
+            <div class="cc-group cc-group--changed" *ngIf="changed.length" data-test="tour-clean-changed">
+                <div class="cc-group__title"><i class="fas fa-pen"></i> You edited these. They go too.</div>
+                <ul class="cc-names">
+                    <li *ngFor="let item of changed; trackBy: trackByName"><b>{{ item.name }}</b> <span>{{ item.kind }}</span></li>
+                </ul>
+            </div>
+
+            <div class="cc-group">
+                <div class="cc-group__title"><i class="fas fa-trash-alt"></i> Removed : {{ going.length }} sample {{ going.length === 1 ? 'item' : 'items' }}</div>
+                <ul class="cc-kinds">
+                    <li *ngFor="let kind of kinds; trackBy: trackByName"><span class="cc-kinds__n">{{ kind.count }}</span> {{ kind.kind }}</li>
+                </ul>
+            </div>
+        </ng-container>
+
+        <div class="cc-group" *ngIf="kept.length" data-test="tour-clean-kept">
+            <div class="cc-group__title"><i class="fas fa-shield-alt"></i> Stays</div>
+            <ul class="cc-names">
+                <li *ngFor="let item of kept; trackBy: trackByName"><b>{{ item.name }}</b> <span>{{ item.why }}</span></li>
+            </ul>
+        </div>
+
+        <p class="cc-note">Your default secret, group and API user stay. So does everything you made, and every row of your databases. Removals show on the Git page like any change.</p>
+
+        <div class="cc-actions">
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-test="tour-clean-keep" [disabled]="removing" (click)="keep()">Keep the sample</button>
+            <button *ngIf="going.length" type="button" class="btn btn-outline-danger btn-sm" data-test="tour-clean-remove" [disabled]="removing" (click)="remove()">
+                <i class="fas fa-trash-alt fa-fw"></i> Remove sample data
+            </button>
+        </div>
+    </ng-container>
+
+    <ng-container *ngIf="done">
+        <p class="cc-result" data-test="tour-clean-done"><i class="fas fa-check-circle"></i> {{ done.removed.length }} sample {{ done.removed.length === 1 ? 'item' : 'items' }} removed.</p>
+        <div class="cc-group" *ngIf="done.kept.length">
+            <div class="cc-group__title"><i class="fas fa-shield-alt"></i> Stays</div>
+            <ul class="cc-names">
+                <li *ngFor="let item of done.kept; trackBy: trackByName"><b>{{ item.name }}</b> <span>{{ item.why }}</span></li>
+            </ul>
+        </div>
+        <div class="cc-group cc-group--changed" *ngIf="done.failed.length" data-test="tour-clean-failed">
+            <div class="cc-group__title"><i class="fas fa-exclamation-triangle"></i> Could not be removed</div>
+            <ul class="cc-names">
+                <li *ngFor="let item of done.failed; trackBy: trackByName"><b>{{ item.name }}</b> <span>{{ item.why }}</span></li>
+            </ul>
+        </div>
+    </ng-container>
+</div>

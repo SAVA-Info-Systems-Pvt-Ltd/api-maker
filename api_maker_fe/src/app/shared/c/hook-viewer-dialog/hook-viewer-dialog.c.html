@@ -1,0 +1,238 @@
+<div aria-hidden="true" [attr.aria-labelledby]="modalId + 'Title'" class="modal" id="{{modalId}}" role="dialog" data-backdrop="static" data-keyboard="false" style="z-index: 1052;">
+    <div class="modal-dialog modal-full" role="document">
+        <div class="modal-content">
+
+            <!-- Header -->
+            <div class="modal-header">
+                <span id="{{modalId}}Title">
+                    <i class="fas fa-code-branch fa-fw mr-2"
+                       [class.text-warning]="hookType === 'pre'"
+                       [class.text-info]="hookType === 'post'"></i>
+                    {{ title }}
+                </span>
+                <div class="d-flex align-items-center">
+                    <span class="cursor-pointer mr-3"
+                          pTooltip="Add Hook" tooltipPosition="bottom"
+                          (click)="addHook()">
+                        <i class="fas fa-plus text-success fa-fw"></i>
+                    </span>
+                    <button aria-label="Close" class="close mb-0" type="button" (click)="hideModal()">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Body -->
+            <div class="modal-body p-0">
+                <div class="d-flex overflow-hidden" style="height: calc(100vh - 154px);">
+
+                    <!-- ── Left sidebar ── -->
+                    <div class="border-right d-flex flex-column" style="width: 240px; min-width: 240px;">
+
+                        <!-- Filter input -->
+                        <div class="border-bottom hook-filter" style="height: 28px;">
+                            <i class="fas fa-search" aria-hidden="true"></i>
+                            <input class="form-control form-control-sm rounded-0 border-0 h-100"
+                                   [(ngModel)]="filterText"
+                                   placeholder="Filter hooks..."
+                                   aria-label="Filter hooks"
+                                   spellcheck="false"
+                                   type="text"/>
+                        </div>
+
+                        <!-- Hook list -->
+                        <div class="flex-grow-1 overflow-y-auto">
+                            <div *ngIf="!filteredHooks.length" class="hook-list-empty">
+                                <i class="fas fa-anchor" aria-hidden="true"></i>
+                                <span>{{ hooks.length ? 'No hook matches the filter.' : 'No hooks found.' }}</span>
+                            </div>
+
+                            <div *ngFor="let hook of filteredHooks; let i = index"
+                                 class="hook-list-item px-2 py-2 cursor-pointer border-bottom"
+                                 [class.hook-list-item--active]="selectedHook === hook"
+                                 (click)="selectHook(hook)">
+
+                                <!-- Row: dot + name + actions -->
+                                <div class="d-flex align-items-center" style="min-width: 0;">
+                                    <i class="fas fa-circle fa-fw mr-2 flex-shrink-0"
+                                       style="font-size: 7px;"
+                                       [class.text-success]="hook.isActive"
+                                       [class.text-muted]="!hook.isActive"></i>
+
+                                    <!-- the language the hook is written in, and the runtime which runs it -->
+                                    <app-code-language-badge class="mr-2 flex-shrink-0" [language]="hook.codeLanguage" [runtime]="hook.codeRuntime" [compact]="true" [size]="13" tooltipPosition="right"></app-code-language-badge>
+                                    <span class="small text-truncate flex-grow-1">{{ hook.name || 'Unnamed' }}</span>
+
+                                    <span class="hook-actions flex-shrink-0 ml-1 d-flex align-items-center">
+                                        <span class="cursor-pointer mr-2"
+                                              *ngIf="getOriginalIndex(hook) > 0"
+                                              pTooltip="Move up" tooltipPosition="top"
+                                              (click)="$event.stopPropagation(); moveUp($event, getOriginalIndex(hook))">
+                                            <i class="fas fa-arrow-up fa-fw text-light" style="font-size: 11px;"></i>
+                                        </span>
+                                        <span class="cursor-pointer mr-2"
+                                              *ngIf="getOriginalIndex(hook) < hooks.length - 1"
+                                              pTooltip="Move down" tooltipPosition="top"
+                                              (click)="$event.stopPropagation(); moveDown($event, getOriginalIndex(hook))">
+                                            <i class="fas fa-arrow-down fa-fw text-light" style="font-size: 11px;"></i>
+                                        </span>
+                                        <span class="cursor-pointer"
+                                              pTooltip="Delete" tooltipPosition="top"
+                                              (click)="$event.stopPropagation(); confirmDelete(hook)">
+                                            <i class="far fa-trash-alt fa-fw text-danger" style="font-size: 11px;"></i>
+                                        </span>
+                                    </span>
+                                </div>
+
+                                <!-- native + group badges -->
+                                <div *ngIf="hook.runOnNativeProcess || hook.groupNames?.length" class="mt-1 g-chips" style="padding-left: 18px;">
+                                    <span *ngIf="hook.runOnNativeProcess" class="g-chip g-chip--danger">native</span>
+                                    <span *ngFor="let gn of hook.groupNames" class="g-chip g-chip--teal"
+                                          [pTooltip]="gn" tooltipPosition="right">{{ gn }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ── Right panel ── -->
+                    <div class="flex-grow-1 overflow-hidden d-flex flex-column" *ngIf="isEditing">
+
+                        <p-tabView class="w-100"
+                                   [(activeIndex)]="activeTabIndex">
+                            <p-tabPanel header="Basic Info">
+                                <!-- the panel has the height of the dialog : a low window scrolls here -->
+                                <div class="dlg-tab" style="max-height: calc(100vh - 190px); overflow-y: auto;">
+
+                                    <!-- which hook this is : its name and its state follow the form -->
+                                    <div class="dlg-hero">
+                                        <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-anchor"></i></span>
+                                        <div class="dlg-hero__text">
+                                            <div class="dlg-hero__title">
+                                                <span class="dlg-hero__name" [class.dlg-hero__name--empty]="!form.get(IPrePostHookProps.name).value">{{ form.get(IPrePostHookProps.name).value || (hookType === 'post' ? 'New post hook' : 'New pre hook') }}</span>
+                                            </div>
+                                            <div *ngIf="hookType !== 'post'" class="dlg-hero__sub">Runs before the API. It sees the request. It can change it, answer instead of the API, or refuse it.</div>
+                                            <div *ngIf="hookType === 'post'" class="dlg-hero__sub">Runs after the API. The result is in <span class="dlg-mono">g.res.output</span>. It can change the answer, or replace it.</div>
+                                        </div>
+                                        <div class="dlg-hero__side">
+                                            <span class="dlg-pill" [class.dlg-pill--on]="form.get(IPrePostHookProps.isActive).value">{{ form.get(IPrePostHookProps.isActive).value ? 'Active' : 'Not active' }}</span>
+                                        </div>
+                                    </div>
+
+                                    <form [formGroup]="form" class="dlg-form dlg-form--short" autocomplete="off">
+
+                                        <!-- Name -->
+                                        <div class="dlg-row">
+                                            <label class="dlg-label" for="{{modalId}}Name">Name <span class="dlg-req">*</span></label>
+                                            <div class="dlg-field">
+                                                <input class="form-control form-control-sm"
+                                                       [formControlName]="IPrePostHookProps.name"
+                                                       id="{{modalId}}Name"
+                                                       spellcheck="false"
+                                                       placeholder="Hook name"
+                                                       type="text"/>
+                                                <small class="dlg-hint dlg-hint--error">Name is required.</small>
+                                            </div>
+                                        </div>
+
+                                        <div class="dlg-row">
+                                            <span class="dlg-label"></span>
+                                            <div class="dlg-field">
+                                                <div class="dlg-opts">
+
+                                                    <!-- Active -->
+                                                    <label class="dlg-opt">
+                                                        <span class="dlg-opt__ico"><i class="fas fa-power-off"></i></span>
+                                                        <span class="dlg-opt__text">
+                                                            <span class="dlg-opt__name">Active</span>
+                                                            <span class="dlg-opt__why">A hook which is not active is skipped.</span>
+                                                        </span>
+                                                        <p-inputSwitch [formControlName]="IPrePostHookProps.isActive"></p-inputSwitch>
+                                                    </label>
+
+                                                    <!-- Run Native -->
+                                                    <label class="dlg-opt dlg-opt--danger" [class.is-on]="form.get(IPrePostHookProps.runOnNativeProcess).value">
+                                                        <span class="dlg-opt__ico"><i class="fas fa-bolt"></i></span>
+                                                        <span class="dlg-opt__text">
+                                                            <span class="dlg-opt__name">Run Native</span>
+                                                            <span class="dlg-opt__why">Code runs on actual process, not sandbox. Use carefully.</span>
+                                                        </span>
+                                                        <p-inputSwitch [formControlName]="IPrePostHookProps.runOnNativeProcess"></p-inputSwitch>
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <!-- Groups -->
+                                        <div class="dlg-row" *ngIf="groupOptions.length">
+                                            <span class="dlg-label">Groups</span>
+                                            <div class="dlg-field">
+                                                <p-multiSelect [options]="groupOptions"
+                                                               [formControlName]="IPrePostHookProps.groupNames"
+                                                               optionLabel="label"
+                                                               optionValue="value"
+                                                               placeholder="All users (no group filter)"
+                                                               [style]="{'width': '100%'}"
+                                                               styleClass="p-multiselect-sm"
+                                                               [showClear]="true"
+                                                               appendTo="body"></p-multiSelect>
+                                                <small class="dlg-hint">If groups are set, this hook runs only for API users belonging to at least one of the selected groups.</small>
+                                            </div>
+                                        </div>
+
+                                    </form>
+
+                                    <!-- Note -->
+                                    <div class="dlg-note dlg-note--warn">
+                                        <i class="fas fa-info-circle"></i>
+                                        <div>Note: If API has caching enabled and data is coming from cache, the system will not execute pre-hook and post-hook.</div>
+                                    </div>
+                                </div>
+                            </p-tabPanel>
+
+                            <p-tabPanel header="Hook Code">
+                                <div style="position: relative; height: calc(100vh - 182px); width: 100%;">
+                                    <div style="position: absolute; inset: 0;">
+                                        <app-monaco-editor [isSchemaEditor]="true" [editorOptions]="editorOptions" (editorGenerated)="editorGenerated($event)"></app-monaco-editor>
+                                    </div>
+                                </div>
+                            </p-tabPanel>
+                        </p-tabView>
+                    </div>
+
+                    <!-- No hook selected -->
+                    <div class="flex-grow-1" *ngIf="!isEditing">
+                        <div class="dlg-empty dlg-empty--center">
+                            <span class="dlg-empty__ico"><i class="fas fa-anchor"></i></span>
+                            <div class="dlg-empty__title">No hook selected</div>
+                            <div class="dlg-empty__sub">Select a hook on the left, or click <i class="fas fa-plus text-success mx-1"></i> to add one.</div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="modal-footer py-2" *ngIf="isEditing">
+                <div class="dlg-foot-side">
+                    <app-dlg-status [form]="form" [mode]="EFormMode.EDIT" [track]="false" [labels]="{ name: 'Name' }"></app-dlg-status>
+                    <span *ngIf="!form.invalid" class="dlg-keys">In the editor : <kbd>{{ 'S' | shortcut }}</kbd> saves</span>
+                    <span *ngIf="hooks.length > 1" class="dlg-keys">Picking another hook saves this one first</span>
+                </div>
+
+                <button class="btn btn-sm btn-secondary mr-2" type="button" (click)="hideModal()">
+                    <i class="fas fa-times text-danger fa-fw mr-1"></i> Cancel
+                </button>
+                <button class="btn btn-sm btn-primary"
+                        type="button"
+                        [disabled]="form.invalid || loading.save"
+                        (click)="save()">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="panelMode === 'add'">Save</span>
+                    <span *ngIf="panelMode === 'edit'">Update</span>
+                </button>
+            </div>
+
+            <p-progressSpinner *ngIf="loading.save" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

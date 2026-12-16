@@ -1,0 +1,73 @@
+<div class="mr" [class.mr--on]="on" [class.mr--up]="up" [class.mr--small]="small">
+    <button type="button" class="mr-pill" (click)="toggle($event)" [class.mr-pill--open]="open"
+            [attr.aria-expanded]="open" aria-haspopup="dialog" [pTooltip]="open ? '' : tooltip" tooltipPosition="top">
+        <span class="mr-dot" aria-hidden="true"></span>
+        <span class="mr-rec" *ngIf="on">REC</span>
+        <span class="mr-label">{{ label }}</span>
+        <i class="fas fa-chevron-down mr-chev" aria-hidden="true"></i>
+    </button>
+
+    <div class="mr-pop" *ngIf="open" #pop role="dialog" [style.left.px]="popLeft" [style.top.px]="popTop" [style.visibility]="placed ? 'visible' : 'hidden'" aria-label="Record in a migration script" (click)="$event.stopPropagation()">
+        <div class="mr-pop__head">
+            <div class="mr-pop__title"><span class="mr-dot mr-dot--live" aria-hidden="true"></span> Record in a migration script</div>
+            <div class="mr-pop__hint">{{ words }} is made here now. Recorded into a script, every server which deploys the project makes it once, in order.</div>
+        </div>
+
+        <div class="mr-pop__list">
+            <button type="button" class="mr-opt" [class.mr-opt--on]="choice.mode === 'off'" (click)="pick({ mode: 'off' })">
+                <span class="mr-radio" aria-hidden="true"></span>
+                <span class="mr-opt__main">
+                    <span class="mr-opt__name">Don't record</span>
+                    <span class="mr-opt__sub">This server only : the others do not get the change.</span>
+                </span>
+            </button>
+
+            <div class="mr-sep" *ngIf="listed.length">Migration scripts</div>
+            <button type="button" class="mr-opt" *ngFor="let script of listed"
+                    [class.mr-opt--on]="choice.mode === 'script' && choice.script === script.name" [class.mr-opt--no]="!script.canRecord"
+                    [disabled]="!script.canRecord" (click)="pickScript(script)" [title]="script.why || script.label || script.name">
+                <span class="mr-radio" aria-hidden="true"></span>
+                <span class="mr-opt__main">
+                    <span class="mr-opt__name">{{ script.name }}</span>
+                    <span class="mr-opt__sub" *ngIf="script.canRecord">{{ script.label }}</span>
+                    <span class="mr-opt__sub mr-opt__sub--why" *ngIf="!script.canRecord">{{ script.why }}</span>
+                </span>
+                <span class="mr-count" *ngIf="script.canRecord" [class.mr-count--rec]="script.recorder">{{ countOf(script) }}</span>
+            </button>
+
+            <div class="mr-newbox" [class.mr-newbox--on]="choice.mode === 'new'">
+                <button type="button" class="mr-opt mr-opt--new" [class.mr-opt--on]="choice.mode === 'new'" (click)="pickNew()">
+                    <span class="mr-radio" aria-hidden="true"></span>
+                    <span class="mr-opt__main">
+                        <span class="mr-opt__name"><i class="fas fa-plus fa-fw"></i> New script</span>
+                        <span class="mr-opt__sub">Made with this change ; the next changes go into it too.</span>
+                    </span>
+                </button>
+                <div class="mr-new" *ngIf="choice.mode === 'new'">
+                    <label class="mr-field">
+                        <span class="mr-cap">Name</span>
+                        <input class="form-control form-control-sm mr-mono" [class.mr-bad]="!!nameProblem" [(ngModel)]="newName" (ngModelChange)="newTyped()"
+                               [placeholder]="suggested" aria-label="Name of the new migration script" spellcheck="false" autocomplete="off" maxlength="100"/>
+                    </label>
+                    <label class="mr-field">
+                        <span class="mr-cap">Label <span class="mr-cap__opt">optional</span></span>
+                        <input class="form-control form-control-sm" [(ngModel)]="newLabel" (ngModelChange)="newTyped()" placeholder="What the script does"
+                               aria-label="Label of the new migration script" autocomplete="off" maxlength="200"/>
+                    </label>
+                    <div class="mr-new__bad" *ngIf="nameProblem"><i class="fas fa-exclamation-circle"></i> {{ nameProblem }}</div>
+                    <div class="mr-new__hint" *ngIf="!nameProblem">No name given : <b>{{ suggested }}</b></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mr-pop__state" *ngIf="loading"><i class="fas fa-circle-notch fa-spin"></i> Reading the migration scripts…</div>
+        <div class="mr-pop__state mr-pop__state--bad" *ngIf="loadError">{{ loadError }}</div>
+
+        <div class="mr-pop__foot">
+            <a [routerLink]="['/utility/system-migration/main']" [queryParams]="chosenScriptId ? { am_db_migration: chosenScriptId } : {}" (click)="close()" class="mr-link">
+                <i class="fas fa-external-link-alt fa-fw"></i> Database Migration
+            </a>
+            <button type="button" class="btn btn-sm btn-primary mr-done" (click)="close()" [disabled]="!!nameProblem">Done</button>
+        </div>
+    </div>
+</div>

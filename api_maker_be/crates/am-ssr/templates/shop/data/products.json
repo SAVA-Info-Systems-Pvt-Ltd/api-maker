@@ -1,0 +1,14 @@
+[
+    { "slug": "aurora-desk-lamp", "name": "Aurora desk lamp", "price": 49.9, "category": "Lighting", "icon": "lamp", "stock": 14, "featured": true, "rating": 4.8, "description": "A warm, dimmable lamp with a weighted base and a fabric cord. Three levels of light, one touch." },
+    { "slug": "glow-strip", "name": "Glow strip", "price": 35, "category": "Lighting", "icon": "lightbulb", "stock": 22, "featured": false, "rating": 4.3, "description": "Two metres of warm light for shelves and desks, cut to length." },
+    { "slug": "dawn-wall-light", "name": "Dawn wall light", "price": 72, "category": "Lighting", "icon": "brightness-high", "stock": 5, "featured": false, "rating": 4.6, "description": "A brass wall light which wakes you slowly, with a timer on the side." },
+    { "slug": "basalt-mug", "name": "Basalt mug", "price": 18, "category": "Kitchen", "icon": "cup-hot", "stock": 120, "featured": true, "rating": 4.9, "description": "Stoneware, 350 ml, glazed inside, matte outside. Holds heat for a long call." },
+    { "slug": "iris-teapot", "name": "Iris teapot", "price": 42, "category": "Kitchen", "icon": "cup-straw", "stock": 3, "featured": false, "rating": 4.5, "description": "Glass, 900 ml, with a steel infuser for loose leaves." },
+    { "slug": "harvest-basket", "name": "Harvest basket", "price": 31, "category": "Kitchen", "icon": "basket", "stock": 18, "featured": false, "rating": 4.2, "description": "Woven willow for bread, fruit or the things which have no place." },
+    { "slug": "drift-wall-clock", "name": "Drift wall clock", "price": 64, "category": "Home", "icon": "clock", "stock": 6, "featured": true, "rating": 4.7, "description": "A silent sweep movement in a solid oak frame, 30 cm across." },
+    { "slug": "ember-candle", "name": "Ember candle", "price": 22, "category": "Home", "icon": "fire", "stock": 40, "featured": false, "rating": 4.4, "description": "Soy wax, cedar and amber, about fifty hours." },
+    { "slug": "fjord-throw", "name": "Fjord throw", "price": 89, "category": "Home", "icon": "cloud", "stock": 9, "featured": true, "rating": 4.9, "description": "Merino wool, woven in Norway, 130 by 170 cm. Warm without weight." },
+    { "slug": "juniper-planter", "name": "Juniper planter", "price": 27, "category": "Home", "icon": "flower1", "stock": 0, "featured": false, "rating": 4.1, "description": "Terracotta with a saucer, for herbs on a sill." },
+    { "slug": "cedar-notebook", "name": "Cedar notebook", "price": 12.5, "category": "Paper", "icon": "journal", "stock": 60, "featured": false, "rating": 4.6, "description": "A5, 192 dotted pages, lies flat when open." },
+    { "slug": "harbor-pen", "name": "Harbor pen", "price": 29, "category": "Paper", "icon": "pen", "stock": 31, "featured": false, "rating": 4.4, "description": "Brass, refillable, with a fine black ink cartridge." }
+]

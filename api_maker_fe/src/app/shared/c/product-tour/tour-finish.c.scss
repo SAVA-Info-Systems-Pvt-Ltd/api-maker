@@ -1,0 +1,102 @@
+.tf {
+    width: 500px;
+    max-width: 100%;
+    margin: 0;
+}
+
+.tf-box {
+    position: relative;
+    align-items: center;
+    gap: 8px;
+    padding: 28px 26px 22px;
+    overflow: hidden;
+    text-align: center;
+    background-image: var(--dlg-hero);
+}
+
+.tf-ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    color: var(--dlg-on-avatar);
+    font-size: 26px;
+    background: var(--dlg-avatar);
+    box-shadow: 0 0 0 6px var(--dlg-avatar-ring);
+}
+
+.tf-title {
+    margin: 6px 0 0;
+    color: var(--dlg-text);
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+.tf-line {
+    margin: 0;
+    color: var(--dlg-text-2);
+    font-size: 1rem;
+    line-height: 1.45;
+}
+
+.tf-links,
+.tf-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.tf-links .btn {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tf-from {
+    margin: 2px 0 0;
+    color: var(--dlg-text-3);
+    font-size: .8rem;
+}
+
+// A small burst, from the tick. Colours are the brand's. Gone for people who asked for less motion.
+.tf-burst {
+    position: absolute;
+    top: 58px;
+    left: 50%;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+
+    > i {
+        position: absolute;
+        width: 7px;
+        height: 11px;
+        border-radius: 2px;
+        background: var(--dlg-ok);
+        opacity: 0;
+        --turn: calc(var(--at) * 20deg);
+    }
+    > i:nth-child(3n) { background: var(--dlg-accent); }
+    > i:nth-child(3n + 1) { background: var(--dlg-warn); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .tf-burst > i { animation: tf-piece 1.1s cubic-bezier(.15, .7, .3, 1) .12s both; }
+}
+
+@keyframes tf-piece {
+    0% {
+        opacity: 1;
+        transform: rotate(var(--turn)) translateY(0) scale(.5);
+    }
+    70% { opacity: 1; }
+    100% {
+        opacity: 0;
+        transform: rotate(var(--turn)) translateY(-130px) scale(1) rotate(160deg);
+    }
+}

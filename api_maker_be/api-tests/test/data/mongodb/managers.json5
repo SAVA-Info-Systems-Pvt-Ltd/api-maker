@@ -1,0 +1,6 @@
+[
+  {"_id": "607f191e810c19729de860e1", "name": 'JENNIFER', "manager_id": '607f191e810c19729de860e1', "salary": 101, "groups": "FullPermissionGroup"},
+  {"_id": "607f191e810c19729de860e2", "name": 'GRACE', "manager_id": '607f191e810c19729de860e4', "salary": 102, "groups": "FullPermissionGroup"},
+  {"_id": "607f191e810c19729de860e3", "name": 'CHRISTIAN', "manager_id": '607f191e810c19729de860e2', "salary": 103, "groups": "FullPermissionGroup"},
+  {"_id": "607f191e810c19729de860e4", "name": 'CHIS', "manager_id": '607f191e810c19729de860e3', "salary": 104, "groups": "notPermission"},
+]

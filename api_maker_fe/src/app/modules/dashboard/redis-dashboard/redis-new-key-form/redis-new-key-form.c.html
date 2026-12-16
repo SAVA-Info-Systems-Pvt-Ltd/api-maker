@@ -1,0 +1,94 @@
+<div aria-hidden="true" aria-labelledby="idNewKeyFormTitle" class="modal" id="idNewKeyForm" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-lg" [class.dlg-fill]="data.mode === EFormMode.ADD" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+
+                <span id="idNewKeyFormTitle">
+                    <ng-container *ngIf="data.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add New Key</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.VIEW"><i class="far fa-eye text-info fa-fw mr-1"></i> View Key</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.EDIT"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Update TTL</ng-container>
+                </span>
+
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+
+                    <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/dashboard/redis-dashboard.html" target="_blank">
+                        <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw mt-1 mr-1" style="font-size: 22px">
+                    </a>
+
+                </div>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- a key which exists : which one it is. Only its life time is changed here. -->
+                <div *ngIf="data.mode !== EFormMode.ADD" class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-key"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">
+                            <span class="dlg-hero__name dlg-mono" [title]="form.get('keyName').value">{{ form.get('keyName').value }}</span>
+                        </div>
+                        <div class="dlg-hero__sub">A key of the Redis of your account. Its value stays as it is.</div>
+                    </div>
+                </div>
+
+                <form [formGroup]="form" class="dlg-form" [class.dlg-grow]="data.mode === EFormMode.ADD" autocomplete="off">
+
+                    <div [class.dlg-cols]="data.mode === EFormMode.ADD" style="--dlg-cols: minmax(0, 1.7fr) minmax(0, 1fr);">
+                        <!-- key name -->
+                        <div *ngIf="data.mode === EFormMode.ADD" class="dlg-row" style="--dlg-label: 5.5rem;">
+                            <label class="dlg-label" for="idNewKeyFormName">Key Name <span class="dlg-req">*</span></label>
+                            <div class="dlg-field">
+                                <input class="form-control form-control-sm font-monospaced" formControlName="keyName" id="idNewKeyFormName" name="keyName" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide key name" data-dlg-focus/>
+                                <small class="dlg-hint dlg-hint--error">Key name is required.</small>
+                            </div>
+                        </div>
+
+                        <!-- ttl -->
+                        <div class="dlg-row" [style.--dlg-label]="data.mode === EFormMode.ADD ? '2.5rem' : null">
+                            <label class="dlg-label" for="idNewKeyFormTtl">TTL</label>
+                            <div class="dlg-field">
+                                <div class="dlg-unit">
+                                    <input class="form-control form-control-sm font-monospaced dlg-quiet" formControlName="ttl" id="idNewKeyFormTtl" name="ttl" spellcheck="false" type="number" placeholder="No expiry" [attr.data-dlg-focus]="data.mode === EFormMode.EDIT ? '' : null"/>
+                                    <span>seconds</span>
+                                </div>
+                                <small class="dlg-hint dlg-hint--keep">Empty : it lives until it is deleted.</small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- monaco editor -->
+                    <div *ngIf="data.mode === EFormMode.ADD" class="dlg-frame dlg-grow">
+                        <div class="dlg-frame__head"><i class="fas fa-code"></i> Value <span class="dlg-frame__note">JSON</span></div>
+                        <div class="dlg-editor">
+                            <app-monaco-editor [isSchemaEditor]="true" (editorGenerated)="editorGenerated($event)" [editorOptions]="editorOptionsRedis"></app-monaco-editor>
+                        </div>
+                    </div>
+
+                </form>
+
+            </div>
+            <div class="modal-footer">
+                <span *ngIf="data.mode !== EFormMode.VIEW && !form.get('keyName').value?.toString().trim()" class="dlg-foot dlg-foot--todo" role="status"><i class="fas fa-pen fa-fw"></i> <span>Fill in : Key Name</span></span>
+
+                <a *ngIf="lastError" href="javascript:;" class="dlg-foot-error" (click)="viewError()"><i class="fas fa-exclamation-triangle"></i> View error</a>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button *ngIf="data.mode !== EFormMode.VIEW"
+                        [disabled]="!form.get('keyName').value?.toString().trim()"
+                        (click)="save()" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default>
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="data.mode === EFormMode.ADD">Save</span>
+                    <span *ngIf="data.mode ===  EFormMode.EDIT">Update</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+
+<app-monaco-editor-modal #monacoEditorModalC [modalId]="'idMonacoEditorModalInRedisDashboard'"
+                         [editorOptionsMonacoEditorModal]="editorOptionsMonacoEditorModal"
+                         [modalTitle]="'Error info'"></app-monaco-editor-modal>

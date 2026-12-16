@@ -1,0 +1,150 @@
+import { ITourSection } from '../tour-types';
+import { TABLE_CALL, testing } from './pages';
+
+const SEND = [{
+    at: '[data-tour="api-send"]',
+    open: 'API Testing is still loading.',
+}];
+
+export const P4: ITourSection = {
+    id: 'p4',
+    title: 'The power of generated APIs',
+    sub: 'What every table can do, with no code.',
+    icon: 'fas fa-bolt',
+    finish: 'Queries, joins and nested saves, and you wrote no code for any of it.',
+    steps: [
+        {
+            id: 'read-apis',
+            title: 'Read with find, select and sort',
+            what: 'Get all takes a filter, the fields you want and an order. All of it goes in the address of the call.',
+            doIt: ['Add find, select and sort to the query.', 'Press SEND.', 'Read the answer.'],
+            route: testing('SCHEMA_GET_ALL'),
+            spots: SEND,
+            tick: {
+                kind: 'call',
+                call: TABLE_CALL,
+                method: 'GET',
+            },
+            videos: ['read-apis'],
+            docs: ['v4/docs/apis-all/query-params/find'],
+        },
+        {
+            id: 'write-apis',
+            title: 'Save, update and remove',
+            what: 'One API saves one row or many. Others update and remove them, with the same checks every time.',
+            doIt: [
+                'Open the Body tab. Press Generate Data, then SEND : a row is saved.',
+                'Pick Update by id. Put the id of that row, change a field. SEND.',
+                'Pick Remove by id. Put the same id. SEND.',
+            ],
+            route: testing('SCHEMA_POST_BULK_INSERT'),
+            // Each line moves on once its call worked : the save, then the update. The remove finishes the step.
+            spots: [
+                {
+                    at: '[data-tour="api-send"]',
+                    line: 0,
+                    open: 'API Testing is still loading.',
+                    call: TABLE_CALL,
+                    method: 'POST',
+                },
+                {
+                    at: '[data-tour="api-pick"]',
+                    line: 1,
+                    call: TABLE_CALL,
+                    method: 'PUT',
+                },
+                {
+                    at: '[data-tour="api-pick"]',
+                    line: 2,
+                },
+            ],
+            tick: {
+                kind: 'call',
+                call: TABLE_CALL,
+                method: 'DELETE',
+                fromLine: 2,
+            },
+            writes: true,
+            lookOnly: 'This is your own table, so the tour writes nothing here. Try it on the tour data, or watch the video.',
+            videos: ['write-apis'],
+            docs: ['v4/docs/apis-all/schema-apis/auto-generated-schema-based-save-single-or-multiple-api'],
+        },
+        {
+            id: 'master-save',
+            title: 'Save a parent with its children',
+            what: 'One call saves an order with its lines. If one part fails, nothing is saved.',
+            doIt: ['Choose Master save.', 'Send a parent row with its child rows.', 'Read both tables.'],
+            route: testing('SCHEMA_MASTER_SAVE'),
+            spots: SEND,
+            tick: {
+                kind: 'call',
+                call: `${TABLE_CALL}/master-save`,
+                method: 'POST',
+            },
+            writes: true,
+            needsRelation: true,
+            lookOnly: 'This is your own table, so the tour writes nothing here. Try it on the tour data, or watch the video.',
+            videos: ['master-save'],
+            docs: ['v4/docs/apis-all/schema-apis/auto-generated-schema-based-master-save-api'],
+        },
+        {
+            id: 'deep-populate',
+            title: 'Read a row with its relations',
+            what: 'Add deep to a read and the answer holds the linked rows too, however many levels down.',
+            doIt: ['Add deep on a relation.', 'Press SEND.', 'Find the linked row in the answer.'],
+            route: testing('SCHEMA_GET_ALL'),
+            spots: SEND,
+            tick: {
+                kind: 'call',
+                call: `${TABLE_CALL}.*deep`,
+                method: 'GET',
+            },
+            needsRelation: true,
+            videos: ['deep-populate'],
+            docs: ['v4/docs/apis-all/query-params/deep'],
+        },
+        {
+            id: 'virtual-fields',
+            title: 'Add a virtual field',
+            what: 'A virtual field is worked out when a row is read. It is never stored, and it needs no column.',
+            doIt: ['Add a virtual field in a schema.', 'Read the table.', 'Find the field in the answer.'],
+            route: testing('SCHEMA_GET_ALL'),
+            writes: true,
+            lookOnly: 'This is your own table, so the tour does not change its schema. Watch the video to see one at work.',
+            videos: ['virtual-fields'],
+            docs: ['v4/docs/schema/schema'],
+        },
+        {
+            id: 'find-join',
+            title: 'Filter by a related table',
+            what: 'Filter orders by the name of their customer. The server joins for you, whatever the database.',
+            doIt: ['Add a find on a field of a related table.', 'Press SEND.', 'Read the rows it found.'],
+            route: testing('SCHEMA_GET_ALL'),
+            spots: SEND,
+            tick: {
+                kind: 'call',
+                call: `${TABLE_CALL}.*find`,
+                method: 'GET',
+            },
+            needsRelation: true,
+            videos: ['find-and-join'],
+            docs: ['v4/docs/apis-all/query-params/find'],
+        },
+        {
+            id: 'request-headers',
+            title: 'Change the answer with a header',
+            what: 'Headers ask for another shape of answer, without a new API. Send the same call twice and compare.',
+            doIt: ['Send a call as it is.', 'Add a request header.', 'Send it again and compare.'],
+            route: testing('SCHEMA_GET_ALL'),
+            spots: SEND,
+            // The call of the first line is the one to compare with : only the call sent with the header finishes the step.
+            tick: {
+                kind: 'call',
+                call: TABLE_CALL,
+                fromLine: 2,
+            },
+            videos: ['request-headers'],
+            docs: ['v4/docs/apis-all/header/requestHeader'],
+        },
+    ],
+};

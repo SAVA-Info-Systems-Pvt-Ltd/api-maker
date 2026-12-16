@@ -1,0 +1,68 @@
+// The home of the Supabase section : the page kit (page-kit), a tile per page.
+@import '../../../shared/styles/page-kit';
+
+.sb-home__api {
+    margin-top: 2px;
+    font-size: .82rem;
+    opacity: .85;
+}
+
+.sb-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 12px;
+}
+
+// A page : its glyph on the brand colour, its name, one line of what it is for.
+.sb-tile {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 14px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    background: var(--bg-secondary);
+    color: inherit;
+    text-decoration: none;
+    transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease;
+
+    &:hover,
+    &:focus-visible {
+        transform: scale(1.015);
+        border-color: var(--brand-primary);
+        box-shadow: 0 4px 14px var(--g-line);
+        color: inherit;
+        text-decoration: none;
+    }
+
+    &__ico {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 42px;
+        width: 42px;
+        height: 42px;
+        border-radius: 11px;
+        background: var(--am-grad-brand);
+        color: var(--am-slate-100);
+        font-size: 1.1rem;
+    }
+
+    &__text {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    &__name {
+        font-weight: 600;
+        color: var(--g-strong);
+    }
+
+    &__about {
+        font-size: .8rem;
+        line-height: 1.35;
+        opacity: .8;
+    }
+}

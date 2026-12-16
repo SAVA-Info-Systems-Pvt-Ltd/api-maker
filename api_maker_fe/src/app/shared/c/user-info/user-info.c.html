@@ -1,0 +1,235 @@
+<div aria-hidden="true" aria-labelledby="idUserInfoTitle" class="modal" id="idUserInfoForm" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-lg ui-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idUserInfoTitle"><i class="fas fa-user-edit text-light fa-fw mr-1"></i> Edit User Info</span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body ui">
+
+                <!-- ===== The account could not be read ===== -->
+                <div *ngIf="loadFailed" class="ui-fail">
+                    <span class="ui-fail__ico"><i class="fas fa-unlink"></i></span>
+                    <div class="ui-fail__title">Your user info could not be loaded</div>
+                    <div class="ui-fail__sub">Nothing was changed. Check the connection to the server, then try again.</div>
+                    <button type="button" class="btn btn-sm btn-primary" (click)="fillUserDataInForm()">
+                        <i class="fas fa-sync-alt fa-fw"></i> Try again
+                    </button>
+                </div>
+
+                <form *ngIf="!loadFailed" [formGroup]="form" class="ui-form" autocomplete="off">
+
+                    <!-- ===== Who this account is : follows the form as it is typed ===== -->
+                    <div class="ui-hero">
+                        <span class="ui-avatar" aria-hidden="true">{{ view.initials }}</span>
+                        <div class="ui-hero__text">
+                            <div class="ui-hero__title">
+                                <span class="ui-hero__name">{{ view.name || 'Your name' }}</span>
+                                <span class="ui-pill ui-pill--role">{{ view.roleLabel }}</span>
+                            </div>
+                            <div class="ui-hero__sub">{{ view.email || 'Your email' }}</div>
+                        </div>
+                        <div class="ui-hero__side">
+                            <div class="ui-fact">
+                                <span class="ui-fact__label">API path</span>
+                                <span class="ui-fact__value">/{{ view.apiPath }}</span>
+                            </div>
+                            <button type="button" class="ui-btn" [class.is-copied]="copied === 'path'" [disabled]="!view.apiPath"
+                                    (click)="copy(view.apiPath, 'path')" aria-label="Copy the API path" pTooltip="Copy the API path" tooltipPosition="left">
+                                <i class="fas" [ngClass]="copied === 'path' ? 'fa-check' : 'fa-copy'"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="ui-cols">
+
+                        <!-- ===== Profile ===== -->
+                        <section class="ui-section ui-section--profile">
+                            <div class="ui-title">
+                                <span class="ui-title__ico"><i class="fas fa-id-card"></i></span>
+                                <span>Profile</span>
+                                <span class="ui-title__note">Who you are, and how you sign in</span>
+                            </div>
+
+                            <!-- name -->
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right ui-label" for="idUserInfoName">Name <span class="text-danger">*</span></label>
+                                <div class="col">
+                                    <input class="form-control form-control-sm" formControlName="name" id="idUserInfoName" name="name" spellcheck="false" type="text" placeholder="Please provide name"
+                                           [class.is-invalid]="invalid('name')"/>
+                                    <small *ngIf="invalid('name')" class="ui-hint ui-hint--error">{{ nameError }}</small>
+                                </div>
+                            </div>
+
+                            <!-- email -->
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right ui-label" for="email_address">E-Mail Address <span class="text-danger">*</span></label>
+                                <div class="col">
+                                    <input class="form-control form-control-sm" formControlName="email" id="email_address" name="email_address" spellcheck="false" type="email" placeholder="Please provide email address"
+                                           [class.is-invalid]="invalid('email')"/>
+                                    <small *ngIf="invalid('email')" class="ui-hint ui-hint--error">{{ emailError }}</small>
+                                    <small *ngIf="!invalid('email')" class="ui-hint">You sign in with this email.</small>
+                                </div>
+                            </div>
+
+                            <!-- password -->
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right ui-label" for="idUserInfoPassword">Password</label>
+                                <div class="col">
+                                    <!-- kept as it is -->
+                                    <div *ngIf="!showPassField" class="ui-static">
+                                        <span class="ui-dots" aria-hidden="true">••••••••••</span>
+                                        <button type="button" class="ui-link" (click)="changePassword()"><i class="fas fa-key fa-fw"></i> Change password</button>
+                                    </div>
+
+                                    <!-- a new one -->
+                                    <ng-container *ngIf="showPassField">
+                                        <div class="input-group input-group-sm">
+                                            <input #passwordInput class="form-control form-control-sm" formControlName="password" id="idUserInfoPassword" name="password" spellcheck="false"
+                                                   [type]="showPassword ? 'text' : 'password'" autocomplete="new-password" placeholder="New password"
+                                                   [class.is-invalid]="invalid('password')"/>
+                                            <span (click)="showPassword = !showPassword" (keydown.enter)="showPassword = !showPassword"
+                                                  class="input-group-text input-pwd-toggle pl-3 pr-3 pt-0 pb-0 cursor-pointer" role="button" tabindex="0"
+                                                  [pTooltip]="showPassword ? 'Hide password' : 'Show password'" tooltipPosition="top">
+                                                <i class="fas fa-fw" [ngClass]="showPassword ? 'fa-eye-slash' : 'fa-eye'"></i>
+                                            </span>
+                                            <span (click)="keepPassword()" (keydown.enter)="keepPassword()"
+                                                  class="input-group-text input-pwd-toggle pl-3 pr-3 pt-0 pb-0 cursor-pointer" role="button" tabindex="0"
+                                                  pTooltip="Keep the current password" tooltipPosition="top">
+                                                <i class="fas fa-times fa-fw"></i>
+                                            </span>
+                                        </div>
+                                        <small *ngIf="invalid('password')" class="ui-hint ui-hint--error">Password must be {{ PASSWORD_MIN }}–{{ PASSWORD_MAX }} characters.</small>
+                                        <small *ngIf="!invalid('password') && !willSignOut" class="ui-hint">{{ PASSWORD_MIN }}–{{ PASSWORD_MAX }} characters. Leave blank to keep the current password.</small>
+                                        <small *ngIf="!invalid('password') && willSignOut" class="ui-hint ui-hint--warn">
+                                            <i class="fas fa-sign-out-alt fa-fw"></i> You are signed out after the update.
+                                        </small>
+                                    </ng-container>
+                                </div>
+                            </div>
+
+                            <!-- apiPath -->
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right ui-label" for="idUserInfoApiPath">API Path <span class="text-danger">*</span></label>
+                                <div class="col">
+                                    <input #apiPathInput class="form-control form-control-sm font-monospaced" formControlName="apiPath" id="idUserInfoApiPath" name="apiPath" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide API path"
+                                           (input)="lowerCaseApiPath(apiPathInput)" [class.is-invalid]="invalid('apiPath')"/>
+                                    <small *ngIf="invalid('apiPath')" class="ui-hint ui-hint--error">{{ apiPathError }}</small>
+                                    <small *ngIf="!invalid('apiPath')" class="ui-hint">
+                                        Part of your API URLs, e.g. <span class="ui-url">{{ apiUrlStart }}<b>{{ view.apiPath }}</b>/…</span>
+                                    </small>
+                                    <small *ngIf="view.apiPathChanged && !invalid('apiPath')" class="ui-hint ui-hint--warn">
+                                        <i class="fas fa-exclamation-triangle fa-fw"></i> Every API URL of this account changes with it.
+                                    </small>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ===== Git ===== -->
+                        <section class="ui-section ui-section--git" [class.is-focus]="focus === 'git' && !loading.data">
+                            <div class="ui-title">
+                                <span class="ui-title__ico"><i class="fab fa-git-alt"></i></span>
+                                <span>Git</span>
+                                <span class="ui-pill" [class.ui-pill--on]="!!view.gitUrl">{{ view.gitUrl ? 'Repository set' : 'No repository' }}</span>
+                            </div>
+
+                            <!-- gitUrlWithCredentials -->
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right ui-label" for="idUserInfoGitUrl">Git URL with credentials</label>
+                                <div class="col">
+
+                                    <!-- saved and closed : where it points, never its credentials -->
+                                    <div *ngIf="view.gitUrl && !showGitUrl" class="ui-repo">
+                                        <span class="ui-repo__ico"><i [class]="view.git?.faIcon || 'fab fa-git-alt'"></i></span>
+                                        <span class="ui-repo__text">
+                                            <a *ngIf="view.git" class="ui-repo__name" [href]="view.git.webUrl" target="_blank" rel="noopener"
+                                               pTooltip="Open the repository in a new tab" tooltipPosition="top">{{ view.git.path }} <i class="fas fa-external-link-alt"></i></a>
+                                            <span *ngIf="!view.git" class="ui-repo__name"><span class="ui-dots" aria-label="Git URL, hidden">●●●●●●●●●●●●●●●●</span></span>
+                                            <span class="ui-repo__meta">
+                                                <ng-container *ngIf="view.git"><b>{{ view.git.host }}</b> · </ng-container>
+                                                <ng-container *ngIf="view.git?.user">as <b>{{ view.git.user }}</b> · </ng-container>
+                                                <ng-container *ngIf="!view.git || view.git.hasCredentials"><i class="fas fa-lock"></i> credentials hidden</ng-container>
+                                                <span *ngIf="view.git && !view.git.hasCredentials" class="ui-repo__warn"><i class="fas fa-exclamation-triangle"></i> no credentials in this URL</span>
+                                            </span>
+                                        </span>
+                                        <button type="button" class="ui-link" (click)="editGitUrl()" pTooltip="Show the whole URL, to read or change it" tooltipPosition="left">
+                                            <i class="fas fa-eye fa-fw"></i> Show
+                                        </button>
+                                    </div>
+
+                                    <!-- open : the URL itself -->
+                                    <ng-container *ngIf="!view.gitUrl || showGitUrl">
+                                        <textarea #gitUrlInput class="form-control form-control-sm font-monospaced" id="idUserInfoGitUrl"
+                                                  rows="2" formControlName="gitUrlWithCredentials"
+                                                  spellcheck="false" autocapitalize="none" placeholder="Please provide Git URL with credentials"
+                                                  (input)="oneLineGitUrl(gitUrlInput)" (keydown.enter)="$event.preventDefault()"
+                                                  pInputTextarea [autoResize]="true"></textarea>
+
+                                        <!-- what was understood of the URL being typed -->
+                                        <div *ngIf="view.gitUrl" class="ui-read">
+                                            <ng-container *ngIf="view.git">
+                                                <span class="ui-read__repo" [title]="view.git.host + '/' + view.git.path"><i [class]="view.git.faIcon"></i> {{ view.git.path }}</span>
+                                                <span class="ui-read__part">{{ view.git.host }}<ng-container *ngIf="view.git.user"> · as <b>{{ view.git.user }}</b></ng-container></span>
+                                                <span *ngIf="!view.git.hasCredentials" class="ui-read__part ui-read__part--warn"><i class="fas fa-exclamation-triangle"></i> no credentials</span>
+                                            </ng-container>
+                                            <span *ngIf="!view.git" class="ui-read__part ui-read__part--warn"><i class="fas fa-exclamation-triangle"></i> Not an http(s) address yet : follow the example.</span>
+                                            <button *ngIf="showGitUrl" type="button" class="ui-link ui-read__hide" (click)="showGitUrl = false">
+                                                <i class="fas fa-eye-slash fa-fw"></i> Hide
+                                            </button>
+                                        </div>
+
+                                        <div class="ui-example">
+                                            <span class="ui-example__label">Example</span>
+                                            <code class="ui-example__code"><span class="c-scheme">https://</span><span class="c-user">username</span><span class="c-sep">:</span><span class="c-token">access_token</span><span class="c-sep">&#64;</span><wbr><span class="c-host">github.com</span><span class="c-sep">/</span><wbr><span class="c-user">username</span><span class="c-sep">/</span><wbr><span class="c-repo">example.git</span></code>
+                                        </div>
+                                    </ng-container>
+                                </div>
+                            </div>
+
+                            <!-- gitCommitUserEmail -->
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right ui-label" for="idUserInfoGitEmail">Git commit user email</label>
+                                <div class="col">
+                                    <input class="form-control form-control-sm" formControlName="gitCommitUserEmail" id="idUserInfoGitEmail" name="gitCommitUserEmail" spellcheck="false" type="text" placeholder="Same as E-Mail Address"/>
+
+                                    <!-- the author Git records, as it is typed -->
+                                    <div class="ui-commit">
+                                        <span class="ui-commit__ico" aria-hidden="true"><i class="fas fa-code-branch"></i></span>
+                                        <span class="ui-commit__text">
+                                            <span class="ui-commit__who" [title]="(view.name || '…') + ' <' + (view.commitEmail || '…') + '>'"><b>{{ view.name || '…' }}</b> &lt;{{ view.commitEmail || '…' }}&gt;</span>
+                                            <span class="ui-commit__note">Author of your commits{{ form.get('gitCommitUserEmail').value ? '' : ', with your E-Mail Address' }}</span>
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+
+                </form>
+
+                <!-- reading the account : the header and the footer stay in reach -->
+                <p-progressSpinner *ngIf="loading.data" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+            <div class="modal-footer">
+                <!-- what an update would change, or what keeps it from being possible -->
+                <span *ngIf="!loadFailed && !loading.data" class="ui-foot" role="status"
+                      [class.ui-foot--dirty]="view.changes.length && !view.invalid.length" [class.ui-foot--bad]="view.invalid.length">
+                    <ng-container *ngIf="view.invalid.length"><i class="fas fa-exclamation-circle fa-fw"></i> <span>Check : {{ view.invalid.join(', ') }}</span></ng-container>
+                    <ng-container *ngIf="!view.invalid.length && view.changes.length"><i class="fas fa-pen fa-fw"></i> <span>Not saved yet : {{ view.changes.join(', ') }}</span></ng-container>
+                    <ng-container *ngIf="!view.invalid.length && !view.changes.length"><i class="fas fa-check fa-fw"></i> <span>No changes</span></ng-container>
+                </span>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button *ngIf="!loadFailed" (click)="save()" [disabled]="!canSave" class="btn btn-primary btn-sm" type="button">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span>{{ willSignOut ? 'Update & Sign Out' : 'Update User Info' }}</span>
+                </button>
+
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,13 @@
+{
+  "emails": [
+    "",
+    "",
+    "alice@example.com",
+    "bob@example.com",
+    "carol@example.com",
+    "dave@example.com",
+    "erin@example.com",
+    "frank@example.com"
+  ],
+  "error": null
+}

@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "PGRST116",
+    "details": "The result contains 6 rows",
+    "hint": null,
+    "message": "Cannot coerce the result to a single JSON object"
+  },
+  "status": 406
+}

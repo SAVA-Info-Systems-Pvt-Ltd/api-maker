@@ -1,0 +1,107 @@
+<div class="card shadow-sm mt-2 mr-1 mb-5" style="height: 384px;">
+    <div class="card-header">
+        <span><i class="fas fa-link text-yellow fa-fw mr-1"></i> Allowed Origins</span>
+
+        <!-- add -->
+        <span (click)="addAllowedOrigin()" class="float-right cursor-pointer mr-1" pTooltip="Add New">
+            <i class="fas fa-plus text-success fa-fw"></i>
+        </span>
+
+    </div>
+    <div class="card-body p-0 overflow-hidden">
+        <p-table [selectionMode]="'multiple'"
+                 [metaKeySelection]="true"
+                 [(selection)]="selectedRowsUI"
+                 styleClass="p-datatable-striped g-table"
+                 [dataKey]="gridKeyAllowedOrigins"
+                 [scrollable]="true"
+                 scrollHeight="350px"
+                 [value]="allowedOriginsGridData"
+                 (dblclick)="doubleClick()">
+            <ng-template pTemplate="header">
+                <tr>
+                    <th>Name</th>
+                    <th style="width: 100px;">Action</th>
+                </tr>
+            </ng-template>
+            <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                <tr [pSelectableRow]="dataItem">
+                    <td>
+                        <div class="g-cell"><span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span></div>
+                    </td>
+                    <td>
+                        <div *ngIf="!dataItem.isReadOnly" class="text-center">
+                            <button class="g-action" pTooltip="Edit" tooltipPosition="left" (click)="editAllowedOrigin($event,dataItem)">
+                                <i class="fas fa-pencil-alt fa-fw"></i>
+                            </button>
+                            <button class="g-action g-action--danger" pTooltip="Permanent Delete" tooltipPosition="left" (click)="removeAllowedOrigin($event,dataItem)">
+                                <i class="far fa-trash-alt fa-fw"></i>
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+            </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No allowed origins to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+        </p-table>
+    </div>
+</div>
+
+<div aria-hidden="true" class="modal" id="{{ modalId }}" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+
+                <span *ngIf="allowedOriginData.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add Allowed Origin</span>
+                <span *ngIf="allowedOriginData.mode !== EFormMode.ADD"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Allowed Origin</span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- what an allowed origin does : the origin follows the field as it is typed -->
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-globe"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">
+                            <span class="dlg-hero__name dlg-mono" [class.dlg-hero__name--empty]="!allowedOriginModel.domainName">{{ allowedOriginModel.domainName || 'New origin' }}</span>
+                        </div>
+                        <div class="dlg-hero__sub">A web app that may call your APIs from a browser. Once one origin is listed, all others are refused.</div>
+                    </div>
+                </div>
+
+                <div class="dlg-form">
+                    <!-- name -->
+                    <div class="dlg-row">
+                        <label class="dlg-label" for="idAllowedOriginName">Domain name <span class="dlg-req">*</span>
+                            <app-help-tip-c label="Help : domain name">The origin as the browser sends it : scheme and host, no path. e.g. <span class="dlg-mono">{{ exampleOrigin }}</span></app-help-tip-c>
+                        </label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm font-monospaced" name="name" id="idAllowedOriginName"
+                                   (blur)="allowedOriginModel.domainName = allowedOriginModel.domainName.toLowerCase()"
+                                   [(ngModel)]="allowedOriginModel.domainName" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide domain name" data-dlg-focus/>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <span *ngIf="!allowedOriginModel.domainName?.trim()" class="dlg-foot dlg-foot--todo" role="status"><i class="fas fa-pen fa-fw"></i> <span>Fill in : Domain name</span></span>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button *ngIf="allowedOriginData.mode !== EFormMode.VIEW" (click)="save()" [disabled]="!allowedOriginModel.domainName?.trim()" class="btn btn-primary btn-sm" type="button" data-dlg-default>
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span>Save</span>
+                </button>
+
+            </div>
+        </div>
+    </div>
+</div>
+

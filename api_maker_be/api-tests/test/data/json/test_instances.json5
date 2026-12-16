@@ -1,0 +1,76 @@
+[
+    {
+        "name": "mongodb",
+        "label": "mongodb",
+        "active": true,
+        "type": "MONGO_DB",
+        "formType": "CONNECTION_STRING",
+        "connectionString": "connectionString.mongodb",
+        "user": "",
+        "host": "127.0.0.1",
+        "port": 27017,
+        "username": null,
+        "password": null,
+        "dbName": null,
+        "maxPoolConnections": 10
+    },
+    {
+        "name": "mysql_8",
+        "label": "mysql_8",
+        "active": true,
+        "type": "MYSQL_DB",
+        "formType": "CONNECTION_STRING",
+        "connectionString": "connectionString.mysql_8",
+        "user": "", // need to set test_admin_user id here.
+        "username": null,
+        "password": null,
+        "maxPoolConnections": 10
+    },
+    {
+        "name": "mariadb",
+        "label": "mariadb",
+        "active": true,
+        "type": "MARIA_DB",
+        "formType": "CONNECTION_STRING",
+        "connectionString": "connectionString.mariadb",
+        "user": "",
+        "host": "127.0.0.1",
+        "port": 3308,
+        "username": null,
+        "password": null,
+        "dbName": "mysql",
+        "maxPoolConnections": 10
+    },
+
+    {
+        "name": "postgresql",
+        "label": "postgresql",
+        "active": true,
+        "type": "POSTGRE_SQL_DB",
+        "formType": "CONNECTION_STRING",
+        "connectionString": "connectionString.postgresql",
+        "user": "",
+        "host": "127.0.0.1",
+        "port": 5432,
+        "username": null,
+        "password": null,
+        "dbName": null,
+        "maxPoolConnections": 10
+    },
+
+    {
+        "name": "mysql_5",
+        "label": "mysql_5",
+        "active": true,
+        "type": "MYSQL_DB",
+        "formType": "CONNECTION_STRING",
+        "connectionString": "connectionString.mysql_5",
+        "user": "",
+        "host": "127.0.0.1",
+        "port": 3306,
+        "username": null,
+        "password": null,
+        "dbName": "sakila",
+        "maxPoolConnections": 10
+    }
+]

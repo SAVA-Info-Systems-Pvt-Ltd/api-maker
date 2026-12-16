@@ -1,0 +1,146 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><i class="fas fa-link text-yellow fa-fw mr-1"></i> Instances</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows?.length"
+              [pTooltip]="selectedRows?.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' instances'" tooltipPosition="right">
+            {{ selectedRows?.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+        <span *ngIf="!isReadOnly">
+            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/overview.html#instances" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3" style="font-size: 25px">
+            </a>
+
+            <!-- show inactive -->
+            <span class="float-right position-relative">
+                <p-inputSwitch [(ngModel)]="showAll" (onChange)="showAllChanges()" styleClass="ml-3" tooltipPosition="right" pTooltip="Show All"></p-inputSwitch>
+            </span>
+
+            <!-- add -->
+            <span data-tour="instance-add" (click)="add()" class="float-right cursor-pointer ml-3" pTooltip="Add New">
+                <i class="fas fa-plus text-success fa-fw"></i>
+            </span>
+
+            <!-- edit -->
+            <span (click)="edit()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Edit">
+                <i class="fas fa-pencil-alt text-light fa-fw"></i>
+            </span>
+
+            <!-- secondary actions — three-dot menu keeps the header down to add / edit / delete -->
+            <span class="float-right ml-3 dropdown g-more">
+                <span class="cursor-pointer" data-toggle="dropdown" tooltipPosition="left" pTooltip="More Actions">
+                    <i class="fas fa-ellipsis-v text-light fa-fw"></i>
+                </span>
+                <div class="dropdown-menu dropdown-menu-right">
+                    <a class="dropdown-item" href="javascript:" *ngIf="selectedRows.length" (click)="clone()">
+                        <i class="fas fa-copy text-warning"></i> Clone
+                    </a>
+                    <a class="dropdown-item" href="javascript:" *ngIf="selectedRows.length && selectedRows[0].active === false" (click)="active()">
+                        <i class="fas fa-check text-success"></i> Make Active
+                    </a>
+                    <a class="dropdown-item" href="javascript:" *ngIf="selectedRows.length && selectedRows[0].active === true" (click)="inactiveDialog()">
+                        <i class="far fa-trash-alt"></i> Make Inactive
+                    </a>
+                    <!-- compact every database of the instance, mongodb only -->
+                    <a class="dropdown-item" href="javascript:" *ngIf="selectedRows.length === 1 && selectedRows[0].active !== false && selectedRows[0].type === EInstanceType.MONGO_DB" (click)="compactInstance()">
+                        <i class="fas fa-compress-arrows-alt text-info"></i> Compact Instance
+                    </a>
+                </div>
+            </span>
+
+            <!-- permanently delete -->
+            <span (click)="removePermanentDialog()" *ngIf="selectedRows.length && selectedRows[0].active === false" class="float-right cursor-pointer ml-3" pTooltip="Permanently Delete">
+                <i class="far fa-trash-alt fa-fw align-middle text-danger"></i>
+            </span>
+        </span>
+
+        <!-- all checkbox group -->
+        <span *ngIf="isDependentOnGroup" class="float-right cursor-pointer" pTooltip="All Instances">
+            <p-checkbox [(ngModel)]="eventCenterS.group.apisRegex.allInstances" [binary]="true"></p-checkbox>
+        </span>
+
+        <!-- all checkbox filter table -->
+        <span *ngIf="isFilterLogTable" class="float-right cursor-pointer" pTooltip="All Instances">
+            <p-checkbox [(ngModel)]="eventCenterS.filterInLog.apisRegex.allInstances" [binary]="true"></p-checkbox>
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div *ngIf="eventCenterS.group.apisRegex.allInstances || eventCenterS.filterInLog.apisRegex.allInstances">
+            <div class="g-note g-note--success">{{ constantsS.group.allInstancesPermitted }}</div>
+        </div>
+        <div class="h-100" *ngIf="!(eventCenterS.group.apisRegex.allInstances || eventCenterS.filterInLog.apisRegex.allInstances)">
+            <p-table [selectionMode]="'multiple'"
+                     [metaKeySelection]="metaKeySelection"
+                     [(selection)]="selectedRows"
+                     styleClass="p-datatable-striped instance-grid-height g-table"
+                     [dataKey]="gridKey"
+                     [scrollable]="true"
+                     scrollHeight="flex"
+                     (selectionChange)="instanceSelected()"
+                     (dblclick)="dblClickInstance()"
+                     [value]="rows">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th *ngIf="showCheckbox" style="width: 45px;">
+                            <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                        </th>
+                        <th *ngIf="showAll" style="width: 40px;"></th>
+                        <th style="width: 40px;"></th>
+                        <th>Instance Name</th>
+                        <!-- pre and post hook counts share one column: they are the same fact, read together -->
+                        <th *ngIf="showHooksCount" class="text-center" style="width: 74px;">Hooks</th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                    <tr [pSelectableRow]="dataItem" [class.instance-unreachable]="isUnreachable(dataItem)"
+                        [pTooltip]="constantsS.instance.defaultUnreachable" [tooltipDisabled]="!isUnreachable(dataItem)" tooltipPosition="right">
+                        <td *ngIf="showCheckbox">
+                            <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                        </td>
+                        <td *ngIf="showAll">
+                            <span class="g-dot" [class.g-dot--on]="dataItem.active" [class.g-dot--off]="!dataItem.active"
+                                  [pTooltip]="dataItem.active ? 'Active' : 'Inactive'" tooltipPosition="right"></span>
+                        </td>
+                        <td class="text-center">
+                            <img src="{{this.getInstanceIconUrl(dataItem.type)}}" alt="{{dataItem.type}}" [style]="dataItem.type == 'MONGO_DB'? 'width:0.5rem': 'width:1rem'">
+                        </td>
+                        <td class="word-break-all">
+                            <span class="g-cell">
+                                <span class="g-name g-name--wrap" [title]="dataItem.name">{{ dataItem.name }}</span>
+                                <i *ngIf="dataItem.name"
+                                   class="fas fa-copy fa-fw g-copy"
+                                   (click)="copyValue($event, dataItem.name)"
+                                   pTooltip="Copy name"
+                                   tooltipPosition="top"></i>
+                            </span>
+                        </td>
+                        <td *ngIf="showHooksCount">
+                            <div class="g-hooks justify-content-center hook-count-cell">
+                                <span class="g-hooks-n cursor-pointer" [class.g-hooks-n--zero]="!dataItem.preHookCount"
+                                      [pTooltip]="dataItem.preHookCount ? dataItem.preHookCount + ' pre hook(s) — click to view' : 'Add pre hook'" tooltipPosition="top"
+                                      (click)="$event.stopPropagation(); openHookViewer(dataItem, 'pre')">{{ dataItem.preHookCount || 0 }}</span>
+                                <span class="g-dash">/</span>
+                                <span class="g-hooks-n cursor-pointer" [class.g-hooks-n--zero]="!dataItem.postHookCount"
+                                      [pTooltip]="dataItem.postHookCount ? dataItem.postHookCount + ' post hook(s) — click to view' : 'Add post hook'" tooltipPosition="top"
+                                      (click)="$event.stopPropagation(); openHookViewer(dataItem, 'post')">{{ dataItem.postHookCount || 0 }}</span>
+                            </div>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td [attr.colspan]="emptyColSpan">
+                            <div class="g-empty">No instances to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+            </p-table>
+
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+<app-w-instances-form #instancesFormC [data]="data"></app-w-instances-form>
+<app-hook-viewer-dialog #hookViewerDialogC modalId="hookViewerDialogInstances"></app-hook-viewer-dialog>
+<app-w-database-compact #instanceCompactC modalId="idInstanceCompactModal"></app-w-database-compact>

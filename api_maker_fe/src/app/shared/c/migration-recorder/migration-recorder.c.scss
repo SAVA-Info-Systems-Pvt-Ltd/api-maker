@@ -1,0 +1,358 @@
+// "Record in migration script" : a pill which says where the change goes, and the choice above (or below) it.
+// Dark is the base ; html.LIGHT only re-points the colours.
+
+:host {
+    display: inline-block;
+    min-width: 0;
+    max-width: 100%;
+    vertical-align: middle;
+}
+
+.mr {
+    position: relative;
+    display: inline-flex;
+    max-width: 100%;
+    --mr-rec: var(--am-red-65);
+    --mr-rec-rgb: var(--am-red-65-rgb);
+    --mr-pop-bg: var(--am-slate-12);
+    --mr-pop-line: rgba(var(--am-blue-66-rgb), .28);
+}
+
+:host-context(html.LIGHT) .mr {
+    --mr-rec: var(--am-red-46);
+    --mr-rec-rgb: var(--am-red-46-rgb);
+    --mr-pop-bg: var(--am-slate-100);
+    --mr-pop-line: rgba(var(--am-blue-35-rgb), .25);
+}
+
+// ── The pill ───────────────────────────────────────────────────────────────────
+
+.mr-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    max-width: 100%;
+    min-width: 0;
+    height: 28px;
+    padding: 0 0.65rem 0 0.55rem;
+    border: 1px solid var(--dlg-pill-line);
+    border-radius: 999px;
+    background: var(--dlg-pill-bg);
+    color: var(--dlg-text-2);
+    font-size: 0.76rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: border-color .15s, background-color .15s, box-shadow .15s;
+
+    &:hover { border-color: rgba(var(--dlg-accent-rgb), .55); color: var(--dlg-text); }
+    &:focus-visible { outline: none; box-shadow: 0 0 0 0.18rem rgba(var(--dlg-accent-rgb), .35); }
+}
+
+.mr-pill--open { border-color: rgba(var(--dlg-accent-rgb), .6); color: var(--dlg-text); }
+
+.mr--on .mr-pill {
+    border-color: rgba(var(--mr-rec-rgb), .45);
+    background: linear-gradient(120deg, rgba(var(--mr-rec-rgb), .14) 0%, rgba(var(--mr-rec-rgb), .04) 100%);
+    color: var(--dlg-text);
+
+    &:hover { border-color: rgba(var(--mr-rec-rgb), .75); }
+}
+
+.mr-dot {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--dlg-text-3);
+}
+
+.mr--on .mr-dot,
+.mr-dot--live {
+    background: var(--mr-rec);
+    box-shadow: 0 0 0 0 rgba(var(--mr-rec-rgb), .55);
+    animation: mr-pulse 2s ease-out infinite;
+}
+
+@keyframes mr-pulse {
+    0% { box-shadow: 0 0 0 0 rgba(var(--mr-rec-rgb), .55); }
+    70% { box-shadow: 0 0 0 6px rgba(var(--mr-rec-rgb), 0); }
+    100% { box-shadow: 0 0 0 0 rgba(var(--mr-rec-rgb), 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mr--on .mr-dot, .mr-dot--live { animation: none; }
+}
+
+.mr-rec {
+    flex: none;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: .08em;
+    color: var(--mr-rec);
+}
+
+.mr-label {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-family: "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-ligatures: none;
+    max-width: 260px;
+}
+
+.mr-chev { flex: none; font-size: 0.6rem; opacity: .7; }
+
+.mr--small .mr-pill { height: 22px; padding: 0 0.5rem 0 0.45rem; font-size: 0.7rem; gap: 0.32rem; }
+.mr--small .mr-label { max-width: 150px; }
+.mr--small .mr-dot { width: 7px; height: 7px; }
+
+// ── The choice ─────────────────────────────────────────────────────────────────
+
+// Fixed on the window, placed by the component from where the pill is : a dialog under it never grows a scrollbar
+// for it, nor cuts it.
+.mr-pop {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 1080;
+    width: 380px;
+    max-width: calc(100vw - 2rem);
+    max-height: calc(100vh - 16px);
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--mr-pop-line);
+    border-radius: 10px;
+    background: var(--mr-pop-bg);
+    box-shadow: 0 14px 38px rgba(var(--am-slate-00-rgb), .45);
+    color: var(--dlg-text);
+    text-align: left;
+    overflow: hidden;
+}
+
+.mr-pop__head, .mr-pop__state, .mr-pop__foot { flex: none; }
+
+:host-context(html.LIGHT) .mr-pop { box-shadow: 0 14px 34px rgba(var(--am-slate-43-rgb), .28); }
+
+.mr-pop__head {
+    padding: 0.7rem 0.85rem 0.6rem;
+    background: var(--dlg-hero);
+    border-bottom: 1px solid var(--dlg-line-soft);
+}
+
+.mr-pop__title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    font-weight: 600;
+}
+
+.mr-pop__hint {
+    margin-top: 0.3rem;
+    font-size: 0.74rem;
+    line-height: 1.35;
+    color: var(--dlg-text-2);
+}
+
+.mr-pop__list {
+    max-height: 300px;
+    min-height: 0;
+    flex: 0 1 auto;
+    overflow-y: auto;
+    padding: 0.35rem;
+}
+
+.mr-sep {
+    padding: 0.45rem 0.55rem 0.2rem;
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--dlg-text-3);
+}
+
+.mr-opt {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    width: 100%;
+    padding: 0.45rem 0.55rem;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover:not(:disabled) { background: var(--dlg-surface-2); }
+    &:focus-visible { outline: none; border-color: rgba(var(--dlg-accent-rgb), .55); }
+    &:disabled { cursor: not-allowed; }
+}
+
+.mr-opt--on {
+    border-color: rgba(var(--dlg-accent-rgb), .45);
+    background: var(--dlg-surface-2);
+}
+
+.mr-opt--no { opacity: .55; }
+
+.mr-radio {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin-top: 2px;
+    border: 1.5px solid var(--dlg-text-3);
+    border-radius: 50%;
+    position: relative;
+}
+
+.mr-opt--on .mr-radio {
+    border-color: var(--dlg-accent);
+
+    &::after {
+        content: '';
+        position: absolute;
+        inset: 2px;
+        border-radius: 50%;
+        background: var(--dlg-accent);
+    }
+}
+
+.mr-opt__main {
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+    min-width: 0;
+    flex: 1;
+}
+
+.mr-opt__name {
+    font-size: 0.8rem;
+    font-weight: 600;
+    font-family: "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-ligatures: none;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.mr-opt--new .mr-opt__name,
+.mr-opt:first-child .mr-opt__name { font-family: inherit; }
+
+.mr-opt__sub {
+    font-size: 0.72rem;
+    line-height: 1.3;
+    color: var(--dlg-text-2);
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+
+.mr-opt__sub--why { color: var(--dlg-warn); }
+
+.mr-count {
+    flex: none;
+    margin-top: 1px;
+    padding: 0.12rem 0.45rem;
+    border-radius: 999px;
+    background: var(--dlg-chip-bg);
+    color: var(--dlg-chip-text);
+    font-size: 0.66rem;
+    white-space: nowrap;
+}
+
+.mr-count--rec { background: rgba(var(--mr-rec-rgb), .14); color: var(--mr-rec); }
+
+// "New script" and its fields : one card, so the fields read as part of the choice.
+.mr-newbox {
+    margin-top: 0.15rem;
+    border: 1px solid transparent;
+    border-radius: 7px;
+
+    .mr-opt { border: none; }
+    .mr-opt--on { background: transparent; }
+}
+
+.mr-newbox--on {
+    border-color: rgba(var(--dlg-accent-rgb), .45);
+    background: var(--dlg-surface-2);
+}
+
+// The fields start under the words of the option : its padding + the radio + the gap.
+.mr-new {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 0.15rem 0.7rem 0.7rem calc(0.55rem + 14px + 0.55rem);
+}
+
+.mr-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+    margin: 0;
+    min-width: 0;
+}
+
+.mr-cap {
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--dlg-text-2);
+}
+
+.mr-cap__opt {
+    margin-left: 0.25rem;
+    font-weight: 400;
+    color: var(--dlg-text-3);
+}
+
+.mr-mono {
+    font-family: "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-ligatures: none;
+}
+
+.mr-new .form-control::placeholder { color: var(--dlg-text-3); opacity: .8; }
+
+.mr-new .form-control.mr-bad,
+.mr-new .form-control.mr-bad:focus { border-color: var(--dlg-bad); }
+
+.mr-new .form-control.mr-bad:focus { box-shadow: 0 0 0 0.2rem rgba(var(--dlg-bad-rgb), .25); }
+
+.mr-new__hint, .mr-new__bad {
+    margin-top: -0.2rem;
+    font-size: 0.7rem;
+    line-height: 1.35;
+    color: var(--dlg-text-3);
+
+    b {
+        color: var(--dlg-text-2);
+        font-weight: 600;
+        font-family: "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-variant-ligatures: none;
+    }
+}
+
+.mr-new__bad { color: var(--dlg-bad); }
+
+.mr-pop__state {
+    padding: 0.35rem 0.9rem 0.5rem;
+    font-size: 0.72rem;
+    color: var(--dlg-text-3);
+}
+
+.mr-pop__state--bad { color: var(--dlg-bad); }
+
+.mr-pop__foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-top: 1px solid var(--dlg-line-soft);
+}
+
+.mr-link { font-size: 0.74rem; color: var(--dlg-accent); }
+.mr-done { min-width: 64px; }

@@ -1,0 +1,435 @@
+/**
+ * The dialog is opened from a header icon of the API Testing page, so it pins its own text size instead of
+ * inheriting the one of whatever opened it. 0.875rem is the base size of the app.
+ *
+ * The colours are written as rgba of the two accents the rest of the page already uses (the blue #61afef of the
+ * panel borders and the green #2ea043 of a success) rather than as new ones, so the dialog belongs to the theme in
+ * both the light and the dark variant.
+ */
+.ats-dialog, .ats-dialog .modal-content {
+    font-size: 0.875rem;
+}
+
+/* The whole screen: the point of the dialog is reading a response next to the list. */
+.ats-dialog {
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    margin: 0;
+}
+
+.ats-dialog .modal-content {
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    /* "bootstrap-overrides.scss" caps every modal at "calc(100vh - 68px)", this one wants the whole screen. */
+    max-height: calc(100vh - 0px) !important;
+}
+
+.ats-dialog .modal-header,
+.ats-dialog .modal-footer {
+    flex-shrink: 0;
+}
+
+/* Match the X of the round close button (0.95rem) instead of the 1.15rem the overrides give header glyphs. */
+.ats-dialog .modal-header .ats-header-action i {
+    font-size: 0.95rem;
+}
+
+/* The recording dot pulses, so "this page is writing down what you send" is visible without reading a tooltip. */
+.ats-rec {
+    animation: ats-rec-pulse 2s ease-in-out infinite;
+}
+
+@keyframes ats-rec-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .35; }
+}
+
+.ats-layout {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.ats-body {
+    display: flex;
+    flex-grow: 1;
+    min-height: 0;
+}
+
+/* ───────── Left: the states ───────── */
+
+.ats-list {
+    width: 340px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid rgba(var(--am-blue-66-rgb), .18);
+}
+
+.ats-list-head {
+    flex-shrink: 0;
+    padding: 8px;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .18);
+}
+
+.ats-list-body {
+    flex-grow: 1;
+    overflow-y: auto;
+}
+
+.ats-list-foot {
+    flex-shrink: 0;
+    padding: 6px 8px;
+    font-size: 11px;
+    border-top: 1px solid rgba(var(--am-blue-66-rgb), .18);
+}
+
+/* The filter chips read as one segmented control rather than as five buttons. */
+.ats-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.ats-chip {
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 10px;
+    cursor: pointer;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .28);
+    opacity: .75;
+    white-space: nowrap;
+}
+
+.ats-chip:hover {
+    opacity: 1;
+    background: rgba(var(--am-blue-35-rgb), .14);
+}
+
+.ats-chip.ats-chip-on {
+    opacity: 1;
+    background: rgba(var(--am-blue-35-rgb), .3);
+    border-color: rgba(var(--am-blue-66-rgb), .6);
+}
+
+.ats-item {
+    position: relative;
+    padding: 6px 8px 6px 26px;
+    cursor: pointer;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .08);
+    font-size: 11px;
+}
+
+.ats-item:hover {
+    background: rgba(var(--am-blue-35-rgb), .14);
+}
+
+.ats-item.ats-selected {
+    background: rgba(var(--am-blue-35-rgb), .25);
+}
+
+/* A timeline runs through the dots, so the list reads as a sequence of runs instead of a stack of rows. */
+.ats-item:before {
+    content: '';
+    position: absolute;
+    left: 12px;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: rgba(var(--am-blue-66-rgb), .28);
+}
+
+.ats-item:first-child:before { top: 12px; }
+
+.ats-item:last-child:before { bottom: calc(100% - 12px); }
+
+/* The dot carries the outcome of the run, so scanning the list finds the failures without reading a status. */
+.ats-dot {
+    position: absolute;
+    left: 8px;
+    top: 9px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--am-slate-12);
+    border: 2px solid var(--am-blue-66);
+}
+
+.ats-dot.ats-status-ok { border-color: var(--am-green-31); background: var(--am-green-31); }
+.ats-dot.ats-status-redirect { border-color: var(--am-amber-44); background: var(--am-amber-44); }
+.ats-dot.ats-status-client { border-color: var(--am-orange-62); background: var(--am-orange-62); }
+.ats-dot.ats-status-server { border-color: var(--am-red-61); background: var(--am-red-61); }
+.ats-dot.ats-status-none { border-color: var(--am-slate-51); background: var(--am-slate-12); }
+
+.ats-item-title {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ats-item-meta {
+    font-size: 10px;
+    opacity: .85;
+}
+
+/* The row actions stay out of the way until the row is hovered or selected, so the list stays readable. */
+.ats-item-actions {
+    flex-shrink: 0;
+    opacity: 0;
+    transition: opacity .12s ease-in-out;
+}
+
+.ats-item:hover .ats-item-actions,
+.ats-item.ats-selected .ats-item-actions {
+    opacity: 1;
+}
+
+/* ───────── Shared bits ───────── */
+
+.ats-method {
+    display: inline-block;
+    padding: 0 4px;
+    margin-right: 4px;
+    border-radius: 3px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: .4px;
+    vertical-align: middle;
+    background: rgba(var(--am-slate-51-rgb), .25);
+}
+
+.ats-method-get { background: rgba(var(--am-green-31-rgb), .28); color: var(--am-green-58); }
+.ats-method-post { background: rgba(var(--am-amber-44-rgb), .28); color: var(--am-amber-62); }
+.ats-method-put { background: rgba(var(--am-blue-66-rgb), .28); color: var(--am-blue-77); }
+.ats-method-delete { background: rgba(var(--am-red-61-rgb), .28); color: var(--am-red-71); }
+
+.ats-status {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 3px;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.ats-status.ats-status-ok { background: rgba(var(--am-green-31-rgb), .25); color: var(--am-green-58); }
+.ats-status.ats-status-redirect { background: rgba(var(--am-amber-44-rgb), .25); color: var(--am-amber-62); }
+.ats-status.ats-status-client { background: rgba(var(--am-orange-62-rgb), .25); color: var(--am-orange-62); }
+.ats-status.ats-status-server { background: rgba(var(--am-red-61-rgb), .25); color: var(--am-red-71); }
+.ats-status.ats-status-none { background: rgba(var(--am-slate-51-rgb), .25); }
+
+.ats-badge {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 8px;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: .3px;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .35);
+}
+
+.ats-badge-saved { border-color: rgba(var(--am-blue-66-rgb), .7); color: var(--am-blue-77); }
+.ats-badge-shared { border-color: rgba(var(--am-green-31-rgb), .7); color: var(--am-green-58); }
+
+/* Only shown in the "every API" view, where the name of the API is what tells the rows apart. */
+.ats-badge-api {
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+}
+
+/* ───────── Right: the selected state ───────── */
+
+.ats-detail {
+    flex-grow: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.ats-toolbar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .18);
+}
+
+.ats-form {
+    flex-shrink: 0;
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .18);
+    background: rgba(var(--am-blue-35-rgb), .12);
+}
+
+/* The two scopes are cards rather than radio buttons: what each one means needs a line of its own. */
+.ats-scope {
+    display: flex;
+    gap: 8px;
+}
+
+.ats-scope-option {
+    flex: 1 1 0;
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .28);
+}
+
+.ats-scope-option:hover {
+    background: rgba(var(--am-blue-35-rgb), .18);
+}
+
+.ats-scope-option.ats-scope-on {
+    border-color: rgba(var(--am-green-31-rgb), .8);
+    background: rgba(var(--am-green-31-rgb), .14);
+}
+
+.ats-warning {
+    flex-shrink: 0;
+    padding: 8px 12px;
+    font-size: 11px;
+    border-bottom: 1px solid rgba(var(--am-amber-44-rgb), .35);
+    background: rgba(var(--am-amber-44-rgb), .1);
+}
+
+.ats-warning ul {
+    padding-left: 22px;
+}
+
+.ats-summary {
+    flex-shrink: 0;
+    padding: 8px 12px;
+    font-size: 11px;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .18);
+}
+
+.ats-summary-title {
+    font-weight: 600;
+    font-size: 13px;
+}
+
+/* The params are capped so that a request with fifty headers cannot push the body editor off the screen. */
+.ats-params {
+    flex-shrink: 0;
+    max-height: 34%;
+    overflow-y: auto;
+    padding: 6px 12px;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .18);
+}
+
+.ats-param-block + .ats-param-block {
+    margin-top: 8px;
+}
+
+.ats-param-head {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .4px;
+    text-transform: uppercase;
+    opacity: .8;
+}
+
+.ats-param-table td {
+    padding: 2px 6px;
+    font-size: 11px;
+    border-top: 1px solid rgba(var(--am-blue-66-rgb), .08);
+    word-break: break-all;
+}
+
+.ats-param-name {
+    width: 34%;
+    font-weight: 600;
+    opacity: .9;
+}
+
+.ats-param-value {
+    opacity: .8;
+}
+
+.ats-editor {
+    flex-grow: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+/* Kept in the dom while nothing is selected: the monaco iframe is expensive and is built once per dialog. */
+.ats-editor.ats-editor-hidden {
+    visibility: hidden;
+    height: 0;
+    flex-grow: 0;
+}
+
+.ats-editor-label {
+    flex-shrink: 0;
+    padding: 4px 12px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .4px;
+    text-transform: uppercase;
+    opacity: .8;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .12);
+}
+
+.ats-editor app-monaco-editor {
+    flex-grow: 1;
+    min-height: 0;
+}
+
+.ats-empty {
+    flex-grow: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+}
+
+/* The list is 340px wide, which is most of a phone. Stack the two panes instead. */
+@media (max-width: 900px) {
+    .ats-body {
+        flex-direction: column;
+    }
+
+    .ats-list {
+        width: 100%;
+        max-height: 45%;
+        border-right: 0;
+        border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .18);
+    }
+}
+
+/* ════════════════════════════ LIGHT THEME ════════════════════════════ */
+/*
+ * Every surface in this dialog is a translucent wash over whatever the app is painting behind it, which
+ * is what makes it belong to both themes — but the *text* colours of the method and status chips were
+ * picked for a dark one. `#56d364` on a 28% green wash reads as a bright chip on navy and as pale green
+ * on pale green over white, at which point GET, POST, PUT and DELETE stop being distinguishable at a
+ * glance, which is the entire job of colouring them.
+ *
+ * Same hues, darkened until they clear 4.5:1 on the light surface. The washes behind them are left
+ * alone: they carry the grouping, and they read correctly in both themes already.
+ */
+:host-context(html.LIGHT) {
+    .ats-method-get { color: var(--am-green-27); }
+    .ats-method-post { color: var(--am-amber-35); }
+    .ats-method-put { color: var(--am-blue-19); }
+    .ats-method-delete { color: var(--am-red-44); }
+
+    .ats-status.ats-status-ok { color: var(--am-green-27); }
+    .ats-status.ats-status-redirect { color: var(--am-amber-35); }
+    .ats-status.ats-status-client { color: var(--am-orange-28); }
+    .ats-status.ats-status-server { color: var(--am-red-44); }
+
+    .ats-badge-saved { color: var(--am-blue-19); }
+    .ats-badge-shared { color: var(--am-green-27); }
+}

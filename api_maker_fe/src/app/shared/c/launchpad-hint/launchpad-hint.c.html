@@ -1,0 +1,138 @@
+<div *ngIf="visible && slide" class="lph-overlay" data-test="lp-hint" [attr.data-slide]="slide.key">
+    <div class="modal-dialog lph" role="dialog" aria-modal="true" aria-labelledby="idLpHintTitle" aria-describedby="idLpHintText">
+        <div class="modal-content lph-box">
+
+            <!-- The picture of the slide : drawn, no screenshot to keep up to date -->
+            <div class="lph-art" aria-hidden="true">
+                <span class="lph-art__grid"></span>
+                <ng-container *ngFor="let s of [slide]">
+                    <div class="lph-scene" [class.is-back]="!forward">
+
+                        <!-- Launchpad, on every computer -->
+                        <ng-container *ngIf="s.key === 'launchpad'">
+                            <span class="lph-ring lph-ring--outer"></span>
+                            <span class="lph-ring lph-ring--inner"></span>
+                            <img class="lph-logo" src="assets/brand/launchpad-icon.svg" alt="" width="112" height="112">
+                            <span class="lph-chip lph-chip--nw"><i class="fab fa-apple fa-fw"></i> macOS</span>
+                            <span class="lph-chip lph-chip--ne"><i class="fab fa-windows fa-fw"></i> Windows</span>
+                            <span class="lph-chip lph-chip--s"><i class="fab fa-linux fa-fw"></i> Linux</span>
+                        </ng-container>
+
+                        <!-- On your computer : a folder, Start, and everything runs -->
+                        <div *ngIf="s.key === 'local'" class="lph-win">
+                            <div class="lph-win__bar"><span></span><span></span><span></span><b>API Maker Launchpad</b></div>
+                            <div class="lph-win__body">
+                                <div class="lph-win__row">
+                                    <span class="lph-win__folder"><i class="fas fa-folder-open fa-fw"></i> ~/projects/shop</span>
+                                    <span class="lph-win__start"><i class="fas fa-play fa-fw"></i> Start</span>
+                                </div>
+                                <div class="lph-win__run" *ngFor="let item of ['API Maker', 'MongoDB', 'Redis', 'PostgreSQL']; let i = index; trackBy: trackByIndex"
+                                     [style.--i]="i">
+                                    <span class="lph-dot-ok"></span>{{ item }}<em>running</em>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- On your own servers : the computer installs the architecture over SSH -->
+                        <div *ngIf="s.key === 'cloud'" class="lph-net">
+                            <span class="lph-node lph-node--me"><i class="fas fa-laptop fa-fw"></i><b>Launchpad</b></span>
+                            <span class="lph-wire"><em>SSH</em></span>
+                            <span class="lph-cluster">
+                                <span class="lph-node"><i class="fas fa-random fa-fw"></i><b>Gateway</b></span>
+                                <span class="lph-node"><i class="fas fa-server fa-fw"></i><b>API Maker</b><small>× 2</small></span>
+                                <span class="lph-node"><i class="fas fa-database fa-fw"></i><b>Replica set</b><small>× 3</small></span>
+                            </span>
+                        </div>
+
+                        <!-- Day two : the health of every server -->
+                        <div *ngIf="s.key === 'day-two'" class="lph-health">
+                            <div class="lph-health__head"><i class="fas fa-heartbeat fa-fw"></i> Health <span>3 servers</span></div>
+                            <div class="lph-health__row" *ngFor="let row of ['api-1', 'api-2', 'db-1']; let i = index; trackBy: trackByIndex" [style.--i]="i">
+                                <span class="lph-dot-ok"></span><b>{{ row }}</b>
+                                <svg class="lph-spark" viewBox="0 0 80 16" preserveAspectRatio="none">
+                                    <polyline points="0,11 10,9 20,12 30,6 40,8 50,4 60,9 70,7 80,8"></polyline>
+                                </svg>
+                                <em>healthy</em>
+                            </div>
+                            <div class="lph-health__tools">
+                                <span><i class="fas fa-terminal fa-fw"></i> Terminal</span>
+                                <span><i class="fas fa-folder fa-fw"></i> Files</span>
+                                <span><i class="fas fa-stream fa-fw"></i> Logs</span>
+                            </div>
+                        </div>
+
+                        <!-- Get it -->
+                        <ng-container *ngIf="s.key === 'start'">
+                            <span class="lph-ring lph-ring--outer"></span>
+                            <img class="lph-logo lph-logo--sm" src="assets/brand/launchpad-icon.svg" alt="" width="92" height="92">
+                            <span class="lph-get"><i class="fas fa-arrow-down"></i></span>
+                            <span class="lph-os">
+                                <i class="fab fa-apple fa-fw"></i><i class="fab fa-windows fa-fw"></i><i class="fab fa-linux fa-fw"></i>
+                            </span>
+                        </ng-container>
+                    </div>
+                </ng-container>
+            </div>
+
+            <button type="button" class="close lph-close" aria-label="Close" data-test="lp-hint-close" (click)="close('later')">
+                <span aria-hidden="true">&times;</span>
+            </button>
+
+            <!-- The words of the slide -->
+            <ng-container *ngFor="let s of [slide]">
+                <div class="lph-body" [class.is-back]="!forward">
+                    <div class="lph-kicker">
+                        <span class="lph-kicker__ico"><i class="fas fa-rocket"></i></span>
+                        {{ s.kicker }}
+                    </div>
+                    <div class="lph-title" id="idLpHintTitle" role="heading" aria-level="1">{{ s.title }}</div>
+                    <p class="lph-text" id="idLpHintText">{{ s.text }}</p>
+
+                    <ul class="lph-points" *ngIf="s.points?.length">
+                        <li *ngFor="let point of s.points; trackBy: trackByIndex"><i class="fas fa-check fa-fw"></i> {{ point }}</li>
+                    </ul>
+
+                    <ol class="lph-steps" *ngIf="s.steps?.length">
+                        <li *ngFor="let step of s.steps; let i = index; trackBy: trackByIndex" class="lph-step">
+                            <span class="lph-step__n">{{ i + 1 }}</span>
+                            <span class="lph-step__text"><b>{{ step.title }}</b>{{ step.text }}</span>
+                        </li>
+                    </ol>
+
+                    <a *ngIf="s.video as film" class="lph-video" data-test="lp-hint-video" target="_blank" rel="noopener"
+                       [href]="videoUrl(film.slug)" [attr.title]="film.title">
+                        <i class="fab fa-youtube fa-fw"></i> Watch it done <span>{{ lengthOf(film.seconds) }}</span>
+                    </a>
+                    <a *ngIf="s.docs as page" class="lph-video lph-video--docs" data-test="lp-hint-docs" target="_blank" rel="noopener"
+                       [href]="page.url">
+                        <i class="fas fa-book-open fa-fw"></i> Step by step <span>{{ page.title }}</span>
+                    </a>
+                </div>
+            </ng-container>
+
+            <div class="lph-foot">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-test="lp-hint-off" (click)="close('off')">
+                    Don't show again
+                </button>
+                <div class="lph-dots" aria-label="Slides">
+                    <button *ngFor="let s of slides; let i = index; trackBy: trackByIndex" type="button" class="lph-dots__dot"
+                            [class.is-on]="i === index" [class.is-done]="i < index" data-test="lp-hint-dot"
+                            [attr.aria-label]="(i + 1) + ' of ' + slides.length + ' : ' + s.kicker"
+                            [attr.aria-current]="i === index ? 'step' : null" (click)="go(i)"></button>
+                </div>
+                <div class="lph-foot__go">
+                    <button *ngIf="index > 0" type="button" class="btn btn-outline-secondary btn-sm" data-test="lp-hint-back" (click)="back()">
+                        <i class="fas fa-arrow-left fa-fw"></i> Back
+                    </button>
+                    <button *ngIf="!last" type="button" class="btn btn-success btn-sm" data-test="lp-hint-next" (click)="next()">
+                        Next <i class="fas fa-arrow-right fa-fw"></i>
+                    </button>
+                    <a *ngIf="last" class="btn btn-success btn-sm" data-test="lp-hint-download" [href]="downloadUrl" target="_blank" rel="noopener"
+                       (click)="downloaded()">
+                        <i class="fas fa-download fa-fw"></i> Download Launchpad
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

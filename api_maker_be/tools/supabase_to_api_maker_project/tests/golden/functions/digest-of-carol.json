@@ -1,0 +1,11 @@
+{
+  "data": {
+    "by_status": {
+      "doing": 1,
+      "todo": 1
+    },
+    "total": 2,
+    "user": "carol@example.com"
+  },
+  "error": null
+}

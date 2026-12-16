@@ -1,0 +1,16 @@
+{
+  "count": null,
+  "data": [
+    {
+      "title": "Welcome to TeamBoard"
+    },
+    {
+      "title": "Roadmap draft"
+    },
+    {
+      "title": "Release notes 1.0"
+    }
+  ],
+  "error": null,
+  "status": 200
+}

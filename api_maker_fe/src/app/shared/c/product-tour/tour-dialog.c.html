@@ -1,0 +1,204 @@
+<div class="tour-overlay" data-tour-ui data-test="tour-dialog">
+    <div class="modal-dialog tour-dialog" role="dialog" aria-modal="true" aria-labelledby="idTourTitle">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idTourTitle"><i class="fas fa-route text-light fa-fw mr-1"></i> Product tour</span>
+                <button aria-label="Close" class="close" type="button" data-test="tour-close" (click)="engine.closeDialog()">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+
+            <div class="modal-body tour-body">
+                <p-progressSpinner *ngIf="engine.loading" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+
+                <!-- Left : where the person stands, and what there is. -->
+                <aside class="tour-side">
+                    <div class="tour-map">
+                        <svg class="tour-map__rings" viewBox="0 0 100 100" role="img" [attr.aria-label]="whole.done + ' of ' + whole.total + ' steps done'">
+                            <g *ngFor="let orbit of orbits; trackBy: trackById" class="tour-orbit" [class.is-done]="orbit.done" transform="rotate(-90 50 50)">
+                                <circle class="tour-orbit__track" cx="50" cy="50" [attr.r]="orbit.radius"></circle>
+                                <circle class="tour-orbit__fill" cx="50" cy="50" [attr.r]="orbit.radius" pathLength="100" [attr.stroke-dasharray]="orbit.dash"></circle>
+                            </g>
+                        </svg>
+                        <div class="tour-map__text">
+                            <span class="tour-map__big">{{ whole.percent }} %</span>
+                            <span class="tour-map__small">{{ whole.done }} of {{ whole.total }} steps</span>
+                        </div>
+                    </div>
+
+                    <div class="tour-find">
+                        <i class="fas fa-search" aria-hidden="true"></i>
+                        <input #search class="form-control form-control-sm" type="search" placeholder="How do I…" aria-label="Search the tour"
+                               data-test="tour-search" [(ngModel)]="query" autocomplete="off" spellcheck="false"/>
+                    </div>
+
+                    <div class="tour-list" role="list">
+                        <button *ngFor="let section of engine.sections; trackBy: trackById" type="button" class="tour-sec" role="listitem"
+                                [class.is-on]="section === chosen && !query" [attr.data-test]="'tour-section-' + section.id" (click)="choose(section)">
+                            <span class="tour-sec__ico"><i [class]="section.icon"></i></span>
+                            <span class="tour-sec__name">{{ section.title }}</span>
+                            <span class="tour-sec__count" [class.is-done]="sectionProgress(section).done === sectionProgress(section).total">
+                                <i *ngIf="sectionProgress(section).done === sectionProgress(section).total" class="fas fa-check"></i>
+                                <ng-container *ngIf="sectionProgress(section).done !== sectionProgress(section).total">{{ sectionProgress(section).done }}/{{ sectionProgress(section).total }}</ng-container>
+                            </span>
+                        </button>
+
+                        <div class="tour-list__head" *ngIf="engine.paths.length">Pick a goal</div>
+                        <button *ngFor="let path of engine.paths; trackBy: trackById" type="button" class="tour-sec" role="listitem"
+                                [class.is-on]="path === chosenPath && !query" [attr.data-test]="'tour-path-' + path.id" (click)="choosePath(path)">
+                            <span class="tour-sec__ico tour-sec__ico--goal"><i [class]="path.icon"></i></span>
+                            <span class="tour-sec__name">{{ path.title }}</span>
+                            <span class="tour-sec__count">{{ pathProgress(path).done }}/{{ pathProgress(path).total }}</span>
+                        </button>
+                    </div>
+                </aside>
+
+                <!-- Right : the steps. -->
+                <section class="tour-main">
+                    <!-- What the account would gain most from, read from what it has. -->
+                    <div class="tour-tip" *ngIf="engine.suggested as suggested" data-test="tour-suggested">
+                        <span class="tour-tip__ico"><i class="fas fa-lightbulb"></i></span>
+                        <span class="tour-tip__text"><b>{{ suggested.why }}</b> Next good step : {{ suggested.step.title }}.</span>
+                        <button type="button" class="btn btn-sm btn-outline-success" (click)="engine.start(suggested.step)">Do it</button>
+                        <button type="button" class="tour-tip__close" aria-label="Hide this suggestion" title="Hide this suggestion"
+                                data-test="tour-suggested-dismiss" (click)="engine.dismiss(suggested)">
+                            <i class="fas fa-times"></i>
+                        </button>
+                    </div>
+
+                    <!-- The page the person came from. -->
+                    <div class="tour-tip tour-tip--page" *ngIf="engine.page && engine.pageSteps.length && !query" data-test="tour-page-help">
+                        <span class="tour-tip__ico"><i class="fas fa-map-pin"></i></span>
+                        <span class="tour-tip__text"><b>{{ engine.page.label }}</b> : {{ engine.pageSteps.length === 1 ? 'one step is' : engine.pageSteps.length + ' steps are' }} about this page.</span>
+                        <button *ngFor="let step of engine.pageSteps | slice:0:2; trackBy: trackById" type="button" class="btn btn-sm btn-outline-secondary" (click)="engine.start(step)">{{ step.title }}</button>
+                    </div>
+
+                    <header class="tour-head">
+                        <span class="tour-head__ico"><i [class]="heading.icon"></i></span>
+                        <div class="tour-head__text">
+                            <div class="tour-head__title" role="heading" aria-level="2">{{ heading.title }}</div>
+                            <p class="tour-head__sub">{{ heading.sub }}</p>
+                        </div>
+                        <div class="tour-head__side" *ngIf="!query">
+                            <span class="tour-head__count">{{ progress.done }} of {{ progress.total }}<ng-container *ngIf="minutes"> · about {{ minutes }} min</ng-container></span>
+                            <div class="tour-head__acts">
+                                <!-- Hidden while its question is open : the question below has its own Start again. -->
+                                <button *ngIf="partMarks && asking !== 'part'" type="button" class="btn btn-sm btn-outline-warning" data-test="tour-again-part"
+                                        [pTooltip]="'Clear the ticks of this ' + partWord + ' and do it from its first step'" tooltipPosition="top"
+                                        (click)="askStartAgain('part')">
+                                    <i class="fas fa-redo-alt fa-fw"></i> Start again
+                                </button>
+                                <button *ngIf="chosenPath" type="button" class="btn btn-sm" data-test="tour-goal"
+                                        [class.btn-outline-success]="engine.tourS.state.goal !== chosenPath.id"
+                                        [class.btn-success]="engine.tourS.state.goal === chosenPath.id"
+                                        (click)="goFor(chosenPath)">
+                                    <i class="fas fa-fw" [class.fa-flag]="engine.tourS.state.goal !== chosenPath.id" [class.fa-check]="engine.tourS.state.goal === chosenPath.id"></i>
+                                    {{ engine.tourS.state.goal === chosenPath.id ? 'My goal' : 'Make this my goal' }}
+                                </button>
+                            </div>
+                        </div>
+                    </header>
+
+                    <!-- Start again of the section or goal on the right : asked here, beside its button. -->
+                    <div class="tour-again" *ngIf="asking === 'part' && !query" id="idTourAgainPart" role="group" aria-labelledby="idTourAgainPartText" data-test="tour-again-part-ask">
+                        <span class="tour-again__ico" aria-hidden="true"><i class="fas fa-redo-alt"></i></span>
+                        <span class="tour-again__text" id="idTourAgainPartText">
+                            <b>Start “{{ heading.title }}” again?</b>
+                            {{ partMarks === 1 ? 'Its one tick goes.' : 'Its ' + partMarks + ' ticks go.' }}
+                            What you made stays. The first step opens.
+                        </span>
+                        <span class="tour-again__acts">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" data-test="tour-again-no" (click)="asking = ''">Cancel</button>
+                            <button type="button" class="btn btn-sm btn-warning tour-again__yes" data-test="tour-again-yes" [disabled]="restarting" (click)="startAgain()">
+                                <i class="fas fa-fw" [class.fa-redo-alt]="!restarting" [class.fa-spinner]="restarting" [class.fa-spin]="restarting"></i> Start again
+                            </button>
+                        </span>
+                    </div>
+
+                    <p-progressBar *ngIf="!query" [value]="progress.percent" [showValue]="false" styleClass="tour-bar"></p-progressBar>
+
+                    <ol class="tour-steps">
+                        <li *ngFor="let raw of steps; trackBy: trackById" class="tour-step" [attr.data-step]="raw.id" [attr.data-test]="'tour-step-' + raw.id"
+                            [class.is-done]="isDone(raw)" [class.is-skipped]="isSkipped(raw)" [class.is-next]="isNext(raw)">
+                            <ng-container *ngIf="engine.shown(raw) as step">
+                                <span class="tour-step__mark" aria-hidden="true"><i class="fas" [class.fa-check]="isDone(raw)" [class.fa-forward]="isSkipped(raw)"></i></span>
+                                <div class="tour-step__main">
+                                    <div class="tour-step__top">
+                                        <span class="tour-step__title">{{ step.title }}</span>
+                                        <span *ngIf="isNext(raw)" class="tour-step__next">next</span>
+                                        <span class="tour-step__from" *ngIf="fromSection(raw)">{{ fromSection(raw) }}</span>
+                                        <span class="tour-step__time" *ngIf="!isDone(raw)">{{ minutesOf(step) }} min</span>
+                                    </div>
+                                    <p class="tour-step__what">{{ step.what }}</p>
+                                    <p class="tour-step__way" *ngIf="engine.wayTo(raw) as way" [attr.data-test]="'tour-way-' + raw.id" aria-label="Where the page is">
+                                        <i class="fas fa-map-signs" aria-hidden="true"></i>
+                                        <ng-container *ngFor="let crumb of way.crumbs; let last = last; trackBy: trackByIndex">
+                                            <span [class.tour-step__page]="last">{{ crumb }}</span>
+                                            <i *ngIf="!last" class="fas fa-angle-right" aria-hidden="true"></i>
+                                        </ng-container>
+                                    </p>
+                                    <p class="tour-step__why" *ngIf="engine.whyDone(raw)"><i class="fas fa-check-circle"></i> {{ engine.whyDone(raw) }}</p>
+                                    <div class="tour-step__actions">
+                                        <button type="button" class="btn btn-success btn-sm" [attr.data-test]="'tour-do-' + raw.id" (click)="engine.start(raw)">
+                                            <i class="fas fa-play fa-fw"></i> {{ isDone(raw) ? 'Do it again' : 'Do it' }}
+                                        </button>
+                                        <a *ngFor="let film of videos(step); trackBy: trackBySlug" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener" [href]="videoUrl(film.slug)"
+                                           [attr.data-test]="'tour-watch-' + raw.id" [pTooltip]="film.title" tooltipPosition="top">
+                                            <i class="fab fa-youtube fa-fw text-danger"></i> Watch <span class="tour-num">{{ lengthOf(film.seconds) }}</span>
+                                        </a>
+                                        <a *ngFor="let path of (step.docs || []) | slice:0:1" class="tour-docs" target="_blank" rel="noopener" [href]="docsUrl(path)"
+                                           pTooltip="Read the docs" tooltipPosition="top" aria-label="Read the docs">
+                                            <img [src]="docsLogo" alt=""/>
+                                        </a>
+                                        <span class="tour-step__space"></span>
+                                        <button type="button" class="tour-link" [attr.aria-label]="'Copy a link to ' + step.title" pTooltip="Copy a link to this step, for a teammate" tooltipPosition="top" (click)="copyLink(raw)">
+                                            <i class="fas fa-fw" [class.fa-link]="copied !== raw.id" [class.fa-check]="copied === raw.id"></i>
+                                        </button>
+                                        <button *ngIf="!isDone(raw) && !isSkipped(raw)" type="button" class="tour-link" (click)="engine.skip(raw)">Skip</button>
+                                    </div>
+                                </div>
+                            </ng-container>
+                        </li>
+                    </ol>
+                    <p class="tour-none" *ngIf="!steps.length && query">Nothing in the tour says that. Try another word, or ask the docs.</p>
+                </section>
+            </div>
+
+            <div class="modal-footer tour-foot">
+                <!-- Start again of the whole tour : asked in place of the bar, beside its button. -->
+                <div class="tour-again tour-again--all" *ngIf="asking === 'all'; else footBar" role="group" aria-labelledby="idTourAgainAllText" data-test="tour-again-all-ask">
+                    <span class="tour-again__ico" aria-hidden="true"><i class="fas fa-undo-alt"></i></span>
+                    <span class="tour-again__text" id="idTourAgainAllText">
+                        <b>Start the whole tour again?</b>
+                        {{ allMarks === 1 ? 'Your one tick goes.' : 'All ' + allMarks + ' ticks go.' }}
+                        What you made stays. The tour opens its first step.
+                    </span>
+                    <span class="tour-again__acts">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" data-test="tour-again-no" (click)="asking = ''">Cancel</button>
+                        <button type="button" class="btn btn-sm btn-warning tour-again__yes" data-test="tour-again-yes" [disabled]="restarting" (click)="startAgain()">
+                            <i class="fas fa-fw" [class.fa-undo-alt]="!restarting" [class.fa-spinner]="restarting" [class.fa-spin]="restarting"></i> Start the tour again
+                        </button>
+                    </span>
+                </div>
+                <ng-template #footBar>
+                    <label class="tour-switch">
+                        <p-inputSwitch [ngModel]="!engine.tourS.state.off" (onChange)="engine.setOff(!$event.checked)" data-test="tour-switch"></p-inputSwitch>
+                        <span>{{ engine.tourS.state.off ? 'The tour is off' : 'The tour is on' }}</span>
+                    </label>
+                    <span class="tour-foot__hint">Saved in your profile. The icon stays in the top bar.</span>
+                    <span class="tour-foot__space"></span>
+                    <button *ngIf="allMarks" type="button" class="btn btn-outline-warning btn-sm" data-test="tour-again-all"
+                            pTooltip="Clear every tick and begin the tour from its first step" tooltipPosition="top" (click)="askStartAgain('all')">
+                        <i class="fas fa-undo-alt fa-fw"></i> Start the tour again
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-test="tour-explain" (click)="engine.explain()">
+                        <i class="fas fa-crosshairs fa-fw text-info"></i> Explain this page
+                    </button>
+                    <button type="button" class="btn btn-sm btn-secondary" (click)="engine.closeDialog()">
+                        <i class="fas fa-times fa-fw text-danger"></i> Close
+                    </button>
+                </ng-template>
+            </div>
+        </div>
+    </div>
+</div>

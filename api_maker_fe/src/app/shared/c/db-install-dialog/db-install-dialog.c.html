@@ -1,0 +1,245 @@
+<ng-container *ngIf="visible">
+    <div class="modal d-block amdb-modal" role="dialog" aria-modal="true" aria-labelledby="idDbInstallTitle" (keydown.escape)="onEscape()" data-test="db-install-dialog">
+        <div class="modal-dialog modal-lg amdb-dialog" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <span id="idDbInstallTitle"><i class="fas fa-database text-success fa-fw mr-1"></i> {{ title }}</span>
+                    <button aria-label="Close" class="close" type="button" (click)="close()" [disabled]="starting" data-test="db-install-close">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+                </div>
+
+                <div class="modal-body dm amdb" [class.is-loading]="loading">
+
+                    <!-- ===== The installer could not be read ===== -->
+                    <div *ngIf="loadError" class="dm-note dm-note--warn" role="alert">
+                        <i class="fas fa-exclamation-triangle"></i>
+                        <span>{{ loadError }}</span>
+                        <button type="button" class="btn btn-sm btn-outline-secondary ml-auto" (click)="open(engine?.id)"><i class="fas fa-sync-alt text-info fa-fw"></i> Try again</button>
+                    </div>
+
+                    <!-- ===== The form ===== -->
+                    <ng-container *ngIf="view === 'form' && catalog && !loadError">
+                        <div class="dm-hero amdb-hero" [class.dm-hero--on]="!problem">
+                            <span class="amdb-logo" aria-hidden="true"><img *ngIf="engine" [src]="logo(engine.id)" alt=""></span>
+                            <div class="dm-hero__text">
+                                <div class="dm-hero__title">
+                                    <span>{{ form.name || 'New database' }}</span>
+                                    <span *ngIf="engine" class="dm-pill dm-pill--info">{{ engine.name }} {{ form.version }}</span>
+                                    <span *ngIf="engine?.id === 'mongodb' && form.replicaSet" class="dm-pill dm-pill--info" data-test="db-install-replica-set-pill"><i class="fas fa-sitemap"></i> replica set</span>
+                                    <span *ngIf="form.attach" class="dm-pill dm-pill--on"><i class="fas fa-link"></i> + instance</span>
+                                    <span *ngIf="form.attach && form.defaultData" class="dm-pill dm-pill--on" data-test="db-install-data-pill"><i class="fas fa-seedling"></i> + default data</span>
+                                </div>
+                                <div class="dm-hero__sub">
+                                    In a Docker container of <b>{{ server?.name || 'the server' }}</b>, port <b>{{ form.port || '…' }}</b>. A random password, a free port and a first database are ready for you.
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- which database -->
+                        <section class="dm-section">
+                            <div class="dm-title">
+                                <span class="dm-title__ico"><i class="fas fa-database"></i></span>
+                                <span id="idDbInstallEngine">Database</span>
+                            </div>
+                            <div class="amdb-engines" role="radiogroup" aria-labelledby="idDbInstallEngine">
+                                <button *ngFor="let e of engines" type="button" role="radio" class="amdb-engine" [class.is-on]="engine?.id === e.id"
+                                        [attr.aria-checked]="engine?.id === e.id" [attr.data-engine]="e.id" [disabled]="suggesting || starting"
+                                        (click)="chooseEngine(e)" [pTooltip]="e.tagline" tooltipPosition="bottom">
+                                    <span class="amdb-engine__logo"><img [src]="logo(e.id)" alt=""></span>
+                                    <span class="amdb-engine__name">{{ e.name }}</span>
+                                    <span class="amdb-engine__tick" aria-hidden="true"><i class="fas fa-check"></i></span>
+                                </button>
+                            </div>
+
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right amdb-label" for="idDbInstallName">Name</label>
+                                <div class="col">
+                                    <input id="idDbInstallName" class="form-control form-control-sm" [(ngModel)]="form.name" spellcheck="false" autocomplete="off" data-test="db-install-name"/>
+                                    <small class="amdb-hint">It names the container, its data and its instance.</small>
+                                </div>
+                            </div>
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right amdb-label">Version</label>
+                                <div class="col">
+                                    <p-dropdown [options]="versionOptions" [(ngModel)]="form.version" optionLabel="label" optionValue="value" appendTo="body" styleClass="w-100" [disabled]="suggesting" data-test="db-install-version"></p-dropdown>
+                                </div>
+                            </div>
+                            <div class="form-group row" *ngIf="manyServers || (server && !server.docker)">
+                                <label class="col-form-label col-form-label-sm text-right amdb-label">Server</label>
+                                <div class="col">
+                                    <p-dropdown [options]="serverOptions" [ngModel]="serverId" (ngModelChange)="chooseServer($event)" optionLabel="label" optionValue="value" appendTo="body" styleClass="w-100" [disabled]="suggesting" data-test="db-install-server"></p-dropdown>
+                                    <small *ngIf="server && !server.docker" class="amdb-hint amdb-hint--bad"><i class="fas fa-exclamation-triangle fa-fw"></i> {{ server.error || 'Docker does not answer on this server.' }}</small>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- MongoDB : alone (the default) or a replica set of one member -->
+                        <div *ngIf="engine?.id === 'mongodb'" class="amdb-attach" [class.is-on]="form.replicaSet" (click)="form.replicaSet = !form.replicaSet" data-test="db-install-replica-set">
+                            <span class="amdb-attach__ico" aria-hidden="true"><i class="fas fa-sitemap"></i></span>
+                            <div class="amdb-attach__text">
+                                <div class="amdb-attach__title" id="idDbInstallReplicaSet">Run as a replica set</div>
+                                <div class="amdb-attach__sub">A replica set of one member. Turn it on if you need transactions or change streams. Off : MongoDB runs alone.</div>
+                            </div>
+                            <p-inputSwitch [(ngModel)]="form.replicaSet" ariaLabelledBy="idDbInstallReplicaSet" (click)="$event.stopPropagation()"></p-inputSwitch>
+                        </div>
+
+                        <!-- the default data of its instance -->
+                        <div *ngIf="canAttach && form.attach" class="amdb-attach" [class.is-on]="form.defaultData" (click)="form.defaultData = !form.defaultData" data-test="db-install-default-data">
+                            <span class="amdb-attach__ico" aria-hidden="true"><i class="fas fa-seedling"></i></span>
+                            <div class="amdb-attach__text">
+                                <div class="amdb-attach__title" id="idDbInstallDefaultData">Insert default data</div>
+                                <div class="amdb-attach__sub">A small shop of 6 tables and 166 rows, with its schemas. Sample custom APIs, a customer login and hooks work on it at once.</div>
+                            </div>
+                            <p-inputSwitch [(ngModel)]="form.defaultData" ariaLabelledBy="idDbInstallDefaultData" (click)="$event.stopPropagation()"></p-inputSwitch>
+                        </div>
+
+                        <!-- its instance -->
+                        <div *ngIf="canAttach" class="amdb-attach" [class.is-on]="form.attach" (click)="form.attach = !form.attach" data-test="db-install-attach">
+                            <span class="amdb-attach__ico" aria-hidden="true"><i class="fas fa-link"></i></span>
+                            <div class="amdb-attach__text">
+                                <div class="amdb-attach__title" id="idDbInstallAttach">Create its API Maker instance</div>
+                                <div class="amdb-attach__sub">Its APIs work at once. The connection string goes into your default secret.</div>
+                            </div>
+                            <p-inputSwitch [(ngModel)]="form.attach" ariaLabelledBy="idDbInstallAttach" (click)="$event.stopPropagation()"></p-inputSwitch>
+                        </div>
+
+                        <!-- what the server worked out : changed only when the person wants to -->
+                        <button type="button" class="amdb-more" (click)="advanced = !advanced" [attr.aria-expanded]="advanced" data-test="db-install-advanced">
+                            <i class="fas fa-fw" [ngClass]="advanced ? 'fa-chevron-down' : 'fa-chevron-right'"></i> Advanced : port, first database, user, password
+                        </button>
+                        <section *ngIf="advanced" class="amdb-advanced">
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right amdb-label" for="idDbInstallPort">Port</label>
+                                <div class="col amdb-inline">
+                                    <input id="idDbInstallPort" type="number" min="1024" max="65535" class="form-control form-control-sm amdb-port" [(ngModel)]="form.port"/>
+                                    <small class="amdb-hint">Free on the server now. Inside the container : {{ engine?.containerPort }}.</small>
+                                </div>
+                            </div>
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right amdb-label" for="idDbInstallDb">First database</label>
+                                <div class="col">
+                                    <input id="idDbInstallDb" class="form-control form-control-sm" [(ngModel)]="form.database" spellcheck="false" autocomplete="off"/>
+                                </div>
+                            </div>
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right amdb-label" for="idDbInstallUser">User</label>
+                                <div class="col">
+                                    <input id="idDbInstallUser" class="form-control form-control-sm" [(ngModel)]="form.username" spellcheck="false" autocomplete="off"
+                                           [disabled]="engine?.id === 'mysql' || engine?.id === 'mariadb'"/>
+                                    <small *ngIf="engine?.id === 'mysql' || engine?.id === 'mariadb'" class="amdb-hint">The root user of the server.</small>
+                                </div>
+                            </div>
+                            <div class="form-group row">
+                                <label class="col-form-label col-form-label-sm text-right amdb-label" for="idDbInstallPassword">Password</label>
+                                <div class="col">
+                                    <div class="input-group input-group-sm">
+                                        <input id="idDbInstallPassword" class="form-control form-control-sm font-monospaced" [type]="showPassword ? 'text' : 'password'" [(ngModel)]="form.password" autocomplete="new-password" spellcheck="false"/>
+                                        <div class="input-group-append">
+                                            <button type="button" class="btn btn-outline-secondary" (click)="showPassword = !showPassword" [pTooltip]="showPassword ? 'Hide' : 'Show'" tooltipPosition="top">
+                                                <i class="far fa-fw" [ngClass]="showPassword ? 'fa-eye-slash' : 'fa-eye'"></i>
+                                            </button>
+                                            <button type="button" class="btn btn-outline-secondary" (click)="newPassword()" pTooltip="A new random password" tooltipPosition="top"><i class="fas fa-random fa-fw text-info"></i></button>
+                                            <button type="button" class="btn btn-outline-secondary" (click)="copy(form.password, 'password')" pTooltip="Copy" tooltipPosition="top">
+                                                <i class="fa-fw" [ngClass]="copied === 'password' ? 'fas fa-check text-success' : 'far fa-copy'"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <small class="amdb-hint">Letters and digits : nothing to escape in a URL. You can read it later on the page.</small>
+                                </div>
+                            </div>
+                            <div class="form-group row" *ngIf="manyServers">
+                                <label class="col-form-label col-form-label-sm text-right amdb-label">Reached from</label>
+                                <div class="col">
+                                    <div class="btn-group btn-group-sm" role="group">
+                                        <button type="button" class="btn" [ngClass]="form.reach === 'local' ? 'btn-primary' : 'btn-outline-secondary'" (click)="form.reach = 'local'">This server</button>
+                                        <button type="button" class="btn" [ngClass]="form.reach === 'network' ? 'btn-primary' : 'btn-outline-secondary'" (click)="form.reach = 'network'">Every server</button>
+                                    </div>
+                                    <small class="amdb-hint">Every server of the installation calls its APIs. Open its port to them in the firewall of {{ server?.name }}.</small>
+                                </div>
+                            </div>
+                        </section>
+
+                        <div *ngIf="formError" class="dm-note dm-note--warn mt-3" role="alert" data-test="db-install-error">
+                            <i class="fas fa-exclamation-triangle"></i> <span>{{ formError }}</span>
+                        </div>
+                    </ng-container>
+
+                    <!-- ===== The install, as it runs and once it ended ===== -->
+                    <ng-container *ngIf="view !== 'form' && job">
+                        <div class="dm-hero amdb-hero" [class.dm-hero--on]="view === 'done'" [class.amdb-hero--bad]="view === 'failed'">
+                            <span class="amdb-logo" aria-hidden="true"><img [src]="logo(job.engine)" alt=""></span>
+                            <div class="dm-hero__text">
+                                <div class="dm-hero__title">
+                                    <span>{{ job.name }}</span>
+                                    <span class="dm-pill dm-pill--info">{{ job.engine }} {{ job.version }}</span>
+                                    <span *ngIf="view === 'running'" class="dm-pill dm-pill--info"><span class="dm-live"></span> Installing</span>
+                                    <span *ngIf="view === 'done'" class="dm-pill dm-pill--on"><i class="fas fa-check"></i> Ready</span>
+                                    <span *ngIf="view === 'failed'" class="dm-pill amdb-pill--bad"><i class="fas fa-times"></i> Failed</span>
+                                </div>
+                                <div class="dm-hero__sub" role="status">{{ job.message }}</div>
+                            </div>
+                            <div class="dm-hero__side amdb-facts">
+                                <span><i class="fas fa-server fa-fw"></i> {{ job.serverName }}</span>
+                                <span><i class="fas fa-plug fa-fw"></i> port {{ job.port }}</span>
+                            </div>
+                        </div>
+
+                        <p-progressBar *ngIf="view === 'running' && pulling" [value]="job.progress" [showValue]="true" styleClass="amdb-bar mt-3"></p-progressBar>
+
+                        <ol class="amdb-steps" data-test="db-install-steps">
+                            <li *ngFor="let step of job.steps" [attr.data-state]="step.state">
+                                <span class="amdb-steps__ico">
+                                    <span *ngIf="step.state === 'running'" class="dm-live text-info"></span>
+                                    <i *ngIf="step.state !== 'running'" class="fa-fw" [ngClass]="stepIcon(step.state)"></i>
+                                </span>
+                                <span class="amdb-steps__label">{{ step.label }}</span>
+                                <span class="amdb-steps__detail">{{ step.detail }}</span>
+                            </li>
+                        </ol>
+
+                        <div *ngIf="view === 'failed'" class="dm-note dm-note--warn" role="alert">
+                            <i class="fas fa-exclamation-triangle"></i>
+                            <span><b>{{ job.error }}</b><br>The container stays, so you can read its logs on the page Database Installer. Remove it there before you install again under this name.</span>
+                        </div>
+
+                        <ng-container *ngIf="view === 'done'">
+                            <div *ngIf="job.instance" class="dm-note amdb-ok" data-test="db-install-instance">
+                                <i class="fas fa-link"></i>
+                                <span>The instance <b>{{ job.instance }}</b> is ready. Its APIs work now.</span>
+                            </div>
+                            <div class="amdb-conn" *ngFor="let connection of connections">
+                                <div class="amdb-conn__label">{{ connection.label }}</div>
+                                <div class="amdb-conn__row">
+                                    <code class="dm-code amdb-conn__value">{{ connection.value }}</code>
+                                    <button type="button" class="dm-btn" [class.is-copied]="copied === connection.kind" (click)="copy(connection.value, connection.kind)" pTooltip="Copy" tooltipPosition="left">
+                                        <i class="fa-fw" [ngClass]="copied === connection.kind ? 'fas fa-check' : 'far fa-copy'"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </ng-container>
+
+                        <button type="button" class="amdb-more" (click)="showLog = !showLog" [attr.aria-expanded]="showLog">
+                            <i class="fas fa-fw" [ngClass]="showLog ? 'fa-chevron-down' : 'fa-chevron-right'"></i> What it did
+                        </button>
+                        <pre *ngIf="showLog" class="dm-code amdb-log">{{ job.log?.join('\n') }}</pre>
+                    </ng-container>
+
+                    <p-progressSpinner *ngIf="loading || suggesting" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+                </div>
+
+                <div class="modal-footer">
+                    <span *ngIf="view === 'form' && catalog && problem" class="amdb-foot"><i class="fas fa-pen fa-fw"></i> {{ problem }}</span>
+                    <span *ngIf="view === 'running'" class="amdb-foot"><i class="fas fa-info-circle fa-fw"></i> You can close this dialog : the install goes on.</span>
+                    <button type="button" class="btn btn-sm btn-secondary" (click)="close()" [disabled]="starting"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                    <button *ngIf="view === 'failed'" type="button" class="btn btn-sm btn-outline-success" (click)="again()"><i class="fas fa-redo fa-fw"></i> Try again</button>
+                    <button *ngIf="view === 'form' && catalog" type="button" class="btn btn-sm btn-primary" (click)="install()" [disabled]="!!problem || starting || suggesting" data-test="db-install-start">
+                        <i class="fas fa-rocket fa-fw text-success"></i> {{ form.attach ? 'Install and create instance' : 'Install' }}
+                    </button>
+                </div>
+                <p-progressSpinner *ngIf="starting" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop show amdb-backdrop"></div>
+</ng-container>

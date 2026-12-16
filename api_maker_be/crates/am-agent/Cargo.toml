@@ -1,0 +1,23 @@
+[package]
+name = "am-agent"
+description = "The agent of a sandbox : the program inside the container of an account which hands the backend a runner of a language per connection. Standard library only, so the backend can build it inside Docker for the machine of the containers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "am_agent"
+path = "src/main.rs"
+
+# No dependencies, on purpose : `src/lib.rs` is compiled with `rustc` alone inside a container
+# (`am_sandbox::docker::AGENT_SOURCE`), where no registry of crates is reached.
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,61 @@
+<div aria-hidden="true" aria-labelledby="idRecentHitsTitle" class="modal" id="idRecentHitsOfDeploymentFromIPsModal" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-md" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idRecentHitsTitle"><i class="fas fa-history text-success fa-fw mr-1"></i> Recent hits</span>
+                <span *ngIf="recentIPHIts.length" class="g-count">{{ recentIPHIts.length }}</span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <div class="dlg-note">
+                    <i class="fas fa-info-circle"></i>
+                    <div>The last calls of your deployment hooks, with the IP the server saw. Copy an IP from here to allow it.</div>
+                </div>
+
+                <div class="dlg-frame" style="height: 250px;">
+                    <p-table [selectionMode]="'single'"
+                             [metaKeySelection]="true"
+                             [(selection)]="recentIPHitsSelected"
+                             styleClass="p-datatable-striped g-table"
+                             [dataKey]="gridKey"
+                             [scrollable]="true"
+                             scrollHeight="flex"
+                             [value]="recentIPHIts">
+                        <ng-template pTemplate="header">
+                            <tr>
+                                <th style="width: 50%">Timestamp</th>
+                                <th>IP</th>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                            <tr [pSelectableRow]="dataItem">
+                                <td><span class="g-date">{{ dataItem.timeUI }}</span></td>
+                                <td>
+                                    <div class="g-cell">
+                                        <span class="g-name g-mono" [title]="dataItem.hitReceivedFromIP">{{ dataItem.hitReceivedFromIP }}</span>
+                                        <i class="fas fa-copy g-copy" pTooltip="Copy the IP" tooltipPosition="left" (click)="$event.stopPropagation(); generalS.copyToClipboard(dataItem.hitReceivedFromIP)"></i>
+                                    </div>
+                                </td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage">
+                            <tr>
+                                <td colspan="2">
+                                    <div class="g-empty">{{ loading.grid ? 'Loading…' : 'No recent hits to show.' }}</div>
+                                </td>
+                            </tr>
+                        </ng-template>
+                    </p-table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button (click)="clearRecentIPHIts()" [disabled]="!recentIPHIts.length" class="btn btn-sm btn-outline-danger dlg-foot-left" type="button"><i class="fas fa-broom text-danger fa-fw"></i> Clear</button>
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+            </div>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,135 @@
+<div aria-hidden="true" class="modal" [id]="modalId" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-full" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span><i class="fas fa-file-code text-info fa-fw mr-1"></i> All changes</span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+
+            <div class="modal-body p-0 udiff-layout" style="height: 75vh; position: relative;">
+                <!-- Toolbar -->
+                <div class="d-flex align-items-center udiff-toolbar">
+                    <button class="btn btn-sm btn-outline-secondary" type="button"
+                            [pTooltip]="isSidebarVisible ? 'Hide file list' : 'Show file list'" tooltipPosition="right"
+                            (click)="toggleSidebar()">
+                        <i class="fas fa-fw" [ngClass]="isSidebarVisible ? 'fa-angle-double-left' : 'fa-angle-double-right'"></i>
+                    </button>
+
+                    <small class="text-muted">
+                        <span class="font-weight-bold">{{ summary.files }}</span> file{{ summary.files === 1 ? '' : 's' }} changed
+                    </small>
+                    <small class="mr-auto">
+                        <span class="text-success mr-1">+{{ summary.additions }}</span>
+                        <span class="text-danger">-{{ summary.deletions }}</span>
+                    </small>
+
+                    <button class="btn btn-sm btn-outline-secondary" type="button"
+                            pTooltip="Expand all" tooltipPosition="left"
+                            (click)="expandAll()">
+                        <i class="fas fa-expand-alt fa-fw"></i>
+                    </button>
+                    <button class="btn btn-sm btn-outline-secondary" type="button"
+                            pTooltip="Collapse all" tooltipPosition="left"
+                            (click)="collapseAll()">
+                        <i class="fas fa-compress-alt fa-fw"></i>
+                    </button>
+                    <div class="input-group input-group-sm" style="width: 190px; flex-shrink: 0;">
+                        <input type="text" class="form-control"
+                               placeholder="Filter files..." [(ngModel)]="filterText"
+                               (ngModelChange)="applyFilter()">
+                        <div class="input-group-append" *ngIf="filterText">
+                            <button aria-label="Clear the filter" class="btn btn-outline-secondary" type="button" (click)="clearFilter()">
+                                <i class="fas fa-times" style="font-size: 10px;"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="d-flex udiff-body">
+                    <!-- File index -->
+                    <div class="udiff-sidebar" *ngIf="isSidebarVisible">
+                        <div *ngFor="let file of visibleFiles; trackBy: trackByIndex"
+                             class="d-flex align-items-center udiff-sidebar-item"
+                             [class.udiff-active]="activeFileIndex === file.index"
+                             [pTooltip]="file.path" tooltipPosition="right"
+                             (click)="scrollToFile(file)">
+                            <span class="font-weight-bold mr-2" [ngClass]="getStatusClass(file)"
+                                  style="width: 10px; flex-shrink: 0;">{{ file.statusLetter }}</span>
+                            <span class="udiff-path text-truncate flex-grow-1">{{ file.path }}</span>
+                            <span class="ml-2" style="flex-shrink: 0;" *ngIf="file.diff">
+                                <span class="text-success">+{{ file.diff.additions }}</span>
+                                <span class="text-danger ml-1">-{{ file.diff.deletions }}</span>
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- Diff stream -->
+                    <div class="udiff-content" #diffContentC>
+                        <div *ngFor="let file of visibleFiles; trackBy: trackByIndex" class="udiff-file" [id]="file.domId">
+                            <div class="d-flex align-items-center udiff-file-header" (click)="toggleFile(file)">
+                                <i class="fas fa-fw text-muted" style="font-size: 10px;"
+                                   [ngClass]="file.isExpanded ? 'fa-caret-down' : 'fa-caret-right'"></i>
+                                <span class="font-weight-bold" [ngClass]="getStatusClass(file)"
+                                      [pTooltip]="file.status.gitStatus">{{ file.statusLetter }}</span>
+                                <span class="udiff-path text-truncate flex-grow-1">{{ file.path }}</span>
+
+                                <span *ngIf="file.typeLabel" class="badge">{{ file.typeLabel }}</span>
+                                <span *ngIf="file.status.gitSyncSub1" class="badge">{{ file.status.gitSyncSub1 }}</span>
+
+                                <span *ngIf="file.diff" style="flex-shrink: 0;">
+                                    <span class="text-success">+{{ file.diff.additions }}</span>
+                                    <span class="text-danger ml-1">-{{ file.diff.deletions }}</span>
+                                </span>
+
+                                <i class="fas fa-not-equal text-info cursor-pointer ml-1"
+                                   pTooltip="Open in compare editor" tooltipPosition="left"
+                                   (click)="compare($event, file)"></i>
+                            </div>
+
+                            <div class="udiff-file-body" *ngIf="file.isExpanded && file.diff">
+                                <div *ngIf="file.diff.isEmpty" class="udiff-empty text-muted">
+                                    <i class="fas fa-info-circle fa-fw mr-1"></i>No content changes in this file.
+                                </div>
+
+                                <div *ngIf="file.diff.isTooLarge" class="udiff-empty text-muted">
+                                    <i class="fas fa-exclamation-triangle fa-fw mr-1 text-warning"></i>
+                                    This file is too large to diff here.
+                                    <a href="javascript:;" (click)="compare($event, file)">Open in compare editor</a>
+                                </div>
+
+                                <table class="udiff-table" *ngIf="file.diff.hunks.length">
+                                    <tbody>
+                                    <ng-container *ngFor="let hunk of file.diff.hunks; trackBy: trackByHeader">
+                                        <tr class="udiff-hunk">
+                                            <td colspan="3">{{ hunk.header }}</td>
+                                        </tr>
+                                        <tr *ngFor="let line of hunk.lines; trackBy: trackByLine"
+                                            [class.udiff-add]="line.type === EDiffLineType.ADD"
+                                            [class.udiff-del]="line.type === EDiffLineType.DEL">
+                                            <td class="udiff-num">{{ line.oldNo }}</td>
+                                            <td class="udiff-num">{{ line.newNo }}</td>
+                                            <td class="udiff-code">{{ line.type === EDiffLineType.ADD ? '+' : (line.type === EDiffLineType.DEL ? '-' : ' ') }}{{ line.text }}</td>
+                                        </tr>
+                                    </ng-container>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div *ngIf="!visibleFiles.length" class="text-center text-muted p-3">
+                            <small><i class="fas fa-search fa-fw mr-1"></i>No files to show.</small>
+                        </div>
+                    </div>
+                </div>
+
+                <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+
+            <div class="modal-footer">
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+            </div>
+        </div>
+    </div>
+</div>

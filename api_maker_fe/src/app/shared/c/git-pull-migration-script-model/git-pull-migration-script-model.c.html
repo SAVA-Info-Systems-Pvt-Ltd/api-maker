@@ -1,0 +1,70 @@
+<div aria-hidden="true" aria-labelledby="idGitPullMigrationScriptModelTitle" class="modal"  id="idGitPullMigrationScriptModel" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idGitPullMigrationScriptModelTitle"><i class="fas fa-layer-group text-danger fa-fw mr-1"></i> Database Migration</span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- why this dialog opened, and what Execute does -->
+                <div class="dlg-note dlg-note--warn">
+                    <i class="fas fa-exclamation-triangle"></i>
+                    <div>These migration scripts have not run on this environment yet. Tick the ones to run now : they run from the lowest order, and the page reloads once they are done.</div>
+                </div>
+
+                <div class="dlg-frame">
+                    <!-- a list of checkboxes : ticking one more keeps the others ticked -->
+                    <p-table [selectionMode]="'multiple'"
+                             [metaKeySelection]="false"
+                             [(selection)]="selectedGridRows"
+                             styleClass="p-datatable-striped g-table"
+                             [dataKey]="gridKey"
+                             [scrollable]="true"
+                             scrollHeight="calc(100vh - 270px)"
+                             [value]="rows">
+                        <ng-template pTemplate="header">
+                            <tr>
+                                <th *ngIf="showCheckbox" style="width: 45px;"> <p-tableHeaderCheckbox></p-tableHeaderCheckbox> </th>
+                                <th style="width: 80px;">Order</th>
+                                <th>Name</th>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                            <tr [pSelectableRow]="dataItem">
+                                <td *ngIf="showCheckbox">
+                                    <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                                </td>
+                                <td><span class="g-num">{{ dataItem.order }}</span></td>
+                                <td>
+                            <div class="g-cell"><span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span></div>
+                        </td>
+                            </tr>
+                        </ng-template>
+                    <ng-template pTemplate="emptymessage">
+                        <tr>
+                            <td colspan="100">
+                                <div class="g-empty">No migration scripts to show.</div>
+                            </td>
+                        </tr>
+                    </ng-template>
+                    </p-table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <span *ngIf="rows?.length" class="dlg-foot" [class.dlg-foot--todo]="!selectedGridRows.length" role="status">
+                    <i class="fas fa-fw" [ngClass]="selectedGridRows.length ? 'fa-check-square' : 'fa-pen'"></i>
+                    <span>{{ selectedGridRows.length ? selectedGridRows.length + ' of ' + rows.length + ' selected' : 'Tick one or more' }}</span>
+                </span>
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button (click)="clickExecuteDataMigrationScript()" [disabled]="!selectedGridRows.length" class="btn btn-sm btn-primary" sava-no-dbl-click type="button">
+                    <i class="fas fa-play text-success fa-fw"></i>
+                    <span> Execute</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

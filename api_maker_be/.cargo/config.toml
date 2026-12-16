@@ -1,0 +1,16 @@
+[build]
+# The front end of the compiler on 8 threads (a nightly flag, see rust-toolchain.toml).
+#
+# `-Cunsafe-allow-abi-mismatch=target-feature` : since the nightly of 2026-11-10, every crate built by cranelift (the
+# profile `dev`, Cargo.toml) on aarch64 warns 19 times « mixing target features will cause an ABI mismatch » : cranelift
+# does not list `fp-armv8` among the features of the crate, and std, built by LLVM, does. The ABI is the same (cranelift
+# passes floats in the FP registers on aarch64, as AAPCS64 asks) ; `-Ctarget-feature=+fp-armv8` does not silence it, and
+# a build by LLVM gives no warning. The flag changes nothing in the code which is built.
+rustflags = ["-Z", "threads=8", "-Cunsafe-allow-abi-mismatch=target-feature"]
+
+[env]
+# The build script of napi links an addon for Windows built with MinGW (x86_64-pc-windows-gnu) against libnode.dll,
+# the Node.js of MSYS2, and stops when it finds none. The addon of API Maker finds Node-API in the program which loads
+# it instead (crates/am-napi/Cargo.toml) : the library of that name in crates/am-napi/mingw is an empty archive, and
+# nothing of it is linked. A LIBNODE_PATH of the environment wins.
+LIBNODE_PATH = { value = "crates/am-napi/mingw", relative = true }

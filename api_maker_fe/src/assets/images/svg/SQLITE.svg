@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="SQLite (embedded store)">
+  <!-- An original glyph for the embedded store (SQLite) : a database inside a box, in the blue SQLite uses. -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#0F80CC"/>
+  <ellipse cx="32" cy="18" rx="16" ry="6" fill="none" stroke="#FFFFFF" stroke-width="4"/>
+  <path d="M16 18v28c0 3.3 7.2 6 16 6s16-2.7 16-6V18" fill="none" stroke="#FFFFFF" stroke-width="4"/>
+  <path d="M16 32c0 3.3 7.2 6 16 6s16-2.7 16-6" fill="none" stroke="#FFFFFF" stroke-width="4"/>
+</svg>

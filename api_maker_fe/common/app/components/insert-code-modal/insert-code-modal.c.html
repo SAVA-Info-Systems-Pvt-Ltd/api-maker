@@ -1,0 +1,19 @@
+<div aria-hidden="true" [attr.aria-labelledby]="modalId + 'Title'" class="modal" id="{{modalId}}" role="dialog" data-backdrop="static" data-keyboard="false" style="z-index: 1081;">
+    <div class="modal-dialog modal-full" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="{{modalId}}Title">
+                    <i class="fas fa-info-circle text-info fa-fw"></i> Insert Code
+                    <!-- how a piece of the docs gets into the editor -->
+                    <span class="dlg-head-note">Press the copy button of a code block : it is put at the cursor of your editor</span>
+                </span>
+                <button aria-label="Close" class="close" type="button" (click)="hideModal()">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body p-0 overflow-hidden" style="height: calc(100vh - 110px)">
+                <iframe style="height: calc(100vh - 110px); width:100%; border: none; display: block;" id="{{ frameId }}" src="" title="Docs"></iframe>
+            </div>
+        </div>
+    </div>
+</div>

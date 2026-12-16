@@ -1,0 +1,61 @@
+.cu {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.cu-line__top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--dlg-text-3);
+    font-size: .78rem;
+}
+
+.cu-copy {
+    width: 22px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: 5px;
+    color: var(--dlg-text-3);
+    background: transparent;
+    outline: none;
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+        color: var(--dlg-text);
+        background: var(--dlg-surface-2);
+    }
+}
+
+.cu-code {
+    display: block;
+    max-height: 72px;
+    padding: 5px 7px;
+    overflow: auto;
+    border-radius: 6px;
+    color: var(--dlg-code-text);
+    font-size: .74rem;
+    font-variant-ligatures: none;
+    line-height: 1.4;
+    word-break: break-all;
+    background: var(--dlg-code-bg);
+}
+
+.cu-note {
+    margin: 0;
+    color: var(--dlg-text-3);
+    font-size: .78rem;
+    line-height: 1.4;
+
+    code {
+        color: var(--dlg-code-text);
+        font-size: .74rem;
+    }
+}
+
+.cu-note--warn {
+    color: var(--dlg-text);
+}

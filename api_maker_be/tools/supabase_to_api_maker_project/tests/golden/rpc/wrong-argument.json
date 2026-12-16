@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "PGRST202",
+    "details": "Searched for the function public.add_numbers with parameter x or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache.",
+    "hint": null,
+    "message": "Could not find the function public.add_numbers(x) in the schema cache"
+  },
+  "status": 404
+}

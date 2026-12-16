@@ -1,0 +1,245 @@
+<!-- 56/58 is not working in case of log profile table filter -->
+<!-- keep 56, working fine in group view also -->
+<!-- g-capi : the card is a size container ; on the full page the columns adapt to its width, down to one card per API on a phone (custom-api-views.scss) -->
+<div class="card shadow-sm h-100 g-capi" [class.g-capi--full]="isFullView">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/custom.svg' | themeIcon" alt="Custom API" class="fa-fw mr-1"> Custom APIs</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows.length"
+              [pTooltip]="selectedRows.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' custom APIs'" tooltipPosition="right">
+            {{ selectedRows.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+        <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/custom-apis/user-created-custom-api.html" target="_blank">
+            <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px">
+        </a>
+
+        <span *ngIf="!isReadOnly">
+
+            <!-- secondary actions — folded into a three-dot menu so the header keeps only add / edit / delete.
+                 On its own page (a wide card) the menu gives way to a button for each action. -->
+            <span class="float-right ml-3 dropdown g-more" [class.g-capi-narrow]="isFullView">
+                <span class="cursor-pointer" data-toggle="dropdown" tooltipPosition="left" pTooltip="More Actions">
+                    <i class="fas fa-ellipsis-v text-light fa-fw"></i>
+                </span>
+                <div class="dropdown-menu dropdown-menu-right">
+                    <a class="dropdown-item" href="javascript:" (click)="navigateToTreeView()">
+                        <i class="fas fa-sitemap text-yellow fa-rotate-270"></i> Tree View
+                    </a>
+                    <a class="dropdown-item" href="javascript:" *ngIf="selectedRows.length === 1" (click)="clone()">
+                        <i class="fas fa-copy text-light"></i> Clone
+                    </a>
+                </div>
+            </span>
+
+            <!-- A wide card on its own page : every action is a button of its own, no menu to open -->
+            <ng-container *ngIf="isFullView">
+                <span (click)="navigateToTreeView()" class="float-right cursor-pointer ml-3 g-capi-wide" role="button" tabindex="0" tooltipPosition="left" pTooltip="Tree View">
+                    <i class="fas fa-sitemap text-yellow fa-rotate-270 fa-fw"></i>
+                </span>
+                <!-- the view action on one side, the ones on the APIs on the other -->
+                <span class="float-right ml-3 g-capi-wide g-head-sep" aria-hidden="true"></span>
+            </ng-container>
+
+            <!-- add -->
+            <span data-tour="custom-api-add" (click)="add()" class="float-right cursor-pointer ml-3" role="button" tabindex="0" tooltipPosition="left" pTooltip="Add New">
+                <i class="fas fa-plus text-success fa-fw"></i>
+            </span>
+
+            <!-- clone : in the menu of a narrow card -->
+            <span (click)="clone()" *ngIf="isFullView && selectedRows.length === 1" class="float-right cursor-pointer ml-3 g-capi-wide" role="button" tabindex="0" tooltipPosition="left" pTooltip="Clone">
+                <i class="fas fa-copy text-light fa-fw"></i>
+            </span>
+
+            <!-- edit -->
+            <span (click)="edit()" *ngIf="selectedRows.length === 1" class="float-right cursor-pointer ml-3" role="button" tabindex="0" tooltipPosition="left" pTooltip="Edit">
+                <i class="fas fa-pencil-alt text-light fa-fw"></i>
+            </span>
+
+            <!-- permanent delete (single or bulk) -->
+            <span (click)="removePermanentDialog()" *ngIf="selectedRows.length >= 1" class="float-right cursor-pointer ml-3" role="button" tabindex="0" tooltipPosition="left" [pTooltip]="selectedRows.length > 1 ? 'Permanent Delete (' + selectedRows.length + ' selected)' : 'Permanent Delete'">
+                <i class="far fa-trash-alt fa-fw text-danger"></i>
+            </span>
+
+        </span>
+
+        <!-- all checkbox group -->
+        <span *ngIf="isDependentOnGroup" class="float-right cursor-pointer" tooltipPosition="left" pTooltip="All Custom APIs">
+            <p-checkbox
+                    [(ngModel)]="eventCenterS.group.apisRegex.allCustomApis"
+                    [binary]="true"></p-checkbox>
+        </span>
+
+        <!-- all checkbox -->
+        <span *ngIf="isFilterLogTable" class="float-right cursor-pointer" tooltipPosition="left" pTooltip="All Custom APIs">
+            <p-checkbox
+                    [(ngModel)]="eventCenterS.filterInLog.apisRegex.allCustomApis"
+                    [binary]="true"></p-checkbox>
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div *ngIf="eventCenterS.group.apisRegex.allCustomApis || eventCenterS.filterInLog.apisRegex.allCustomApis">
+            <div class="g-note g-note--success">{{ constantsS.group.allCustomApisPermitted }}</div>
+        </div>
+        <div class="h-100" *ngIf="!(eventCenterS.group.apisRegex.allCustomApis || eventCenterS.filterInLog.apisRegex.allCustomApis)">
+
+            <!-- height is working fine in log profile filter because of scrollHeight flex. -->
+            <p-table [selectionMode]="'multiple'"
+                     [metaKeySelection]="metaKeySelection"
+                     [(selection)]="selectedRows"
+                     [styleClass]="'p-datatable-striped custom-api-grid-height g-table ' + (isFullView ? 'g-table--fixed' : '')"
+                     [dataKey]="gridKey"
+                     [scrollable]="true"
+                     scrollHeight="flex"
+                     (selectionChange)="functionSelected($event)"
+                     (dblclick)="dblClickCustomAPIsGrid($event)"
+                     [value]="rows">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th *ngIf="showCheckbox" class="g-capi-c-check" style="width: 45px;">
+                            <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                        </th>
+                        <th *ngIf="isFullView" class="g-col-index g-capi-c-index">#</th>
+                        <!-- the language logo, the name and its flags -->
+                        <th class="g-capi-c-name">Name</th>
+                        <!-- the method and the path : what a caller sends -->
+                        <th class="g-capi-c-endpoint">Endpoint</th>
+                        <th *ngIf="isFullView" class="g-capi-c-access" style="width: 156px;">Access</th>
+                        <th *ngIf="isFullView" class="g-capi-c-details" style="width: 132px;">Details</th>
+                        <!-- speed, traffic and data : a narrow column each, each sorts the slowest / busiest / heaviest first -->
+
+                        <!-- save response in logs -->
+                        <th *ngIf="isLPM" class="g-lpm"></th>
+
+                        <!-- Actions : the log button and the test button side by side -->
+                        <th *ngIf="isFullView" class="g-col-tight g-capi-c-acts" style="width: 72px;"></th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                    <tr [pSelectableRow]="dataItem">
+                        <td *ngIf="showCheckbox" class="g-capi-c-check">
+                            <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                        </td>
+                        <td *ngIf="isFullView" class="g-col-index g-capi-c-index">
+                            <span class="g-index">{{ rowIndex + 1 }}</span>
+                        </td>
+                        <td class="g-capi-c-name">
+                            <div class="g-cell">
+                                <!-- the language and its runtime as logos, named in the tooltip : as in the tree -->
+                                <app-code-language-badge class="mr-1" [language]="dataItem.codeLanguage" [runtime]="dataItem.codeRuntime" [compact]="true" [size]="isFullView ? 16 : 14"></app-code-language-badge>
+                                <span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                                <i *ngIf="dataItem.name" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.name)" pTooltip="Copy name" tooltipPosition="top"></i>
+                                <span class="g-chips g-chips--fit"><ng-container *ngTemplateOutlet="flagChips; context: { $implicit: dataItem }"></ng-container></span>
+                            </div>
+                        </td>
+                        <td class="g-capi-c-endpoint">
+                            <div class="g-cell g-endpoint">
+                                <span class="g-method" [ngClass]="'g-method--' + dataItem.requestMethod">{{ dataItem.requestMethod }}</span>
+                                <span class="g-path" [title]="dataItem.path">{{ dataItem.path }}</span>
+                                <i *ngIf="dataItem.path" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.path)" pTooltip="Copy path" tooltipPosition="top"></i>
+                            </div>
+                        </td>
+
+                        <td *ngIf="isFullView" class="g-capi-c-access" data-label="Access">
+                            <ng-container *ngTemplateOutlet="accessChips; context: { $implicit: dataItem }"></ng-container>
+                        </td>
+
+                        <td *ngIf="isFullView" class="g-capi-c-details" data-label="Details">
+                            <ng-container *ngTemplateOutlet="detailMeta; context: { $implicit: dataItem }"></ng-container>
+                        </td>
+
+
+                        <td *ngIf="isLPM" class="g-lpm">
+                            <label *ngIf="selectedRows?.indexOf(dataItem) >= 0" class="g-lpm-toggle"
+                                   pTooltip="Save this API's response in the log" tooltipPosition="left">
+                                <p-checkbox
+                                        [(ngModel)]="dataItem.saveResponseInLog"
+                                        (ngModelChange)="saveResponseInLogCheckData()"
+                                        (click)="generalS.stopPropagation($event)"
+                                        label="Log Response" [binary]="true"></p-checkbox>
+                            </label>
+                        </td>
+                        <td *ngIf="isFullView" class="g-col-tight g-capi-c-acts">
+                            <div class="g-actions g-actions--end">
+                                <app-log-link kind="CUSTOM_API" [name]="dataItem.name"></app-log-link>
+                                <a class="g-action" href="javascript:" [routerLink]="['/api-info/api-testing/testing']" (click)="$event.stopPropagation();"
+                                   pTooltip="Test API" tooltipPosition="left"
+                                   [queryParams]="{at_category: EAPICategory.CUSTOM_APIS, at_user:this.authCS.getUserId(),at_api: dataItem._id}">
+                                    <i class="fas fa-vial"></i>
+                                </a>
+                            </div>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr class="g-capi-empty-row">
+                        <td [attr.colspan]="emptyColSpan">
+                            <div class="g-empty">No custom APIs to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+            </p-table>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+
+<!-- ── Shared cell renderers — the tree view mirrors these so both views read alike ── -->
+<ng-template #flagChips let-api>
+    <span *ngIf="api.runOnNativeProcess" class="g-chip g-chip--danger" pTooltip="Runs on the native process" tooltipPosition="top">
+        <i class="fas fa-microchip"></i>Native
+    </span>
+    <span *ngIf="api.enableCaching" class="g-chip g-chip--warn" pTooltip="Response caching is enabled" tooltipPosition="top">
+        <i class="fas fa-bolt"></i>Cache
+    </span>
+    <span *ngIf="api.hasReqBodySchema" class="g-chip g-chip--info" pTooltip="Request body schema is defined" tooltipPosition="top">
+        <i class="fas fa-code"></i>Body
+    </span>
+    <span *ngIf="api.hasReqQueryParametersSchema" class="g-chip g-chip--info" pTooltip="Query parameters schema is defined" tooltipPosition="top">
+        <i class="fas fa-question"></i>Query
+    </span>
+    <span *ngIf="api.hasSeparateSandboxSettings" class="g-chip g-chip--violet" [pTooltip]="'Separate sandbox : ' + api.hasSeparateSandboxSettings" tooltipPosition="top">
+        <i class="fas fa-box"></i>{{ api.hasSeparateSandboxSettings }}
+    </span>
+    <span *ngIf="api.acceptOnlyEncryptedData" class="g-chip g-chip--teal" pTooltip="Accepts encrypted payloads only" tooltipPosition="top">
+        <i class="fas fa-lock"></i>Encrypted
+    </span>
+    <span *ngIf="api.hasFileUpload" class="g-chip g-chip--success" pTooltip="File upload is enabled" tooltipPosition="top">
+        <i class="fas fa-upload"></i>Upload
+    </span>
+    <span *ngIf="api.hasApiDocs" class="g-chip g-chip--muted" pTooltip="This API has notes / documentation" tooltipPosition="top">
+        <i class="fas fa-file-alt"></i>Docs
+    </span>
+</ng-template>
+
+<ng-template #accessChips let-api>
+    <div class="g-access">
+        <span *ngIf="api.noAccess" class="g-auth g-auth--none" pTooltip="Nobody can call this API" tooltipPosition="top">No-Access</span>
+        <span *ngIf="api.isPublic" class="g-auth g-auth--public" pTooltip="Callable without authorization" tooltipPosition="top">Public</span>
+        <span *ngIf="api.hasAmAuth" class="g-auth g-auth--am" pTooltip="User authorization" tooltipPosition="top">AM-User</span>
+        <span *ngIf="api.hasAmDBAuth" class="g-auth g-auth--secured" pTooltip="Database user authorization" tooltipPosition="top">DB-User</span>
+        <span *ngIf="api.hasAwsAuth" class="g-auth g-auth--secured" pTooltip="AWS authorization provider" tooltipPosition="top">AWS</span>
+        <span *ngIf="api.hasAzureAuth" class="g-auth g-auth--secured" pTooltip="Azure authorization provider" tooltipPosition="top">Azure</span>
+        <span *ngIf="api.hasGoogleAuth" class="g-auth g-auth--secured" pTooltip="Google authorization provider" tooltipPosition="top">Google</span>
+    </div>
+</ng-template>
+
+<ng-template #detailMeta let-api>
+    <div class="g-meta">
+        <span *ngIf="api.versionCount" class="g-meta-item"
+              [pTooltip]="api.activeVersionName ? api.versionCount + ' version(s), active : ' + api.activeVersionName : api.versionCount + ' version(s)'" tooltipPosition="top">
+            <i class="fas fa-code-branch"></i>{{ api.versionCount }}
+        </span>
+        <span *ngIf="api.preHookCount || api.postHookCount" class="g-meta-item g-meta-item--hooks"
+              [pTooltip]="(api.preHookCount || 0) + ' pre-hook(s), ' + (api.postHookCount || 0) + ' post-hook(s) on the active version'" tooltipPosition="top">
+            <i class="fas fa-link"></i>{{ api.preHookCount || 0 }}/{{ api.postHookCount || 0 }}
+        </span>
+        <span *ngIf="api.customApiTimeoutInSeconds" class="g-meta-item" pTooltip="Execution timeout" tooltipPosition="top">
+            <i class="fas fa-stopwatch"></i>{{ api.customApiTimeoutInSeconds }}s
+        </span>
+        <span *ngIf="!api.versionCount && !api.preHookCount && !api.postHookCount && !api.customApiTimeoutInSeconds" class="g-dash">—</span>
+    </div>
+</ng-template>
+
+<app-w-fun-man-form #funManFormC [data]="data"></app-w-fun-man-form>
+<app-clone-api-modal #cloneApiModalC [modalId]="'idCloneCustomAPIGrid'" [hostAndPort]="BE_HOST_PORT" [modelApiPaths]="EModelApiPaths.CUSTOM_APIS"></app-clone-api-modal>

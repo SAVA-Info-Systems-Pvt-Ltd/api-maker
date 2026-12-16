@@ -1,0 +1,128 @@
+<!-- 56/58 is not working in case of log profile table filter -->
+<!-- g-capi : the card is a size container, the header adapts to its width like the Custom APIs tree (custom-api-views.scss) -->
+<div class="card shadow-sm h-100 g-capi">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/web.svg' | themeIcon" alt="WebSocket Events" class="fa-fw mr-1"> WebSocket Events</span>
+
+        <span>
+
+            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/pages/web-socket-event-page.html" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px">
+            </a>
+
+            <!-- A narrow card : the view actions fold into the three-dot menu, so the header stays one line -->
+            <span class="float-right ml-3 dropdown g-more g-capi-narrow">
+                <span class="cursor-pointer" data-toggle="dropdown" tooltipPosition="left" pTooltip="More Actions">
+                    <i class="fas fa-ellipsis-v text-light fa-fw"></i>
+                </span>
+                <div class="dropdown-menu dropdown-menu-right">
+                    <a class="dropdown-item" href="javascript:" (click)="navigateToGrid()">
+                        <i class="fas fa-table text-yellow"></i> Grid View
+                    </a>
+                    <a class="dropdown-item" href="javascript:" (click)="expandAll()">
+                        <i class="fas fa-expand-alt"></i> Expand All
+                    </a>
+                    <a class="dropdown-item" href="javascript:" (click)="collapseAll()">
+                        <i class="fas fa-compress-alt"></i> Collapse All
+                    </a>
+                </div>
+            </span>
+
+            <!-- A wide card (the tree has the whole page) : every action is a button of its own, no menu to open -->
+            <span (click)="navigateToGrid()" class="float-right cursor-pointer ml-3 g-capi-wide" role="button" tabindex="0" tooltipPosition="left" pTooltip="Grid View">
+                <i class="fas fa-table text-yellow fa-fw"></i>
+            </span>
+            <span (click)="collapseAll()" class="float-right cursor-pointer ml-3 g-capi-wide" role="button" tabindex="0" tooltipPosition="left" pTooltip="Collapse All">
+                <i class="fas fa-compress-alt text-light fa-fw"></i>
+            </span>
+            <span (click)="expandAll()" class="float-right cursor-pointer ml-3 g-capi-wide" role="button" tabindex="0" tooltipPosition="left" pTooltip="Expand All">
+                <i class="fas fa-expand-alt text-light fa-fw"></i>
+            </span>
+            <!-- the view actions on one side, the ones on the events on the other -->
+            <span class="float-right ml-3 g-capi-wide g-head-sep" aria-hidden="true"></span>
+
+            <!-- add -->
+            <span data-tour="websocket-add" (click)="add()" class="float-right cursor-pointer ml-3" pTooltip="Add New">
+                <i class="fas fa-plus text-success fa-fw"></i>
+            </span>
+
+            <!-- edit -->
+            <span (click)="edit()" *ngIf="leafSelected" class="float-right cursor-pointer ml-3" pTooltip="Edit">
+                <i class="fas fa-pencil-alt text-light fa-fw"></i>
+            </span>
+
+            <!-- permanent delete (single or bulk) -->
+            <span (click)="removePermanentDialog()" *ngIf="leafSelected || getSelectedLeafRows().length > 1" class="float-right cursor-pointer ml-3" [pTooltip]="getSelectedLeafRows().length > 1 ? 'Permanent Delete (' + getSelectedLeafRows().length + ' selected)' : 'Permanent Delete'">
+                <i class="far fa-trash-alt fa-fw text-danger"></i>
+            </span>
+
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div *ngIf="eventCenterS.group.apisRegex.allWebSocketEvents || eventCenterS.filterInLog.apisRegex.allWebSocketEvents">
+            <div class="g-note g-note--success">{{ constantsS.group.allWebSocketEventsPermitted }}</div>
+        </div>
+        <div class="h-100">
+            <p-tree [value]="treeNodes"
+                    class="w-full"
+                    styleClass="g-tree"
+                    [(selection)]="selectedRows"
+                    scrollHeight="calc(100vh - 84px)"
+                    (dblclick)="dblClickTreeEvent()"
+                    (selectionChange)="selectedKeysChange()"
+                    selectionMode="multiple">
+                <ng-template let-node pTemplate="default">
+                    <div class="w-100 prevent-text-selection cursor-pointer"
+                         (click)="node.children ? (node.isExpanded = true) : null">
+
+                        <!-- folder node : an API category / grouping segment -->
+                        <div *ngIf="node.children?.length" class="g-folder">
+                            <i class="fas" [ngClass]="node.expanded ? 'fa-folder-open' : 'fa-folder'"></i>
+                            <span>{{ node.label }}</span>
+                            <span class="g-folder-count" [pTooltip]="node.children.length + ' item(s)'" tooltipPosition="right">{{ node.children.length }}</span>
+                        </div>
+
+                        <!-- leaf node : a subscribable API -->
+                        <div *ngIf="!node.children?.length" class="g-node">
+                            <p-checkbox [ngModel]="isNodeSelected(node)" [binary]="true"></p-checkbox>
+                            <span *ngIf="node?.data?.apiCategory === EAPICategory.CUSTOM_APIS" class="g-method"
+                                  [ngClass]="'g-method--' + node.data.requestMethod">{{ node.data.requestMethod }}</span>
+                            <div class="g-cell g-node-name">
+                                <span class="g-name" [title]="node?.data?.apiCategory === EAPICategory.CUSTOM_APIS ? (node.data.name || node.label) : node.label">{{ node?.data?.apiCategory === EAPICategory.CUSTOM_APIS ? (node.data.name || node.label) : node.label }}</span>
+                            </div>
+                            <div class="g-node-right">
+                                <!-- delivery time and deliveries of the event : a click opens its details -->
+                                <div class="g-chips g-node-col">
+                                    <ng-container *ngTemplateOutlet="authProviderInfo; context: { node: node }"></ng-container>
+                                </div>
+                                <span class="g-slot"><app-log-link kind="WEB_SOCKET_EVENT" [name]="node.data?.id"></app-log-link></span>
+                            </div>
+                        </div>
+
+                    </div>
+                </ng-template>
+            </p-tree>
+
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+
+        </div>
+    </div>
+</div>
+
+<!-- Auth providers of a leaf event. A client can register for the event with the token of any one of them. -->
+<ng-template #authProviderInfo let-node="node">
+    <span *ngFor="let authProviderName of node?.data?.authProviders" class="g-chip g-chip--info"
+          tooltipPosition="left"
+          [pTooltip]="'Clients can connect with the token of auth provider [' + authProviderName + '] to register for this event.'">
+        <i class="fas fa-shield-alt fa-fw mr-1"></i>{{ authProviderName }}
+    </span>
+
+    <!-- no auth provider selected, so the first auth provider is used for it. -->
+    <span *ngIf="!node?.data?.authProviders?.length" class="g-chip g-chip--warn"
+          tooltipPosition="left"
+          pTooltip="Auth provider is not selected for this websocket event, so the first auth provider is used. Please edit it and select the auth providers whose token clients have to provide.">
+        <i class="fas fa-exclamation-triangle fa-fw mr-1"></i>Auth Provider
+    </span>
+</ng-template>
+<app-web-socket-events-man-form #webSocketEventsManFormC [data]="data"></app-web-socket-events-man-form>

@@ -1,0 +1,11 @@
+{
+  "commit_timestamp": "<time>",
+  "errors": null,
+  "eventType": "DELETE",
+  "new": {},
+  "old": {
+    "id": 2
+  },
+  "schema": "public",
+  "table": "tasks"
+}

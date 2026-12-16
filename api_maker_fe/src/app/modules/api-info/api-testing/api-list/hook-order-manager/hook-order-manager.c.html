@@ -1,0 +1,159 @@
+<div aria-hidden="true" aria-labelledby="idHookOrderManagerTitle" class="modal" id="idHookOrderManager" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-full" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idHookOrderManagerTitle"><i class="fas fa-sort-amount-down text-info fa-fw mr-1"></i> Change Hook Orders</span>
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button" (click)="hideModal()">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+
+                    <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/hooks/preHook-api.html" target="_blank">
+                        <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-2 mr-1 mt-n2" style="font-size: 25px">
+                    </a>
+                </div>
+            </div>
+            <div class="modal-body overflow-auto">
+
+                <!-- what the order means, and when it is kept : shown in each tab, the tab strip sits right under the header -->
+                <ng-template #orderNote>
+                    <div class="dlg-note">
+                        <i class="fas fa-sort-amount-down"></i>
+                        <div>The hooks of a list run from the top to the bottom : move a hook with its arrows, untick it to have it skipped. Nothing changes until you press <b>Save</b>.</div>
+                    </div>
+                </ng-template>
+
+                <p-tabView>
+                    <p-tabPanel [header]="'Pre Hooks' + (rowsPre?.length ? ' (' + rowsPre.length + ')' : '')">
+                        <ng-container *ngTemplateOutlet="orderNote"></ng-container>
+                        <div class="overflow-hidden" style="height: calc(100vh - 244px);">
+                            <p-table [selectionMode]="'multiple'"
+                                     [metaKeySelection]="true"
+                                     [(selection)]="selectedRowsPre"
+                                     styleClass="p-datatable-striped g-table"
+                                     [dataKey]="gridKey"
+                                     [scrollable]="true"
+                                     scrollHeight="flex"
+                                     [value]="rowsPre">
+                                <ng-template pTemplate="header">
+                                    <tr>
+                                        <th class="g-col-index">#</th>
+                                        <th style="width: 56px;" pTooltip="A hook which is not active is skipped" tooltipPosition="top">Active</th>
+                                        <th>Name</th>
+                                        <th>Groups</th>
+                                        <th style="width: 100px;"></th>
+                                    </tr>
+                                </ng-template>
+                                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                                    <tr [pSelectableRow]="dataItem">
+                                        <td class="g-col-index"><span class="g-index">{{ rowIndex + 1 }}</span></td>
+                                        <td>
+                                            <p-checkbox [(ngModel)]="dataItem.isActive"
+                                                        [binary]="true" inputId="binary"></p-checkbox>
+                                        </td>
+                                        <td>
+                                            <div class="g-cell">
+                                                <span class="g-dot" [ngClass]="dataItem.isActive ? 'g-dot--on' : 'g-dot--off'" [pTooltip]="dataItem.isActive ? 'Active' : 'Not active : it is skipped'" tooltipPosition="top"></span>
+                                                <span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <div class="g-chips">
+                                                <span *ngFor="let gn of dataItem.groupNames" class="g-chip g-chip--teal" [pTooltip]="gn" tooltipPosition="top">{{ gn }}</span>
+                                                <span *ngIf="!dataItem.groupNames?.length" class="g-sub">All users</span>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <button class="g-action g-action--muted" *ngIf="rowIndex !== 0" (click)="moveS.moveUP($event, rowIndex, rowsPre, selectedRowsPre)" pTooltip="Move up" tooltipPosition="left">
+                                                <i class="fas fa-arrow-up fa-fw"></i>
+                                            </button>
+                                            <button class="g-action g-action--muted float-right" *ngIf="rowIndex !== rowsPre.length-1" (click)="moveS.moveDown($event, rowIndex, rowsPre, selectedRowsPre)" pTooltip="Move down" tooltipPosition="left">
+                                                <i class="fas fa-arrow-down fa-fw"></i>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                </ng-template>
+                                <ng-template pTemplate="emptymessage">
+                                    <tr>
+                                        <td colspan="5">
+                                            <div class="g-empty">No hooks to show.</div>
+                                        </td>
+                                    </tr>
+                                </ng-template>
+                            </p-table>
+                        </div>
+                    </p-tabPanel>
+                    <p-tabPanel [header]="'Post Hooks' + (rowsPost?.length ? ' (' + rowsPost.length + ')' : '')">
+                        <ng-container *ngTemplateOutlet="orderNote"></ng-container>
+                        <div class="overflow-hidden" style="height: calc(100vh - 244px);">
+                            <p-table [selectionMode]="'multiple'"
+                                     [metaKeySelection]="true"
+                                     [(selection)]="selectedRowsPost"
+                                     styleClass="p-datatable-striped g-table"
+                                     [dataKey]="gridKey"
+                                     [scrollable]="true"
+                                     scrollHeight="flex"
+                                     [value]="rowsPost">
+                                <ng-template pTemplate="header">
+                                    <tr>
+                                        <th class="g-col-index">#</th>
+                                        <th style="width: 56px;" pTooltip="A hook which is not active is skipped" tooltipPosition="top">Active</th>
+                                        <th>Name</th>
+                                        <th>Groups</th>
+                                        <th style="width: 100px;"></th>
+                                    </tr>
+                                </ng-template>
+                                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                                    <tr [pSelectableRow]="dataItem">
+                                        <td class="g-col-index"><span class="g-index">{{ rowIndex + 1 }}</span></td>
+                                        <td>
+                                            <p-checkbox [(ngModel)]="dataItem.isActive"
+                                                        [binary]="true" inputId="binary"></p-checkbox>
+                                        </td>
+                                        <td>
+                                            <div class="g-cell">
+                                                <span class="g-dot" [ngClass]="dataItem.isActive ? 'g-dot--on' : 'g-dot--off'" [pTooltip]="dataItem.isActive ? 'Active' : 'Not active : it is skipped'" tooltipPosition="top"></span>
+                                                <span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <div class="g-chips">
+                                                <span *ngFor="let gn of dataItem.groupNames" class="g-chip g-chip--teal" [pTooltip]="gn" tooltipPosition="top">{{ gn }}</span>
+                                                <span *ngIf="!dataItem.groupNames?.length" class="g-sub">All users</span>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <button class="g-action g-action--muted" *ngIf="rowIndex !== 0" (click)="moveS.moveUP($event, rowIndex, rowsPost, selectedRowsPost)" pTooltip="Move up" tooltipPosition="left">
+                                                <i class="fas fa-arrow-up fa-fw"></i>
+                                            </button>
+                                            <button class="g-action g-action--muted float-right" *ngIf="rowIndex !== rowsPost.length-1" (click)="moveS.moveDown($event, rowIndex, rowsPost, selectedRowsPost)" pTooltip="Move down" tooltipPosition="left">
+                                                <i class="fas fa-arrow-down fa-fw"></i>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                </ng-template>
+                                <ng-template pTemplate="emptymessage">
+                                    <tr>
+                                        <td colspan="5">
+                                            <div class="g-empty">No hooks to show.</div>
+                                        </td>
+                                    </tr>
+                                </ng-template>
+                            </p-table>
+                        </div>
+                    </p-tabPanel>
+                </p-tabView>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button" (click)="hideModal()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button (click)="save()" class="btn btn-primary btn-sm" sava-no-dbl-click type="button">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span>Save</span>
+                </button>
+
+            </div>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

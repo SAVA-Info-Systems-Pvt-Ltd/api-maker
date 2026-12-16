@@ -1,0 +1,319 @@
+<div aria-hidden="true" class="modal" [id]="modalId" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog ats-dialog" role="document">
+        <div class="modal-content">
+
+            <div class="modal-header">
+                <span>
+                    <i class="fas fa-history text-warning fa-fw mr-1"></i> Request States
+                    <span *ngIf="targetLabel && !showAllApis" class="dlg-name" pTooltip="The API these states belong to" tooltipPosition="bottom">{{ targetLabel }}</span>
+                    <span *ngIf="showAllApis" class="dlg-name">Every API</span>
+                </span>
+
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button" (click)="hideModal()">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+
+                    <span (click)="refresh()" class="cursor-pointer mr-1 ats-header-action" pTooltip="Reload the states" tooltipPosition="left" sava-no-dbl-click>
+                        <i class="fas fa-sync text-info fa-fw"></i>
+                    </span>
+
+                    <span (click)="toggleRecording()" class="cursor-pointer mr-2 ats-header-action" tooltipPosition="left" sava-no-dbl-click
+                          [pTooltip]="isRecordingEnabled ? 'Recording every request you send. Click to stop.' : 'Requests are not being recorded. Click to start.'">
+                        <i class="fas fa-fw" [ngClass]="isRecordingEnabled ? 'fa-circle text-danger ats-rec' : 'fa-circle text-muted'"></i>
+                    </span>
+
+                    <span (click)="toggleAllApis()" class="cursor-pointer mr-2 ats-header-action" tooltipPosition="left" sava-no-dbl-click
+                          [pTooltip]="showAllApis ? 'Show only the states of the API which is open' : 'Show the states of every API'">
+                        <i class="fas fa-fw" [ngClass]="showAllApis ? 'fa-compress-arrows-alt text-success' : 'fa-layer-group text-success'"></i>
+                    </span>
+                </div>
+            </div>
+
+            <div class="modal-body p-0 ats-layout" style="position: relative;">
+                <div class="ats-body">
+
+                    <!-- ───────── The states ───────── -->
+                    <div class="ats-list">
+                        <div class="ats-list-head">
+                            <button class="btn btn-sm btn-primary btn-block mb-2" type="button" (click)="openSaveFormForCurrentRequest()" sava-no-dbl-click>
+                                <i class="fas fa-bookmark fa-fw mr-1"></i>Save the request on screen
+                            </button>
+
+                            <div class="input-group input-group-sm">
+                                <input type="text" class="form-control" placeholder="Filter by name, url, status..."
+                                       [(ngModel)]="filterText" (ngModelChange)="applyFilter()">
+                                <div class="input-group-append" *ngIf="filterText">
+                                    <button aria-label="Clear the filter" class="btn btn-outline-secondary" type="button" (click)="clearFilter()">
+                                        <i class="fas fa-times" style="font-size: 10px;"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="ats-chips mt-2">
+                                <span class="ats-chip" [class.ats-chip-on]="filter === EApiTestingStatesFilter.ALL"
+                                      (click)="setFilter(EApiTestingStatesFilter.ALL)">All <b>{{ getCount(EApiTestingStatesFilter.ALL) }}</b></span>
+                                <span class="ats-chip" [class.ats-chip-on]="filter === EApiTestingStatesFilter.HISTORY"
+                                      pTooltip="Recorded automatically on every Send" [showDelay]="400"
+                                      (click)="setFilter(EApiTestingStatesFilter.HISTORY)"><i class="fas fa-clock fa-fw"></i> <b>{{ getCount(EApiTestingStatesFilter.HISTORY) }}</b></span>
+                                <span class="ats-chip" [class.ats-chip-on]="filter === EApiTestingStatesFilter.SAVED"
+                                      pTooltip="Saved under a name" [showDelay]="400"
+                                      (click)="setFilter(EApiTestingStatesFilter.SAVED)"><i class="fas fa-bookmark fa-fw"></i> <b>{{ getCount(EApiTestingStatesFilter.SAVED) }}</b></span>
+                                <span class="ats-chip" [class.ats-chip-on]="filter === EApiTestingStatesFilter.SHARED"
+                                      pTooltip="Shared with every user & committed to git" [showDelay]="400"
+                                      (click)="setFilter(EApiTestingStatesFilter.SHARED)"><i class="fas fa-users fa-fw"></i> <b>{{ getCount(EApiTestingStatesFilter.SHARED) }}</b></span>
+                                <span class="ats-chip" [class.ats-chip-on]="filter === EApiTestingStatesFilter.FAVORITES"
+                                      pTooltip="Favourites. Never trimmed away." [showDelay]="400"
+                                      (click)="setFilter(EApiTestingStatesFilter.FAVORITES)"><i class="fas fa-star fa-fw"></i> <b>{{ getCount(EApiTestingStatesFilter.FAVORITES) }}</b></span>
+                            </div>
+                        </div>
+
+                        <div class="ats-list-body">
+                            <div *ngFor="let item of visibleItems; trackBy: trackById"
+                                 class="ats-item" [class.ats-selected]="selected?._id === item._id"
+                                 (click)="select(item)">
+
+                                <span class="ats-dot" [ngClass]="getStatusClass(item)"></span>
+
+                                <div class="d-flex align-items-start">
+                                    <div class="flex-grow-1" style="min-width: 0;">
+                                        <div class="ats-item-title">
+                                            <span class="ats-method" [ngClass]="getMethodClass(item)" *ngIf="item.requestMethod">{{ item.requestMethod }}</span>
+                                            <span [pTooltip]="item.description || item.name" tooltipPosition="right" [showDelay]="400">{{ item.name }}</span>
+                                        </div>
+
+                                        <div class="ats-item-meta text-truncate">
+                                            <span *ngIf="item.response?.status" class="ats-status" [ngClass]="getStatusClass(item)">{{ item.response.status }}</span>
+                                            <span *ngIf="item.response?.duration" class="ml-1">{{ item.response.duration }}</span>
+                                            <span *ngIf="getSize(item)" class="ml-1">· {{ getSize(item) }}</span>
+                                            <span *ngIf="item.createdAt" [pTooltip]="item.createdAt | moment" tooltipPosition="right"> · {{ getRelativeTime(item.createdAt) }}</span>
+                                        </div>
+
+                                        <div class="ats-item-meta mt-1">
+                                            <span *ngIf="item.kind === EApiTestingStateKind.SAVED" class="ats-badge ats-badge-saved mr-1">SAVED</span>
+                                            <span *ngIf="item.scope === EApiTestingStateScope.SHARED" class="ats-badge ats-badge-shared mr-1"><i class="fas fa-users fa-fw"></i> EVERYONE</span>
+                                            <span *ngIf="item.testHook" class="ats-badge mr-1">HOOK</span>
+                                            <span *ngIf="showAllApis && item.apiName" class="ats-badge ats-badge-api mr-1">{{ item.apiName }}</span>
+                                            <span *ngIf="!isMine(item) && item.savedByName" class="ats-badge mr-1"><i class="fas fa-user fa-fw"></i> {{ item.savedByName }}</span>
+                                        </div>
+                                    </div>
+
+                                    <div class="ats-item-actions ml-1">
+                                        <i class="fas fa-play fa-fw cursor-pointer text-success"
+                                           pTooltip="Apply this state to the page" tooltipPosition="left" sava-no-dbl-click
+                                           (click)="apply($event, item)"></i>
+
+                                        <i class="fas fa-star fa-fw cursor-pointer ml-1"
+                                           [ngClass]="item.isFavorite ? 'text-warning' : 'text-muted'"
+                                           [pTooltip]="item.isFavorite ? 'Remove from the favourites' : 'Keep this one. Favourites are never trimmed away.'"
+                                           tooltipPosition="left"
+                                           (click)="toggleFavorite($event, item)"></i>
+
+                                        <i class="fas fa-bookmark fa-fw cursor-pointer ml-1"
+                                           [ngClass]="item.kind === EApiTestingStateKind.SAVED ? 'text-info' : 'text-muted'"
+                                           [pTooltip]="item.kind === EApiTestingStateKind.SAVED ? 'Rename or re-share this state' : 'Keep this request under a name'"
+                                           tooltipPosition="left"
+                                           (click)="openSaveFormForState($event, item)"></i>
+
+                                        <i class="fas fa-fw cursor-pointer ml-1"
+                                           [ngClass]="item.scope === EApiTestingStateScope.SHARED ? 'fa-users text-success' : 'fa-user text-muted'"
+                                           [pTooltip]="item.scope === EApiTestingStateScope.SHARED ? 'Shared with every user. Click to make it personal.' : 'Personal. Click to share it with every user.'"
+                                           tooltipPosition="left" sava-no-dbl-click
+                                           (click)="toggleScope($event, item)"></i>
+
+                                        <i *ngIf="isMine(item)" class="fas fa-trash-alt fa-fw cursor-pointer text-danger ml-1"
+                                           pTooltip="Remove this state" tooltipPosition="left" sava-no-dbl-click
+                                           (click)="remove($event, item)"></i>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div *ngIf="!visibleItems.length && !loading.list" class="text-center text-muted p-4">
+                                <div><i class="fas fa-inbox fa-2x mb-2 d-block"></i></div>
+                                <small *ngIf="filterText">No state matches the filter.</small>
+                                <small *ngIf="!filterText">Nothing recorded yet. Send a request and it shows up here.</small>
+                            </div>
+                        </div>
+
+                        <div class="ats-list-foot" *ngIf="!showAllApis">
+                            <span class="cursor-pointer text-danger" (click)="clearHistory()" sava-no-dbl-click
+                                  pTooltip="Removes the recorded requests of this API. The saved ones are kept." tooltipPosition="top">
+                                <i class="fas fa-broom fa-fw mr-1"></i>Clear the recorded history
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- ───────── The selected state ───────── -->
+                    <div class="ats-detail">
+
+                        <!-- Save / rename form -->
+                        <div class="ats-form" *ngIf="isSaveFormOpen">
+                            <div class="d-flex align-items-center mb-2">
+                                <b class="flex-grow-1">
+                                    <i class="fas fa-bookmark fa-fw text-info mr-1"></i>
+                                    <span *ngIf="!editingState">Save the request which is on the page</span>
+                                    <span *ngIf="editingState">Keep "{{ editingState.name }}" under a name</span>
+                                </b>
+                                <i class="fas fa-times fa-fw cursor-pointer text-muted" pTooltip="Close" (click)="closeSaveForm()"></i>
+                            </div>
+
+                            <div class="form-row">
+                                <div class="col-md-5 mb-2">
+                                    <label class="small mb-1">Name</label>
+                                    <input type="text" class="form-control form-control-sm" [(ngModel)]="form.name"
+                                           placeholder="e.g. Login as a blocked user" maxlength="120">
+                                </div>
+                                <div class="col-md-7 mb-2">
+                                    <label class="small mb-1">Description <span class="text-muted">(optional)</span></label>
+                                    <input type="text" class="form-control form-control-sm" [(ngModel)]="form.description"
+                                           placeholder="What is this request for?" maxlength="500">
+                                </div>
+                            </div>
+
+                            <div class="ats-scope">
+                                <label class="ats-scope-option" [class.ats-scope-on]="form.scope === EApiTestingStateScope.PERSONAL"
+                                       (click)="form.scope = EApiTestingStateScope.PERSONAL">
+                                    <i class="fas fa-user fa-fw mr-1"></i>
+                                    <b>Only me</b>
+                                    <small class="d-block text-muted">Stays in your account and never goes to git.</small>
+                                </label>
+                                <label class="ats-scope-option" [class.ats-scope-on]="form.scope === EApiTestingStateScope.SHARED"
+                                       (click)="form.scope = EApiTestingStateScope.SHARED">
+                                    <i class="fas fa-users fa-fw mr-1"></i>
+                                    <b>Every user</b>
+                                    <small class="d-block text-muted">Committed to & pulled from git with the project.</small>
+                                </label>
+                            </div>
+
+                            <div class="text-right mt-2">
+                                <button class="btn btn-sm btn-outline-secondary mr-2" type="button" (click)="closeSaveForm()">
+                                    <i class="fas fa-times fa-fw mr-1"></i>Cancel
+                                </button>
+                                <button class="btn btn-sm btn-primary" type="button" (click)="submitSaveForm()" sava-no-dbl-click
+                                        [disabled]="loading.action">
+                                    <i class="fas fa-save fa-fw mr-1"></i>Save
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Toolbar of the preview -->
+                        <div class="ats-toolbar" *ngIf="selected">
+                            <div class="btn-group btn-group-sm" role="group">
+                                <button type="button" class="btn" [ngClass]="view === EApiTestingStateView.REQUEST ? 'btn-primary' : 'btn-outline-secondary'"
+                                        (click)="setView(EApiTestingStateView.REQUEST)">
+                                    <i class="fas fa-arrow-up fa-fw mr-1"></i>Request
+                                </button>
+                                <button type="button" class="btn" [ngClass]="view === EApiTestingStateView.RESPONSE ? 'btn-primary' : 'btn-outline-secondary'"
+                                        (click)="setView(EApiTestingStateView.RESPONSE)">
+                                    <i class="fas fa-arrow-down fa-fw mr-1"></i>Response
+                                </button>
+                                <button *ngIf="hasCodePreview" type="button" class="btn" [ngClass]="view === EApiTestingStateView.CODE ? 'btn-primary' : 'btn-outline-secondary'"
+                                        (click)="setView(EApiTestingStateView.CODE)">
+                                    <i class="fas fa-code fa-fw mr-1"></i>Code
+                                </button>
+                            </div>
+
+                            <small class="text-muted mr-auto ml-2 text-truncate" *ngIf="selectedFull">
+                                {{ stateUtilsS.getTargetLabel(selectedFull) }}
+                            </small>
+
+                            <button class="btn btn-sm btn-outline-secondary" type="button" pTooltip="Copy what is shown" tooltipPosition="left"
+                                    (click)="copyResponse()">
+                                <i class="far fa-copy fa-fw"></i>
+                            </button>
+                            <button class="btn btn-sm btn-success" type="button" sava-no-dbl-click
+                                    pTooltip="Put this request back on the page" tooltipPosition="left"
+                                    [disabled]="loading.action || !selectedFull" (click)="apply($event, selected)">
+                                <i class="fas fa-play fa-fw mr-1"></i>Apply
+                            </button>
+                        </div>
+
+                        <!-- What could not be restored -->
+                        <div class="ats-warning" *ngIf="applyReport?.length">
+                            <div><i class="fas fa-exclamation-triangle fa-fw text-warning mr-1"></i><b>The state was applied, but this API changed since it was recorded:</b></div>
+                            <ul class="mb-0 mt-1">
+                                <li *ngFor="let line of applyReport">{{ line }}</li>
+                            </ul>
+                        </div>
+
+                        <!-- Summary of the selected state -->
+                        <div class="ats-summary" *ngIf="selectedFull">
+                            <div class="d-flex align-items-start">
+                                <div class="flex-grow-1" style="min-width: 0;">
+                                    <div class="ats-summary-title">
+                                        <span class="ats-method" [ngClass]="getMethodClass(selectedFull)" *ngIf="selectedFull.requestMethod">{{ selectedFull.requestMethod }}</span>
+                                        {{ selectedFull.name }}
+                                    </div>
+                                    <div class="text-muted mt-1 text-truncate" *ngIf="selectedFull.apiUrl" [pTooltip]="selectedFull.apiUrl">{{ selectedFull.apiUrl }}</div>
+                                    <div class="text-info mt-1" *ngIf="selectedFull.description">{{ selectedFull.description }}</div>
+                                </div>
+
+                                <div class="text-right ml-2" style="flex-shrink: 0;">
+                                    <div>
+                                        <span *ngIf="selectedFull.response?.status" class="ats-status" [ngClass]="getStatusClass(selectedFull)">
+                                            {{ selectedFull.response.status }} {{ selectedFull.response.statusText }}
+                                        </span>
+                                    </div>
+                                    <small class="text-muted d-block mt-1">
+                                        <span *ngIf="selectedFull.response?.duration"><i class="far fa-clock fa-fw"></i> {{ selectedFull.response.duration }}</span>
+                                        <span *ngIf="getSize(selectedFull)" class="ml-2"><i class="fas fa-weight-hanging fa-fw"></i> {{ getSize(selectedFull) }}</span>
+                                    </small>
+                                    <small class="text-muted d-block" *ngIf="selectedFull.createdAt">{{ selectedFull.createdAt | moment }}</small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Request : the params, then the body in the editor below -->
+                        <div class="ats-params" *ngIf="view === EApiTestingStateView.REQUEST && selectedFull">
+                            <ng-container *ngTemplateOutlet="paramTable; context: { label: 'Headers', icon: 'fab fa-hire-a-helper text-info', rows: getFilledParams(selectedFull.headers) }"></ng-container>
+                            <ng-container *ngTemplateOutlet="paramTable; context: { label: 'Params', icon: 'fas fa-paragraph text-warning', rows: getFilledParams(selectedFull.params) }"></ng-container>
+                            <ng-container *ngTemplateOutlet="paramTable; context: { label: 'Query params', icon: 'fas fa-paragraph text-warning', rows: getFilledParams(selectedFull.queryParams) }"></ng-container>
+                            <ng-container *ngTemplateOutlet="paramTable; context: { label: 'Form data', icon: 'fas fa-bold text-danger', rows: getFilledParams(selectedFull.reqBodyFormData) }"></ng-container>
+                        </div>
+
+                        <div class="ats-empty text-muted" *ngIf="!selected && !loading.list">
+                            <i class="fas fa-hand-point-left fa-fw mr-1"></i>Pick a state on the left to read it.
+                        </div>
+
+                        <div class="ats-editor" [class.ats-editor-hidden]="!selected">
+                            <div class="ats-editor-label" *ngIf="selected">
+                                <span *ngIf="view === EApiTestingStateView.REQUEST">Request body</span>
+                                <span *ngIf="view === EApiTestingStateView.RESPONSE">
+                                    Response body
+                                    <span *ngIf="selectedFull?.response?.truncated" class="text-warning ml-2"
+                                          [pTooltip]="'Only the first ' + excerptLines + ' and the last ' + excerptLines + ' lines are recorded automatically. A state you save under a name keeps the whole body.'">
+                                        <i class="fas fa-cut fa-fw"></i> excerpt of {{ selectedFull.response.totalLines }} lines
+                                    </span>
+                                    <span *ngIf="selectedFull?.response && !selectedFull.response.truncated" class="text-success ml-2">
+                                        <i class="fas fa-check fa-fw"></i> whole body
+                                    </span>
+                                </span>
+                                <span *ngIf="view === EApiTestingStateView.CODE">Code of the editor when this request was sent</span>
+                            </div>
+                            <app-monaco-editor *ngIf="isEditorLoaded" #editorC
+                                               [editorOptions]="editorOptions"
+                                               (editorGenerated)="editorGenerated()"></app-monaco-editor>
+                        </div>
+                    </div>
+                </div>
+
+                <p-progressSpinner *ngIf="loading.list || loading.detail || loading.action" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- One table per kind of param. Empty ones are skipped so the pane shows only what the request really carries. -->
+<ng-template #paramTable let-label="label" let-icon="icon" let-rows="rows">
+    <div class="ats-param-block" *ngIf="rows?.length">
+        <div class="ats-param-head"><i class="fa-fw mr-1" [ngClass]="icon"></i>{{ label }} <span class="text-muted">({{ rows.length }})</span></div>
+        <table class="table table-sm ats-param-table mb-0">
+            <tbody>
+            <tr *ngFor="let row of rows">
+                <td class="ats-param-name">{{ row.name }}</td>
+                <td class="ats-param-value">{{ row.valueTemp?.name || row.valueTemp || row.value }}</td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+</ng-template>

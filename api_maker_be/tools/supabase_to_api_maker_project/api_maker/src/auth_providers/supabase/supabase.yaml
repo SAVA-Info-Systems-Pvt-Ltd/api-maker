@@ -1,0 +1,5 @@
+# Written by `api-maker supabase import` : the users of the project. Their JWTs (and the project's API keys) come in
+# x-supabase-authorization ; the code has their claims in g.req.auth.authSupabase.
+name: supabase
+guid: 01M9V4SKHYZJR8GTWK36WVA3NB
+generatorType: SUPABASE

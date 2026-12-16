@@ -1,0 +1,38 @@
+{
+    "name": "@sava-info-systems/api-maker-client",
+    "version": "4.7.0",
+    "description": "supabase-js, with API Maker as the engine : the same client, started next to the app or reached by its URL.",
+    "license": "Apache-2.0",
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./src/index.d.ts",
+            "browser": "./src/browser.js",
+            "worker": "./src/browser.js",
+            "workerd": "./src/browser.js",
+            "node": "./src/index.js",
+            "default": "./src/browser.js"
+        },
+        "./engine": {
+            "types": "./src/engine.d.ts",
+            "node": "./src/engine.js"
+        }
+    },
+    "types": "./src/index.d.ts",
+    "bin": {
+        "api-maker": "bin/api-maker.js"
+    },
+    "files": ["src", "bin", "README.md"],
+    "engines": {
+        "node": ">=18.0.0"
+    },
+    "scripts": {
+        "test": "node --test test/client.test.js test/shadow.test.js"
+    },
+    "dependencies": {
+        "@supabase/supabase-js": "^2.120.0"
+    },
+    "optionalDependencies": {
+        "@sava-info-systems/api-maker": "^4.7.0"
+    }
+}

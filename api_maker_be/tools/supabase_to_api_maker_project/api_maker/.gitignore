@@ -1,0 +1,5 @@
+# Written by API Maker : what the engine keeps for itself on this machine.
+.run/
+data/
+.env.secrets
+edge_functions/.env

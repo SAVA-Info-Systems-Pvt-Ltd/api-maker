@@ -1,0 +1,117 @@
+<div class="card-header">
+    <span><i class="fas fa-cubes text-info fa-fw mr-1"></i> UI libraries</span>
+    <span class="g-count" [pTooltip]="entries.length + ' libraries of the website'" tooltipPosition="right">{{ entries.length }}</span>
+    <span class="sw-note" title="Loaded in the browser of the visitors, with their hashes (SRI), and allowed by the CSP of the pages which load them. The packages of code of the server are on the page Sandbox Settings.">Loaded in the browser of the visitors, with their hashes (SRI), and allowed by the CSP of the pages which load them. The packages of code of the server are on the page Sandbox Settings.</span>
+    <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/ssr/ui-libraries.html" target="_blank" rel="noopener">
+        <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px" alt="Docs">
+    </a>
+</div>
+<div class="sw-libraries">
+    <section class="sw-current">
+        <div class="sw-section-title">The libraries of the website <span class="sw-muted">libraries.json, in the order they load</span></div>
+        <div *ngIf="entries.length === 0" class="sw-empty-line">None yet : add one from the catalog.</div>
+        <div *ngFor="let entry of entries; let first = first; let last = last" class="sw-entry" [class.off]="entry.enabled === false">
+            <div class="sw-entry-main">
+                <b>{{ nameOf(entry) }}</b>
+                <span *ngIf="versionOf(entry)" class="sw-mono sw-muted">{{ versionOf(entry) }}</span>
+                <span *ngIf="entry.selfHost" class="sw-badge sw-badge--good" title="Its files are served by the website itself, from public/_lib">self-hosted</span>
+                <span *ngIf="entry.url" class="sw-badge sw-badge--warn" title="An address : no hash unless one is given">address</span>
+                <span *ngIf="entry.enabled === false" class="sw-badge sw-badge--muted">off</span>
+            </div>
+            <div class="sw-entry-pages sw-mono">{{ entry.pages?.length ? 'pages : ' + entry.pages.join(', ') : 'every page' }}</div>
+            <div class="sw-entry-tools">
+                <button class="sw-icon-btn" type="button" [disabled]="busy || first" title="Load earlier" (click)="move(entry, -1)"><i class="fas fa-arrow-up"></i></button>
+                <button class="sw-icon-btn" type="button" [disabled]="busy || last" title="Load later" (click)="move(entry, 1)"><i class="fas fa-arrow-down"></i></button>
+                <p-inputSwitch class="sw-switch" [ngModel]="entry.enabled !== false" (onChange)="toggle(entry)" [disabled]="busy"
+                               [pTooltip]="entry.enabled === false ? 'Off : no page loads it. Turn it on' : 'On : turn it off'" tooltipPosition="left"></p-inputSwitch>
+                <button class="sw-icon-btn danger" type="button" [disabled]="busy" title="Remove" (click)="remove(entry)"><i class="fas fa-trash"></i></button>
+            </div>
+        </div>
+        <div class="sw-add-other">
+            <button class="sw-btn" type="button" (click)="adding = 'package'; chosen = null"><i class="fab fa-npm"></i> A package of npm</button>
+            <button class="sw-btn" type="button" (click)="adding = 'url'; chosen = null"><i class="fas fa-link"></i> An address</button>
+        </div>
+        <p class="sw-hint">A page names the libraries it loads with <span class="sw-mono">config.libraries</span> (<span class="sw-mono">['chartjs']</span>, or <span class="sw-mono">false</span> for none) ; a page which names none loads every library of its path.</p>
+    </section>
+
+    <section class="sw-catalog">
+        <div class="sw-catalog-tools">
+            <input class="sw-input" type="search" [(ngModel)]="search" placeholder="Search the catalog" aria-label="Search the catalog">
+            <select class="sw-input" [(ngModel)]="category" aria-label="Category">
+                <option value="">Every kind</option>
+                <option *ngFor="let one of categories" [value]="one">{{ one }}</option>
+            </select>
+        </div>
+        <div class="sw-catalog-grid">
+            <div *ngFor="let library of shown" class="sw-known" [class.has]="has(library)">
+                <div class="sw-known-top">
+                    <b>{{ library.title }}</b>
+                    <span class="sw-mono sw-muted">{{ library.version }}</span>
+                    <span class="sw-badge">{{ library.category }}</span>
+                </div>
+                <p>{{ library.description }}</p>
+                <div class="sw-known-tools">
+                    <a class="sw-hint" [href]="library.homepage" target="_blank" rel="noopener">{{ library.package }} <i class="fas fa-external-link-alt"></i></a>
+                    <span class="sw-spacer"></span>
+                    <span *ngIf="has(library)" class="sw-badge sw-badge--good"><i class="fas fa-check"></i> added</span>
+                    <button *ngIf="!has(library)" class="sw-btn" type="button" (click)="choose(library)"><i class="fas fa-plus"></i> Add</button>
+                </div>
+            </div>
+        </div>
+    </section>
+</div>
+
+<div *ngIf="adding" class="sw-overlay" (click)="adding = null">
+    <div class="sw-dialog sw-dialog--medium" role="dialog" aria-modal="true" (click)="$event.stopPropagation()">
+        <div class="card-header sw-dialog-head">
+            <span><i class="fas fa-plus"></i> {{ adding === 'catalog' ? 'Add ' + chosen?.title : adding === 'package' ? 'Add a package of npm' : 'Add an address' }}</span>
+            <span class="float-right cursor-pointer" (click)="adding = null" pTooltip="Close" tooltipPosition="left"><i class="fas fa-times text-light fa-fw"></i></span>
+        </div>
+        <div class="sw-dialog-body sw-add-form">
+            <ng-container *ngIf="adding === 'catalog' && chosen">
+                <p class="sw-hint">{{ chosen.description }}</p>
+                <div class="sw-section-title">Its files, with their hashes</div>
+                <ul class="sw-files-list sw-mono">
+                    <li *ngFor="let file of chosen.files">{{ file.path }}</li>
+                </ul>
+                <div class="sw-section-title">How a page uses it</div>
+                <pre class="sw-example sw-mono">{{ chosen.example }}</pre>
+            </ng-container>
+            <ng-container *ngIf="adding === 'package'">
+                <label class="sw-label">Package <input class="sw-input sw-mono" [(ngModel)]="custom.package" placeholder="canvas-confetti"></label>
+                <label class="sw-label">Version <input class="sw-input sw-mono" [(ngModel)]="custom.version" placeholder="1.9.3"><span class="sw-hint">An exact version : a library loads at the version it was tried with.</span></label>
+                <label class="sw-label">Files <input class="sw-input sw-mono" [(ngModel)]="custom.files" placeholder="dist/confetti.browser.js"><span class="sw-hint">Paths in the package, apart by commas. They load from jsDelivr.</span></label>
+            </ng-container>
+            <ng-container *ngIf="adding === 'url'">
+                <label class="sw-label">Address <input class="sw-input sw-mono" [(ngModel)]="custom.url" placeholder="https://fonts.googleapis.com/css2?family=Inter"></label>
+                <label class="sw-label">Kind
+                    <select class="sw-input" [(ngModel)]="custom.type">
+                        <option value="css">A style sheet</option>
+                        <option value="js">A script</option>
+                        <option value="module">A module of JavaScript</option>
+                    </select>
+                </label>
+            </ng-container>
+            <label class="sw-label">Pages <span class="sw-hint">(optional)</span>
+                <input class="sw-input sw-mono" [(ngModel)]="pages" placeholder="/reports/*, /dashboard">
+                <span class="sw-hint">Load it on these paths only : a * at the end for every path which starts so. Every page when empty.</span>
+            </label>
+            <div *ngIf="adding !== 'url'" class="dlg-opts">
+                <label class="dlg-opt" [class.is-on]="selfHost">
+                    <span class="dlg-opt__ico"><i class="fas fa-server"></i></span>
+                    <span class="dlg-opt__text">
+                        <span class="dlg-opt__name">Host it with the website</span>
+                        <span class="dlg-opt__why">Its files are copied to public/_lib (checked against their hashes), and no CDN is asked.</span>
+                    </span>
+                    <p-inputSwitch [(ngModel)]="selfHost" data-test="ssr-self-host"></p-inputSwitch>
+                </label>
+            </div>
+        </div>
+        <div class="sw-dialog-foot">
+            <button class="sw-btn" type="button" (click)="adding = null">Cancel</button>
+            <button class="sw-primary-btn" type="button" [disabled]="busy" (click)="add()">
+                <i class="fas" [class.fa-plus]="!busy" [class.fa-circle-notch]="busy" [class.fa-spin]="busy"></i> Add
+            </button>
+        </div>
+    </div>
+</div>

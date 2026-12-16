@@ -1,0 +1,73 @@
+[package]
+name = "am-server"
+description = "The HTTP server of API Maker : listener, routing, CORS, response envelope."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+am-build = { workspace = true }
+am-core = { workspace = true }
+am-crypto = { workspace = true }
+am-edge = { workspace = true }
+am-meta = { workspace = true }
+# The kind of the store of API Maker's data, said at the start.
+am-internal-db = { workspace = true }
+am-settings = { workspace = true }
+am-value = { workspace = true }
+bson = { workspace = true }
+brotli = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+flate2 = { workspace = true }
+handlebars = { workspace = true }
+hex = { workspace = true }
+httpdate = { workspace = true }
+futures-util = { workspace = true }
+getrandom = { workspace = true }
+http = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+multer = { workspace = true }
+parking_lot = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+socket2 = { workspace = true }
+sockudo-ws = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+zstd = { workspace = true }
+
+# The limit of open files of the process : every connection is one.
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
+
+[dev-dependencies]
+# The servers of the tests serve the program am_tools on a thread of their process : nothing is to be built beside them.
+am-core = { workspace = true, features = ["tools-in-process"] }
+# The servers of the tests keep their data in an embedded store.
+am-internal-db = { workspace = true, features = ["sqlite"] }
+# The MongoDB of the instances of the tests (`AM_TEST_MONGODB`).
+mongodb = { workspace = true }
+# A clock the tests move themselves : what a body has five minutes for is tested in no time.
+tokio = { workspace = true, features = ["test-util"] }
+tempfile = { workspace = true }
+# What the server of a test says, when the test is asked to show it (`AM_LOG`).
+tracing-subscriber = { workspace = true }
+# The images an SSR website is given in a test, and what a compressed one is read as.
+am-images = { workspace = true, features = ["codec"] }
+png = { workspace = true }
+# The builds a publisher of a test serves for the languages of the native code, and their checksums.
+tar = { workspace = true }
+sha2 = { workspace = true }
+# A tab of the admin panel as the servers find it in Redis : what they tell the tabs of an account.
+redis = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,166 @@
+<div class="h-100 p-0">
+    <div class="custom-tab-title border-bottom">
+        <span>&nbsp; &nbsp;</span>
+
+        <a aria-label="Read the docs" *ngIf="selectedTab === 0" href="https://docs.apimaker.dev/v4/docs/apis-all/header/requestHeader.html" target="_blank">
+            <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px">
+        </a>
+
+        <a aria-label="Read the docs" *ngIf="selectedTab === 2" href="https://docs.apimaker.dev/v4/docs/apis-all/query-params/query-params.html" target="_blank">
+            <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px">
+        </a>
+
+        <i *ngIf="_params?.length" (click)="bulkEditEvent()" class="fa fa-edit fa-fw float-right cursor-pointer line-height-1-3 mr-1" pTooltip="Bulk Edit"></i>
+    </div>
+    <!--store-->
+    <!--style="height: calc(100vh - 205px)-->
+    <div [ngClass]="queryParamClass">
+
+        <p-table styleClass="p-datatable-striped"
+                 [scrollable]="true"
+                 scrollHeight="flex"
+                 [value]="_params">
+            <ng-template pTemplate="header">
+                <tr>
+                    <th style="width: 38px;"></th>
+                    <th>Key</th>
+                    <th>Value</th>
+                    <th style="width: 38px;"></th>
+                </tr>
+            </ng-template>
+            <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                <tr>
+                    <td>
+                        <p-checkbox [(ngModel)]="dataItem.isChecked" [tabindex]="-1" [binary]="true"></p-checkbox>
+                    </td>
+                    <td>
+                        <div class="input-group input-group-sm">
+                            <input class="form-control form-control-sm" (keyup)="keyUpAddParam()"
+                                   name="{{ nameInitial }}_param_name_{{ rowIndex }}"
+                                   [(ngModel)]="dataItem.name" [readOnly]="dataItem.readonlyKey"
+                                   [tabIndex]="dataItem.readonlyKey ? -1 : 0"
+                                   [ngClass]="{'text-secondary' : !dataItem.isChecked}"
+                                   spellcheck="false" type="text"/>
+                            <div *ngIf="showFieldType" class="input-group-append">
+                                <p-dropdown [options]="[ESupportedAPIParamType.text, ESupportedAPIParamType.files]"
+                                            [(ngModel)]="dataItem.type"
+                                            appendTo="body"
+                                            styleClass="w-100 p-input-filled"
+                                            [filter]="true">
+                                </p-dropdown>
+                            </div>
+                        </div>
+                    </td>
+                    <td>
+                        <!-- text | number -->
+                        <div *ngIf="dataItem.type === ESupportedAPIParamType.text">
+                            <input class="form-control form-control-sm"
+                                   name="{{ nameInitial }}_param_value_{{ rowIndex }}"
+                                   (keyup)="keyUpAddParam()"
+                                   [(ngModel)]="dataItem.value"
+                                   (ngModelChange)="paramValueChanged(dataItem, $event)"
+                                   [readOnly]="dataItem.readonlyValue"
+                                   [ngClass]="{'text-secondary' : !dataItem.isChecked}"
+                                   spellcheck="false"
+                                   type="text"/>
+                        </div>
+
+                        <div *ngIf="dataItem.type === ESupportedAPIParamType.number">
+                            <input digitOnly class="form-control form-control-sm"
+                                   name="{{ nameInitial }}_num_param_value_{{ rowIndex }}"
+                                   (keyup)="keyUpAddParam()" [(ngModel)]="dataItem.value"
+                                   [ngClass]="{'text-secondary' : !dataItem.isChecked}"
+                                   [readOnly]="dataItem.readonlyValue" spellcheck="false"
+                                   type="text"/>
+                        </div>
+
+                        <!-- am_authorization -->
+                        <div *ngIf="dataItem.type === ESupportedAPIParamType.am_authorization">
+                            <p-dropdown [options]="am_authorizations"
+                                        [readonly]="dataItem.readonlyValue"
+                                        [(ngModel)]="dataItem.valueTemp"
+                                        (onChange)="dropdownSelected(dataItem); userSelected_ValueChangeEvent(dataItem);"
+                                        optionLabel="name"
+                                        filterBy="name"
+                                        appendTo="body"
+                                        styleClass="w-100 p-input-filled"
+                                        [ngClass]="{'text-secondary' : !dataItem.isChecked}"
+                                        [filter]="true">
+                            </p-dropdown>
+                        </div>
+
+                        <!-- user_authorization -->
+                        <div *ngIf="dataItem.type === ESupportedAPIParamType.user_authorization">
+                            <p-dropdown [options]="user_authorizations"
+                                        [readonly]="dataItem.readonlyValue"
+                                        [(ngModel)]="dataItem.valueTemp"
+                                        (onChange)="dropdownSelected(dataItem);"
+                                        optionLabel="name"
+                                        filterBy="name"
+                                        appendTo="body"
+                                        styleClass="w-100 p-input-filled"
+                                        [ngClass]="{'text-secondary' : !dataItem.isChecked}"
+                                        [filter]="true">
+                            </p-dropdown>
+                        </div>
+
+                        <!-- aws_authorization | google_authorization | azure_authorization -->
+                        <div *ngIf="dataItem.type === ESupportedAPIParamType.aws_authorization || dataItem.type === ESupportedAPIParamType.google_authorization || dataItem.type === ESupportedAPIParamType.azure_authorization">
+                            <input class="form-control form-control-sm" name="{{ nameInitial }}_param_value_{{ rowIndex }}" (keyup)="keyUpAddParam()" [(ngModel)]="dataItem.value" [readOnly]="dataItem.readonlyValue" spellcheck="false" type="text"/>
+                        </div>
+
+                        <!-- boolean -->
+                        <div *ngIf="dataItem.type === ESupportedAPIParamType.boolean">
+                            <p-dropdown [options]="['true', 'false']"
+                                        [readonly]="dataItem.readonlyValue"
+                                        [(ngModel)]="dataItem.value"
+                                        (onChange)="dropdownSelected(dataItem);"
+                                        appendTo="body"
+                                        styleClass="w-100 p-input-filled"
+                                        [ngClass]="{'text-secondary' : !dataItem.isChecked}"
+                                        [filter]="true">
+                            </p-dropdown>
+                        </div>
+
+                        <!-- dropdown -->
+                        <div *ngIf="dataItem.type === ESupportedAPIParamType.dropdown">
+                            <p-dropdown [options]="dataItem.valueArr"
+                                        [readonly]="dataItem.readonlyValue"
+                                        [(ngModel)]="dataItem.value"
+                                        (onChange)="dropdownSelected(dataItem);"
+                                        appendTo="body"
+                                        styleClass="w-100 p-input-filled"
+                                        [ngClass]="{'text-secondary' : !dataItem.isChecked}"
+                                        [filter]="true">
+                            </p-dropdown>
+                        </div>
+
+                        <!-- file / files -->
+                        <div *ngIf="dataItem.type === ESupportedAPIParamType.file || dataItem.type === ESupportedAPIParamType.files"
+                             class="custom-file form-control-sm-bootstrap">
+                            <input type="file" class="custom-file-input"
+                                   [(ngModel)]="dataItem.value"
+                                   style="height: 26px;"
+                                   id="inputGroupFile_{{ rowIndex }}"
+                                   [ngClass]="{'text-secondary' : !dataItem.isChecked}"
+                                   [multiple]="dataItem.type === ESupportedAPIParamType.files" observeFiles/>
+                            <label class="custom-file-label form-control form-control-sm-bootstrap m-0" for="inputGroupFile_{{ rowIndex }}">{{ fileLabel(dataItem) }}</label>
+                        </div>
+
+                    </td>
+                    <td>
+                        <button *ngIf="!dataItem.nonRemovable" class="btn btn-xsm-custom" tabindex="-1" (click)="removeParamFromList($event, dataItem)" pTooltip="Close">
+                            <i class="fas fa-times text-danger fa-fw"></i>
+                        </button>
+
+                        <button *ngIf="dataItem.name === EHeader.AUTHORIZATION_AM_USER" class="btn btn-xsm-custom" tabindex="-1" (click)="refreshUsersDropdown(dataItem)" pTooltip="Refresh">
+                            <i class="fas fa-sync-alt fa-fw"></i>
+                        </button>
+                    </td>
+                </tr>
+            </ng-template>
+        </p-table>
+
+    </div>
+
+</div>

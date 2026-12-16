@@ -1,0 +1,342 @@
+<!-- Icon of a page : its SVG (light variant in light mode) or its Font Awesome glyph. -->
+<ng-template #ico let-page>
+    <img *ngIf="page.icon" [src]="page.icon | themeIcon" alt=""/>
+    <i *ngIf="!page.icon && page.faIcon" [class]="page.faIcon + ' hdr-fa'"></i>
+</ng-template>
+
+<!-- Top bar, always 44px : logo · menus · search · tools · user.
+     The menus are the five columns of the welcome dashboard (dash-bands.ts) : Development, Testing, Deployment, Security,
+     Maintenance. Same pages in the same order, same colours, so a page sits at the same place in both. -->
+<header class="hdr" #bar (keydown)="onKeydown($event)">
+
+    <a class="hdr-brand" data-tour="hdr-home" href="javascript:" (click)="logoClick()" aria-label="Dashboard">
+        <img [src]="appearanceS.logoFor(dark)" alt="Logo"/>
+    </a>
+
+    <!-- Menus. Hidden on the dashboard : there the columns of the page are the menu. -->
+    <ul class="hdr-nav" *ngIf="menus.length"
+        [style.--bl]="drop.left + 'px'" [style.--bx]="drop.x + 'px'" [style.--nl]="drop.row + 'px'"
+        (mouseleave)="onNavLeave()">
+
+        <!-- highlight which glides under the pointer from one menu to the next, in the colour of the menu -->
+        <li class="hdr-nav__glide" aria-hidden="true"
+            [ngClass]="glide.accent ? 'hdr-acc--' + glide.accent : ''"
+            [class.is-on]="glide.on" [class.is-live]="glide.live"
+            [style.width.px]="glide.w" [style.transform]="'translateX(' + glide.x + 'px)'"></li>
+
+        <li *ngFor="let menu of menus; trackBy: trackByKey"
+            class="hdr-nav__item" [ngClass]="'hdr-acc--' + menu.accent"
+            [class.is-open]="openKey === menu.key"
+            (focusout)="onFocusOut($event)">
+
+            <button #btn type="button" class="hdr-nav__btn"
+                    [class.is-active]="menu === activeMenu"
+                    [class.has-short]="!!menu.short"
+                    [attr.data-menu]="menu.key"
+                    [attr.aria-label]="menu.key"
+                    [attr.aria-expanded]="openKey === menu.key" aria-haspopup="true"
+                    (click)="toggle(menu.key)" (mouseenter)="onNavEnter(menu, btn)">
+                <span class="hdr-chip"><i [class]="menu.faIcon"></i></span>
+                <span class="hdr-nav__label">{{ menu.key }}</span>
+                <!-- a narrow window : the short name of the section, as on the tabs of the dashboard -->
+                <span *ngIf="menu.short" class="hdr-nav__short" aria-hidden="true">{{ menu.short }}</span>
+                <i class="fas fa-chevron-down hdr-caret"></i>
+            </button>
+
+            <!-- The menu : the column of the dashboard laid on its side. It opens under its button, the chip of its head
+                 under the chip of the button. Left : the most used pages, large, with what they are for. Right : the list
+                 of the other pages ; a short list says what each page is for, a long one (two columns) says it for the
+                 page under the pointer, in its foot. -->
+            <div class="hdr-menu" *ngIf="openKey === menu.key"
+                 [class.is-switched]="switched"
+                 [class.is-rich]="menu.listCols === 1"
+                 [style.--tc]="menu.tileCols" [style.--lc]="menu.listCols" [style.--hl]="menu.more.length ? 1 : 0"
+                 role="group" [attr.aria-label]="menu.key">
+
+                <div class="hdr-menu__head">
+                    <span class="hdr-chip hdr-chip--lg"><i [class]="menu.faIcon"></i></span>
+                    <span class="hdr-menu__title">{{ menu.key }}</span>
+                    <span class="hdr-menu__count" [attr.aria-label]="(menu.tiles.length + menu.more.length) + ' pages'">{{ menu.tiles.length + menu.more.length }}</span>
+                    <button *ngIf="isAdmin" type="button" class="hdr-menu__all" (click)="openSearch()">
+                        <i class="fas fa-search"></i> All pages <span class="hdr-kbd">{{ shortcut }}</span>
+                    </button>
+                </div>
+
+                <div class="hdr-menu__body">
+                    <div class="hdr-menu__tiles" [class.is-odd]="menu.tileCols > 1 && menu.tiles.length % 2 === 1">
+                        <a *ngFor="let page of menu.tiles; let i = index; trackBy: trackByLabel"
+                           class="hdr-tile" data-item
+                           [class.hdr-tile--new]="!!page.badge"
+                           [class.is-current]="page === activePage"
+                           [style.--i]="i"
+                           [attr.href]="page.route || page.href"
+                           [attr.target]="page.href ? '_blank' : null"
+                           [attr.rel]="page.href ? 'noopener' : null"
+                           [attr.aria-current]="page === activePage ? 'page' : null"
+                           (click)="openPage(page, $event)">
+                            <span class="hdr-tile__ico"><ng-container *ngTemplateOutlet="ico; context: { $implicit: page }"></ng-container><span *ngIf="engineUpdateS.marks(page.route)" class="hdr-dot" data-test="hdr-engine-update-dot"></span></span>
+                            <span class="hdr-tile__text">
+                                <span class="hdr-tile__name"><span class="hdr-tile__label">{{ page.label }}</span><i *ngIf="page.href" class="fas fa-external-link-alt hdr-ext"></i></span>
+                                <span *ngIf="page.description" class="hdr-tile__desc">{{ page.description }}</span>
+                            </span>
+                            <!-- the "new" mark : top right corner of the card ; the first line of the name stops before it -->
+                            <span *ngIf="page.badge" class="hdr-new">{{ page.badge }}</span>
+                        </a>
+                    </div>
+
+                    <div class="hdr-menu__more" *ngIf="menu.more.length">
+                        <div class="hdr-menu__list">
+                            <a *ngFor="let page of menu.more; let i = index; trackBy: trackByLabel"
+                               class="hdr-row" data-item
+                               [class.is-current]="page === activePage"
+                               [style.--i]="i"
+                               [attr.href]="page.route || page.href"
+                               [attr.target]="page.href ? '_blank' : null"
+                               [attr.rel]="page.href ? 'noopener' : null"
+                               [attr.aria-current]="page === activePage ? 'page' : null"
+                               [attr.aria-description]="menu.listCols > 1 ? page.description : null"
+                               (mouseenter)="hint = page" (mouseleave)="hint = undefined" (focus)="hint = page" (blur)="hint = undefined"
+                               (click)="openPage(page, $event)">
+                                <span class="hdr-row__ico"><ng-container *ngTemplateOutlet="ico; context: { $implicit: page }"></ng-container><span *ngIf="engineUpdateS.marks(page.route)" class="hdr-dot" data-test="hdr-engine-update-dot"></span></span>
+                                <span class="hdr-row__text">
+                                    <span class="hdr-row__name"><span class="hdr-row__label">{{ page.short || page.label }}</span><i *ngIf="page.href" class="fas fa-external-link-alt hdr-ext"></i></span>
+                                    <span *ngIf="menu.listCols === 1 && page.description" class="hdr-row__desc">{{ page.description }}</span>
+                                </span>
+                                <span *ngIf="page.badge" class="hdr-new">{{ page.badge }}</span>
+                            </a>
+                        </div>
+                        <!-- a long list : what the page under the pointer (or the focus) is for -->
+                        <div class="hdr-menu__hint" *ngIf="menu.listCols > 1" aria-hidden="true">
+                            <ng-container *ngIf="hint as page">
+                                <span class="hdr-menu__hint-name">{{ page.label }}</span>
+                                <span class="hdr-menu__hint-text">{{ hintText }}</span>
+                            </ng-container>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </li>
+    </ul>
+
+    <span class="hdr-space"></span>
+
+    <!-- Page search (the Cmd/Ctrl+K palette). The dashboard has its own search box. -->
+    <button *ngIf="isAdmin && menus.length" type="button" class="hdr-search"
+            aria-label="Search pages" (click)="openSearch()">
+        <i class="fas fa-search hdr-search__ico"></i>
+        <span class="hdr-search__text">Search pages…</span>
+        <span class="hdr-kbd">{{ shortcut }}</span>
+    </button>
+
+    <!-- Tools -->
+    <div class="hdr-dock" *ngIf="authCS.gUser">
+        <ng-container *ngIf="isAdmin">
+            <!-- Local clients : the developers who sync the account with its sync token, while one is connected. -->
+            <div class="hdr-wrap" *ngIf="localClients.length" [class.is-open]="openKey === 'clients'" (focusout)="onFocusOut($event)">
+                <button type="button" class="hdr-peers" data-menu="clients" data-test="hdr-local-clients"
+                        [class.is-team]="localClients.length > 1" [class.is-ring]="localClientsRing"
+                        [attr.aria-label]="localClientsTip" [attr.aria-expanded]="openKey === 'clients'" aria-haspopup="true"
+                        tooltipPosition="bottom" [pTooltip]="localClientsTip" [tooltipDisabled]="openKey === 'clients'"
+                        (click)="toggleLocalClients()">
+                    <span class="hdr-peers__faces">
+                        <span *ngFor="let client of localClients | slice:0:3; trackBy: trackByClient" class="hdr-peers__face">{{ initialsOfClient(client) }}</span>
+                    </span>
+                    <span *ngIf="localClients.length > 1" class="hdr-peers__count" data-test="hdr-local-clients-count">{{ localClients.length }}</span>
+                    <i *ngIf="localClients.length === 1" class="fas fa-laptop-code hdr-peers__ico"></i>
+                    <span class="hdr-peers__live" aria-hidden="true"></span>
+                </button>
+                <div class="hdr-pop hdr-pop--peers" *ngIf="openKey === 'clients'" role="group" aria-label="Local clients" data-test="hdr-local-clients-menu">
+                    <div class="hdr-pop__title">Local clients · {{ localClients.length }} connected</div>
+                    <div class="hdr-peers__intro">
+                        {{ localClients.length > 1
+                            ? 'Developers sync this account from their editors with its sync token : what one of them saves reaches the others and this panel.'
+                            : 'A developer syncs this account from an editor with its sync token.' }}
+                    </div>
+                    <div class="hdr-peer" *ngFor="let client of localClients; trackBy: trackByClient" data-test="hdr-local-client">
+                        <span class="hdr-avatar">{{ initialsOfClient(client) }}</span>
+                        <span class="hdr-peer__text">
+                            <span class="hdr-peer__top">
+                                <span class="hdr-peer__name">{{ nameOfClient(client) }}</span>
+                                <span *ngIf="client.mode === 'test'" class="hdr-peer__chip">npm run test</span>
+                            </span>
+                            <span class="hdr-peer__sub" *ngIf="detailOfClient(client)" [attr.title]="detailOfClient(client)">{{ detailOfClient(client) }}</span>
+                            <span class="hdr-peer__meta">
+                                <span *ngIf="client.address" class="hdr-peer__mono">{{ client.address }}</span>
+                                <span *ngIf="client.address && sinceOfClient(client)"> · </span>{{ sinceOfClient(client) }}
+                            </span>
+                        </span>
+                        <span class="hdr-peer__lock" [class.is-plain]="!client.encrypted" data-test="hdr-local-client-lock"
+                              tooltipPosition="left"
+                              [pTooltip]="client.encrypted
+                                  ? 'Encrypted : the sync token never travels, and the server proved that it knows it.'
+                                  : 'An older localClient.js : its sync token travels in the clear. Take the latest localClient.js from git.'">
+                            <i [class]="client.encrypted ? 'fas fa-lock' : 'fas fa-lock-open'"></i>
+                        </span>
+                    </div>
+                    <div class="hdr-pop__line"></div>
+                    <button type="button" class="hdr-item hdr-item--tall" data-item (click)="close(); openLocalClientSyncTokenModal()">
+                        <span class="hdr-item__ico"><i class="fas fa-key"></i></span>
+                        <span class="hdr-item__text">
+                            <span class="hdr-item__label">Sync token</span>
+                            <span class="hdr-item__desc">A new token disconnects every local client : each one needs it again.</span>
+                        </span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- A new version of the engine is out : a quiet chip that opens Upgrade Engine. Nothing moves, nothing pops up. -->
+            <a *ngIf="engineUpdateS.update as update" class="hdr-update" data-test="hdr-engine-update"
+               [routerLink]="ENavigationMenu.DeployAPIMaker"
+               tooltipPosition="bottom" [pTooltip]="engineUpdateS.tip" [showDelay]="300"
+               [attr.aria-label]="engineUpdateS.tip">
+                <i class="fas fa-arrow-up"></i>
+                <span class="hdr-update__text">{{ update.latest }}</span>
+            </a>
+            <button *ngIf="remainMigrationList?.length > 0" type="button" class="hdr-tool hdr-tool--alert"
+                    tooltipPosition="bottom" pTooltip="Database migration" (click)="showDataMigrationModal()">
+                <i class="fas fa-layer-group"></i>
+            </button>
+            <button type="button" class="hdr-tool" data-tour="hdr-console" tooltipPosition="bottom" pTooltip="Console Logs View" (click)="openConsoleLogsViewModel()">
+                <i class="fas fa-terminal"></i>
+            </button>
+            <button type="button" class="hdr-tool" data-tour="hdr-logs" tooltipPosition="bottom" pTooltip="System Logs" (click)="showSystemLogsModal()">
+                <i class="fas fa-water"></i>
+            </button>
+            <a *ngIf="authCS.gUser.gitUrlWithCredentials" class="hdr-tool" data-tour="hdr-git"
+               [routerLink]="ENavigationMenu.Git" routerLinkActive="is-current"
+               tooltipPosition="bottom" pTooltip="Git Integration">
+                <i class="fab fa-git-alt"></i>
+            </a>
+
+            <!-- Docs & Learning : the links next to the search of the dashboard -->
+            <div class="hdr-wrap" *ngIf="resources.length" [class.is-open]="openKey === 'help'" (focusout)="onFocusOut($event)">
+                <button type="button" class="hdr-tool" data-menu="help"
+                        [attr.aria-expanded]="openKey === 'help'" aria-haspopup="true"
+                        tooltipPosition="bottom" pTooltip="Docs & Learning" [tooltipDisabled]="openKey === 'help'"
+                        (click)="toggle('help')">
+                    <i class="fas fa-book-open"></i>
+                </button>
+                <div class="hdr-pop hdr-pop--help" *ngIf="openKey === 'help'" role="group" aria-label="Docs & Learning">
+                    <div class="hdr-pop__title">Docs &amp; Learning</div>
+                    <a *ngFor="let page of resources; trackBy: trackByLabel"
+                       class="hdr-item hdr-item--tall" data-item
+                       [attr.href]="page.href || page.route"
+                       [attr.target]="page.href ? '_blank' : null"
+                       [attr.rel]="page.href ? 'noopener' : null"
+                       (click)="openPage(page, $event)">
+                        <span class="hdr-item__ico"><i [class]="page.faIcon"></i></span>
+                        <span class="hdr-item__text">
+                            <span class="hdr-item__label">{{ page.label }}</span>
+                            <span class="hdr-item__desc">{{ page.description }}</span>
+                        </span>
+                        <i *ngIf="page.href" class="fas fa-external-link-alt hdr-ext"></i>
+                    </a>
+                </div>
+            </div>
+        </ng-container>
+
+        <!-- The product tour : on every page, for every kind of user. Its ring says how far the person is. -->
+        <button type="button" class="hdr-tool hdr-tour" data-test="hdr-tour" aria-label="Product tour"
+                [class.is-on]="tourS.on" tooltipPosition="bottom" [pTooltip]="tourS.tip"
+                (click)="close(); tourS.open()">
+            <svg *ngIf="tourS.on" class="hdr-tour__ring" viewBox="0 0 36 36" aria-hidden="true">
+                <circle class="hdr-tour__track" cx="18" cy="18" r="15.915"></circle>
+                <circle class="hdr-tour__fill" cx="18" cy="18" r="15.915" [attr.stroke-dasharray]="tourS.ringDash"></circle>
+            </svg>
+            <i class="fas fa-route"></i>
+        </button>
+
+        <button type="button" class="hdr-tool hdr-theme" [class.is-dark]="dark"
+                tooltipPosition="bottom" [pTooltip]="dark ? 'Switch to light mode' : 'Switch to dark mode'"
+                (click)="toggleTheme()">
+            <i class="fas fa-sun hdr-theme__sun"></i>
+            <i class="fas fa-moon hdr-theme__moon"></i>
+        </button>
+    </div>
+
+    <!-- User -->
+    <div class="hdr-wrap" *ngIf="authCS.gUser" [class.is-open]="openKey === 'user'" (focusout)="onFocusOut($event)">
+        <button type="button" class="hdr-user" data-menu="user"
+                [attr.aria-expanded]="openKey === 'user'" aria-haspopup="true"
+                (click)="toggle('user')">
+            <span class="hdr-avatar">{{ initials }}</span>
+            <span class="hdr-user__name">{{ userName }}</span>
+            <i class="fas fa-chevron-down hdr-caret"></i>
+        </button>
+
+        <div class="hdr-pop hdr-pop--user" *ngIf="openKey === 'user'" role="group" aria-label="Account">
+            <div class="hdr-card">
+                <span class="hdr-avatar hdr-avatar--lg">{{ initials }}</span>
+                <span class="hdr-card__text">
+                    <span class="hdr-card__top">
+                        <span class="hdr-card__name">{{ authCS.gUser.name }}</span>
+                        <span class="hdr-role">{{ roleLabel }}</span>
+                    </span>
+                    <span class="hdr-card__mail" *ngIf="authCS.gUser.email">{{ authCS.gUser.email }}</span>
+                </span>
+            </div>
+
+            <button *ngIf="isAdmin" type="button" class="hdr-item" data-item (click)="close(); openUserInfoModal()">
+                <span class="hdr-item__ico"><i class="fas fa-user-edit"></i></span>
+                <span class="hdr-item__label">User Info</span>
+            </button>
+            <button type="button" class="hdr-item" data-item (click)="close(); openMfaSettingsModal()">
+                <span class="hdr-item__ico"><i class="fas fa-user-shield"></i></span>
+                <span class="hdr-item__label">My Security</span>
+            </button>
+            <!-- Where the person is signed in : every person, the root user sees every admin and developer. -->
+            <a class="hdr-item" data-item routerLink="/accounts/active-sessions" (click)="close()" data-test="hdr-active-sessions">
+                <span class="hdr-item__ico"><i class="fas fa-laptop-house"></i></span>
+                <span class="hdr-item__label">Active Sessions</span>
+            </a>
+            <!-- How the panel looks for the person : light or dark, colours, font, size of the text. Every person. -->
+            <a class="hdr-item" data-item routerLink="/accounts/appearance" (click)="close()" data-test="hdr-appearance">
+                <span class="hdr-item__ico"><i class="fas fa-palette"></i></span>
+                <span class="hdr-item__label">Appearance</span>
+            </a>
+            <ng-container *ngIf="isAdmin">
+                <button type="button" class="hdr-item" data-item (click)="close(); openLocalClientSyncTokenModal()">
+                    <span class="hdr-item__ico"><i class="fas fa-wave-square"></i></span>
+                    <span class="hdr-item__label">Local Client Sync Token</span>
+                </button>
+
+                <div class="hdr-pop__line"></div>
+
+                <button *ngIf="authCS.gUser?.userType === EUserType.ADMIN" type="button" class="hdr-item" data-item
+                        (click)="close(); restartAllProcess()">
+                    <span class="hdr-item__ico"><i class="fas fa-sync"></i></span>
+                    <span class="hdr-item__label">Restart All Process</span>
+                </button>
+                <button type="button" class="hdr-item" data-item (click)="close(); restartAllSandbox()">
+                    <span class="hdr-item__ico"><i class="fas fa-boxes"></i></span>
+                    <span class="hdr-item__label">Restart All Sandbox</span>
+                </button>
+            </ng-container>
+
+            <!-- A server that API Maker Launchpad does not run : its short tour, at any time. -->
+            <ng-container *ngIf="launchpadHintS.offered">
+                <div class="hdr-pop__line"></div>
+                <button type="button" class="hdr-item" data-item data-test="hdr-launchpad-hint" (click)="openLaunchpadHint()">
+                    <span class="hdr-item__ico"><i class="fas fa-rocket"></i></span>
+                    <span class="hdr-item__label">Try API Maker Launchpad</span>
+                </button>
+            </ng-container>
+
+            <div class="hdr-pop__line"></div>
+
+            <button type="button" class="hdr-item hdr-item--out" data-item (click)="close(); authCS.logout()">
+                <span class="hdr-item__ico"><i class="fas fa-sign-out-alt"></i></span>
+                <span class="hdr-item__label">Logout</span>
+                <span class="hdr-version">{{ version }}</span>
+            </button>
+        </div>
+    </div>
+</header>
+
+<app-user-info></app-user-info>
+<app-mfa-settings></app-mfa-settings>
+<app-local-client-sync-token></app-local-client-sync-token>
+<app-git-pull-migration-script-model #gitPullMigrationScriptModelC></app-git-pull-migration-script-model>
+<app-w-sec-man-form #secManFormC [data]="dataSecretForm"></app-w-sec-man-form>
+<app-system-logs-model #systemLogsModelC [modalId]="'idAMSystemLogs'" [projectType]="'AM'" [hostAndPort]="BE_HOST_PORT"></app-system-logs-model>
+<app-console-logs-view-model #consoleLogsViewModelC></app-console-logs-view-model>

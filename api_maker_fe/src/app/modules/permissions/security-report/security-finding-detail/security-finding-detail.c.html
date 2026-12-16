@@ -1,0 +1,166 @@
+<div class="fd-card" [class.has-finding]="!!finding" [ngClass]="finding ? 'sev-' + finding.severity : ''">
+
+    <!-- a report, nothing selected -->
+    <div class="fd-empty" *ngIf="!finding">
+        <div class="fd-empty-inner">
+            <div class="fd-empty-icon"><i class="fas fa-mouse-pointer"></i></div>
+            <h3>Select a finding</h3>
+            <div>Pick a finding on the left to see why it matters, the proof, the request which exploits it and the fix.</div>
+        </div>
+    </div>
+
+    <ng-container *ngIf="finding">
+        <div class="fd-head">
+            <div class="fd-kicker">
+                <span class="fd-sev"><i [class]="SECURITY_SEVERITIES[finding.severity].icon"></i>{{ SECURITY_SEVERITIES[finding.severity].label }}</span>
+                <span class="fd-cat" *ngIf="category" [pTooltip]="category.question" tooltipPosition="bottom"><i [class]="category.icon"></i>{{ category.title }}</span>
+                <span class="fd-status st-SKIPPED" *ngIf="finding.status === ESecurityFindingStatus.SKIPPED"><i class="fas fa-forward"></i> Skipped</span>
+                <span class="fd-status st-FIXED" *ngIf="finding.status === ESecurityFindingStatus.FIXED"><i class="fas fa-check"></i> Fixed</span>
+                <span class="fd-key" (click)="copy(finding.key, 'Key')" [pTooltip]="'Key of the finding, stable across scans : ' + finding.key + ' (click to copy)'" tooltipPosition="left">{{ finding.type }}</span>
+            </div>
+            <div class="fd-title">{{ finding.title }}</div>
+            <div class="fd-target">
+                <span class="fd-part fd-path" *ngIf="pathParts.length">
+                    <i class="fas fa-database"></i>
+                    <ng-container *ngFor="let p of pathParts; let last = last">
+                        <b *ngIf="last">{{ p }}</b><span *ngIf="!last">{{ p }}</span><i *ngIf="!last" class="fas fa-chevron-right sep"></i>
+                    </ng-container>
+                </span>
+                <span class="fd-part" *ngFor="let p of targetParts"><i [class]="p.icon"></i><span class="k">{{ p.kind }}</span><b>{{ p.value }}</b></span>
+                <span class="fd-part" *ngIf="finding.target?.gitPath" (click)="copy(finding.target.gitPath, 'Path')" style="cursor: pointer;" pTooltip="Path of the item in the git repository (click to copy)" tooltipPosition="bottom"><i class="fab fa-git-alt"></i><span class="k">{{ finding.target.gitPath }}</span></span>
+                <a class="fd-link" *ngIf="pageAction()" (click)="openPage.emit(finding)" pTooltip="Opens in a new tab, so this report stays where it is" tooltipPosition="bottom"><i class="fas fa-external-link-alt"></i> {{ pageAction().label }}</a>
+                <a class="fd-link" *ngIf="finding.docsUrl" [href]="finding.docsUrl" target="_blank"><i class="fas fa-book"></i> Docs</a>
+            </div>
+        </div>
+
+        <div class="fd-body">
+            <div class="fd-note skip" *ngIf="finding.status === ESecurityFindingStatus.SKIPPED">
+                <i class="fas fa-forward"></i>
+                <div>
+                    <b>{{ finding.statusNote }}</b>
+                    <div class="who">Skipped by {{ finding.statusBy || 'a user' }} on {{ finding.statusAt | date: 'medium' }}. The finding leaves the score until it is opened again.</div>
+                </div>
+            </div>
+            <div class="fd-note fixed" *ngIf="finding.status === ESecurityFindingStatus.FIXED">
+                <i class="fas fa-check-circle"></i>
+                <div>{{ finding.statusNote || 'Not found by the last scan.' }}</div>
+            </div>
+
+            <div class="fd-section">
+                <div class="fd-label"><i class="fas fa-exclamation"></i> Why it matters</div>
+                <div class="fd-desc">{{ finding.description }}</div>
+            </div>
+
+            <div class="fd-section" *ngFor="let p of apiPanels">
+                <div class="fd-label"><i class="fas fa-plug"></i> {{ p.title }}
+                    <span class="aside">{{ p.summary }}<span class="fd-legend" *ngIf="p.mixed"><span><i class="fas fa-times-circle bad"></i>{{ p.flaggedWord }}</span><span><i class="others"></i>other reachable APIs</span></span></span>
+                </div>
+                <div class="fd-apis">
+                    <div class="fd-kind" *ngFor="let g of p.groups" [ngClass]="'k-' + g.kind">
+                        <div class="fd-kind-label" [pTooltip]="'APIs which ' + g.hint" tooltipPosition="top"><i [class]="g.icon"></i>{{ g.title }} <small>{{ g.chips.length }}</small></div>
+                        <div class="fd-chips">
+                            <span *ngFor="let c of g.chips" class="fd-api" [class.bad]="p.mixed && c.flagged" [class.other]="p.mixed && !c.flagged" [pTooltip]="c.tooltip" tooltipPosition="top">
+                                <span class="m" *ngIf="c.method" [ngClass]="'m-' + c.method">{{ c.method === 'DELETE' ? 'DEL' : c.method }}</span>
+                                {{ c.label }}<span *ngIf="c.collectionName" class="col">{{ c.collectionName }}</span>
+                                <i *ngIf="p.mixed && c.flagged" class="fas fa-times-circle st"></i>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="fd-apis-foot" *ngIf="p.hasTwins">A name stands for the schema API and its gen twin (the schema-less MongoDB API) when both are reachable.</div>
+                </div>
+            </div>
+
+            <div class="fd-section" *ngIf="evidence.length || finding.firstSeenAt">
+                <div class="fd-label"><i class="fas fa-search"></i> Evidence</div>
+                <div class="fd-ev">
+                    <ng-container *ngFor="let e of evidence">
+                        <div class="k">{{ e.label }}</div>
+                        <div class="v" [ngSwitch]="e.kind">
+                            <ng-container *ngSwitchCase="'chips'"><span class="chip" *ngFor="let c of e.chips"><i [class]="e.chipIcon"></i>{{ c }}</span></ng-container>
+                            <ng-container *ngSwitchCase="'fields'"><span class="field" *ngFor="let c of e.chips">{{ c }}</span></ng-container>
+                            <ng-container *ngSwitchCase="'token'">
+                                <span class="state" [ngClass]="e.good ? 'good' : 'bad'"><i class="fas" [ngClass]="e.good ? 'fa-check-circle' : 'fa-times-circle'"></i>{{ e.value }}</span><span class="rest" *ngIf="e.note">{{ e.note }}</span>
+                            </ng-container>
+                            <ng-container *ngSwitchCase="'owner'">
+                                <code>{{ e.column }}</code><span class="fd-meter" [pTooltip]="e.pct + '% sure this column names the owner of a row'" tooltipPosition="top"><span [style.width.%]="e.pct"></span></span>{{ e.pct }}%<span class="rest" *ngIf="e.reason">{{ e.reason }}</span>
+                            </ng-container>
+                            <ng-container *ngSwitchCase="'code'"><code>{{ e.value }}</code><span class="rest" *ngIf="e.note">{{ e.note }}</span></ng-container>
+                            <ng-container *ngSwitchCase="'snippet'"><pre class="fd-snippet">{{ e.value }}</pre></ng-container>
+                            <ng-container *ngSwitchDefault>{{ e.value }}</ng-container>
+                        </div>
+                    </ng-container>
+                    <ng-container *ngIf="finding.firstSeenAt">
+                        <div class="k">First seen</div>
+                        <div class="v">{{ finding.firstSeenAt | date: 'medium' }}</div>
+                    </ng-container>
+                </div>
+            </div>
+
+            <div class="fd-section" *ngIf="hooks.length">
+                <div class="fd-label"><i class="fas fa-code-branch"></i> Pre-hooks reviewed <span class="aside">{{ hooks.length }} hook{{ hooks.length === 1 ? '' : 's' }} run before the APIs of this collection</span></div>
+                <div class="fd-hooks">
+                    <div class="fd-hook" *ngFor="let h of hooks">
+                        <div class="fd-hook-top">
+                            <span class="fd-verdict" [ngClass]="'v-' + h.verdict.tone" [pTooltip]="h.verdict.hint" tooltipPosition="top"><i [class]="h.verdict.icon"></i>{{ h.verdict.label }}</span>
+                            <span class="fd-hook-level">{{ h.level }} level<ng-container *ngIf="h.language"> · {{ h.language }}</ng-container></span>
+                        </div>
+                        <div class="fd-hook-name">{{ h.name }}<i *ngIf="h.parseError" class="fas fa-exclamation-circle ml-1" style="color: var(--sev-critical);" [pTooltip]="'The code did not parse : ' + h.parseError"></i></div>
+                        <div class="fd-hook-sub"><span [ngClass]="h.isActive ? 'on' : 'off'"><i class="fas fa-circle"></i> {{ h.isActive ? 'active' : 'inactive' }}</span> · runs for {{ h.groups }}</div>
+                        <div class="fd-checks">
+                            <div class="fd-check" *ngFor="let c of h.checks" [class.ok]="c.ok">
+                                <i class="fas" [ngClass]="c.ok ? 'fa-check' : 'fa-times'"></i><span>{{ c.label }}</span><code *ngIf="c.code">{{ c.code }}</code>
+                            </div>
+                        </div>
+                        <div class="fd-hook-foot" *ngIf="h.identities || h.verdictKey !== 'NOT_A_ROW_SCOPE'">
+                            <span *ngIf="h.identities">Reads the <b>{{ h.identities }}</b></span><span *ngIf="h.identities && h.verdictKey !== 'NOT_A_ROW_SCOPE'"> · </span><span *ngIf="h.verdictKey !== 'NOT_A_ROW_SCOPE'">merges the owner filter <b>{{ h.merge }}</b></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="fd-section" *ngIf="finding.attackExample">
+                <div class="fd-label"><i class="fas fa-user-secret"></i> How it is exploited <span class="aside">what anyone with a valid token can send</span></div>
+                <div class="fd-term">
+                    <div class="fd-term-head"><span class="d"></span><span class="d"></span><span class="d"></span><span class="t">terminal</span><span class="copy" (click)="copy(finding.attackExample, 'Request')"><i class="far fa-copy"></i> Copy</span></div>
+                    <pre><ng-container *ngFor="let l of attackLines; let last = last"><span *ngFor="let t of l.tokens" [class]="t.cls">{{ t.text }}</span><ng-container *ngIf="!last">{{ '\n' }}</ng-container></ng-container></pre>
+                </div>
+            </div>
+
+            <div class="fd-section">
+                <div class="fd-label"><i class="fas fa-tools"></i> How to fix it</div>
+                <div class="fd-remedy"><i class="fas fa-lightbulb"></i><div>{{ finding.remediation }}</div></div>
+                <ng-container *ngIf="finding.suggestedCode">
+                    <div class="fd-code-head">
+                        <i class="fas fa-file-code"></i> Suggested code <span class="lang">{{ codeLanguage() }}</span><span class="ro">read only{{ fixActions().length ? ', the fix below installs it' : '' }}</span>
+                        <span class="copy" (click)="copy(finding.suggestedCode, 'Code')"><i class="far fa-copy"></i> Copy</span>
+                    </div>
+                    <div class="fd-editor">
+                        <div><app-monaco-editor [editorOptions]="editorOptions" (editorGenerated)="editorGenerated($event)"></app-monaco-editor></div>
+                    </div>
+                </ng-container>
+            </div>
+        </div>
+
+        <div class="fd-actions">
+            <ng-container *ngIf="finding.status === ESecurityFindingStatus.OPEN">
+                <button *ngFor="let a of fixActions()" type="button" class="fd-btn" [class.rec]="a.isRecommended"
+                        [disabled]="busy" (click)="run(a)" [pTooltip]="(a.isRecommended ? 'Recommended. ' : '') + (a.description || '')" tooltipPosition="top">
+                    <i *ngIf="a.isRecommended" class="fas fa-star star"></i><i [ngClass]="iconOf(a.kind)"></i>{{ a.label }}
+                </button>
+                <span class="spacer"></span>
+                <span *ngIf="busy" class="fd-busy"><i class="fas fa-spinner fa-spin"></i> applying and scanning again…</span>
+                <button type="button" class="fd-btn skip" [disabled]="busy" (click)="skip()" pTooltip="Accept this finding with a reason. It leaves the score and the reason is kept in git." tooltipPosition="top">
+                    <i class="fas fa-forward"></i>Skip…
+                </button>
+            </ng-container>
+            <ng-container *ngIf="finding.status === ESecurityFindingStatus.SKIPPED">
+                <span class="spacer"></span>
+                <span *ngIf="busy" class="fd-busy"><i class="fas fa-spinner fa-spin"></i> applying and scanning again…</span>
+                <button type="button" class="fd-btn" [disabled]="busy" (click)="unskip()"><i class="fas fa-undo"></i>Open it again</button>
+            </ng-container>
+            <ng-container *ngIf="finding.status === ESecurityFindingStatus.FIXED">
+                <span class="fd-busy"><i class="fas fa-check-circle" style="color: var(--sr-ok);"></i> Nothing to do : the last scan did not find it.</span>
+            </ng-container>
+        </div>
+    </ng-container>
+</div>

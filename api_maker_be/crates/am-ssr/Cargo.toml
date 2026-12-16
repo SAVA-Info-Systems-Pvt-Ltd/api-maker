@@ -1,0 +1,33 @@
+[package]
+name = "am-ssr"
+description = "The SSR websites of the accounts : the router of their pages, the engine which renders them (QuickJS, on threads of its own), what the server writes into a page as it leaves, the UI libraries a page loads, and the templates a new website starts from."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+# The version am-tsc and am-jslib run their engines with. `std` : the name of a file of the website in a stack.
+rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
+tokio = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+parking_lot = { workspace = true }
+percent-encoding = { workspace = true }
+tracing = { workspace = true }
+foldhash = { workspace = true }
+thiserror = { workspace = true }
+# The random bytes of `crypto.randomUUID()` and `crypto.getRandomValues()`.
+getrandom = { workspace = true }
+# How long the thread of a render ran : a render which waited for a processor is not taken for code which does not end.
+rustix = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+# The pages of the tests are TSX, compiled as a save compiles them.
+am-tsc = { workspace = true }
+
+[lints]
+workspace = true

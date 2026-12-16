@@ -1,0 +1,137 @@
+<!-- One "path" bar : category › instance › database › table, each level a borderless dropdown with its own icon,
+     a chevron between two levels. Every control is 21 px high, the line of a panel header, so the header keeps its
+     30 px. The dropdowns stay in this order : UI specs and video flows pick them by their index. -->
+<span class="at-filters">
+    <span class="at-path">
+        <p-dropdown [options]="allApiCategories"
+                    [ngModel]="tab.apiCategory"
+                    [filter]="true"
+                    (onChange)="tab.apiCategory = $event.value; apiCategoryChangedEvent(true)"
+                    pTooltip="API category"
+                    tooltipPosition="bottom"
+                    optionLabel="name"
+                    filterBy="name"
+                    appendTo="body"
+                    panelStyleClass="custom-dropdown-panel"
+                    class="at-seg"
+                    styleClass="at-dd">
+            <ng-template let-option pTemplate="selectedItem">
+                <i class="fas fa-layer-group fa-fw at-ico"></i>{{ option.name }}
+            </ng-template>
+        </p-dropdown>
+
+        <!-- instance -->
+        <p-dropdown *ngIf="tab.apiCategory.id === EAPICategory.INSTANCES
+                        || tab.apiCategory.id === EAPICategory.INSTANCE_HOOKS
+                        || tab.apiCategory.id === EAPICategory.DATABASE_HOOKS
+                        || tab.apiCategory.id === EAPICategory.COLLECTION_HOOKS"
+                    [options]="tab.allInstances"
+                    [ngModel]="tab.instance"
+                    [filter]="true"
+                    (onChange)="tab.instance = $event.value; loadDatabases(true)"
+                    pTooltip="Instance"
+                    tooltipPosition="bottom"
+                    optionLabel="name"
+                    filterBy="name"
+                    appendTo="body"
+                    panelStyleClass="custom-dropdown-panel"
+                    class="at-seg"
+                    styleClass="at-dd">
+            <ng-template let-option pTemplate="selectedItem">
+                <i class="fas fa-server fa-fw at-ico"></i>{{ option.name }}
+            </ng-template>
+        </p-dropdown>
+
+        <!-- database -->
+        <p-dropdown *ngIf="tab.apiCategory.id === EAPICategory.INSTANCES
+                        || tab.apiCategory.id === EAPICategory.DATABASE_HOOKS
+                        || tab.apiCategory.id === EAPICategory.COLLECTION_HOOKS"
+                    [options]="tab.allDatabases"
+                    [ngModel]="tab.database"
+                    [filter]="true"
+                    (onChange)="tab.database = $event.value; loadCollections(true)"
+                    pTooltip="Database"
+                    tooltipPosition="bottom"
+                    optionLabel="db"
+                    filterBy="db"
+                    appendTo="body"
+                    panelStyleClass="custom-dropdown-panel"
+                    class="at-seg"
+                    styleClass="at-dd">
+            <ng-template let-option pTemplate="selectedItem">
+                <i class="fas fa-database fa-fw at-ico"></i>{{ option.db }}
+            </ng-template>
+        </p-dropdown>
+
+        <!-- collection -->
+        <p-dropdown *ngIf="tab.apiCategory.id === EAPICategory.INSTANCES
+                        || tab.apiCategory.id === EAPICategory.COLLECTION_HOOKS"
+                    [options]="tab.allCollections"
+                    [ngModel]="tab.collection"
+                    [filter]="true"
+                    (onChange)="tab.collection = $event.value; loadInstanceAPIs(true)"
+                    pTooltip="Table"
+                    tooltipPosition="bottom"
+                    optionLabel="name"
+                    filterBy="name"
+                    appendTo="body"
+                    panelStyleClass="custom-dropdown-panel"
+                    class="at-seg"
+                    styleClass="at-dd">
+            <ng-template let-option pTemplate="selectedItem">
+                <i class="fas fa-table fa-fw at-ico"></i>{{ option.name }}
+            </ng-template>
+        </p-dropdown>
+
+        <!-- events list -->
+        <p-dropdown *ngIf="tab && tab.apiCategory.id === EAPICategory.EVENTS"
+                    [options]="tab.allEvents"
+                    [ngModel]="tab.amEvent"
+                    [filter]="true"
+                    (onChange)="tab.amEvent = $event.value; loadEventsApis(true)"
+                    pTooltip="Event"
+                    tooltipPosition="bottom"
+                    optionLabel="name"
+                    filterBy="name"
+                    appendTo="body"
+                    panelStyleClass="custom-dropdown-panel"
+                    class="at-seg"
+                    styleClass="at-dd">
+            <ng-template let-option pTemplate="selectedItem">
+                <i class="fas fa-bolt fa-fw at-ico"></i>{{ option.name }}
+            </ng-template>
+        </p-dropdown>
+
+        <!-- schema of the table : generate it, or edit it -->
+        <ng-container *ngIf="tab.apiCategory.id === EAPICategory.INSTANCES && tab.collection">
+            <button *ngIf="!tab.collection.schemaIsGenerated" type="button" class="at-act at-act--add"
+                    (click)="generateAndEditSchemaClicked(EFormMode.ADD)"
+                    pTooltip="Generate schema" tooltipPosition="bottom" aria-label="Generate schema">
+                <i class="fas fa-plus fa-fw"></i>
+            </button>
+            <button *ngIf="tab.collection.schemaIsGenerated" type="button" class="at-act"
+                    (click)="generateAndEditSchemaClicked(EFormMode.EDIT)"
+                    pTooltip="Edit schema" tooltipPosition="bottom" aria-label="Edit schema">
+                <i class="fas fa-pencil-alt fa-fw"></i>
+            </button>
+        </ng-container>
+    </span>
+
+    <!-- test hook -->
+    <span *ngIf="tab.apiCategory.id !== EAPICategory.EVENTS
+            && tab.apiCategory.id !== EAPICategory.SCHEDULERS
+            && tab.apiCategory.id !== EAPICategory.INSTANCE_HOOKS
+            && tab.apiCategory.id !== EAPICategory.DATABASE_HOOKS
+            && tab.apiCategory.id !== EAPICategory.COLLECTION_HOOKS
+            && tab.apiCategory.id !== EAPICategory.MIGRATION_SCRIPT
+            && tab.apiCategory.id !== EAPICategory.PROCESS_INITIALIZER
+            && tab.apiCategory.id !== EAPICategory.TOKEN_GENERATORS"
+          class="at-chip" [class.at-chip--on]="tab.testHook"
+          pTooltip="SEND runs the code of the hook alone" tooltipPosition="bottom">
+        <p-checkbox [(ngModel)]="tab.testHook"
+                    [binary]="true"
+                    (onChange)="testHookNgModelChange($event)"
+                    label="Test Hooks"
+                    inputId="idTestHook"></p-checkbox>
+    </span>
+</span>

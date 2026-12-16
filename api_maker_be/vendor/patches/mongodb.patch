@@ -1,0 +1,530 @@
+# mongodb 3.9.1 : what vendor/mongodb changes of the crate as it was published.
+# Made by scripts/dev/vendored-drivers.sh write ; applied to the published sources with
+#   patch -p1 -d mongodb-3.9.1 < vendor/patches/mongodb.patch
+#
+# Left out of the copy :
+# Added to the copy :
+
+diff -ru a/src/client/executor.rs b/src/client/executor.rs
+--- a/src/client/executor.rs
++++ b/src/client/executor.rs
+@@ -1092,11 +1092,25 @@
+         session: &mut Option<&mut ClientSession>,
+     ) {
+         if let Some(ref cluster_time) = cluster_time {
+-            self.inner
++            // Only a cluster time which is newer than the one the topology has goes to it : the worker of the
++            // topology is one task for the whole client, which acknowledges every message and publishes a copy
++            // of the whole topology for each one. Every answer of a replica set carries the cluster time, which
++            // reads do not advance : nearly every operation would wait for that one task for nothing.
++            let newer = self
++                .inner
+                 .topology
+-                .updater()
+-                .advance_cluster_time(cluster_time.clone())
+-                .await;
++                .watcher()
++                .peek_latest()
++                .description
++                .cluster_time()
++                .map_or(true, |known| known < cluster_time);
++            if newer {
++                self.inner
++                    .topology
++                    .updater()
++                    .advance_cluster_time(cluster_time.clone())
++                    .await;
++            }
+             if let Some(ref mut session) = session {
+                 session.advance_cluster_time(cluster_time)
+             }
+diff -ru a/src/client/session/pool.rs b/src/client/session/pool.rs
+--- a/src/client/session/pool.rs
++++ b/src/client/session/pool.rs
+@@ -1,10 +1,15 @@
+-use std::{collections::VecDeque, time::Duration};
++use std::{
++    collections::VecDeque,
++    sync::{Mutex, MutexGuard, PoisonError},
++    time::Duration,
++};
+ 
+-use tokio::sync::Mutex;
+-
+ use super::ServerSession;
+ use crate::bson::Document;
+ 
++// The lock of the pool is held for a few operations of a list and never across an await : a lock which waits
++// without a task (std) instead of the one of tokio, so that a session is checked in where it is dropped, without
++// a task of its own (see `Drop for ClientSession`).
+ #[derive(Debug)]
+ pub(crate) struct ServerSessionPool {
+     pool: Mutex<VecDeque<ServerSession>>,
+@@ -17,6 +22,10 @@
+         }
+     }
+ 
++    fn sessions(&self) -> MutexGuard<'_, VecDeque<ServerSession>> {
++        self.pool.lock().unwrap_or_else(PoisonError::into_inner)
++    }
++
+     /// Checks out a server session from the pool. Before doing so, it first clears out all the
+     /// expired sessions. If there are no sessions left in the pool after clearing expired ones
+     /// out, a new session will be created.
+@@ -24,7 +33,7 @@
+         &self,
+         logical_session_timeout: Option<Duration>,
+     ) -> ServerSession {
+-        let mut pool = self.pool.lock().await;
++        let mut pool = self.sessions();
+         while let Some(session) = pool.pop_front() {
+             // If a session is about to expire within the next minute, remove it from pool.
+             if session.is_about_to_expire(logical_session_timeout) {
+@@ -39,12 +48,8 @@
+     /// discarded.
+     ///
+     /// This method will also clear out any expired session from the pool before checking in.
+-    pub(crate) async fn check_in(
+-        &self,
+-        session: ServerSession,
+-        logical_session_timeout: Option<Duration>,
+-    ) {
+-        let mut pool = self.pool.lock().await;
++    pub(crate) fn check_in(&self, session: ServerSession, logical_session_timeout: Option<Duration>) {
++        let mut pool = self.sessions();
+         while let Some(pooled_session) = pool.pop_back() {
+             if session.is_about_to_expire(logical_session_timeout) {
+                 continue;
+@@ -60,17 +65,17 @@
+ 
+     #[cfg(test)]
+     pub(crate) async fn clear(&self) {
+-        self.pool.lock().await.clear();
++        self.sessions().clear();
+     }
+ 
+     #[cfg(test)]
+     pub(crate) async fn contains(&self, id: &Document) -> bool {
+-        self.pool.lock().await.iter().any(|s| &s.id == id)
++        self.sessions().iter().any(|s| &s.id == id)
+     }
+ 
+     /// Returns a list of the IDs of the sessions contained in the pool.
+     pub(crate) async fn get_session_ids(&self) -> Vec<Document> {
+-        let sessions = self.pool.lock().await;
++        let sessions = self.sessions();
+         sessions.iter().map(|session| session.id.clone()).collect()
+     }
+ }
+diff -ru a/src/client/session.rs b/src/client/session.rs
+--- a/src/client/session.rs
++++ b/src/client/session.rs
+@@ -104,7 +104,9 @@
+     client: Client,
+     is_implicit: bool,
+     options: Option<SessionOptions>,
+-    drop_token: AsyncDropToken,
++    /// What aborts a transaction which is still in progress when the session is dropped. An implicit session never
++    /// has one, and needs none : its server session goes back to the pool where it is dropped.
++    drop_token: Option<AsyncDropToken>,
+     pub(crate) transaction: Transaction,
+     pub(crate) snapshot_time: Option<Timestamp>,
+     pub(crate) operation_time: Option<Timestamp>,
+@@ -240,7 +242,7 @@
+         let server_session = client.inner.session_pool.check_out(timeout).await;
+         let snapshot_time = options.as_ref().and_then(|o| o.snapshot_time);
+         Self {
+-            drop_token: client.register_async_drop(),
++            drop_token: (!is_implicit).then(|| client.register_async_drop()),
+             client,
+             server_session,
+             cluster_time: None,
+@@ -408,7 +410,7 @@
+         Self {
+             cluster_time: dropped_session.cluster_time,
+             server_session: dropped_session.server_session,
+-            drop_token: dropped_session.client.register_async_drop(),
++            drop_token: Some(dropped_session.client.register_async_drop()),
+             client: dropped_session.client,
+             is_implicit: dropped_session.is_implicit,
+             options: dropped_session.options,
+@@ -436,16 +438,19 @@
+                 snapshot_time: self.snapshot_time,
+                 operation_time: self.operation_time,
+             };
+-            self.drop_token.spawn(async move {
++            let mut drop_token = self
++                .drop_token
++                .take()
++                .unwrap_or_else(|| self.client.register_async_drop());
++            drop_token.spawn(async move {
+                 let mut session: ClientSession = dropped_session.into();
+                 let _result = session.abort_transaction().await;
+             });
+         } else {
+-            let client = self.client.clone();
+-            let server_session = self.server_session.clone();
+-            self.drop_token.spawn(async move {
+-                client.check_in_server_session(server_session).await;
+-            });
++            // Checked in here : the pool is behind a lock which is never held across an await, and a task of its
++            // own for every operation (each one has an implicit session) cost more than the check in.
++            self.client
++                .check_in_server_session(self.server_session.clone());
+         }
+     }
+ }
+diff -ru a/src/client.rs b/src/client.rs
+--- a/src/client.rs
++++ b/src/client.rs
+@@ -448,9 +448,9 @@
+ 
+     /// Check in a server session to the server session pool. The session will be discarded if it is
+     /// expired or dirty.
+-    pub(crate) async fn check_in_server_session(&self, session: ServerSession) {
++    pub(crate) fn check_in_server_session(&self, session: ServerSession) {
+         let timeout = self.inner.topology.watcher().logical_session_timeout();
+-        self.inner.session_pool.check_in(session, timeout).await;
++        self.inner.session_pool.check_in(session, timeout);
+     }
+ 
+     #[cfg(test)]
+diff -ru a/src/cmap/conn/pooled.rs b/src/cmap/conn/pooled.rs
+--- a/src/cmap/conn/pooled.rs
++++ b/src/cmap/conn/pooled.rs
+@@ -5,7 +5,7 @@
+ };
+ 
+ use derive_where::derive_where;
+-use tokio::sync::{broadcast, mpsc, Mutex};
++use tokio::sync::{mpsc, watch, Mutex};
+ 
+ use super::{
+     CmapEventEmitter,
+@@ -65,7 +65,7 @@
+ 
+         /// The receiver to receive a cancellation notice. Only present on non-load-balanced
+         /// connections.
+-        cancellation_receiver: Option<broadcast::Receiver<()>>,
++        cancellation_receiver: Option<watch::Receiver<()>>,
+     },
+ 
+     /// The state associated with a pinned connection.
+@@ -182,7 +182,7 @@
+     pub(crate) fn mark_checked_out(
+         &mut self,
+         pool_manager: PoolManager,
+-        cancellation_receiver: Option<broadcast::Receiver<()>>,
++        cancellation_receiver: Option<watch::Receiver<()>>,
+     ) {
+         self.state = PooledConnectionState::CheckedOut {
+             pool_manager,
+diff -ru a/src/cmap/conn.rs b/src/cmap/conn.rs
+--- a/src/cmap/conn.rs
++++ b/src/cmap/conn.rs
+@@ -9,11 +9,7 @@
+ use serde::Serialize;
+ use tokio::{
+     io::BufStream,
+-    sync::{
+-        broadcast::{self, error::RecvError},
+-        mpsc,
+-        Mutex,
+-    },
++    sync::{mpsc, watch, Mutex},
+ };
+ 
+ use self::wire::{Message, MessageFlags};
+@@ -132,7 +128,9 @@
+ 
+     pub(crate) fn take(&mut self) -> Self {
+         Self {
+-            stream: std::mem::replace(&mut self.stream, BufStream::new(AsyncStream::Null)),
++            // What stays behind is dropped at once : its buffers are the smallest there are (`BufStream::new` makes two
++            // of 8 KiB, and `with_capacity` refuses none).
++            stream: std::mem::replace(&mut self.stream, BufStream::with_capacity(1, 1, AsyncStream::Null)),
+             stream_description: self.stream_description.take(),
+             address: self.address.clone(),
+             id: self.id,
+@@ -178,17 +176,16 @@
+     pub(crate) async fn send_message_with_cancellation(
+         &mut self,
+         message: impl TryInto<Message, Error = impl Into<Error>>,
+-        cancellation_receiver: &mut broadcast::Receiver<()>,
++        cancellation_receiver: &mut watch::Receiver<()>,
+     ) -> Result<RawCommandResponse> {
+         tokio::select! {
+             biased;
+ 
+-            // A lagged error indicates that more heartbeats failed than the channel's capacity
+-            // between checking out this connection and executing the operation. If this occurs,
+-            // then proceed with cancelling the operation. RecvError::Closed can be ignored, as
+-            // the sender (and by extension the connection pool) dropping does not indicate that
+-            // the operation should be cancelled.
+-            Ok(_) | Err(RecvError::Lagged(_)) = cancellation_receiver.recv() => {
++            // The value changed after this connection was checked out : the pool was cleared and
++            // the operation is cancelled. An error (the sender, and by extension the connection
++            // pool, was dropped) does not indicate that the operation should be cancelled : the
++            // branch is disabled.
++            Ok(()) = cancellation_receiver.changed() => {
+                 let error: Error = ErrorKind::ConnectionPoolCleared {
+                     message: format!(
+                         "Connection to {} interrupted due to server monitor timeout",
+@@ -418,7 +415,7 @@
+     pub(crate) generation: PoolGeneration,
+     pub(crate) event_emitter: CmapEventEmitter,
+     pub(crate) time_created: Instant,
+-    pub(crate) cancellation_receiver: Option<broadcast::Receiver<()>>,
++    pub(crate) cancellation_receiver: Option<watch::Receiver<()>>,
+ }
+ 
+ impl PendingConnection {
+diff -ru a/src/cmap/establish/handshake.rs b/src/cmap/establish/handshake.rs
+--- a/src/cmap/establish/handshake.rs
++++ b/src/cmap/establish/handshake.rs
+@@ -10,7 +10,7 @@
+     sdam::topology::TopologySpec,
+ };
+ use std::sync::LazyLock;
+-use tokio::sync::broadcast;
++use tokio::sync::watch;
+ 
+ #[cfg(any(
+     feature = "zstd-compression",
+@@ -475,7 +475,7 @@
+         &self,
+         conn: &mut Connection,
+         credential: Option<&Credential>,
+-        cancellation_receiver: Option<broadcast::Receiver<()>>,
++        cancellation_receiver: Option<watch::Receiver<()>>,
+     ) -> Result<HelloReply> {
+         let (command, client_first) = self.build_command(credential).await?;
+         #[cfg(test)]
+diff -ru a/src/cmap/worker.rs b/src/cmap/worker.rs
+--- a/src/cmap/worker.rs
++++ b/src/cmap/worker.rs
+@@ -1,4 +1,4 @@
+-use tokio::sync::broadcast;
++use tokio::sync::watch;
+ 
+ #[cfg(test)]
+ use super::options::BackgroundThreadInterval;
+@@ -140,7 +140,7 @@
+     max_connecting: u32,
+ 
+     /// Sender used to broadcast cancellation notices to checked-out connections.
+-    cancellation_sender: Option<broadcast::Sender<()>>,
++    cancellation_sender: Option<watch::Sender<()>>,
+ 
+     /// Client shutdown handling.
+     shutdown: TopologyShutdown,
+@@ -225,11 +225,11 @@
+         let credential = options.and_then(|o| o.credential);
+ 
+         let cancellation_sender = if !is_load_balanced {
+-            // There's not necessarily an upper bound on the number of messages that could exist in
+-            // this channel; however, connections use both successfully receiving a message in the
+-            // channel and receiving a lagged error as an indication that cancellation should occur,
+-            // so we use an artificial bound of one message.
+-            Some(broadcast::channel(1).0)
++            // A connection takes any change of the value after it was checked out as the notice to
++            // cancel what it does (vendored change : a watch channel, whose receivers see a change
++            // without a lock, in the place of a broadcast channel of one message, whose every receiver
++            // took the one lock of the channel to wait, to stop waiting, to subscribe and to go).
++            Some(watch::channel(()).0)
+         } else {
+             None
+         };
+@@ -532,7 +532,7 @@
+         let interrupt_in_use_connections = cause.is_network_timeout();
+         if interrupt_in_use_connections {
+             if let Some(ref cancellation_sender) = self.cancellation_sender {
+-                let _ = cancellation_sender.send(());
++                cancellation_sender.send_replace(());
+             }
+         }
+ 
+@@ -672,7 +672,7 @@
+ 
+     /// Returns a receiver for the pool's cancellation sender if this pool is not in load-balanced
+     /// mode. The returned receiver will only receive messages sent after this method is called.
+-    fn get_cancellation_receiver(&self) -> Option<broadcast::Receiver<()>> {
++    fn get_cancellation_receiver(&self) -> Option<watch::Receiver<()>> {
+         self.cancellation_sender
+             .as_ref()
+             .map(|sender| sender.subscribe())
+diff -ru a/src/cursor/raw_batch.rs b/src/cursor/raw_batch.rs
+--- a/src/cursor/raw_batch.rs
++++ b/src/cursor/raw_batch.rs
+@@ -117,7 +117,9 @@
+ /// Streams the results of a query, providing direct access to each batch of results.
+ pub struct RawBatchCursor {
+     client: Client,
+-    drop_token: AsyncDropToken,
++    /// What kills the cursor on the server when it is dropped before its end : none for a cursor whose first batch
++    /// was its last (no task waits for a drop which has nothing to do).
++    drop_token: Option<AsyncDropToken>,
+     state: CursorState,
+     provider: GetMoreRawProvider<'static, ImplicitClientSessionHandle>,
+     drop_address: Option<ServerAddress>,
+@@ -274,7 +276,7 @@
+         let exhausted = spec.info.id == 0;
+         Self {
+             client: client.clone(),
+-            drop_token: client.register_async_drop(),
++            drop_token: (!exhausted).then(|| client.register_async_drop()),
+             drop_address: None,
+             #[cfg(test)]
+             kill_watcher: None,
+@@ -341,9 +343,12 @@
+         if self.is_exhausted() {
+             return;
+         }
++        let Some(drop_token) = self.drop_token.as_mut() else {
++            return;
++        };
+         kill_cursor(
+             self.client.clone(),
+-            &mut self.drop_token,
++            drop_token,
+             &self.state.info.ns,
+             self.state.info.id,
+             self.state.pinned_connection.replicate(),
+@@ -358,7 +363,8 @@
+ #[derive(Debug)]
+ pub struct SessionRawBatchCursor {
+     client: Client,
+-    drop_token: AsyncDropToken,
++    /// See [`RawBatchCursor`].
++    drop_token: Option<AsyncDropToken>,
+     state: CursorState,
+     drop_address: Option<ServerAddress>,
+     #[cfg(test)]
+@@ -383,7 +389,7 @@
+         pinned: Option<PinnedConnectionHandle>,
+     ) -> Self {
+         Self {
+-            drop_token: client.register_async_drop(),
++            drop_token: (spec.info.id != 0).then(|| client.register_async_drop()),
+             client,
+             state: CursorState::new(spec, pinned),
+             drop_address: None,
+@@ -439,9 +445,12 @@
+         if self.is_exhausted() {
+             return;
+         }
++        let Some(drop_token) = self.drop_token.as_mut() else {
++            return;
++        };
+         kill_cursor(
+             self.client.clone(),
+-            &mut self.drop_token,
++            drop_token,
+             &self.state.info.ns,
+             self.state.info.id,
+             self.state.pinned_connection.replicate(),
+diff -ru a/src/hello.rs b/src/hello.rs
+--- a/src/hello.rs
++++ b/src/hello.rs
+@@ -6,7 +6,7 @@
+     error::Error,
+ };
+ use serde::{Deserialize, Serialize};
+-use tokio::sync::broadcast;
++use tokio::sync::watch;
+ 
+ use crate::{
+     bson::{doc, oid::ObjectId, DateTime, Document},
+@@ -83,7 +83,7 @@
+ pub(crate) async fn run_hello(
+     conn: &mut Connection,
+     command: Command,
+-    mut cancellation_receiver: Option<broadcast::Receiver<()>>,
++    mut cancellation_receiver: Option<watch::Receiver<()>>,
+ ) -> Result<HelloReply> {
+     let response = match cancellation_receiver {
+         Some(ref mut cancellation_receiver) => {
+diff -ru a/src/sdam/topology.rs b/src/sdam/topology.rs
+--- a/src/sdam/topology.rs
++++ b/src/sdam/topology.rs
+@@ -166,7 +166,7 @@
+         &self.watcher
+     }
+ 
+-    pub(crate) fn latest(&self) -> Ref<'_, TopologyState> {
++    pub(crate) fn latest(&self) -> Ref<'_, Arc<TopologyState>> {
+         self.watcher.peek_latest()
+     }
+ 
+@@ -438,6 +438,14 @@
+     }
+ 
+     fn advance_cluster_time(&mut self, to: ClusterTime) {
++        // A cluster time which is not newer changes nothing : no copy of the topology is published for it.
++        if self
++            .topology_description
++            .cluster_time()
++            .is_some_and(|known| *known >= to)
++        {
++            return;
++        }
+         self.topology_description.advance_cluster_time(&to);
+         self.publish_state()
+     }
+@@ -872,7 +880,7 @@
+ pub(crate) struct TopologyWatcher {
+     /// Receiver for the latest set of servers and latest TopologyDescription published by the
+     /// topology.
+-    receiver: watch::Receiver<TopologyState>,
++    receiver: watch::Receiver<Arc<TopologyState>>,
+ 
+     /// Sender used to request a check of the entire topology. The number indicates how many
+     /// operations have requested an update and are waiting for the topology to change.
+@@ -889,7 +897,7 @@
+     fn channel(initial_state: TopologyState) -> (TopologyWatcher, TopologyPublisher) {
+         #[cfg(test)]
+         let (initialized_sender, initialized_receiver) = watch::channel(false);
+-        let (tx, rx) = watch::channel(initial_state);
++        let (tx, rx) = watch::channel(Arc::new(initial_state));
+         let watcher = TopologyWatcher {
+             receiver: rx,
+             sender: Arc::new(watch::channel(0).0),
+@@ -916,8 +924,9 @@
+         self.receiver.borrow().description.server(address).cloned()
+     }
+ 
+-    /// Clone the latest state, marking it as seen.
+-    pub(crate) fn observe_latest(&mut self) -> TopologyState {
++    /// The latest state, marking it as seen. A handle to the state which was published : every operation asks for it,
++    /// and a copy of the description of every server of the topology is no small thing to make for each.
++    pub(crate) fn observe_latest(&mut self) -> Arc<TopologyState> {
+         self.receiver.borrow_and_update().clone()
+     }
+ 
+@@ -973,7 +982,7 @@
+     /// Note: this method holds a read lock on the state, so it is best if the borrow is
+     /// short-lived. For longer use-cases, clone the `TopologyState` or use `observe_latest`
+     /// instead.
+-    pub(crate) fn peek_latest(&self) -> Ref<'_, TopologyState> {
++    pub(crate) fn peek_latest(&self) -> Ref<'_, Arc<TopologyState>> {
+         self.receiver.borrow()
+     }
+ 
+@@ -1045,7 +1054,7 @@
+ 
+ /// Struct used to broadcast the latest view of the topology.
+ struct TopologyPublisher {
+-    state_sender: watch::Sender<TopologyState>,
++    state_sender: watch::Sender<Arc<TopologyState>>,
+ 
+     /// Sender used (in tests) to indicate when the Topology has been initialized from the inital
+     /// seed list and options.
+@@ -1059,7 +1068,7 @@
+     /// Note that even if the provided state is equivalent to the previously broadcasted
+     /// `TopologyState`, the watchers will still be notified.
+     fn publish_new_state(&self, state: TopologyState) {
+-        let _ = self.state_sender.send(state);
++        let _ = self.state_sender.send(Arc::new(state));
+     }
+ }
+ 

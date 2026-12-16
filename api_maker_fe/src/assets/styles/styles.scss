@@ -1,0 +1,768 @@
+/* You can add global styles to this file, and also import other style files */
+@import "variables";
+@import "monaco-editor-overrides.scss";
+
+// Pin the root + body font-size so it's identical in both themes (the bootswatch slate/cerulean
+// swap would otherwise give dark and light different base sizes; rem-based sizes then diverge).
+html { font-size: 16px !important; }
+:root { --am-page-radius: 10px; }
+body {
+    min-width: $min-width;
+    font-size: $font-size !important; // 0.875rem — same base text size in dark & light
+    line-height: 1.5 !important;
+}
+
+// Use one consistent font family in BOTH themes (the bootswatch slate/cerulean swap would
+// otherwise give dark and light different default fonts). Matches the dark-mode font stack.
+// `--am-font-ui` : the font a person picked on the Appearance page (appearance-engine.ts), the stack below otherwise.
+body,
+.navbar, .nav-link, .dropdown-item, .btn, .card, .modal, .form-control,
+input, button, select, textarea, .p-component {
+    font-family: var(--am-font-ui, "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol") !important;
+}
+// keep monospaced contexts (code/editors) monospace
+.font-monospaced, .font-jetbrains-mono, code, pre, .p-inputtext.font-monospaced {
+    font-family: "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
+}
+
+/* Text selection — brand-blue highlight, readable in both themes. */
+::-moz-selection { background: rgba(var(--am-blue-35-rgb), .28); color: inherit; }
+::selection { background: rgba(var(--am-blue-35-rgb), .28); color: inherit; }
+
+/* Firefox: thin scrollbars everywhere. Only where ::-webkit-scrollbar does not exist : Chrome and Safari drop
+   the gradient scrollbar below as soon as an element has a scrollbar-width / scrollbar-color. */
+@supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; }
+}
+::-webkit-scrollbar { width: 4px; height: 4px; }
+
+/* Track */
+::-webkit-scrollbar-track {
+    background: transparent; border-radius: 8px;
+    //box-shadow: inset 0 0 5px gray;
+}
+
+/* Handle — New UI standard: muted brand blue -> green gradient thumb (subdued, not bright) */
+::-webkit-scrollbar-thumb {
+    background: var(--am-grad-scrollbar-idle);
+    border-radius: 10px;
+}
+
+/* Handle on hover — slightly brighter brand gradient */
+::-webkit-scrollbar-thumb:hover {
+    background: linear-gradient(180deg, var(--am-blue-39) 0%, var(--am-bridge-23) 55%, var(--am-accent-28) 100%);
+}
+
+/* Hide HTML5 Up and Down arrows. */
+input[type="number"]::-webkit-outer-spin-button, input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none; margin: 0;
+}
+
+// Hide up & down arrows for number in firefox
+input[type="number"] { -moz-appearance: textfield; }
+
+// ==== animations ====
+@keyframes fadein { from { opacity: 0} to { opacity: 1} }
+
+
+// ==== common classes ====
+.cursor-pointer { cursor: pointer;}
+.text-v-small {font-size: 70%;}
+.mt-1px { margin-top: 1px }
+.mt--1px { margin-top: -1px; }
+.mt--2px { margin-top: -2px; }
+.dialog-text { margin: 30px;text-align: center;}
+.full-body { height: calc(100vh - 52px); } // 44 the header, 4 above the page (pt-1), 4 below it.
+.line-height-1-3 { line-height: 1.3rem;}
+.line-height-1 { line-height: 1rem;}
+.line-height-1-plain { line-height: 1;}
+
+.icon-inside-table-cell { text-align: center !important; padding: 0 !important; vertical-align: middle !important; height: 30px; width: 30px;
+    img {height: 20px; width: 20px;}
+}
+
+.font-monospaced { font-family: "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}
+.font-verdana { font-family: 'Verdana', sans-serif; }
+.font-jetbrains-mono { font-family: "JetBrains Mono", Monaco, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Courier New", monospace;}
+
+.text-overflow-ellipsis {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.italic { font-style: italic; }
+
+.w-10-nowrap {width: 10px; white-space: nowrap;}
+
+.btn-xsm-custom {
+    width: 30px;
+    height: 23px;
+    padding: 0;
+    line-height: 0.5;
+    // New UI standard: brand-blue border + subtle navy fill on the small icon action buttons.
+    border: 1px solid rgba(var(--am-blue-66-rgb), .25);
+    background-color: rgba(var(--am-blue-66-rgb), .06);
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.btn-xsm-custom:hover,
+.btn-xsm-custom:focus {
+    border-color: rgba(var(--am-blue-66-rgb), .6);
+    background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .3) 0%, rgba(var(--am-accent-27-rgb), .2) 100%);
+    background-color: rgba(var(--am-blue-35-rgb), .2);
+}
+
+.text-yellow { color: var(--am-yellow-54); }
+
+textarea { resize: none; }
+
+.request-cancel-button { position: absolute; top: calc(50% + 40px); left: calc(50% - 50px); width: 100px; margin: 0; z-index: 2;
+    text-transform: uppercase; // if we remove this text is not showing.
+}
+.maximize-testing-tab { position: absolute; top: 0; width: 100%; left: 0; height: calc(100vh - 26px); }
+.maximize-testing-panel { position: absolute; width: 100%; top: 0; border: 0; }
+// A maximized panel covers the top bar, but the menu buttons of the bar (z-index 1) would still be drawn over it : the
+// bar is hidden while a panel is maximized. `visibility`, not `display` : the page under the panel keeps its place.
+body:has(.maximize-testing-panel) app-header { visibility: hidden; }
+
+// API Testing page related styles
+.panel-body-h { height: calc(100vh - 80px); }
+.tab-content-h { height: calc(100vh - 80px); }
+.tab-content-h-maximize {
+    height: calc(100vh - 64px);
+    .monaco-code-h { height: calc(100vh - 100px) !important; }
+}
+.api-list {
+    .monaco-code-h { height: calc(100vh - 238px); }
+}
+.api-list-test-hook {
+    .monaco-code-h { height: calc(100vh - 312px - 48px); }
+}
+.modal-full { max-width: calc(100vw - 100px); }
+
+.table-no-padding {
+    td {
+        height: 30px;
+        padding: 0;
+        div { min-height: 30px; padding: .2rem .75rem; }
+        // Selected row — brand-blue wash (was a stray teal #2f647357 that matched nothing).
+        div.selected-row { background-color: rgba(var(--am-blue-35-rgb), .35); }
+    }
+}
+.font-label { font-size: .875rem; }
+
+// monaco editor error highlight classes
+.highlightMatchedWord { background: var(--am-yellow-50) !important; color: var(--am-slate-00) !important; font-weight: bold !important; }
+.highlightLineHavingError { border-bottom: 1px dashed var(--accent-error); }
+.parent-notes-modal .child-notes-grid { height: calc(100% - 10px) !important; }
+.prevent-text-selection { user-select: none; }
+
+// Brand-tinted navy strip (was flat grey #3d3d3d).
+.logs-collapse-div { background: var(--am-slate-16); height: 25px; }
+html.LIGHT .logs-collapse-div { background: var(--am-slate-95); }
+html.LIGHT .table-no-padding td div.selected-row { background-color: rgba(var(--am-blue-35-rgb), .14); }
+
+.p-tooltip-word-break-all .p-tooltip-text { word-break: break-all; }
+
+// A tooltip whose text is a short list of `key : value` lines rather than a sentence. PrimeNG writes
+// the content as text, so without this the line breaks collapse and the whole list runs together.
+.p-tooltip-pre-line {
+    max-width: 460px;
+
+    .p-tooltip-text {
+        white-space: pre-line;
+        word-break: break-word;
+        line-height: 17px;
+    }
+}
+
+// Full commit message behind the single line which the git history list shows. A commit message is written with its
+// own line breaks & indentation, so it is kept as it was typed instead of being reflowed into a paragraph.
+.p-tooltip-commit-message {
+    max-width: 520px;
+
+    .p-tooltip-text {
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-family: monospace;
+        font-size: 11px;
+        line-height: 16px;
+        max-height: 40vh;
+        overflow: auto;
+    }
+}
+
+.preHookCounter {
+    position: absolute;
+    right: 0.5em;
+    //top: -16px !important;
+    rotate: 270deg;
+    border-radius: 0.8em;
+    background-color: var(--am-blue-35);
+    color: var(--am-slate-100);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 0.8em;
+    height: 1.5em;
+    min-width: 1.5em;
+}
+
+.postHookCounter {
+    position: absolute;
+    right: -0.5em;
+    //top: 13px !important;
+    rotate: 90deg;
+    border-radius: 0.8em;
+    background-color: var(--am-blue-35);
+    color: var(--am-slate-100);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 0.8em;
+    height: 1.5em;
+    min-width: 1.5em;
+}
+
+
+// delta to html override css — brand surfaces (was a flat grey slab: #1d1d1d / #3b3b3b / #282828).
+div.delta-to-html {
+    .ql-size-huge {
+        font-size: xx-large;
+    }
+    pre {
+        display: block;
+        font-size: 87.5%;
+        color: inherit;
+        background: var(--am-slate-10);   // one code slab app-wide (monaco 'editor.background')
+        border: 1px solid rgba(var(--am-blue-66-rgb), .18);
+        padding: 10px;
+    }
+
+    table, td, th {
+        border: 1px solid rgba(var(--am-blue-66-rgb), .22);
+        text-align: left;
+    }
+
+    table {
+        border-collapse: collapse;
+        width: 100%;
+        display: table;
+        box-sizing: border-box;
+        text-indent: initial;
+        border-spacing: 2px;
+        background: var(--am-slate-12);
+        border-color: rgba(var(--am-blue-66-rgb), .22);
+    }
+
+    th, td {
+        padding: 6px;
+    }
+    tr:nth-of-type(odd) {
+        background: rgba(var(--am-slate-16-rgb), .8);
+    }
+}
+
+// LIGHT theme — same structure on the light brand surface.
+html.LIGHT div.delta-to-html {
+    pre {
+        background: var(--am-slate-95);
+        border: 1px solid rgba(var(--am-blue-35-rgb), .14);
+    }
+    table, td, th { border: 1px solid rgba(var(--am-blue-35-rgb), .18); }
+    table {
+        background: var(--am-slate-100);
+        border-color: rgba(var(--am-blue-35-rgb), .18);
+    }
+    tr:nth-of-type(odd) { background: var(--am-slate-95); }
+}
+
+// The bottom of a page : 4px above the window, as its sides, and rounded corners.
+// `.am-page-bottom` clips : for what fills the page, as a splitter or a row of columns. A card of a page can be as short
+// as its rows and a menu of its header hangs out of it, so it rounds its corners and what fills them, and clips nothing.
+.am-page-bottom {
+    border-bottom-left-radius: var(--am-page-radius) !important;
+    border-bottom-right-radius: var(--am-page-radius) !important;
+    overflow: hidden;
+}
+router-outlet + * > .pt-1 > .card,
+router-outlet + * > .pt-1 > * > .card,
+app-api-testing-layout > div > * > .card,
+app-dash-dev .full-body > * > .card,
+.uc-area-files > * > .card,
+.uc-area-editor > .card,
+.uc-area-editor > * > * > .card {
+    border-bottom-left-radius: var(--am-page-radius) !important;
+    border-bottom-right-radius: var(--am-page-radius) !important;
+
+    > :last-child,
+    > :last-child > .p-datatable > .p-datatable-wrapper,
+    > :last-child > .p-datatable > .p-paginator {
+        border-bottom-left-radius: var(--am-page-radius);
+        border-bottom-right-radius: var(--am-page-radius);
+    }
+}
+
+app-fun-man-layout {
+    .custom-api-grid-height {
+        height: calc(100vh - 84px);
+    }
+}
+
+app-db-cell-layout {
+    app-w-instances {
+        .instance-grid-height {
+            height: calc(100vh - 86px);
+        }
+    }
+
+    app-w-databases {
+        .database-grid-height {
+            height: calc(50vh - 63px);
+        }
+    }
+
+    app-w-collections {
+        .collection-grid-height {
+            height: calc(50vh - 63px);
+        }
+    }
+}
+
+app-system-api-layout {
+    app-system-api-w {
+        .system-api-grid-height {
+            height: calc(100vh - 84px);
+        }
+    }
+}
+
+app-tp-api-layout {
+    app-w-supported-tp-api {
+        .system-api-grid-height {
+            height: calc(100vh - 94px)
+        }
+    }
+}
+
+app-event-man-layout {
+    app-events-grid {
+        .events-grid-height {
+            height: calc(100vh - 90px);
+        }
+    }
+}
+
+
+app-scheduler-man-layout {
+    app-scheduler-man-w {
+        .schedulers-grid-height {
+            height: calc(100vh - 84px);
+        }
+    }
+}
+
+app-web-socket-events-layout-grid {
+    app-web-socket-events-grid {
+        .ws-events-grid-height {
+            height: calc(100vh - 84px);
+        }
+    }
+}
+
+app-logprofile-layout {
+    app-w-logprofiles {
+        .log-profile-grid-height {
+            height: calc(100vh - 84px);
+        }
+    }
+}
+
+app-utility-classes-layout {
+    app-utility-classes-list {
+        .utility-classes-grid-height {
+            height: calc(100vh - 89px);
+        }
+    }
+}
+
+app-notes-layout {
+    app-notes-list {
+        .notes-grid-height {
+            height: calc(100vh - 86px);
+        }
+    }
+    app-notes-form {
+        .notes-form-height {
+            height: calc(100vh - 94px);
+        }
+    }
+}
+
+app-notes-modal {
+    app-notes-list {
+        .notes-grid-height {
+            height: calc(100vh - 102px);
+        }
+    }
+    app-notes-form {
+        .notes-form-height {
+            height: calc(100vh - 94px);
+        }
+    }
+}
+
+
+
+.dropdown-menu { z-index: 1051; }
+// Links carry the brand blue (was a neutral grey #aaa). colors-light.scss darkens it for light mode.
+a { color: var(--am-blue-66); }
+
+.p-tree-empty-message {
+    position: absolute;
+    width: 100%;
+    text-align: center;
+    padding-top: 20px;
+}
+
+.json-key {
+    color: var(--am-violet-57);
+}
+
+.json-val {
+    color: var(--am-green-44);
+}
+
+#svgContainerId {
+    svg {
+        height: calc(100vh - 84px);
+        width: calc(100vw - 20px);
+    }
+    rect, text { cursor: grab; }
+}
+
+.p-datatable-header { padding: 0 !important; }
+
+.width-300 { width: 300px; }
+.width-50p { width: 50%; }
+
+.p-datatable.p-datatable-hoverable-rows .p-datatable-tbody>tr:not(.p-highlight):hover {
+    background: none !important;
+    color: inherit !important;
+}
+
+.hook-count-cell .hook-add-icon { opacity: 0; font-size: 10px; transition: opacity 0.15s; }
+tr:hover .hook-count-cell .hook-add-icon { opacity: 1; }
+
+p-radioButton.inline-small-radio {
+    .p-radiobutton-label { margin-bottom: 0 !important; }
+}
+
+.word-break-all { word-break: break-all; }
+// What a splitter panel holds can not be wider than the panel: wide content scrolls inside, it never covers the divider.
+.p-splitter-panel > * { min-width: 0; }
+// A splitter inside a splitter panel brings a second 1px border: its panels started 1px lower than the panel beside them.
+// (`!important` + the longer selector: the theme sets that border with `!important` in both themes.)
+.p-splitter .p-splitter-panel > p-splitter > .p-splitter { border: 0 !important; }
+div.p-datepicker.p-component { z-index: 1052 !important; }
+p-calendar.w-100 {
+    span.p-calendar {
+        width: 100%;
+        // Match the brand navy .form-control fill (was a flat grey #464646).
+        input { background-color: var(--am-slate-16); }
+    }
+}
+html.LIGHT p-calendar.w-100 span.p-calendar input { background-color: var(--am-slate-100); }
+
+
+p-calendar.form-control-sm {
+    padding-left: 0;
+    input, button {
+        height: calc(1.5em + 0.5rem + 2px);
+        padding: 0.25rem 0.5rem;
+        font-size: 0.8203125rem;
+        line-height: 1.5;
+        border-radius: 0.2rem;
+    }
+    input {
+        border-top-right-radius: 0;
+        border-bottom-right-radius: 0;
+    }
+    button {
+        border-top-left-radius: 0;
+        border-bottom-left-radius: 0;
+    }
+}
+
+#id_api_maker_deploy_file_upload {
+    .p-fileupload-content {
+        padding: 10px 0;
+        text-align: left;
+
+        .p-fileupload-row {
+            div:nth-of-type(1) { display: none; }
+            div:nth-of-type(2) { width: 75%; padding: 0 0 0 10px; }
+            div:nth-of-type(3) { padding: 0; text-align: center; }
+            div:nth-of-type(4) { padding: 0 10px 0 0; width: 74px; }
+        }
+    }
+}
+
+p-dropdown .fix-height-issue { height: 29px; }
+.grid-pill-custom-api { font-size: x-small; padding: 2px 5px; border-radius: 3px; }
+.width-160 { width: 160px; }
+.custom-dropdown-panel { width: 400px; }
+
+// ── Table viewer (iframe-based grid) ─────────────────────────────────────────
+// Fullscreen-zoom toggle button — absolutely positioned inside the container
+.tv-zoom-toolbar {
+    position: absolute;
+    top: 4px;
+    right: 0;
+    z-index: 10;
+    pointer-events: auto;
+}
+
+.tv-zoom-btn {
+    width: 2rem;
+    height: 22px;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .28);
+    border-radius: 3px;
+    // Brand navy surface (matches the table-viewer's own toolbar buttons and
+    // the app's brand panels) instead of a flat grey that clashed.
+    background: var(--am-slate-24);
+    color: var(--am-slate-95);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    font-size: 12px;
+
+    &:hover {
+        background: rgba(var(--am-blue-35-rgb), .55);
+        border-color: rgba(var(--am-blue-66-rgb), .5);
+        color: var(--am-slate-100);
+        transform: translateY(-1px);
+    }
+
+    &:focus {
+        outline: none;
+        box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-35-rgb), .35);
+    }
+}
+
+// LIGHT theme — brand light surface (matches the app light theme), so the zoom
+// button no longer stays dark grey over the light table viewer.
+html.LIGHT .tv-zoom-btn {
+    background: var(--am-slate-95);
+    border-color: rgba(var(--am-blue-35-rgb), .3);
+    color: var(--am-slate-16);
+
+    &:hover {
+        background: var(--am-slate-96);
+        border-color: rgba(var(--am-blue-35-rgb), .5);
+        color: var(--am-blue-35);
+    }
+}
+
+// Zoomed state: shell covers entire viewport; toolbar stays absolutely positioned
+// inside the fixed shell so it anchors to the viewport corner.
+.table-viewer-shell--zoomed {
+    position: fixed !important;
+    inset: 0;
+    width: 100%;
+    height: 100% !important;
+    max-height: 100%;
+    z-index: 1080;
+    overflow: hidden;
+
+    .tv-zoom-toolbar {
+        top: 4px;
+        right: 0;
+    }
+
+    iframe {
+        width: 100%;
+        height: 100%;
+    }
+}
+
+.table-viewer-loader {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    // Brand navy surface (matches the table-viewer's own background + the
+    // Monaco editor loader), instead of a flat grey.
+    background: rgba(var(--am-slate-10-rgb), .9);
+    z-index: 10;
+    pointer-events: none;
+
+    &__spinner {
+        width: 28px;
+        height: 28px;
+        border: 3px solid rgba(var(--am-blue-66-rgb), .18);
+        border-top-color: var(--am-blue-66);
+        border-radius: 50%;
+        animation: table-viewer-spin 0.7s linear infinite;
+    }
+}
+
+// LIGHT theme — cool-white surface + brand-blue spinner (matches the
+// table-viewer light background).
+html.LIGHT .table-viewer-loader {
+    background: rgba(var(--am-slate-100-rgb), .9);
+
+    .table-viewer-loader__spinner {
+        border: 3px solid rgba(var(--am-blue-35-rgb), .18);
+        border-top-color: var(--am-blue-35);
+    }
+}
+
+@keyframes table-viewer-spin { to { transform: rotate(360deg); } }
+
+// Chart loading mask (index-maker scanning-period analysis) — brand card surface in
+// both themes, instead of the flat grey #303030 it carried inline.
+.chart-loading-mask { background-color: var(--am-slate-12); }
+html.LIGHT .chart-loading-mask { background-color: var(--am-slate-100); }
+
+// Brand hero background for dashboard pages (same as the auth/login screen):
+// blue (top-left) -> dark navy -> green (bottom-right) with faint diagonal light streaks.
+// Applied to each dashboard route's host element so it sits behind all dashboard content.
+app-dash-root,
+app-am-welcome,
+app-dash-summary,
+app-dash-dev,
+app-redis-dashboard {
+    display: block;
+    position: relative;
+    min-height: calc(100vh - 44px);
+    background-color: var(--am-slate-05);
+    background-image:
+        var(--am-grad-canvas-streaks),
+        var(--am-grad-canvas-glow-green),
+        var(--am-grad-canvas-glow-blue),
+        var(--am-grad-canvas);
+    background-repeat: no-repeat;
+    background-attachment: fixed;
+}
+/* square-box grid over the dashboard host gradients (the global body grid is hidden behind them) */
+app-dash-root::before,
+app-am-welcome::before,
+app-dash-summary::before,
+app-dash-dev::before,
+app-redis-dashboard::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background-image:
+        var(--am-grad-grid-x),
+        var(--am-grad-grid-y);
+    background-size: 56px 56px;
+    -webkit-mask-image: var(--am-grad-grid-fade);
+    mask-image: var(--am-grad-grid-fade);
+}
+/* LIGHT theme: light brand gradient + grid for the dashboard hosts */
+html.LIGHT {
+    app-dash-root, app-am-welcome, app-dash-summary, app-dash-dev, app-redis-dashboard {
+        background-color: var(--am-slate-95);
+        background-image:
+            repeating-linear-gradient(135deg, transparent 0 140px, rgba(var(--am-blue-35-rgb), .02) 140px 141px, transparent 141px 320px),
+            var(--am-grad-canvas-glow-green),
+            var(--am-grad-canvas-glow-blue),
+            var(--am-grad-canvas);
+    }
+    app-dash-root::before, app-am-welcome::before, app-dash-summary::before,
+    app-dash-dev::before, app-redis-dashboard::before {
+        background-image:
+            linear-gradient(to right, rgba(var(--am-blue-35-rgb), .08) 1px, transparent 1px),
+            linear-gradient(to bottom, rgba(var(--am-blue-35-rgb), .08) 1px, transparent 1px);
+    }
+}
+
+/* ---- PrimeNG p-toast: brand-tinted glassy notifications (New UI standard) ---- */
+.p-toast .p-toast-message {
+    background: rgba(var(--am-slate-12-rgb), .55) !important;
+    backdrop-filter: blur(12px) saturate(140%);
+    -webkit-backdrop-filter: blur(12px) saturate(140%);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .3) !important;
+    border-radius: 10px !important; // theme.css sets 4px on the same selector
+    box-shadow: 0 8px 28px rgba(var(--am-slate-00-rgb), .45) !important;
+    color: var(--am-slate-95) !important;
+}
+.p-toast .p-toast-message .p-toast-message-content { color: var(--am-slate-95) !important; align-items: center; }
+.p-toast .p-toast-summary { color: var(--am-slate-100) !important; }
+.p-toast .p-toast-detail { color: var(--am-slate-95) !important; }
+.p-toast .p-toast-message-icon,
+.p-toast .p-toast-icon-close { color: var(--am-slate-100) !important; }
+.p-toast .p-toast-icon-close:hover { background: rgba(var(--am-blue-66-rgb), .14) !important; }
+/* per-severity accent: brand info/success + semantic warning/error, glassy */
+.p-toast .p-toast-message-info { background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .3) 0%, rgba(var(--am-slate-12-rgb), 0) 70%) !important; border-color: rgba(var(--am-blue-66-rgb), .45) !important; }
+.p-toast .p-toast-message-success { background-image: linear-gradient(135deg, rgba(var(--am-green-27-rgb), .3) 0%, rgba(var(--am-slate-12-rgb), 0) 70%) !important; border-color: rgba(var(--am-green-44-rgb), .45) !important; }
+.p-toast .p-toast-message-warn { background-image: linear-gradient(135deg, rgba(var(--am-amber-69-rgb), .25) 0%, rgba(var(--am-slate-12-rgb), 0) 70%) !important; border-color: rgba(var(--am-amber-69-rgb), .45) !important; }
+.p-toast .p-toast-message-error { background-image: linear-gradient(135deg, rgba(var(--am-red-65-rgb), .25) 0%, rgba(var(--am-slate-12-rgb), 0) 70%) !important; border-color: rgba(var(--am-red-65-rgb), .5) !important; }
+
+
+.p-datatable .p-datatable-thead>tr>th { border: none !important; }
+
+/* Icon-only buttons: keep the per-action icon colour from btn-outline-*,
+   but drop the outlined box (no border / background / shadow). The icon still
+   inherits the variant's colour, and hover just brightens the icon. */
+.btn-icon-only {
+    border: none !important;
+    background: transparent !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    // Fixed square box + centered icon so every button is exactly the same
+    // size regardless of the glyph's intrinsic height (fa-plus / fa-save are
+    // taller than fa-minus / fa-check, which otherwise stretched the box).
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0 !important;
+    line-height: 1 !important;
+    vertical-align: middle;
+
+    i.fa, i.fas, i.far, i.fab {
+        font-size: 13px;
+        line-height: 1;
+    }
+
+    &:hover, &:focus, &:active {
+        border: none !important;
+        background: transparent !important;
+        background-image: none !important;
+        box-shadow: none !important;
+    }
+
+    &:disabled, &.disabled { opacity: 0.4; }
+}
+
+/* Keep the icon its variant colour on hover instead of the filled-state white
+   that btn-outline-*:hover applies. Doubled class (.btn-icon-only.btn-outline-*)
+   raises specificity above that global rule regardless of bundle load order. */
+.btn-icon-only.btn-outline-danger,
+.btn-icon-only.btn-outline-secondary,
+.btn-icon-only.btn-outline-success,
+.btn-icon-only.btn-outline-info,
+.btn-icon-only.btn-outline-primary,
+.btn-icon-only.btn-outline-light {
+    &:hover, &:focus, &:active {
+        i.fa, i.fas, i.far, i.fab { color: inherit !important; filter: brightness(1.3); }
+    }
+}
+// Shared grid / tree design system — see grids.scss for the rules it enforces.
+@import "grids";
+// Custom APIs grid and tree : how they adapt to a narrow card — see custom-api-views.scss.
+@import "custom-api-views";
+// Shared dialog design system (what sits inside a modal) — see modals.scss for the rules it enforces.
+@import "modals";
+
+// The appearance a person chose : its fonts and its flat colours (nothing changes until the page sets them).
+@import "appearance";

@@ -1,0 +1,31 @@
+<div class="ex-ring" #ring data-tour-ui hidden aria-hidden="true"></div>
+
+<button *ngFor="let one of marks; let n = index; trackBy: trackByIndex" type="button" class="ex-mark" data-tour-ui data-test="tour-mark"
+        [class.is-on]="n === at" [style.top.px]="one.top" [style.left.px]="one.left" [attr.aria-label]="'Control ' + (n + 1) + ' : ' + one.title" (click)="go(n)">{{ n + 1 }}</button>
+
+<section class="ex-card" data-tour-ui data-test="tour-explain" role="region" aria-label="Explain this page">
+    <header class="ex-head">
+        <span class="ex-head__ico"><i class="fas fa-crosshairs"></i></span>
+        <span class="ex-head__where">Explain this page<ng-container *ngIf="marks.length"> · {{ at + 1 }} of {{ marks.length }}</ng-container></span>
+        <button type="button" class="ex-icon" aria-label="End Explain mode" data-test="tour-explain-close" (click)="stop()"><i class="fas fa-times"></i></button>
+    </header>
+    <div class="ex-body">
+        <p class="ex-about" *ngIf="about && at === 0">{{ about }}</p>
+        <ng-container *ngIf="mark">
+            <div class="ex-title" data-test="tour-explain-title">{{ mark.title }}</div>
+            <p class="ex-say" *ngIf="mark.say !== mark.title" data-test="tour-explain-say">{{ mark.say }}</p>
+        </ng-container>
+        <p class="ex-say" *ngIf="!marks.length">Nothing to explain here yet.</p>
+        <div class="ex-more" *ngIf="video || docs" data-test="tour-explain-more">
+            <span>Learn more about this page :</span>
+            <a *ngIf="video" target="_blank" rel="noopener" [href]="videoUrl(video.slug)"><i class="fab fa-youtube fa-fw"></i> Watch {{ lengthOf(video.seconds) }}</a>
+            <a *ngIf="docs" target="_blank" rel="noopener" [href]="docsUrl(docs)"><i class="fas fa-book-open fa-fw"></i> Docs</a>
+        </div>
+        <div class="ex-foot">
+            <span class="ex-keys" aria-hidden="true"><kbd>←</kbd><kbd>→</kbd> walk · <kbd>esc</kbd> end</span>
+            <span class="ex-foot__space"></span>
+            <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Back" [disabled]="!marks.length" (click)="back()"><i class="fas fa-arrow-left"></i></button>
+            <button type="button" class="btn btn-success btn-sm" data-test="tour-explain-next" [disabled]="!marks.length" (click)="next()">Next</button>
+        </div>
+    </div>
+</section>

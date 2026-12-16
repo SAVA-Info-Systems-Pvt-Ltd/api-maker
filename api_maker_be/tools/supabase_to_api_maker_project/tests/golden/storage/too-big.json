@@ -1,0 +1,10 @@
+{
+  "data": null,
+  "error": {
+    "code": "EntityTooLarge",
+    "message": "The object exceeded the maximum allowed size",
+    "name": "StorageApiError",
+    "status": 400,
+    "statusCode": "413"
+  }
+}

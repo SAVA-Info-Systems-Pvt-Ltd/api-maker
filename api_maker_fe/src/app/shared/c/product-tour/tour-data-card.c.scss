@@ -1,0 +1,135 @@
+// The card of the tour data : with the groups, notes and actions of the clean start card (tour-clean-card.c.scss).
+
+.td-wait {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--dlg-text-2);
+    font-size: .82rem;
+}
+
+.td-where {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.td-field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+
+    > span {
+        color: var(--dlg-text-3);
+        font-size: .76rem;
+    }
+}
+
+.td-one {
+    margin: 0;
+    color: var(--dlg-text-2);
+
+    b { color: var(--dlg-text); }
+}
+
+.td-tables {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 12px;
+    margin: 0;
+    padding: 0;
+    font-size: .82rem;
+    list-style: none;
+
+    li {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+    }
+
+    &__n {
+        min-width: 22px;
+        color: var(--dlg-text);
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        white-space: nowrap;
+    }
+
+    &__name {
+        overflow: hidden;
+        color: var(--dlg-text-2);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__rel {
+        color: var(--dlg-accent);
+        font-size: .7rem;
+    }
+}
+
+.td-notes,
+.td-tries {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin: 0;
+    padding: 0;
+    font-size: .8rem;
+    line-height: 1.4;
+    list-style: none;
+
+    li {
+        display: flex;
+        gap: 7px;
+    }
+
+    i {
+        flex: none;
+        margin-top: 3px;
+        font-size: .72rem;
+    }
+}
+
+.td-notes {
+    color: var(--dlg-text-2);
+
+    i { color: var(--dlg-accent); }
+}
+
+.td-tries {
+    color: var(--dlg-text-3);
+
+    i { color: var(--dlg-ok); }
+}
+
+.td-found {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    font-size: .82rem;
+    list-style: none;
+
+    li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 10px;
+    }
+
+    &__where {
+        color: var(--dlg-text-2);
+
+        b { color: var(--dlg-text); }
+    }
+
+    &__what {
+        flex: 1 1 auto;
+        color: var(--dlg-text-3);
+    }
+}

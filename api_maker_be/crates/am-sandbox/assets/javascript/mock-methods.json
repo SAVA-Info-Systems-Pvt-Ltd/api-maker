@@ -1,0 +1,226 @@
+[
+ {
+  "id": "SCHEMA_GET_ALL",
+  "name": "g.sys.db.getAll"
+ },
+ {
+  "id": "SCHEMA_GET_ALL_STREAM",
+  "name": "g.sys.db.getAllByStream"
+ },
+ {
+  "id": "SCHEMA_POST_QUERY",
+  "name": "g.sys.db.query"
+ },
+ {
+  "id": "SCHEMA_POST_QUERY_STREAM",
+  "name": "g.sys.db.queryByStream"
+ },
+ {
+  "id": "SCHEMA_GET_BY_ID",
+  "name": "g.sys.db.getById"
+ },
+ {
+  "id": "SCHEMA_POST_BULK_INSERT",
+  "name": "g.sys.db.saveSingleOrMultiple"
+ },
+ {
+  "id": "SCHEMA_MASTER_SAVE",
+  "name": "g.sys.db.masterSave"
+ },
+ {
+  "id": "SCHEMA_ARRAY_OPERATIONS",
+  "name": "g.sys.db.arrayOperations"
+ },
+ {
+  "id": "SCHEMA_PUT_UPDATE_BY_ID",
+  "name": "g.sys.db.updateById"
+ },
+ {
+  "id": "SCHEMA_UPDATE_MANY",
+  "name": "g.sys.db.updateMany"
+ },
+ {
+  "id": "SCHEMA_PUT_REPLACE_BY_ID",
+  "name": "g.sys.db.replaceById"
+ },
+ {
+  "id": "SCHEMA_DEL_DELETE_BY_ID",
+  "name": "g.sys.db.removeById"
+ },
+ {
+  "id": "SCHEMA_POST_QUERY_DELETE",
+  "name": "g.sys.db.removeByQuery"
+ },
+ {
+  "id": "SCHEMA_POST_AGGREGATE",
+  "name": "g.sys.db.aggregate"
+ },
+ {
+  "id": "SCHEMA_POST_COUNT",
+  "name": "g.sys.db.count"
+ },
+ {
+  "id": "SCHEMA_GET_DISTINCT",
+  "name": "g.sys.db.distinct"
+ },
+ {
+  "id": "SCHEMA_POST_DISTINCT_QUERY",
+  "name": "g.sys.db.distinctQuery"
+ },
+ {
+  "id": "GEN_GET_ALL",
+  "name": "g.sys.db.gen.getAllGen"
+ },
+ {
+  "id": "GEN_GET_ALL_STREAM",
+  "name": "g.sys.db.gen.getAllByStreamGen"
+ },
+ {
+  "id": "GEN_POST_QUERY",
+  "name": "g.sys.db.gen.queryGen"
+ },
+ {
+  "id": "GEN_POST_QUERY_STREAM",
+  "name": "g.sys.db.gen.queryByStreamGen"
+ },
+ {
+  "id": "GEN_GET_BY_ID",
+  "name": "g.sys.db.gen.getByIdGen"
+ },
+ {
+  "id": "GEN_POST_BULK_INSERT",
+  "name": "g.sys.db.gen.saveSingleOrMultipleGen"
+ },
+ {
+  "id": "GEN_MASTER_SAVE",
+  "name": "g.sys.db.gen.masterSaveGen"
+ },
+ {
+  "id": "GEN_ARRAY_OPERATIONS",
+  "name": "g.sys.db.gen.arrayOperationsGen"
+ },
+ {
+  "id": "GEN_PUT_UPDATE_BY_ID",
+  "name": "g.sys.db.gen.updateByIdGen"
+ },
+ {
+  "id": "GEN_UPDATE_MANY",
+  "name": "g.sys.db.gen.updateManyGen"
+ },
+ {
+  "id": "GEN_PUT_REPLACE_BY_ID",
+  "name": "g.sys.db.gen.replaceByIdGen"
+ },
+ {
+  "id": "GEN_DEL_DELETE_BY_ID",
+  "name": "g.sys.db.gen.removeByIdGen"
+ },
+ {
+  "id": "GEN_POST_QUERY_DELETE",
+  "name": "g.sys.db.gen.removeByQueryGen"
+ },
+ {
+  "id": "GEN_POST_AGGREGATE",
+  "name": "g.sys.db.gen.aggregateGen"
+ },
+ {
+  "id": "GEN_POST_COUNT",
+  "name": "g.sys.db.gen.countGen"
+ },
+ {
+  "id": "GEN_GET_DISTINCT",
+  "name": "g.sys.db.gen.distinctGen"
+ },
+ {
+  "id": "GEN_POST_DISTINCT_QUERY",
+  "name": "g.sys.db.gen.distinctQueryGen"
+ },
+ {
+  "id": "ENCRYPT_DATA",
+  "name": "g.sys.system.encrypt"
+ },
+ {
+  "id": "DECRYPT_DATA",
+  "name": "g.sys.system.decrypt"
+ },
+ {
+  "id": "HASH_DATA",
+  "name": "g.sys.system.hash"
+ },
+ {
+  "id": "GET_SECRET",
+  "name": "g.sys.system.getSecret"
+ },
+ {
+  "id": "CALL_EXTERNAL_API",
+  "name": "g.sys.system.callExternalApi"
+ },
+ {
+  "id": "GET_TOKEN",
+  "name": "g.sys.system.getToken"
+ },
+ {
+  "id": "EXECUTE_PLAIN_QUERY",
+  "name": "g.sys.system.executeQuery"
+ },
+ {
+  "id": "GET_TABLE_META",
+  "name": "g.sys.system.getTableMeta"
+ },
+ {
+  "id": "CREATE_INDEXES",
+  "name": "g.sys.system.createIndexes"
+ },
+ {
+  "id": "DROP_INDEXES",
+  "name": "g.sys.system.dropIndexes"
+ },
+ {
+  "id": "GET_INDEXES",
+  "name": "g.sys.system.getIndexes"
+ },
+ {
+  "id": "EMIT_EVENT",
+  "name": "g.sys.system.emitEvent"
+ },
+ {
+  "id": "EMIT_EVENT_WS",
+  "name": "g.sys.system.emitEventWS"
+ },
+ {
+  "id": "IS_VALID_DATA_FOR_TABLE",
+  "name": "g.sys.system.isValidDataForTable"
+ },
+ {
+  "id": "IS_VALID_DATA_FOR_CUSTOM_API",
+  "name": "g.sys.system.isValidDataForCustomAPI"
+ },
+ {
+  "id": "IS_VALID_CONNECTION_STRING",
+  "name": "g.sys.system.isValidConnectionString"
+ },
+ {
+  "id": "GET_REDIS_KEY",
+  "name": "g.sys.cache.getKey"
+ },
+ {
+  "id": "SET_REDIS_KEY",
+  "name": "g.sys.cache.setKey"
+ },
+ {
+  "id": "REMOVE_REDIS_KEY",
+  "name": "g.sys.cache.removeKey"
+ },
+ {
+  "id": "RESET_REDIS_CACHE_DB",
+  "name": "g.sys.cache.resetCacheDB"
+ },
+ {
+  "id": "RESET_REDIS_CACHE_CUSTOM_APIS",
+  "name": "g.sys.cache.resetCacheCustomApis"
+ },
+ {
+  "id": "RESET_REDIS_CACHE_SYSTEM_APIS",
+  "name": "g.sys.cache.resetCacheSystemApis"
+ }
+]

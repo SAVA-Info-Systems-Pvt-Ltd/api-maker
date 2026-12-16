@@ -1,0 +1,67 @@
+<div aria-hidden="true" aria-labelledby="idCollectionsFormTitle" class="modal" id="idCollectionsForm" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+
+                <span id="idCollectionsFormTitle">
+                    <ng-container *ngIf="data.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add Collection</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.VIEW"><i class="far fa-eye text-info fa-fw mr-1"></i> View Collection</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.EDIT"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Collection</ng-container>
+                </span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- which collection, and where it lives : the name follows the form as it is typed -->
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-table"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">
+                            <span class="dlg-hero__name" [class.dlg-hero__name--empty]="!form.get('name').value">{{ form.get('name').value || 'New collection' }}</span>
+                            <span *ngIf="data.mode === EFormMode.VIEW" class="dlg-pill"><i class="fas fa-lock"></i> Read only</span>
+                        </div>
+                        <div class="dlg-hero__sub">
+                            <span class="dlg-trail">
+                                <span pTooltip="Instance" tooltipPosition="bottom">{{ eventCenterS.instance.selectedInstances.value?.[0]?.name }}</span>
+                                <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                                <span pTooltip="Database" tooltipPosition="bottom">{{ eventCenterS.database.selectedDatabases.value?.[0]?.db }}</span>
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                <form [formGroup]="form" class="dlg-form dlg-form--short" [class.is-view]="data.mode === EFormMode.VIEW" autocomplete="off">
+
+                    <!-- name -->
+                    <div class="dlg-row">
+                        <label class="dlg-label" for="idCollectionsFormName">Name <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm" formControlName="name" id="idCollectionsFormName" name="name" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide name" data-dlg-focus/>
+                            <small class="dlg-hint dlg-hint--error">Name is required.</small>
+                            <small *ngIf="data.mode === EFormMode.ADD" class="dlg-hint">The collection or table name on the database server.</small>
+                            <small *ngIf="data.mode === EFormMode.EDIT" class="dlg-hint dlg-hint--warn">
+                                <i class="fas fa-exclamation-triangle fa-fw"></i> It is renamed on the database server too.
+                            </small>
+                        </div>
+                    </div>
+
+                </form>
+            </div>
+            <div class="modal-footer">
+                <app-dlg-status [form]="form" [mode]="data.mode" [labels]="{ name: 'Name' }"></app-dlg-status>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button *ngIf="data.mode !== EFormMode.VIEW" (click)="save()" [disabled]="form.invalid" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default>
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="data.mode === EFormMode.ADD">Save Collection</span>
+                    <span *ngIf="data.mode ===  EFormMode.EDIT">Update Collection</span>
+                </button>
+
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

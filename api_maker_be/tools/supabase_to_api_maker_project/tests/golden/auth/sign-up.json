@@ -1,0 +1,48 @@
+{
+  "session": null,
+  "user": {
+    "app_metadata": {
+      "provider": "email",
+      "providers": [
+        "email"
+      ]
+    },
+    "aud": "authenticated",
+    "confirmation_sent_at": "<time>",
+    "created_at": "<time>",
+    "email": "frank@example.com",
+    "id": "<uuid:1>",
+    "identities": [
+      {
+        "created_at": "<time>",
+        "email": "frank@example.com",
+        "id": "<uuid:1>",
+        "identity_data": {
+          "email": "frank@example.com",
+          "email_verified": false,
+          "full_name": "Frank Fox",
+          "phone_verified": false,
+          "sub": "<uuid:1>",
+          "username": "frank"
+        },
+        "identity_id": "<uuid:2>",
+        "last_sign_in_at": "<time>",
+        "provider": "email",
+        "updated_at": "<time>",
+        "user_id": "<uuid:1>"
+      }
+    ],
+    "is_anonymous": false,
+    "phone": "",
+    "role": "authenticated",
+    "updated_at": "<time>",
+    "user_metadata": {
+      "email": "frank@example.com",
+      "email_verified": false,
+      "full_name": "Frank Fox",
+      "phone_verified": false,
+      "sub": "<uuid:1>",
+      "username": "frank"
+    }
+  }
+}

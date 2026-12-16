@@ -1,0 +1,383 @@
+<div class="sb-page" #page>
+    <!-- What the page is, its tabs, what changed, and its actions -->
+    <div class="sb-bar" #bar>
+        <div class="sb-bar-title">
+            <i class="fas fa-cubes"></i>
+            <span>Sandbox settings</span>
+        </div>
+        <!-- The tabs : each one stays made while another one is shown, so nothing it holds is lost -->
+        <div class="dlg-seg dlg-seg--tabs sb-tabs" role="tablist" aria-label="Parts of the sandbox settings">
+            <button *ngFor="let item of tabs" type="button" class="dlg-seg__btn" role="tab" [id]="'sb-tab-' + item.key" [attr.aria-controls]="'sb-pane-' + item.key"
+                    [class.is-on]="tab === item.key" [attr.aria-selected]="tab === item.key" [attr.data-test]="'sb-tab-' + item.key" (click)="chooseTab(item.key)">
+                <i class="fas fa-fw" [ngClass]="item.icon"></i> {{ item.label }}
+                <span *ngIf="item.key === 'images' && imagesState" class="sb-dot" [attr.data-state]="imagesState"
+                      [title]="imagesState === 'failed' ? 'A build failed on a server' : 'An image is being built'"></span>
+                <span *ngIf="item.key === 'origins' && originCount" class="dlg-seg__count"
+                      [title]="originCount + ' origin' + (originCount === 1 ? '' : 's') + ' allowed : every other origin is refused'">{{ originCount }}</span>
+                <i *ngIf="dirtyTab(item.key)" class="fas fa-pen sb-tab-dirty" title="Unsaved changes" data-test="sb-tab-dirty"></i>
+            </button>
+        </div>
+        <span class="sb-fact" *ngIf="overview" [title]="'The server this page asked : ' + (overview.servers?.[overview.server]?.address || overview.server)">
+            <i class="fas fa-server"></i> {{ overview.servers?.[overview.server]?.name || overview.server }}
+        </span>
+        <span class="sb-fact is-warn" *ngIf="isDirty"><i class="fas fa-pen"></i> Unsaved changes</span>
+        <div class="sb-bar-tools">
+            <a [href]="docsUrl" target="_blank" class="mr-2" pTooltip="Documentation" tooltipPosition="bottom">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="sb-docs-logo" alt="Docs">
+            </a>
+            <app-git-history-btn class="align-middle mr-2" [noMargin]="true" [gitSyncType]="EGitSyncType.ADMIN_USER"
+                                 [itemId]="adminUserId" [name]="'Settings'" [tooltip]="'History of the settings'"
+                                 (reverted)="load()"></app-git-history-btn>
+            <button type="button" class="btn btn-outline-secondary btn-sm mr-1" (click)="load()" [disabled]="loading || saving" data-test="sb-refresh">
+                <i class="fas fa-sync-alt text-info fa-fw" [class.fa-spin]="loading"></i> Refresh
+            </button>
+            <button type="button" class="btn btn-success btn-sm" (click)="save()" [disabled]="loading || saving || !catalog" data-test="sb-save">
+                <i class="fas fa-fw" [ngClass]="saving ? 'fa-circle-notch fa-spin' : 'fa-save'"></i> Save
+            </button>
+        </div>
+    </div>
+
+    <div class="sb-empty" *ngIf="loading && !catalog">
+        <i class="fas fa-circle-notch fa-spin"></i> Reading the settings of the sandboxes…
+    </div>
+    <div class="sb-empty is-bad" *ngIf="loadError">
+        <div class="sb-empty-icon"><i class="fas fa-exclamation-triangle"></i></div>
+        <div class="sb-empty-title">The settings could not be read</div>
+        <div>{{ loadError }}</div>
+        <button type="button" class="btn btn-sm btn-outline-secondary mt-3" (click)="load()"><i class="fas fa-sync-alt fa-fw"></i> Try again</button>
+    </div>
+
+    <!-- ═══════════ Tab : Runtime & packages : the one language, JavaScript / TypeScript ═══════════ -->
+    <div class="sb-body" *ngIf="catalog && environment && !loadError" id="sb-pane-languages" role="tabpanel" aria-labelledby="sb-tab-languages"
+         [hidden]="tab !== 'languages'" data-test="sb-pane-languages">
+        <!-- ─────────── Where the code runs, and what it is given ─────────── -->
+        <div class="sb-main">
+            <div class="card sb-card">
+                <div class="card-header sb-head">
+                    <span class="sb-head-title">
+                        <app-code-logo class="sb-logo sb-logo--sm" [name]="family.language" [size]="18"></app-code-logo>
+                        {{ family.label }}
+                    </span>
+                    <span class="sb-state" [attr.data-state]="stateOf(selected)">
+                        <i class="fas" [ngClass]="{ 'fa-circle-notch fa-spin': stateOf(selected) === 'building', 'fa-check': stateOf(selected) === 'ready', 'fa-times': stateOf(selected) === 'failed', 'fa-minus': stateOf(selected) === 'none' || stateOf(selected) === 'unneeded' }"></i>
+                        {{ stateLabel(stateOf(selected)) }}
+                    </span>
+                    <span class="float-right cursor-pointer ml-auto" role="button" tabindex="0" (click)="restartSandboxes()" (keydown.enter)="restartSandboxes()"
+                          pTooltip="Start the sandboxes anew on every server" tooltipPosition="left" aria-label="Start the sandboxes anew" data-test="sb-restart">
+                        <i class="fas fa-redo-alt text-warning fa-fw"></i>
+                    </span>
+                </div>
+                <div class="card-body sb-section">
+                    <!-- Runtime -->
+                    <div class="sb-row" *ngIf="family.runtimes.length > 1">
+                        <div class="sb-row-label">Runtime
+                            <app-help-tip-c label="Help : runtime">
+                                Every piece of code can name its runtime. Code which names none runs on <b>{{ defaultRuntimeLabel }}</b>.
+                                Each runtime has its own version and Dockerfile; the packages are shared.
+                            </app-help-tip-c>
+                        </div>
+                        <div class="sb-row-value">
+                            <div class="btn-group btn-group-sm sb-segments" role="radiogroup" aria-label="Runtime">
+                                <button *ngFor="let item of family.runtimes" type="button" role="radio" class="btn sb-segment"
+                                        [ngClass]="item.name === environment.runtime ? 'btn-primary' : 'btn-outline-secondary'" [attr.aria-checked]="item.name === environment.runtime"
+                                        [title]="item.name === defaultRuntime[selected] ? 'Code which names no runtime runs on ' + item.label : 'The settings of ' + item.label"
+                                        (click)="chooseRuntime(item)">
+                                    <app-code-logo class="sb-runtime-logo" [name]="item.name" [size]="14"></app-code-logo>{{ item.label }} <i *ngIf="item.name === defaultRuntime[selected]" class="fas fa-star sb-default-mark" aria-label="default"></i>
+                                </button>
+                            </div>
+                            <button *ngIf="!isDefaultRuntime" type="button" class="btn btn-sm btn-outline-secondary sb-make-default" (click)="makeDefaultRuntime()">
+                                <i class="far fa-star text-warning fa-fw"></i> Use by default
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Version -->
+                    <div class="sb-row">
+                        <div class="sb-row-label">Version
+                            <app-help-tip-c label="Help : version">
+                                The released versions of its image<ng-container *ngIf="runtime.oldestVersion"> : {{ runtime.label }} {{ runtime.oldestVersion }} and later are supported</ng-container>. Without a choice, {{ runtime.defaultVersion }}.
+                            </app-help-tip-c>
+                        </div>
+                        <div class="sb-row-value">
+                            <!-- Only the versions API Maker runs the runtime in are offered : nothing else is typed here. -->
+                            <p-dropdown class="sb-version" styleClass="w-100" panelStyleClass="sb-dd-panel" [options]="versionChoices" optionLabel="label" optionValue="value"
+                                        [ngModel]="environment.version || null" (ngModelChange)="environment.version = $event || ''"
+                                        [placeholder]="'Default : ' + runtime.defaultVersion" [filter]="versionChoices.length > 8" filterBy="label" filterPlaceholder="Find a version"
+                                        [showClear]="true" [autoDisplayFirst]="false" appendTo="body" scrollHeight="264px" ariaLabel="Version"
+                                        emptyMessage="No version is listed" emptyFilterMessage="No such version"
+                                        (onShow)="loadRuntimeVersions(runtime.name)"></p-dropdown>
+                            <span class="sb-fact"><i class="fab fa-docker"></i> <b>{{ baseImage(selected) }}</b></span>
+                        </div>
+                    </div>
+
+                    <!-- The versions the native code of the runtime runs on, on the servers themselves -->
+                    <app-native-languages-c [runtime]="environment.runtime" [adminUserId]="adminUserId"></app-native-languages-c>
+                </div>
+            </div>
+
+            <!-- Packages -->
+            <div class="card sb-card">
+                <div class="card-header sb-head">
+                    <span class="sb-head-title"><i class="fas fa-box"></i> Packages</span>
+                    <span class="sb-count-chip">{{ activePackages(selected) }}</span>
+                    <span class="sb-head-note">from {{ registry?.label || runtime.registry }} · only these are installed</span>
+                </div>
+                <div class="card-body sb-section">
+                    <div class="sb-add">
+                        <div class="sb-search">
+                            <i class="fas fa-search"></i>
+                            <input class="form-control form-control-sm" [ngModel]="search.text" (ngModelChange)="searchChanged($event)"
+                                   (keydown.enter)="addPackage()" (keydown.escape)="closeSearch()" (blur)="loadPackageVersions(newPackage.name)"
+                                   [placeholder]="registry?.searches ? 'Search ' + registry.label : 'The exact name of the package'" spellcheck="false" autocomplete="off"
+                                   aria-label="Package">
+                            <div class="sb-found" *ngIf="search.open">
+                                <div class="sb-found-note" *ngIf="search.loading"><i class="fas fa-circle-notch fa-spin"></i> Asking {{ registry?.label }}…</div>
+                                <div class="sb-found-note is-bad" *ngIf="!search.loading && search.error">{{ search.error }}</div>
+                                <div class="sb-found-note" *ngIf="!search.loading && !search.error && !search.found.length">No package of that name.</div>
+                                <button type="button" class="sb-found-item" *ngFor="let found of search.found" (mousedown)="pickFound(found)">
+                                    <span class="sb-found-name">{{ found.name }}</span>
+                                    <span class="sb-found-version" *ngIf="found.version">{{ found.version }}</span>
+                                    <span class="sb-found-text" *ngIf="found.description">{{ found.description }}</span>
+                                </button>
+                            </div>
+                        </div>
+                        <!-- A version of the registry is picked, or a range is typed (^4.17, ~2.0 || ^3.0). -->
+                        <p-dropdown #newVersion class="sb-add-version" styleClass="w-100" panelStyleClass="sb-dd-panel" [options]="versionsOf(newPackage.name)" [(ngModel)]="newPackage.version"
+                                    [editable]="true" placeholder="Latest" appendTo="body" scrollHeight="264px" ariaLabel="Version" emptyMessage="Type a version, or leave it empty for the latest"
+                                    (onFocus)="loadPackageVersions(newPackage.name)" (onShow)="loadPackageVersions(newPackage.name)"
+                                    (keydown.enter)="addPackage(); newVersion.hide()"></p-dropdown>
+                        <button type="button" class="btn btn-sm btn-outline-success" (click)="addPackage()" [disabled]="!newPackage.name.trim()" data-test="sb-add-package">
+                            <i class="fas fa-plus fa-fw"></i> Add
+                        </button>
+                    </div>
+
+                    <div class="sb-frame">
+                        <p-table [value]="environment.packages" styleClass="p-datatable-striped g-table g-table--fixed sb-packages" data-test="sb-packages">
+                            <ng-template pTemplate="header">
+                                <tr>
+                                    <th class="text-center" style="width: 64px;">On</th>
+                                    <th>Name</th>
+                                    <th style="width: 34%;">Version</th>
+                                    <th class="g-col-tight" style="width: 44px;"></th>
+                                </tr>
+                            </ng-template>
+                            <ng-template pTemplate="body" let-item>
+                                <tr [class.sb-off]="!item.active" [attr.data-package]="item.name" data-test="sb-package-row">
+                                    <td class="text-center"><p-inputSwitch [(ngModel)]="item.active" [ariaLabel]="'Install ' + item.name"></p-inputSwitch></td>
+                                    <td><div class="g-cell"><span class="g-name sb-package-name" [title]="item.name">{{ item.name }}</span></div></td>
+                                    <td>
+                                        <p-dropdown class="sb-row-version" styleClass="w-100" panelStyleClass="sb-dd-panel" [options]="versionsOf(item.name)" [(ngModel)]="item.version"
+                                                    [editable]="true" placeholder="Latest" appendTo="body" scrollHeight="264px" [ariaLabel]="'Version of ' + item.name"
+                                                    emptyMessage="Type a version, or leave it empty for the latest"
+                                                    (onFocus)="loadPackageVersions(item.name)" (onShow)="loadPackageVersions(item.name)"></p-dropdown>
+                                    </td>
+                                    <td class="g-col-tight">
+                                        <div class="g-actions">
+                                            <button type="button" class="g-action g-action--danger" (click)="removePackage(item)" [attr.aria-label]="'Remove ' + item.name" pTooltip="Remove" tooltipPosition="left" data-test="sb-remove-package">
+                                                <i class="far fa-trash-alt fa-fw"></i>
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </ng-template>
+                            <ng-template pTemplate="emptymessage">
+                                <tr>
+                                    <td colspan="4"><div class="g-empty">No packages : the code has the standard library of {{ family.label }}.</div></td>
+                                </tr>
+                            </ng-template>
+                        </p-table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Dockerfile -->
+            <div class="card sb-card">
+                <div class="card-header sb-head">
+                    <span class="sb-head-title"><i class="fab fa-docker"></i> Dockerfile
+                        <app-help-tip-c label="Help : Dockerfile">
+                            <span class="sb-mono" ngNonBindable>{{AM_BASE_IMAGE}}</span>, <span class="sb-mono" ngNonBindable>{{AM_PACKAGES}}</span> and <span class="sb-mono" ngNonBindable>{{AM_RUNNER}}</span> are filled in.
+                            Add what your code needs from the system around them; the steps above the packages are built once.
+                        </app-help-tip-c>
+                    </span>
+                    <span class="sb-head-note">{{ customDockerfile[selected] ? 'your own' : 'the default one' }}</span>
+                    <span class="sb-switch ml-auto">
+                        <p-inputSwitch [ngModel]="customDockerfile[selected]" (ngModelChange)="toggleCustomDockerfile($event)" ariaLabel="Use my own Dockerfile"></p-inputSwitch>
+                        <span>Customize</span>
+                    </span>
+                </div>
+                <div class="card-body sb-section">
+                    <div class="sb-editor" *ngIf="customDockerfile[selected]">
+                        <app-monaco-editor (editorGenerated)="dockerEditorReady($event)" (editorBlur)="syncDockerfile()" [editorOptions]="dockerOptions"></app-monaco-editor>
+                    </div>
+                    <div class="sb-actions">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" (click)="previewDockerfile()" data-test="sb-final-dockerfile"><i class="fas fa-eye text-info fa-fw"></i> Final Dockerfile</button>
+                        <button type="button" class="btn btn-sm btn-outline-warning" *ngIf="customDockerfile[selected]" (click)="resetDockerfile()" data-test="sb-reset-dockerfile"><i class="fas fa-undo fa-fw"></i> Reset to default</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════════ Tab : Images and sandboxes, of every language : the whole width of the page ═══════════ -->
+    <div class="sb-pane" *ngIf="catalog && environment && !loadError" id="sb-pane-images" role="tabpanel" aria-labelledby="sb-tab-images"
+         [hidden]="tab !== 'images'" data-test="sb-pane-images">
+        <!-- The image of every language on each server, and its sandboxes there : a row for each, the server chosen in the filter -->
+        <div class="card sb-card" data-test="sb-images">
+            <div class="card-header sb-head">
+                <span class="sb-head-title"><i class="fas fa-network-wired"></i> Images and sandboxes</span>
+                <span *ngIf="imageRows.length" class="g-count" [pTooltip]="imageRows.length + ' images : a runtime on a server each'" tooltipPosition="right">{{ imageRows.length }}</span>
+                <span class="sb-head-note">of each runtime, on each server</span>
+                <span class="float-right cursor-pointer ml-auto" role="button" tabindex="0" (click)="loadOverview()" (keydown.enter)="loadOverview()"
+                      pTooltip="Ask the servers again" tooltipPosition="left" aria-label="Ask the servers again" data-test="sb-ask-again">
+                    <i class="fas fa-sync-alt text-info fa-fw"></i>
+                </span>
+            </div>
+            <div class="card-body p-0">
+                <p-table [value]="imageRows" [filters]="imageFilters" [rowTrackBy]="trackByKey" dataKey="key"
+                         styleClass="p-datatable-striped g-table g-table--fixed sb-images" [tableStyle]="{ 'min-width': '64rem' }">
+                    <ng-template pTemplate="header">
+                        <tr>
+                            <th>Runtime</th>
+                            <th style="width: 12%;">Base image</th>
+                            <th style="width: 15%;">Server</th>
+                            <th style="width: 11%;">Image</th>
+                            <th style="width: 9%;">Built</th>
+                            <th style="width: 25%;">Sandboxes</th>
+                            <th class="g-col-tight" style="width: 44px;"></th>
+                        </tr>
+                        <tr>
+                            <th><p-columnFilter type="text" field="language" matchMode="contains" [showMenu]="false" [showClearButton]="false" placeholder="Find a runtime"></p-columnFilter></th>
+                            <th><p-columnFilter type="text" field="baseImage" matchMode="contains" [showMenu]="false" [showClearButton]="false" placeholder="Find an image"></p-columnFilter></th>
+                            <th>
+                                <p-columnFilter field="serverId" matchMode="equals" [showMenu]="false" [showClearButton]="false">
+                                    <ng-template pTemplate="filter" let-value let-filter="filterCallback">
+                                        <p-dropdown class="sb-filter" [ngModel]="value" (onChange)="filter($event.value)" [options]="imageServerChoices" optionLabel="label" optionValue="value"
+                                                    placeholder="All servers" [showClear]="true" appendTo="body" styleClass="w-100" ariaLabel="Server" data-test="sb-images-server">
+                                            <ng-template let-choice pTemplate="item">
+                                                <span class="g-cell">
+                                                    <span class="g-dot" [ngClass]="choice.live ? 'g-dot--on' : 'g-dot--off'"></span>
+                                                    <span class="g-name">{{ choice.label }}</span>
+                                                    <span class="g-chip g-chip--info" *ngIf="choice.isThis">this server</span>
+                                                    <span class="g-chip g-chip--warn" *ngIf="!choice.live">not running now</span>
+                                                </span>
+                                            </ng-template>
+                                        </p-dropdown>
+                                    </ng-template>
+                                </p-columnFilter>
+                            </th>
+                            <th>
+                                <p-columnFilter field="state" matchMode="equals" [showMenu]="false" [showClearButton]="false">
+                                    <ng-template pTemplate="filter" let-value let-filter="filterCallback">
+                                        <p-dropdown class="sb-filter" [ngModel]="value" (onChange)="filter($event.value)" [options]="imageStateChoices" optionLabel="label" optionValue="value"
+                                                    placeholder="Any" [showClear]="true" appendTo="body" styleClass="w-100" ariaLabel="State of the image" data-test="sb-images-state">
+                                            <ng-template let-choice pTemplate="item">
+                                                <span class="g-cell"><span class="g-dot" [ngClass]="stateDot(choice.value)"></span><span class="g-name">{{ choice.label }}</span></span>
+                                            </ng-template>
+                                        </p-dropdown>
+                                    </ng-template>
+                                </p-columnFilter>
+                            </th>
+                            <th></th>
+                            <th></th>
+                            <th></th>
+                        </tr>
+                    </ng-template>
+                    <ng-template pTemplate="body" let-row>
+                        <tr [class.sb-shown]="isShown(row.environment)" [attr.data-key]="row.key" data-test="sb-image-row">
+                            <td>
+                                <div class="g-cell" [title]="row.environment.isDefault ? 'Code which names no runtime runs on ' + (row.runtimeLabel || row.label) : 'Code which names ' + row.runtimeLabel + ' runs on it'">
+                                    <app-code-logo class="sb-cell-logo" [name]="row.environment.runtime" [size]="16"></app-code-logo>
+                                    <span class="g-name sb-image-name">{{ row.runtimeLabel || row.label }}</span>
+                                    <i *ngIf="row.environment.isDefault" class="fas fa-star sb-default-mark" aria-label="default"></i>
+                                </div>
+                            </td>
+                            <td><div class="g-cell"><span class="g-mono g-sub" [title]="row.baseImage">{{ row.baseImage }}</span></div></td>
+                            <td>
+                                <div class="g-cell">
+                                    <span class="g-dot" [ngClass]="row.live ? 'g-dot--on' : 'g-dot--off'" [title]="row.live ? 'Running' : 'Not running now'"></span>
+                                    <span class="g-name" [title]="row.serverId">{{ row.serverName }}</span>
+                                    <span class="g-chip g-chip--info" *ngIf="row.isThisServer" data-test="sb-this-server">this server</span>
+                                    <span class="g-chip g-chip--warn" *ngIf="!row.live">not running now</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="g-cell" [title]="row.build?.error || row.build?.image || ''">
+                                    <span class="g-dot" [ngClass]="stateDot(row.state)"></span>
+                                    <span class="sb-image-state" [attr.data-state]="row.state" data-test="sb-image-state">{{ stateLabel(row.state) }}</span>
+                                </div>
+                            </td>
+                            <td><span class="g-date" [title]="builtTitle(row)">{{ builtText(row) }}</span></td>
+                            <td>
+                                <div class="g-meta sb-sandbox-facts" *ngIf="row.sandboxes?.length" [title]="sandboxesTitle(row)" data-test="sb-sandboxes">
+                                    <span class="g-meta-item g-meta-item--on"><i class="fas fa-layer-group"></i>{{ row.sandboxes.length }} sandbox{{ row.sandboxes.length === 1 ? '' : 'es' }}</span>
+                                    <span class="g-meta-item"><i class="fas fa-microchip"></i>{{ row.runners }} runner{{ row.runners === 1 ? '' : 's' }}</span>
+                                    <span class="g-meta-item" [class.g-meta-item--hooks]="row.running"><i class="fas fa-bolt"></i>{{ row.running }} running</span>
+                                    <span class="g-meta-item"><i class="far fa-clock"></i>up {{ duration(row.upSeconds) }}</span>
+                                    <span class="g-meta-item"><i class="fas fa-hourglass-half"></i>idle {{ duration(row.idleSeconds) }}</span>
+                                </div>
+                                <span class="g-sub" *ngIf="row.sandboxes && !row.sandboxes.length" data-test="sb-sandboxes">None running</span>
+                                <span class="g-dash" *ngIf="!row.sandboxes" title="The server did not say its sandboxes in time : ask the servers again">—</span>
+                            </td>
+                            <td class="g-col-tight">
+                                <div class="g-actions">
+                                    <span class="g-slot">
+                                        <button type="button" class="g-action" [class.g-action--danger]="row.state === 'failed'" *ngIf="row.build?.log || row.build?.error"
+                                                (click)="showBuildLog(row)" [attr.aria-label]="'Log of the build on ' + row.serverName" pTooltip="Log of the build" tooltipPosition="left"
+                                                data-test="sb-build-log">
+                                            <i class="fas fa-file-alt fa-fw"></i>
+                                        </button>
+                                    </span>
+                                </div>
+                            </td>
+                        </tr>
+                    </ng-template>
+                    <ng-template pTemplate="emptymessage">
+                        <tr>
+                            <td colspan="7">
+                                <div class="g-empty">{{ imageRows.length ? 'No image matches the filters.' : 'The servers did not say how their images stand : ask them again.' }}</div>
+                            </td>
+                        </tr>
+                    </ng-template>
+                </p-table>
+            </div>
+        </div>
+
+        <!-- The sandboxes on the servers : how many, how long an idle one stays, when they restart -->
+        <div class="card sb-card">
+            <div class="card-header sb-head">
+                <span class="sb-head-title"><i class="fas fa-layer-group"></i> Sandboxes</span>
+                <span class="sb-head-note">on every server, and on each one</span>
+            </div>
+            <div class="card-body sb-section">
+                <app-sandbox-capacity-c [capacity]="capacity" [overview]="overview" [(restart)]="autoRestartSeconds"></app-sandbox-capacity-c>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════════ Tab : Allowed Origins ═══════════ -->
+    <div class="sb-pane" *ngIf="catalog && environment && !loadError" id="sb-pane-origins" role="tabpanel" aria-labelledby="sb-tab-origins"
+         [hidden]="tab !== 'origins'" data-test="sb-pane-origins">
+        <allowed-origin-c #allowedOriginC (saveSettings)="save()" [allowedOrigins]="originRows"></allowed-origin-c>
+    </div>
+</div>
+
+<!-- A text to read : the final Dockerfile, the log of a build -->
+<div class="sb-reader-backdrop" *ngIf="reader" (click)="closeReader()">
+    <div class="modal-content sb-reader" role="dialog" aria-modal="true" [attr.aria-label]="reader.title" (click)="$event.stopPropagation()" (keydown.escape)="closeReader()">
+        <div class="modal-header sb-reader-head">
+            <span class="sb-reader-title"><i class="fas fa-file-alt text-info fa-fw mr-1"></i> {{ reader.title }}</span>
+            <button type="button" class="close" (click)="closeReader()" aria-label="Close">
+                <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+            </button>
+        </div>
+        <div class="modal-body sb-reader-body">
+            <div class="sb-reader-note" *ngIf="reader.note">{{ reader.note }}</div>
+            <div class="sb-reader-editor">
+                <app-monaco-editor (editorGenerated)="readerReady($event)" [editorOptions]="readerOptions"></app-monaco-editor>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-sm btn-secondary" (click)="closeReader()" data-test="sb-reader-close"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+        </div>
+    </div>
+</div>

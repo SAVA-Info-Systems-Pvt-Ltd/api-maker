@@ -1,0 +1,183 @@
+<div class="card shadow-sm sw-panel">
+    <!-- The actions which find no room in the header go into ⋮ (new folder first, then new file). -->
+    <div #head class="card-header sw-panel-head">
+        <span><i class="fas fa-folder-open text-warning fa-fw mr-1"></i> Files</span>
+        <span class="g-count" [pTooltip]="count() + ' files'" tooltipPosition="right">{{ count() }}</span>
+
+        <!-- hide the panel -->
+        <span class="float-right cursor-pointer ml-3" (click)="hide.emit()" [pTooltip]="'Hide the files (' + shortcut + ')'" tooltipPosition="bottom" data-test="ssr-files-hide">
+            <i class="fas fa-angle-double-left text-light fa-fw"></i>
+        </span>
+
+        <!-- secondary actions -->
+        <span class="float-right ml-3 dropdown g-more">
+            <span class="cursor-pointer" data-toggle="dropdown" pTooltip="More actions" tooltipPosition="bottom" data-test="ssr-files-more">
+                <i class="fas fa-ellipsis-v text-light fa-fw"></i>
+            </span>
+            <div class="dropdown-menu dropdown-menu-right">
+                <ng-container *ngIf="folded">
+                    <a *ngIf="folded > 1" class="dropdown-item" href="javascript:" (click)="startNew('file', folderOf(selectedNode))" data-test="ssr-new-file-item"><i class="fas fa-plus text-success"></i> New file</a>
+                    <a class="dropdown-item" href="javascript:" (click)="startNew('folder', folderOf(selectedNode))" data-test="ssr-new-folder-item"><i class="fas fa-folder-plus text-warning"></i> New folder</a>
+                </ng-container>
+                <a class="dropdown-item" href="javascript:" (click)="startNewFromTemplate()"><i class="fas fa-magic text-yellow"></i> New file from a template…</a>
+                <a class="dropdown-item" href="javascript:" (click)="chooseUpload('public')"><i class="fas fa-upload"></i> Upload into public/…</a>
+                <div class="dropdown-divider"></div>
+                <a class="dropdown-item" href="javascript:" (click)="reveal()" [class.disabled]="!current"><i class="fas fa-crosshairs"></i> Show the open file</a>
+                <a class="dropdown-item" href="javascript:" (click)="expandAll()"><i class="fas fa-expand-alt"></i> Expand all</a>
+                <a class="dropdown-item" href="javascript:" (click)="collapseAll()"><i class="fas fa-compress-alt"></i> Collapse all</a>
+                <a class="dropdown-item" href="javascript:" (click)="changed.emit()"><i class="fas fa-sync-alt"></i> Read the files again</a>
+            </div>
+        </span>
+
+        <!-- new file -->
+        <span *ngIf="folded < 2" class="float-right cursor-pointer ml-3" data-fold="1" (click)="startNew('file', folderOf(selectedNode))" pTooltip="New file" tooltipPosition="bottom" data-test="ssr-new-file">
+            <i class="fas fa-plus text-success fa-fw"></i>
+        </span>
+
+        <!-- new folder -->
+        <span *ngIf="folded < 1" class="float-right cursor-pointer ml-3" data-fold="0" (click)="startNew('folder', folderOf(selectedNode))" pTooltip="New folder" tooltipPosition="bottom" data-test="ssr-new-folder">
+            <i class="fas fa-folder-plus text-warning fa-fw"></i>
+        </span>
+    </div>
+
+    <div class="sw-files-search">
+        <i class="fas fa-search"></i>
+        <input type="search" [(ngModel)]="search" placeholder="Find a file" aria-label="Find a file">
+    </div>
+
+    <div #tree class="sw-tree" role="tree" tabindex="0" aria-label="The files of the website"
+         [class.drop-root]="dropFolder === ''" [class.is-busy]="busy"
+         (keydown)="keydown($event)" (contextmenu)="openMenu($event, null)"
+         (dragover)="dragOver($event, null)" (dragleave)="dragLeave($event)" (drop)="drop($event, null)">
+        <ng-container *ngTemplateOutlet="branch; context: { $implicit: shown, parent: '' }"></ng-container>
+        <div *ngIf="!shown.length && search.trim()" class="sw-tree-note">No file matches “{{ search.trim() }}”.</div>
+        <div class="sw-tree-tip">A double click opens a file. Drag files and folders onto a folder to move them ; files of your disk to upload them there. Right click for more.</div>
+    </div>
+</div>
+
+<!-- A level of the tree : the lines of the docs join each node to its folder. -->
+<ng-template #branch let-nodes let-parent="parent">
+    <ul class="sw-branch" role="group">
+        <!-- A new file or folder, its name being typed. -->
+        <li *ngIf="editing && editing.kind !== 'rename' && editing.parent === parent" class="sw-item">
+            <div class="sw-row is-editing">
+                <i class="sw-icon fas" [ngClass]="editing.kind === 'folder' ? 'fa-folder' : 'fa-file'"></i>
+                <input class="sw-name-input" [(ngModel)]="editing.value" (keydown)="editKey($event)" (blur)="editBlur()" (click)="$event.stopPropagation()"
+                       [placeholder]="editing.kind === 'folder' ? 'Name of the folder' : 'name.tsx'" [attr.aria-label]="editing.kind === 'folder' ? 'Name of the new folder' : 'Name of the new file'"
+                       spellcheck="false" autocomplete="off" data-test="ssr-name-input">
+            </div>
+            <div *ngIf="editingProblem" class="sw-name-problem">{{ editingProblem }}</div>
+        </li>
+
+        <li *ngFor="let node of nodes; trackBy: trackNode" class="sw-item" role="treeitem"
+            [class.on-path]="onPath(node)" [class.drop-into]="node.folder && dropFolder === node.path"
+            [attr.aria-expanded]="node.folder ? isOpen(node) : null" [attr.aria-selected]="selected === node.path">
+            <div class="sw-row" [attr.data-path]="node.path" [title]="node.path"
+                 [class.is-folder]="node.folder" [class.current]="current === node.path" [class.selected]="selected === node.path" [class.dragging]="dragging === node.path"
+                 [draggable]="canDrag(node)" (dragstart)="dragStart($event, node)" (dragend)="dragEnd()" (dragover)="dragOver($event, node)" (drop)="drop($event, node)"
+                 (click)="click(node)" (dblclick)="dblclick(node)" (contextmenu)="openMenu($event, node)">
+                <i class="sw-icon" [ngClass]="iconOf(node)"></i>
+                <ng-container *ngIf="editing?.kind === 'rename' && editing?.node?.path === node.path; else name">
+                    <input class="sw-name-input" [(ngModel)]="editing.value" (keydown)="editKey($event)" (blur)="editBlur()" (click)="$event.stopPropagation()"
+                           aria-label="The new name" spellcheck="false" autocomplete="off" data-test="ssr-name-input">
+                </ng-container>
+                <ng-template #name>
+                    <span class="sw-name">{{ node.name }}</span>
+                    <span *ngIf="node.empty" class="sw-tag" title="No file is in it yet : this browser keeps it until a file goes in (git keeps no empty folder).">empty</span>
+                    <span *ngIf="heavyOf(node) as heavy" class="sw-tag sw-tag--heavy" title="A large image : the pages which show it wait for it. Click it with the right button to compress it.">{{ heavy }}</span>
+                    <i *ngIf="node.file?.error" class="fas fa-exclamation-circle sw-bad" [title]="node.file?.error"></i>
+                    <span class="sw-row-tools" (dblclick)="$event.stopPropagation()">
+                        <button *ngIf="node.folder" class="sw-mini" type="button" title="New file here" (click)="$event.stopPropagation(); startNew('file', node.path)"><i class="fas fa-plus"></i></button>
+                        <button class="sw-mini" type="button" title="More" (click)="openMenuAt($event, node)"><i class="fas fa-ellipsis-h"></i></button>
+                    </span>
+                </ng-template>
+            </div>
+            <div *ngIf="editing?.kind === 'rename' && editing?.node?.path === node.path && editingProblem" class="sw-name-problem">{{ editingProblem }}</div>
+            <ng-container *ngIf="node.folder && isOpen(node)">
+                <ng-container *ngTemplateOutlet="branch; context: { $implicit: node.children, parent: node.path }"></ng-container>
+            </ng-container>
+        </li>
+    </ul>
+</ng-template>
+
+<input #upload type="file" multiple hidden (change)="uploadChosen($event)">
+
+<!-- The menu of a node, or of the root. -->
+<div *ngIf="menu" #menuBox class="sw-menu" role="menu" [style.left.px]="menu.x" [style.top.px]="menu.y" [style.visibility]="menu.placed ? 'visible' : 'hidden'" (click)="$event.stopPropagation()" (contextmenu)="$event.preventDefault()" data-test="ssr-file-menu">
+    <ng-container *ngIf="menu.node as node; else rootMenu">
+        <div class="sw-menu-title sw-mono" [title]="node.path">{{ node.path }}</div>
+        <ng-container *ngIf="!node.folder">
+            <button type="button" role="menuitem" (click)="menu = null; open.emit(node.path)"><i class="fas fa-code"></i> Open</button>
+            <button *ngIf="routeOf(node.path) as route" type="button" role="menuitem" (click)="showPreview(node)"><i class="fas fa-eye"></i> Preview <span class="sw-menu-hint sw-mono">{{ route }}</span></button>
+            <ng-container *ngIf="isImage(node)">
+                <button type="button" role="menuitem" (click)="compressAt(node.path, false)" data-test="ssr-compress-image"><i class="fas fa-compress-alt"></i> Resize &amp; compress… <span class="sw-menu-hint">{{ sizeOf(node) }}</span></button>
+                <button type="button" role="menuitem" (click)="compressAt(node.path, false, true)" data-test="ssr-new-image"><i class="fas fa-file-image"></i> Save as a new image…</button>
+            </ng-container>
+        </ng-container>
+        <ng-container *ngIf="node.folder">
+            <button type="button" role="menuitem" (click)="startNew('file', node.path)"><i class="fas fa-plus"></i> New file</button>
+            <button type="button" role="menuitem" (click)="startNew('folder', node.path)"><i class="fas fa-folder-plus"></i> New folder</button>
+            <button type="button" role="menuitem" (click)="startNewFromTemplate(node.path)"><i class="fas fa-magic"></i> New file from a template…</button>
+            <button type="button" role="menuitem" (click)="chooseUpload(node.path)"><i class="fas fa-upload"></i> Upload files here…</button>
+            <button *ngIf="imagesIn(node.path) as count" type="button" role="menuitem" (click)="compressAt(node.path, true)" data-test="ssr-compress-folder"><i class="fas fa-compress-alt"></i> Compress images… <span class="sw-menu-hint">{{ count }} {{ count === 1 ? 'image' : 'images' }}</span></button>
+        </ng-container>
+        <button *ngIf="!node.empty" type="button" role="menuitem" (click)="historyOf(node.path)" data-test="ssr-file-history"><i class="fas fa-history"></i> Git history</button>
+        <div class="sw-menu-line"></div>
+        <button type="button" role="menuitem" [disabled]="node.path === 'site.config.ts'" (click)="startRename(node)"><i class="fas fa-i-cursor"></i> Rename <kbd>F2</kbd></button>
+        <button type="button" role="menuitem" (click)="duplicate(node)"><i class="fas fa-clone"></i> Duplicate</button>
+        <button *ngIf="!node.folder" type="button" role="menuitem" (click)="download(node)"><i class="fas fa-download"></i> Download</button>
+        <div class="sw-menu-line"></div>
+        <button type="button" role="menuitem" (click)="copy(node.path, 'The path')"><i class="fas fa-copy"></i> Copy the path</button>
+        <button *ngIf="importOf(node) as path" type="button" role="menuitem" (click)="copy(path, 'The import')"><i class="fas fa-file-import"></i> Copy the import <span class="sw-menu-hint sw-mono">{{ path }}</span></button>
+        <button *ngIf="routeOf(node.path) as route" type="button" role="menuitem" (click)="copy(route, 'The address')"><i class="fas fa-link"></i> Copy the address</button>
+        <div class="sw-menu-line"></div>
+        <button type="button" role="menuitem" class="danger" [disabled]="node.path === 'site.config.ts'" (click)="remove(node)"><i class="fas fa-trash"></i> Remove <kbd>Del</kbd></button>
+    </ng-container>
+    <ng-template #rootMenu>
+        <div class="sw-menu-title">The website</div>
+        <button type="button" role="menuitem" (click)="startNew('file', '')"><i class="fas fa-plus"></i> New file</button>
+        <button type="button" role="menuitem" (click)="startNew('folder', '')"><i class="fas fa-folder-plus"></i> New folder</button>
+        <button type="button" role="menuitem" (click)="startNewFromTemplate()"><i class="fas fa-magic"></i> New file from a template…</button>
+        <button type="button" role="menuitem" (click)="chooseUpload('public')"><i class="fas fa-upload"></i> Upload into public/…</button>
+        <div class="sw-menu-line"></div>
+        <button *ngIf="imagesIn('') as count" type="button" role="menuitem" (click)="compressAt('', true)"><i class="fas fa-compress-alt"></i> Compress every image… <span class="sw-menu-hint">{{ count }}</span></button>
+        <button type="button" role="menuitem" (click)="historyOf('')"><i class="fas fa-history"></i> Git history of the website</button>
+        <div class="sw-menu-line"></div>
+        <button type="button" role="menuitem" (click)="menu = null; expandAll()"><i class="fas fa-expand-alt"></i> Expand all</button>
+        <button type="button" role="menuitem" (click)="menu = null; collapseAll()"><i class="fas fa-compress-alt"></i> Collapse all</button>
+    </ng-template>
+</div>
+
+<!-- A new file from a template, at a path. -->
+<div *ngIf="newFile" class="sw-overlay" (click)="newFile = null">
+    <div class="sw-dialog" role="dialog" aria-modal="true" aria-labelledby="swNewFileTitle" (click)="$event.stopPropagation()">
+        <div class="card-header sw-dialog-head">
+            <span id="swNewFileTitle"><i class="fas fa-magic"></i> New file from a template</span>
+            <span class="float-right cursor-pointer" (click)="newFile = null" pTooltip="Close" tooltipPosition="left"><i class="fas fa-times text-light fa-fw"></i></span>
+        </div>
+        <div class="sw-dialog-body">
+            <div class="sw-new-kinds">
+                <button type="button" class="sw-model" [class.chosen]="!newFile.template" (click)="chooseTemplate(null)">
+                    <b>Empty file</b><span>A file of any kind : a style sheet, JSON, Markdown…</span>
+                </button>
+                <ng-container *ngFor="let kind of ['Page', 'Layout', 'Endpoint', 'Component', 'Code']">
+                    <div class="sw-model-kind" *ngIf="templatesOf(kind).length">{{ kind }}</div>
+                    <button *ngFor="let template of templatesOf(kind)" type="button" class="sw-model" [class.chosen]="newFile.template === template" (click)="chooseTemplate(template)">
+                        <b>{{ template.title }}</b><span>{{ template.description }}</span>
+                    </button>
+                </ng-container>
+            </div>
+            <label class="sw-label sw-new-path">
+                Path
+                <input class="sw-input sw-mono" [(ngModel)]="newFile.path" (keydown.enter)="createFromTemplate()" autofocus>
+                <span *ngIf="!newFileProblem" class="sw-hint">pages/about.tsx is /about · pages/blog/[slug].tsx is /blog/:slug · pages/api/items.ts is an endpoint · public/ is sent as it is</span>
+                <span *ngIf="newFileProblem" class="sw-error">{{ newFileProblem }}</span>
+            </label>
+            <pre *ngIf="newFile.template" class="sw-model-preview sw-mono">{{ newFile.template.content }}</pre>
+        </div>
+        <div class="sw-dialog-foot">
+            <button class="sw-btn" type="button" (click)="newFile = null">Cancel</button>
+            <button class="sw-primary-btn" type="button" [disabled]="!!newFileProblem || busy" (click)="createFromTemplate()"><i class="fas fa-plus"></i> Make the file</button>
+        </div>
+    </div>
+</div>

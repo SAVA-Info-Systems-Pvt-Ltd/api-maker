@@ -1,0 +1,33 @@
+{
+  "data": [
+    {
+      "allowed_mime_types": null,
+      "created_at": "<time>",
+      "file_size_limit": 5242880,
+      "id": "attachments",
+      "name": "attachments",
+      "owner": "",
+      "public": false,
+      "type": "STANDARD",
+      "updated_at": "<time>",
+      "versioning_status": "DISABLED"
+    },
+    {
+      "allowed_mime_types": [
+        "image/png",
+        "image/jpeg",
+        "image/webp"
+      ],
+      "created_at": "<time>",
+      "file_size_limit": 1048576,
+      "id": "avatars",
+      "name": "avatars",
+      "owner": "",
+      "public": true,
+      "type": "STANDARD",
+      "updated_at": "<time>",
+      "versioning_status": "DISABLED"
+    }
+  ],
+  "error": null
+}

@@ -1,0 +1,146 @@
+<div class="pt-1 pl-1 pr-1">
+    <div class="card shadow-sm" style="height: calc(100vh - 52px);">
+        <div class="card-header">
+            <span><img [src]="'/assets/images/icons/increment.svg' | themeIcon" alt="Auto Increments" class="fa-fw mr-1"> Auto Increments</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows?.length"
+              [pTooltip]="selectedRows?.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' auto increments'" tooltipPosition="right">
+            {{ selectedRows?.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/features/auto-increment.html" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px">
+            </a>
+
+            <!-- edit -->
+            <span (click)="edit()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Edit">
+                <i class="fas fa-pencil-alt text-light fa-fw align-middle"></i>
+            </span>
+
+            <!-- permanent delete -->
+            <span (click)="removePermanentDialog()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Permanent Delete">
+                <i class="far fa-trash-alt fa-fw text-danger"></i>
+             </span>
+        </div>
+        <div class="card-body p-0 h-100 overflow-hidden">
+            <p-table [selectionMode]="'multiple'"
+                     [metaKeySelection]="true"
+                     [(selection)]="selectedRows"
+                     styleClass="p-datatable-striped g-table"
+                     [dataKey]="gridKey"
+                     [scrollable]="true"
+                     scrollHeight="calc(100vh - 96px)"
+                     (dblclick)="edit()"
+                     [value]="rows">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <!-- instance / database / collection collapsed into one breadcrumb -->
+                        <th>Source</th>
+                        <th style="width: 34%;">Field Path</th>
+                        <th class="text-right" style="width: 180px;">Last Generated Value</th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                    <tr [pSelectableRow]="dataItem">
+                        <td>
+                            <div class="g-trail" [pTooltip]="dataItem.instance + ' → ' + dataItem.database + ' → ' + dataItem.collection" tooltipPosition="top">
+                                <span>{{ dataItem.instance }}</span>
+                                <i class="fas fa-chevron-right g-trail-sep"></i>
+                                <span>{{ dataItem.database }}</span>
+                                <i class="fas fa-chevron-right g-trail-sep"></i>
+                                <span>{{ dataItem.collection }}</span>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="g-cell"><span class="g-path" [title]="dataItem.field">{{ dataItem.field }}</span></div>
+                        </td>
+                        <td class="text-right"><span class="g-num">{{ dataItem.value }}</span></td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No auto-increment fields to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+            </p-table>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>
+
+<div aria-hidden="true" aria-labelledby="idEditIncrementTitle" class="modal" id="idEditIncrement" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idEditIncrementTitle"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Auto Increment</span>
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+                    <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/features/auto-increment.html" target="_blank">
+                        <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px">
+                    </a>
+                </div>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- which counter : the field, and where it lives -->
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-sort-numeric-up"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">
+                            <span class="dlg-hero__name dlg-mono">{{ selectedRows[0]?.field }}</span>
+                        </div>
+                        <div class="dlg-hero__sub">
+                            <span class="dlg-trail">
+                                <span pTooltip="Instance" tooltipPosition="bottom">{{ selectedRows[0]?.instance }}</span>
+                                <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                                <span pTooltip="Database" tooltipPosition="bottom">{{ selectedRows[0]?.database }}</span>
+                                <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                                <span pTooltip="Collection" tooltipPosition="bottom">{{ selectedRows[0]?.collection }}</span>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="dlg-hero__side">
+                        <div class="dlg-fact">
+                            <span class="dlg-fact__label">Last generated value</span>
+                            <span class="dlg-fact__value">{{ selectedRows[0]?.value }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="dlg-form">
+                    <div class="dlg-row">
+                        <label class="dlg-label" for="idEditIncrementValue">Value <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <input class="form-control form-control-sm font-monospaced" [(ngModel)]="val" min="1" id="idEditIncrementValue" name="val" spellcheck="false" type="number" placeholder="Value" data-dlg-focus/>
+                            <small class="dlg-hint">The last generated value of this counter. A positive number.</small>
+
+                            <!-- what the next row gets -->
+                            <div class="dlg-note">
+                                <i class="fas fa-info-circle"></i>
+                                <div>
+                                    The next value is the higher of
+                                    <code class="dlg-code">{{ val || '…' }} + step</code> and
+                                    <code class="dlg-code">highest value in the table + step</code>.
+                                    The step comes from the schema, <b>1</b> when it has none.
+                                    The table is only read for a new counter, or one set below the start of the schema.
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <span *ngIf="!val" class="dlg-foot dlg-foot--todo" role="status"><i class="fas fa-pen fa-fw"></i> <span>Fill in : Value</span></span>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <button (click)="update()" [disabled]="!val" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default>
+                    <i class="fas fa-save text-success fa-fw mr-1"></i><span>Update</span>
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,14 @@
+{
+  "count": null,
+  "data": [
+    {
+      "average": 2.3333333333333335,
+      "count": 6,
+      "highest": 5,
+      "min": 1,
+      "sum": 14
+    }
+  ],
+  "error": null,
+  "status": 200
+}

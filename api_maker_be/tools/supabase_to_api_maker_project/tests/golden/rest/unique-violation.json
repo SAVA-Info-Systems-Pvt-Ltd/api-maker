@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": null,
+  "error": {
+    "code": "23505",
+    "details": "Key (name)=(bug) already exists.",
+    "hint": null,
+    "message": "duplicate key value violates unique constraint \"labels_name_key\""
+  },
+  "status": 409
+}

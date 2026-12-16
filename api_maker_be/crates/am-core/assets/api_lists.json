@@ -1,0 +1,3304 @@
+{
+ "headers": {
+  "Meta": {
+   "name": "x-am-meta",
+   "type": "boolean",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": false,
+   "value": "false",
+   "nonRemovable": true
+  },
+  "ContentTypeResponseText": {
+   "name": "x-am-content-type-response",
+   "type": "dropdown",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": false,
+   "valueArr": [
+    "application/json",
+    "text/xml",
+    "text/yaml",
+    "application/octet-stream"
+   ],
+   "value": "application/json",
+   "nonRemovable": true
+  },
+  "ResponseCase": {
+   "name": "x-am-response-case",
+   "type": "dropdown",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": false,
+   "valueArr": [
+    "noChange",
+    "camelCase",
+    "capitalCase",
+    "constantCase",
+    "dotCase",
+    "headerCase",
+    "noCase",
+    "paramCase",
+    "pascalCase",
+    "pathCase",
+    "sentenceCase",
+    "snakeCase"
+   ],
+   "value": "noChange",
+   "nonRemovable": true
+  },
+  "ResponseObjectType": {
+   "name": "x-am-response-object-type",
+   "type": "dropdown",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": false,
+   "valueArr": [
+    "no_action",
+    "make_flat"
+   ],
+   "value": "no_action",
+   "nonRemovable": true
+  },
+  "ContentTypeResponseOctetStream": {
+   "name": "x-am-content-type-response",
+   "type": "dropdown",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": true,
+   "valueArr": [
+    "application/octet-stream"
+   ],
+   "value": "application/octet-stream",
+   "nonRemovable": true
+  },
+  "CacheControl": {
+   "name": "x-am-cache-control",
+   "type": "dropdown",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": false,
+   "valueArr": [
+    "no_action",
+    "reset_cache"
+   ],
+   "value": "no_action",
+   "nonRemovable": true
+  },
+  "SandboxRequestTimeout": {
+   "name": "x-am-sandbox-timeout",
+   "type": "number",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": false,
+   "value": 13000,
+   "nonRemovable": true
+  },
+  "GetEncryptedData": {
+   "name": "x-am-get-encrypted-data",
+   "type": "dropdown",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": false,
+   "valueArr": [
+    "no_encryption",
+    "get_only_encryption",
+    "get_data_and_encryption"
+   ],
+   "value": "no_encryption",
+   "nonRemovable": true
+  },
+  "AuthorizationAM": {
+   "name": "x-am-authorization",
+   "type": "am_authorization",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": true,
+   "nonRemovable": true
+  },
+  "AuthorizationAMUser": {
+   "name": "x-am-user-authorization",
+   "type": "user_authorization",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": true,
+   "nonRemovable": true,
+   "value": ""
+  },
+  "AuthorizationAWS": {
+   "name": "x-aws-authorization",
+   "type": "aws_authorization",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": true,
+   "nonRemovable": true,
+   "value": ""
+  },
+  "AuthorizationGoogle": {
+   "name": "x-google-authorization",
+   "type": "google_authorization",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": true,
+   "nonRemovable": true,
+   "value": ""
+  },
+  "AuthorizationAzure": {
+   "name": "x-azure-authorization",
+   "type": "azure_authorization",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": true,
+   "nonRemovable": true,
+   "value": ""
+  },
+  "AuthorizationCustom": {
+   "name": "x-custom-authorization",
+   "type": "text",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": true,
+   "nonRemovable": true,
+   "value": ""
+  },
+  "RunInSandbox": {
+   "name": "x-am-run-in-sandbox",
+   "type": "number",
+   "readonlyKey": true,
+   "readonlyValue": false,
+   "required": false,
+   "nonRemovable": true,
+   "value": 0
+  },
+  "NoCompressionStandard": {
+   "name": "x-no-compression",
+   "type": "boolean",
+   "readonlyKey": true,
+   "readonlyValue": true,
+   "required": false,
+   "nonRemovable": true,
+   "value": true
+  }
+ },
+ "apiIdToName": {
+  "SCHEMA_GET_ALL": "Get all - schema",
+  "SCHEMA_GET_ALL_STREAM": "Get all by stream - schema",
+  "SCHEMA_GET_BY_ID": "Get by id - schema",
+  "SCHEMA_POST_BULK_INSERT": "Save single-multiple - schema",
+  "SCHEMA_MASTER_SAVE": "Master save-update single-multiple - schema",
+  "SCHEMA_ARRAY_OPERATIONS": "Array operations - schema",
+  "SCHEMA_UPDATE_MANY": "Update many - schema",
+  "SCHEMA_PUT_UPDATE_BY_ID": "Update by id - schema",
+  "SCHEMA_PUT_REPLACE_BY_ID": "Replace by id - schema",
+  "SCHEMA_DEL_DELETE_BY_ID": "Remove by id - schema",
+  "SCHEMA_POST_QUERY": "Query for get data - schema",
+  "SCHEMA_POST_QUERY_STREAM": "Query for get data by stream - schema",
+  "SCHEMA_POST_QUERY_DELETE": "Remove by query - schema",
+  "SCHEMA_POST_AGGREGATE": "Aggregate - schema",
+  "SCHEMA_POST_COUNT": "Count - schema",
+  "SCHEMA_GET_DISTINCT": "Distinct - schema",
+  "SCHEMA_POST_DISTINCT_QUERY": "Distinct with query - schema",
+  "GEN_GET_ALL": "Get all - gen",
+  "GEN_GET_ALL_STREAM": "Get all by stream - gen",
+  "GEN_GET_BY_ID": "Get by id - gen",
+  "GEN_POST_BULK_INSERT": "Save single-multiple - gen",
+  "GEN_MASTER_SAVE": "Master save-update single-multiple - gen",
+  "GEN_ARRAY_OPERATIONS": "Array operations - gen",
+  "GEN_UPDATE_MANY": "Update many - gen",
+  "GEN_PUT_UPDATE_BY_ID": "Update by id - gen",
+  "GEN_PUT_REPLACE_BY_ID": "Replace by id - gen",
+  "GEN_DEL_DELETE_BY_ID": "Remove by id - gen",
+  "GEN_POST_QUERY": "Query for get data - gen",
+  "GEN_POST_QUERY_STREAM": "Query for get data by stream - gen",
+  "GEN_POST_QUERY_DELETE": "Remove by query - gen",
+  "GEN_POST_AGGREGATE": "Aggregate - gen",
+  "GEN_POST_COUNT": "Count - gen",
+  "GEN_GET_DISTINCT": "Distinct - gen",
+  "GEN_POST_DISTINCT_QUERY": "Distinct with query - gen",
+  "EXECUTE_PLAIN_QUERY": "Execute plain query",
+  "ENCRYPT_DATA": "Encrypt data",
+  "DECRYPT_DATA": "Decrypt data",
+  "HASH_DATA": "Hash data",
+  "GET_TOKEN": "Get token",
+  "CALL_EXTERNAL_API": "Call external API",
+  "GET_SECRET": "Get secret key-keys",
+  "GET_REDIS_KEY": "Get redis key-keys",
+  "SET_REDIS_KEY": "Set redis key-keys",
+  "REMOVE_REDIS_KEY": "Remove redis key-keys",
+  "RESET_REDIS_CACHE_DB": "Reset database cache",
+  "RESET_REDIS_CACHE_CUSTOM_APIS": "Reset custom apis cache",
+  "RESET_REDIS_CACHE_SYSTEM_APIS": "Reset system apis cache",
+  "GET_TABLE_META": "Get table meta data",
+  "CREATE_INDEXES": "Create indexes",
+  "DROP_INDEXES": "Drop indexes",
+  "GET_INDEXES": "Get indexes",
+  "EMIT_EVENT": "Emit event",
+  "EMIT_EVENT_WS": "Emit event WS",
+  "IS_VALID_DATA_FOR_TABLE": "Is valid data for table",
+  "IS_VALID_DATA_FOR_CUSTOM_API": "Is valid data for custom API",
+  "IS_VALID_CONNECTION_STRING": "Is valid connection string"
+ },
+ "apiIds": [
+  "__COLLECTION_SETTINGS__",
+  "__DATABASE_SETTINGS__",
+  "SCHEMA_GET_ALL",
+  "SCHEMA_GET_ALL_STREAM",
+  "SCHEMA_GET_BY_ID",
+  "SCHEMA_POST_BULK_INSERT",
+  "SCHEMA_MASTER_SAVE",
+  "SCHEMA_ARRAY_OPERATIONS",
+  "SCHEMA_UPDATE_MANY",
+  "SCHEMA_PUT_UPDATE_BY_ID",
+  "SCHEMA_PUT_REPLACE_BY_ID",
+  "SCHEMA_DEL_DELETE_BY_ID",
+  "SCHEMA_POST_QUERY",
+  "SCHEMA_POST_QUERY_STREAM",
+  "SCHEMA_POST_QUERY_DELETE",
+  "SCHEMA_POST_AGGREGATE",
+  "SCHEMA_POST_COUNT",
+  "SCHEMA_GET_DISTINCT",
+  "SCHEMA_POST_DISTINCT_QUERY",
+  "GEN_GET_ALL",
+  "GEN_GET_ALL_STREAM",
+  "GEN_GET_BY_ID",
+  "GEN_POST_BULK_INSERT",
+  "GEN_MASTER_SAVE",
+  "GEN_ARRAY_OPERATIONS",
+  "GEN_UPDATE_MANY",
+  "GEN_PUT_UPDATE_BY_ID",
+  "GEN_PUT_REPLACE_BY_ID",
+  "GEN_DEL_DELETE_BY_ID",
+  "GEN_POST_QUERY",
+  "GEN_POST_QUERY_STREAM",
+  "GEN_POST_QUERY_DELETE",
+  "GEN_POST_AGGREGATE",
+  "GEN_POST_COUNT",
+  "GEN_GET_DISTINCT",
+  "GEN_POST_DISTINCT_QUERY",
+  "EXECUTE_PLAIN_QUERY",
+  "ENCRYPT_DATA",
+  "DECRYPT_DATA",
+  "HASH_DATA",
+  "GET_TOKEN",
+  "CALL_EXTERNAL_API",
+  "GET_SECRET",
+  "GET_REDIS_KEY",
+  "SET_REDIS_KEY",
+  "REMOVE_REDIS_KEY",
+  "RESET_REDIS_CACHE_DB",
+  "RESET_REDIS_CACHE_CUSTOM_APIS",
+  "RESET_REDIS_CACHE_SYSTEM_APIS",
+  "GET_TABLE_META",
+  "CREATE_INDEXES",
+  "DROP_INDEXES",
+  "GET_INDEXES",
+  "EMIT_EVENT",
+  "EMIT_EVENT_WS",
+  "IS_VALID_DATA_FOR_TABLE",
+  "IS_VALID_DATA_FOR_CUSTOM_API",
+  "IS_VALID_CONNECTION_STRING"
+ ],
+ "tables": {
+  "SCHEMA_GET_ALL": {
+   "id": "SCHEMA_GET_ALL",
+   "name": "Get all - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection",
+   "category": "SCHEMA",
+   "requestMethod": "GET",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_GET_ALL",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [
+    {
+     "name": "find",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "skip",
+     "type": "number",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "limit",
+     "type": "number",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "defaultValue": 1000
+    },
+    {
+     "name": "sort",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "getTotalCount",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "defaultValue": "false"
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": false,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": true,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_GET_ALL": {
+   "id": "GEN_GET_ALL",
+   "name": "Get all - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection",
+   "category": "GEN",
+   "requestMethod": "GET",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_GET_ALL",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [
+    {
+     "name": "find",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "skip",
+     "type": "number",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "limit",
+     "type": "number",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "defaultValue": 1000
+    },
+    {
+     "name": "sort",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "getTotalCount",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "defaultValue": "false"
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": false,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": true,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_GET_ALL_STREAM": {
+   "id": "SCHEMA_GET_ALL_STREAM",
+   "name": "Get all by stream - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/stream",
+   "category": "SCHEMA",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "GET",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_GET_ALL_STREAM",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [
+    {
+     "name": "find",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "skip",
+     "type": "number",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "limit",
+     "type": "number",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "defaultValue": 1000
+    },
+    {
+     "name": "sort",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "getTotalCount",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "defaultValue": "false"
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": false,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": true,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_GET_ALL_STREAM": {
+   "id": "GEN_GET_ALL_STREAM",
+   "name": "Get all by stream - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/stream",
+   "category": "GEN",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "GET",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_GET_ALL_STREAM",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [
+    {
+     "name": "find",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "skip",
+     "type": "number",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "limit",
+     "type": "number",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "defaultValue": 1000
+    },
+    {
+     "name": "sort",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "getTotalCount",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "defaultValue": "false"
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": false,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": true,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_GET_BY_ID": {
+   "id": "SCHEMA_GET_BY_ID",
+   "name": "Get by id - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/get-by-id/:id/:primaryKey",
+   "category": "SCHEMA",
+   "requestMethod": "GET",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_GET_BY_ID",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [
+    {
+     "name": "id",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "primaryKey",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "isHavingBody": false,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_GET_BY_ID": {
+   "id": "GEN_GET_BY_ID",
+   "name": "Get by id - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/get-by-id/:id/:primaryKey",
+   "category": "GEN",
+   "requestMethod": "GET",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_GET_BY_ID",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [
+    {
+     "name": "id",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "primaryKey",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "isHavingBody": false,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_POST_BULK_INSERT": {
+   "id": "SCHEMA_POST_BULK_INSERT",
+   "name": "Save single-multiple - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/save-single-or-multiple",
+   "category": "SCHEMA",
+   "categoryRedis": "MODIFY_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_POST_BULK_INSERT",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": true,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_POST_BULK_INSERT": {
+   "id": "GEN_POST_BULK_INSERT",
+   "name": "Save single-multiple - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/save-single-or-multiple",
+   "category": "GEN",
+   "categoryRedis": "MODIFY_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_POST_BULK_INSERT",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": true,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_MASTER_SAVE": {
+   "id": "SCHEMA_MASTER_SAVE",
+   "name": "Master save-update single-multiple - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/master-save",
+   "category": "SCHEMA",
+   "requestMethod": "POST",
+   "categoryRedis": "MODIFY_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_MASTER_SAVE",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_MASTER_SAVE": {
+   "id": "GEN_MASTER_SAVE",
+   "name": "Master save-update single-multiple - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/master-save",
+   "category": "GEN",
+   "requestMethod": "POST",
+   "categoryRedis": "MODIFY_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_MASTER_SAVE",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_ARRAY_OPERATIONS": {
+   "id": "SCHEMA_ARRAY_OPERATIONS",
+   "name": "Array operations - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/array-operations",
+   "category": "SCHEMA",
+   "categoryRedis": "MODIFY_DATA",
+   "requestMethod": "PUT",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_ARRAY_OPERATIONS",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": true,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_ARRAY_OPERATIONS": {
+   "id": "GEN_ARRAY_OPERATIONS",
+   "name": "Array operations - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/array-operations",
+   "category": "GEN",
+   "categoryRedis": "MODIFY_DATA",
+   "requestMethod": "PUT",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_ARRAY_OPERATIONS",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": true,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_PUT_UPDATE_BY_ID": {
+   "id": "SCHEMA_PUT_UPDATE_BY_ID",
+   "name": "Update by id - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/update-by-id/:id/:primaryKey",
+   "category": "SCHEMA",
+   "categoryRedis": "MODIFY_DATA",
+   "requestMethod": "PUT",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_PUT_UPDATE_BY_ID",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [
+    {
+     "name": "id",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "primaryKey",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "upsert",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "value": "false"
+    },
+    {
+     "name": "returnDocument",
+     "type": "dropdown",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "valueArr": [
+      "before",
+      "after"
+     ],
+     "value": "after"
+    },
+    {
+     "name": "throwErrorIfRecordNotFound",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "value": "false"
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_PUT_UPDATE_BY_ID": {
+   "id": "GEN_PUT_UPDATE_BY_ID",
+   "name": "Update by id - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/update-by-id/:id/:primaryKey",
+   "category": "GEN",
+   "categoryRedis": "MODIFY_DATA",
+   "requestMethod": "PUT",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_PUT_UPDATE_BY_ID",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [
+    {
+     "name": "id",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "primaryKey",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "upsert",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "value": "false"
+    },
+    {
+     "name": "returnDocument",
+     "type": "dropdown",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "valueArr": [
+      "before",
+      "after"
+     ],
+     "value": "after"
+    },
+    {
+     "name": "throwErrorIfRecordNotFound",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "value": "false"
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_UPDATE_MANY": {
+   "id": "SCHEMA_UPDATE_MANY",
+   "name": "Update many - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/update-many",
+   "category": "SCHEMA",
+   "requestMethod": "PUT",
+   "categoryRedis": "MODIFY_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_UPDATE_MANY",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_UPDATE_MANY": {
+   "id": "GEN_UPDATE_MANY",
+   "name": "Update many - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/update-many",
+   "category": "GEN",
+   "requestMethod": "PUT",
+   "categoryRedis": "MODIFY_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_UPDATE_MANY",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_PUT_REPLACE_BY_ID": {
+   "id": "SCHEMA_PUT_REPLACE_BY_ID",
+   "name": "Replace by id - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/replace-by-id/:id/:primaryKey",
+   "category": "SCHEMA",
+   "categoryRedis": "MODIFY_DATA",
+   "requestMethod": "PUT",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_PUT_REPLACE_BY_ID",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [
+    {
+     "name": "id",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "primaryKey",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "upsert",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "value": "false"
+    },
+    {
+     "name": "returnDocument",
+     "type": "dropdown",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "valueArr": [
+      "before",
+      "after"
+     ],
+     "value": "after"
+    },
+    {
+     "name": "throwErrorIfRecordNotFound",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "value": "false"
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_PUT_REPLACE_BY_ID": {
+   "id": "GEN_PUT_REPLACE_BY_ID",
+   "name": "Replace by id - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/replace-by-id/:id/:primaryKey",
+   "category": "GEN",
+   "categoryRedis": "MODIFY_DATA",
+   "requestMethod": "PUT",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_PUT_REPLACE_BY_ID",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [
+    {
+     "name": "id",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "primaryKey",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "upsert",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "value": "false"
+    },
+    {
+     "name": "returnDocument",
+     "type": "dropdown",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "valueArr": [
+      "before",
+      "after"
+     ],
+     "value": "after"
+    },
+    {
+     "name": "throwErrorIfRecordNotFound",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "value": "false"
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_DEL_DELETE_BY_ID": {
+   "id": "SCHEMA_DEL_DELETE_BY_ID",
+   "name": "Remove by id - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/:id/:primaryKey",
+   "category": "SCHEMA",
+   "requestMethod": "DELETE",
+   "categoryRedis": "MODIFY_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_DEL_DELETE_BY_ID",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [
+    {
+     "name": "id",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "primaryKey",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "throwErrorIfRecordNotFound",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "value": "false"
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [],
+   "isHavingBody": false,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_DEL_DELETE_BY_ID": {
+   "id": "GEN_DEL_DELETE_BY_ID",
+   "name": "Remove by id - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/:id/:primaryKey",
+   "category": "GEN",
+   "requestMethod": "DELETE",
+   "categoryRedis": "MODIFY_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_DEL_DELETE_BY_ID",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [
+    {
+     "name": "id",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "primaryKey",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "queryParams": [
+    {
+     "name": "select",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "deep",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "throwErrorIfRecordNotFound",
+     "type": "boolean",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true,
+     "value": "false"
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [],
+   "isHavingBody": false,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_POST_QUERY_DELETE": {
+   "id": "SCHEMA_POST_QUERY_DELETE",
+   "name": "Remove by query - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/query/delete",
+   "category": "SCHEMA",
+   "requestMethod": "POST",
+   "categoryRedis": "MODIFY_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_POST_QUERY_DELETE",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_POST_QUERY_DELETE": {
+   "id": "GEN_POST_QUERY_DELETE",
+   "name": "Remove by query - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/query/delete",
+   "category": "GEN",
+   "requestMethod": "POST",
+   "categoryRedis": "MODIFY_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_POST_QUERY_DELETE",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_POST_QUERY": {
+   "id": "SCHEMA_POST_QUERY",
+   "name": "Query for get data - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/query",
+   "category": "SCHEMA",
+   "requestMethod": "POST",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_POST_QUERY",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_POST_QUERY": {
+   "id": "GEN_POST_QUERY",
+   "name": "Query for get data - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/query",
+   "category": "GEN",
+   "requestMethod": "POST",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_POST_QUERY",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_POST_QUERY_STREAM": {
+   "id": "SCHEMA_POST_QUERY_STREAM",
+   "name": "Query for get data by stream - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/query-stream",
+   "category": "SCHEMA",
+   "requestMethod": "POST",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_POST_QUERY_STREAM",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_POST_QUERY_STREAM": {
+   "id": "GEN_POST_QUERY_STREAM",
+   "name": "Query for get data by stream - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/query-stream",
+   "category": "GEN",
+   "requestMethod": "POST",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_POST_QUERY_STREAM",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_POST_AGGREGATE": {
+   "id": "SCHEMA_POST_AGGREGATE",
+   "name": "Aggregate - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/aggregate",
+   "category": "SCHEMA",
+   "requestMethod": "POST",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_POST_AGGREGATE",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_POST_AGGREGATE": {
+   "id": "GEN_POST_AGGREGATE",
+   "name": "Aggregate - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/aggregate",
+   "category": "GEN",
+   "requestMethod": "POST",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_POST_AGGREGATE",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_POST_COUNT": {
+   "id": "SCHEMA_POST_COUNT",
+   "name": "Count - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/count",
+   "category": "SCHEMA",
+   "requestMethod": "POST",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_POST_COUNT",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_POST_COUNT": {
+   "id": "GEN_POST_COUNT",
+   "name": "Count - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/count",
+   "category": "GEN",
+   "requestMethod": "POST",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_POST_COUNT",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_GET_DISTINCT": {
+   "id": "SCHEMA_GET_DISTINCT",
+   "name": "Distinct - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/distinct/:field/:order",
+   "category": "SCHEMA",
+   "requestMethod": "GET",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_GET_DISTINCT",
+     "category": "INSTANCES",
+     "exclude": [
+      "ResponseObjectType"
+     ]
+    }
+   },
+   "params": [
+    {
+     "name": "field",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "order",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "queryParams": [
+    {
+     "name": "find",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [],
+   "isHavingBody": false,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": true,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_GET_DISTINCT": {
+   "id": "GEN_GET_DISTINCT",
+   "name": "Distinct - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/distinct/:field/:order",
+   "category": "GEN",
+   "requestMethod": "GET",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_GET_DISTINCT",
+     "category": "INSTANCES",
+     "exclude": [
+      "ResponseObjectType"
+     ]
+    }
+   },
+   "params": [
+    {
+     "name": "field",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "order",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "queryParams": [
+    {
+     "name": "find",
+     "type": "text",
+     "required": false,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [],
+   "isHavingBody": false,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": true,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "SCHEMA_POST_DISTINCT_QUERY": {
+   "id": "SCHEMA_POST_DISTINCT_QUERY",
+   "name": "Distinct with query - schema",
+   "url": "/\u0000instance/\u0000database/\u0000collection/distinct/:field/:order",
+   "category": "SCHEMA",
+   "requestMethod": "POST",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "SCHEMA_POST_DISTINCT_QUERY",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [
+    {
+     "name": "field",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "order",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "queryParams": [],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  "GEN_POST_DISTINCT_QUERY": {
+   "id": "GEN_POST_DISTINCT_QUERY",
+   "name": "Distinct with query - gen",
+   "url": "/\u0000instance/\u0000database/\u0000collection/distinct/:field/:order",
+   "category": "GEN",
+   "requestMethod": "POST",
+   "categoryRedis": "GET_DATA",
+   "headers": {
+    "\u0000headers": {
+     "id": "GEN_POST_DISTINCT_QUERY",
+     "category": "INSTANCES",
+     "exclude": []
+    }
+   },
+   "params": [
+    {
+     "name": "field",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    },
+    {
+     "name": "order",
+     "type": "text",
+     "required": true,
+     "readonlyKey": true,
+     "readonlyValue": false,
+     "nonRemovable": true
+    }
+   ],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON",
+    "FORM_DATA"
+   ],
+   "queryParams": [],
+   "isHavingBody": true,
+   "autoAddHeaders": true,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "TOKEN_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  }
+ },
+ "systemApis": [
+  {
+   "id": "ENCRYPT_DATA",
+   "name": "Encrypt data",
+   "url": "/system-api/\u0000apiPath/encrypt-data",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "ENCRYPT_DATA",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  {
+   "id": "DECRYPT_DATA",
+   "name": "Decrypt data",
+   "url": "/system-api/\u0000apiPath/decrypt-data",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "DECRYPT_DATA",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  {
+   "id": "HASH_DATA",
+   "name": "Hash data",
+   "url": "/system-api/\u0000apiPath/hash-data",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "HASH_DATA",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  {
+   "id": "GET_TOKEN",
+   "name": "Get token",
+   "url": "/system-api/\u0000apiPath/token",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "GET_TOKEN",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "IS_PUBLIC"
+   },
+   "enableCaching": false,
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  {
+   "id": "CALL_EXTERNAL_API",
+   "name": "Call external API",
+   "url": "/system-api/\u0000apiPath/call-external-api",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "CALL_EXTERNAL_API",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  {
+   "id": "GET_SECRET",
+   "name": "Get secret key-keys",
+   "url": "/system-api/\u0000apiPath/get-secret-by-name",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "GET_SECRET",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   }
+  },
+  {
+   "id": "GET_REDIS_KEY",
+   "name": "Get redis key-keys",
+   "url": "/system-api/\u0000apiPath/get-redis-key",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "GET_REDIS_KEY",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "hideEnableCachingCheckbox": true
+  },
+  {
+   "id": "SET_REDIS_KEY",
+   "name": "Set redis key-keys",
+   "url": "/system-api/\u0000apiPath/set-redis-key",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "SET_REDIS_KEY",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "hideEnableCachingCheckbox": true
+  },
+  {
+   "id": "REMOVE_REDIS_KEY",
+   "name": "Remove redis key-keys",
+   "url": "/system-api/\u0000apiPath/remove-redis-key",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "REMOVE_REDIS_KEY",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "hideEnableCachingCheckbox": true
+  },
+  {
+   "id": "RESET_REDIS_CACHE_DB",
+   "name": "Reset database cache",
+   "url": "/system-api/\u0000apiPath/reset-redis-cache-db",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "RESET_REDIS_CACHE_DB",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "hideEnableCachingCheckbox": true
+  },
+  {
+   "id": "RESET_REDIS_CACHE_CUSTOM_APIS",
+   "name": "Reset custom apis cache",
+   "url": "/system-api/\u0000apiPath/reset-redis-cache-custom-apis",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "RESET_REDIS_CACHE_CUSTOM_APIS",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "hideEnableCachingCheckbox": true
+  },
+  {
+   "id": "RESET_REDIS_CACHE_SYSTEM_APIS",
+   "name": "Reset system apis cache",
+   "url": "/system-api/\u0000apiPath/reset-redis-cache-system-apis",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "RESET_REDIS_CACHE_SYSTEM_APIS",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "hideEnableCachingCheckbox": true
+  },
+  {
+   "id": "GET_TABLE_META",
+   "name": "Get table meta data",
+   "url": "/system-api/\u0000apiPath/get-table-meta",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "GET_TABLE_META",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "isHiddenApi": false
+  },
+  {
+   "id": "CREATE_INDEXES",
+   "name": "Create indexes",
+   "url": "/system-api/\u0000apiPath/create-indexes",
+   "categoryRedis": "MODIFY_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "CREATE_INDEXES",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "isHiddenApi": false
+  },
+  {
+   "id": "DROP_INDEXES",
+   "name": "Drop indexes",
+   "url": "/system-api/\u0000apiPath/drop-indexes",
+   "categoryRedis": "MODIFY_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "DROP_INDEXES",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "isHiddenApi": false
+  },
+  {
+   "id": "GET_INDEXES",
+   "name": "Get indexes",
+   "url": "/system-api/\u0000apiPath/get-indexes",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "GET_INDEXES",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "isHiddenApi": false
+  },
+  {
+   "id": "EMIT_EVENT",
+   "name": "Emit event",
+   "url": "/system-api/\u0000apiPath/emit-event",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "EMIT_EVENT",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": false,
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "hideEnableCachingCheckbox": true
+  },
+  {
+   "id": "EMIT_EVENT_WS",
+   "name": "Emit event WS",
+   "url": "/system-api/\u0000apiPath/emit-event-ws",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "EMIT_EVENT_WS",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": false,
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "hideEnableCachingCheckbox": true
+  },
+  {
+   "id": "IS_VALID_DATA_FOR_TABLE",
+   "name": "Is valid data for table",
+   "url": "/system-api/\u0000apiPath/is-valid-data-for-table",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "IS_VALID_DATA_FOR_TABLE",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": false,
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "hideEnableCachingCheckbox": true
+  },
+  {
+   "id": "IS_VALID_DATA_FOR_CUSTOM_API",
+   "name": "Is valid data for custom API",
+   "url": "/system-api/\u0000apiPath/is-valid-data-for-custom-api",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "IS_VALID_DATA_FOR_CUSTOM_API",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": false,
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "hideEnableCachingCheckbox": true
+  },
+  {
+   "id": "IS_VALID_CONNECTION_STRING",
+   "name": "Is valid connection string",
+   "url": "/system-api/\u0000apiPath/is-valid-connection-string",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "IS_VALID_CONNECTION_STRING",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": false,
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "hideEnableCachingCheckbox": true
+  },
+  {
+   "id": "EXECUTE_PLAIN_QUERY",
+   "name": "Execute plain query",
+   "url": "/system-api/\u0000apiPath/execute-plain-query",
+   "categoryRedis": "GET_DATA",
+   "requestMethod": "POST",
+   "headers": {
+    "\u0000headers": {
+     "id": "EXECUTE_PLAIN_QUERY",
+     "category": "SYSTEM_APIS",
+     "exclude": []
+    }
+   },
+   "params": [],
+   "queryParams": [],
+   "reqBodyFormData": [],
+   "autoAddReqBodyFormData": true,
+   "requestBodyTypeSupported": [
+    "JSON"
+   ],
+   "isHavingBody": true,
+   "autoAddHeaders": false,
+   "autoAddParams": false,
+   "autoAddQueryParams": false,
+   "isHavingCode": false,
+   "apiAccessType": {
+    "\u0000setting": "apiAccessType",
+    "default": "NO_ACCESS"
+   },
+   "enableCaching": {
+    "\u0000setting": "enableCaching",
+    "default": false
+   },
+   "acceptOnlyEncryptedData": {
+    "\u0000setting": "acceptOnlyEncryptedData",
+    "default": false
+   },
+   "isHiddenApi": true
+  }
+ ],
+ "defaults": {
+  "apiAccessType": "TOKEN_ACCESS",
+  "apiAccessTypeSystemApis": "NO_ACCESS",
+  "enableCaching": false,
+  "acceptOnlyEncryptedData": false
+ },
+ "marks": {
+  "instance": "\u0000instance",
+  "database": "\u0000database",
+  "collection": "\u0000collection",
+  "apiPath": "\u0000apiPath",
+  "category": "\u0000category"
+ }
+}

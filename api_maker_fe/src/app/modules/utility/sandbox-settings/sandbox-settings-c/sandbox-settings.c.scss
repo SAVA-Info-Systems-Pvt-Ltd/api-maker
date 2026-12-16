@@ -1,0 +1,172 @@
+/* ═══════════════════════════ Sandbox settings ═══════════════════════════
+   One variable per role, dark theme first, then the light one : the rules below read var(--sb-…) and the semantic
+   tokens of the app only, so they are written once for both themes. */
+:host {
+    display: block;
+    --sb-card-border: rgba(var(--am-blue-66-rgb), .16);
+    --sb-hairline: rgba(var(--am-blue-66-rgb), .1);
+    --sb-accent: var(--am-blue-66);
+    --sb-accent-rgb: var(--am-blue-66-rgb);
+    --sb-good: var(--am-green-44);
+    --sb-good-rgb: var(--am-green-44-rgb);
+    --sb-warn: var(--am-amber-56);
+    --sb-warn-rgb: var(--am-amber-56-rgb);
+    --sb-bad: var(--am-red-61);
+    --sb-bad-rgb: var(--am-red-61-rgb);
+    --sb-shadow: rgba(var(--am-slate-00-rgb), .16);
+    --sb-mono: 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+}
+
+:host-context(html.LIGHT) {
+    --sb-card-border: rgba(var(--am-blue-35-rgb), .16);
+    --sb-hairline: rgba(var(--am-blue-35-rgb), .1);
+    --sb-accent: var(--am-blue-39);
+    --sb-accent-rgb: var(--am-blue-39-rgb);
+    --sb-good: var(--am-green-27);
+    --sb-good-rgb: var(--am-green-27-rgb);
+    --sb-warn: var(--am-amber-35);
+    --sb-warn-rgb: var(--am-amber-35-rgb);
+    --sb-bad: var(--am-red-46);
+    --sb-bad-rgb: var(--am-red-46-rgb);
+    --sb-shadow: rgba(var(--am-blue-35-rgb), .08);
+}
+
+/* The page scrolls inside the window, below the navbar : it ends where the window ends. Its bar, which stays at the top,
+   holds three tabs ; each tab is shown alone, and the others stay made meanwhile. Every tab : its cards, the whole width
+   of the page. */
+.sb-page { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 44px); min-height: 0; overflow-y: auto; padding: 4px 6px 4px 4px; }
+.sb-body { display: flex; gap: 8px; align-items: flex-start; }
+.sb-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.sb-pane { display: flex; flex-direction: column; gap: 8px; }
+.sb-pane ::ng-deep allowed-origin-c > .card { margin: 0 !important; }
+
+/* ───────── Shared pieces ───────── */
+.sb-card { margin: 0; border: 1px solid var(--sb-card-border); border-radius: 10px; box-shadow: 0 1px 3px var(--sb-shadow); overflow: visible; }
+.sb-card { border-bottom-left-radius: var(--am-page-radius) !important; border-bottom-right-radius: var(--am-page-radius) !important; }
+.sb-head { display: flex; align-items: center; gap: 8px; }
+.sb-head-title { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; font-weight: 700; color: var(--content-primary); white-space: nowrap; }
+.sb-head-title > i { font-size: 12px; color: var(--content-link); }
+.sb-head-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--content-tertiary); }
+.sb-count-chip { min-width: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; color: var(--content-secondary); background: rgba(var(--sb-accent-rgb), .14); font-variant-numeric: tabular-nums; }
+.sb-section { padding: 12px 14px; }
+.sb-mono { font-family: var(--sb-mono); }
+
+/* The buttons, fields and dropdowns are the ones of the app (Bootstrap's .btn-sm, .form-control-sm, the dropdown of
+   PrimeNG, .g-action in the tables) : nothing here sizes or colours them. */
+/* The logo of the documentation as the heads of the cards show it : 20px high. */
+.sb-docs-logo { height: 20px; width: auto; }
+
+/* An action in the head of a card : a glyph on the line of the head, as in the other pages, which the keyboard reaches. */
+.sb-head > .float-right:focus { outline: none; }
+.sb-head > .float-right:focus-visible { outline: none; border-radius: 4px; box-shadow: 0 0 0 3px rgba(var(--sb-accent-rgb), .3); }
+
+/* Bootstrap outlines every focused button of a list : here the ring is for the keyboard only. */
+.sb-found-item:focus { outline: none; }
+.sb-found-item:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(var(--sb-accent-rgb), .3); }
+
+/* A fact beside a title or a field : the tint of the chips of the grids, never a well of its own. */
+.sb-fact { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--g-line); background: var(--g-fill); font-size: 11.5px; color: var(--content-secondary); white-space: nowrap; }
+.sb-fact > i { font-size: 10.5px; color: var(--content-link); }
+.sb-fact b { font-family: var(--sb-mono); font-weight: 600; color: var(--content-primary); }
+.sb-fact.is-warn { color: var(--sb-warn); border-color: rgba(var(--sb-warn-rgb), .4); background: rgba(var(--sb-warn-rgb), .1); }
+.sb-fact.is-warn > i { color: var(--sb-warn); }
+
+.sb-empty { padding: 26px 20px; text-align: center; font-size: 12.5px; line-height: 1.5; color: var(--content-tertiary); }
+.sb-empty-icon { width: 48px; height: 48px; margin: 0 auto 10px; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 19px; color: var(--sb-bad); background: rgba(var(--sb-bad-rgb), .1); }
+.sb-empty-title { margin-bottom: 3px; font-size: 13.5px; font-weight: 700; color: var(--content-primary); }
+
+/* ───────── The bar ───────── */
+.sb-bar { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 44px; padding: 6px 10px 6px 14px; border: 1px solid var(--sb-card-border); border-radius: 10px; background: var(--surface-1); background-image: var(--am-grad-brand-tint-16); box-shadow: 0 1px 3px var(--sb-shadow); position: sticky; top: 0; z-index: 20; }
+/* The tabs : the ones of the dialogs of the app (`.dlg-seg--tabs`, the one shown on the brand gradient). A tab says what
+   it holds which is not saved (a pen), a build which failed or runs (a dot), how many origins are allowed. */
+.sb-tabs { flex: 0 1 auto; flex-wrap: wrap; }
+.sb-tabs .dlg-seg__btn i.sb-tab-dirty { font-size: 0.62rem; color: var(--sb-warn); }
+.sb-tabs .dlg-seg__btn.is-on i.sb-tab-dirty { color: inherit; }
+.sb-tabs .sb-dot { width: 7px; height: 7px; }
+.sb-tabs .is-on .sb-dot { box-shadow: 0 0 0 2px rgba(var(--am-slate-100-rgb), .7); }
+.sb-bar-title { display: inline-flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 700; color: var(--content-primary); white-space: nowrap; }
+.sb-bar-title > i { color: var(--content-link); }
+.sb-bar-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+
+/* ───────── The languages ───────── */
+
+/* A mark per family : its colour tells it apart in the list and in the head of its card. */
+/* The logo of a language, where its letters stood. */
+.sb-logo { flex: none; width: 30px; justify-content: center; }
+.sb-logo--sm { width: auto; margin-right: 6px; }
+.sb-runtime-logo { margin-right: 5px; }
+
+.sb-dot { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: var(--content-muted); }
+.sb-dot[data-state='ready'] { background: var(--sb-good); }
+.sb-dot[data-state='building'] { background: var(--sb-warn); animation: sbPulse 1.2s ease-in-out infinite; }
+.sb-dot[data-state='failed'] { background: var(--sb-bad); }
+@keyframes sbPulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .sb-dot[data-state='building'] { animation: none; } }
+
+.sb-state { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; color: var(--g-muted); background: var(--g-fill); }
+.sb-state[data-state='ready'] { color: var(--sb-good); background: rgba(var(--sb-good-rgb), .12); }
+.sb-state[data-state='building'] { color: var(--sb-warn); background: rgba(var(--sb-warn-rgb), .12); }
+.sb-state[data-state='failed'] { color: var(--sb-bad); background: rgba(var(--sb-bad-rgb), .12); }
+
+/* ───────── Runtime and version ───────── */
+.sb-row { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.sb-row + .sb-row { margin-top: 8px; }
+.sb-row-label { flex: 0 0 100px; font-size: 12px; font-weight: 600; color: var(--content-secondary); text-align: right; }
+.sb-row-value { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sb-version { width: 190px; }
+/* The dropdowns of the page are the ones of the app, as wide as the place they are given (`styleClass="w-100"`). */
+.sb-version, .sb-add-version, .sb-row-version { display: block; min-width: 0; }
+.sb-default-mark { margin-left: 4px; font-size: 9px; color: var(--am-amber-39); vertical-align: 1px; }
+/* The runtimes : a group of the small buttons of the app, the one shown filled. */
+.sb-segment { display: inline-flex; align-items: center; }
+
+/* ───────── Packages ───────── */
+.sb-add { display: flex; align-items: center; gap: 8px; }
+.sb-search { position: relative; flex: 1 1 auto; min-width: 0; }
+.sb-search > .fa-search { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--content-muted); pointer-events: none; }
+.sb-search input.form-control { padding-left: 28px !important; }
+.sb-add-version { flex: 0 0 140px; width: 140px; }
+.sb-found { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; max-height: 320px; overflow-y: auto; padding: 4px; border-radius: 9px; border: 1px solid var(--sb-card-border); background: var(--surface-overlay); box-shadow: 0 12px 32px rgba(var(--am-slate-00-rgb), .35); }
+.sb-found-note { padding: 8px 10px; font-size: 12px; color: var(--content-tertiary); }
+.sb-found-note.is-bad { color: var(--sb-bad); }
+.sb-found-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; text-align: left; cursor: pointer; }
+.sb-found-item:hover { background: var(--surface-active); }
+.sb-found-name { font-family: var(--sb-mono); font-size: 12.5px; font-weight: 600; color: var(--content-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-found-version { font-family: var(--sb-mono); font-size: 11px; color: var(--content-tertiary); }
+.sb-found-text { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--content-tertiary); }
+
+/* The tables of the page are the grids of the app (p-table, .g-table) : a frame around one which sits in a card body. */
+.sb-frame { margin-top: 10px; border: 1px solid var(--g-line); overflow: hidden; }
+.sb-package-name { font-family: var(--sb-mono); font-size: 12.5px; }
+/* A package which is not installed. */
+.sb-off .sb-package-name { color: var(--g-faint); text-decoration: line-through; }
+
+/* ───────── Dockerfile ───────── */
+.sb-switch { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--content-secondary); }
+.sb-editor { height: 360px; border: 1px solid var(--sb-hairline); border-radius: 8px; overflow: hidden; }
+.sb-actions { display: flex; gap: 8px; margin-top: 10px; }
+
+/* ───────── Images and sandboxes : a row for each runtime of each language on each server ───────── */
+/* The runtime the cards above show : the accent of the grids on the edge of its rows. */
+:host ::ng-deep .sb-images .p-datatable-tbody > tr.sb-shown > td:first-child { box-shadow: inset 3px 0 0 var(--g-blue); }
+/* A dropdown of the filters reads like the fields beside it, not like the labels of the columns above it. */
+.sb-filter { display: block; text-transform: none; letter-spacing: normal; font-weight: 400; }
+.sb-cell-logo { flex: none; display: inline-flex; }
+/* The name of a language keeps its room : its runtime gives way first, down to its logo. */
+.sb-image-name { flex: 0 0 auto; font-weight: 600; }
+/* The facts of the sandboxes of a row : one which no longer fits drops out whole onto a hidden second line (as the chips
+   of the grids do), never cut in half ; the title of the cell says them all. */
+.sb-sandbox-facts { flex-wrap: wrap; align-content: flex-start; row-gap: 8px; max-height: 1.1rem; }
+.sb-image-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--g-muted); }
+.sb-image-state[data-state='ready'] { color: var(--g-green); }
+.sb-image-state[data-state='building'] { color: var(--g-amber); }
+.sb-image-state[data-state='failed'] { color: var(--g-red); }
+
+/* ───────── A text to read : a dialog of the app, without Bootstrap's script ───────── */
+.sb-reader-backdrop { position: fixed; inset: 0; z-index: 1050; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(var(--am-slate-00-rgb), .55); }
+.sb-reader { display: flex; flex-direction: column; width: min(1100px, 100%); height: min(760px, 100%); box-shadow: 0 24px 64px rgba(var(--am-slate-00-rgb), .45); animation: sbPop .14s ease-out; }
+@keyframes sbPop { from { opacity: 0; } to { opacity: 1; } }
+.sb-reader-head, .sb-reader > .modal-footer { flex: none; }
+.sb-reader-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; }
+.sb-reader-note { flex: none; padding: 8px 14px; font-size: 12px; color: var(--content-tertiary); border-bottom: 1px solid var(--sb-hairline); }
+.sb-reader-editor { flex: 1 1 auto; min-height: 0; padding: 4px; }

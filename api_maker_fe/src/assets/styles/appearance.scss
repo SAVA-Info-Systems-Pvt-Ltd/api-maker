@@ -1,0 +1,145 @@
+// The appearance a person chose on the Appearance page (src/app/shared/appearance) : what it draws without a script.
+// Nothing here changes the panel as it comes : a font is loaded only when the page names it, and every other rule waits
+// for a class of <html> the page sets (`am-flat`).
+
+// ── The fonts of the Appearance page ─────────────────────────────────────────────────────────────────────────────────
+// Roboto is the one font of the page in the panel (Apache License 2.0, from PrimeNG's themes) : it works without
+// internet. Every other font comes from Google Fonts or from the computer (appearance-engine.ts).
+
+@font-face {
+    font-family: "AM Roboto";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('/assets/styles/fonts/roboto-v20-latin-ext_latin-regular.woff2') format('woff2');
+}
+
+@font-face {
+    font-family: "AM Roboto";
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url('/assets/styles/fonts/roboto-v20-latin-ext_latin-500.woff2') format('woff2');
+}
+
+@font-face {
+    font-family: "AM Roboto";
+    font-style: normal;
+    font-weight: 600 900;
+    font-display: swap;
+    src: url('/assets/styles/fonts/roboto-v20-latin-ext_latin-700.woff2') format('woff2');
+}
+
+// ── Flat colours ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// ACCENT and BRIDGE become the blue each meets (flatAliasCss of appearance-engine.ts, drawn with the palette, so the
+// frames of the panel get it too), and every gradient, glass and glow of the stylesheets is made flat by the flat pass of
+// appearance-dom.ts. These rules choose the flat colour where the first colour of a gradient would not be the best one :
+// the washes and surfaces of the palette file, the headers of the panels, the buttons.
+
+html.am-flat:root {
+    --am-grad-brand-3-hover: linear-gradient(var(--am-blue-39), var(--am-blue-39));
+    --am-grad-brand-tint-45: linear-gradient(rgba(var(--am-blue-35-rgb), .36), rgba(var(--am-blue-35-rgb), .36));
+    --am-grad-brand-tint-28: linear-gradient(rgba(var(--am-blue-35-rgb), .23), rgba(var(--am-blue-35-rgb), .23));
+    --am-grad-brand-tint-22: linear-gradient(rgba(var(--am-blue-35-rgb), .18), rgba(var(--am-blue-35-rgb), .18));
+    --am-grad-brand-tint-16: linear-gradient(rgba(var(--am-blue-35-rgb), .13), rgba(var(--am-blue-35-rgb), .13));
+    --am-grad-brand-tint-08: linear-gradient(rgba(var(--am-blue-35-rgb), .07), rgba(var(--am-blue-35-rgb), .07));
+    --am-grad-brand-tint-diag: linear-gradient(rgba(var(--am-blue-35-rgb), .15), rgba(var(--am-blue-35-rgb), .15));
+    --am-grad-canvas: linear-gradient(var(--am-slate-07), var(--am-slate-07));
+    --am-grad-canvas-glow-blue: none;
+    --am-grad-canvas-glow-green: none;
+    /* the streaks and the grid of the canvas : a texture, which a flat page does without */
+    --am-grad-canvas-streaks: none;
+    --am-grad-grid-x: none;
+    --am-grad-grid-y: none;
+    --am-grad-surface-1: linear-gradient(var(--am-slate-14), var(--am-slate-14));
+    --am-grad-surface-soft: linear-gradient(rgba(var(--am-slate-14-rgb), .6), rgba(var(--am-slate-14-rgb), .6));
+    --am-grad-scrollbar: linear-gradient(var(--am-blue-39), var(--am-blue-39));
+    --am-grad-success: linear-gradient(var(--am-green-27), var(--am-green-27));
+    --am-grad-warning: linear-gradient(var(--am-amber-35), var(--am-amber-35));
+    --am-grad-error: linear-gradient(var(--am-red-44), var(--am-red-44));
+    --am-grad-info: linear-gradient(var(--am-blue-35), var(--am-blue-35));
+}
+
+html.am-flat.DARK:root {
+    --am-grad-canvas: linear-gradient(var(--am-slate-07), var(--am-slate-07));
+    --am-grad-canvas-glow-blue: none;
+    --am-grad-canvas-glow-green: none;
+    --am-grad-surface-1: linear-gradient(var(--am-slate-14), var(--am-slate-14));
+    --am-page-canvas: linear-gradient(var(--am-slate-04), var(--am-slate-04));
+    --am-page-glow-blue: none;
+    --am-page-glow-green: none;
+}
+
+html.am-flat.LIGHT:root {
+    --am-grad-canvas: linear-gradient(var(--am-slate-95), var(--am-slate-95));
+    --am-grad-canvas-glow-blue: none;
+    --am-grad-canvas-glow-green: none;
+    --am-grad-surface-1: linear-gradient(var(--am-slate-100), var(--am-slate-100));
+    --am-grad-surface-soft: linear-gradient(rgba(var(--am-slate-100-rgb), .8), rgba(var(--am-slate-100-rgb), .8));
+    --am-grad-brand-tint-45: linear-gradient(rgba(var(--am-blue-35-rgb), .13), rgba(var(--am-blue-35-rgb), .13));
+    --am-grad-brand-tint-28: linear-gradient(rgba(var(--am-blue-35-rgb), .1), rgba(var(--am-blue-35-rgb), .1));
+    --am-grad-brand-tint-22: linear-gradient(rgba(var(--am-blue-35-rgb), .08), rgba(var(--am-blue-35-rgb), .08));
+    --am-grad-brand-tint-16: linear-gradient(rgba(var(--am-blue-35-rgb), .065), rgba(var(--am-blue-35-rgb), .065));
+    --am-grad-brand-tint-08: linear-gradient(rgba(var(--am-blue-35-rgb), .05), rgba(var(--am-blue-35-rgb), .05));
+    --am-grad-brand-tint-diag: linear-gradient(rgba(var(--am-blue-35-rgb), .085), rgba(var(--am-blue-35-rgb), .085));
+    --am-grad-scrollbar: linear-gradient(var(--am-blue-39), var(--am-blue-39));
+    --am-grad-scrollbar-idle: linear-gradient(var(--am-slate-80), var(--am-slate-80));
+}
+
+// The headers of the panels and of the dialogs, the fields, the buttons : one colour each, the hue of the palette.
+html.am-flat.DARK {
+    .modal-header, .card-header {
+        background-image: linear-gradient(rgba(var(--am-blue-35-rgb), .2), rgba(var(--am-blue-35-rgb), .2)), linear-gradient(var(--am-slate-19), var(--am-slate-19));
+    }
+
+    .form-control {
+        background-image: none;
+    }
+
+    .btn-success, .btn-success:hover, .btn-success:focus, .btn-success:active, .btn-success.active, .btn-success:disabled {
+        background-image: none;
+    }
+
+    .btn-primary, .btn-primary:hover, .btn-primary:focus, .btn-primary:active, .btn-primary.active, .btn-primary:disabled,
+    .send-request-btn.btn-success, .send-request-btn.btn-success:hover {
+        background-image: linear-gradient(var(--am-blue-39), var(--am-blue-39));
+    }
+}
+
+html.am-flat.LIGHT {
+    .modal-header, .card-header {
+        background-image: linear-gradient(rgba(var(--am-blue-35-rgb), .08), rgba(var(--am-blue-35-rgb), .08)), linear-gradient(var(--am-slate-95), var(--am-slate-95));
+    }
+
+    .btn-success, .btn-success:hover, .btn-success:focus, .btn-success:active, .btn-success.active, .btn-success:disabled {
+        background-image: none;
+    }
+
+    .btn-primary, .btn-primary:hover, .btn-primary:focus, .btn-primary:active, .btn-primary.active, .btn-primary:disabled,
+    .send-request-btn.btn-success, .send-request-btn.btn-success:hover {
+        background-image: linear-gradient(var(--am-blue-39), var(--am-blue-39));
+    }
+}
+
+// What floats over the page with glass (the menu of a button, a toast) : flat colours take its blur away, so it is solid,
+// or the page would show through it. A tint of a toast (its kind) lies on that colour. The dims behind a dialog stay
+// as they are : they are meant to show the page.
+html.am-flat {
+    .p-toast .p-toast-message {
+        background-color: var(--am-slate-12) !important;
+    }
+}
+
+html.am-flat.DARK .dropdown-menu {
+    background: var(--am-slate-12);
+}
+
+html.am-flat.LIGHT {
+    .dropdown-menu {
+        background: var(--am-slate-100);
+    }
+
+    .p-toast .p-toast-message {
+        background-color: var(--am-slate-100) !important;
+    }
+}

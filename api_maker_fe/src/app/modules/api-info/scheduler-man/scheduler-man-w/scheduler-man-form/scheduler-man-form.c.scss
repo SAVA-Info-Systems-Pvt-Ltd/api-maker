@@ -1,0 +1,65 @@
+/* Basic Info tab of the scheduler form : the fields and the intervals on the left, the schedule they give on the
+   right. Under ~970px of dialog width the two halves stack, the schedule last. */
+.sch-basic {
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 16px 20px;
+    padding: 12px 4px 4px;
+}
+
+.sch-config {
+    flex: 1 1 480px;
+    min-width: 0;
+    max-width: 640px;
+}
+
+.sch-schedule {
+    flex: 1.6 1 460px;
+    min-width: 0;
+}
+
+.sch-form {
+    /* The labels are right-aligned against the fields, like in every form of the app. */
+    padding-right: 4px;
+
+    .form-group {
+        margin-bottom: 0.6rem;
+    }
+}
+
+.sch-intervals {
+    margin-top: 14px;
+
+    /* A long cron expression gives way to its "CRON" chip, not the other way round. */
+    .g-chips {
+        flex: 0 0 auto;
+    }
+
+    /* The switch of a row is a control of its own : it does not select the row and it keeps the row one line tall. */
+    ::ng-deep .p-inputswitch {
+        display: block;
+    }
+}
+
+/* A choice of a few (where the scheduler runs), with its help behind the `?` icon. */
+.sch-choice {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+}
+
+.sch-help {
+    line-height: 1;
+}
+
+// The help, appended to the body by the tooltip : wider than a plain tooltip.
+::ng-deep .sch-help-tip {
+    max-width: 420px !important;
+
+    .p-tooltip-text {
+        font-size: 0.78rem;
+        line-height: 1.5;
+    }
+}

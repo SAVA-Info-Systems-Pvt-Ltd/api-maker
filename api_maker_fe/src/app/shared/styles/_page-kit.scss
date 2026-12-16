@@ -1,0 +1,532 @@
+// The look of the pages built as cards (a bar, an intro, cards) and of their dialogs. Angular scopes the styles of a
+// component to it : every such component imports this kit. The tokens are the panel's ; a tone is an icon
+// chip tinted with it, or a hairline all round, never a stripe on one side.
+
+:host {
+    display: block;
+}
+
+.kit-page {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 240px;
+    padding: 12px 16px 24px;
+}
+
+// What the page is, and its actions.
+.kit-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+
+    &__title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 1.15rem;
+        font-weight: 600;
+    }
+
+    &__ico {
+        height: 1.6em;
+        width: auto;
+    }
+
+    &__tools {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin-left: auto;
+    }
+}
+
+.kit-fact {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    font-size: .78rem;
+    white-space: nowrap;
+}
+
+// A fact which opens the page it is about.
+.kit-fact--link {
+    color: inherit;
+    text-decoration: none;
+
+    &:hover {
+        color: inherit;
+        border-color: rgba(var(--am-blue-66-rgb), .5);
+        text-decoration: none;
+    }
+}
+
+.kit-docs-logo {
+    height: 20px;
+    width: auto;
+}
+
+.kit-btn-ico {
+    height: 1.05em;
+    width: auto;
+    margin-right: 4px;
+    vertical-align: -2px;
+}
+
+// The few words which say what the page is for.
+.kit-intro {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 16px;
+    border: 1px solid var(--g-line);
+    border-radius: 10px;
+    background: var(--am-grad-brand-tint-16);
+
+    &__art {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        gap: 6px;
+    }
+
+    &__logo {
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
+    }
+
+    &__text {
+        min-width: 0;
+        font-size: .86rem;
+        line-height: 1.45;
+    }
+
+    &__title {
+        font-weight: 600;
+        color: var(--g-strong);
+    }
+}
+
+// The numbers at a glance.
+.kit-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+}
+
+.kit-tile {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    background: var(--bg-secondary);
+
+    &__ico {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 40px;
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        font-size: 1.1rem;
+    }
+
+    &__value {
+        font-size: 1.3rem;
+        font-weight: 600;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+
+    &__of {
+        font-size: .9rem;
+        font-weight: 400;
+        opacity: .7;
+    }
+
+    &__label {
+        font-size: .78rem;
+        opacity: .8;
+    }
+}
+
+.kit-tone--brand { color: var(--brand-primary); background: var(--am-grad-brand-tint-16); }
+.kit-tone--ok { color: var(--accent-success); background: var(--accent-success-soft); }
+.kit-tone--bad { color: var(--accent-error); background: var(--accent-error-soft); }
+.kit-tone--info { color: var(--accent-info); background: var(--accent-info-soft); }
+.kit-tone--warn { color: var(--accent-warning); background: var(--accent-warning-soft); }
+.kit-tone--muted { color: var(--g-muted); background: var(--g-fill); }
+
+// A card with tabs : the strip on its top, the corners of the bottom of the page.
+.kit-tabs {
+    overflow: hidden;
+    border-bottom-left-radius: var(--am-page-radius) !important;
+    border-bottom-right-radius: var(--am-page-radius) !important;
+
+    ::ng-deep .p-tabview-nav {
+        padding: 6px 10px 0;
+    }
+
+    ::ng-deep .p-tabview-panels {
+        padding: 0;
+    }
+}
+
+.kit-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+
+    &__count {
+        min-width: 1.6em;
+        justify-content: center;
+        font-variant-numeric: tabular-nums;
+    }
+}
+
+// What a tab is about and its actions, above its content.
+.kit-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    min-height: 44px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--g-line);
+
+    &__note {
+        font-size: .78rem;
+        opacity: .75;
+    }
+
+    &__tools {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-left: auto;
+    }
+}
+
+// Tiles of a grid : the providers, the reports.
+.kit-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    gap: 12px;
+    padding: 12px;
+}
+
+.kit-item {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    padding: 12px 14px 10px;
+    border: 1px solid var(--g-line);
+    border-radius: 10px;
+    background: var(--dlg-surface);
+    transition: border-color .12s, box-shadow .12s;
+
+    &:hover {
+        border-color: rgba(var(--am-blue-66-rgb), .45);
+        box-shadow: 0 4px 14px rgba(var(--am-slate-00-rgb), .18);
+    }
+
+    &.is-bad {
+        border-color: rgba(var(--dlg-bad-rgb), .45);
+    }
+
+    &.is-ready {
+        border-color: rgba(var(--am-green-35-rgb), .45);
+    }
+
+    &.is-off > :not(.kit-item__actions) {
+        opacity: .7;
+    }
+
+    &__top {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    &__ico {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 36px;
+        width: 36px;
+        height: 36px;
+        border-radius: 9px;
+        font-size: 1rem;
+    }
+
+    &__names {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    &__title {
+        overflow: hidden;
+        color: var(--g-strong);
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__sub {
+        overflow: hidden;
+        color: var(--g-muted);
+        font-size: .78rem;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__about {
+        color: var(--g-muted);
+        font-size: .8rem;
+    }
+
+    &__facts {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        align-items: baseline;
+        gap: 6px 14px;
+        margin: 0;
+
+        dt {
+            color: var(--g-muted);
+            font-size: .74rem;
+            font-weight: 600;
+            letter-spacing: .3px;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+
+        dd {
+            min-width: 0;
+            margin: 0;
+            font-size: .82rem;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    &__state {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 8px;
+        min-height: 36px;
+        padding: 7px 10px;
+        border-radius: 8px;
+        background: var(--g-fill);
+        font-size: .8rem;
+    }
+
+    &__error {
+        flex: 1 1 100%;
+        color: var(--dlg-bad);
+        overflow-wrap: anywhere;
+    }
+
+    &__actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin-top: auto;
+    }
+}
+
+.kit-spacer {
+    flex: 1 1 auto;
+}
+
+// The logo of a provider : its own tile, rounded.
+.kit-logo {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+
+    &--sm {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+    }
+
+    &--md {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+    }
+}
+
+.kit-muted {
+    color: var(--g-muted);
+}
+
+.kit-mono {
+    font-family: var(--font-mono, monospace);
+    font-size: .8rem;
+}
+
+.kit-wrap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.kit-ellipsis {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+// What to do first, when there is nothing yet.
+.kit-start {
+    padding: 28px 16px;
+    text-align: center;
+
+    &__art {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 14px;
+        font-size: 1.6rem;
+        color: var(--brand-primary);
+    }
+
+    &__title {
+        font-size: 1.05rem;
+        font-weight: 600;
+    }
+
+    &__text {
+        max-width: 640px;
+        margin: 6px auto 14px;
+        font-size: .85rem;
+        opacity: .8;
+    }
+}
+
+// A dropdown of the filters reads like the fields beside it, not like the labels of the columns above it.
+.kit-filter {
+    display: block;
+    font-weight: 400;
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+// How long the log is kept : a small menu under its glyph in the header of a tab.
+.kit-keep {
+    &__menu {
+        min-width: 300px;
+        padding: 10px 12px;
+        cursor: default;
+    }
+
+    &__label {
+        display: block;
+        margin: 4px 0;
+        font-size: .8rem;
+        white-space: nowrap;
+    }
+
+    &__row {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 6px;
+
+        .input-group {
+            width: 140px;
+        }
+    }
+}
+
+// Bars of a share, for the tokens by day, model, purpose.
+.kit-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px;
+}
+
+.kit-bar-row {
+    display: grid;
+    grid-template-columns: minmax(120px, 220px) 1fr auto;
+    align-items: center;
+    gap: 10px;
+    font-size: .8rem;
+
+    &__label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__track {
+        position: relative;
+        height: 10px;
+        border-radius: 5px;
+        background: var(--g-fill);
+        overflow: hidden;
+    }
+
+    &__fill {
+        position: absolute;
+        inset: 0 auto 0 0;
+        border-radius: 5px;
+        background-image: linear-gradient(90deg, var(--am-blue-35) 0%, var(--am-bridge-23) 55%, var(--am-accent-27) 100%);
+    }
+
+    &__value {
+        min-width: 140px;
+        text-align: right;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+    }
+}
+
+// Two cards side by side on wide screens, one under the other on narrow ones.
+.kit-cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+    gap: 12px;
+    padding: 12px;
+}
+
+.kit-card {
+    min-width: 0;
+    border: 1px solid var(--g-line);
+    border-radius: 10px;
+    background: var(--dlg-surface);
+
+    &__head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--g-line);
+        font-weight: 600;
+
+        i {
+            color: var(--brand-primary);
+        }
+    }
+}

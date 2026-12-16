@@ -1,0 +1,266 @@
+:host {
+    display: block;
+    min-height: 0;
+    height: 100%;
+    // The lines which join a node to its folder, as the menu of the docs draws them.
+    --sw-line: rgba(var(--am-blue-66-rgb), .28);
+    --sw-row: 24px;
+    --sw-row-mid: 12px;
+    --sw-bend: 6px;
+}
+
+:host-context(html.LIGHT) {
+    --sw-line: rgba(var(--am-blue-35-rgb), .26);
+}
+
+.sw-files-search {
+    flex: 0 0 auto;
+    position: relative;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--sw-hairline);
+
+    > i { position: absolute; left: 17px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--content-tertiary); pointer-events: none; }
+
+    > input {
+        width: 100%;
+        height: 26px;
+        padding: 0 8px 0 26px;
+        border-radius: 6px;
+        border: 1px solid var(--sw-card-border);
+        background: var(--surface-2);
+        color: var(--content-primary);
+        font-size: 12px;
+        outline: none;
+
+        &:focus { border-color: rgba(var(--sw-accent-rgb), .6); box-shadow: 0 0 0 3px rgba(var(--sw-accent-rgb), .15); }
+    }
+}
+
+// ── The tree ─────────────────────────────────────────────────────────────────
+.sw-tree {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    font-size: 12.5px;
+    outline: none;
+
+    &.drop-root { outline: 1px dashed var(--sw-accent); outline-offset: -4px; background: rgba(var(--sw-accent-rgb), .04); }
+    &.is-busy { cursor: progress; }
+}
+
+.sw-branch { list-style: none; margin: 0; padding: 0; }
+.sw-tree > .sw-branch { padding: 6px 6px 4px 4px; }
+
+.sw-item { position: relative; }
+
+// A level below the root : its line runs down from the middle of the icon of its folder (the padding of a row, 6px,
+// and half of its icon, 7px), and each node bends off it into its row.
+.sw-branch .sw-branch { margin-left: 13px; }
+.sw-branch .sw-branch > .sw-item {
+    padding-left: 14px;
+
+    // The line to the next node of the folder.
+    &::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 1px;
+        background: var(--sw-line);
+        pointer-events: none;
+    }
+
+    // The bend into the row.
+    &::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: calc(var(--sw-row-mid) - var(--sw-bend));
+        width: 11px;
+        height: var(--sw-bend);
+        border: 0 solid var(--sw-line);
+        border-width: 0 0 1px 1px;
+        border-bottom-left-radius: var(--sw-bend);
+        pointer-events: none;
+    }
+
+    // The last node closes the line : it stops where it bends.
+    &:last-child::before { bottom: auto; height: calc(var(--sw-row-mid) - var(--sw-bend)); }
+
+    // The file in the editor and its folders : the line from each folder to them takes the accent, up to the bend.
+    &.on-path::after { border-color: var(--sw-accent); }
+    &.on-path::before {
+        background:
+            linear-gradient(var(--sw-accent), var(--sw-accent)) 0 0 / 1px calc(var(--sw-row-mid) - var(--sw-bend)) no-repeat,
+            var(--sw-line);
+    }
+    &:has(~ .sw-item.on-path)::before { background: var(--sw-accent); }
+}
+
+// ── A row ────────────────────────────────────────────────────────────────────
+.sw-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: var(--sw-row);
+    margin-top: 1px;
+    padding: 0 4px 0 6px;
+    border-radius: 6px;
+    color: var(--content-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color .1s, color .1s, box-shadow .1s;
+
+    &:hover { background: var(--surface-hover); color: var(--content-primary); }
+    &.is-folder { font-weight: 600; }
+
+    &.selected { background: var(--surface-hover); }
+    .sw-tree:focus-visible &.selected { box-shadow: inset 0 0 0 1px rgba(var(--sw-accent-rgb), .55); }
+
+    // The file in the editor : as the page being read in the menu of the docs.
+    &.current {
+        color: var(--sw-accent);
+        background: rgba(var(--sw-accent-rgb), .14);
+        box-shadow: inset 0 0 0 1px rgba(var(--sw-accent-rgb), .42);
+        font-weight: 600;
+    }
+
+    &.dragging { opacity: .45; }
+    &.is-editing { cursor: default; background: transparent; }
+
+    &:hover .sw-row-tools,
+    &.selected .sw-row-tools { display: inline-flex; }
+}
+
+.sw-icon { flex: 0 0 14px; width: 14px; text-align: center; font-size: 12px; color: var(--content-tertiary); }
+.sw-row.is-folder .sw-icon { color: var(--sw-warn); }
+.sw-row .fa-react { color: var(--am-blue-61); }
+.sw-row .fa-js-square { color: var(--am-amber-47); }
+.sw-row .fa-css3-alt { color: var(--am-blue-68); }
+.sw-row.current .sw-icon { color: inherit; }
+
+.sw-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.sw-tag {
+    flex: 0 0 auto;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 16px;
+    color: var(--content-tertiary);
+    background: var(--sw-well);
+}
+
+// A large image, with its size : it is worth compressing.
+.sw-tag--heavy { color: var(--sw-warn); background: rgba(var(--sw-warn-rgb), .14); font-variant-numeric: tabular-nums; }
+
+.sw-row-tools { display: none; gap: 1px; margin-left: auto; }
+.sw-row-tools .sw-mini { width: 20px; height: 20px; }
+
+// A folder which takes what is dropped : the whole folder, its files included.
+.sw-item.drop-into {
+    border-radius: 6px;
+    background: rgba(var(--sw-accent-rgb), .07);
+
+    > .sw-row { outline: 1px dashed var(--sw-accent); outline-offset: -1px; color: var(--content-primary); }
+}
+
+.sw-name-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(var(--sw-accent-rgb), .7);
+    background: var(--surface-2);
+    color: var(--content-primary);
+    font-size: 12px;
+    font-weight: 400;
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(var(--sw-accent-rgb), .18);
+}
+
+.sw-name-problem {
+    margin: 2px 0 4px 26px;
+    padding: 4px 8px;
+    border-radius: 5px;
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: normal;
+    color: var(--sw-bad);
+    background: rgba(var(--sw-bad-rgb), .1);
+}
+
+.sw-tree-note { padding: 12px; text-align: center; font-size: 12px; color: var(--content-tertiary); }
+.sw-tree-tip { padding: 10px 12px 12px; font-size: 11px; line-height: 1.45; color: var(--content-tertiary); opacity: .75; }
+
+// ── The menu of a node ───────────────────────────────────────────────────────
+.sw-menu {
+    position: fixed;
+    z-index: 1060;
+    min-width: 230px;
+    max-width: 320px;
+    padding: 4px;
+    border-radius: 8px;
+    border: 1px solid var(--sw-card-border);
+    background: var(--surface-1);
+    box-shadow: 0 12px 32px rgba(var(--am-slate-00-rgb), .35);
+
+    > button {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 28px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--content-secondary);
+        font-size: 12.5px;
+        text-align: left;
+        cursor: pointer;
+
+        > i { width: 14px; text-align: center; font-size: 11px; color: var(--content-tertiary); }
+        &:hover:not(:disabled) { background: rgba(var(--sw-accent-rgb), .12); color: var(--content-primary); }
+        &:disabled { opacity: .4; cursor: default; }
+        &.danger:hover:not(:disabled) { background: rgba(var(--sw-bad-rgb), .12); color: var(--sw-bad); > i { color: var(--sw-bad); } }
+    }
+
+    kbd {
+        margin-left: auto;
+        padding: 0 5px;
+        border-radius: 4px;
+        font-size: 10px;
+        font-family: inherit;
+        line-height: 16px;
+        color: var(--content-tertiary);
+        background: var(--sw-well);
+        box-shadow: none;
+    }
+}
+
+.sw-menu-title {
+    padding: 4px 8px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--content-tertiary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sw-menu-hint { margin-left: auto; padding-left: 10px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--content-tertiary); }
+.sw-menu-line { height: 1px; margin: 4px 6px; background: var(--sw-hairline); }
+
+// ── The dialog of a new file from a template ─────────────────────────────────
+.sw-new-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+.sw-model-kind { grid-column: 1 / -1; margin-top: 8px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--content-tertiary); }
+.sw-model { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--sw-card-border); background: var(--surface-2); color: var(--content-secondary); font-size: 11.5px; cursor: pointer; }
+.sw-model b { color: var(--content-primary); font-size: 12.5px; }
+.sw-model.chosen { border-color: var(--sw-accent); background: rgba(var(--sw-accent-rgb), .08); }
+.sw-new-path { margin-top: 14px; }
+.sw-model-preview { margin: 12px 0 0; max-height: 260px; overflow: auto; padding: 10px 12px; font-size: 11.5px; border-radius: 8px; background: var(--surface-2); color: var(--content-secondary); border: 1px solid var(--sw-hairline); }

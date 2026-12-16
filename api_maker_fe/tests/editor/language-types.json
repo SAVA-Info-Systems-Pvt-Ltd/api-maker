@@ -1,0 +1,117 @@
+{
+ "tables": {
+  "mongodb": {
+   "logs": {
+    "events": {
+     "_id": {
+      "type": "objectId"
+     },
+     "kind": {
+      "type": "string"
+     }
+    }
+   },
+   "shop": {
+    "orders": {
+     "_id": {
+      "type": "objectId"
+     },
+     "amount": {
+      "type": "number"
+     },
+     "status": {
+      "type": "string"
+     },
+     "customer_id": {
+      "type": "number"
+     }
+    },
+    "products": {
+     "_id": {
+      "type": "objectId"
+     },
+     "name": {
+      "type": "string",
+      "required": true
+     },
+     "price": {
+      "type": "number"
+     },
+     "tags": {
+      "type": "string",
+      "list": true
+     },
+     "maker": {
+      "type": "object",
+      "fields": {
+       "name": {
+        "type": "string"
+       },
+       "address": {
+        "type": "object",
+        "fields": {
+         "city": {
+          "type": "string"
+         },
+         "pin": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     },
+     "variants": {
+      "type": "object",
+      "fields": {
+       "sku": {
+        "type": "string"
+       },
+       "stock": {
+        "type": "number"
+       }
+      },
+      "list": true
+     },
+     "created": {
+      "type": "date"
+     }
+    }
+   }
+  },
+  "mysql_8": {
+   "inventory": {
+    "customers": {
+     "customer_id": {
+      "type": "number",
+      "primary": true
+     },
+     "first_name": {
+      "type": "string",
+      "required": true
+     },
+     "last_name": {
+      "type": "string"
+     },
+     "pincode": {
+      "type": "number"
+     },
+     "is_active": {
+      "type": "boolean"
+     },
+     "last_update": {
+      "type": "date"
+     }
+    },
+    "orders": {
+     "id": {
+      "type": "number",
+      "primary": true
+     },
+     "amount": {
+      "type": "number"
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,4 @@
+{
+  "message": "Unauthorized: You do not have permissions to read from this Channel topic: team:<team:rocket>",
+  "status": "CHANNEL_ERROR"
+}

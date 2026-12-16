@@ -1,0 +1,8 @@
+# Commits `git blame` passes over : they changed how the code is written, not what it does.
+#
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+#
+# GitHub, GitLab and Azure DevOps read this file by themselves.
+
+# Format the workspace with rustfmt (cargo fmt --all)
+126fb5d936357ac97049ee980ce26ddec99b365b

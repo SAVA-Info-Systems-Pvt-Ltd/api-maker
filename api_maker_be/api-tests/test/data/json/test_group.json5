@@ -1,0 +1,14 @@
+{
+    "name": "FullPermissionGroup",
+    "user": "", // need to set test_admin_user id here.
+    "apisRegex": {
+        "allInstances": true,
+        "allDatabases": true,
+        "allCollections": true,
+        "allApis": true,
+        "allFields": true,
+        "allFunctions": true,
+        "allSystemApis": true,
+    },
+    "active": true,
+}

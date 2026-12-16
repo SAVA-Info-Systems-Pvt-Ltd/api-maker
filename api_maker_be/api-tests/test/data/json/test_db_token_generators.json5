@@ -1,0 +1,93 @@
+[
+    {
+        "name": "customers_token",
+        "generatorType": "DB_TOKEN_GENERATOR",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: 'customers_token',\n    instance: 'mongodb',\n    database: 'inventory',\n    collection: 'customers',\n    usernameColumn: 'first_name',\n    passwordColumn: 'last_name',\n    countOfUsersForTesting: 50,\n    sortUsersForTesting: { last_name: 1 },\n    expiresInSeconds: 259200,\n    runOnNativeProcess: false,\n};\nmodule.exports = dbTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "products_token",
+        "generatorType": "DB_TOKEN_GENERATOR",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: 'products_token',\n    instance: 'mongodb',\n    database: 'inventory',\n    collection: 'products',\n    usernameColumn: 'name',\n    passwordColumn: 'description',\n    countOfUsersForTesting: 50,\n    sortUsersForTesting: { name: 1 },\n    expiresInSeconds: 259200,\n    runOnNativeProcess: false,\n};\nmodule.exports = dbTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "countries_token",
+        "generatorType": "DB_TOKEN_GENERATOR",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: 'countries_token',\n    instance: 'mongodb',\n    database: 'inventory',\n    collection: 'countries',\n    usernameColumn: 'country_name',\n    passwordColumn: 'id',\n    expiresInSeconds: 259200,\n    runOnNativeProcess: false,\n};\nmodule.exports = dbTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "managers_token",
+        "generatorType": "DB_TOKEN_GENERATOR",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: 'managers_token',\n    instance: 'mongodb',\n    database: 'inventory',\n    collection: 'managers',\n    usernameColumn: 'name',\n    passwordColumn: 'salary',\n    groupsColumn: 'groups',\n    expiresInSeconds: 259200,\n    runOnNativeProcess: false,\n};\nmodule.exports = dbTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "customers_strs_token",
+        "generatorType": "DB_TOKEN_GENERATOR",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: 'customers_strs_token',\n    instance: 'mongodb',\n    database: 'inventory',\n    collection: 'customers_strs',\n    usernameColumn: 'first_name',\n    passwordColumn: 'last_name',\n    expiresInSeconds: 259200,\n    runOnNativeProcess: false,\n};\nmodule.exports = dbTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "pr_users_token",
+        "generatorType": "DB_TOKEN_GENERATOR",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: 'pr_users_token',\n    instance: '127.0.0.1',\n    database: 'api_maker',\n    collection: 'pr_users',\n    usernameColumn: 'user_email',\n    passwordColumn: 'user_password',\n    condition: { user_type: 'ADMIN' },\n    countOfUsersForTesting: 50,\n    sortUsersForTesting: { user_email: 1 },\n    expiresInSeconds: 259200,\n    runOnNativeProcess: false,\n};\nmodule.exports = dbTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "users_token_mongodb",
+        "generatorType": "DB_TOKEN_GENERATOR",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: 'users_token_mongodb',\n    instance: 'mongodb',\n    database: 'inventory',\n    collection: 'users',\n    usernameColumn: 'user_name',\n    passwordColumn: 'password',\n    expiresInSeconds: 259200,\n    runOnNativeProcess: false,\n};\nmodule.exports = dbTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "users_token_mysql_8",
+        "generatorType": "DB_TOKEN_GENERATOR",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: 'users_token_mysql_8',\n    instance: 'mysql_8',\n    database: 'inventory',\n    table: 'users',\n    usernameColumn: 'user_name',\n    passwordColumn: 'password',\n    expiresInSeconds: 259200,\n    runOnNativeProcess: false,\n};\nmodule.exports = dbTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "users_token_mariadb",
+        "generatorType": "DB_TOKEN_GENERATOR",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: 'users_token_mariadb',\n    instance: 'mariadb',\n    database: 'inventory',\n    table: 'users',\n    usernameColumn: 'user_name',\n    passwordColumn: 'password',\n    expiresInSeconds: 259200,\n    runOnNativeProcess: false,\n};\nmodule.exports = dbTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "users_token_postgresql",
+        "generatorType": "DB_TOKEN_GENERATOR",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: 'users_token_postgresql',\n    instance: 'postgresql',\n    database: 'inventory',\n    table: 'public.users',\n    usernameColumn: 'user_name',\n    passwordColumn: 'password',\n    expiresInSeconds: 259200,\n    runOnNativeProcess: false,\n};\nmodule.exports = dbTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "aws_test_provider",
+        "generatorType": "AWS",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet awsTokenGenerator: T.IAuthTokenAWS & { name: string } = {\n    name: 'aws_test_provider',\n    cognitoUserPoolId: 'us-east-1_test',\n    region: 'us-east-1',\n    tokenUse: 'access',\n    tokenExpiration: 3600000,\n};\nmodule.exports = awsTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "google_test_provider",
+        "generatorType": "GOOGLE",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet googleTokenGenerator: T.IAuthTokenGoogle & { name: string } = {\n    name: 'google_test_provider',\n    clientId: 'google-client-id-test',\n};\nmodule.exports = googleTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    },
+    {
+        "name": "azure_test_provider",
+        "generatorType": "AZURE",
+        "dbTokenGeneratorCode": "import * as T from 'types';\nlet azureTokenGenerator: T.IAuthTokenAzureAD & { name: string } = {\n    name: 'azure_test_provider',\n    appId: 'azure-app-id-test',\n    tenant: 'azure-tenant-test',\n    audience: 'azure-audience-test',\n    issuer: 'https://login.microsoftonline.com/azure-tenant-test/v2.0',\n};\nmodule.exports = azureTokenGenerator;",
+        "dbTokenGeneratorJS": "",
+        "user": "" // set dynamically
+    }
+]

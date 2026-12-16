@@ -1,0 +1,100 @@
+# cargo-deny (https://embarkstudios.github.io/cargo-deny/) : which crates the workspace is built from.
+#
+#     cargo install cargo-deny --locked
+#     cargo deny check bans
+#
+# Only the versions are looked at here (`bans`) : a crate which is built in two versions costs time at every build
+# and bytes in the binary. Every duplicate there is today is named below, with who brings it : none of them can be
+# aligned from this workspace (the older version comes from a crate which has no newer release, or the newer one
+# from a crate which needs it). So the check is quiet today, and a duplicate it warns of is a new one : look at who
+# brings it (`cargo tree -i <crate>@<version>`), align the workspace where it is the workspace which differs, and
+# name it below with its reason where it is not.
+#
+# `cargo deny check advisories` reads the advisories of RustSec : every one is refused, but the ones named below with
+# their reason. The other checks of cargo-deny (licenses, sources) have no configuration here yet.
+
+[graph]
+# What API Maker is built for : the servers (glibc and musl), and the machines of the developers.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+ignore = [
+    # No fixed release : 0.10 is still a release candidate. Who could measure decryptions needs a private key used on
+    # what they send, and there is none : `am-crypto/src/env.rs` decrypts values of a `.env` file with a key which is
+    # in the binary, and tokens are only verified (with public keys). Move to 0.10 when it is released.
+    { id = "RUSTSEC-2023-0071", reason = "rsa : no fixed release, no private key used on what a caller sends" },
+]
+
+[bans]
+multiple-versions = "warn"
+# The crates of the workspace name each other by their paths.
+wildcards = "allow"
+skip = [
+    # `captcha` 1.0 (its newest release) : its own Base64, and `image` 0.24 with `png` 0.17 under it. The workspace
+    # uses that `png` too, and the `base64` of the drivers. `am-images` (the headers of images the server reads, the
+    # encoders of am_tools) is on the releases after them, `image` 0.25 and `png` 0.18.
+    { crate = "base64@0.13", reason = "captcha 1.0" },
+    { crate = "image@0.24", reason = "captcha 1.0 ; am-images is on image 0.25" },
+    { crate = "png@0.17", reason = "captcha 1.0 (image 0.24), am-core ; am-images is on png 0.18" },
+    { crate = "bitflags@1", reason = "png 0.17, under captcha 1.0 (image 0.24)" },
+    { crate = "miniz_oxide@0.8", reason = "png 0.17, under captcha 1.0 (image 0.24)" },
+
+    # The protocol of the web sockets is one release of `base64` ahead of the drivers (0.22) : the key of a handshake.
+    { crate = "base64@0.23", reason = "sockudo-ws 3.0" },
+
+    # The generation of RustCrypto before the one the workspace uses (`sha2` 0.11, `hmac` 0.13) : `rsa` 0.9 is built
+    # on it (0.10 is not released), and so is `mysql_common`.
+    { crate = "digest@0.10", reason = "rsa 0.9, mysql_common" },
+    { crate = "sha1@0.10", reason = "mysql_common, swc_ecma_transforms_react" },
+    { crate = "sha2@0.10", reason = "rsa 0.9, mysql_common" },
+    { crate = "block-buffer@0.10", reason = "digest 0.10" },
+    { crate = "crypto-common@0.1", reason = "digest 0.10" },
+    { crate = "const-oid@0.9", reason = "rsa 0.9, digest 0.10" },
+    { crate = "cpufeatures@0.2", reason = "sha1 0.10, sha2 0.10" },
+
+    # Random numbers : three generations, each under drivers which were released at another time.
+    { crate = "rand@0.8", reason = "rsa 0.9 (num-bigint-dig), phf_generator" },
+    { crate = "rand@0.9", reason = "bson, mongodb, captcha" },
+    { crate = "rand_chacha@0.3", reason = "rand 0.8" },
+    { crate = "rand_core@0.6", reason = "rand 0.8, rsa 0.9" },
+    { crate = "rand_core@0.9", reason = "rand 0.9" },
+    { crate = "getrandom@0.2", reason = "ring, rand_core 0.6" },
+    { crate = "getrandom@0.3", reason = "mysql_common, ahash, rand_core 0.9" },
+
+    # swc (the compiler of TypeScript). Its `regress` is the one of its configuration ; the workspace keeps 0.12 for
+    # the regular expressions of the accounts, which are read as JavaScript reads them (its parser and its tables of
+    # Unicode are newer).
+    { crate = "regress@0.11", reason = "swc_config" },
+    { crate = "hashbrown@0.14", reason = "swc (hstr, swc_allocator), dashmap" },
+    { crate = "hashbrown@0.16", reason = "regress" },
+    { crate = "foldhash@0.1", reason = "swc_ecma_preset_env" },
+    { crate = "phf@0.11", reason = "swc" },
+    { crate = "phf_shared@0.11", reason = "swc" },
+    { crate = "siphasher@0.3", reason = "swc_common" },
+    { crate = "thiserror@1", reason = "browserslist-rs, under swc" },
+    { crate = "thiserror-impl@1", reason = "browserslist-rs, under swc" },
+    { crate = "unicode-width@0.1", reason = "miette, under swc" },
+
+    # Macros : built for the machine which compiles, not into the binary.
+    { crate = "syn@1", reason = "oracle_procmacro (darling 0.13)" },
+    { crate = "syn@2", reason = "most macros ; the newest ones are on syn 3" },
+    { crate = "darling@0.13", reason = "oracle_procmacro" },
+    { crate = "darling_core@0.13", reason = "oracle_procmacro" },
+    { crate = "darling_macro@0.13", reason = "oracle_procmacro" },
+    { crate = "darling@0.20", reason = "derive_builder" },
+    { crate = "darling_core@0.20", reason = "derive_builder" },
+    { crate = "darling_macro@0.20", reason = "derive_builder" },
+    { crate = "strsim@0.10", reason = "darling 0.13" },
+    { crate = "convert_case@0.10", reason = "derive_more" },
+
+    # macOS only.
+    { crate = "core-foundation@0.9", reason = "system-configuration" },
+]

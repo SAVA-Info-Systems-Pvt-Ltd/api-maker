@@ -1,0 +1,14 @@
+{
+  "provider": {
+    "client_id": "sample-github-client-id",
+    "has_state": true,
+    "host": "github.com",
+    "path": "/login/oauth/authorize"
+  },
+  "start": {
+    "path": "/auth/v1/authorize",
+    "provider": "github",
+    "redirect_to": "http://localhost:3000/welcome"
+  },
+  "status": 302
+}

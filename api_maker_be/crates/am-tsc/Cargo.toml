@@ -1,0 +1,41 @@
+[package]
+name = "am-tsc"
+description = "TypeScript to JavaScript, byte for byte as @swc/core 1.16.13 does it, and the declarations of TypeScript : what the program am_tools runs when code is saved, never the server itself."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+# The newest versions of the crates @swc/core is built from : swc 80.0.0, one release after the 79.0.0 the newest
+# @swc/core (1.16.13) was built from, and for every kept text it gives what that @swc/core gives, byte for byte.
+# Each is named exactly : another version may print code or a source map differently. `tests/node_vectors.rs`
+# notices that, and is the test to run after any change here.
+[dependencies]
+# The room on the stack for code which nests deep (the parser of the program am_tools, which reads code as this
+# compiles it).
+am-parse = { workspace = true }
+# What a file of a website says of itself and the rules of HTML of its templates, which the server is told.
+am-code = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+swc = { workspace = true }
+swc_common = { workspace = true }
+# `inline-helpers` writes the helpers of a file into it, as the Node.js binding does (nothing else of the crate is
+# called here).
+swc_ecma_transforms_base = { workspace = true, features = ["inline-helpers"] }
+swc_ecma_ast = { workspace = true, features = ["serde-impl"] }
+# The marks which say where an error of settings is (`src/marks.rs`).
+swc_ecma_visit = { workspace = true }
+# The declarations of a file (`.d.ts`) : the compiler of TypeScript itself, run by QuickJS.
+rquickjs = { version = "=0.14.0", default-features = false }
+brotli = { workspace = true }
+# The locks of the workspace (swc brings it already).
+parking_lot = { workspace = true }
+tracing = { workspace = true }
+# Numbers of the attributes of a template, written as JavaScript writes them.
+ryu-js = { workspace = true }
+
+[lints]
+workspace = true

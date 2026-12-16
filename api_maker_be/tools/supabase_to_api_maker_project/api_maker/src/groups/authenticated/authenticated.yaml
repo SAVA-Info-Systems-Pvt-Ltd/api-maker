@@ -1,0 +1,17 @@
+# Written by `api-maker supabase import` : the role authenticated of the project. Its API key stands for an API user of
+# this group ; the policies of PostgreSQL decide which rows it reads and writes.
+name: authenticated
+guid: 01M9V4SKHE5106F5W4TYEBW6B2
+apisRegex:
+  allInstances: false
+  allDatabases: true
+  allCollections: true
+  allInstanceApis: true
+  allFields: true
+  allCustomApis: false
+  allSystemApis: false
+  allWebSocketEvents: true
+queryParams:
+  instanceNames:
+    - supabase
+active: true

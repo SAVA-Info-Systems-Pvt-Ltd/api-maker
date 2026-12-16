@@ -1,0 +1,15 @@
+{
+  "count": null,
+  "data": [
+    {
+      "color": "#00ffff",
+      "name": "research"
+    },
+    {
+      "color": "#ffff00",
+      "name": "ops"
+    }
+  ],
+  "error": null,
+  "status": 201
+}

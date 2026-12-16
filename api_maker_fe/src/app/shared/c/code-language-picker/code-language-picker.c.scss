@@ -1,0 +1,18 @@
+:host { display: inline-flex; vertical-align: middle; gap: 6px; }
+/* The chip is the control : the dropdown inside it draws no box of its own. */
+.clp { position: relative; display: inline-flex; align-items: center; height: 24px; margin: 0; padding: 0; border-radius: 7px; border: 1px solid rgba(var(--am-blue-66-rgb), .3); background: var(--surface-inset); cursor: pointer; }
+:host-context(html.LIGHT) .clp { border-color: rgba(var(--am-blue-35-rgb), .25); }
+.clp:hover:not(.is-disabled) { border-color: rgba(var(--am-blue-66-rgb), .6); }
+.clp:focus-within:not(.is-disabled) { border-color: rgba(var(--am-blue-66-rgb), .7); box-shadow: 0 0 0 2px rgba(var(--am-blue-66-rgb), .25); }
+.clp.is-disabled { opacity: .6; cursor: default; }
+/* Chosen by other code : shown as it is, as a fact and not as a control which is switched off. */
+.clp.is-locked { opacity: 1; border-style: dashed; cursor: help; }
+.clp ::ng-deep .clp-dd.p-dropdown { display: inline-flex; align-items: center; height: 22px; border: 0 !important; border-radius: 6px; background: transparent !important; background-image: none !important; box-shadow: none !important; }
+.clp ::ng-deep .clp-dd.p-dropdown.p-disabled { opacity: 1; }
+.clp ::ng-deep .clp-dd .p-dropdown-label { display: flex; align-items: center; padding: 0 2px 0 6px; color: var(--content-primary) !important; font-size: 12px !important; font-weight: 600; line-height: 22px !important; }
+.clp ::ng-deep .clp-dd .p-dropdown-trigger { width: 20px; }
+.clp ::ng-deep .clp-dd .p-dropdown-trigger-icon { font-size: 8px; color: var(--content-tertiary); }
+.clp ::ng-deep .clp-item, ::ng-deep .clp-panel .clp-item { display: inline-flex; align-items: center; white-space: nowrap; }
+.clp ::ng-deep .clp-logo, ::ng-deep .clp-panel .clp-logo { margin-right: 6px; }
+/* The list is put on <body> : styled from here all the same. */
+::ng-deep .clp-panel .p-dropdown-items .p-dropdown-item { padding: .3rem .75rem; font-size: 12.5px !important; font-weight: 600; }

@@ -1,0 +1,39 @@
+<div class="sl-list">
+    <div class="sl-list-head">
+        <div class="sl-seg" *ngIf="filterOptions.length > 1">
+            <button type="button" *ngFor="let f of filterOptions" [class.on]="selectedFilter?.value === f.value" (click)="filterDropdownChanged(f)">
+                <i [ngClass]="look(f.value).icon"></i>{{ look(f.value).filter }}
+            </button>
+        </div>
+        <span class="sl-list-title" *ngIf="filterOptions.length <= 1"><i [ngClass]="look(selectedFilter?.value).icon"></i>{{ look(selectedFilter?.value).filter }}</span>
+        <span class="sl-spacer"></span>
+        <span class="sl-count" *ngIf="rows.length">{{ rows.length }}</span>
+        <button type="button" class="sl-icon-btn danger" *ngIf="rows.length" (click)="removeAllPermanentDialog()" pTooltip="Delete every log of this list" tooltipPosition="bottom">
+            <i class="fas fa-broom"></i>
+        </button>
+    </div>
+
+    <div class="sl-items" tabindex="0" (keydown)="onKeydown($event)">
+        <ng-container *ngFor="let day of days">
+            <div class="sl-day">{{ day.label }}</div>
+            <div class="sl-item" *ngFor="let row of day.rows" [class.selected]="isSelected(row)" [class.ko]="!row.successOfImageBuild" (click)="select(row)">
+                <span class="sl-item-icon"><i [ngClass]="look(row.systemLogType).icon"></i></span>
+                <div class="sl-item-body">
+                    <div class="sl-item-top">
+                        <span class="sl-item-title">{{ look(row.systemLogType).label }}</span>
+                        <span class="sl-status" [class.ok]="row.successOfImageBuild">{{ row.successOfImageBuild ? 'Succeeded' : 'Failed' }}</span>
+                    </div>
+                    <div class="sl-item-time">{{ row.createdAt | moment:'hh:mm A' }} · {{ fromNow(row.createdAt) }}</div>
+                    <div class="sl-item-preview" *ngIf="row.preview" [title]="row.preview">{{ row.preview }}</div>
+                </div>
+            </div>
+        </ng-container>
+
+        <div class="sl-empty" *ngIf="!rows.length && !loading.grid">
+            <span class="sl-empty-icon"><i class="fas fa-water"></i></span>
+            <b>No log yet</b>
+            <span>Every Docker image build and git pull writes its log here.</span>
+        </div>
+    </div>
+    <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+</div>

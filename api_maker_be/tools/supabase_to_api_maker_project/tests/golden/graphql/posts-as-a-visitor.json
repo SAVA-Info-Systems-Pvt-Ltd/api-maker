@@ -1,0 +1,24 @@
+{
+  "body": {
+    "data": {
+      "public_postsCollection": {
+        "edges": [
+          {
+            "node": {
+              "published": true,
+              "title": "Welcome to TeamBoard"
+            }
+          },
+          {
+            "node": {
+              "published": true,
+              "title": "Release notes 1.0"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "headers": {},
+  "status": 200
+}

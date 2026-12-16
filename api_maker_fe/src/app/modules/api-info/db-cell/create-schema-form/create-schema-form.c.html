@@ -1,0 +1,100 @@
+<div aria-hidden="true" aria-labelledby="idCreateSchemaFormTitle" class="modal" id="idCreateSchemaForm" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-xl dlg-fill" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="idCreateSchemaFormTitle">
+                    <ng-container *ngIf="mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add Schema</ng-container>
+                    <ng-container *ngIf="mode === EFormMode.VIEW"><i class="far fa-eye text-info fa-fw mr-1"></i> View Schema</ng-container>
+                    <ng-container *ngIf="mode === EFormMode.EDIT"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Schema</ng-container>
+                    <!-- the collection the schema describes -->
+                    <span *ngIf="mode !== EFormMode.VIEW" class="dlg-trail">
+                        <span *ngIf="eventCenterS?.instance?.selectedInstances?.value" pTooltip="Instance" tooltipPosition="bottom">{{eventCenterS.instance?.selectedInstances?.value[0]?.name}}</span>
+                        <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                        <span *ngIf="eventCenterS?.database?.selectedDatabases?.value" pTooltip="Database" tooltipPosition="bottom">{{eventCenterS.database?.selectedDatabases?.value[0]?.db}}</span>
+                        <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                        <span *ngIf="eventCenterS?.collection?.selectedCollections?.value" pTooltip="Collection" tooltipPosition="bottom">{{eventCenterS.collection?.selectedCollections?.value[0]?.name}}</span>
+                    </span>
+                </span>
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button" (click)="hideModal()">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+
+                    <app-git-history-btn [gitSyncType]="EGitSyncType.SCHEMAS" [itemId]="schemaData?._id"
+                                         [name]="schemaData?.name || schemaData?.collectionName"
+                                         [preferredFile]="'.config.ts'" [tooltip]="'Schema history'"
+                                         [canRestore]="mode !== EFormMode.VIEW"
+                                         (restore)="loadVersionIntoEditor($event.content)"
+                                         (reverted)="reloadSchemaAfterRevert()"></app-git-history-btn>
+
+                    <span (click)="showInsertCodeModel()" style="font-size: 1.4em;" class="cursor-pointer mr-1 text-info" pTooltip="Insert Code" sava-no-dbl-click>
+                        <i class="fas fa-info-circle text-info fa-fw"></i>
+                    </span>
+
+                </div>
+            </div>
+            <div class="modal-body dlg-body">
+                <p-tabView class="dlg-tabs" [activeIndex]="activeTab" (activeIndexChange)="tabChanged($event)">
+                    <p-tabPanel header="{{ mode === EFormMode.ADD ? 'Create' : 'Update' }} Schema">
+                        <div *ngIf="shouldLoadMonacoEditor" class="dlg-editor">
+                            <app-monaco-editor #editorSchemaNative
+                                               [shouldReplaceValueFunction]="false"
+                                               [isSchemaEditor]="true" typesFor="settings"
+                                               (editorGenerated)="editorGenerated($event)" [editorOptions]="editorOptionsSchema"></app-monaco-editor>
+                            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+                        </div>
+                    </p-tabPanel>
+                    <p-tabPanel header="Data Analysis">
+                        <div class="dlg-editor">
+                            <app-monaco-editor (editorGenerated)="editorAnalysis = $event" [editorOptions]="editorOptionsAnalysis"></app-monaco-editor>
+                            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+                        </div>
+                    </p-tabPanel>
+                </p-tabView>
+
+            </div>
+            <div class="modal-footer">
+                <!-- what else can be done with a saved schema, and what the editor answers to -->
+                <div class="dlg-foot-side">
+                    <button *ngIf="mode ===  EFormMode.EDIT" type="button" class="dlg-link dlg-link--danger" (click)="removePermanentDialog()"
+                            pTooltip="Permanent Delete" tooltipPosition="top">
+                        <i class="far fa-trash-alt"></i> Delete
+                    </button>
+                    <button *ngIf="mode ===  EFormMode.EDIT && !isDiffEditorEnable" type="button" class="dlg-link" (click)="syncSchema()"
+                            pTooltip="Shows your schema beside the one written from the collection as it is today" tooltipPosition="top">
+                        <i class="fas fa-sync"></i> Compare with the database
+                    </button>
+                    <button *ngIf="mode ===  EFormMode.EDIT && isDiffEditorEnable" type="button" class="dlg-link" (click)="resetSchemaSyncEditor()"
+                            pTooltip="Leaves the comparison : your schema comes back as it was" tooltipPosition="top">
+                        <i class="fas fa-redo fa-flip-horizontal"></i> Back to the editor
+                    </button>
+                    <span *ngIf="isDiffEditorEnable" class="dlg-foot dlg-foot--warn" role="status">
+                        <i class="fas fa-columns fa-fw"></i> <span>Left : your schema. Right : written from the database. Saving waits until you are back in the editor.</span>
+                    </span>
+                    <span *ngIf="mode !== EFormMode.VIEW && !isDiffEditorEnable" class="dlg-keys">In the editor : <kbd>{{ 'S' | shortcut }}</kbd> saves · <kbd>{{ 'I' | shortcut }}</kbd> inserts code</span>
+                </div>
+
+                <a *ngIf="lastError" href="javascript:;" class="dlg-foot-error" (click)="viewError()"><i class="fas fa-exclamation-triangle"></i> View {{ modalTitle }}</a>
+
+                <button class="btn btn-sm btn-secondary" type="button" (click)="hideModal()"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button *ngIf="mode === EFormMode.EDIT" [disabled]="isDiffEditorEnable" (click)="save(false)" class="btn btn-primary btn-sm" sava-no-dbl-click type="button">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="mode ===  EFormMode.EDIT">Update</span>
+                </button>
+
+                <button *ngIf="mode !== EFormMode.VIEW" [disabled]="isDiffEditorEnable" (click)="save(true)" class="btn btn-primary btn-sm" sava-no-dbl-click type="button">
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="mode === EFormMode.ADD">Save Schema</span>
+                    <span *ngIf="mode ===  EFormMode.EDIT">Update & Close</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+<app-monaco-editor-modal #monacoEditorModalC [modalId]="'idMonacoEditorModalInSchema'"
+                         [editorOptionsMonacoEditorModal]="editorOptionsMonacoEditorModal"
+                         [modalTitle]="modalTitle"></app-monaco-editor-modal>
+<app-insert-code-modal #insertCodeModalC [frameId]="'IdInsertCodeSchema'"
+                       [modalId]="'IdInsertCodeSchemaModal'"
+                       [docsHostPort]="'https://docs.apimaker.dev/v4/docs/schema/schema.html'"></app-insert-code-modal>

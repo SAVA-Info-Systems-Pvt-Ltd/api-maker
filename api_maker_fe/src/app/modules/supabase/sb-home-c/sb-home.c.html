@@ -1,0 +1,36 @@
+<div class="kit-page" data-test="sb-home">
+    <div class="kit-bar">
+        <div class="kit-bar__title">
+            <img class="kit-bar__ico" [src]="'/assets/images/icons/supabase.svg' | themeIcon" alt=""/>
+            <span>Supabase</span>
+        </div>
+        <span class="kit-fact" *ngIf="overview" data-test="sb-home-project"><i class="fas fa-folder-open fa-fw text-info"></i> {{ overview.name }}</span>
+        <div class="kit-bar__tools">
+            <a href="https://docs.apimaker.dev/v4/docs/supabase/" target="_blank" rel="noopener" pTooltip="Documentation" tooltipPosition="bottom">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="kit-docs-logo" alt="Docs">
+            </a>
+        </div>
+    </div>
+
+    <div class="kit-intro" data-test="sb-home-intro">
+        <div class="kit-intro__text">
+            <div class="kit-intro__title">Your project moved from Supabase</div>
+            <div>Your apps keep their Supabase client. Everything of the project is here.</div>
+            <div *ngIf="overview" class="sb-home__api">Its address : <span class="kit-mono">{{ overview.urls?.api }}</span></div>
+        </div>
+    </div>
+
+    <div class="dlg-note dlg-note--bad" *ngIf="problem" data-test="sb-home-problem">
+        <i class="fas fa-exclamation-triangle fa-fw"></i><span>{{ problem }}</span>
+    </div>
+
+    <nav class="sb-tiles" aria-label="Pages of the project">
+        <a *ngFor="let page of pages" class="sb-tile" [routerLink]="['/supabase', page.key]" [attr.data-test]="'sb-tile-' + page.key">
+            <span class="sb-tile__ico"><i class="fa-fw" [ngClass]="page.faIcon"></i></span>
+            <span class="sb-tile__text">
+                <span class="sb-tile__name">{{ page.label }}</span>
+                <span class="sb-tile__about">{{ page.description }}</span>
+            </span>
+        </a>
+    </nav>
+</div>

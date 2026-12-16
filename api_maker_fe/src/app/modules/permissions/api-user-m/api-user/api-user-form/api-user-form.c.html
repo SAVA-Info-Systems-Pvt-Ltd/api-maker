@@ -1,0 +1,115 @@
+<div aria-hidden="true" aria-labelledby="idApiUsersFormTitle" class="modal" id="idApiUsersForm" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+
+                <span id="idApiUsersFormTitle">
+                    <ng-container *ngIf="data.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add API User</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.VIEW"><i class="far fa-eye text-info fa-fw mr-1"></i> View API User</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.EDIT"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit API User</ng-container>
+                </span>
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+
+                    <app-git-history-btn [gitSyncType]="EGitSyncType.API_USERS" [itemId]="data?.formData?._id"
+                                         [name]="data?.formData?.name"></app-git-history-btn>
+                </div>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- who the API user is : follows the form as it is typed -->
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-id-badge"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">
+                            <span class="dlg-hero__name" [class.dlg-hero__name--empty]="!form.get('name').value">{{ form.get('name').value || 'New API user' }}</span>
+                            <span *ngIf="data.mode === EFormMode.VIEW" class="dlg-pill"><i class="fas fa-lock"></i> Read only</span>
+                        </div>
+                        <div class="dlg-hero__sub">An application which calls your APIs. Its groups decide what it may call.</div>
+                    </div>
+                    <div *ngIf="form.get('username').value" class="dlg-hero__side">
+                        <div class="dlg-fact">
+                            <span class="dlg-fact__label">Username</span>
+                            <span class="dlg-fact__value">{{ form.get('username').value }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <form [formGroup]="form" class="dlg-form dlg-form--wide" [class.is-view]="data.mode === EFormMode.VIEW" autocomplete="off">
+
+                    <!-- ===== Sign in ===== -->
+                    <section class="dlg-section">
+                        <div class="dlg-title">
+                            <span class="dlg-title__ico"><i class="fas fa-sign-in-alt"></i></span>
+                            <span>Sign In</span>
+                            <span class="dlg-title__note">The application gets its token with the username and the password of your secret</span>
+                        </div>
+
+                        <!-- name -->
+                        <div class="dlg-row">
+                            <label class="dlg-label" for="idApiUsersFormName">Name <span class="dlg-req">*</span></label>
+                            <div class="dlg-field">
+                                <input class="form-control form-control-sm" formControlName="name" id="idApiUsersFormName" name="name" spellcheck="false" type="text" placeholder="Please provide name" data-dlg-focus/>
+                                <small class="dlg-hint dlg-hint--error">Name is required.</small>
+                            </div>
+                        </div>
+
+                        <!-- username -->
+                        <div class="dlg-row">
+                            <label class="dlg-label" for="idApiUsersFormUsername">Username <span class="dlg-req">*</span></label>
+                            <div class="dlg-field">
+                                <input class="form-control form-control-sm font-monospaced" formControlName="username" id="idApiUsersFormUsername" name="username" spellcheck="false" autocapitalize="none" type="text" placeholder="Please provide username"/>
+                                <small class="dlg-hint dlg-hint--error">Username is required.</small>
+                            </div>
+                        </div>
+
+                        <!-- apiUserPasswordPath -->
+                        <div class="dlg-row dlg-row--aux">
+                            <label class="dlg-label">Password Path <span class="dlg-req">*</span></label>
+                            <div class="dlg-field">
+                                <p-dropdown [options]="connectionStringSecrets"
+                                            formControlName="apiUserPasswordPath"
+                                            optionValue="value"
+                                            optionLabel="name"
+                                            filterBy="name"
+                                            appendTo="body"
+                                            [autoDisplayFirst]="false"
+                                            placeholder="Select a key of your secret"
+                                            styleClass="w-100 p-input-filled"
+                                            [filter]="true">
+                                </p-dropdown>
+                                <small class="dlg-hint dlg-hint--error">Password path is required.</small>
+                                <small *ngIf="holdsOldPassword" class="dlg-hint dlg-hint--warn">
+                                    <i class="fas fa-exclamation-triangle fa-fw"></i> This API user still signs in with a password typed earlier. A key replaces it for good, and the tokens made with it stop working.
+                                </small>
+                                <small class="dlg-hint">The key of your default secret which holds the password : it does not travel with Git.</small>
+                            </div>
+                            <div class="dlg-aux">
+                                <a *ngIf="data.mode !== EFormMode.VIEW" class="dlg-link" href="javascript:" (click)="openSecret()" sava-no-dbl-click>
+                                    <i class="fas fa-key"></i> Open Secret
+                                </a>
+                            </div>
+                        </div>
+                    </section>
+
+                </form>
+
+            </div>
+            <div class="modal-footer">
+                <app-dlg-status [form]="form" [mode]="data.mode" [labels]="{ name: 'Name', username: 'Username', apiUserPasswordPath: 'Password Path' }"></app-dlg-status>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button *ngIf="data.mode !== EFormMode.VIEW" (click)="save()" [disabled]="form.invalid" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default>
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="data.mode === EFormMode.ADD">Save User</span>
+                    <span *ngIf="data.mode ===  EFormMode.EDIT">Update User</span>
+                </button>
+
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

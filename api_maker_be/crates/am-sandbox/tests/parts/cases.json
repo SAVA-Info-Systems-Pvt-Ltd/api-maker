@@ -1,0 +1,952 @@
+{
+  "about": [
+    "The cases of the run in parts : what goes into a run, and what the server reads when it is over. tests/parts.rs runs each of them with the program of tests/parts/javascript/program.js, on Node.js and on Bun, in parts and as one object.",
+    "requests : the requests several cases share. A case names one (`request`), or has a request of its own ; `over` of a run puts members over it. The driver adds `case`, the id of the case, to `params` of every request : a request without `params`, or whose `params` is no object, gets `{\"case\": id}`. The program of a language reads `g.req.params.case` and does what `code` says. A case which says `does` runs the code of the case it names, on a request of its own : it is that id the program finds, and no program needs code for it.",
+    "A value JSON has no text for is written the way the server writes it to a runner of JavaScript : `{\"$am\":\"d\",\"v\":5}` is the date 5, `{\"$am\":\"u\"}` is undefined, `{\"$am\":\"o\",\"v\":…}` an id, `{\"$am\":\"x\",\"k\":\"Long\",\"v\":…}` a 64 bit number. A plain run sends it as JSON has it (a date as its text, what is undefined left out).",
+    "code : what the program does for the case, in words. Where it returns the kind of a value, the kind is said in the words of JavaScript : `object` (an object, a list, null), `string`, `number`, `boolean`, `undefined` (nothing is there). A case of several pieces is the same program once for each piece : `code` says how a piece knows which one it is.",
+    "Of a case : `res` is what `g.res` starts as (`{\"errors\":[]}` when absent) ; `pieces` the pieces of code of the run, each the same program, with its marks (`kind`, `doNotReturnOnOutput`) : one piece without marks when absent ; `quiet`, `keeps_output`, `classes_version`, `admin_path` go to the job ; `kept` and `kept_text` are parts the server keeps (a value, or the very text a plain run is sent : a case with `kept_text` is run plain only) ; `calls` is what `g.sys` answers ; `order` the order the request is stored in, where JSON would give another ; `runs` several runs which are in flight together.",
+    "expected : what the server reads of a plain run. `changed` is the parts of the request which came back, `answer` is `g.res`. Both are compared as values : the names of `changed` and of `answer` themselves in any order, everything inside each of them in the order it was written, 2 and 2.0 the same number. `list` is the list which was handed on as the text its runner wrote (only a runner which did not say `plain` : it stands in `answer` as values), `printed` what the code printed, `missing_classes` that nothing ran.",
+    "tagged : the same of a run which is not plain, where it is not what `expected` says.",
+    "errors : how the errors of the answer are compared. Absent : as everything else. `code and message` : the code and the message of each error, nothing else of it. `code` : the code, and that there is a message (the engine worded it). What is expected holds only what is compared.",
+    "in_parts_only : the case has no meaning as one object, and why.",
+    "What is expected was recorded from the runner of JavaScript on Node.js, never typed : AM_TEST_PARTS_RECORD=1 cargo test -p am-sandbox --test parts -- javascript_on_node. Everything else in this file is written by hand ; a recording keeps it."
+  ],
+  "requests": {
+    "R-LONG": {"body":{"text":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","kept":true},"params":{"apiPath":"test"},"query":{"find":{"name":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"limit":"5"},"headers":{"x-long":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","accept":"*/*"},"auth":{"authAMDB":{"name":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","country":"India"}},"apiUser":{"username":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","groupsDB":[{"name":"all"}]},"requestId":"r1","list":["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","b"],"stopExecutionOnReturn":true},
+    "R-FOUR": {"body":{},"params":{},"query":{},"headers":{}}
+  },
+  "cases": [
+    {
+      "id": "A01",
+      "name": "nothing is read",
+      "code": "Nothing.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "A02",
+      "name": "parts are read and left as they are",
+      "code": "Reads `auth.authAMDB.country`, the length of `headers[\"x-long\"]` and of `list`, the names of the request in their order (which reads no part), `requestId`, and whether `apiUser` is there (which does not read it). Returns the six, as a list.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":["India",80,2,"body,params,query,headers,auth,apiUser,requestId,list,stopExecutionOnReturn","r1",true],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "A03",
+      "name": "a part which was read is changed",
+      "code": "Reads `query` and `auth` ; puts `{\"$and\":[<find as it was>,{\"country\":<auth.authAMDB.country>}]}` in the place of `query.find`.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {"query":{"find":{"$and":[{"name":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},{"country":"India"}]},"limit":"5"}},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "A04",
+      "name": "parts are set without being read",
+      "code": "Reads nothing. Sets `headers` to `{\"only\":\"this\"}`, `apiUser` to null, `requestId` to `\"r2\"`, and adds `added` = `{\"a\":\"b\"}`.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {"headers":{"only":"this"},"apiUser":null,"requestId":"r2","added":{"a":"b"}},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "A05",
+      "name": "a part is set to what it was",
+      "code": "Sets `auth` to a deep copy of itself and `list` to a new list of the same two items. Returns `auth.authAMDB.country`.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":"India","shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "A06",
+      "name": "parts are taken away",
+      "code": "Takes `list` and `auth` out of the request. Returns [is `list` there, is `auth` nothing, the names which are left joined with a comma].",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":[false,true,"body,params,query,headers,apiUser,requestId,stopExecutionOnReturn"],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "A07",
+      "name": "a part is put there as a property of another kind",
+      "code": "Puts a plain data property `headers` = `{\"a\":\"b\"}` in the place of the part (`Object.defineProperty`). Returns `headers.a`.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {"headers":{"a":"b"}},
+        "answer": {"errors":[],"output":"b","shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "A08",
+      "name": "the request is written as JSON, and copied",
+      "code": "Copies the request member by member (which reads every part), sets `added` = `\"yes\"` in the `headers` of the copy (the same object as the one of the request) and `body` of the copy alone. Returns [the country read from the request written as JSON and read again, `headers.added` of the request, `body.kept` of the request].",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {"headers":{"x-long":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","accept":"*/*","added":"yes"}},
+        "answer": {"errors":[],"output":["India","yes",true],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "A09",
+      "name": "an object is made of the request",
+      "code": "Makes an object whose prototype is the request and sets `headers` on it : the request keeps its own.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":["its own","object","India","headers"],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "A10",
+      "name": "the request is closed",
+      "code": "Freezes the request, then sets `headers` : a `TypeError`, as for any frozen object.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":[true,"*/*",true],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "A11",
+      "name": "two runs at a time on requests of the same form",
+      "code": "Two runs in flight on one link. Each reads `body.text`, waits `body.wait` ms, sets `headers.seen` to what it read, returns [what it read, `body.text` once more].",
+      "request": "R-LONG",
+      "runs": [
+        {
+          "over": {"body":{"text":"first xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","wait":60}},
+          "expected": {
+            "changed": {"headers":{"x-long":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","accept":"*/*","seen":"first xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}},
+            "answer": {"errors":[],"output":["first xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","first xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+          }
+        },
+        {
+          "over": {"body":{"text":"second xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","wait":5}},
+          "expected": {
+            "changed": {"headers":{"x-long":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","accept":"*/*","seen":"second xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}},
+            "answer": {"errors":[],"output":["second xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","second xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+          }
+        }
+      ]
+    },
+    {
+      "id": "B01",
+      "name": "output left alone",
+      "code": "A hook after an API. Sets `res.shared.seen` = true ; never touches `res.output`.",
+      "request": {"body":{}},
+      "res": {"errors":[],"output":[{"id":1,"name":"one"},{"id":2,"name":"two"}],"totalCount":2},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {"query":{},"headers":{}},
+        "answer": {"errors":[],"totalCount":2,"shared":{"seen":true},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "B02",
+      "name": "output read and left as it is",
+      "code": "Reads `res.output` (its length, into `res.shared.count`) and leaves it.",
+      "request": {"body":{}},
+      "res": {"errors":[],"output":[{"id":1,"name":"one"},{"id":2,"name":"two"}],"totalCount":2},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {"query":{},"headers":{}},
+        "answer": {"errors":[],"output":[{"id":1,"name":"one"},{"id":2,"name":"two"}],"totalCount":2,"shared":{"count":2},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "B03",
+      "name": "output changed",
+      "code": "Changes `res.output[0].name` to `\"changed\"` and appends `{\"id\":3}`.",
+      "request": {"body":{}},
+      "res": {"errors":[],"output":[{"id":1,"name":"one"},{"id":2,"name":"two"}],"totalCount":2},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {"query":{},"headers":{}},
+        "answer": {"errors":[],"output":[{"id":1,"name":"changed"},{"id":2,"name":"two"},{"id":3}],"totalCount":2,"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "B04",
+      "name": "output put anew",
+      "code": "Sets `res.output` to `{\"rows\":0}` without reading it.",
+      "request": {"body":{}},
+      "res": {"errors":[],"output":[{"id":1,"name":"one"},{"id":2,"name":"two"}],"totalCount":2},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {"query":{},"headers":{}},
+        "answer": {"errors":[],"output":{"rows":0},"totalCount":2,"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "B05",
+      "name": "output taken away",
+      "code": "Takes `output` out of `res`.",
+      "request": {"body":{}},
+      "res": {"errors":[],"output":[{"id":1,"name":"one"},{"id":2,"name":"two"}],"totalCount":2},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {"query":{},"headers":{}},
+        "answer": {"errors":[],"totalCount":2,"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "B06",
+      "name": "output written as JSON with the answer",
+      "code": "Writes the whole of `res` as JSON (which reads `output`) and notes in `res.shared.text` that the text was longer than 40.",
+      "request": {"body":{}},
+      "res": {"errors":[],"output":[{"id":1,"name":"one"},{"id":2,"name":"two"}],"totalCount":2},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {"query":{},"headers":{}},
+        "answer": {"errors":[],"output":[{"id":1,"name":"one"},{"id":2,"name":"two"}],"totalCount":2,"shared":{"text":true},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "C01",
+      "name": "code gets the request and what it returns is the output",
+      "code": "Returns `{\"sum\": body.a + 1, \"path\": params.apiPath}`.",
+      "request": {"body":{"a":1},"params":{"apiPath":"test"}},
+      "expected": {
+        "changed": {"query":{},"headers":{}},
+        "answer": {"errors":[],"output":{"sum":2,"path":"test"},"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "C02",
+      "name": "only what the code changed of the request comes back",
+      "code": "Sets `query.find.owner` = 5, adds `added` = `[1]`, sets `res.headers` = `{\"X-One\":\"a\"}` and `res.statusCode` = 201.",
+      "request": {"body":{"kept":true},"query":{"find":{}},"params":{},"headers":{"x":"y"}},
+      "expected": {
+        "changed": {"query":{"find":{"owner":5}},"added":[1]},
+        "answer": {"errors":[],"shared":{},"headers":{"x-one":"a"},"warnings":[],"logs":[],"statusCode":201}
+      }
+    },
+    {
+      "id": "C03",
+      "name": "what a hook returns ends the run",
+      "code": "Two pieces, the same program twice : the piece which finds no `res.shared.first` is the first. The first sets `res.shared.first` = true and returns `\"first\"` ; the request says `stopExecutionOnReturn`, so the second does not run. (The second would set `res.shared.second` = true and return `res.output + \" second\"`.)",
+      "request": {"stopExecutionOnReturn":true},
+      "pieces": [{},{}],
+      "expected": {
+        "changed": {"body":{},"query":{},"headers":{}},
+        "answer": {"errors":[],"output":"first","shared":{"first":true},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "C04",
+      "name": "the code of an API returns and its post hooks still run",
+      "code": "The same two pieces as C03, the first marked `doNotReturnOnOutput` (the code of an API) : the second runs, sets `res.shared.second` = true and returns `res.output + \" second\"`.",
+      "request": {"stopExecutionOnReturn":true},
+      "pieces": [{"doNotReturnOnOutput":true},{}],
+      "expected": {
+        "changed": {"body":{},"query":{},"headers":{}},
+        "answer": {"errors":[],"output":"first second","shared":{"first":true,"second":true},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "C05",
+      "name": "a list of errors is thrown",
+      "code": "Sets `query.seen` = true, then throws the list `[{\"code\":400,\"message\":\"no\",\"field\":\"a\"}]`.",
+      "request": "R-FOUR",
+      "expected": {
+        "changed": {"query":{"seen":true}},
+        "answer": {"errors":[{"code":400,"message":"no","field":"a"}],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "C06",
+      "name": "g.res.errors is set",
+      "code": "Sets `res.errors` = `[{\"code\":403,\"message\":\"closed\"}]`.",
+      "request": "R-FOUR",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[{"code":403,"message":"closed"}],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "C07",
+      "name": "the logger writes to the logs of the answer",
+      "code": "Logs `\"a\", 1, true` in one call of `g.logger.log` and `{\"b\":[1]}` in a call of `g.logger.error`.",
+      "request": "R-FOUR",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":["a1true","{\n    \"b\": [\n        1\n    ]\n}"]}
+      }
+    },
+    {
+      "id": "C08",
+      "name": "nobody keeps the logs (quiet)",
+      "code": "Logs `\"a\", 1, true` in one call, in a run which says `quiet`.",
+      "request": "R-FOUR",
+      "quiet": true,
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E01",
+      "name": "the 64 bytes from which a part waits to be read",
+      "code": "Asks of each part whether it still waits to be read : 63 bytes of object or list are read at once, 64 wait ; `params` and a text never wait.",
+      "in_parts_only": "Only a run in parts has parts which wait.",
+      "request": {"o63":{"k":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"o64":{"k":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"l63":["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"l64":["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"params":{"apiPath":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"text":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","body":{},"query":{},"headers":{}},
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":["o63:undefined","o64:function","l63:undefined","l64:function","params:undefined","text:undefined","body:undefined","query:undefined","headers:undefined"],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E02",
+      "name": "the parts which say nothing are made",
+      "code": "Returns the kinds of `body`, `query`, `params`, `headers`. (`params` carries the id of the case here : the spec had `\"\"` there, which the runner of JavaScript makes `{}` as it does the three others.)",
+      "request": {"body":null,"query":0,"params":"","headers":false},
+      "expected": {
+        "changed": {"body":{},"query":{},"headers":{}},
+        "answer": {"errors":[],"output":["object","object","object","object"],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E03",
+      "name": "the parts which are missing are made",
+      "code": "Returns the names of the request in their order, joined with a comma.",
+      "request": {"requestId":"r1"},
+      "expected": {
+        "changed": {"body":{},"query":{},"headers":{}},
+        "answer": {"errors":[],"output":"requestId,params,body,query,headers","shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E04a",
+      "name": "a kept part nobody reads",
+      "code": "Nothing. `apiUser` is a kept part : `req` of the job holds null, the text comes from what is kept.",
+      "request": {"body":{},"params":{},"query":{},"headers":{},"apiUser":null,"stopExecutionOnReturn":true},
+      "kept": {"apiUser":{"_id":{"$am":"o","v":"010101010101010101010101"},"username":"app","at":{"$am":"d","v":5},"groupNames":["all"],"groupsDB":[{"name":"all","apisRegex":{"allInstances":true}}]}},
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E04b",
+      "name": "a kept part is read",
+      "code": "Reads the kept part : returns [`apiUser.username`, the kind of `_id`, the kind of `at`, the number of `groupsDB`].",
+      "request": {"body":{},"params":{},"query":{},"headers":{},"apiUser":null,"stopExecutionOnReturn":true},
+      "kept": {"apiUser":{"_id":{"$am":"o","v":"010101010101010101010101"},"username":"app","at":{"$am":"d","v":5},"groupNames":["all"],"groupsDB":[{"name":"all","apisRegex":{"allInstances":true}}]}},
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":["app","string","string",1],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      },
+      "tagged": {
+        "changed": {},
+        "answer": {"errors":[],"output":["app","object","object",1],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "E04c",
+      "name": "a kept part is changed",
+      "code": "Sets `apiUser.username` = `\"other\"`.",
+      "request": {"body":{},"params":{},"query":{},"headers":{},"apiUser":null,"stopExecutionOnReturn":true},
+      "kept": {"apiUser":{"_id":{"$am":"o","v":"010101010101010101010101"},"username":"app","at":{"$am":"d","v":5},"groupNames":["all"],"groupsDB":[{"name":"all","apisRegex":{"allInstances":true}}]}},
+      "expected": {
+        "changed": {"apiUser":{"_id":"010101010101010101010101","username":"other","at":"1970-01-01T00:00:00.005Z","groupNames":["all"],"groupsDB":[{"name":"all","apisRegex":{"allInstances":true}}]}},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      },
+      "tagged": {
+        "changed": {"apiUser":{"_id":{"$am":"o","v":"010101010101010101010101"},"username":"other","at":{"$am":"d","v":5},"groupNames":["all"],"groupsDB":[{"name":"all","apisRegex":{"allInstances":true}}]}},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E05",
+      "name": "lengths are counted in bytes",
+      "code": "Returns `\"é😀 \" + query.find.city + \" \" + after`. Letters of 2, 3 and 4 bytes stand in the head (`adminPath`) and in the parts before the ones which are read.",
+      "request": {"body":{"name":"Zoë 😀 ગુજરાતી","pad":"üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü"},"params":{"apiPath":"büro"},"query":{"find":{"city":"Zürich"},"pad":"€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€"},"headers":{},"after":"ok"},
+      "admin_path": "büro 😀 ગુ",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":"é😀 Zürich ok","shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E06",
+      "name": "names which are indexes of a list come first in a plain run",
+      "code": "Returns the names of the request in their order, joined with a comma.",
+      "request": {"7":{"seven":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"10":"ten","body":{},"params":{},"query":{},"headers":{},"01":"no index"},
+      "order": ["body","10","params","7","query","headers","01"],
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":"7,10,body,params,query,headers,01","shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E07",
+      "name": "a part which is undefined",
+      "code": "Returns [is `none` there, the kind of `none`, is `auth` there].",
+      "request": {"body":{},"params":{},"query":{},"headers":{},"none":{"$am":"u"},"auth":{"$am":"u"}},
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":[false,"undefined",false],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      },
+      "tagged": {
+        "changed": {},
+        "answer": {"errors":[],"output":[true,"undefined",true],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E08",
+      "name": "a part is set to undefined",
+      "code": "Sets `query` and `requestId` to `undefined` and adds a function under `fn`.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      },
+      "tagged": {
+        "changed": {"query":{"$am":"u"},"requestId":{"$am":"u"},"fn":{"$am":"u"}},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E09",
+      "name": "a part is set, unread, to what it was",
+      "code": "Without reading it, sets `headers` to an object equal to what it was (`x-long` 80 times `x`, then `accept`).",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E10",
+      "name": "the names of a part in another order",
+      "code": "Sets `query` to its own two members in the other order : `limit`, then `find`.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {"query":{"limit":"5","find":{"name":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E11",
+      "name": "numbers and values JSON has no text for, read and left alone",
+      "code": "Reads members of `body` and leaves it : returns [kind of `long`, kind of `decimal`, `i` as a text, `big`, `small`, the names of `nested` joined with a comma].",
+      "request": {"body":{"long":{"$am":"x","k":"Long","v":"9007199254740993"},"decimal":{"$am":"x","k":"Decimal128","v":"12.50"},"i":{"$am":"x","k":"Long","v":"5"},"big":1e+21,"small":1e-7,"half":1.5,"nan":{"$am":"n","v":"NaN"},"at":{"$am":"d","v":1577934245678},"nested":{"2":3,"b":1},"pad":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"params":{},"query":{},"headers":{}},
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":["object","object","5",1e+21,1e-7,"2,b"],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      },
+      "tagged": {
+        "changed": {},
+        "answer": {"errors":[],"output":["string","string","5",1e+21,1e-7,"2,b"],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E13",
+      "name": "what an API made holds a date",
+      "code": "A hook after an API notes in `res.shared.kind` the kind of `res.output[0].at`, followed by `true` or `false` : whether it is a date of the language.",
+      "request": "R-FOUR",
+      "res": {"errors":[],"output":[{"id":1,"at":{"$am":"d","v":1577934245678}}],"totalCount":1},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":[{"id":1,"at":"2020-01-02T03:04:05.678Z"}],"totalCount":1,"shared":{"kind":"stringfalse"},"headers":{},"warnings":[],"logs":[]}
+      },
+      "tagged": {
+        "changed": {},
+        "answer": {"errors":[],"output":[{"id":1,"at":{"$am":"d","v":1577934245678}}],"totalCount":1,"shared":{"kind":"objecttrue"},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E14",
+      "name": "an output which is no object and no list stays in the head",
+      "code": "Nothing. `res.output` is the number 5 : it stays in the head.",
+      "request": "R-FOUR",
+      "res": {"errors":[],"output":5,"totalCount":1},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":5,"totalCount":1,"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E15",
+      "name": "what an API made is set to undefined",
+      "code": "Sets `res.output` to `undefined`.",
+      "request": "R-FOUR",
+      "res": {"errors":[],"output":[{"id":1,"name":"one"},{"id":2,"name":"two"}],"totalCount":2},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"totalCount":2,"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E15b",
+      "name": "what an API made is set to null",
+      "code": "Sets `res.output` to null.",
+      "request": "R-FOUR",
+      "res": {"errors":[],"output":[{"id":1,"name":"one"},{"id":2,"name":"two"}],"totalCount":2},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":null,"totalCount":2,"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E16",
+      "name": "a part can not be written",
+      "code": "Logs `\"before\"`, sets `query.limit` = 5, makes `body` hold itself (`body.self` = `body`), sets `res.statusCode` = 201 : what it left can not be written.",
+      "request": "R-LONG",
+      "errors": "code",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[{"code":500}],"logs":["before"]}
+      }
+    },
+    {
+      "id": "E16b",
+      "name": "a part is a BigInt",
+      "code": "Sets `body` to a BigInt (`10n`), which JSON has no text for.",
+      "request": "R-LONG",
+      "errors": "code",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[{"code":500}],"logs":[]}
+      },
+      "tagged": {
+        "changed": {"body":10},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E19",
+      "name": "a call of g.sys",
+      "code": "Calls `g.sys.db.getAll` with `{\"instance\":\"mongodb\",\"collection\":\"c\"}`, returns [the number of rows, `query.limit`].",
+      "request": "R-LONG",
+      "calls": {"db.getAll":{"value":[{"asked":[{"instance":"mongodb","collection":"c"}],"at":{"$am":"d","v":0}}],"logs":["read"]}},
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":[1,"5"],"shared":{},"headers":{},"warnings":[],"logs":["read"],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "E20",
+      "name": "headers of the answer when the code returns and the run ends",
+      "code": "Sets `res.headers` = `{\"X-One\":\"a\"}` and returns 1 ; the request says `stopExecutionOnReturn`.",
+      "request": {"body":{},"params":{},"query":{},"headers":{},"stopExecutionOnReturn":true},
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":1,"shared":{},"headers":{"X-One":"a"},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "E20b",
+      "name": "headers of the answer when the code returns and the run goes on",
+      "code": "Sets `res.headers` = `{\"X-One\":\"a\"}` and returns 1 ; the request does not say `stopExecutionOnReturn`.",
+      "request": "R-FOUR",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":1,"shared":{},"headers":{"x-one":"a"},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E22",
+      "name": "the utility classes are missing",
+      "code": "Never runs : the run names utility classes (`classesVersion` `\"1:7\"`) the runner does not have.",
+      "request": "R-LONG",
+      "classes_version": "1:7",
+      "expected": {
+        "changed": {},
+        "answer": {},
+        "missing_classes": true
+      }
+    },
+    {
+      "id": "E23",
+      "name": "two pieces of code on one request",
+      "code": "Two pieces, the same program twice : the piece which finds no `first` in the request is the first. The first sets `query.limit` = 1 and adds `first` = true ; the second adds 1 to `query.limit`, takes `first` away and adds `second` = `headers.accept`.",
+      "request": "R-LONG",
+      "pieces": [{},{}],
+      "expected": {
+        "changed": {"query":{"find":{"name":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"limit":2},"second":"*/*"},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E24",
+      "name": "a part is changed and put back",
+      "code": "Sets `query.limit` to 99 and back to what it was ; reads `headers.accept`.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E25",
+      "name": "what is added and JSON has no text for",
+      "code": "Adds `nothing` = undefined, `fn` = a function, `when` = the date 5, `nan` = NaN, `nested` = `{a: undefined, b: [undefined, a function]}`.",
+      "request": "R-FOUR",
+      "expected": {
+        "changed": {"when":"1970-01-01T00:00:00.005Z","nan":null,"nested":{"b":[null,null]}},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      },
+      "tagged": {
+        "changed": {"nothing":{"$am":"u"},"fn":{"$am":"u"},"when":{"$am":"d","v":5},"nan":{"$am":"n","v":"NaN"},"nested":{"a":{"$am":"u"},"b":[{"$am":"u"},{"$am":"u"}]}},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E26",
+      "name": "a body which is a text, and one which is a list",
+      "code": "Returns [kind of `body`, is `list` a list, its length].",
+      "request": {"body":"a text","params":{},"query":{},"headers":{},"list":[1,2,3]},
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":["string",true,3],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E27",
+      "name": "an event which is tested",
+      "code": "Returns [kind of `body`, `eventData.a`]. The runner itself moved `body` to `eventData` : `params.tail` is `/test--hook` and the header `x-am-test-event` is `true`.",
+      "request": {"body":{"a":1},"params":{"tail":"/test--hook"},"query":{},"headers":{"x-am-test-event":"true"}},
+      "expected": {
+        "changed": {"eventData":{"a":1}},
+        "answer": {"errors":[],"output":["undefined",1],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      },
+      "tagged": {
+        "changed": {"body":{"$am":"u"},"eventData":{"a":1}},
+        "answer": {"errors":[],"output":["undefined",1],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E28a",
+      "name": "a list is the answer",
+      "code": "The code of a custom API (`doNotReturnOnOutput`, `res` starts as `{}`, the job says `keeps_output`) returns a list of three items : `{id: 1, name: 'é \"q\"', at: the date 5, n: 1.5, big: 1e21, none: undefined}`, null, `\"text\"`.",
+      "request": {"protocol":"http","body":{},"params":{},"query":{},"headers":{},"stopExecutionOnReturn":true},
+      "res": {},
+      "pieces": [{"doNotReturnOnOutput":true}],
+      "keeps_output": true,
+      "expected": {
+        "changed": {},
+        "answer": {"output":[{"id":1,"name":"é \"q\"","at":"1970-01-01T00:00:00.005Z","n":1.5,"big":1e+21},null,"text"],"shared":{},"headers":{},"errors":[],"warnings":[],"logs":[],"isReturnByUser":true},
+        "list": {"items":3,"text":"[{\"id\":1,\"name\":\"é \\\"q\\\"\",\"at\":\"1970-01-01T00:00:00.005Z\",\"n\":1.5,\"big\":1e+21},null,\"text\"]"}
+      },
+      "tagged": {
+        "changed": {},
+        "answer": {"output":[{"id":1,"name":"é \"q\"","at":{"$am":"d","v":5},"n":1.5,"big":1e+21,"none":{"$am":"u"}},null,"text"],"shared":{},"headers":{},"errors":[],"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E28b",
+      "name": "an object is the answer",
+      "code": "The same code of a custom API returns the object `{\"rows\":[1]}`.",
+      "request": {"protocol":"http","body":{},"params":{},"query":{},"headers":{},"stopExecutionOnReturn":true},
+      "res": {},
+      "pieces": [{"doNotReturnOnOutput":true}],
+      "keeps_output": true,
+      "expected": {
+        "changed": {},
+        "answer": {"output":{"rows":[1]},"shared":{},"headers":{},"errors":[],"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E28c",
+      "name": "nothing is the answer",
+      "code": "The same code of a custom API returns nothing.",
+      "request": {"protocol":"http","body":{},"params":{},"query":{},"headers":{},"stopExecutionOnReturn":true},
+      "res": {},
+      "pieces": [{"doNotReturnOnOutput":true}],
+      "keeps_output": true,
+      "expected": {
+        "changed": {},
+        "answer": {"shared":{},"headers":{},"errors":[],"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E29",
+      "name": "a part is taken away and put back",
+      "code": "Takes `list` away and puts `[\"other\"]` there ; takes `auth` away and puts an object equal to what it was. Returns the names of the request joined with a comma.",
+      "request": "R-LONG",
+      "expected": {
+        "changed": {"list":["other"]},
+        "answer": {"errors":[],"output":"body,params,query,headers,apiUser,requestId,stopExecutionOnReturn,list,auth","shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "E30",
+      "name": "eight runs at once",
+      "code": "Eight runs at once, each returns `body.n * 2`.",
+      "request": "R-FOUR",
+      "runs": [
+        {
+          "over": {"body":{"n":0}},
+          "expected": {
+            "changed": {},
+            "answer": {"errors":[],"output":0,"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+          }
+        },
+        {
+          "over": {"body":{"n":1}},
+          "expected": {
+            "changed": {},
+            "answer": {"errors":[],"output":2,"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+          }
+        },
+        {
+          "over": {"body":{"n":2}},
+          "expected": {
+            "changed": {},
+            "answer": {"errors":[],"output":4,"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+          }
+        },
+        {
+          "over": {"body":{"n":3}},
+          "expected": {
+            "changed": {},
+            "answer": {"errors":[],"output":6,"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+          }
+        },
+        {
+          "over": {"body":{"n":4}},
+          "expected": {
+            "changed": {},
+            "answer": {"errors":[],"output":8,"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+          }
+        },
+        {
+          "over": {"body":{"n":5}},
+          "expected": {
+            "changed": {},
+            "answer": {"errors":[],"output":10,"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+          }
+        },
+        {
+          "over": {"body":{"n":6}},
+          "expected": {
+            "changed": {},
+            "answer": {"errors":[],"output":12,"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+          }
+        },
+        {
+          "over": {"body":{"n":7}},
+          "expected": {
+            "changed": {},
+            "answer": {"errors":[],"output":14,"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+          }
+        }
+      ]
+    },
+    {
+      "id": "E31",
+      "name": "a request which is empty and an answer which is empty",
+      "code": "Nothing ; `res` starts as `{}`.",
+      "request": "R-FOUR",
+      "res": {},
+      "expected": {
+        "changed": {},
+        "answer": {"shared":{},"headers":{},"errors":[],"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E35",
+      "name": "a hook after an API returns a value",
+      "code": "A hook after an API returns `{\"count\":2}` ; the request says `stopExecutionOnReturn`.",
+      "request": {"body":{},"params":{},"query":{},"headers":{},"stopExecutionOnReturn":true},
+      "res": {"errors":[],"output":[{"id":1},{"id":2}],"totalCount":2},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":{"count":2},"totalCount":2,"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true,"returnEvenIfOutputIsGenerated":true}
+      }
+    },
+    {
+      "id": "E40",
+      "name": "dates in a request",
+      "code": "Sets `same` to a date of the same moment, and `query.since` to the date 7.",
+      "request": {"body":{},"params":{},"query":{},"headers":{},"same":{"$am":"d","v":5},"list":[{"$am":"d","v":5},"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"]},
+      "expected": {
+        "changed": {"query":{"since":"1970-01-01T00:00:00.007Z"}},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      },
+      "tagged": {
+        "changed": {"query":{"since":{"$am":"d","v":7}}},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E41",
+      "name": "a header of the request is added in capitals",
+      "code": "Adds the header `X-New` = 1 to the request.",
+      "request": {"body":{},"params":{},"query":{},"headers":{"accept":"*/*"}},
+      "expected": {
+        "changed": {"headers":{"accept":"*/*","X-New":1}},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E43",
+      "name": "a part which is an object is replaced by what is none",
+      "code": "Sets `params` to null, `headers` to `\"none\"`, `query` to `[1]`, `body` to `\"text\"`.",
+      "request": {"body":{"a":1},"params":{"id":"5"},"query":{"find":{}},"headers":{"x":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}},
+      "expected": {
+        "changed": {"body":"text","params":null,"query":[1],"headers":"none"},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E44",
+      "name": "the code prints",
+      "code": "Prints `printed 1` with the end of a line, then `no end of line` without one.",
+      "request": "R-FOUR",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]},
+        "printed": "printed 1\nno end of line"
+      }
+    },
+    {
+      "id": "E45",
+      "name": "a text is thrown",
+      "code": "Throws the text `\"a text\"`.",
+      "request": "R-FOUR",
+      "errors": "code and message",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[{"code":500,"message":"a text"}],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E47",
+      "name": "an output which is a list of 0 items, left alone and read",
+      "code": "A hook after an API notes the length of `res.output`, a list of no item, in `res.shared.n`.",
+      "request": "R-FOUR",
+      "res": {"errors":[],"output":[],"totalCount":0},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":[],"totalCount":0,"shared":{"n":0},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E48",
+      "name": "an output which is an empty object, left alone",
+      "code": "A hook after an API does nothing ; `res.output` is `{}`.",
+      "request": "R-FOUR",
+      "res": {"errors":[],"output":{},"totalCount":0},
+      "pieces": [{"kind":"post_hook"}],
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"totalCount":0,"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "E49",
+      "name": "an answer which holds more than a run starts with",
+      "code": "Returns [the names of `res` joined with a comma, `res.shared.a`, the number of `res.logs`].",
+      "request": "R-FOUR",
+      "res": {"errors":[],"shared":{"a":1},"logs":["l"],"statusCode":201,"headers":{"x-one":"a"},"warnings":[]},
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"shared":{"a":1},"logs":["l"],"statusCode":201,"headers":{"x-one":"a"},"warnings":[],"output":["errors,shared,logs,statusCode,headers,warnings,output",1,1],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E33a",
+      "name": "a text with half of a surrogate pair is returned",
+      "code": "Returns `{bad: \"a\" + half of a pair of UTF-16 (U+D800) + \"b\", ok: 1}`. The server can not read the answer : the run ends with one error which says so, where it was answered as if the code had done nothing.",
+      "request": "R-FOUR",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[{"code":500,"message":"The answer of the code could not be read : Lone surrogate in string."}]}
+      }
+    },
+    {
+      "id": "E33c",
+      "name": "a call of g.sys is given such a text",
+      "code": "Calls `g.sys.db.getAll` with `collection` = such a text, and returns what the call throws. The server can not read the call : it answers it with an error at once, where the code waited until the time of its request was over.",
+      "request": "R-FOUR",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"output":[{"code":500,"message":"What g.sys was called with could not be read : Lone surrogate in string."}],"shared":{},"headers":{},"warnings":[],"logs":[],"isReturnByUser":true}
+      }
+    },
+    {
+      "id": "E33d",
+      "name": "a part is set to such a text",
+      "code": "Sets `query.name` to such a text. The server can not read the answer : the run ends with one error, and nothing of the request changes.",
+      "request": "R-FOUR",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[{"code":500,"message":"The answer of the code could not be read : Lone surrogate in string."}]}
+      }
+    },
+    {
+      "id": "E50",
+      "name": "a list nested 600 deep is returned",
+      "code": "Returns the number 1 in 600 lists, one in the other : deeper than the reader of the server goes (512). The run ends with one error which says so. (A run which is not plain does not get that far : the runner of JavaScript writes no value deeper than 200.)",
+      "request": "R-FOUR",
+      "errors": "code and message",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[{"code":500,"message":"The answer of the code could not be read : Too many nested arrays and objects."}]}
+      },
+      "tagged": {
+        "changed": {},
+        "answer": {"errors":[{"code":500,"message":"Converting circular structure to JSON"}],"logs":[]}
+      }
+    },
+    {
+      "id": "E53",
+      "name": "a part is set to a list nested 600 deep",
+      "code": "Sets `query.deep` to such a list. The run ends with one error, and nothing of the request changes.",
+      "request": "R-FOUR",
+      "errors": "code and message",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[{"code":500,"message":"The answer of the code could not be read : Too many nested arrays and objects."}]}
+      },
+      "tagged": {
+        "changed": {},
+        "answer": {"errors":[{"code":500,"message":"Converting circular structure to JSON"}],"logs":[]}
+      }
+    },
+    {
+      "id": "K01",
+      "name": "a part which waits and is never read is not read",
+      "code": "The code of A01 : nothing. The text which is kept of `apiUser` is no JSON : a runner which read the part, to hand it to its code or to see whether it changed, could not. The run succeeds, and nothing comes back.",
+      "does": "A01",
+      "in_parts_only": "A request which is one object has the part in it : with a part which is no JSON the whole frame is none, and no runner can read it.",
+      "request": {"body":{},"params":{},"query":{},"headers":{},"apiUser":null,"stopExecutionOnReturn":true},
+      "kept_text": {"apiUser":"{\"username\":\"app\",\"groupNames\":[\"all\"],\"groupsDB\":[{\"name\":\"all\"}],\"from here on this is no JSON\": }"},
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    },
+    {
+      "id": "K02",
+      "name": "reading a part which is no JSON is an error of the code",
+      "code": "The code of E04b : it reads `apiUser.username`, and more. The text which is kept of `apiUser` is no JSON : reading it fails, the run ends with one error of code 500 which says so, nothing comes back, and the runner goes on.",
+      "does": "E04b",
+      "in_parts_only": "A request which is one object has the part in it : with a part which is no JSON the whole frame is none, and no runner can read it.",
+      "request": {"body":{},"params":{},"query":{},"headers":{},"apiUser":null,"stopExecutionOnReturn":true},
+      "kept_text": {"apiUser":"{\"username\":\"app\",\"groupNames\":[\"all\"],\"groupsDB\":[{\"name\":\"all\"}],\"from here on this is no JSON\": }"},
+      "errors": "code",
+      "expected": {
+        "changed": {},
+        "answer": {"errors":[{"code":500}],"shared":{},"headers":{},"warnings":[],"logs":[]}
+      }
+    }
+  ]
+}

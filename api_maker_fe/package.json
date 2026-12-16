@@ -1,0 +1,58 @@
+{
+    "name": "api-maker_fe",
+    "version": "1.0.0",
+    "description": "API Maker Project Frontend",
+    "private": true,
+    "license": "Apache-2.0",
+    "author": "SAVA INFO SYSTEMS PRIVATE LIMITED",
+    "contributors": [
+        "SAVA Info Systems Pvt. Ltd. <savainfosystems4@gmail.com> (https://savainfosystems.com)"
+    ],
+    "scripts": {
+        "postinstall": "node scripts/links.js",
+        "start": "node scripts/links.js && ng cache clean && ng serve --port 5627 --disable-host-check true --hmr",
+        "build:prod-fe": "node scripts/links.js && node --max_old_space_size=6144 ./node_modules/@angular/cli/bin/ng build --configuration production && node post-build-minify.js",
+        "build:prod-fe:stats": "node scripts/links.js && node --max_old_space_size=6144 ./node_modules/@angular/cli/bin/ng build --configuration production --stats-json",
+        "brand-icons": "node scripts/brand-icons.js",
+        "test": "node scripts/links.js && node --test \"tests/**/*.test.js\""
+    },
+    "packageManager": "pnpm@10.34.10",
+    "engines": {
+        "node": ">=22.0.0"
+    },
+    "dependencies": {
+        "@angular/animations": "16.2.12",
+        "@angular/common": "16.2.12",
+        "@angular/compiler": "16.2.12",
+        "@angular/core": "16.2.12",
+        "@angular/forms": "16.2.12",
+        "@angular/platform-browser": "16.2.12",
+        "@angular/platform-browser-dynamic": "16.2.12",
+        "@angular/router": "16.2.12",
+        "lodash": "4.17.21",
+        "primeicons": "7.0.0",
+        "primeng": "16.5.1",
+        "prismjs": "^1.30.0",
+        "rxjs": "7.8.1",
+        "rxjs-compat": "6.6.7",
+        "tslib": "2.0.0",
+        "zone.js": "0.13.3"
+    },
+    "devDependencies": {
+        "@angular-devkit/build-angular": "16.2.10",
+        "@angular/cli": "16.2.10",
+        "@angular/compiler-cli": "16.2.12",
+        "@angular/language-service": "16.2.12",
+        "@types/bootstrap": "4.3.1",
+        "@types/jquery": "3.5.29",
+        "@types/lodash": "4.14.202",
+        "@typescript-eslint/eslint-plugin": "6.12.0",
+        "@typescript-eslint/parser": "6.12.0",
+        "eslint": "8.54.0",
+        "eslint-config-standard": "17.1.0",
+        "eslint-plugin-import": "2.29.0",
+        "eslint-plugin-n": "16.3.1",
+        "eslint-plugin-promise": "6.1.1",
+        "typescript": "4.9.5"
+    }
+}

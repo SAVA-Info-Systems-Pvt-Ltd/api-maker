@@ -1,0 +1,391 @@
+# The cranelift code generator of the profiles `dev` and `fast` is a nightly feature of cargo.
+cargo-features = ["codegen-backend"]
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+# Add this to your Cargo.toml
+[profile.dev]
+opt-level = 0            # Keep dev code unoptimized for fast compilation
+debug = "line-tables-only" # Reduces debug info size while keeping stack traces readable
+# Incremental compilation stays on (it is what cargo does for this profile) : after a change, am-core is compiled
+# anew where the change reaches, not all its 130,000 lines. `target/` grows with it : `cargo sweep --time 14`
+# (`cargo install cargo-sweep`) removes what nothing used for two weeks, and a build which is made once and thrown
+# away (CI) turns it off with `CARGO_INCREMENTAL=0`.
+incremental = true
+codegen-units = 256      # Allows LLVM to use more CPU cores simultaneously
+codegen-backend = "cranelift"
+
+[profile.dev.package."*"]
+opt-level = 0            # Keeps your runtime fast if dependencies are heavy
+
+# rustls is built by LLVM : cranelift (nightly of 2026-10) builds its client of TLS 1.2 wrong. At the end of a
+# handshake which gave a session id (`ExpectFinished::save_session`) it reads its configuration through a null
+# pointer, and the process dies with SIGSEGV : the first connection to any PostgreSQL or MongoDB server which speaks
+# TLS 1.2. The same sources built by LLVM connect.
+# `system::connections::tests::every_driver_goes_through_its_first_exchange_with_a_server` and
+# `every_profile_which_uses_cranelift_builds_rustls_with_llvm` prove it.
+[profile.dev.package.rustls]
+codegen-backend = "llvm"
+
+
+[workspace.package]
+version = "4.7.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+authors = ["SAVA Info Systems"]
+license = "Apache-2.0"
+
+[workspace.dependencies]
+foldhash = "0.2"
+# Workspace crates
+am-value = { path = "crates/am-value" }
+am-settings = { path = "crates/am-settings" }
+am-server = { path = "crates/am-server" }
+am-crypto = { path = "crates/am-crypto" }
+am-meta = { path = "crates/am-meta" }
+am-ajv = { path = "crates/am-ajv" }
+am-sql = { path = "crates/am-sql" }
+am-ddl = { path = "crates/am-ddl" }
+am-git = { path = "crates/am-git" }
+am-core = { path = "crates/am-core" }
+am-sandbox = { path = "crates/am-sandbox" }
+am-agent = { path = "crates/am-agent" }
+am-agent-c = { path = "crates/am-agent-c" }
+am-door = { path = "crates/am-door" }
+am-embed = { path = "crates/am-embed" }
+am-build = { path = "crates/am-build" }
+am-tsc = { path = "crates/am-tsc" }
+am-parse = { path = "crates/am-parse" }
+am-code = { path = "crates/am-code" }
+am-tools = { path = "crates/am-tools" }
+am-tools-client = { path = "crates/am-tools-client" }
+am-jslib = { path = "crates/am-jslib" }
+am-models = { path = "crates/am-models" }
+am-docdb = { path = "crates/am-docdb" }
+# API Maker's own data : the one door to it (crate am-internal-db). Its embedded store (SQLite) is the feature `sqlite`,
+# which only the server enables : the libraries of the agents and am_tools stay without it.
+am-internal-db = { path = "crates/am-internal-db" }
+am-edge = { path = "crates/am-edge" }
+# Memory the processes hold and do not use, given back to the system (the allocators of C and Rust, the pages of code).
+am-memory = { path = "crates/am-memory" }
+am-ssr = { path = "crates/am-ssr" }
+# What Supabase's clients speak (PostgREST, GoTrue, Storage, Realtime), read and written without I/O : the protocol layer of
+# the Supabase-compatible endpoints of am-core (`/rest/v1`, `/auth/v1`, `/storage/v1`, `/realtime/v1`, `/functions/v1`).
+am-supabase = { path = "crates/am-supabase" }
+# The server reads the headers of images only : the encoders (the feature `codec`) are the program am_tools'.
+am-images = { path = "crates/am-images", default-features = false }
+
+# Async runtime and HTTP
+tokio = { version = "1.53", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "signal", "macros", "fs", "process"] }
+# HTTP/2 serves the admin panel, where browsers load many files at once : the APIs stay on HTTP/1.1, hyper's fastest
+# serving.
+hyper = { version = "1.12", features = ["http1", "http2", "server", "client"] }
+hyper-util = { version = "0.1.21", features = ["tokio", "server", "server-graceful", "client", "client-legacy", "http1", "http2", "service"] }
+http = "1.5"
+http-body = "1.0"
+http-body-util = "0.1.5"
+bytes = "1.12"
+socket2 = { version = "0.6", features = ["all"] }
+# The limit of open files of the process (`ulimit -n`), read and raised without unsafe code : every connection is one.
+rustix = { version = "1.1", default-features = false, features = ["std", "process", "param"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+# Data
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order", "raw_value", "float_roundtrip"] }
+bson = { version = "3.1", default-features = false, features = ["compat-3-0-0"] }
+itoa = "1.0"
+serde_path_to_error = "0.1"
+json5 = "1.3"
+saphyr-parser = "0.1"
+ignore = "0.4"
+ryu-js = "1.0"
+# 0.9 has RUSTSEC-2023-0071 (the time of a decryption says something of the private key). The private key here is the
+# one every copy of API Maker is delivered with, and decrypts values of a `.env` file when the process starts, never
+# on a request (`crates/am-crypto/src/env.rs`) ; the public keys verify tokens. 0.10 is taken when it is released
+# (0.10.0-rc.19 on 2026-10-13).
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "getrandom", "pkcs1v15"] }
+regex = "1.13"
+mysql_async = { version = "0.37.1", default-features = false, features = ["minimal"] }
+regress = "0.12"
+postgres-protocol = "0.6.12"
+fallible-iterator = "0.2"
+tokio-util = { version = "0.7", features = ["compat"] }
+# The protocol of the web sockets (RFC 6455) : the handshake, the frames, their masks and their UTF-8, without the
+# stream of the library and its runtime (the server drives its sockets itself, `crates/am-server/src/ws.rs`).
+sockudo-ws = { version = "3.0", default-features = false, features = ["simd"] }
+multer = "3.1"
+
+# Databases
+mongodb = { version = "3.9", default-features = false, features = ["bson-3", "compat-3-3-0", "rustls-tls", "dns-resolver"] }
+redis = { version = "1.7", default-features = false, features = ["tokio-comp", "connection-manager", "cluster-async"] }
+# The embedded store of API Maker's own data (crate am-internal-db, feature `sqlite`) : SQLite compiled into the server
+# (`bundled`), its online backup (`backup`, `api_maker_be store backup`), its progress handler (`hooks`, the deadline of
+# a read) and its cache of prepared statements (`cache`).
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "backup", "hooks", "cache"] }
+parking_lot = "0.12"
+
+# Cryptography
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+des = "0.9"
+rc4 = "0.2"
+md-5 = "0.11"
+sha1 = "0.11"
+sha2 = "0.11"
+hmac = "0.13"
+subtle = "2.6"
+# The encrypted channel of the admin panel (ECDH P-256, HKDF-SHA256, AES-256-GCM) : the ring rustls builds already.
+ring = "0.17"
+getrandom = "0.4"
+# The version the drivers and swc bring (`bson`, `mongodb`, `mysql_common`, `postgres-protocol`) : one copy for all.
+base64 = "0.22"
+hex = "0.4"
+# The settings of a project folder (`api_maker/config.toml`) and of a Supabase project (`supabase/config.toml`).
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
+
+# Utilities
+thiserror = "2.0"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
+iana-time-zone = "0.1.65"
+# The URLs of git repositories checked as `new URL` checks them (WHATWG), and paths decoded as fastify decodes them.
+url = "2.5"
+percent-encoding = "2.3"
+uuid = { version = "1.28", features = ["v4", "fast-rng"] } # fast-rng : ids from a generator in the process, not a call to the system each
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter", "chrono"] }
+# Without transparent huge pages (`no_thp`) : on Linux mimalloc asks for them (`MADV_HUGEPAGE`) for every region it
+# takes, and each page of 4 KB it touches is then 2 MB of the memory of the process (14 MB of heap held 52 to 66 MB on
+# Ubuntu, whose THP is `madvise`). The server and the launcher of the sandboxes also turn them off for their whole
+# process and what they start (`PR_SET_THP_DISABLE`) : see `huge_pages_off`.
+mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
+# Zip files of what an API answers with. The compression is the zlib the MySQL driver links already.
+zip = { version = "9.0", default-features = false, features = ["deflate-flate2-zlib"] }
+# Answers of APIs compressed as the Node.js backend compresses them (@fastify/compress) : gzip and deflate on the same
+# zlib, Brotli in Rust.
+flate2 = { version = "1.1", default-features = false, features = ["zlib"] }
+# The archives the publishers of the languages deliver their builds in (`.tar.gz`), for the languages the native code of
+# the accounts runs with (`am-core`, `native_languages`) : read entry by entry, unpacked by API Maker itself.
+tar = { version = "0.4", default-features = false }
+brotli = { version = "9", default-features = false, features = ["std"] }
+# zstd : the encoding the routes with route-level compression of the Node.js backend prefer (`compressionSettings`).
+zstd = { version = "0.14", default-features = false }
+# The page of the process at `/` : the Handlebars template of the installation (`src/public/index.hbs`), and the
+# dates of the files of its public folder.
+handlebars = { version = "6", default-features = false }
+httpdate = "1"
+# The shapes of the conditions of the clients of web socket events, kept in the order they came.
+indexmap = "2"
+# The character sets of the web (WHATWG), for the answers `callExternalApi` reads which are no UTF-8.
+encoding_rs = "0.8"
+
+# TypeScript of the accounts : the crates @swc/core is built from, at their newest (see crates/am-tsc/Cargo.toml).
+# All of swc is a part of the program am_tools only (crates am-tsc, am-parse) : the server reads no code itself, it is
+# told what code is when the code is saved (crate am-code).
+anyhow = "1.0"
+swc = "=80.0.0"
+swc_common = "=26.0.0"
+swc_ecma_ast = "=29.0.2"
+swc_ecma_parser = { version = "=46.0.0", default-features = false, features = ["typescript"] }
+swc_ecma_visit = "=29.0.0"
+swc_ecma_transforms_base = "=50.0.0"
+
+# The admin panel : the captcha of the sign in (a picture, made see-through), QR codes of second factors, mail.
+captcha = { version = "1.0", default-features = false }
+# The version `captcha` brings (through `image` 0.24) : the picture it draws is read and written again by the same one.
+png = "0.17"
+qrcode = { version = "0.14", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+webpki-roots = "1"
+
+# The C library of the system : the memory a process gives back (am-memory).
+libc = "0.2"
+# The passwords of the users of a project's Auth (`/auth/v1`), hashed as GoTrue hashes them.
+bcrypt = { version = "0.19", default-features = false, features = ["std"] }
+# The certificate a project signs its SAML requests with, made from its key (`am-core` `supabase::auth::sso`).
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+# The certificate of a passkey's attestation (`am-core` `webauthn`), and of a SAML identity provider (`saml`).
+x509-parser = "0.18"
+
+# Tests
+tempfile = "3"
+# Inputs by chance which are made smaller until the smallest one which still fails is found : the names the
+# statements of the catalogs are held to (`crates/am-core/src/engine/quotes.rs`). Without the tests in a process of
+# their own and the files of past failures : nothing is written next to the sources.
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+expect_used = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+cloned_instead_of_copied = "warn"
+explicit_iter_loop = "warn"
+implicit_clone = "warn"
+inefficient_to_string = "warn"
+# A future of 16 KB or more is moved whole at every level which awaits it : it is boxed where it is made
+# (`Box::pin`), as the pulls of git are.
+large_futures = "warn"
+manual_let_else = "warn"
+needless_pass_by_value = "warn"
+redundant_clone = "warn"
+semicolon_if_nothing_returned = "warn"
+uninlined_format_args = "warn"
+
+# The server is the product : optimise everything, across crates.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind" # a panic in one request must not take the process down.
+# The binary which is delivered has no symbols and no debug information (`strip = true` removes both), so none is
+# made for it : line tables which are built and thrown away cost build time and nothing else. A panic still says
+# its file and its line (the compiler writes them into the program itself), and the profile `profiling` below is
+# the same build with its symbols, for a profiler or a backtrace which is to be read.
+strip = true
+
+# What is delivered (`scripts/release/release.sh`) : the profile `release`, for its size but where a request runs. Most of
+# the code of a server is pages of the admin panel, tools and drivers it may never load, and code which is smaller does not
+# run slower : measured on the APIs of tools/bench (a Mac, cycles of the processor for a request), the code of this list
+# at opt-level 3 and all the rest for its size take 18 % off the server (63.2 MB to 52.0 MB, 28.7 MB to 23.4 MB in a
+# package) and 0.7 to 3 % off the cycles ; everything for its size takes 31 % off and adds 5 to 7 % to the cycles. am_tools
+# runs when code is saved and compiles a piece of code in the same 0.11 ms (26.3 MB to 16.6 MB).
+#
+# A crate which a request goes through belongs in this list : its code runs, its size is little. A profile of its own, and
+# not `release`, because the profiles `fast` and `profiling` inherit from `release`, the crates named here too.
+[profile.dist]
+inherits = "release"
+opt-level = "s"
+
+[profile.dist.package]
+# What every request runs through : the runtime, HTTP, the values of the answers.
+tokio = { opt-level = 3 }
+tokio-util = { opt-level = 3 }
+mio = { opt-level = 3 }
+socket2 = { opt-level = 3 }
+hyper = { opt-level = 3 }
+hyper-util = { opt-level = 3 }
+http = { opt-level = 3 }
+http-body = { opt-level = 3 }
+http-body-util = { opt-level = 3 }
+httparse = { opt-level = 3 }
+httpdate = { opt-level = 3 }
+sockudo-ws = { opt-level = 3 }
+bytes = { opt-level = 3 }
+slab = { opt-level = 3 }
+futures-core = { opt-level = 3 }
+futures-channel = { opt-level = 3 }
+futures-util = { opt-level = 3 }
+parking_lot = { opt-level = 3 }
+parking_lot_core = { opt-level = 3 }
+smallvec = { opt-level = 3 }
+tracing = { opt-level = 3 }
+tracing-core = { opt-level = 3 }
+serde = { opt-level = 3 }
+serde_core = { opt-level = 3 }
+serde_json = { opt-level = 3 }
+bson = { opt-level = 3 }
+indexmap = { opt-level = 3 }
+hashbrown = { opt-level = 3 }
+ahash = { opt-level = 3 }
+foldhash = { opt-level = 3 }
+memchr = { opt-level = 3 }
+simdutf8 = { opt-level = 3 }
+itoa = { opt-level = 3 }
+ryu-js = { opt-level = 3 }
+zmij = { opt-level = 3 }
+uuid = { opt-level = 3 }
+chrono = { opt-level = 3 }
+percent-encoding = { opt-level = 3 }
+form_urlencoded = { opt-level = 3 }
+url = { opt-level = 3 }
+# The allocator, and the engine of lean code and of the declarations of TypeScript (their C code takes the same level).
+mimalloc = { opt-level = 3 }
+libmimalloc-sys = { opt-level = 3 }
+rquickjs = { opt-level = 3 }
+rquickjs-core = { opt-level = 3 }
+rquickjs-sys = { opt-level = 3 }
+# The drivers, what reads every row. Not `mongodb` : measured, its code is what the operations around a row run.
+mysql_async = { opt-level = 3 }
+mysql_common = { opt-level = 3 }
+redis = { opt-level = 3 }
+postgres-protocol = { opt-level = 3 }
+rustls = { opt-level = 3 }
+# TLS in the process, HTTP/2 of the admin panel.
+tokio-rustls = { opt-level = 3 }
+h2 = { opt-level = 3 }
+# Tokens, answers which are compressed, the expressions of the accounts.
+ring = { opt-level = 3 }
+aes = { opt-level = 3 }
+cbc = { opt-level = 3 }
+md-5 = { opt-level = 3 }
+sha1 = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+hmac = { opt-level = 3 }
+subtle = { opt-level = 3 }
+brotli = { opt-level = 3 }
+brotli-decompressor = { opt-level = 3 }
+flate2 = { opt-level = 3 }
+libz-sys = { opt-level = 3 }
+zstd = { opt-level = 3 }
+zstd-safe = { opt-level = 3 }
+zstd-sys = { opt-level = 3 }
+regex = { opt-level = 3 }
+regex-automata = { opt-level = 3 }
+aho-corasick = { opt-level = 3 }
+regress = { opt-level = 3 }
+# The crates of this workspace a request runs through, and the agents. am-core is not one of them : it holds the code of
+# the requests, and the pages of the admin panel in the same crate, and is no slower for its size. No crate which links
+# a program or a library (am-ffi, am-napi, api-maker-be…) : cargo strips a crate of this list of its debug information
+# alone, and libam_agent.so kept 6.8 MB of symbols.
+am-value = { opt-level = 3 }
+am-server = { opt-level = 3 }
+am-sql = { opt-level = 3 }
+am-meta = { opt-level = 3 }
+am-crypto = { opt-level = 3 }
+am-ajv = { opt-level = 3 }
+am-ssr = { opt-level = 3 }
+am-sandbox = { opt-level = 3 }
+am-jslib = { opt-level = 3 }
+am-embed = { opt-level = 3 }
+am-agent-c = { opt-level = 3 }
+am-door = { opt-level = 3 }
+
+# Release speed without the minutes of fat LTO : for test runs against the real databases while developing.
+[profile.fast]
+inherits = "release"
+lto = false
+incremental = true
+codegen-units = 256      # Allows LLVM to use more CPU cores simultaneously
+codegen-backend = "cranelift"
+opt-level = 0
+
+# rustls by LLVM, as in the profile `dev` (see there).
+[profile.fast.package.rustls]
+codegen-backend = "llvm"
+
+# The fast build with its symbols : for profilers (`sample`, `samply`).
+[profile.profiling]
+inherits = "fast"
+strip = false
+debug = "line-tables-only"
+
+# See vendor/README.md : why each of these drivers is a changed copy.
+[patch.crates-io]
+mongodb = { path = "vendor/mongodb" }
+mysql_async = { path = "vendor/mysql_async" }

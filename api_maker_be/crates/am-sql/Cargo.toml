@@ -1,0 +1,19 @@
+[package]
+name = "am-sql"
+description = "SQL text and values from the query objects of API Maker, like json-sql-builder2 gives them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+am-value = { workspace = true }
+bson = { workspace = true }
+hex = { workspace = true }
+regress = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

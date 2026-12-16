@@ -1,0 +1,463 @@
+<div class="sw-overlay" (click)="close()">
+    <div class="sw-dialog sc-dialog" role="dialog" aria-modal="true" aria-labelledby="scTitle" (click)="$event.stopPropagation()" data-test="ssr-compress">
+
+        <!-- What is made smaller -->
+        <div class="card-header sw-dialog-head sc-head">
+            <span id="scTitle"><i class="fas fa-compress-alt"></i> {{ single ? 'Resize & compress' : 'Compress images' }}</span>
+            <span class="sc-target sw-mono" [title]="target.path || 'Every image of the website'">
+                <i class="fas fa-fw" [ngClass]="single ? 'fa-image' : 'fa-folder-open'"></i>{{ title }}
+            </span>
+            <label *ngIf="!single" class="sc-sub" [class.is-disabled]="busy || phase === 'done'">
+                <input type="checkbox" [checked]="recursive" (change)="toggleRecursive()" [disabled]="busy || phase === 'done'" data-test="ssr-compress-recursive">
+                Its folders too
+            </label>
+            <span class="float-right cursor-pointer" [class.is-disabled]="busy" (click)="close()" pTooltip="Close (Esc)" tooltipPosition="left">
+                <i class="fas fa-times text-light fa-fw"></i>
+            </span>
+        </div>
+
+        <div class="sc-body">
+            <!-- ───────── The settings ───────── -->
+            <aside class="sc-settings" [class.is-locked]="busy || phase === 'done'">
+                <!-- One image : written again where it is, or as a new image beside it. -->
+                <section *ngIf="single" class="sc-section">
+                    <div class="sc-section-title">Save</div>
+                    <div class="sc-segment" role="radiogroup" aria-label="Where the result is written">
+                        <button type="button" role="radio" [attr.aria-checked]="output === 'replace'" [class.active]="output === 'replace'"
+                                (click)="setOutput('replace')" [disabled]="busy || phase === 'done'" data-test="ssr-compress-output-replace">
+                            <i class="fas fa-sync-alt"></i> Replace the image
+                        </button>
+                        <button type="button" role="radio" [attr.aria-checked]="output === 'new'" [class.active]="output === 'new'"
+                                (click)="setOutput('new')" [disabled]="busy || phase === 'done'" data-test="ssr-compress-output-new">
+                            <i class="fas fa-plus"></i> As a new image
+                        </button>
+                    </div>
+                    <ng-container *ngIf="savingAsNew; else replaceHint">
+                        <label class="sc-name" [class.is-bad]="!!newNameProblem">
+                            <span *ngIf="newFolder" class="sc-name-folder sw-mono" [title]="newFolder">{{ newFolder }}</span>
+                            <input class="sc-name-input sw-mono" [(ngModel)]="newName" (ngModelChange)="nameChanged()" (keydown.enter)="run()"
+                                   [disabled]="busy || phase === 'done'" spellcheck="false" autocomplete="off" aria-label="The name of the new image" data-test="ssr-compress-new-name">
+                            <span class="sc-name-ext sw-mono">.{{ newExtension }}</span>
+                        </label>
+                        <p *ngIf="newNameProblem as problem; else newHint" class="sw-error sc-hint" data-test="ssr-compress-new-problem">{{ problem }}</p>
+                        <ng-template #newHint>
+                            <p class="sw-hint sc-hint">Written as <b class="sw-mono">{{ newPath }}</b> : the original stays as it is, and no page changes.</p>
+                        </ng-template>
+                    </ng-container>
+                    <ng-template #replaceHint>
+                        <p class="sw-hint sc-hint">The image is written again where it is{{ converting ? ', with the extension of its new format' : '' }}.</p>
+                    </ng-template>
+                </section>
+
+                <section class="sc-section">
+                    <div class="sc-section-title">
+                        Preset
+                        <span *ngIf="preset === 'custom'" class="sw-badge sw-badge--muted">custom</span>
+                        <button type="button" class="sc-link" (click)="resetOptions()" [disabled]="busy || phase === 'done'" title="The settings a dialog starts with">Defaults</button>
+                    </div>
+                    <div class="sc-presets">
+                        <button *ngFor="let one of presets" type="button" class="sc-preset" [class.chosen]="preset === one.id"
+                                (click)="applyPreset(one)" [disabled]="busy || phase === 'done'" [title]="one.hint" [attr.data-test]="'ssr-compress-preset-' + one.id">
+                            <i [ngClass]="one.icon"></i><b>{{ one.label }}</b>
+                        </button>
+                    </div>
+                    <ng-container *ngFor="let one of presets"><p *ngIf="preset === one.id" class="sw-hint sc-hint">{{ one.hint }}</p></ng-container>
+                </section>
+
+                <section class="sc-section">
+                    <div class="sc-section-title">Format</div>
+                    <div class="sc-segment" role="radiogroup" aria-label="The format of the images">
+                        <button *ngFor="let one of formats" type="button" role="radio" [attr.aria-checked]="options.format === one.id"
+                                [class.active]="options.format === one.id" (click)="setFormat(one.id)" [disabled]="busy || phase === 'done'"
+                                [attr.data-test]="'ssr-compress-format-' + one.id">{{ one.label }}</button>
+                    </div>
+                    <ng-container *ngFor="let one of formats"><p *ngIf="options.format === one.id" class="sw-hint sc-hint">{{ one.hint }}</p></ng-container>
+                </section>
+
+                <section class="sc-section" [class.is-off]="!qualityApplies">
+                    <div class="sc-section-title">
+                        Quality
+                        <span class="sc-value" data-test="ssr-compress-quality-value">{{ options.quality }}</span>
+                        <span class="sc-value-note">{{ qualityApplies ? qualityLabel : 'every pixel kept' }}</span>
+                    </div>
+                    <input type="range" class="sc-range" min="1" max="100" step="1" [(ngModel)]="options.quality" (ngModelChange)="optionsChanged()"
+                           [disabled]="!qualityApplies || busy || phase === 'done'" aria-label="Quality" data-test="ssr-compress-quality"
+                           [style.--sc-fill]="options.quality + '%'">
+                    <div class="sc-range-scale"><span>Smaller files</span><span>Finer details</span></div>
+                    <p *ngIf="!qualityApplies" class="sw-hint sc-hint">PNG keeps every pixel : the quality is for JPEG and WebP.</p>
+                </section>
+
+                <section class="sc-section">
+                    <div class="sc-section-title">
+                        Largest size
+                        <p-inputSwitch class="sc-switch" [(ngModel)]="options.resize" (ngModelChange)="optionsChanged()" [disabled]="busy || phase === 'done'" data-test="ssr-compress-resize"></p-inputSwitch>
+                    </div>
+                    <ng-container *ngIf="options.resize; else anySize">
+                        <div class="sc-box">
+                            <label><span>Width</span><input class="sw-input sw-mono" type="number" min="0" max="16383" [(ngModel)]="options.maxWidth" (change)="optionsChanged()" placeholder="any" [disabled]="busy || phase === 'done'" data-test="ssr-compress-width"></label>
+                            <span class="sc-times">×</span>
+                            <label><span>Height</span><input class="sw-input sw-mono" type="number" min="0" max="16383" [(ngModel)]="options.maxHeight" (change)="optionsChanged()" placeholder="any" [disabled]="busy || phase === 'done'" data-test="ssr-compress-height"></label>
+                            <span class="sw-muted">px</span>
+                        </div>
+                        <div *ngIf="scaleBox(100)" class="sc-chips">
+                            <button *ngFor="let one of scales" type="button" class="sc-chip-btn" [class.active]="isScale(one)" (click)="setScale(one)" [disabled]="busy || phase === 'done'"
+                                    [attr.data-test]="'ssr-compress-scale-' + one">
+                                {{ one }} % <small>{{ scaleBox(one)?.width }}×{{ scaleBox(one)?.height }}</small>
+                            </button>
+                        </div>
+                        <div class="sc-chips">
+                            <button *ngFor="let one of sizes" type="button" class="sc-chip-btn" [class.active]="isSide(one.side)" (click)="setSide(one.side)" [disabled]="busy || phase === 'done'">
+                                {{ one.label }} <small>{{ one.side }}</small>
+                            </button>
+                        </div>
+                        <p class="sw-hint sc-hint">A larger image is made to fit, its proportions kept ; a smaller one keeps its size. 0 is no limit.</p>
+                    </ng-container>
+                    <ng-template #anySize><p class="sw-hint sc-hint">Every image keeps its size.</p></ng-template>
+                </section>
+
+                <section class="sc-section">
+                    <button type="button" class="sc-advanced-toggle" (click)="advancedOpen = !advancedOpen" [attr.aria-expanded]="advancedOpen" data-test="ssr-compress-advanced">
+                        <i class="fas fa-fw" [ngClass]="advancedOpen ? 'fa-chevron-down' : 'fa-chevron-right'"></i> Advanced
+                        <span class="sw-muted">JPEG, PNG, WebP</span>
+                    </button>
+                    <div *ngIf="advancedOpen" class="sc-advanced">
+                        <div class="sc-group-title"><span class="sc-badge" data-format="JPEG">JPG</span> MozJPEG</div>
+                        <div class="dlg-opts">
+                            <label class="dlg-opt">
+                                <span class="dlg-opt__ico"><i class="fas fa-layer-group"></i></span>
+                                <span class="dlg-opt__text">
+                                    <span class="dlg-opt__name">Progressive</span>
+                                    <span class="dlg-opt__why">Coarse first, then sharp : it shows sooner, and is smaller too.</span>
+                                </span>
+                                <p-inputSwitch [(ngModel)]="options.progressive" (ngModelChange)="optionsChanged()" [disabled]="busy || phase === 'done'"></p-inputSwitch>
+                            </label>
+                            <label class="dlg-opt">
+                                <span class="dlg-opt__ico"><i class="fas fa-palette"></i></span>
+                                <span class="dlg-opt__text">
+                                    <span class="dlg-opt__name">Keep the colour profile</span>
+                                    <span class="dlg-opt__why">Wide colours (Display P3 photos) stay right.</span>
+                                </span>
+                                <p-inputSwitch [(ngModel)]="options.keepIcc" (ngModelChange)="optionsChanged()" [disabled]="busy || phase === 'done'"></p-inputSwitch>
+                            </label>
+                        </div>
+                        <label class="sc-field">
+                            <span>Colour detail</span>
+                            <select class="sw-input" [(ngModel)]="options.chroma" (ngModelChange)="optionsChanged()" [disabled]="busy || phase === 'done'">
+                                <option value="420">4:2:0 — smallest, as cameras write</option>
+                                <option value="422">4:2:2 — half</option>
+                                <option value="444">4:4:4 — all of it, for text and thin lines</option>
+                            </select>
+                        </label>
+
+                        <div class="sc-group-title"><span class="sc-badge" data-format="PNG">PNG</span> Without loss</div>
+                        <div class="dlg-opts">
+                            <label class="dlg-opt dlg-opt--warn" [class.is-on]="options.reduceColors">
+                                <span class="dlg-opt__ico"><i class="fas fa-fill-drip"></i></span>
+                                <span class="dlg-opt__text">
+                                    <span class="dlg-opt__name">Reduce to 256 colours</span>
+                                    <span class="dlg-opt__why">Often 60–80 % smaller for drawings and screenshots ; gradients may band.</span>
+                                </span>
+                                <p-inputSwitch [(ngModel)]="options.reduceColors" (ngModelChange)="optionsChanged()" [disabled]="busy || phase === 'done'" data-test="ssr-compress-reduce"></p-inputSwitch>
+                            </label>
+                        </div>
+
+                        <div class="sc-group-title"><span class="sc-badge" data-format="WebP">WEBP</span> libwebp</div>
+                        <div class="sc-segment sc-segment--small" role="radiogroup" aria-label="WebP">
+                            <button type="button" [class.active]="options.webpMode === 'auto'" (click)="options.webpMode = 'auto'; optionsChanged()" [disabled]="busy || phase === 'done'" title="Lossy for photos ; for an image which came without loss, the lossless result unless it is clearly larger">Auto</button>
+                            <button type="button" [class.active]="options.webpMode === 'lossy'" (click)="options.webpMode = 'lossy'; optionsChanged()" [disabled]="busy || phase === 'done'">Lossy</button>
+                            <button type="button" [class.active]="options.webpMode === 'lossless'" (click)="options.webpMode = 'lossless'; optionsChanged()" [disabled]="busy || phase === 'done'">Lossless</button>
+                        </div>
+                        <label class="sc-field">
+                            <span>Effort <b class="sc-value">{{ options.effort }}</b> <span class="sw-muted">{{ options.effort >= 5 ? 'slower, smaller' : options.effort <= 2 ? 'faster' : 'balanced' }}</span></span>
+                            <input type="range" class="sc-range" min="0" max="6" step="1" [(ngModel)]="options.effort" (ngModelChange)="optionsChanged()" [disabled]="busy || phase === 'done'" [style.--sc-fill]="(options.effort / 6 * 100) + '%'">
+                        </label>
+
+                        <div class="sc-group-title"><i class="fas fa-chess-board"></i> Transparency in a JPEG</div>
+                        <label class="sc-field sc-color">
+                            <span>Background</span>
+                            <input type="color" [(ngModel)]="options.background" (ngModelChange)="optionsChanged()" [disabled]="busy || phase === 'done'">
+                            <span class="sw-mono sw-muted">{{ options.background }}</span>
+                        </label>
+                    </div>
+                </section>
+
+                <div *ngIf="!savingAsNew" class="dlg-opts sc-safety">
+                    <label class="dlg-opt">
+                        <span class="dlg-opt__ico"><i class="fas fa-shield-alt"></i></span>
+                        <span class="dlg-opt__text">
+                            <span class="dlg-opt__name">Only when smaller</span>
+                            <span class="dlg-opt__why">An image these settings would not make smaller stays as it is.</span>
+                        </span>
+                        <p-inputSwitch [(ngModel)]="options.onlySmaller" (ngModelChange)="optionsChanged()" [disabled]="busy || phase === 'done'"></p-inputSwitch>
+                    </label>
+                    <ng-container *ngIf="converting">
+                        <label class="dlg-opt dlg-opt--warn" [class.is-on]="options.replaceOriginal">
+                            <span class="dlg-opt__ico"><i class="fas fa-exchange-alt"></i></span>
+                            <span class="dlg-opt__text">
+                                <span class="dlg-opt__name">Replace the originals</span>
+                                <span class="dlg-opt__why">hero.jpg goes once hero.webp is written. Off : both stay.</span>
+                            </span>
+                            <p-inputSwitch [(ngModel)]="options.replaceOriginal" (ngModelChange)="optionsChanged()" [disabled]="busy || phase === 'done'"></p-inputSwitch>
+                        </label>
+                        <label class="dlg-opt">
+                            <span class="dlg-opt__ico"><i class="fas fa-link"></i></span>
+                            <span class="dlg-opt__text">
+                                <span class="dlg-opt__name">Update the references</span>
+                                <span class="dlg-opt__why">Pages, data and style sheets which name /hero.jpg name /hero.webp.</span>
+                            </span>
+                            <p-inputSwitch [(ngModel)]="options.updateReferences" (ngModelChange)="optionsChanged()" [disabled]="busy || phase === 'done'"></p-inputSwitch>
+                        </label>
+                    </ng-container>
+                </div>
+            </aside>
+
+            <!-- ───────── The images ───────── -->
+            <section class="sc-main">
+                <div *ngIf="loading" class="sc-empty"><i class="fas fa-circle-notch fa-spin"></i> Reading the images…</div>
+                <div *ngIf="!loading && loadError" class="sc-empty sc-empty--bad"><i class="fas fa-exclamation-triangle"></i> {{ loadError }}
+                    <button class="sw-btn" type="button" (click)="load()">Try again</button></div>
+                <div *ngIf="!loading && !loadError && !rows.length" class="sc-empty">
+                    <i class="far fa-images"></i>
+                    <b>No image to make smaller here.</b>
+                    <span class="sw-muted">JPEG, PNG, WebP, GIF and BMP files are made smaller. Upload some into public/ first.</span>
+                </div>
+
+                <ng-container *ngIf="!loading && rows.length">
+                    <!-- Done : the new image, or why it was not made. -->
+                    <div *ngIf="phase === 'done' && newResult as made" class="sc-done" [class.sc-done--none]="!made.written" data-test="ssr-compress-done">
+                        <i class="fas" [ngClass]="made.written ? 'fa-check-circle' : 'fa-times-circle'"></i>
+                        <div>
+                            <ng-container *ngIf="made.written; else notMade">
+                                <b>A new image is made : <span class="sw-mono" data-test="ssr-compress-created">{{ made.newPath }}</span></b>
+                                <div class="sc-done-details">
+                                    <span><i class="fas fa-file-image"></i> {{ formatBytes(made.after) }} · {{ made.newFormat }} · {{ made.newWidth }} × {{ made.newHeight }}</span>
+                                    <span *ngIf="savedPercent(made.before, made.after) > 0"><i class="fas fa-bolt"></i> {{ savedPercent(made.before, made.after) }} % smaller than the original</span>
+                                    <span><i class="fas fa-shield-alt"></i> the original stays as it is</span>
+                                </div>
+                                <div *ngIf="newAddress" class="sw-hint">Its address : <b class="sw-mono">{{ newAddress }}</b> (<span class="sw-mono">asset('{{ newAddress }}')</span> in a page).</div>
+                            </ng-container>
+                            <ng-template #notMade><b>The new image was not made : {{ made.reason || 'the request failed.' }}</b></ng-template>
+                        </div>
+                    </div>
+
+                    <!-- Done : what the run did. -->
+                    <div *ngIf="phase === 'done' && !newResult" class="sc-done" [class.sc-done--none]="!runTotals.written" data-test="ssr-compress-done">
+                        <i class="fas" [ngClass]="runTotals.written ? 'fa-check-circle' : 'fa-info-circle'"></i>
+                        <div>
+                            <b *ngIf="runTotals.written">{{ runTotals.written }} {{ runTotals.written === 1 ? 'image is' : 'images are' }} smaller : {{ formatBytes(runTotals.saved) }} saved, {{ runTotals.percent }} % less to download.</b>
+                            <b *ngIf="!runTotals.written">Nothing was written : no image got smaller with these settings.</b>
+                            <div class="sc-done-details">
+                                <span *ngIf="runTotals.kept"><i class="fas fa-equals"></i> {{ runTotals.kept }} already small</span>
+                                <span *ngIf="runTotals.skipped"><i class="fas fa-forward"></i> {{ runTotals.skipped }} left as they are</span>
+                                <span *ngIf="runTotals.failed" class="sc-bad"><i class="fas fa-times-circle"></i> {{ runTotals.failed }} failed</span>
+                                <span *ngIf="references.length" [title]="'Changed : ' + references.length + ' file(s)'"><i class="fas fa-link"></i> references updated in {{ references.length }} {{ references.length === 1 ? 'file' : 'files' }}</span>
+                            </div>
+                            <div *ngIf="runTotals.written" class="sw-hint">Commit on the Git page to keep it ; the history of a file brings back what was committed.</div>
+                        </div>
+                    </div>
+
+                    <!-- The sizes : now, after, saved. -->
+                    <div class="sc-tiles" data-test="ssr-compress-totals">
+                        <div class="sc-tile">
+                            <span class="sc-tile-label"><i class="far fa-file-image"></i> Current size</span>
+                            <b class="sc-tile-value" data-test="ssr-compress-now">{{ formatBytes(totals?.kind === 'run' ? totals.before : sizeNow) }}</b>
+                            <span class="sc-tile-note">{{ selected.length || (totals?.count ?? 0) }} {{ (selected.length || totals?.count) === 1 ? 'image' : 'images' }}</span>
+                        </div>
+                        <div class="sc-tile-arrow"><i class="fas fa-long-arrow-alt-right"></i></div>
+                        <div class="sc-tile">
+                            <span class="sc-tile-label"><i class="fas fa-file-image"></i> New size</span>
+                            <ng-container *ngIf="totals; else noNewSize">
+                                <b class="sc-tile-value" data-test="ssr-compress-after">{{ formatBytes(totals.after) }}</b>
+                                <span class="sc-tile-note">
+                                    <ng-container *ngIf="totals.kind === 'run'">{{ totals.complete ? 'written' : 'so far' }}</ng-container>
+                                    <ng-container *ngIf="totals.kind === 'trial'">{{ totals.complete ? 'estimated' : 'estimated for ' + totals.count + ' of ' + selected.length }}</ng-container>
+                                </span>
+                            </ng-container>
+                            <ng-template #noNewSize>
+                                <b class="sc-tile-value sc-tile-value--muted">—</b>
+                                <button *ngIf="!single" type="button" class="sc-link" (click)="estimate()" [disabled]="busy || !selected.length">Estimate it</button>
+                            </ng-template>
+                        </div>
+                        <div class="sc-tile sc-tile--gain" [class.has-gain]="(totals?.saved ?? 0) > 0">
+                            <span class="sc-tile-label"><i class="fas fa-bolt"></i> You save</span>
+                            <b class="sc-tile-value" data-test="ssr-compress-saved">{{ totals ? formatBytes(totals.saved) : '—' }}</b>
+                            <span class="sc-gain-pill" *ngIf="totals && totals.percent > 0">−{{ totals.percent }} %</span>
+                            <div class="sc-meter" *ngIf="totals" [title]="formatBytes(totals.after) + ' of ' + formatBytes(totals.before)">
+                                <span class="sc-meter-kept" [style.width.%]="keptShare"></span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- The image in the preview : its original left of the slider, the result right of it. -->
+                    <div *ngIf="focused" class="sc-preview" [class.sc-preview--tall]="single" data-test="ssr-compress-preview">
+                        <div class="sc-preview-head">
+                            <div class="sc-side">
+                                <span class="sc-side-label">Original</span>
+                                <b data-test="ssr-compress-preview-before">{{ formatBytes(focused.image.size) }}</b>
+                                <span class="sw-muted">{{ focused.image.format }}<ng-container *ngIf="focused.image.width"> · {{ focused.image.width }} × {{ focused.image.height }}</ng-container></span>
+                            </div>
+                            <div class="sc-preview-name sw-mono" [title]="focused.image.path">{{ focused.name }}</div>
+                            <div class="sc-side sc-side--after">
+                                <ng-container *ngIf="previewResult?.status === 'compressed'; else afterPending">
+                                    <span class="sc-gain-pill" data-test="ssr-compress-preview-gain">−{{ savedPercent(previewResult.before, previewResult.after) }} %</span>
+                                    <b data-test="ssr-compress-preview-after">{{ formatBytes(previewResult.after) }}</b>
+                                    <span class="sw-muted">{{ previewResult.newFormat }} · {{ previewResult.newWidth }} × {{ previewResult.newHeight }}</span>
+                                    <span class="sc-side-label">{{ savingAsNew ? 'New image' : 'Compressed' }}</span>
+                                </ng-container>
+                                <ng-template #afterPending>
+                                    <span class="sw-muted" *ngIf="previewLoading">Making it smaller…</span>
+                                    <span class="sc-side-label">{{ savingAsNew ? 'New image' : 'Compressed' }}</span>
+                                </ng-template>
+                            </div>
+                        </div>
+
+                        <div class="sc-stage-holder" [class.zoomed]="zoom !== 'fit'">
+                            <div #stage class="sc-stage" [ngStyle]="stageStyle" (pointerdown)="startSlide($event)" (keydown)="slideKey($event)" tabindex="0"
+                                 role="slider" aria-label="Original left of the line, compressed right of it" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="split | number: '1.0-0'">
+                                <img *ngIf="original" class="sc-img" [src]="original" (load)="originalLoaded($event)" alt="The original" draggable="false">
+                                <img *ngIf="compressed" class="sc-img sc-img--after" [src]="compressed" [style.clip-path]="'inset(0 0 0 ' + split + '%)'" alt="The compressed image" draggable="false">
+                                <ng-container *ngIf="compressed">
+                                    <div class="sc-split" [style.left.%]="split"><span class="sc-knob"><i class="fas fa-arrows-alt-h"></i></span></div>
+                                    <span class="sc-stage-tag sc-stage-tag--left" [class.is-hidden]="split < 12">Original</span>
+                                    <span class="sc-stage-tag sc-stage-tag--right" [class.is-hidden]="split > 88">Compressed</span>
+                                </ng-container>
+                            </div>
+                            <div *ngIf="previewLoading" class="sc-stage-busy"><span><i class="fas fa-circle-notch fa-spin"></i> Making it smaller…</span></div>
+                            <div *ngIf="focused.blocked" class="sc-stage-note"><i class="fas fa-info-circle"></i> {{ focused.blocked }}</div>
+                            <div *ngIf="!focused.blocked && previewResult && previewResult.status !== 'compressed'" class="sc-stage-note" [class.sc-stage-note--bad]="previewResult.status === 'failed'">
+                                <i class="fas" [ngClass]="previewResult.status === 'failed' ? 'fa-times-circle' : 'fa-info-circle'"></i> {{ previewResult.reason }}
+                            </div>
+                            <div *ngIf="previewError" class="sc-stage-note sc-stage-note--bad"><i class="fas fa-times-circle"></i> {{ previewError }}</div>
+                        </div>
+
+                        <div class="sc-preview-foot">
+                            <span *ngFor="let note of notesOf(previewResult)" class="sc-note"><i [ngClass]="note.icon"></i> {{ note.text }}</span>
+                            <span class="sw-spacer"></span>
+                            <div class="sc-segment sc-segment--small" role="radiogroup" aria-label="Zoom">
+                                <button type="button" [class.active]="zoom === 'fit'" (click)="zoom = 'fit'" title="The whole image">Fit</button>
+                                <button type="button" [class.active]="zoom === '1'" (click)="zoom = '1'" title="Every pixel of the original">100 %</button>
+                                <button type="button" [class.active]="zoom === '2'" (click)="zoom = '2'" title="Closer">200 %</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Every image of the folder. -->
+                    <div *ngIf="!single" class="sc-list">
+                        <div class="sc-list-head">
+                            <label class="sc-check-all">
+                                <input type="checkbox" [checked]="allSelected" (change)="toggleAll()" [disabled]="busy || phase === 'done' || !tryable.length" data-test="ssr-compress-all">
+                                <b>{{ selected.length }}</b> of {{ tryable.length }} chosen
+                            </label>
+                            <span *ngIf="rows.length > tryable.length" class="sw-muted">· {{ rows.length - tryable.length }} left as they are</span>
+                            <span *ngIf="unlisted" class="sw-muted">· {{ unlisted }} more not listed</span>
+                            <span class="sw-spacer"></span>
+                            <div class="sc-search">
+                                <i class="fas fa-search"></i>
+                                <input type="search" [(ngModel)]="search" placeholder="Find an image" aria-label="Find an image">
+                            </div>
+                            <select class="sw-input sc-sort" [(ngModel)]="sort" aria-label="Order">
+                                <option value="size">Largest first</option>
+                                <option value="gain">Biggest gain</option>
+                                <option value="name">By name</option>
+                            </select>
+                        </div>
+                        <div class="sc-rows" role="list">
+                            <div *ngFor="let row of shown; trackBy: trackRow" class="sc-row" role="listitem"
+                                 [class.focused]="focused === row" [class.blocked]="!!row.blocked" [class.off]="!row.selected && !row.blocked"
+                                 [class.working]="row.state === 'working'" (click)="focus(row)" [attr.data-path]="row.image.path">
+                                <input type="checkbox" class="sc-row-check" [checked]="row.selected" [disabled]="!!row.blocked || busy || phase === 'done'" (click)="toggle(row, $event)" [attr.aria-label]="'Compress ' + row.name">
+                                <span class="sc-badge" [attr.data-format]="row.image.format">{{ badgeOf(row.image.format) }}</span>
+                                <div class="sc-row-name">
+                                    <b [title]="row.image.path">{{ row.name }}</b>
+                                    <span class="sw-mono sw-muted" *ngIf="row.folder">{{ row.folder }}</span>
+                                </div>
+                                <div class="sc-row-dims">
+                                    <ng-container *ngIf="outcome(row) as done; else expectedDims">
+                                        <ng-container *ngIf="done.status === 'compressed' && done.newWidth; else expectedDims">
+                                            <span>{{ done.width }}×{{ done.height }}</span>
+                                            <ng-container *ngIf="done.resized"> <i class="fas fa-long-arrow-alt-right"></i> <b>{{ done.newWidth }}×{{ done.newHeight }}</b></ng-container>
+                                        </ng-container>
+                                    </ng-container>
+                                    <ng-template #expectedDims>
+                                        <span *ngIf="row.image.width">{{ row.image.width }}×{{ row.image.height }}</span>
+                                        <ng-container *ngIf="!row.blocked && row.expected?.resized"> <i class="fas fa-long-arrow-alt-right"></i> <span class="sc-expected">{{ row.expected.width }}×{{ row.expected.height }}</span></ng-container>
+                                    </ng-template>
+                                    <span *ngIf="!row.blocked && row.newPath !== row.image.path" class="sc-to" [title]="'Written as ' + row.newPath">→ {{ badgeOf(row.format) }}</span>
+                                </div>
+                                <div class="sc-row-bytes">
+                                    <div class="sc-bytes">
+                                        <span [class.sc-strike]="outcome(row)?.status === 'compressed'">{{ formatBytes(row.image.size) }}</span>
+                                        <ng-container *ngIf="outcome(row) as done">
+                                            <ng-container *ngIf="done.status === 'compressed'"><i class="fas fa-long-arrow-alt-right"></i> <b>{{ formatBytes(done.after) }}</b></ng-container>
+                                        </ng-container>
+                                    </div>
+                                    <div class="sc-bar" [class.sc-bar--estimate]="!row.result && row.estimate" [class.sc-bar--done]="row.result?.status === 'compressed'">
+                                        <span class="sc-bar-fill" [style.width.%]="barOf(row)"></span>
+                                    </div>
+                                </div>
+                                <div class="sc-row-state">
+                                    <ng-container [ngSwitch]="row.state">
+                                        <span *ngSwitchCase="'working'" class="sc-state"><i class="fas fa-circle-notch fa-spin"></i></span>
+                                        <span *ngSwitchCase="'waiting'" class="sc-state sw-muted" title="Waiting"><i class="far fa-clock"></i></span>
+                                        <ng-container *ngSwitchDefault>
+                                            <ng-container *ngIf="row.blocked; else outcomeState">
+                                                <span class="sc-state sc-state--muted" [title]="row.blocked"><i class="fas fa-ban"></i> left</span>
+                                            </ng-container>
+                                            <ng-template #outcomeState>
+                                                <ng-container *ngIf="outcome(row) as done">
+                                                    <span *ngIf="done.status === 'compressed'" class="sc-gain-pill" [class.sc-gain-pill--estimate]="!done.written"
+                                                          [title]="(done.written ? 'Written : ' : 'Estimated : ') + formatBytes(done.saved) + ' saved'">−{{ savedPercent(done.before, done.after) }} %</span>
+                                                    <i *ngIf="done.status === 'compressed' && done.written" class="fas fa-check sc-ok" title="Written"></i>
+                                                    <span *ngIf="done.status === 'kept'" class="sc-state sc-state--muted" [title]="done.reason || ''"><i class="fas fa-equals"></i> small already</span>
+                                                    <span *ngIf="done.status === 'skipped'" class="sc-state sc-state--warn" [title]="done.reason || ''"><i class="fas fa-forward"></i> left</span>
+                                                    <span *ngIf="done.status === 'failed'" class="sc-state sc-state--bad" [title]="done.reason || ''"><i class="fas fa-times-circle"></i> failed</span>
+                                                </ng-container>
+                                            </ng-template>
+                                        </ng-container>
+                                    </ng-container>
+                                </div>
+                            </div>
+                            <div *ngIf="!shown.length" class="sc-empty sc-empty--small">No image matches “{{ search.trim() }}”.</div>
+                        </div>
+                    </div>
+                </ng-container>
+            </section>
+        </div>
+
+        <!-- What runs, and what to do. -->
+        <div class="sw-dialog-foot sc-foot">
+            <div class="sc-foot-state">
+                <ng-container *ngIf="busy">
+                    <div class="sc-progress" role="progressbar" [attr.aria-valuenow]="progressPercent" aria-valuemin="0" aria-valuemax="100"><span [style.width.%]="progressPercent"></span></div>
+                    <span class="sc-progress-text">
+                        <b>{{ phase === 'estimating' ? 'Estimating' : 'Compressing' }} {{ progress.done }} / {{ progress.total }}</b>
+                        <span class="sw-muted sw-mono" *ngIf="progress.current"> · {{ progress.current }}</span>
+                        <span class="sw-muted" *ngIf="stopping"> · stopping after these…</span>
+                    </span>
+                </ng-container>
+                <span *ngIf="!busy && phase !== 'done'" class="sw-muted"><i class="fas fa-sliders-h"></i> {{ optionsSummary }}</span>
+                <span *ngIf="phase === 'done'" class="sw-muted"><i class="fas fa-flag-checkered"></i> {{ runTotals.count }} {{ runTotals.count === 1 ? 'image' : 'images' }} done</span>
+            </div>
+            <button *ngIf="busy" class="sw-btn" type="button" (click)="stop()" [disabled]="stopping" data-test="ssr-compress-stop"><i class="fas fa-stop"></i> Stop</button>
+            <ng-container *ngIf="!busy && phase !== 'done'">
+                <button class="sw-btn" type="button" (click)="close()">Cancel</button>
+                <button *ngIf="!single" class="sw-btn" type="button" (click)="estimate()" [disabled]="!selected.length" data-test="ssr-compress-estimate"
+                        pTooltip="What every chosen image would become : nothing is written" tooltipPosition="top">
+                    <i class="fas fa-calculator"></i> Estimate savings
+                </button>
+                <button *ngIf="savingAsNew; else compressButton" class="sw-primary-btn" type="button" (click)="run()" [disabled]="!selected.length || !!newNameProblem" data-test="ssr-compress-run">
+                    <i class="fas fa-save"></i> Save the new image
+                </button>
+                <ng-template #compressButton>
+                    <button class="sw-primary-btn" type="button" (click)="run()" [disabled]="!selected.length" data-test="ssr-compress-run">
+                        <i class="fas fa-compress-alt"></i> {{ selected.length === 1 ? 'Compress the image' : 'Compress ' + selected.length + ' images' }}
+                    </button>
+                </ng-template>
+            </ng-container>
+            <ng-container *ngIf="phase === 'done'">
+                <button class="sw-btn" type="button" (click)="startOver()"><i class="fas fa-redo"></i> {{ newResult ? 'Make another' : 'Compress again' }}</button>
+                <button class="sw-primary-btn" type="button" (click)="close()" data-test="ssr-compress-close">Done</button>
+            </ng-container>
+        </div>
+    </div>
+</div>

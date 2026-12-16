@@ -1,0 +1,21 @@
+[package]
+name = "am-ddl"
+description = "The tables and the databases a person designs in the admin panel as the statements of each kind of database, and scripts split into their statements."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+am-value = { workspace = true }
+bson = { workspace = true }
+regress = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

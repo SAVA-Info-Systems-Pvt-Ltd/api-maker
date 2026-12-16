@@ -1,0 +1,88 @@
+// What the dialogs of the tour share. They draw without Bootstrap's script (the coach has to stay usable above a dialog of
+// the page), so their overlay is here ; inside it they are the kit : .modal-content, .modal-header, .modal-footer.
+
+.tour-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1090;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(var(--am-slate-05-rgb), .55);
+}
+
+:host-context(html.LIGHT) .tour-overlay { background: rgba(var(--am-slate-43-rgb), .35); }
+
+.tour-ask {
+    width: 460px;
+    max-width: 100%;
+    margin: 0;
+
+    &__body {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        padding: 28px 28px 24px;
+        text-align: center;
+        background: var(--dlg-hero);
+    }
+    &__ico {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        color: var(--dlg-on-avatar);
+        font-size: 24px;
+        background: var(--dlg-avatar);
+        box-shadow: 0 0 0 6px var(--dlg-avatar-ring);
+    }
+    &__title {
+        margin: 6px 0 0;
+        color: var(--dlg-text);
+        font-size: 1.3rem;
+        font-weight: 600;
+    }
+    &__text {
+        margin: 0;
+        color: var(--dlg-text-2);
+        line-height: 1.5;
+    }
+    &__list {
+        display: grid;
+        gap: 4px;
+        margin: 4px 0 0;
+        padding: 0;
+        color: var(--dlg-text-2);
+        font-size: .875rem;
+        text-align: left;
+        list-style: none;
+
+        i { color: var(--dlg-ok); }
+    }
+    &__actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        margin-top: 12px;
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .tour-overlay > .modal-dialog { animation: tour-rise .22s ease-out; }
+}
+
+@keyframes tour-rise {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}

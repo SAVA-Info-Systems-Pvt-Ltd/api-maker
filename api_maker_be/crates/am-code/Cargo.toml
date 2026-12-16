@@ -1,0 +1,17 @@
+[package]
+name = "am-code"
+description = "What the server is told of code without reading it : the facts the program am_tools finds in code when the code is saved (whether it is lean, what a pre-hook does, what a file of an SSR website says of itself), as data both sides share, and the rules the server applies with them. No parser is here : reading code is the program's (crates am-parse, am-tsc)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+# The facts cross from am_tools to the server as JSON.
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

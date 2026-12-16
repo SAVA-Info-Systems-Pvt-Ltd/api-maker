@@ -1,0 +1,16 @@
+{
+  "alice": [
+    {
+      "presence_ref": "<volatile>",
+      "status": "online",
+      "user": "alice"
+    }
+  ],
+  "bob": [
+    {
+      "presence_ref": "<volatile>",
+      "status": "online",
+      "user": "bob"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "data": null,
+  "error": {
+    "code": "InvalidMimeType",
+    "message": "mime type text/plain is not supported",
+    "name": "StorageApiError",
+    "status": 400,
+    "statusCode": "415"
+  }
+}

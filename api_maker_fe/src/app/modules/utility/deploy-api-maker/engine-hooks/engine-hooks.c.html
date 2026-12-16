@@ -1,0 +1,156 @@
+<section class="eh-card" data-test="engine-hooks">
+    <header class="eh-head">
+        <span class="eh-badge" aria-hidden="true"><i class="fas fa-plug"></i></span>
+        <div class="eh-head-text">
+            <div class="eh-title">
+                Upgrade or downgrade by API
+                <span *ngIf="hooks.length" class="g-count">{{ hooks.length }}</span>
+            </div>
+            <div class="eh-sub">Your pipeline calls this webhook to install another version of the engine. Every server gets that version. The webhook stays on this server. Git does not commit, pull or push it.</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-success eh-add" (click)="add()" data-test="engine-hook-add">
+            <i class="fas fa-plus fa-fw"></i> New webhook
+        </button>
+    </header>
+
+    <p-table *ngIf="hooks.length"
+             [value]="hooks"
+             dataKey="_id"
+             [expandedRowKeys]="expanded"
+             [rowTrackBy]="trackHook"
+             styleClass="p-datatable-striped g-table g-table--fixed eh-table">
+        <ng-template pTemplate="header">
+            <tr>
+                <th class="g-col-toggle"></th>
+                <th>Webhook</th>
+                <th style="width: 150px;">Who may call</th>
+                <th style="width: 118px;">Downgrade</th>
+                <th style="width: 196px;">Last call</th>
+                <th style="width: 96px;"></th>
+            </tr>
+        </ng-template>
+        <ng-template pTemplate="body" let-hook let-isOpen="expanded">
+            <tr class="g-row--still" [attr.data-test]="'engine-hook-' + hook.name">
+                <td class="g-col-toggle">
+                    <span class="g-action" role="button" tabindex="0" (click)="toggle(hook)" (keydown.enter)="toggle(hook)"
+                          [attr.aria-expanded]="!!isOpen" aria-label="How to call it, and its calls" pTooltip="How to call it, and its calls" tooltipPosition="right" data-test="engine-hook-toggle">
+                        <i class="fas fa-fw" [class.fa-chevron-right]="!isOpen" [class.fa-chevron-down]="isOpen"></i>
+                    </span>
+                </td>
+                <td>
+                    <div class="g-cell g-cell--stack">
+                        <span class="g-cell">
+                            <span class="g-dot" [ngClass]="hook.active ? 'g-dot--on' : 'g-dot--off'" [title]="hook.active ? 'Active' : 'Switched off'"></span>
+                            <span class="g-name" [title]="hook.name">{{ hook.name }}</span>
+                        </span>
+                        <span class="g-sub g-mono" [title]="addressOf(hook)">{{ hook.hookUrl }}</span>
+                    </div>
+                </td>
+                <td>
+                    <span *ngIf="hook.allowedIPs?.length; else anyAddress" class="g-chip g-chip--success" [title]="addressesOf(hook)">
+                        <i class="fas fa-shield-alt"></i> {{ hook.allowedIPs.length }} {{ hook.allowedIPs.length === 1 ? 'address' : 'addresses' }}
+                    </span>
+                    <ng-template #anyAddress><span class="g-chip g-chip--warn" pTooltip="Any address with the token and the secret is answered" tooltipPosition="top"><i class="fas fa-globe"></i> Any address</span></ng-template>
+                </td>
+                <td>
+                    <span class="g-chip" [ngClass]="hook.allowDowngrade === false ? 'g-chip--muted' : 'g-chip--info'">{{ hook.allowDowngrade === false ? 'Not allowed' : 'Allowed' }}</span>
+                </td>
+                <td>
+                    <ng-container *ngIf="lastCall(hook) as call; else noCall">
+                        <div class="g-cell">
+                            <span class="g-chip" [ngClass]="chipOf(call)" [title]="call.message">{{ labelOf(call) }}</span>
+                            <span class="g-sub g-mono" *ngIf="call.version">{{ call.version }}</span>
+                        </div>
+                        <div class="g-sub">{{ call.at | date:'d MMM, HH:mm' }}</div>
+                    </ng-container>
+                    <ng-template #noCall><span class="g-sub">Not called yet</span></ng-template>
+                </td>
+                <td>
+                    <div class="g-actions">
+                        <span class="g-action" role="button" tabindex="0" (click)="edit(hook)" (keydown.enter)="edit(hook)" pTooltip="Edit" tooltipPosition="left" aria-label="Edit the webhook" data-test="engine-hook-edit"><i class="fas fa-pencil-alt text-info"></i></span>
+                        <span class="g-action g-action--danger" role="button" tabindex="0" (click)="remove(hook)" (keydown.enter)="remove(hook)" pTooltip="Permanent delete" tooltipPosition="left" aria-label="Delete the webhook" data-test="engine-hook-delete"><i class="far fa-trash-alt"></i></span>
+                    </div>
+                </td>
+            </tr>
+        </ng-template>
+        <ng-template pTemplate="rowexpansion" let-hook>
+            <tr class="g-row--details">
+                <td colspan="6">
+                    <div class="eh-details" [attr.data-test]="'engine-hook-details-' + hook.name">
+
+                        <!-- how to call it -->
+                        <div class="eh-part">
+                            <div class="eh-part-title">
+                                <i class="fas fa-terminal fa-fw text-info"></i>
+                                <span>Call it from your pipeline</span>
+                                <div class="btn-group btn-group-sm eh-switch" role="group">
+                                    <button *ngFor="let sample of samples" type="button" class="btn" data-test="engine-hook-sample"
+                                            [ngClass]="sampleOf(hook) === sample.key ? 'btn-primary' : 'btn-outline-secondary'"
+                                            (click)="showSample(hook, sample.key)">{{ sample.label }}</button>
+                                </div>
+                            </div>
+                            <div class="eh-code">
+                                <pre data-test="engine-hook-code">{{ codeOf(hook) }}</pre>
+                                <button type="button" class="dlg-btn eh-copy" [class.is-copied]="copied === hook._id" (click)="copyCode(hook)"
+                                        pTooltip="Copy" tooltipPosition="left" aria-label="Copy" data-test="engine-hook-copy">
+                                    <i class="fas" [ngClass]="copied === hook._id ? 'fa-check' : 'fa-copy'"></i>
+                                </button>
+                            </div>
+                            <div class="eh-hint">
+                                <i class="fas fa-info-circle fa-fw"></i>
+                                Put your secret in the place of <span class="g-mono">YOUR_SECRET_VALUE</span>, from a secret of your pipeline. <span class="g-mono">version</span> is a version of npm, or <span class="g-mono">latest</span> ; <span class="g-mono">dryRun</span> checks all of it and installs nothing.
+                            </div>
+                        </div>
+
+                        <!-- its calls -->
+                        <div class="eh-part">
+                            <div class="eh-part-title">
+                                <i class="fas fa-history fa-fw text-success"></i>
+                                <span>Calls</span>
+                                <span *ngIf="callsOf(hook).length" class="g-count">{{ callsOf(hook).length }}</span>
+                                <button *ngIf="callsOf(hook).length" type="button" class="btn btn-sm btn-outline-secondary eh-clear" (click)="clearCalls(hook)" data-test="engine-hook-clear-calls">
+                                    <i class="fas fa-eraser text-warning fa-fw"></i> Clear
+                                </button>
+                            </div>
+                            <p-table *ngIf="callsOf(hook).length; else noCalls" [value]="callsOf(hook)" [rowTrackBy]="trackCall" [scrollable]="true" scrollHeight="220px"
+                                     styleClass="p-datatable-striped g-table g-table--fixed">
+                                <ng-template pTemplate="header">
+                                    <tr>
+                                        <th style="width: 118px;">When</th>
+                                        <th style="width: 118px;">From</th>
+                                        <th style="width: 132px;">Version</th>
+                                        <th style="width: 104px;">Result</th>
+                                        <th>What happened</th>
+                                    </tr>
+                                </ng-template>
+                                <ng-template pTemplate="body" let-call>
+                                    <tr class="g-row--still" data-test="engine-hook-call">
+                                        <td><span class="g-sub">{{ call.at | date:'d MMM, HH:mm:ss' }}</span></td>
+                                        <td><span class="g-sub g-mono" [title]="call.caller">{{ call.caller }}</span></td>
+                                        <td><span class="g-sub g-mono" [title]="versionTitleOf(call)">{{ call.version || call.asked || '—' }}</span></td>
+                                        <td><span class="g-chip" [ngClass]="chipOf(call)">{{ labelOf(call) }}</span></td>
+                                        <td><span class="g-sub eh-message" [title]="call.message">{{ call.message }}</span></td>
+                                    </tr>
+                                </ng-template>
+                            </p-table>
+                            <ng-template #noCalls>
+                                <div class="g-empty eh-no-calls">No call yet. Every call is listed here, refused ones too, with the address it came from.</div>
+                            </ng-template>
+                        </div>
+                    </div>
+                </td>
+            </tr>
+        </ng-template>
+    </p-table>
+
+    <!-- none yet : what a webhook is, and one click to make one -->
+    <div *ngIf="!hooks.length && !loading.list" class="eh-empty" data-test="engine-hooks-empty">
+        <div class="eh-step"><span class="eh-step-n">1</span><span>Make a webhook. It gets an address, a token and a secret. Choose who may call it.</span></div>
+        <div class="eh-step"><span class="eh-step-n">2</span><span>Your pipeline calls it with the version to install.</span></div>
+        <div class="eh-step"><span class="eh-step-n">3</span><span>Every server installs that version and starts on it. If it does not start, the server goes back to the old one.</span></div>
+    </div>
+
+    <p-progressSpinner *ngIf="loading.list" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+</section>
+
+<app-engine-hook-form #hookForm></app-engine-hook-form>

@@ -1,0 +1,44 @@
+# Dependabot proposes patch updates only, once a month : a minor or a major version is moved by hand, with the whole
+# test suite. Security updates are a setting of the repository (Settings > Code security) and do not need this file.
+version: 2
+updates:
+  # The engine : Cargo.lock of the workspace. The crates of vendor/ are patched copies and are not updated here
+  # (api_maker_be/vendor/README.md).
+  - package-ecosystem: "cargo"
+    directory: "/api_maker_be"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    groups:
+      cargo-patches:
+        update-types: ["patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  # The admin panel : pnpm-lock.yaml. Angular 16 moves together, by hand.
+  - package-ecosystem: "npm"
+    directory: "/api_maker_fe"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    groups:
+      angular:
+        patterns:
+          - "@angular/*"
+          - "@angular-devkit/*"
+          - "zone.js"
+          - "typescript"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  # The JavaScript client
+  - package-ecosystem: "npm"
+    directory: "/api_maker_be/clients/js"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

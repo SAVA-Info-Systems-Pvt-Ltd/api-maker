@@ -1,0 +1,21 @@
+{
+  "count": null,
+  "data": [
+    {
+      "details": {
+        "task_id": 5,
+        "title": "Polish the mirror"
+      },
+      "kind": "task_insert"
+    },
+    {
+      "details": {
+        "task_id": 6,
+        "title": "Write the observing guide"
+      },
+      "kind": "task_insert"
+    }
+  ],
+  "error": null,
+  "status": 200
+}

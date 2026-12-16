@@ -1,0 +1,20 @@
+{
+  "data": {
+    "archivedAt": null,
+    "bucketId": "attachments",
+    "cacheControl": "max-age=3600",
+    "contentEncoding": null,
+    "contentType": "text/plain",
+    "createdAt": "<time>",
+    "etag": "<volatile>",
+    "id": "<uuid:1>",
+    "isDeleteMarker": false,
+    "isVersioned": false,
+    "lastModified": "<time>",
+    "metadata": {},
+    "name": "<team:rocket>/docs/plan.txt",
+    "size": 15,
+    "version": "<volatile>"
+  },
+  "error": null
+}

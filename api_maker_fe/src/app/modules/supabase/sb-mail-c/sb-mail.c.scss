@@ -1,0 +1,108 @@
+// The page Mail of the Supabase section : the page kit (page-kit), the mails Mailpit keeps (g-table).
+@import '../../../shared/styles/page-kit';
+
+// The labels of the forms of the kit.
+.sb-mail {
+    --dlg-label: 8.5rem;
+}
+
+.sb-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: inherit;
+    text-decoration: none;
+
+    &:hover {
+        color: var(--brand-primary);
+        text-decoration: none;
+    }
+}
+
+.sb-crumb {
+    margin: 0 8px;
+    opacity: .5;
+}
+
+.sb-body {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 120px;
+}
+
+.kit-card-wrap {
+    overflow: hidden;
+}
+
+.kit-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.sb-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+// A command to run in the app, with its copy button.
+.sb-command {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.sb-mail-row {
+    cursor: pointer;
+
+    &.is-open > td {
+        background: var(--am-grad-brand-tint-16);
+    }
+}
+
+.sb-ellipsis {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sb-open-meta {
+    margin-bottom: 8px;
+}
+
+// The mail as it looks : a frame of its own, nothing of it runs (sandbox).
+.sb-frame {
+    width: 100%;
+    height: 420px;
+    border: 1px solid var(--g-line);
+    border-radius: 8px;
+    background: var(--am-slate-100);
+}
+
+.sb-transcript {
+    max-height: 320px;
+    margin: 8px 0 0;
+    padding: 10px 12px;
+    overflow: auto;
+    border: 1px solid var(--g-line);
+    border-radius: 8px;
+    background: var(--g-fill);
+    font-size: .78rem;
+    white-space: pre-wrap;
+}
+
+th.sb-col-when {
+    width: 190px;
+}
+
+th.sb-col-md,
+td.sb-col-md {
+    width: 260px;
+}

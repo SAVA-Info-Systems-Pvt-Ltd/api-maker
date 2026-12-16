@@ -1,0 +1,138 @@
+# API Maker : the backend in Rust
+
+> The guide of the people who work on the engine : how it is laid out, built, tested and released. How to
+> install API Maker is in [../README.md](../README.md).
+
+The backend of API Maker, written in Rust. It serves the APIs of API Maker to its admin panel and to every client,
+runs the code of the accounts (hooks, custom APIs, listeners of events, schedulers) in sandboxes of its own, and keeps
+its own data in an embedded SQLite file, or in MongoDB.
+
+It listens on one port, `port` (48246), for its APIs and for its web sockets. The admin panel built for it is served by
+the server itself (`adminPanel.port`, 4626 by default) and talks to it through an encrypted channel of its own.
+
+## What it supports
+
+| | |
+|---|---|
+| Kinds of database | MongoDB, MySQL, MariaDB and PostgreSQL : one file each in `crates/am-core/src/engine` (`mongo.rs`, `mysql.rs` for MySQL and MariaDB, `postgres.rs`). An instance of another kind is refused when it is saved (`sites/hooks/instances.rs`) and when its connection is tried. |
+| Code of the accounts | TypeScript and JavaScript (`am_sandbox::Family`), on Node.js or Bun : in sandboxes (Docker containers of each account), or in runners on the machine of the server (`runOnNativeProcess`). Code written in another language is refused when it is saved. |
+| Deep populate, joins, virtual fields | Between the tables of one instance (`instance/deep.rs`, `instance/join.rs`) : a table of another instance is refused in words. |
+| Git integration | One repository per account (`crates/am-core/src/git`). |
+| API Maker's own data | An embedded SQLite file (`sqlite:data/api_maker.db`, crate `am-internal-db`), or MongoDB (`am__mongo_db_connection`, `am__logs__mongo_db_connection_logs` : a replica set). `dataStore` wins over `mongo_db_connection` when both are set. |
+| Servers | One server with the embedded store ; several servers when they keep API Maker's own data in MongoDB and share one Redis. |
+
+## Layout
+
+One Cargo workspace : the server (`api_maker_be`), the program it starts when code is saved or a page of the admin
+panel asks for a library (`am_tools`), and what runs in the sandboxes (`am_agent` and the agent libraries).
+
+| Crate | What it holds |
+|---|---|
+| `api-maker-be` | The binary `api_maker_be` : the server. No crate of `am_tools` is in it, nor in the agent libraries (`tests/the_tools_stay_out.rs`). |
+| `am-server` | The HTTP server (hyper) : one listener for the APIs and the web sockets, routing, CORS, the response envelope, compression, the encrypted channel of the admin panel, graceful shutdown. |
+| `am-settings` | The `am` settings block and its overrides (`default-settings.json`), and the catalog of the settings the admin panel edits (`catalog.json`). |
+| `am-meta` | API Maker's own data : users, instances, schemas, settings and hooks, read from its store and cached. |
+| `am-internal-db` | The one door to API Maker's own data : the embedded SQLite file, MongoDB, or the server of an agent, behind the API of the MongoDB driver. |
+| `am-docdb` | MongoDB's rules on documents, with no I/O : the order of values, filters, updates, projections, sorts, pipelines and the keys of indexes, which the embedded store answers with. |
+| `am-crypto` | Encryption, hashing and tokens, compatible with CryptoJS, Node's `crypto` and `jsonwebtoken` ; the keys and the sealing of the encrypted channel of the admin panel. |
+| `am-value` | Values (BSON) and the JavaScript rules the APIs are defined by : numbers, dates, JSON read and written like `JSON.parse` / `JSON.stringify`. |
+| `am-ajv` | The validations of requests : Ajv 8 with ajv-errors and ajv-keywords, giving the same errors and messages. |
+| `am-core` | The APIs themselves : what a request is about and who sends it, queries, schemas, joins, references, hooks, the answer, and the pages of the admin panel (`sites`). Its `engine` folder holds the kinds of database. |
+| `am-models` | API Maker's own collections (instances, schemas, hooks, users…) : what is done with their documents, updates, replacements and filters. No I/O. |
+| `am-sql` | SQL text and values from the query objects of API Maker. |
+| `am-ddl` | The tables and the databases a person designs in the admin panel, as the statements of each kind of database, and scripts split into their statements. |
+| `am-git` | The git of the git integration and of the local client, in memory : smart HTTP with the credentials of the address, a clone of one branch to a depth, the files of a commit, new blobs, trees and commits, and a push of a branch. |
+| `am-tsc` | TypeScript to JavaScript with its source map, as the code of an account is compiled when it is saved, the files of the SSR websites, and the declarations of TypeScript. A part of `am_tools` only. |
+| `am-parse` | Code read with the parser of swc, never compiled, in `am_tools` only : whether compiled code is lean, what a pre-hook does (the security report), the code of a schema changed to follow its table, what `types.ts` declares. |
+| `am-code` | What the server is told of code, as data `am_tools` and the server share (serde only, no parser). |
+| `am-tools` | The program `am_tools` : the compiler of TypeScript, quicktype-core, postman-code-generators, the audit of packages and the encoders of images, answering the frames of a server on its input and output. |
+| `am-tools-client` | How a server asks `am_tools` : the frames, the program started on the first ask and ended when idle. |
+| `am-jslib` | JavaScript run by QuickJS, in the process : the settings of the accounts (the Basic Info of a custom API, the settings of APIs, schemas, texts, secrets), the functions of schemas, lean code. |
+| `am-ssr` | The SSR websites of the accounts : the router of their pages, the engine which renders them, the UI libraries a page loads, the templates a new website starts from. |
+| `am-edge` | What the HTTP server shares with the files it serves : the listening sockets kept across a restart, and how files are sent over HTTP. |
+| `am-images` | Images made smaller for the web (JPEG, WebP, PNG). |
+| `am-memory` | Memory a process holds and does not use, given back to the system. |
+| `am-sandbox` | The code of the accounts : the runners of Node.js and Bun (on this machine, or in the container of its account), and the pipe to them. |
+| `am-agent` | The launcher of a sandbox (`am_agent`) : the program inside the container of an account which hands the backend a runner per connection. Standard library only. |
+| `am-embed` | The agent : the core of API Maker inside the runner of a sandbox. It takes the pipe of the runner over when the runner starts, connects to the databases itself, and answers what the code asks of `g.sys` inside the sandbox ([../notes/sandbox_communication.md](../notes/sandbox_communication.md)). |
+| `am-ffi` | The core of the agents as one library of functions of C (`libam_agent.so`). |
+| `am-agent-c` | The functions of `am-ffi` as a crate of Rust : their tests call them without loading anything. |
+| `am-napi` | The door of Node.js and Bun to the core : a thin addon of Node-API (`am_agent.node`). |
+| `am-door` | What the door does : it finds the library of the core, loads it and calls its functions. |
+| `am-build` | The name of the sources a program was built from : a server starts only an agent built from its own sources. |
+
+Besides the crates : `local-client/` is the source of the local client (bundled into the server), `tools/` holds what
+writes an asset again when what it is made from changes and the trainings of the release builds (`tools/bench`),
+`scripts/dev` starts the server for development, `scripts/release` builds a release, `vendor/` holds patched crates.
+
+## Run it for development
+
+```sh
+cp .env.example .env               # once : the store, Redis, three secrets
+scripts/dev/rust.sh                # builds (profile `fast`) the server and am_tools, starts the server on 48247 ;
+                                   # `stop` stops it
+```
+
+The server runs in this folder (`api_maker_be/`) : its settings are that `.env`, its data the folder `data`, its uploads
+the folder `uploads`. A server run from its sources (`target/<profile>/api_maker_be`, the script above, or `cargo run
+--bin api_maker_be`) builds `am_tools` next to itself before it serves, and the core of its sandboxes when the one in
+`target/sandbox/` is not of its sources (`scripts/dev/sandbox-core.sh`, inside Docker). A build which fails is said in
+its log, and the server starts without it.
+
+The admin panel is in `../api_maker_fe` (`pnpm start` there, port 5627).
+
+The web sockets are served on the port of the APIs : a request with `Upgrade: websocket`, on any path, is one.
+`AM_LOG="info,am_server=debug"` logs every request with the API it was for and the status of its answer.
+
+## Build and test
+
+```sh
+cargo build --release                    # target/release/api_maker_be
+cargo build --release --bin am_tools     # target/release/am_tools : the program the server starts beside itself
+CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm cargo test --workspace
+cargo fmt --all --check                  # the format of rustfmt.toml ; `cargo fmt --all` writes it
+cargo clippy --workspace --all-targets   # no warning
+cargo deny check bans                    # no crate in one version more (deny.toml)
+```
+
+The toolchain is the nightly of `rust-toolchain.toml` : the profile `dev` compiles with cranelift, which is quick, and
+rustls with LLVM (the reason is in `Cargo.toml`). The tests are run with LLVM, as above.
+
+Tests which need a server of their own pass without doing anything when the variable which names it is not set :
+
+| Variable | What it runs |
+|---|---|
+| `AM_TEST_REDIS=host:port` | the tests of an installation of its own : the settings of the root user, the sign in, the second factors, the web sockets |
+| `AM_TEST_MONGODB`, `AM_TEST_MYSQL`, `AM_TEST_MARIADB`, `AM_TEST_POSTGRESQL` | the tests of the instances on a scratch server of each kind (connection strings) |
+| `AM_TEST_STORE=mongodb://…` | the tests of `am-core`, `am-meta` and `am-server` with API Maker's own data in MongoDB (a scratch database of each test) instead of the embedded store |
+| `AM_TEST_MONGODB_STORE=mongodb://…` | the conformance suite of `am-internal-db` on MongoDB too, beside the embedded store |
+| `AM_TEST_SANDBOX_DOCKER=1` | the tests which start sandboxes in Docker |
+| `AM_TEST_NATIVE_CORE=<folder>` | the tests of the agent libraries built for this machine (`cargo build -p am-napi -p am-ffi`) |
+
+## Settings
+
+A setting is the path of a value in the `am` block, read from the environment and the `.env` file with `__` between the
+names (`am__logs__enableLogs=false`), over the defaults of `crates/am-settings/src/default-settings.json`. The root user
+changes most of them in the admin panel (Settings), which wins where it says so.
+
+## Release
+
+`scripts/release/release.sh --panel=<folder>` builds a release of the engine, with the admin panel built already
+(the folder of a build of it, its `index.html` at its top), into `../____publish_rust` : the npm
+package `@sava-info-systems/api-maker` with the package of each platform (`-linux-x64`, `-linux-arm64`,
+`-darwin-arm64`, `-win32-x64`) and the sandbox packages of a Mac and of Windows (`-sandbox-linux-<x64|arm64>`), the
+archives of Linux and Windows, the Docker image `savainfosystems/api-maker` (linux/amd64 and linux/arm64), and the
+clients of every language (`clients/`, under the names of `clients/names.json` : `api-maker-client`, packed by
+`scripts/release/clients.sh` for npm, PyPI, crates.io, NuGet, Maven Central, Go modules and Packagist). It writes
+`publish-to-npm.sh`, `publish-to-docker.sh`, `publish-clients.sh`, `publish.sh` and `PUBLISH.md` next to them :
+nothing is published by the build. `scripts/release/projects.py bump` puts every client at the number of the release
+(`python3 clients/names.py version <number>`), and refuses clients out of step with their names.
+
+The machine needs Docker, Node.js and npm, Python 3, and for the packages of macOS a Mac with the Xcode command line
+tools and rustup. The servers of Linux are built with the profiles of their runs (profile-guided optimization,
+`scripts/release/pgo.sh` : trained by `tools/bench` on the embedded store) ; `--no-pgo` builds a quicker trial without
+them. `release.sh --help` lists every option.
+
+## License
+
+Apache License, Version 2.0 : [../LICENSE](../LICENSE), [../NOTICE](../NOTICE).

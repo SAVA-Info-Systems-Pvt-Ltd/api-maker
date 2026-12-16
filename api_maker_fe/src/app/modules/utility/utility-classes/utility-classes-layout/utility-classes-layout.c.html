@@ -1,0 +1,66 @@
+<div class="uc-workspace" id="idUtilityClassesFormPanel" [class.is-resizing]="resizing">
+    <!-- The classes and the editor, as the files and the editor of an SSR website. -->
+    <div #code class="uc-code" [ngStyle]="gridStyle" [class.no-files]="isResponseCollapsed" data-test="uc-code">
+        <div class="uc-area-files" [hidden]="isResponseCollapsed">
+            <app-utility-classes-list #utilityClassesListC
+                                      [projectType]="'AM'"
+                                      [hostAndPort]="BE_HOST_PORT"
+                                      [isFromModal]="false"
+                                      (hide)="toggleFiles()">
+            </app-utility-classes-list>
+            <div class="uc-resizer" (pointerdown)="startResize($event)" (dblclick)="resetSize()" title="Drag to resize · a double click : the width it had" data-test="uc-resizer"></div>
+        </div>
+
+        <div class="uc-area-editor">
+            <div class="h-100" [style.display]="utilityClassesListC.selectedRows.length ? 'block': 'none'">
+                <app-utility-classes-form [hostAndPort]="BE_HOST_PORT"
+                                          [editorOptionsVersions]="editorOptionsVersions"
+                                          [docsHostAndPort]="DOCS_HOST_PORT"
+                                          (saveVersionCode)="saveVersionCode($event)"
+                                          #utilityClassesFormC
+                                          [data]="utilityClassesListC.data"
+                                          [loading]="loading"
+                                          [tabsTemplate]="classTabs"
+                                          [projectType]="'AM'">
+                </app-utility-classes-form>
+            </div>
+
+            <!-- No class in the editor : the tabs left, if any, and what to do. -->
+            <div *ngIf="!utilityClassesListC.selectedRows.length" class="card shadow-sm h-100 uc-no-class">
+                <div class="card-header uc-tabs-header">
+                    <ng-container *ngTemplateOutlet="classTabs"></ng-container>
+                </div>
+                <div class="uc-empty" data-test="uc-empty">
+                    <ng-container *ngIf="utilityClassesListC.loading.tree || utilityClassesListC.loading.grid; else noClass">
+                        <i class="fas fa-circle-notch fa-spin"></i> Reading the classes…
+                    </ng-container>
+                    <ng-template #noClass>
+                        <i class="fas fa-file-code"></i> Open a class of the tree, or add one.
+                    </ng-template>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- The tabs of the classes open : the header of the editor. A middle click closes a tab, as in a browser (its mousedown would start the autoscroll). -->
+<ng-template #classTabs>
+    <span *ngIf="isResponseCollapsed" class="uc-tabs-btn" (click)="toggleFiles()" [pTooltip]="'Show the classes (' + shortcutFiles + ')'" tooltipPosition="bottom" data-test="uc-show">
+        <i class="fas fa-angle-double-right text-light fa-fw"></i>
+    </span>
+    <div class="uc-tabs" role="tablist" aria-label="The classes open">
+        <div *ngFor="let tab of utilityClassesListC.openTabs; trackBy: trackTab" class="uc-tab" role="tab" data-test="uc-tab"
+             [class.active]="tab._id === utilityClassesListC.activeClassId" [class.preview]="!utilityClassesListC.isKept(tab)"
+             [attr.aria-selected]="tab._id === utilityClassesListC.activeClassId" [title]="pathOf(tab)"
+             (click)="tabClick($event, tab)" (dblclick)="utilityClassesListC.pinTab(tab._id)"
+             (mousedown)="$event.button === 1 && $event.preventDefault()" (auxclick)="tabAuxClick($event, tab)">
+            <i class="fas fa-file-code uc-tab-icon"></i>
+            <span class="uc-tab-name">{{ utilityClassesListC.rowsMap[tab._id]?.name }}</span>
+            <i *ngIf="utilityClassesListC.rowsMap[tab._id]?.hasStackError" class="fas fa-exclamation-circle uc-bad" title="This class has an error"></i>
+            <span *ngIf="utilityClassesListC.rowsMap[tab._id]?.isEdited" class="uc-dot" title="Not saved"></span>
+            <button class="uc-mini" type="button" title="Close" (click)="utilityClassesListC.closeTab(tab._id, $event)" (dblclick)="$event.stopPropagation()" data-test="uc-tab-close">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+    </div>
+</ng-template>

@@ -1,0 +1,28 @@
+<div class="pr-2 pt-2 monaco-code-h">
+    <div class="row m-0">
+        <div class="col-4 p-0">
+            <p-dropdown [options]="allLanguages"
+                        [(ngModel)]="tabData.integrationLang"
+                        (onChange)="integrationLangChange(tabData.integrationLang)"
+                        optionLabel="label"
+                        filterBy="label"
+                        appendTo="body"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+            </p-dropdown>
+        </div>
+        <div class="col-8 pr-1 text-right">
+            <button (click)="copyToClipboardCodeIntegration(tabData)" [disabled]="!tabData.integrationLang" class="btn btn-secondary btn-sm" sava-no-dbl-click type="button">
+                <i class="fas fa-copy text-warning fa-fw mr-1"></i>
+                <span>Copy</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="overflow-hidden h-100 pt-2">
+        <!-- .integration-code carries the code surface (see the component styles): the Prism
+             okaidia theme only paints <pre class="language-*">, and this <pre> deliberately
+             keeps the language class off so nothing outside this tab styles it. -->
+        <pre class="h-100 m-0 integration-code"><code name="namePrismCss" id="idPrismCss_{{ tabData.id }}" class="language-javascript"></code></pre>
+    </div>
+</div>

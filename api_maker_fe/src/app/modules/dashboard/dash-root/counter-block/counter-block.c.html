@@ -1,0 +1,50 @@
+<!-- Root-user landing. Mirrors the am-welcome tile grid (brand navy surfaces,
+     blue→green accents, eyebrow section headers, 2-line-clamped tile labels)
+     so the root dashboard reads identically to the main welcome page. -->
+<div class="dash-wrap">
+
+    <div class="dash-sections">
+
+        <section class="dash-section">
+            <h4 class="dash-section__title">
+                <span class="dash-section__ico"><i class="fas fa-users fa-fw"></i></span>
+                <span class="dash-section__text">Accounts</span>
+                <span class="dash-section__rule"></span>
+            </h4>
+
+            <div class="icon-row">
+                <a href="javascript:" routerLink="/accounts/admin-users" data-tour-route="/accounts/admin-users" class="dash-tile-link">
+                    <div class="icon-box">
+                        <i class="fas fa-user-shield dash-tile-icon"></i>
+                        <span class="tile-label">Admin Users</span>
+                    </div>
+                </a>
+            </div>
+        </section>
+
+        <section class="dash-section">
+            <h4 class="dash-section__title">
+                <span class="dash-section__ico"><i class="fas fa-tools fa-fw"></i></span>
+                <span class="dash-section__text">Settings</span>
+                <span class="dash-section__rule"></span>
+            </h4>
+
+            <div class="icon-row">
+                <a href="javascript:" routerLink="/root-settings/deployment-settings" data-tour-route="/root-settings/deployment-settings" class="dash-tile-link">
+                    <div class="icon-box">
+                        <i class="fas fa-rocket dash-tile-icon"></i>
+                        <span class="tile-label">Deployment Settings</span>
+                    </div>
+                </a>
+                <a href="javascript:" routerLink="/root-settings/security-settings" data-tour-route="/root-settings/security-settings" class="dash-tile-link">
+                    <div class="icon-box">
+                        <i class="fas fa-user-shield dash-tile-icon"></i>
+                        <span class="tile-label">Security Settings</span>
+                    </div>
+                </a>
+            </div>
+        </section>
+
+    </div>
+
+</div>

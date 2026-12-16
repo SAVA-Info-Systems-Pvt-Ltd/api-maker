@@ -1,0 +1,170 @@
+<div aria-hidden="true" aria-labelledby="idIntervalsTitle" class="modal" id="idIntervals" role="dialog" data-backdrop="static" data-keyboard="false" appDlg>
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+
+                <span id="idIntervalsTitle">
+                    <ng-container *ngIf="data.mode === EFormMode.ADD"><i class="fas fa-plus text-success fa-fw mr-1"></i> Add Interval</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.VIEW"><i class="far fa-eye text-info fa-fw mr-1"></i> View Interval</ng-container>
+                    <ng-container *ngIf="data.mode === EFormMode.EDIT"><i class="fas fa-pencil-alt text-light fa-fw mr-1"></i> Edit Interval</ng-container>
+                </span>
+                <div class="float-right">
+                    <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+
+                    <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/schedulers/user-created-schedulers-api.html#interval-time" target="_blank">
+                        <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-3 mr-1 mt-n1" style="font-size: 25px">
+                    </a>
+                </div>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- what an interval is, and whether this one starts runs -->
+                <div class="dlg-hero">
+                    <span class="dlg-hero__ico" aria-hidden="true"><i class="fas fa-stopwatch"></i></span>
+                    <div class="dlg-hero__text">
+                        <div class="dlg-hero__title">
+                            <span class="dlg-hero__name">{{ data.mode === EFormMode.ADD ? 'New interval' : 'Interval' }}</span>
+                            <span *ngIf="data.mode === EFormMode.VIEW" class="dlg-pill"><i class="fas fa-lock"></i> Read only</span>
+                        </div>
+                        <div class="dlg-hero__sub">When the scheduler runs. Pick a preset or write your own cron expression. It uses the time zone you choose.</div>
+                    </div>
+                    <div class="dlg-hero__side">
+                        <span class="dlg-pill" [class.dlg-pill--on]="form.get('active').value">{{ form.get('active').value ? 'Active' : 'Not active' }}</span>
+                    </div>
+                </div>
+
+                <form [formGroup]="form" class="dlg-form" [class.is-view]="data.mode === EFormMode.VIEW" autocomplete="off">
+
+                    <!-- Time Interval -->
+                    <div class="dlg-row">
+                        <label class="dlg-label">Time Interval <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <div class="input-group input-group-sm flex-nowrap interval-every-group">
+                                <div class="input-group-prepend">
+                                    <span class="input-group-text" id="spanTimeInterval">Every</span>
+                                </div>
+                                <p-dropdown [options]="intervalList"
+                                            formControlName="timeInterval"
+                                            optionLabel="name"
+                                            optionValue="id"
+                                            filterBy="name"
+                                            appendTo="body"
+                                            styleClass="w-100 p-input-filled"
+                                            [filter]="true">
+                                </p-dropdown>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Custom (only for CUSTOM interval) -->
+                    <div *ngIf="form.get('timeInterval').value === ESchedulerInterval.CUSTOM" class="dlg-row">
+                        <label class="dlg-label" for="idIntervalsCustom">Custom <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <div class="cron-input-wrap" [class.is-valid]="cronStatus === 'valid'" [class.is-invalid]="cronStatus === 'invalid'">
+                                <input class="form-control form-control-sm font-monospaced cron-input"
+                                       (input)="onCronInput()"
+                                       formControlName="customInterval" id="idIntervalsCustom" name="customInterval"
+                                       placeholder="* * * * * *" spellcheck="false" type="text"/>
+                                <i class="cron-input__icon fas fa-fw"
+                                   [ngClass]="{ 'fa-check-circle': cronStatus === 'valid', 'fa-times-circle': cronStatus === 'invalid' }"
+                                   *ngIf="cronStatus !== 'empty'"></i>
+                            </div>
+
+                            <!-- live status / error message -->
+                            <div class="cron-status" *ngIf="cronStatus !== 'empty'"
+                                 [class.cron-status--ok]="cronStatus === 'valid'"
+                                 [class.cron-status--err]="cronStatus === 'invalid'">
+                                <i class="fas fa-fw" [ngClass]="cronStatus === 'valid' ? 'fa-check' : 'fa-exclamation-triangle'"></i>
+                                <span>{{ cronMessage }}</span>
+                            </div>
+
+                            <!-- field order legend + reference -->
+                            <div class="cron-legend">
+                                <span class="cron-legend__order">[sec] · min · hour · day-of-month · month · day-of-week</span>
+                                <a href="https://crontab.guru" target="_blank" class="cron-legend__ref"><i class="fas fa-external-link-alt fa-fw"></i> Reference</a>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Time Zone -->
+                    <div class="dlg-row">
+                        <label class="dlg-label">Time Zone <span class="dlg-req">*</span></label>
+                        <div class="dlg-field">
+                            <p-dropdown [options]="timezoneList"
+                                        formControlName="timeZone"
+                                        optionLabel="name"
+                                        optionValue="id"
+                                        filterBy="name"
+                                        appendTo="body"
+                                        panelStyleClass="tz-dropdown-panel"
+                                        styleClass="w-100 p-input-filled"
+                                        [filter]="true">
+                                <ng-template let-tz pTemplate="selectedItem">
+                                    <span class="tz-row">
+                                        <span class="tz-row__zone">{{ tz.zone || tz.id }}</span>
+                                        <span class="tz-row__offset" *ngIf="tz.offset">{{ tz.offset }}</span>
+                                    </span>
+                                </ng-template>
+                                <ng-template let-tz pTemplate="item">
+                                    <span class="tz-row tz-row--item">
+                                        <span class="tz-row__zone">{{ tz.zone }}</span>
+                                        <span class="tz-row__offset">{{ tz.offset }}</span>
+                                    </span>
+                                </ng-template>
+                            </p-dropdown>
+                            <small class="dlg-hint">The clock the interval is read on. A new interval starts on the time zone of this browser.</small>
+                        </div>
+                    </div>
+
+                    <!-- Active -->
+                    <div class="dlg-row">
+                        <span class="dlg-label"></span>
+                        <div class="dlg-field">
+                            <label class="dlg-opt dlg-opt--solo" [class.is-locked]="data.mode === EFormMode.VIEW">
+                                <span class="dlg-opt__ico"><i class="fas fa-power-off"></i></span>
+                                <span class="dlg-opt__text">
+                                    <span class="dlg-opt__name">Active</span>
+                                    <span class="dlg-opt__why">An active interval starts runs. Switch it off to keep it without running it.</span>
+                                </span>
+                                <p-inputSwitch formControlName="active"></p-inputSwitch>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- help block -->
+                    <div *ngIf="form.get('timeInterval').value === ESchedulerInterval.CUSTOM" class="cron-guide">
+                        <div class="cron-guide__head"><i class="fas fa-clock fa-fw mr-2"></i> Custom CRON writing guide</div>
+                        <div class="cron-guide__body">
+                            <div class="cron-field"><span class="cron-field__name">Seconds</span><span class="cron-field__val">0–59</span></div>
+                            <div class="cron-field"><span class="cron-field__name">Minutes</span><span class="cron-field__val">0–59</span></div>
+                            <div class="cron-field"><span class="cron-field__name">Hours</span><span class="cron-field__val">0–23</span></div>
+                            <div class="cron-field"><span class="cron-field__name">Day of Month</span><span class="cron-field__val">1–31</span></div>
+                            <div class="cron-field"><span class="cron-field__name">Months</span><span class="cron-field__val">1–12 <span class="cron-field__note">(jan–dec)</span></span></div>
+                            <div class="cron-field"><span class="cron-field__name">Day of Week</span><span class="cron-field__val">0–7 <span class="cron-field__note">(sun–sat, 0 and 7 are Sunday)</span></span></div>
+                        </div>
+                        <div class="cron-guide__note">
+                            <i class="fas fa-info-circle fa-fw mr-1"></i>
+                            <span>The 5 fields of <a href="https://crontab.guru" target="_blank">crontab.guru</a> work as they are ; a <b>6th field</b> in front sets the seconds. Presets : @hourly, @daily, @weekly, @weekdays…</span>
+                        </div>
+                    </div>
+
+                </form>
+            </div>
+            <div class="modal-footer">
+                <app-dlg-status [form]="form" [mode]="data.mode" [labels]="{ timeInterval: 'Time Interval', customInterval: 'Custom', timeZone: 'Time Zone' }"></app-dlg-status>
+
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+
+                <button *ngIf="data.mode !== EFormMode.VIEW" (click)="save()" [disabled]="form.invalid" class="btn btn-primary btn-sm" sava-no-dbl-click type="button" data-dlg-default>
+                    <i class="fas fa-save text-success fa-fw mr-1"></i>
+                    <span *ngIf="data.mode === EFormMode.ADD">Save</span>
+                    <span *ngIf="data.mode ===  EFormMode.EDIT">Update interval</span>
+                </button>
+
+            </div>
+            <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

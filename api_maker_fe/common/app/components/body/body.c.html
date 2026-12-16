@@ -1,0 +1,46 @@
+<div class="pt-1 pb-1">
+    <div class="row m-0">
+        <div class="col-4 p-0">
+            <p-dropdown [options]="tab.api.requestBodyTypeSupported"
+                        [(ngModel)]="tab.api.requestBodyType"
+                        (onChange)="reqBodyTypeChanged(tab.api.requestBodyType);"
+                        appendTo="body"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+                <ng-template let-dataItem pTemplate="item">
+                    <span *ngIf="dataItem === EApiRequestBodyType.FORM_DATA">Form Data</span>
+                    <span *ngIf="dataItem === EApiRequestBodyType.JSON">JSON</span>
+                </ng-template>
+                <ng-template let-dataItem pTemplate="selectedItem">
+                    <span *ngIf="dataItem === EApiRequestBodyType.FORM_DATA">Form Data</span>
+                    <span *ngIf="dataItem === EApiRequestBodyType.JSON">JSON</span>
+                </ng-template>
+            </p-dropdown>
+        </div>
+        <div class="col-8 pr-1 text-right">
+            <div class="dropdown">
+                <img pTooltip="JSON Beautify" class="mr-2 cursor-pointer" (click)="beautifyJson()" [src]="'/assets/images/svg/placeholder_thumbnail_json.svg' | themeIcon" alt="" style="height: 18px">
+                <button data-tour="api-generate" class="btn btn-outline-success btn-sm dropdown-toggle" [disabled]="tab.api.requestBodyType !== EApiRequestBodyType.JSON" type="button" id="dropdownMenuButtonGenerateData" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                    <i class="fas fa-random fa-fw mr-1"></i>
+                    <span>Generate Data </span>
+                </button>
+                <div class="dropdown-menu dropdown-menu-right" aria-labelledby="dropdownMenuButtonGenerateData">
+                    <a *ngIf="doNotSupportSingleObjectGenerateData(this.tab.api.id)" class="dropdown-item" (click)="generatePayload(EGenerateJsonObjectType.SINGLE, 1)" href="javascript:">Single Object</a>
+                    <a *ngIf="doNotSupportArrayGenerateData(this.tab.api.id)" class="dropdown-item" (click)="generatePayload(EGenerateJsonObjectType.ARRAY, 2)" href="javascript:">Array</a>
+                    <a *ngIf="doNotSupportArrayGenerateData(this.tab.api.id)" class="dropdown-item" (click)="generatePayloadCustom()" href="javascript:">Custom</a>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<!-- monaco-code-h = for FE & monaco-body-h for store -->
+<div *ngIf="tab.api" class="overflow-hidden monaco-code-h monaco-body-h">
+    <div [style.display]="tab.api.isHavingBody && tab.api.requestBodyType === EApiRequestBodyType.JSON ? 'block': 'none'" class="h-100">
+        <app-monaco-editor (editorGenerated)="editorGenerated($event)" (editorBlur)="editorBlur($event)" [editorOptions]="editorOptionsBody"></app-monaco-editor>
+    </div>
+    <div [style.display]="tab.api.isHavingBody && tab.api.requestBodyType === EApiRequestBodyType.FORM_DATA ? 'block': 'none'" class="h-100">
+        <app-param-filler #bodyParams [tab]="tab" [api]="tab.api" [showFieldType]="true" [params]="tab.api.reqBodyFormData" [autoAddNew]="tab.api.autoAddReqBodyFormData" (bulkEditEvent)="bulkEditEvent(tab.api.reqBodyFormData, bodyParams)" [projectType]="'AM'"></app-param-filler>
+    </div>
+</div>

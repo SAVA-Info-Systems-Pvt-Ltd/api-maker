@@ -1,0 +1,17 @@
+{
+  "count": null,
+  "data": [
+    {
+      "name": "Nebula Labs",
+      "slug": "nebula-labs",
+      "team_members": [
+        {
+          "role": "owner",
+          "user_id": "<dave>"
+        }
+      ]
+    }
+  ],
+  "error": null,
+  "status": 200
+}

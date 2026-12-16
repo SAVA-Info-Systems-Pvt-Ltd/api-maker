@@ -1,0 +1,24 @@
+[package]
+name = "am-docdb"
+description = "MongoDB's rules on documents, with no I/O : the order of values, filters, updates, projections, sorts, pipelines and the keys of indexes. The embedded store of API Maker's own data answers with them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+bson = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+regress = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# The recorder of the vectors (`tests/record.rs`) asks a real MongoDB ; the crate itself does no I/O.
+mongodb = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true

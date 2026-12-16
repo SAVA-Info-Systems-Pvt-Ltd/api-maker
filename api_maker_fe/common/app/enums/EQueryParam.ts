@@ -1,0 +1,47 @@
+export enum EQueryParam {
+    instance = 'instance',
+    database = 'database',
+    collection = 'collection',
+    group = 'group',
+    api_category = 'api_category',
+    // apis = 'apis',
+    // properties = 'properties',
+    user = 'user',
+    api_user = 'api_user',
+    secret = 'secret',
+    custom_api = 'custom_api',
+    am_events = 'am_events',
+    am_event_listener = 'am_event_listener',
+    system_api = 'system_api',
+    web_socket_user_can_connect_api_list = 'web_socket_user_can_connect_api_list',
+    am_scheduler = 'am_scheduler',
+    collection_api = 'collection_api',
+    group_custom_api = 'group_custom_api',
+    am_db_migration = 'am_db_migration',
+    am_process_initializer = 'am_process_initializer',
+    am_security_finding = 'am_security_finding',
+    am_security_view = 'am_security_view', // "findings" : the APIs Security Report opens on its list of findings, not on its overview
+    am_sandbox_tab = 'am_sandbox_tab', // "images", "tools", "origins" : the tab Sandbox Settings opens on, not its languages
+    utility_class = 'utility_class',
+    log_profile = 'log_profile',
+    scanning_period = 'scanning_period',
+    supported_apis = 'supported_apis',
+    am_test_cases = 'am_test_cases',
+    am_ws_event = 'am_ws_event',
+
+    // #API Testing Filter
+    at_category = 'at_category',
+    at_instance = 'at_instance', // it holds IInstance -> _id
+    at_database = 'at_database',
+    at_collection = 'at_collection',
+    at_api = 'at_api',
+    at_user = 'at_user',
+
+    at_schema = 'at_schema',
+    at_event = 'at_event',
+    at_hook_type = 'at_hook_type',
+    at_hook_version = 'at_hook_version',
+    at_event_version = 'at_event_version',
+    at_scheduler_version = 'at_scheduler_version',
+    at_hook = 'at_hook',
+}

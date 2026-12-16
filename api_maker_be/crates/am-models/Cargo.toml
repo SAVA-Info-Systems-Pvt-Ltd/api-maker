@@ -1,0 +1,21 @@
+[package]
+name = "am-models"
+description = "API Maker's own collections : what mongoose does with their documents, updates and filters."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+# The models are kept while they are asked for.
+am-memory = { workspace = true }
+am-value = { workspace = true }
+bson = { workspace = true }
+foldhash = { workspace = true }
+indexmap = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

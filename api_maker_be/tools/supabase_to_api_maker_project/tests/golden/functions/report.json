@@ -1,0 +1,11 @@
+{
+  "body": {
+    "authMode": "secret",
+    "comments": 3,
+    "tasks": 6,
+    "teams": 2,
+    "users": 5
+  },
+  "headers": {},
+  "status": 200
+}

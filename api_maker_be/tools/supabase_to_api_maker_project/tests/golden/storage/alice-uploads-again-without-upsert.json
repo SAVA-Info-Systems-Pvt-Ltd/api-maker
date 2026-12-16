@@ -1,0 +1,10 @@
+{
+  "data": null,
+  "error": {
+    "code": "KeyAlreadyExists",
+    "message": "The resource already exists",
+    "name": "StorageApiError",
+    "status": 400,
+    "statusCode": "409"
+  }
+}

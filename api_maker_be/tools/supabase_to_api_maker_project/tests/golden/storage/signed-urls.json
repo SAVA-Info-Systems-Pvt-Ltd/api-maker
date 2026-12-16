@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "error": null,
+      "path": "<team:rocket>/plan.txt",
+      "signedURL": "/object/sign/attachments/<team:rocket>/plan.txt?token=<token>",
+      "signedUrl": "<api>/storage/v1/object/sign/attachments/<team:rocket>/plan.txt?token=<token>"
+    },
+    {
+      "error": "Either the object does not exist or you do not have access to it",
+      "path": "<team:rocket>/missing.txt",
+      "signedURL": null,
+      "signedUrl": null
+    }
+  ],
+  "error": null
+}

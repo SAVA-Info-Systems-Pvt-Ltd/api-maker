@@ -1,0 +1,288 @@
+<ng-template #addUpdateAndDelete>
+   <span class="ml-2 pl-3">
+        <i class="fas fa-plus text-success fa-fw mr-2 cursor-pointer" [pTooltip]="'Add'" (click)="addEditDeleteAPI(tab.apiCategory.id,EFormMode.ADD)"></i>
+        <i *ngIf="tab.api?._id || tab.api?.id" class="fas fa-pencil-alt text-light fa-fw text-info mr-2 cursor-pointer" [pTooltip]="'Edit'" (click)="addEditDeleteAPI(tab.apiCategory.id,EFormMode.EDIT)"></i>
+        <i *ngIf="tab.api?._id || tab.api?.id" class="far fa-trash-alt fa-fw text-danger cursor-pointer mr-2" [pTooltip]="'Permanent Delete'" (click)="deleteFunSchAndMig(tab.apiCategory.id)"></i>
+
+        <i *ngIf="(tab.api?._id || tab.api?.id)
+            && (
+            tab.apiCategory.id === EAPICategory.INSTANCE_HOOKS
+            || tab.apiCategory.id === EAPICategory.DATABASE_HOOKS
+            || tab.apiCategory.id === EAPICategory.COLLECTION_HOOKS
+            )"
+           class="fas fa-sort-alpha-up-alt fa-fw text-info cursor-pointer"
+           [pTooltip]="'Change Hook Orders'" (click)="showHookOrderManager()"></i>
+   </span>
+</ng-template>
+
+<ng-template #showAPIAccessAndNativeProps>
+    <span *ngIf="tab.apiCategory.id === EAPICategory.INSTANCES
+            || tab.apiCategory.id === EAPICategory.CUSTOM_APIS
+            || tab.apiCategory.id === EAPICategory.SYSTEM_APIS">
+        <span class="ml-2 font-weight-bold" [pTooltip]="'It is API access.'"
+              *ngIf="tab?.api?.apiAccessType === EAPIAccessType.IS_PUBLIC
+                    || tab?.api?.apiAccessType === EAPIAccessType.NO_ACCESS
+                    || tab?.api?.acceptOnlyEncryptedData">
+            <span class="font-weight-bold font-monospaced"> | </span>
+            <span *ngIf="tab?.api?.apiAccessType === EAPIAccessType.IS_PUBLIC" class="ml-2 text-warning">PUBLIC API</span>
+            <span *ngIf="tab?.api?.apiAccessType === EAPIAccessType.NO_ACCESS" class="ml-2 text-success">NO ACCESS</span>
+            <span *ngIf="tab?.api?.acceptOnlyEncryptedData" class="ml-2 text-warning">ONLY ENCRYPTED</span>
+        </span>
+    </span>
+
+    <span *ngIf="tab?.api?.runOnNativeProcess" class="ml-2 font-weight-bold font-monospaced"> | </span>
+    <span *ngIf="tab?.api?.runOnNativeProcess" [pTooltip]="'It will be executed on native process. console.log will not be visible in logs, use g.logger.log instead.'" class="text-danger ml-2 font-weight-bold">NATIVE</span>
+</ng-template>
+
+<ng-template #selectPreOrPostHooks>
+    <span class="ml-2 pl-3">
+        <span>
+            <p-radioButton
+                    class="inline-small-radio"
+                    name="hook"
+                    value="pre"
+                    [label]="'Pre'"
+                    [labelStyleClass]="'cursor-pointer'"
+                    (ngModelChange)="hookTypeChanged()"
+                    [(ngModel)]="tab.insDbColHookType"/>
+        </span>
+
+        <span class="ml-3">
+            <p-radioButton
+                    class="inline-small-radio"
+                    name="hook"
+                    value="post"
+                    [label]="'Post'"
+                    [labelStyleClass]="'cursor-pointer'"
+                    (ngModelChange)="hookTypeChanged()"
+                    [(ngModel)]="tab.insDbColHookType"/>
+        </span>
+    </span>
+</ng-template>
+
+<ng-template #apiDropdown>
+    <span *ngIf="tab.apiCategory.id === EAPICategory.INSTANCES
+                || tab.apiCategory.id === EAPICategory.SYSTEM_APIS" class="small">
+        <span>APIs</span>
+        <ng-container *ngTemplateOutlet="showAPIAccessAndNativeProps"></ng-container>
+    </span>
+
+    <span *ngIf="tab.apiCategory.id === EAPICategory.CUSTOM_APIS" class="small">
+        <span>APIs</span>
+        <ng-container *ngTemplateOutlet="addUpdateAndDelete"></ng-container>
+        <ng-container *ngTemplateOutlet="showAPIAccessAndNativeProps"></ng-container>
+    </span>
+
+    <span *ngIf="tab.apiCategory.id === EAPICategory.INSTANCE_HOOKS" class="small">
+        <span>Instance Hooks</span>
+        <ng-container *ngTemplateOutlet="selectPreOrPostHooks"></ng-container>
+        <ng-container *ngTemplateOutlet="addUpdateAndDelete"></ng-container>
+        <ng-container *ngTemplateOutlet="showAPIAccessAndNativeProps"></ng-container>
+    </span>
+
+    <span *ngIf="tab.apiCategory.id === EAPICategory.DATABASE_HOOKS" class="small">
+        <span>Database Hooks</span>
+        <ng-container *ngTemplateOutlet="selectPreOrPostHooks"></ng-container>
+        <ng-container *ngTemplateOutlet="addUpdateAndDelete"></ng-container>
+        <ng-container *ngTemplateOutlet="showAPIAccessAndNativeProps"></ng-container>
+    </span>
+
+    <span *ngIf="tab.apiCategory.id === EAPICategory.COLLECTION_HOOKS" class="small">
+        <span>Collection Hooks</span>
+        <ng-container *ngTemplateOutlet="selectPreOrPostHooks"></ng-container>
+        <ng-container *ngTemplateOutlet="addUpdateAndDelete"></ng-container>
+        <ng-container *ngTemplateOutlet="showAPIAccessAndNativeProps"></ng-container>
+    </span>
+
+    <span *ngIf="tab.apiCategory.id === EAPICategory.EVENTS" class="small">
+        <span>Event Listeners</span>
+        <ng-container *ngTemplateOutlet="showAPIAccessAndNativeProps"></ng-container>
+    </span>
+
+    <span *ngIf="tab.apiCategory.id === EAPICategory.SCHEDULERS" class="small">
+        <span>Schedulers</span>
+        <ng-container *ngTemplateOutlet="addUpdateAndDelete"></ng-container>
+        <ng-container *ngTemplateOutlet="showAPIAccessAndNativeProps"></ng-container>
+    </span>
+
+    <span *ngIf="tab.apiCategory.id === EAPICategory.WEB_SOCKET_EVENT_CAN_USER_CONNECT_CODE" class="small">
+        <span>WebSocket - Can user connect</span>
+        <ng-container *ngTemplateOutlet="showAPIAccessAndNativeProps"></ng-container>
+    </span>
+
+    <span *ngIf="tab.apiCategory.id === EAPICategory.MIGRATION_SCRIPT" class="small">Database Migration Scripts
+        <ng-container *ngTemplateOutlet="addUpdateAndDelete"></ng-container>
+        <ng-container *ngTemplateOutlet="showAPIAccessAndNativeProps"></ng-container>
+    </span>
+
+    <span *ngIf="tab.apiCategory.id === EAPICategory.PROCESS_INITIALIZER" class="small">Process Initializers
+        <ng-container *ngTemplateOutlet="addUpdateAndDelete"></ng-container>
+        <ng-container *ngTemplateOutlet="showAPIAccessAndNativeProps"></ng-container>
+    </span>
+
+    <span *ngIf="tab.apiCategory.id === EAPICategory.TOKEN_GENERATORS" class="small">
+        <span>Auth Providers</span>
+
+        <span class="ml-2 pl-3">
+            <!-- Add: dropdown for generator type -->
+            <span class="dropdown d-inline-block mr-2">
+                <span class="cursor-pointer" data-toggle="dropdown" pTooltip="Add">
+                    <i class="fas fa-plus text-success fa-fw"></i>
+                </span>
+                <div class="dropdown-menu">
+                    <a class="dropdown-item" href="javascript:" (click)="addEditDeleteAPI(tab.apiCategory.id, EFormMode.ADD, 'DB_TOKEN_GENERATOR')">
+                        <img [src]="'/assets/images/icons/db-token-generator.svg' | themeIcon" alt="" class="fa-fw mr-1"> DB Token Generator
+                    </a>
+                    <a class="dropdown-item" href="javascript:" (click)="addEditDeleteAPI(tab.apiCategory.id, EFormMode.ADD, 'CUSTOM_TOKEN_GENERATOR')">
+                        <i class="fas fa-code fa-fw mr-1 text-success"></i> Custom Token Generator
+                    </a>
+                    <a class="dropdown-item" href="javascript:" (click)="addEditDeleteAPI(tab.apiCategory.id, EFormMode.ADD, 'AWS')">
+                        <i class="fab fa-aws fa-fw mr-1 text-warning"></i> AWS
+                    </a>
+                    <a class="dropdown-item" href="javascript:" (click)="addEditDeleteAPI(tab.apiCategory.id, EFormMode.ADD, 'AZURE')">
+                        <i class="fab fa-microsoft fa-fw mr-1 text-info"></i> Azure AD
+                    </a>
+                    <a class="dropdown-item" href="javascript:" (click)="addEditDeleteAPI(tab.apiCategory.id, EFormMode.ADD, 'GOOGLE')">
+                        <i class="fab fa-google fa-fw mr-1 text-danger"></i> Google
+                    </a>
+                </div>
+            </span>
+
+            <i *ngIf="tab.api?._id || tab.api?.id" class="fas fa-pencil-alt text-light fa-fw text-info mr-2 cursor-pointer" [pTooltip]="'Edit'" (click)="addEditDeleteAPI(tab.apiCategory.id, EFormMode.EDIT)"></i>
+            <i *ngIf="tab.api?._id || tab.api?.id" class="far fa-trash-alt fa-fw text-danger cursor-pointer mr-2" [pTooltip]="'Permanent Delete'" (click)="deleteFunSchAndMig(tab.apiCategory.id)"></i>
+        </span>
+
+        <ng-container *ngTemplateOutlet="showAPIAccessAndNativeProps"></ng-container>
+    </span>
+
+    <!-- One row per API : method | category | language | name (+ groups) | path, each in a column of its own, so the
+         columns line up from row to row. A long name or path is cut with « … » and shown whole on hover. -->
+    <p-dropdown data-tour="api-pick" [options]="tab.apiList"
+                [ngModel]="tab.api"
+                [filter]="true"
+                (onChange)="tab.api = $event.value; setApi()"
+                optionLabel="name"
+                filterBy="requestMethod,name,nameForApiListUI,url,category,codeLanguage,codeRuntime"
+                filterPlaceholder="Search by method, name or path…"
+                emptyFilterMessage="No API matches the search"
+                emptyMessage="No APIs yet"
+                [resetFilterOnHide]="true"
+                scrollHeight="calc(100vh - 200px)"
+                appendTo="body"
+                panelStyleClass="api-dd-panel"
+                styleClass="p-input-filled w-100 mt-1 api-dd-control">
+        <ng-template let-dataItem pTemplate="item">
+            <div *ngIf="dataItem" class="api-dd-row" [class.api-dd-row--picked]="isPickedApi(dataItem)">
+                <span *ngIf="showsMethodAndPath" class="api-dd-method" [ngClass]="methodClass(dataItem.requestMethod)">{{ dataItem.requestMethod }}</span>
+                <span *ngIf="dataItem.category" class="api-cat" [attr.data-cat]="dataItem.category">{{ dataItem.category }}</span>
+                <!-- the language the code is written in, and the runtime which runs it -->
+                <app-code-language-badge *ngIf="holdsCode(tab.apiCategory?.id)" class="api-lang" [language]="dataItem.codeLanguage" [runtime]="dataItem.codeRuntime"
+                                         [compact]="true" [size]="15" tooltipPosition="right"></app-code-language-badge>
+                <span class="api-dd-name" [class.api-dd-name--wide]="!showsMethodAndPath" [title]="dataItem.nameForApiListUI || dataItem.name">
+                    <span class="api-dd-name-text" [innerHTML]="dataItem.nameForApiListUI || dataItem.name"></span>
+                    <span *ngIf="dataItem.groupNames?.length" class="api-dd-groups">{{ dataItem.groupNames.join(', ') }}</span>
+                </span>
+                <span *ngIf="showsMethodAndPath && dataItem.url" class="api-dd-path" [title]="dataItem.url"><ng-container *ngIf="dataItem.url | apiPathParts as path"><span class="api-dd-path-base">{{ path.base }}</span><span class="api-dd-path-leaf">{{ path.leaf }}</span></ng-container></span>
+                <i *ngIf="isPickedApi(dataItem)" class="fas fa-check api-dd-picked"></i>
+            </div>
+        </ng-template>
+        <ng-template let-dataItem pTemplate="selectedItem">
+            <div *ngIf="dataItem" class="api-dd-row">
+                <span *ngIf="showsMethodAndPath" class="api-dd-method" [ngClass]="methodClass(dataItem.requestMethod)">{{ dataItem.requestMethod }}</span>
+                <span *ngIf="dataItem.category" class="api-cat" [attr.data-cat]="dataItem.category">{{ dataItem.category }}</span>
+                <app-code-language-badge *ngIf="holdsCode(tab.apiCategory?.id)" class="api-lang" [language]="dataItem.codeLanguage" [runtime]="dataItem.codeRuntime"
+                                         [compact]="true" [size]="14" tooltipPosition="bottom"></app-code-language-badge>
+                <span class="api-dd-name">
+                    <span class="api-dd-name-text" [innerHTML]="dataItem.nameForApiListUI || dataItem.name"></span>
+                    <span *ngIf="dataItem.groupNames?.length" class="api-dd-groups">{{ dataItem.groupNames.join(', ') }}</span>
+                </span>
+                <span *ngIf="showsMethodAndPath && dataItem.url" class="api-dd-path"><ng-container *ngIf="dataItem.url | apiPathParts as path"><span class="api-dd-path-base">{{ path.base }}</span><span class="api-dd-path-leaf">{{ path.leaf }}</span></ng-container></span>
+            </div>
+        </ng-template>
+    </p-dropdown>
+
+</ng-template>
+
+
+<div class="position-relative">
+    <!-- api & User & send button -->
+    <div class="row mr-0 mb-2" [hidden]="panelState === EPanelState.maximize">
+
+        <!-- test hook apis -->
+        <div *ngIf="tab.testHook" class="col-3 pr-2">
+            <ng-container *ngTemplateOutlet="apiDropdown"></ng-container>
+        </div>
+
+        <!-- test hook versions -->
+        <div *ngIf="tab.testHook && tab.api" class="col-3 pr-2">
+            <span class="small">Versions</span>
+            <p-dropdown [options]="tab.api.codeVersions"
+                        [ngModel]="tab.api.selectedVersionHookTesting"
+                        [filter]="true"
+                        (onChange)="tab.api.selectedVersionHookTesting = $event.value; codeVersionChangedHookTesting()"
+                        optionLabel="name"
+                        filterBy="version"
+                        appendTo="body"
+                        styleClass="p-input-filled w-100 mt-1">
+                <ng-template let-dataItem pTemplate="item">
+                    <div *ngIf="dataItem" class="text-nowrap w-100">
+                        <span class="mr-3">{{ dataItem.version === '-1' ? 'Original' : dataItem.version }}</span>
+                        <span *ngIf="dataItem.name !== 'Original'">{{ dataItem.name }}</span>
+                        <span *ngIf="dataItem.isActive" class="float-right small"><i class="fas fa-check fa-fw text-success pt-1"></i> active</span>
+                    </div>
+                </ng-template>
+                <ng-template let-dataItem pTemplate="selectedItem">
+                    <div *ngIf="dataItem" class="text-nowrap w-100">
+                        <span class="mr-3">{{ dataItem.version === '-1' ? 'Original' : dataItem.version }}</span>
+                        <span *ngIf="dataItem.name !== 'Original'">{{ dataItem.name }}</span>
+                        <span *ngIf="dataItem.isActive" class="float-right small"><i class="fas fa-check fa-fw text-success pt-1"></i> active</span>
+                    </div>
+                </ng-template>
+            </p-dropdown>
+        </div>
+
+        <!-- API Dropdown instances -->
+        <div *ngIf="!tab.testHook" class="col-9 pr-2">
+            <ng-container *ngTemplateOutlet="apiDropdown"></ng-container>
+        </div>
+
+        <!-- List of hooks -->
+        <div *ngIf="tab.testHook && tab.api && tab.api.selectedVersionHookTesting" class="col-3 pr-2">
+            <span class="small">Hooks</span>
+            <p-dropdown [options]="tab.api.selectedVersionHookTesting | apiToVersions"
+                        [ngModel]="tab.api.selectedVersionHook"
+                        [filter]="true"
+                        (onChange)="tab.api.selectedVersionHook = $event.value; codeVersionChangedHookTesting()"
+                        optionLabel="name"
+                        filterBy="name"
+                        appendTo="body"
+                        styleClass="p-input-filled w-100 mt-1">
+            </p-dropdown>
+        </div>
+
+        <!--<div class="col-1 p-0">
+            <div style="padding-top: 29px;"
+                 *ngIf="tab?.api?.apiAccessType === EAPIAccessType.IS_PUBLIC
+                        || tab?.api?.apiAccessType === EAPIAccessType.NO_ACCESS
+                        || tab?.api?.acceptOnlyEncryptedData">
+                <span *ngIf="tab?.api?.apiAccessType === EAPIAccessType.IS_PUBLIC" class="text-warning small italic">PUBLIC API</span>
+                <span *ngIf="tab?.api?.apiAccessType === EAPIAccessType.NO_ACCESS" class="text-success small italic">NO ACCESS</span>
+                <span *ngIf="tab?.api?.acceptOnlyEncryptedData" class="text-warning small italic pl-2">ONLY ENCRYPTED</span>
+            </div>
+        </div>-->
+
+        <!-- The label line above is empty (one line of the text, as the labels beside it) so the button starts where the dropdowns start ;
+             "send-request-col" has a fixed height (label line + the kit's .btn-sm), so pressing the button never moves the row. -->
+        <div class="col-2 pl-2 pr-0 send-request-col" *ngIf="tab?.api">
+            <div class="send-request-col__label">&nbsp;</div>
+            <button #sendRequestBtn data-tour="api-send" (click)="sendRequestButtonClick($event)" [disabled]="tab?.testHook && !tab?.api?.selectedVersionHook" class="btn btn-sm btn-block btn-primary send-request-btn" type="button">
+                SEND <i class="fas fa-caret-right fa-fw ml-1 send-request-arrow"></i>
+            </button>
+        </div>
+    </div>
+
+    <p-progressSpinner *ngIf="loading.dropdown" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+</div>
+<app-hook-order-manager
+        (hookUpdated)="hookUpdated()"
+        #hookOrderManagerC></app-hook-order-manager>

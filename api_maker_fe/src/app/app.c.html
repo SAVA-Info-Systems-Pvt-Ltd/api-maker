@@ -1,0 +1,8 @@
+<app-header *ngIf="authCS.gUser?._id"></app-header>
+<app-global-search *ngIf="authCS.gUser?._id"></app-global-search>
+<!-- the history of a file in git, for the IDE of the code editors : one dialog for the whole panel -->
+<app-git-item-history *ngIf="authCS.gUser?._id" #panelGitHistory></app-git-item-history>
+<router-outlet></router-outlet>
+<p-toast position="bottom-left"></p-toast>
+<p-confirmDialog [style]="{width: '40vw'}"></p-confirmDialog>
+<app-confirmation-dialog-user-input></app-confirmation-dialog-user-input>

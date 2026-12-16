@@ -1,0 +1,9 @@
+{
+  "count": 0,
+  "error": {
+    "code": "42P01",
+    "message": "relation \"pgmq.q_no_such_queue\" does not exist"
+  },
+  "rows": [],
+  "status": 404
+}

@@ -1,0 +1,533 @@
+// The look of the Appearance page : the page kit (bar, facts, cards under the standard header, dlg-form rows,
+// push buttons), the palette tiles and the colour swatches of its own. Its colours are steps of the palette : a palette
+// the person picks recolours this page too.
+@import '../../../../shared/styles/page-kit';
+
+// The mark of the page, in the bar : a chip of the brand.
+.ap-bar-ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--am-grad-brand);
+    color: var(--am-slate-100);
+    font-size: .95rem;
+    box-shadow: 0 2px 8px -2px rgba(var(--am-blue-35-rgb), .55);
+}
+
+// The choices, and beside them the preview, which stays in sight while the choices scroll.
+.ap-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 440px);
+    gap: 14px;
+    align-items: start;
+}
+
+.ap-main {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.ap-side {
+    position: sticky;
+    top: 12px;
+    min-width: 0;
+}
+
+// A group of choices : a card of its own, under the standard header.
+.ap-group {
+    margin-bottom: 0;
+
+    > .card-body {
+        padding: 14px 16px;
+    }
+
+    // The form's own space above it is for a title : the card's header already is one.
+    > .card-body > .dlg-form {
+        margin-top: 0;
+    }
+}
+
+.ap-preview-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+// ── The palettes ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+// Twelve tiles : two rows of six (the panel is 1349 px wide at the least), three rows of four in a narrower window.
+.ap-palettes {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+
+    @media (max-width: 1200px) {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+.ap-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    margin: 0;
+    padding: 7px 7px 8px;
+    border: 1px solid var(--g-line);
+    border-radius: 10px;
+    background: rgba(var(--am-slate-100-rgb), .025);
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease, background-color .15s ease;
+
+    &:hover {
+        border-color: rgba(var(--am-blue-66-rgb), .5);
+        background: rgba(var(--am-blue-66-rgb), .06);
+        transform: translateY(-1px);
+    }
+
+    &:focus-visible {
+        outline: none;
+        box-shadow: 0 0 0 2px rgba(var(--am-blue-66-rgb), .6);
+    }
+
+    &.is-on {
+        border-color: var(--am-blue-66);
+        background: rgba(var(--am-blue-66-rgb), .1);
+        box-shadow: 0 0 0 1px var(--am-blue-66), 0 6px 18px -10px rgba(var(--am-blue-66-rgb), .9);
+    }
+
+    &__art {
+        position: relative;
+        display: block;
+        height: 44px;
+        margin-bottom: 4px;
+        border-radius: 7px;
+        box-shadow: inset 0 0 0 1px rgba(var(--am-slate-100-rgb), .1), inset 0 -12px 18px -12px rgba(var(--am-slate-00-rgb), .35);
+    }
+
+    &__check {
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: var(--am-slate-100);
+        color: var(--am-slate-12);
+        font-size: 10px;
+        box-shadow: 0 1px 4px rgba(var(--am-slate-00-rgb), .35);
+    }
+
+    &__pick {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        color: var(--am-slate-100);
+        font-size: 15px;
+        opacity: .9;
+    }
+
+    &__name {
+        overflow: hidden;
+        font-size: .86rem;
+        font-weight: 600;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    &__mood {
+        font-size: .74rem;
+        line-height: 1.3;
+        opacity: .72;
+    }
+}
+
+// ── Your colours ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+.ap-custom {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--g-line);
+    border-radius: 10px;
+    background: var(--am-grad-brand-tint-08);
+
+    &__row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+    }
+
+    &__label {
+        flex: 0 0 104px;
+        font-size: .82rem;
+        font-weight: 600;
+    }
+
+    .dlg-hint {
+        margin-top: 0;
+    }
+}
+
+.ap-swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.ap-swatch {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgba(var(--am-slate-100-rgb), .18);
+    cursor: pointer;
+    transition: transform .12s ease, box-shadow .12s ease;
+
+    &:hover {
+        transform: scale(1.12);
+    }
+
+    &:focus-visible {
+        outline: none;
+        box-shadow: 0 0 0 2px var(--am-slate-100), 0 0 0 4px rgba(var(--am-blue-66-rgb), .7);
+    }
+
+    &.is-on {
+        box-shadow: 0 0 0 2px var(--am-slate-12), 0 0 0 4px var(--am-slate-100);
+    }
+}
+
+// Any colour : the colour field of the browser, under a square of the colour.
+.ap-picker {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 31px;
+    height: 31px;
+    margin: 0;
+    border-radius: 7px;
+    box-shadow: inset 0 0 0 1px rgba(var(--am-slate-100-rgb), .25);
+    color: var(--am-slate-100);
+    cursor: pointer;
+    overflow: hidden;
+
+    input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        padding: 0;
+        border: 0;
+        opacity: 0;
+        cursor: pointer;
+    }
+
+    i {
+        font-size: 12px;
+        pointer-events: none;
+        text-shadow: 0 1px 2px rgba(var(--am-slate-00-rgb), .5);
+    }
+}
+
+.ap-hex {
+    width: 92px;
+    font-family: "JetBrains Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    text-transform: lowercase;
+}
+
+// ── The logo ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+// A gallery for each theme : its name on the left, the logos on the colour of that theme's top bar.
+.ap-logo-row {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+
+    & + & {
+        margin-top: 12px;
+    }
+
+    &__label {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding-top: 16px;
+        font-size: .82rem;
+        font-weight: 600;
+    }
+}
+
+// Eleven logos : rows of six, as the palettes.
+.ap-logos {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+
+    @media (max-width: 1200px) {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+.ap-logo {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    margin: 0;
+    padding: 8px 6px 6px;
+    border: 1px solid var(--am-slate-90);
+    border-radius: 9px;
+    background: var(--am-slate-100);
+    color: var(--am-slate-21);
+    cursor: pointer;
+    transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+
+    &--dark {
+        border-color: rgba(var(--am-slate-100-rgb), .1);
+        background: var(--am-slate-12);
+        color: var(--am-slate-86);
+    }
+
+    &:hover {
+        border-color: rgba(var(--am-blue-66-rgb), .6);
+        transform: translateY(-1px);
+    }
+
+    &:focus-visible {
+        outline: none;
+        box-shadow: 0 0 0 2px rgba(var(--am-blue-66-rgb), .6);
+    }
+
+    &.is-on {
+        border-color: var(--am-blue-66);
+        box-shadow: 0 0 0 1px var(--am-blue-66);
+    }
+
+    &__art {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 32px;
+
+        img {
+            display: block;
+            width: auto;
+            height: 28px;
+        }
+    }
+
+    &__name {
+        max-width: 100%;
+        overflow: hidden;
+        font-size: .72rem;
+        font-weight: 600;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+}
+
+// ── Text ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+.ap-font {
+    display: block;
+    max-width: 420px;
+}
+
+// A heading of the list of fonts : small capitals, quiet.
+.ap-font-group {
+    font-size: .72rem;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    opacity: .7;
+}
+
+// A font of the list : its name and a sample in itself, a line about it under them.
+.ap-font-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "name sample" "note note";
+    column-gap: 14px;
+    row-gap: 1px;
+    width: 100%;
+    min-width: 0;
+    padding: 1px 0;
+
+    &__name {
+        grid-area: name;
+        font-weight: 600;
+    }
+
+    &__sample {
+        grid-area: sample;
+        opacity: .7;
+    }
+
+    &__note {
+        grid-area: note;
+        overflow: hidden;
+        font-size: .76rem;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        opacity: .65;
+    }
+}
+
+// The palettes and their style : a line of space between them.
+.ap-group > .card-body > .dlg-form.ap-style {
+    margin-top: 16px;
+}
+
+.ap-size {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+
+    &__glyph {
+        font-weight: 700;
+        line-height: 1;
+    }
+}
+
+// The weights of a font : as many buttons as it has (up to nine), on more lines when they do not fit. Each draws "Aa"
+// in the font at its weight.
+.ap-weights {
+    flex-wrap: wrap;
+}
+
+.ap-weight {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+
+    &__glyph {
+        font-size: 14px;
+        line-height: 1;
+    }
+}
+
+// How many fonts a heading of the list holds.
+.ap-font-group__count {
+    margin-left: 4px;
+    font-weight: 600;
+    opacity: .6;
+}
+
+// A few lines of code in the font of the editors, as an editor shows them.
+.ap-code {
+    max-width: 420px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    border: 1px solid var(--g-line);
+    border-radius: 6px;
+    background: var(--am-slate-10);
+    color: var(--am-slate-90);
+    font-size: 13px;
+    line-height: 1.55;
+    white-space: pre;
+}
+
+// A choice of the corners : the corner of a box, drawn as round as the choice makes a button. Its radius is set on the
+// element itself, which the corners of the page leave alone : each button keeps showing its own choice.
+.ap-corner {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+
+    // the top edge and the left edge of a box, which follow its corner
+    &__glyph {
+        flex: 0 0 auto;
+        width: 12px;
+        height: 12px;
+        box-shadow: inset 2px 2px 0 currentColor;
+        transform: translateY(2px);
+    }
+}
+
+// ── The previews ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+.ap-previews {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+// ── Light theme ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+:host-context(html.LIGHT) {
+    .ap-code {
+        background: var(--am-slate-98);
+        color: var(--am-slate-16);
+    }
+
+    .ap-tile {
+        background: var(--am-slate-100);
+
+        &:hover {
+            border-color: rgba(var(--am-blue-35-rgb), .45);
+            background: rgba(var(--am-blue-35-rgb), .04);
+        }
+
+        &:focus-visible {
+            box-shadow: 0 0 0 2px rgba(var(--am-blue-35-rgb), .5);
+        }
+
+        &.is-on {
+            border-color: var(--am-blue-35);
+            background: rgba(var(--am-blue-35-rgb), .06);
+            box-shadow: 0 0 0 1px var(--am-blue-35), 0 6px 18px -10px rgba(var(--am-blue-35-rgb), .7);
+        }
+
+        &__art {
+            box-shadow: inset 0 0 0 1px rgba(var(--am-slate-00-rgb), .06);
+        }
+    }
+
+    .ap-swatch {
+        box-shadow: inset 0 0 0 1px rgba(var(--am-slate-00-rgb), .12);
+
+        &.is-on {
+            box-shadow: 0 0 0 2px var(--am-slate-100), 0 0 0 4px var(--am-slate-21);
+        }
+    }
+
+    .ap-picker {
+        box-shadow: inset 0 0 0 1px rgba(var(--am-slate-00-rgb), .15);
+    }
+
+    .ap-logo {
+        &:hover {
+            border-color: rgba(var(--am-blue-35-rgb), .5);
+        }
+
+        &:focus-visible {
+            box-shadow: 0 0 0 2px rgba(var(--am-blue-35-rgb), .5);
+        }
+
+        &.is-on {
+            border-color: var(--am-blue-35);
+            box-shadow: 0 0 0 1px var(--am-blue-35);
+        }
+    }
+}

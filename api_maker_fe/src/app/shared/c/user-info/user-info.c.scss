@@ -1,0 +1,752 @@
+// "Edit User Info" modal : who the account is, how it signs in, and its Git repository.
+// Same brand language as the other dialogs of the user menu ("My Security", "Debug Settings", "Local Client Sync
+// Token") : a headline card, titled sections with a gradient icon chip, pills, quiet notes.
+// The form rows keep the left-label / right-input standard.
+// Dark is the base ; the light theme only re-points the variables of the host.
+
+$ui-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+
+// Addresses, paths and names : every character as typed, so no ligature turns "://" into one glyph.
+@mixin ui-mono {
+    font-family: $ui-mono;
+    font-variant-ligatures: none;
+}
+
+:host {
+    --ui-text: var(--am-slate-95);
+    --ui-text-2: var(--am-slate-74);
+    --ui-text-3: var(--am-slate-59);
+    --ui-accent: var(--am-blue-66);
+    --ui-accent-rgb: var(--am-blue-66-rgb);
+    --ui-ok: var(--am-green-44);
+    --ui-ok-rgb: var(--am-green-44-rgb);
+    --ui-warn: var(--am-amber-69);
+    --ui-warn-rgb: var(--am-amber-69-rgb);
+    --ui-bad: var(--am-red-65);
+    --ui-bad-rgb: var(--am-red-65-rgb);
+    --ui-surface: rgba(var(--am-blue-66-rgb), .04);
+    --ui-surface-2: rgba(var(--am-blue-66-rgb), .08);
+    --ui-line: rgba(var(--am-blue-66-rgb), .18);
+    --ui-code-bg: rgba(var(--am-slate-05-rgb), .45);
+    --ui-code-text: var(--am-slate-83);
+    --ui-hero: linear-gradient(120deg, rgba(var(--am-blue-35-rgb), .34) 0%, rgba(var(--am-blue-35-rgb), .1) 48%, rgba(var(--am-accent-27-rgb), .2) 100%);
+    --ui-avatar: linear-gradient(135deg, var(--am-blue-66) 0%, var(--am-accent-52) 100%);
+    --ui-on-avatar: var(--am-slate-07);
+    --ui-avatar-ring: rgba(var(--am-blue-66-rgb), .2);
+    --ui-avatar-glow: rgba(var(--am-blue-66-rgb), .55);
+    --ui-role: var(--am-green-52);
+    --ui-role-rgb: var(--am-green-52-rgb);
+
+    // syntax of the example URL
+    --ui-c-quiet: var(--am-slate-59);
+    --ui-c-user: var(--am-blue-66);
+    --ui-c-token: var(--am-amber-60);
+    --ui-c-host: var(--am-blue-81);
+    --ui-c-repo: var(--am-green-65);
+}
+
+// Wide enough for the profile and the Git settings to sit side by side : nothing to scroll on a laptop.
+// Narrower windows keep the standard large dialog, with the sections under each other.
+@media (min-width: 1200px) {
+    .modal-dialog.ui-dialog { max-width: 1140px; } // the width of .modal-xl
+}
+
+.ui {
+    padding: 1rem 1.1rem 1.1rem;
+    overflow-y: auto; // a long body scrolls inside the dialog, the dialog never leaves the window
+
+    // Bootstrap outlines every focused button, clicks included.
+    button:focus { outline: none; }
+    button:focus-visible { box-shadow: 0 0 0 0.15rem rgba(var(--ui-accent-rgb), .4); }
+
+    // the monospaced inputs and grid cells of the global styles
+    .font-monospaced,
+    .g-mono { font-variant-ligatures: none; }
+}
+
+// ---- headline : who the account is ----
+.ui-hero {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    padding: 0.8rem 1rem;
+    border-radius: 12px;
+    border: 1px solid rgba(var(--ui-accent-rgb), .32);
+    background-color: var(--ui-surface);
+    background-image: var(--ui-hero);
+    overflow: hidden;
+
+    // The square-box grid of the page canvas, fading in from the right.
+    &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background-image: var(--am-grad-grid-x), var(--am-grad-grid-y);
+        background-size: 22px 22px;
+        -webkit-mask-image: linear-gradient(90deg, transparent 30%, black 100%);
+        mask-image: linear-gradient(90deg, transparent 30%, black 100%);
+    }
+
+    > * { position: relative; z-index: 1; }
+
+    &__text { flex: 1 1 auto; min-width: 0; }
+
+    &__title {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
+        min-width: 0;
+    }
+
+    &__name {
+        min-width: 0;
+        font-weight: 700;
+        font-size: 1.05rem;
+        line-height: 1.3;
+        color: var(--ui-text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__sub {
+        margin-top: 0.1rem;
+        font-size: 0.8rem;
+        line-height: 1.45;
+        color: var(--ui-text-2);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__side {
+        flex: 0 1 auto;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+    }
+}
+
+// The initials of the header, larger.
+.ui-avatar {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    background-image: var(--ui-avatar);
+    color: var(--ui-on-avatar);
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: .02em;
+    box-shadow: 0 0 0 3px var(--ui-avatar-ring), 0 8px 18px -6px var(--ui-avatar-glow), inset 0 1px 0 rgba(var(--am-slate-100-rgb), .4);
+}
+
+.ui-fact {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+
+    &__label {
+        font-size: 0.64rem;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+        text-transform: uppercase;
+        color: var(--ui-text-3);
+    }
+
+    &__value {
+        max-width: 100%;
+        @include ui-mono;
+        font-size: 0.9rem;
+        font-weight: 600;
+        line-height: 1.4;
+        color: var(--ui-text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+// ---- pills ----
+.ui-pill {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    line-height: 1.5;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--ui-text-3);
+    border: 1px solid rgba(var(--am-slate-59-rgb), .35);
+    background-color: rgba(var(--am-slate-59-rgb), .1);
+
+    &--on {
+        color: var(--ui-ok);
+        border-color: rgba(var(--ui-ok-rgb), .45);
+        background-color: rgba(var(--ui-ok-rgb), .12);
+    }
+
+    // The role, as the user menu of the header shows it.
+    &--role {
+        color: var(--ui-role);
+        border-color: rgba(var(--ui-role-rgb), .45);
+        background-color: rgba(var(--ui-role-rgb), .12);
+    }
+}
+
+// ---- square icon button : copy ----
+.ui-btn {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.78rem;
+    color: var(--ui-text-2);
+    border: 1px solid rgba(var(--ui-accent-rgb), .25);
+    background-color: rgba(var(--ui-accent-rgb), .06);
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+
+    &:hover:not([disabled]) {
+        color: var(--ui-text);
+        background-color: rgba(var(--ui-accent-rgb), .2);
+        border-color: rgba(var(--ui-accent-rgb), .55);
+    }
+
+    &[disabled] { opacity: 0.35; cursor: not-allowed; }
+
+    // Just copied : a short green tick instead of a toast to read.
+    &.is-copied,
+    &.is-copied:hover:not([disabled]) {
+        color: var(--ui-ok);
+        border-color: rgba(var(--ui-ok-rgb), .55);
+        background-color: rgba(var(--ui-ok-rgb), .14);
+    }
+}
+
+// ---- sections ----
+.ui-cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    column-gap: 2rem;
+    align-items: start;
+}
+
+.ui-section {
+    --ui-label: 11rem; // width of the label column
+    margin-top: 1.1rem;
+    min-width: 0;
+    border-radius: 10px;
+}
+
+@media (min-width: 1200px) {
+    .ui-cols { grid-template-columns: minmax(0, 0.74fr) minmax(0, 1fr); }
+    .ui-section--profile { --ui-label: 8.25rem; } // its labels are short
+}
+
+// Opened for this section : a thin ring around it, which fades out, says where to look.
+.ui-section.is-focus {
+    outline: 1px solid transparent;
+    outline-offset: 0.55rem;
+    animation: ui-ring 2.4s ease-out 1 both;
+}
+
+@keyframes ui-ring {
+    0%, 55% {
+        outline-color: rgba(var(--ui-accent-rgb), .6);
+        box-shadow: 0 0 0 0.55rem rgba(var(--ui-accent-rgb), .08);
+    }
+    100% {
+        outline-color: rgba(var(--ui-accent-rgb), 0);
+        box-shadow: 0 0 0 0.55rem rgba(var(--ui-accent-rgb), 0);
+    }
+}
+
+.ui-title {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 2.35rem;
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--ui-text);
+    padding-bottom: 0.5rem;
+    margin-bottom: 0.8rem;
+    border-bottom: 1px solid rgba(var(--ui-accent-rgb), .14);
+
+    > span:not([class]) { white-space: nowrap; }
+
+    &__ico {
+        width: 26px;
+        height: 26px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 7px;
+        color: var(--am-slate-100);
+        font-size: 0.78rem;
+        background-image: var(--am-grad-brand);
+        border: 1px solid rgba(var(--am-blue-66-rgb), .45);
+    }
+
+    // Small explanatory text riding along the section heading.
+    &__note {
+        margin-left: auto;
+        min-width: 0;
+        font-weight: 400;
+        font-size: 0.72rem;
+        color: var(--ui-text-3);
+        text-align: right;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    > .ui-pill { margin-left: auto; }
+    > .g-count { margin-left: 0; }
+
+    &__btn { flex: 0 0 auto; white-space: nowrap; }
+}
+
+// Docs wordmark of a section heading : the size it has in a modal header.
+.ui-docs {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    opacity: 0.9;
+    transition: opacity 0.15s ease;
+
+    &:hover { opacity: 1; }
+
+    img { height: 22px; width: auto; }
+}
+
+// ---- form rows : label on the left, input on the right ----
+.ui-form {
+    .form-group.row {
+        margin-bottom: 0.8rem;
+        align-items: flex-start; // the label stays on the first line of a tall control
+
+        &:last-child { margin-bottom: 0; }
+
+        > .col { min-width: 0; } // a long one-line value shortens, it does not push the control under its label
+    }
+
+    .ui-label {
+        flex: 0 0 var(--ui-label);
+        max-width: var(--ui-label);
+        padding-left: 15px;
+        padding-right: 0;
+        margin-bottom: 0;
+    }
+
+    // invalid input : brand error border. Bootstrap sizes and places the background of an invalid input for its
+    // own warning icon, which would shrink the fill of the theme into a small square on the right.
+    .form-control.is-invalid {
+        border-color: var(--ui-bad) !important;
+        box-shadow: none;
+        background-size: 100% 100%;
+        background-position: 0 0;
+        background-repeat: no-repeat;
+    }
+
+    .form-control.is-invalid:focus { box-shadow: 0 0 0 0.2rem rgba(var(--ui-bad-rgb), .3) !important; }
+
+    textarea.form-control {
+        font-size: 0.78rem !important;
+        line-height: 1.55 !important;
+        word-break: break-all;
+    }
+}
+
+// helper text under an input
+.ui-hint {
+    display: block;
+    margin-top: 0.3rem;
+    font-size: 0.74rem;
+    line-height: 1.4;
+    color: var(--ui-text-3);
+
+    b { color: var(--ui-text); font-weight: 600; }
+
+    &--error { color: var(--ui-bad); }
+
+    &--warn {
+        color: var(--ui-warn);
+
+        i { font-size: 0.7rem; }
+    }
+}
+
+.ui-url {
+    @include ui-mono;
+    font-size: 0.72rem;
+    color: var(--ui-text-2);
+    word-break: break-all;
+}
+
+// A value which is not an input : the dots of the password.
+.ui-static {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    min-height: calc(1.5em + 0.5rem + 2px); // the height of .form-control-sm
+}
+
+.ui-dots {
+    font-size: 0.95rem;
+    line-height: 1;
+    letter-spacing: 2px;
+    color: var(--ui-text-3);
+    user-select: none;
+}
+
+// Text button : change password, show / hide the Git URL.
+.ui-link {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: pointer;
+    font-size: 0.8rem;
+    white-space: nowrap;
+    color: var(--ui-accent);
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+
+    i { font-size: 0.74rem; }
+
+    &:hover {
+        background-color: rgba(var(--ui-accent-rgb), .12);
+        border-color: rgba(var(--ui-accent-rgb), .3);
+    }
+}
+
+// ---- the Git repository, without its credentials ----
+.ui-repo {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.4rem 0.4rem 0.4rem 0.55rem;
+    border-radius: 8px;
+    border: 1px solid var(--ui-line);
+    background-color: var(--ui-surface);
+
+    &__ico {
+        width: 30px;
+        height: 30px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 8px;
+        font-size: 1rem;
+        color: var(--ui-text);
+        background-color: var(--ui-surface-2);
+        border: 1px solid var(--ui-line);
+    }
+
+    &__text {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+    }
+
+    &__name {
+        align-self: flex-start;
+        max-width: 100%;
+        @include ui-mono;
+        font-size: 0.8rem;
+        font-weight: 600;
+        line-height: 1.45;
+        color: var(--ui-text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
+        // the repository opens in the browser : the mark shows under the pointer
+        i {
+            margin-left: 0.15rem;
+            font-size: 0.6rem;
+            color: var(--ui-accent);
+            opacity: 0;
+            transition: opacity 0.15s ease;
+        }
+    }
+
+    a.ui-repo__name:hover,
+    a.ui-repo__name:focus-visible {
+        color: var(--ui-text);
+
+        i { opacity: 1; }
+    }
+
+    &__meta {
+        font-size: 0.72rem;
+        line-height: 1.4;
+        color: var(--ui-text-3);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
+        b { color: var(--ui-text-2); font-weight: 600; }
+        i { font-size: 0.62rem; margin-right: 0.1rem; }
+    }
+
+    &__warn { color: var(--ui-warn); }
+}
+
+// The author Git records on a commit : name of the account, and the commit email (or the account one).
+.ui-commit {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    margin-top: 0.4rem;
+    padding: 0.35rem 0.6rem;
+    border-radius: 8px;
+    border: 1px solid var(--ui-line);
+    background-color: var(--ui-code-bg);
+
+    &__ico {
+        width: 22px;
+        height: 22px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        font-size: 0.62rem;
+        color: var(--ui-ok);
+        border: 1px solid rgba(var(--ui-ok-rgb), .45);
+        background-color: rgba(var(--ui-ok-rgb), .12);
+    }
+
+    &__text {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+    }
+
+    &__who {
+        @include ui-mono;
+        font-size: 0.74rem;
+        line-height: 1.45;
+        color: var(--ui-text-2);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
+        b { color: var(--ui-text); font-weight: 600; }
+    }
+
+    &__note {
+        font-size: 0.7rem;
+        line-height: 1.4;
+        color: var(--ui-text-3);
+    }
+}
+
+// What was understood of the URL in the box above it.
+.ui-read {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 1.75rem;
+    margin-top: 0.3rem;
+    font-size: 0.74rem;
+    line-height: 1.4;
+    color: var(--ui-ok);
+
+    &__repo {
+        min-width: 0;
+        @include ui-mono;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__part {
+        flex: 0 0 auto;
+        white-space: nowrap;
+        color: var(--ui-text-3);
+
+        b { color: var(--ui-text-2); font-weight: 600; }
+        i { font-size: 0.66rem; }
+
+        &--warn { color: var(--ui-warn); }
+    }
+
+    &__hide { margin-left: auto; }
+}
+
+// The shape of a Git URL, colour by part.
+.ui-example {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin-top: 0.4rem;
+    padding: 0.35rem 0.6rem;
+    border-radius: 6px;
+    background-color: var(--ui-code-bg);
+    border: 1px solid var(--ui-line);
+
+    &__label {
+        flex: 0 0 auto;
+        font-size: 0.62rem;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+        text-transform: uppercase;
+        color: var(--ui-text-3);
+    }
+
+    &__code {
+        min-width: 0;
+        @include ui-mono;
+        font-size: 0.72rem;
+        line-height: 1.5;
+        color: var(--ui-code-text);
+        white-space: normal;
+        overflow-wrap: anywhere; // it breaks after "@" and "/" first (<wbr>), anywhere only when a part is still too long
+    }
+
+    .c-scheme, .c-sep { color: var(--ui-c-quiet); }
+    .c-user { color: var(--ui-c-user); }
+    .c-token { color: var(--ui-c-token); }
+    .c-host { color: var(--ui-c-host); }
+    .c-repo { color: var(--ui-c-repo); }
+}
+
+// ---- the account could not be read ----
+.ui-fail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 2.5rem 1rem;
+    text-align: center;
+
+    &__ico {
+        width: 46px;
+        height: 46px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        font-size: 1.1rem;
+        color: var(--ui-bad);
+        background-color: rgba(var(--ui-bad-rgb), .12);
+        border: 1px solid rgba(var(--ui-bad-rgb), .4);
+    }
+
+    &__title {
+        margin-top: 0.4rem;
+        font-weight: 700;
+        font-size: 0.95rem;
+        color: var(--ui-text);
+    }
+
+    &__sub {
+        margin-bottom: 0.6rem;
+        font-size: 0.8rem;
+        color: var(--ui-text-2);
+    }
+}
+
+// ---- footer : what an update would change, left of the buttons ----
+.ui-foot {
+    margin-right: auto;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding-left: 0.35rem;
+    font-size: 0.76rem;
+    color: var(--ui-text-3);
+
+    > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    i { font-size: 0.7rem; }
+
+    &--dirty {
+        color: var(--ui-text-2);
+
+        i { color: var(--ui-accent); }
+    }
+
+    &--bad { color: var(--ui-bad); }
+}
+
+.modal-footer .btn { flex: 0 0 auto; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+    .ui-section.is-focus {
+        animation: none;
+        outline-color: rgba(var(--ui-accent-rgb), .6);
+        box-shadow: 0 0 0 0.55rem rgba(var(--ui-accent-rgb), .08);
+    }
+}
+
+// ===== Light theme =====
+:host-context(html.LIGHT) {
+    --ui-text: var(--am-slate-17);
+    --ui-text-2: var(--am-slate-34);
+    --ui-text-3: var(--am-slate-43);
+    --ui-accent: var(--am-blue-35);
+    --ui-accent-rgb: var(--am-blue-35-rgb);
+    --ui-ok: var(--am-green-27);
+    --ui-ok-rgb: var(--am-green-27-rgb);
+    --ui-warn: var(--am-amber-35);
+    --ui-warn-rgb: var(--am-amber-44-rgb);
+    --ui-bad: var(--am-red-46);
+    --ui-bad-rgb: var(--am-red-46-rgb);
+    --ui-surface: rgba(var(--am-blue-35-rgb), .03);
+    --ui-surface-2: rgba(var(--am-blue-35-rgb), .06);
+    --ui-line: rgba(var(--am-blue-35-rgb), .2);
+    --ui-code-bg: var(--am-slate-95);
+    --ui-code-text: var(--am-slate-21);
+    --ui-hero: linear-gradient(120deg, rgba(var(--am-blue-35-rgb), .13) 0%, rgba(var(--am-blue-35-rgb), .03) 48%, rgba(var(--am-accent-27-rgb), .1) 100%);
+    --ui-avatar: linear-gradient(135deg, var(--am-blue-35) 0%, var(--am-accent-27) 100%);
+    --ui-on-avatar: var(--am-slate-100);
+    --ui-avatar-ring: rgba(var(--am-blue-35-rgb), .18);
+    --ui-avatar-glow: rgba(var(--am-blue-35-rgb), .45);
+    --ui-role: var(--am-green-27);
+    --ui-role-rgb: var(--am-green-27-rgb);
+    --ui-c-quiet: var(--am-slate-43);
+    --ui-c-user: var(--am-blue-35);
+    --ui-c-token: var(--am-amber-35);
+    --ui-c-host: var(--am-blue-39);
+    --ui-c-repo: var(--am-green-27);
+
+    .ui-pill { border-color: rgba(var(--am-slate-43-rgb), .35); background-color: rgba(var(--am-slate-43-rgb), .08); }
+    .ui-pill--on { border-color: rgba(var(--am-green-27-rgb), .4); background-color: rgba(var(--am-green-27-rgb), .1); }
+    .ui-pill--role { border-color: rgba(var(--am-green-27-rgb), .4); background-color: rgba(var(--am-green-27-rgb), .1); }
+    .ui-title__ico { border-color: rgba(var(--am-blue-35-rgb), .45); }
+    .ui-form .form-control.is-invalid { background-image: none; } // no fill of the theme here : it would be the warning icon of Bootstrap
+}

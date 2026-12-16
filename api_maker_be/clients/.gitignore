@@ -1,0 +1,12 @@
+# What the builds and the tests of the clients make : never committed.
+csharp/**/bin/
+csharp/**/obj/
+kotlin/.gradle/
+kotlin/.kotlin/
+kotlin/build/
+php/vendor/
+php/composer.lock
+php/.phpunit.cache/
+php/.phpunit.result.cache
+rust/target/
+python/.venv/

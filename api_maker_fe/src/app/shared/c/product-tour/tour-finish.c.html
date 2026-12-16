@@ -1,0 +1,33 @@
+<div class="tour-overlay" data-tour-ui data-test="tour-finish">
+    <div class="modal-dialog tf" role="dialog" aria-modal="true" aria-labelledby="idTourFinish">
+        <div class="modal-content tf-box">
+            <div class="tf-burst" aria-hidden="true">
+                <i *ngFor="let piece of pieces; trackBy: trackByIndex" [style.--at]="piece"></i>
+            </div>
+            <span class="tf-ico" aria-hidden="true"><i class="fas fa-check"></i></span>
+            <div class="tf-title" id="idTourFinish" role="heading" aria-level="1">{{ section?.title }} : done</div>
+            <p class="tf-line">{{ section?.finish || 'That is one more part of the product you know.' }}</p>
+
+            <div class="tf-links" *ngIf="video() || section?.finishDocs">
+                <a *ngIf="video() as film" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener" [href]="videoUrl(film.slug)" [attr.title]="film.title">
+                    <i class="fab fa-youtube fa-fw text-danger"></i> Watch {{ lengthOf(film.seconds) }}
+                </a>
+                <a *ngIf="section?.finishDocs" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener" [href]="docsUrl(section.finishDocs)">
+                    <i class="fas fa-book-open fa-fw text-info"></i> How it works
+                </a>
+            </div>
+
+            <div class="tf-actions">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-test="tour-finish-close" (click)="engine.closeFinish()">Stop here</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" (click)="allSteps()">All steps</button>
+                <button type="button" class="btn btn-outline-warning btn-sm" data-test="tour-finish-again" (click)="again()">
+                    <i class="fas fa-redo-alt fa-fw"></i> Do this part again
+                </button>
+                <button *ngIf="next" type="button" class="btn btn-success btn-sm" data-test="tour-finish-next" (click)="goOn()">
+                    {{ next.title }} <i class="fas fa-arrow-right fa-fw"></i>
+                </button>
+            </div>
+            <p class="tf-from" *ngIf="next && nextSection !== section?.title">Next part : {{ nextSection }}</p>
+        </div>
+    </div>
+</div>

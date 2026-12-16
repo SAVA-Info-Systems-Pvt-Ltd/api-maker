@@ -1,0 +1,30 @@
+# API Maker : the settings of this project (https://docs.apimaker.dev).
+# The settings of supabase/ (config.jsonc or config.toml) are the defaults : what is written here wins.
+[project]
+name = "teamboard"
+admin_path = "admin"
+
+[api]
+port = 54321
+panel_port = 54323
+# sum(), avg(), count() in `select` of /rest/v1 : off on Supabase unless it was turned on.
+# aggregates = true
+
+[db]
+# An existing PostgreSQL (a Supabase database, any other), or one in Docker : docker = true
+url = "env(SUPABASE_DB_URL)"
+
+[redis]
+# A Redis of this machine, or one in Docker : docker = true
+url = "env(REDIS_URL)"
+
+[mail]
+# The mail catcher (Mailpit's API) keeps every mail and SMS of sign-in : on your machine, nothing else has to be set.
+# Before people use the app on the Internet, send them with your own provider :
+#   npx api-maker hook new send-email --provider=resend
+#   npx api-maker hook new send-sms --provider=twilio
+port = 54324
+
+[webhooks]
+# The database webhooks of the migrations stay triggers : pg_net calls their URL, which the engine serves.
+mode = "database"

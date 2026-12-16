@@ -1,0 +1,78 @@
+<div class="modal" id="{{modalId}}" role="dialog" data-backdrop="static" data-keyboard="false" aria-hidden="true">
+    <div class="modal-dialog modal-full" role="document">
+        <div class="modal-content">
+            <div class="modal-header sl-header">
+                <span class="sl-title">
+                    <span class="sl-title-icon"><i class="fas fa-water"></i></span>
+                    <span class="sl-title-text">System Logs</span>
+                    <span class="sl-title-sub">The Docker image builds and git pulls of your account</span>
+                </span>
+                <div class="float-right">
+                    <button aria-label="Close" class="close" *ngIf="modalId" (click)="hideModal()" type="button">
+                        <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="modal-body sl-body">
+                <aside class="sl-left">
+                    <app-system-logs-list #systemLogsListC
+                                          [projectType]="projectType"
+                                          [isModalVisible]="isModalVisible"
+                                          [hostAndPort]="hostAndPort">
+                    </app-system-logs-list>
+                </aside>
+
+                <section class="sl-viewer">
+                    <ng-container *ngIf="systemLog; else nothingSelected">
+                        <header class="sl-viewer-head">
+                            <span class="sl-viewer-icon" [class.ko]="!systemLog.successOfImageBuild"><i [ngClass]="look(systemLog.systemLogType).icon"></i></span>
+                            <div class="sl-viewer-title">
+                                <div class="sl-viewer-name">
+                                    <b>{{ look(systemLog.systemLogType).label }}</b>
+                                    <span class="sl-status" [class.ok]="systemLog.successOfImageBuild">
+                                        <i class="fas" [ngClass]="systemLog.successOfImageBuild ? 'fa-check' : 'fa-times'"></i>{{ systemLog.successOfImageBuild ? 'Succeeded' : 'Failed' }}
+                                    </span>
+                                </div>
+                                <div class="sl-viewer-meta">
+                                    <span><i class="far fa-calendar-alt"></i>{{ systemLog.createdAt | moment:'ddd, DD MMM YYYY · hh:mm:ss A' }}</span>
+                                    <span><i class="far fa-clock"></i>{{ fromNow(systemLog.createdAt) }}</span>
+                                    <span><i class="fas fa-stream"></i>{{ stats.lines | number }} line{{ stats.lines === 1 ? '' : 's' }} · {{ stats.size }}</span>
+                                </div>
+                            </div>
+                            <div class="sl-seg" *ngIf="systemLog.logStr && systemLog.errorStr">
+                                <button type="button" [class.on]="view === 'output'" (click)="setView('output')"><i class="fas fa-terminal"></i>Output</button>
+                                <button type="button" [class.on]="view === 'error'" (click)="setView('error')"><i class="fas fa-exclamation-triangle"></i>Error</button>
+                            </div>
+                            <div class="sl-tools">
+                                <button type="button" class="sl-icon-btn" [class.on]="wrap" (click)="toggleWrap()" [pTooltip]="wrap ? 'Stop wrapping the long lines' : 'Wrap the long lines'" tooltipPosition="bottom"><i class="fas fa-paragraph"></i></button>
+                                <button type="button" class="sl-icon-btn" (click)="copySystemsLogs()" pTooltip="Copy the log" tooltipPosition="bottom"><i class="far fa-copy"></i></button>
+                                <button type="button" class="sl-icon-btn" (click)="downloadSystemLogs()" pTooltip="Download the log as a text file" tooltipPosition="bottom"><i class="fas fa-download"></i></button>
+                                <button type="button" class="sl-icon-btn danger" (click)="systemLogsListC.removePermanentDialog()" pTooltip="Delete this log" tooltipPosition="bottom"><i class="far fa-trash-alt"></i></button>
+                            </div>
+                        </header>
+                        <div class="sl-error" *ngIf="!systemLog.successOfImageBuild && errorLine">
+                            <i class="fas fa-exclamation-circle"></i><span [title]="errorLine">{{ errorLine }}</span>
+                        </div>
+                        <div class="sl-editor">
+                            <app-monaco-editor (editorGenerated)="editorGenerated($event)" [editorOptions]="editorOptionsSystemLogs"></app-monaco-editor>
+                        </div>
+                    </ng-container>
+                    <ng-template #nothingSelected>
+                        <div class="sl-nothing" *ngIf="!systemLogsListC.loading.grid">
+                            <span class="sl-nothing-icon"><i class="far fa-file-alt"></i></span>
+                            <ng-container *ngIf="systemLogsListC.rows.length; else noLogAtAll">
+                                <b>Pick a log on the left</b>
+                                <span>The newest one is at the top. ↑ and ↓ move through the list.</span>
+                            </ng-container>
+                            <ng-template #noLogAtAll>
+                                <b>Nothing to read yet</b>
+                                <span>The log of the next Docker image build or git pull shows up here.</span>
+                            </ng-template>
+                        </div>
+                    </ng-template>
+                </section>
+            </div>
+        </div>
+    </div>
+</div>

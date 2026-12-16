@@ -1,0 +1,34 @@
+{
+  "claims": {
+    "aal": "aal1",
+    "amr": [
+      {
+        "method": "password",
+        "timestamp": "<volatile>"
+      }
+    ],
+    "app_metadata": {
+      "provider": "email",
+      "providers": [
+        "email"
+      ]
+    },
+    "aud": "authenticated",
+    "email": "carol@example.com",
+    "exp": "<volatile>",
+    "iat": "<volatile>",
+    "is_anonymous": false,
+    "iss": "<api>/auth/v1",
+    "phone": "",
+    "role": "authenticated",
+    "session_id": "<volatile>",
+    "sub": "<carol>",
+    "user_metadata": {
+      "email_verified": true,
+      "full_name": "Carol Cruz",
+      "username": "carol"
+    },
+    "user_role": "member"
+  },
+  "error": null
+}

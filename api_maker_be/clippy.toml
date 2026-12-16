@@ -1,0 +1,18 @@
+# Tests state what they expect : a failed expectation is the test failing.
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+allow-print-in-tests = true
+
+# One rule for locks (internal/README.md, « Design notes ») : `parking_lot` for what is held a moment and never across an `.await`,
+# `tokio::sync::Mutex` only where a guard has to be held across one. The locks of the standard library poison : a panic
+# while one is held makes every later `lock()` an error, which each place would have to decide about, for nothing here
+# (a panic is the error of one request, and what it left is as good as it was).
+#
+# API Maker's own data goes through its store (`am-internal-db` : MongoDB or the embedded store) : a transaction of it is
+# the store's (`Store::start_transaction`, `am_core::db::scoped`), never a session of the MongoDB driver. The driver stays
+# for the databases of the instances of the accounts (the engines).
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "use `parking_lot::Mutex` (or `tokio::sync::Mutex` for a guard held across an `.await`)" },
+    { path = "std::sync::RwLock", reason = "use `parking_lot::RwLock` (or `tokio::sync::RwLock` for a guard held across an `.await`)" },
+    { path = "mongodb::ClientSession", reason = "a transaction of API Maker's data is the store's : `am_internal_db::Store::start_transaction`" },
+]

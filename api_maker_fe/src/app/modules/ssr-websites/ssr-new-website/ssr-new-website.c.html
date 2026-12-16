@@ -1,0 +1,67 @@
+<div class="sw-overlay" (click)="closed.emit()">
+    <div class="sw-dialog" role="dialog" aria-modal="true" aria-labelledby="swNewTitle" (click)="$event.stopPropagation()">
+        <div class="card-header sw-dialog-head">
+            <span id="swNewTitle"><i class="fas fa-plus"></i> New website</span>
+            <span class="float-right cursor-pointer" (click)="closed.emit()" pTooltip="Close" tooltipPosition="left"><i class="fas fa-times text-light fa-fw"></i></span>
+        </div>
+        <div class="sw-dialog-body">
+            <div *ngIf="loading" class="sw-empty"><i class="fas fa-circle-notch fa-spin"></i> Reading the templates…</div>
+            <ng-container *ngIf="!loading">
+                <p class="sw-intro">Start from a template. Each page in it is an example. Its comments say why it is written that way. You can change anything later.</p>
+                <div class="sw-templates">
+                    <button *ngFor="let template of templates" type="button" class="sw-template" [class.chosen]="chosen === template" (click)="choose(template)">
+                        <span class="sw-template-icon"><i class="fas" [ngClass]="iconOf(template)"></i></span>
+                        <span class="sw-template-text">
+                            <span class="sw-template-title">{{ template.title }} <span class="sw-badge">{{ template.category }}</span></span>
+                            <span class="sw-template-description">{{ template.description }}</span>
+                        </span>
+                    </button>
+                </div>
+
+                <div *ngIf="chosen" class="sw-chosen">
+                    <div class="sw-chosen-facts">
+                        <div>
+                            <div class="sw-section-title">What it shows</div>
+                            <ul class="sw-features">
+                                <li *ngFor="let feature of chosen.features"><i class="fas fa-check"></i> {{ feature }}</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <div class="sw-section-title">UI libraries</div>
+                            <div class="sw-chips">
+                                <span *ngFor="let library of chosen.libraries" class="sw-badge">{{ library }}</span>
+                                <span *ngIf="chosen.libraries.length === 0" class="sw-muted">None : plain CSS.</span>
+                            </div>
+                            <div class="sw-section-title mt">What it needs</div>
+                            <p class="sw-needs">{{ chosen.needs }}</p>
+                            <div class="sw-muted">{{ chosen.files }} files</div>
+                        </div>
+                    </div>
+
+                    <div class="sw-form">
+                        <label class="sw-label">
+                            Title
+                            <input class="sw-input" [(ngModel)]="title" (ngModelChange)="titleChanged()" placeholder="My shop" maxlength="120">
+                        </label>
+                        <label class="sw-label">
+                            Name
+                            <input class="sw-input sw-mono" [(ngModel)]="name" (ngModelChange)="nameChanged()" placeholder="my-shop" maxlength="64">
+                            <span *ngIf="!nameProblem" class="sw-hint">Its address : <b class="sw-mono">{{ base }}/{{ name }}/</b> — unique in the account.</span>
+                            <span *ngIf="nameProblem" class="sw-error">{{ nameProblem }}</span>
+                        </label>
+                        <label class="sw-label sw-wide">
+                            Description <span class="sw-hint">(optional)</span>
+                            <input class="sw-input" [(ngModel)]="description" placeholder="What the website is for" maxlength="300">
+                        </label>
+                    </div>
+                </div>
+            </ng-container>
+        </div>
+        <div class="sw-dialog-foot">
+            <button class="sw-btn" type="button" (click)="closed.emit()">Cancel</button>
+            <button class="sw-primary-btn" type="button" [disabled]="busy || !chosen || !!nameProblem" (click)="create()">
+                <i class="fas" [class.fa-plus]="!busy" [class.fa-circle-notch]="busy" [class.fa-spin]="busy"></i> Make the website
+            </button>
+        </div>
+    </div>
+</div>

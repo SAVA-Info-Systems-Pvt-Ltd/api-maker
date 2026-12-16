@@ -1,0 +1,47 @@
+<div class="pt-1 pl-1 pr-1 overflow-auto modal parent-notes-modal" id="consoleLogsView" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-full" role="document">
+        <div class="modal-content border-0">
+            <button aria-label="Close"
+                    (click)="hideModal()"
+                    style="top: 0.75rem; right: 0.7rem; z-index: 1;"
+                    class="close position-absolute" type="button">
+                <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+            </button>
+            <div class="modal-body p-0">
+                <!-- monaco editor -->
+                <div class="card-header logs-header">
+                    <span><i class="fas fa-terminal text-success fa-fw mr-2"></i> Console Logs View</span>
+
+                    <div class="logs-toolbar">
+                        <!-- Auto-refresh pill -->
+                        <span class="auto-refresh-bar">
+                            <i class="fas fa-history fa-fw text-info"></i>
+                            <label for="consoleRefreshTime">Auto every</label>
+                            <input id="consoleRefreshTime" type="number" min="5" class="interval-input"
+                                   [(ngModel)]="refreshTime" (blur)="inputBlur()" spellcheck="false"
+                                   tooltipPosition="bottom" pTooltip="Auto refresh logs every given seconds (min 5). Empty = off.">
+                            <label>sec</label>
+                            <span class="auto-state" [class.on]="!!interval" [title]="interval ? 'Auto-refresh on' : 'Auto-refresh off'">
+                                <i class="fas fa-circle"></i> {{ interval ? 'On' : 'Off' }}
+                            </span>
+                        </span>
+
+                        <!-- Action icon group -->
+                        <span class="ctl-group">
+                            <button (click)="refreshConsoleLogs()" class="btn btn-sm ctl-icon" pTooltip="Refresh" type="button">
+                                <i class="fas fa-redo text-info fa-fw"></i>
+                            </button>
+                            <button (click)="clearAllConsoleLogs()" class="btn btn-sm ctl-icon" pTooltip="Clear All Console Logs" type="button">
+                                <i class="fas fa-broom text-danger fa-fw"></i>
+                            </button>
+                        </span>
+                    </div>
+                </div>
+                <div class="overflow-hidden" style="height: calc(100vh - 110px);">
+                    <app-monaco-editor [isSchemaEditor]="true" (editorGenerated)="editorGenerated($event)" [editorOptions]="editorOptionsConsoleLogs"></app-monaco-editor>
+                </div>
+            </div>
+        </div>
+    </div>
+    <p-progressSpinner *ngIf="loading.form" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+</div>

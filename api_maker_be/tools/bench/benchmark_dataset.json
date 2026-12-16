@@ -1,0 +1,121 @@
+[
+    {
+        "_id": "60ae2488c37cd955cc144161",
+        "customer_id": 2,
+        "first_name": "NICK",
+        "last_name": "WAHLBERG",
+        "phone": 1123456789,
+        "last_update": "2006-02-15T04:34:00.330Z",
+        "pincode": 111111,
+        "shipping_id": 2,
+        "dob": "2022-10-30T03:25:03.000Z",
+        "country": "India"
+    },
+    {
+        "_id": "60ae24c8c37cd955cc144162",
+        "customer_id": 1,
+        "first_name": "PENELOPE",
+        "last_name": "GUINESS",
+        "phone": 123456789,
+        "last_update": "2006-02-15T04:34:00.330Z",
+        "pincode": 100050,
+        "shipping_id": 1,
+        "dob": "2022-10-30T03:25:03.000Z",
+        "country": "India"
+    },
+    {
+        "_id": "60ae247ac37cd955cc144160",
+        "customer_id": 3,
+        "first_name": "ED",
+        "last_name": "CHASE",
+        "phone": 2123456789,
+        "last_update": "2006-02-15T04:34:00.330Z",
+        "pincode": 222222,
+        "shipping_id": 3,
+        "dob": "2022-10-30T03:25:03.000Z",
+        "country": "India"
+    },
+    {
+        "_id": "60ace1401efc56684403c68c",
+        "customer_id": 4,
+        "first_name": "JENNIFER",
+        "last_name": "DAVIS",
+        "phone": 3123456789,
+        "last_update": "2006-02-15T04:34:00.330Z",
+        "pincode": 100050,
+        "shipping_id": 4,
+        "dob": "2022-10-30T03:25:03.000Z",
+        "country": "India"
+    },
+    {
+        "_id": "60accda51efc56684403c685",
+        "customer_id": 5,
+        "first_name": "JOHNNY",
+        "last_name": "LOLLOBRIGIDA",
+        "phone": 4123456789,
+        "last_update": "2006-02-15T04:34:00.330Z",
+        "pincode": 485125,
+        "shipping_id": 1,
+        "dob": "2022-10-30T03:25:03.000Z",
+        "country": "India"
+    },
+    {
+        "_id": "606b7d364bebce00196eade7",
+        "customer_id": 6,
+        "first_name": "JOHNNY",
+        "last_name": "LOLLOBRIGIDA",
+        "phone": 5123456789,
+        "last_update": "2006-02-15T04:34:00.330Z",
+        "pincode": 123456,
+        "shipping_id": 2,
+        "dob": "2022-10-30T03:25:03.000Z",
+        "country": "India"
+    },
+    {
+        "_id": "606b75961055000018fa9d98",
+        "customer_id": 7,
+        "first_name": "GRACE",
+        "last_name": "MOSTEL",
+        "phone": 6123456789,
+        "last_update": "2006-02-15T04:34:00.330Z",
+        "pincode": 356589,
+        "shipping_id": 3,
+        "dob": "2022-10-30T03:25:03.000Z",
+        "country": "India"
+    },
+    {
+        "_id": "6064dd02730026001956663e",
+        "customer_id": 8,
+        "first_name": "MATTHEW",
+        "last_name": "JOHANSSON",
+        "phone": 7123456789,
+        "last_update": "2006-02-15T04:34:00.330Z",
+        "pincode": 100050,
+        "shipping_id": 4,
+        "dob": "2022-10-30T03:25:03.000Z",
+        "country": "India"
+    },
+    {
+        "_id": "6064dcb8730026001956663c",
+        "customer_id": 9,
+        "first_name": "JOE",
+        "last_name": "SWANK",
+        "phone": 8123456789,
+        "last_update": "2006-02-15T04:34:00.330Z",
+        "pincode": 251415,
+        "shipping_id": 1,
+        "dob": "2022-10-30T03:25:03.000Z",
+        "country": "India"
+    },
+    {
+        "_id": "6064c4c02bafb90018955299",
+        "customer_id": 10,
+        "first_name": "CHRISTIAN",
+        "last_name": "GABLE",
+        "phone": 9123456789,
+        "last_update": "2006-02-15T04:34:00.330Z",
+        "pincode": 100050,
+        "dob": "2022-10-30T03:25:03.000Z",
+        "country": "India"
+    }
+]

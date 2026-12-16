@@ -1,0 +1,91 @@
+import { ITourSection } from '../tour-types';
+import { API_USERS, AUTH_PROVIDERS, GROUPS, SECRETS, SECURITY_REPORT } from './pages';
+
+export const P7: ITourSection = {
+    id: 'p7',
+    title: 'Lock it down',
+    sub: 'Who can call what, and how to prove it.',
+    icon: 'fas fa-shield-alt',
+    finish: 'You know who can reach your data, and you can show it.',
+    steps: [
+        {
+            id: 'users-groups',
+            title: 'Decide who can call what',
+            what: 'A group says which APIs its members may call. An API user belongs to groups and gets a token.',
+            doIt: ['Make a small group.', 'Add an API user to it.', 'Get a token for it.'],
+            route: GROUPS,
+            spots: [{
+                at: '[data-tour="group-add"]',
+                line: 0,
+            }],
+            tick: {
+                kind: 'fact',
+                fact: 'secondGroup',
+            },
+            videos: ['authorization-basics'],
+            docs: ['v4/docs/apis-security/api-group-permission', 'v4/docs/apis-security/api-user-permission'],
+            covers: ['API Group Permissions', 'API User Permissions'],
+        },
+        {
+            id: 'secrets',
+            title: 'Keep secrets out of your code',
+            what: 'Connection strings and keys live in encrypted secrets. Your code reads them by name, and git never holds them.',
+            doIt: ['Open the Default secret.', 'Read its parts.'],
+            route: SECRETS,
+            docs: ['v4/docs/secrets/secrets'],
+            covers: ['Secret Management'],
+        },
+        {
+            id: 'sign-in',
+            title: 'Let your users sign in',
+            what: 'An auth provider signs your own users in and gives them a token. Bring your database, or any SSO.',
+            doIt: ['Open a sample auth provider.', 'Read how a user gets a token.'],
+            route: AUTH_PROVIDERS,
+            tick: {
+                kind: 'fact',
+                fact: 'ownAuthProvider',
+            },
+            videos: ['sign-in-and-sso'],
+            docs: ['v4/docs/authorization/sign-in-providers'],
+            covers: ['Auth Providers'],
+        },
+        {
+            id: 'roles',
+            title: 'Show users only their rows',
+            what: 'One rule keeps each user inside their own rows. It holds on every API of the table.',
+            doIt: ['Add a rule that shows a user only their own rows.', 'Call the API as two users.', 'Compare the answers.'],
+            route: API_USERS,
+            writes: true,
+            lookOnly: 'This is your own table, so the tour adds no rule to it. Watch the video to see one at work.',
+            videos: ['roles-and-row-ownership'],
+            docs: ['v4/docs/authorization/handle-role-based-permissions'],
+        },
+        {
+            id: 'security-report',
+            title: 'Run the security report',
+            what: 'The report reads your settings and your code. It says who can read rows of others, and offers the fix.',
+            doIt: ['Press Scan the account.', 'Open a finding.', 'Fix it.'],
+            route: SECURITY_REPORT,
+            spots: [{
+                at: '[data-tour="security-scan"]',
+                line: 0,
+            }],
+            tick: {
+                kind: 'fact',
+                fact: 'securityReport',
+            },
+            videos: ['security-report'],
+            docs: ['v4/docs/apis-security/api-security-report'],
+            covers: ['APIs Security Report & Actions'],
+        },
+        {
+            id: 'code-scan',
+            title: 'Read the code findings',
+            what: 'The same report scans your code : secrets in plain text, unsafe calls, missing checks.',
+            doIt: ['Open the findings about code.', 'Read one.', 'Jump to the line it names.'],
+            route: SECURITY_REPORT,
+            videos: ['security-code-scan'],
+            docs: ['v4/docs/apis-security/api-security-report-reference'],
+        },
+    ],
+};

@@ -1,0 +1,15 @@
+{
+  "count": null,
+  "data": [
+    {
+      "archived": false,
+      "name": "With default"
+    },
+    {
+      "archived": true,
+      "name": "Archived"
+    }
+  ],
+  "error": null,
+  "status": 201
+}

@@ -1,0 +1,23 @@
+{
+    "about": [
+        "The names of the clients, in one place : one name for every language, and where each registry keeps it.",
+        "Change a name here, then run `python3 clients/names.py` : it writes the names into the files of every client (package.json,",
+        "pyproject.toml, go.mod, Cargo.toml, the .csproj, the Gradle files, composer.json, the names in the code, the first lines of",
+        "each README). `python3 clients/names.py check` says what is not in step ; the release refuses clients which are not.",
+        "Each language's package is the name, the way its registry wants it : npm `<npmScope>/<name>`, PyPI `<name>`, Go modules",
+        "`<goModule>/<name>/v<major>` (the major version of the release, from 2 on, as Go modules want it), crates.io `<name>`, NuGet `<name>`,",
+        "Maven Central `<mavenGroup>:<name>`, Packagist `<composerVendor>/<name>`.",
+        "`packages` gives a language another name instead (\"csharp\": \"ApiMaker.Client\").",
+        "`engine` is the npm package of the engine of the machine : the JavaScript client depends on it, and every client names it",
+        "when it finds no engine. Go modules and Packagist read Git : the Go module is published from the repository of its path,",
+        "the PHP package from `phpRepository` ({name} is the name)."
+    ],
+    "name": "api-maker-client",
+    "engine": "@sava-info-systems/api-maker",
+    "npmScope": "@sava-info-systems",
+    "goModule": "github.com/sava-info-systems",
+    "mavenGroup": "dev.apimaker",
+    "composerVendor": "sava-info-systems",
+    "phpRepository": "https://github.com/sava-info-systems/{name}-php.git",
+    "packages": {}
+}

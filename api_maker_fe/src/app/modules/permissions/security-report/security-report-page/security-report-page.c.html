@@ -1,0 +1,305 @@
+<div class="sr-page" [class.is-findings]="view === 'findings'">
+
+    <!-- ── Bar : the name, the two views, when it was scanned, export and scan ── -->
+    <header class="sr-card sr-bar">
+        <span class="sr-bar-title">
+            <img [src]="'/assets/images/icons/security-report.svg' | themeIcon" alt="" class="sr-head-icon">
+            <span>APIs Security Report <span class="sr-amp">&amp; Actions</span></span>
+        </span>
+        <div class="dlg-seg dlg-seg--tabs sr-views" role="tablist" aria-label="Views" *ngIf="report?.summary as s">
+            <button type="button" role="tab" class="dlg-seg__btn sr-view-overview" [class.on]="view === 'overview'" [class.is-on]="view === 'overview'" [attr.aria-selected]="view === 'overview'" (click)="showOverview()">
+                <i class="fas fa-chart-pie"></i> Overview
+            </button>
+            <button type="button" role="tab" class="dlg-seg__btn sr-view-findings" [class.on]="view === 'findings'" [class.is-on]="view === 'findings'" [attr.aria-selected]="view === 'findings'" (click)="showFindings()">
+                <i class="fas fa-list-ul"></i> Findings <span class="dlg-seg__count" [ngClass]="s.open ? 'sev-' + worstOpen : ''">{{ s.open }}</span>
+            </button>
+        </div>
+        <span class="sr-spacer"></span>
+        <span class="sr-bar-meta" *ngIf="report" [pTooltip]="scannedTooltip()" tooltipPosition="bottom">
+            <i class="far fa-clock"></i> Scanned {{ shortDate(report.generatedAt) }}
+        </span>
+        <span class="sr-head-tools">
+            <a href="https://docs.apimaker.dev/v4/docs/apis-security/api-security-report.html" target="_blank" class="sr-icon-btn" pTooltip="Documentation" tooltipPosition="bottom">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" alt="Docs" class="sr-docs-logo">
+            </a>
+            <span class="dropdown">
+                <button type="button" class="sr-icon-btn" data-toggle="dropdown" [disabled]="!report" pTooltip="Export or print" tooltipPosition="bottom"><i class="fas fa-download"></i></button>
+                <div class="dropdown-menu dropdown-menu-right g-more">
+                    <a class="dropdown-item" href="javascript:" (click)="print(true)"><i class="fas fa-print fa-fw text-info"></i> Print / save as PDF</a>
+                    <a class="dropdown-item" href="javascript:" (click)="print(false)"><i class="fas fa-print fa-fw text-info"></i> Print without the skipped findings</a>
+                    <div class="dropdown-divider"></div>
+                    <a class="dropdown-item" href="javascript:" (click)="exportAs('md')"><i class="fab fa-markdown fa-fw text-success"></i> Download report.md</a>
+                    <a class="dropdown-item" href="javascript:" (click)="exportAs('yaml')"><i class="fas fa-file-code fa-fw text-warning"></i> Download report.yaml</a>
+                    <a class="dropdown-item" href="javascript:" (click)="exportAs('json')"><i class="fas fa-file-code fa-fw text-warning"></i> Download report.json</a>
+                </div>
+            </span>
+            <button data-tour="security-scan" type="button" class="sr-scan-btn" (click)="scan()" [disabled]="loading.scan" pTooltip="Scan the account now : groups, API users, auth providers, settings, hooks and code" tooltipPosition="bottom">
+                <i class="fas fa-sync-alt" [class.fa-spin]="loading.scan"></i> {{ loading.scan ? 'Scanning' : 'Scan' }}
+            </button>
+        </span>
+    </header>
+
+    <!-- ══════════════════════════════════════ Overview ══════════════════════════════════════ -->
+    <div class="sr-overview" *ngIf="view === 'overview'">
+        <div class="sr-ov">
+
+            <!-- nothing scanned yet -->
+            <ng-container *ngIf="!report && !loading.page">
+                <section class="sr-card sr-first">
+                    <div class="sr-first-icon"><i class="fas fa-shield-alt"></i></div>
+                    <div class="sr-first-body">
+                        <div class="sr-first-title">No scan yet</div>
+                        <div class="sr-first-text">One scan reads your groups, API users, auth providers, settings, hooks and code. It tells you who can reach which data.</div>
+                        <label class="sr-switch-row">
+                            <p-inputSwitch [(ngModel)]="includeLiveCatalog" inputId="srLiveFirst"></p-inputSwitch>
+                            <span>Discover collections from the live databases</span>
+                        </label>
+                    </div>
+                    <button type="button" class="sr-scan-btn big" (click)="scan()" [disabled]="loading.scan"><i class="fas fa-sync-alt" [class.fa-spin]="loading.scan"></i> Scan the account</button>
+                </section>
+                <section class="sr-card sr-cats">
+                    <div class="sr-card-head"><span class="t">What the scan checks</span></div>
+                    <div class="sr-cat-grid">
+                        <div class="sr-cat static" *ngFor="let c of categoryCards">
+                            <span class="sr-cat-icon"><i [class]="c.icon"></i></span>
+                            <span class="sr-cat-title">{{ c.title }}</span>
+                            <span class="sr-cat-q">{{ c.question }}</span>
+                        </div>
+                    </div>
+                </section>
+            </ng-container>
+
+            <ng-container *ngIf="report?.summary as s">
+                <!-- score, verdict and severities, on two lines -->
+                <section class="sr-card sr-hero sr-summary" [ngClass]="'g-' + s.grade">
+                    <div class="sr-score">
+                        <ng-container *ngTemplateOutlet="ringTpl; context: { $implicit: s }"></ng-container>
+                        <div class="sr-verdict">
+                            <div class="sr-verdict-label">{{ gradeLabel() }}</div>
+                            <div class="sr-verdict-sub">
+                                <span>{{ verdictLine() }}</span>
+                                <span class="sr-trend" *ngIf="trend as t">
+                                    <svg [attr.viewBox]="'0 0 ' + t.width + ' ' + t.height" [attr.width]="t.width" [attr.height]="t.height" aria-hidden="true">
+                                        <path class="area" [attr.d]="t.area"></path>
+                                        <path class="line" [attr.d]="t.line"></path>
+                                        <circle class="last" [attr.cx]="t.lastX" [attr.cy]="t.lastY" r="3"></circle>
+                                    </svg>
+                                    <span class="sr-delta" [ngClass]="t.delta > 0 ? 'up' : (t.delta < 0 ? 'down' : 'flat')" [pTooltip]="t.tooltip" tooltipPosition="bottom">
+                                        <ng-container *ngIf="t.delta; else sameScore"><i class="fas" [ngClass]="t.delta > 0 ? 'fa-arrow-up' : 'fa-arrow-down'"></i> {{ t.delta > 0 ? '+' : '' }}{{ t.delta }}</ng-container>
+                                        <ng-template #sameScore>±0</ng-template>
+                                    </span>
+                                </span>
+                            </div>
+                        </div>
+                        <button type="button" class="sr-scan-btn sr-review-btn" *ngIf="s.open" (click)="reviewWorst()">
+                            Review {{ ctaLabel() }} <i class="fas fa-arrow-right"></i>
+                        </button>
+                    </div>
+                    <div class="sr-sev-tiles">
+                        <button type="button" *ngFor="let sev of SECURITY_SEVERITY_ORDER" class="sr-sev-tile" [ngClass]="'sev-' + sev" [class.zero]="!counts?.[sev]"
+                                [disabled]="!counts?.[sev]" (click)="showFindings({ severity: sev })"
+                                [pTooltip]="counts?.[sev] ? 'See the ' + (SECURITY_SEVERITIES[sev].label | lowercase) + ' findings' : ''" tooltipPosition="bottom">
+                            <i class="dot"></i><b>{{ counts?.[sev] || 0 }}</b> {{ SECURITY_SEVERITIES[sev].label }}
+                        </button>
+                    </div>
+                </section>
+
+                <!-- where the risks are : one line per question -->
+                <section class="sr-card sr-cats">
+                    <div class="sr-card-head"><span class="t">Where the risks are</span></div>
+                    <div class="sr-cat-grid">
+                        <button type="button" class="sr-cat" *ngFor="let c of categoryCards" [attr.data-category]="c.key" [ngClass]="c.open ? 'sev-' + c.worst : 'clear'"
+                                [disabled]="!c.total" (click)="showFindings({ category: c.key })" [pTooltip]="c.question" tooltipPosition="top" [showDelay]="500">
+                            <span class="sr-cat-icon"><i [class]="c.icon"></i></span>
+                            <span class="sr-cat-title">{{ c.title }}</span>
+                            <span class="sr-cat-bar" *ngIf="c.open">
+                                <span *ngFor="let seg of c.segments" [ngClass]="'sev-' + seg.severity" [style.flex-grow]="seg.count"></span>
+                            </span>
+                            <span class="sr-cat-count" *ngIf="c.open">{{ c.open }}</span>
+                            <span class="sr-cat-ok" *ngIf="!c.open"><i class="fas fa-check"></i> Clear</span>
+                        </button>
+                    </div>
+                </section>
+
+                <!-- what was scanned and the automatic scans, one line each -->
+                <section class="sr-card sr-scanned">
+                    <div class="sr-scanned-line">
+                        <span class="sr-scanned-label"><i class="fas fa-search"></i> Scanned</span>
+                        <ng-container *ngTemplateOutlet="scopeTpl"></ng-container>
+                    </div>
+                    <ng-container *ngTemplateOutlet="autoTpl"></ng-container>
+                </section>
+            </ng-container>
+        </div>
+    </div>
+
+    <!-- ══════════════════════════════════════ Findings ══════════════════════════════════════ -->
+    <div class="sr-layout" *ngIf="view === 'findings' && report?.summary as s">
+        <div class="sr-left">
+            <!-- the summary, folded to one line -->
+            <section class="sr-card sr-summary sr-mini" [ngClass]="'g-' + s.grade" [class.open]="summaryOpen">
+                <div class="sr-mini-head" role="button" [attr.aria-expanded]="summaryOpen" (click)="toggleSummary()" [pTooltip]="summaryOpen ? 'Fold the summary' : 'Show the scope and the automatic scans'" tooltipPosition="bottom" [showDelay]="600">
+                    <ng-container *ngTemplateOutlet="ringTpl; context: { $implicit: s, small: true }"></ng-container>
+                    <span class="sr-mini-text">
+                        <span class="sr-verdict-label">{{ gradeLabel() }}</span>
+                        <span class="sr-verdict-sub">{{ verdictLine() }}</span>
+                    </span>
+                    <i class="fas fa-chevron-down sr-chevron" [class.open]="summaryOpen"></i>
+                </div>
+                <div class="sr-sev-chips" *ngIf="distribution.length">
+                    <button type="button" *ngFor="let seg of distribution" class="sr-sev-chip" [ngClass]="'sev-' + seg.severity"
+                            [class.active]="severityFilter === seg.severity" (click)="toggleSeverity(seg.severity)"
+                            [pTooltip]="severityFilter === seg.severity ? 'Show every severity again' : 'Show only the ' + (SECURITY_SEVERITIES[seg.severity].label | lowercase) + ' findings'" tooltipPosition="bottom">
+                        <i class="dot"></i><b>{{ seg.count }}</b> {{ SECURITY_SEVERITIES[seg.severity].label }}
+                    </button>
+                </div>
+                <div class="sr-mini-more" *ngIf="summaryOpen">
+                    <ng-container *ngTemplateOutlet="scopeTpl"></ng-container>
+                    <ng-container *ngTemplateOutlet="autoTpl"></ng-container>
+                </div>
+            </section>
+
+            <section class="sr-card sr-findings">
+                <div class="sr-toolbar">
+                    <div class="dlg-seg dlg-seg--tabs sr-seg" role="tablist" aria-label="Which findings">
+                        <button type="button" class="dlg-seg__btn" role="tab" *ngFor="let t of statusTabs" [class.on]="statusFilter === t.key" [class.is-on]="statusFilter === t.key" [attr.aria-selected]="statusFilter === t.key" (click)="setStatusFilter(t.key)">{{ t.label }}<span class="dlg-seg__count">{{ t.count }}</span></button>
+                    </div>
+                    <div class="sr-search">
+                        <i class="fas fa-search"></i>
+                        <input type="text" placeholder="Search findings" [(ngModel)]="search" (ngModelChange)="filtersChanged()" spellcheck="false">
+                        <i class="fas fa-times-circle sr-search-clear" *ngIf="search" (click)="search = ''; filtersChanged()"></i>
+                    </div>
+                </div>
+                <div class="sr-filter-note" *ngIf="severityFilter || categoryFilter || search || statusFilter !== 'OPEN'">
+                    <span>{{ visibleCount }} finding{{ visibleCount === 1 ? '' : 's' }}<ng-container *ngIf="severityFilter"> · <span class="sr-sev-tag" [ngClass]="'sev-' + severityFilter">{{ SECURITY_SEVERITIES[severityFilter].label }}</span></ng-container><ng-container *ngIf="categoryFilter"> · <b>{{ categoryTitle(categoryFilter) }}</b></ng-container></span>
+                    <a href="javascript:" (click)="clearFilters()"><i class="fas fa-times"></i> Clear the filters</a>
+                </div>
+                <div class="sr-list" tabindex="0" (keydown)="onListKey($event)" aria-label="Findings, use the arrow keys to move between them">
+                    <div *ngIf="!visibleCount" class="sr-list-empty">
+                        <ng-container *ngIf="statusFilter === 'OPEN' && !severityFilter && !categoryFilter && !search; else noMatch">
+                            <div class="icon ok"><i class="fas fa-shield-alt"></i></div>
+                            <div class="t">No open finding</div>
+                            <div class="d">Every change of the account is scanned again : keep it that way.</div>
+                        </ng-container>
+                        <ng-template #noMatch>
+                            <div class="icon"><i class="fas fa-filter"></i></div>
+                            <div class="t">Nothing matches the filters</div>
+                            <a href="javascript:" (click)="clearFilters()">Clear the filters</a>
+                        </ng-template>
+                    </div>
+                    <div class="sr-group" *ngFor="let g of groups; trackBy: trackByCategory">
+                        <div class="sr-group-head" (click)="toggleGroup(g.key)" [pTooltip]="g.question" tooltipPosition="right" [showDelay]="600">
+                            <i class="fas fa-chevron-right sr-caret" [class.open]="!collapsed[g.key]"></i>
+                            <span class="sr-group-icon"><i [class]="g.icon"></i></span>
+                            <span class="sr-group-title">{{ g.title }}</span>
+                            <span class="sr-group-count" [ngClass]="'sev-' + g.worst">{{ g.rows.length }}</span>
+                        </div>
+                        <ng-container *ngIf="!collapsed[g.key]">
+                            <div *ngFor="let r of g.rows; trackBy: trackByRow" class="sr-row" [ngClass]="'sev-' + r.finding.severity" [attr.data-finding]="r.finding.key" [attr.data-severity]="r.finding.severity"
+                                 [class.selected]="selected?.key === r.finding.key"
+                                 [class.skipped]="r.finding.status === ESecurityFindingStatus.SKIPPED"
+                                 [class.fixed]="r.finding.status === ESecurityFindingStatus.FIXED"
+                                 (click)="select(r.finding)">
+                                <span class="sr-row-body">
+                                    <span class="sr-row-title">{{ r.finding.title }}</span>
+                                    <span class="sr-row-meta">
+                                        <span class="sr-pill">{{ SECURITY_SEVERITIES[r.finding.severity].label }}</span>
+                                        <span class="sr-row-target" *ngIf="r.primary"><i [class]="r.icon"></i><b>{{ r.primary }}</b><span *ngIf="r.secondary">{{ r.secondary }}</span></span>
+                                    </span>
+                                </span>
+                                <span class="sr-row-status" *ngIf="r.finding.status !== ESecurityFindingStatus.OPEN" [ngClass]="'st-' + r.finding.status">
+                                    <i class="fas" [ngClass]="r.finding.status === ESecurityFindingStatus.FIXED ? 'fa-check' : 'fa-forward'"></i>{{ r.finding.status | lowercase }}
+                                </span>
+                            </div>
+                        </ng-container>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- the selected finding -->
+        <div class="sr-right">
+            <app-security-finding-detail class="h-100 d-flex flex-column" [finding]="selected" [report]="report" [busy]="loading.action"
+                                         (action)="onAction($event)" (openPage)="openPage($event)"></app-security-finding-detail>
+        </div>
+    </div>
+
+    <p-progressSpinner *ngIf="loading.page || loading.scan" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+</div>
+
+<!-- the score ring : big on the overview, small in the folded summary -->
+<ng-template #ringTpl let-s let-small="small">
+    <div class="sr-ring" [class.sm]="small" [pTooltip]="small ? '' : scoreTooltip" tooltipPosition="right">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="track" cx="60" cy="60" r="52"></circle>
+            <circle class="value" *ngIf="s.score > 0" cx="60" cy="60" r="52" [attr.stroke-dasharray]="ringDash(s.score)"></circle>
+        </svg>
+        <div class="sr-ring-txt">
+            <span class="n">{{ s.score }}</span>
+            <span class="of" *ngIf="!small">of 100</span>
+        </div>
+        <span class="sr-grade">{{ s.grade }}</span>
+    </div>
+</ng-template>
+
+<!-- what the scan read -->
+<ng-template #scopeTpl>
+    <span class="sr-scope" *ngIf="report?.scope as sc">
+        <span class="sr-stat" [pTooltip]="instancesTooltip()" tooltipPosition="bottom"><b>{{ sc.instances?.length || 0 }}</b> instance{{ sc.instances?.length === 1 ? '' : 's' }}</span>
+        <span class="sr-stat" [pTooltip]="sc.liveCatalog ? sc.collectionsFromLiveCatalog + ' of them found by asking the live databases' : ''" tooltipPosition="bottom"><b>{{ sc.collections }}</b> collection{{ sc.collections === 1 ? '' : 's' }}</span>
+        <span class="sr-stat"><b>{{ sc.groups }}</b> group{{ sc.groups === 1 ? '' : 's' }}</span>
+        <span class="sr-stat"><b>{{ sc.hooksAnalyzed }}</b> hook{{ sc.hooksAnalyzed === 1 ? '' : 's' }}</span>
+        <span class="sr-stat sr-scope-code" *ngIf="sc.codeUnits" [pTooltip]="'Written in ' + (sc.codeLanguages || []).join(', ')" tooltipPosition="bottom"><b>{{ sc.codeUnits }}</b> piece{{ sc.codeUnits === 1 ? '' : 's' }} of code</span>
+        <span class="sr-scope-warn" *ngIf="sc.warnings?.length" [pTooltip]="sc.warnings.join('\n')" tooltipPosition="bottom" tooltipStyleClass="sr-tooltip-wide">
+            <i class="fas fa-exclamation-triangle"></i> {{ sc.warnings.length }} not read
+        </span>
+    </span>
+</ng-template>
+
+<!-- automatic scans -->
+<ng-template #autoTpl>
+    <div class="sr-auto" [class.open]="autoPanelOpen">
+        <div class="sr-auto-head" (click)="toggleAutoPanel()">
+            <i class="fas fa-robot sr-auto-icon"></i>
+            <span class="sr-auto-title">Automatic scans</span>
+            <span class="sr-state" [ngClass]="'st-' + autoTone()" [pTooltip]="autoToneTooltip()" tooltipPosition="bottom"><i class="dot"></i>{{ autoToneLabel() }}</span>
+            <span class="sr-auto-line">{{ autoPanelOpen ? '' : autoSummaryLine() }}</span>
+            <button type="button" class="sr-icon-btn" [disabled]="loading.autoRun" (click)="$event.stopPropagation(); runAutoScanNow()"
+                    pTooltip="Run one cycle now : scan if something changed since the last scan, save the report if it differs. This is what the loop does on its own while a local client is connected." tooltipPosition="left">
+                <i class="fas" [ngClass]="loading.autoRun ? 'fa-spinner fa-spin' : 'fa-play play'"></i>
+            </button>
+            <i class="fas fa-chevron-down sr-chevron" [class.open]="autoPanelOpen"></i>
+        </div>
+        <div class="sr-auto-body" *ngIf="autoPanelOpen">
+            <label class="sr-switch-row">
+                <p-inputSwitch [(ngModel)]="autoScanEnabled" [disabled]="loading.settings" (onChange)="saveSetting('autoScan', autoScanEnabled)"></p-inputSwitch>
+                <span>Scan on its own while a local client is connected</span>
+            </label>
+            <label class="sr-switch-row" pTooltip="Also list the collections of the live databases, not only the ones already known (schemas, hooks, settings, grants). Slower on many instances. Applies to the manual and the automatic scans." tooltipPosition="right">
+                <p-inputSwitch [(ngModel)]="includeLiveCatalog" [disabled]="loading.settings" (onChange)="saveSetting('includeLiveCatalog', includeLiveCatalog)"></p-inputSwitch>
+                <span>Discover collections from the live databases</span>
+            </label>
+            <div class="sr-facts" *ngIf="autoState as st; else noAutoState">
+                <span class="k">Last cycle</span>
+                <span class="v"><ng-container *ngIf="st.lastCheckedAt">{{ st.lastCheckedAt | date: 'MMM d, h:mm a' }} · </ng-container><b [ngClass]="'o-' + st.lastOutcome">{{ outcomeLabel(st.lastOutcome) }}</b></span>
+                <ng-container *ngIf="st.lastRunAt">
+                    <span class="k">Last scan</span>
+                    <span class="v">{{ st.lastRunAt | date: 'MMM d, h:mm a' }}<span *ngIf="st.lastDurationMs"> · {{ (st.lastDurationMs / 1000) | number: '1.1-1' }} s</span> · {{ st.runs }} scan{{ st.runs === 1 ? '' : 's' }}, {{ st.changedRuns }} change{{ st.changedRuns === 1 ? '' : 's' }}</span>
+                </ng-container>
+                <ng-container *ngIf="st.nextRunAt && autoScanEnabled">
+                    <span class="k">Next scan</span>
+                    <span class="v">at the earliest {{ st.nextRunAt | date: 'MMM d, h:mm a' }} <i class="fas fa-info-circle sr-muted" [pTooltip]="paceText()" tooltipPosition="left" tooltipStyleClass="sr-tooltip-wide"></i></span>
+                </ng-container>
+                <ng-container *ngIf="st.lastOutcome === 'FAILED' && st.lastMessage">
+                    <span class="k">Error</span>
+                    <span class="v ko">{{ st.lastMessage }}</span>
+                </ng-container>
+            </div>
+            <ng-template #noAutoState>
+                <div class="sr-auto-none">No automatic scan yet. {{ autoStatus?.localClientConnected ? 'The first one comes within a minute.' : 'Connect the local client and the report follows your changes on your disk.' }}</div>
+            </ng-template>
+        </div>
+    </div>
+</ng-template>
+
+<app-security-fix-dialog #fixDialogC></app-security-fix-dialog>

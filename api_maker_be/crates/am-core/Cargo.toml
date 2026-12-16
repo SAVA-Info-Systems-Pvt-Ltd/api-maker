@@ -1,0 +1,135 @@
+[package]
+name = "am-core"
+description = "API Maker itself : requests, permissions, validation, the database APIs and everything around them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+am-git = { workspace = true }
+indexmap = { workspace = true }
+foldhash = { workspace = true }
+am-ajv = { workspace = true }
+am-crypto = { workspace = true }
+am-meta = { workspace = true }
+# API Maker's own data, behind one door : the embedded store (SQLite, the feature `sqlite`, which only the server
+# enables : api-maker-be), or the server of an agent.
+am-internal-db = { workspace = true }
+am-models = { workspace = true }
+am-sandbox = { workspace = true }
+am-settings = { workspace = true }
+am-sql = { workspace = true }
+# The tables and databases people design in the panel, as statements; the scripts they write, split.
+am-ddl = { workspace = true }
+# What the server is told of code without reading it : whether code is lean (sealed into the code a save compiles),
+# what a pre-hook does, the columns of a schema, what types.ts declares, the rules of HTML of the SSR websites.
+am-code = { workspace = true }
+# All of swc (the compiler and the parser of TypeScript), the declarations, quicktype, postman, the audit of packages
+# and the encoders of images are the program am_tools, which the server starts when it needs them : this is how it
+# asks.
+am-tools-client = { workspace = true }
+# The program served on a thread of the process instead (the feature `tools-in-process`) : for the tests of the crates
+# which start a whole server, never for a server.
+am-tools = { workspace = true, optional = true }
+am-jslib = { workspace = true }
+# What a quiet process gives back to the system (`quiet`).
+am-memory = { workspace = true }
+# The SSR websites of the accounts : their routes, the engines which render them, their UI libraries and templates.
+am-ssr = { workspace = true }
+# What the headers of the images of the SSR websites say ; they are made smaller by am_tools.
+am-images = { workspace = true }
+# The settings of the SSR websites, read into types ; the dates of the cookies and of the files they send.
+serde = { workspace = true }
+httpdate = { workspace = true }
+am-value = { workspace = true }
+# What Supabase's clients speak (PostgREST, GoTrue, Storage, Realtime) : the endpoints of a project (`src/supabase/`).
+am-supabase = { workspace = true }
+bson = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+encoding_rs = { workspace = true }
+unicode-id-start = "1.5"
+base64 = { workspace = true }
+# The passwords of the users of a project's Auth (`/auth/v1`), hashed as GoTrue hashes them.
+bcrypt = { workspace = true }
+futures-util = { workspace = true }
+getrandom = { workspace = true }
+mongodb = { workspace = true }
+mysql_async = { workspace = true }
+parking_lot = { workspace = true }
+redis = { workspace = true }
+regress = { workspace = true }
+regex = { workspace = true }
+serde_json = { workspace = true }
+brotli = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+postgres-protocol = { workspace = true }
+fallible-iterator = { workspace = true }
+bytes = { workspace = true }
+captcha = { workspace = true }
+flate2 = { workspace = true }
+ignore = { workspace = true }
+hex = { workspace = true }
+hmac = { workspace = true }
+# The ETag of a file of a project's Storage (`/storage/v1`), as Supabase Storage makes it.
+md-5 = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+percent-encoding = { workspace = true }
+png = { workspace = true }
+qrcode = { workspace = true }
+rustls = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+tokio-rustls = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+webpki-roots = { workspace = true }
+# The signatures of the ID tokens of the providers of OpenID Connect (`oidc`), of passkeys (`webauthn`) and of SAML
+# (`saml`), and the certificates of a passkey's attestation and of a SAML identity provider (x509-parser).
+ring = { workspace = true }
+x509-parser = { workspace = true }
+# The certificate a project signs its SAML requests with, made from its key (`supabase::auth::sso`).
+rcgen = { workspace = true }
+# The uploads in parts and the downloads in windows of S3 (`s3::client`), for the files of Storage in a bucket.
+tokio-util = { workspace = true }
+zip = { workspace = true }
+tar = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# The processor time of the process (`quiet`).
+rustix = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+# The tests compile what they need as a save compiles it, and ask the program am_tools on a thread of their own
+# (`tools.rs`).
+am-tools = { workspace = true }
+am-tsc = { workspace = true }
+# What the program reads of code, read by the tests themselves : lean code (`lean_parity.rs`), what types.ts declares
+# (the copy kept as JSON is what it reads), a recorded script as JavaScript reads it.
+am-parse = { workspace = true }
+swc_common = { workspace = true }
+swc_ecma_ast = { workspace = true }
+swc_ecma_parser = { workspace = true }
+handlebars = { workspace = true }
+proptest = { workspace = true }
+tempfile = { workspace = true }
+# The tests run on the embedded store by default (`testing::test_store`).
+am-internal-db = { workspace = true, features = ["sqlite"] }
+
+[features]
+# The program am_tools served on a thread of this process (`am_tools::serve`), not started as a program : what the
+# tests of the crates which start a whole server in their process ask for in their dev-dependencies. It links the
+# compiler and the libraries into the program which has it : a server is never built with it
+# (`api-maker-be/tests/the_tools_stay_out.rs`).
+tools-in-process = ["dep:am-tools"]
+
+[lints]
+workspace = true

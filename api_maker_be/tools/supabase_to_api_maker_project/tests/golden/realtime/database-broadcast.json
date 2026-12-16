@@ -1,0 +1,12 @@
+{
+  "event": "announcement",
+  "meta": {
+    "id": "<uuid:1>"
+  },
+  "payload": {
+    "by": "<bob>",
+    "id": "<uuid:1>",
+    "text": "Launch moved to Friday"
+  },
+  "type": "broadcast"
+}

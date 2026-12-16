@@ -1,0 +1,27 @@
+[package]
+name = "am-door"
+description = "How the thin agent library of Node.js and Bun reaches the core of API Maker : it finds the one library of the core (am-ffi), loads it, and calls its functions of C."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+# The name of the sources : the thin libraries carry it in their bytes, as every program of API Maker does.
+am-build = { workspace = true }
+libloading = "0.9"
+
+# Where the library of this process was loaded from.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

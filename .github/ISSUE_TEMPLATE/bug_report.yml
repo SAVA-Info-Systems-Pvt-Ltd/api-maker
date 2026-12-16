@@ -1,0 +1,63 @@
+name: Bug report
+description: An API, a page of the admin panel or a command does not work as it should.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. **Do not use this form for a security problem**: read the [security policy](https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker/security/policy).
+        Remove passwords, tokens, keys and connection strings from everything you paste here.
+  - type: input
+    id: version
+    attributes:
+      label: Version of API Maker
+      description: "`api-maker --version`, or the version the sign-in page and the header of the admin panel show."
+      placeholder: 4.8.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How it is installed
+      options:
+        - npm
+        - Docker
+        - API Maker Launchpad
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and database
+      description: The system of the server, and the database and version the problem is about.
+      placeholder: Ubuntu 24.04, PostgreSQL 17
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you see, and what you expected to see.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+      description: The request (method, URL, body), the code of the custom API, or the clicks in the admin panel.
+      placeholder: |
+        1. Create a table ...
+        2. Call GET /api/schema/admin/...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Answer, logs, screenshot
+      description: The answer of the API, the lines of the log of the server, or a screenshot of the admin panel.
+      render: text
+    validations:
+      required: false

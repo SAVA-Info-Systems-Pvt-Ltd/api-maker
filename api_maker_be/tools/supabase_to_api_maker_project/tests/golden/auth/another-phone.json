@@ -1,0 +1,47 @@
+{
+  "data": {
+    "user": {
+      "app_metadata": {
+        "provider": "phone",
+        "providers": [
+          "phone"
+        ]
+      },
+      "aud": "authenticated",
+      "confirmation_sent_at": "<time>",
+      "confirmed_at": "<time>",
+      "created_at": "<time>",
+      "email": "",
+      "id": "<uuid:1>",
+      "identities": [
+        {
+          "created_at": "<time>",
+          "id": "<uuid:1>",
+          "identity_data": {
+            "email_verified": false,
+            "phone": "15557654321",
+            "phone_verified": true,
+            "sub": "<uuid:1>"
+          },
+          "identity_id": "<uuid:2>",
+          "last_sign_in_at": "<time>",
+          "provider": "phone",
+          "updated_at": "<time>",
+          "user_id": "<uuid:1>"
+        }
+      ],
+      "is_anonymous": false,
+      "last_sign_in_at": "<time>",
+      "phone": "15557654321",
+      "phone_confirmed_at": "<time>",
+      "role": "authenticated",
+      "updated_at": "<time>",
+      "user_metadata": {
+        "email_verified": false,
+        "phone_verified": false,
+        "sub": "<uuid:1>"
+      }
+    }
+  },
+  "error": null
+}

@@ -1,0 +1,24 @@
+// Settings of the development server (scripts/dev/rust.sh passes this file as --settingsPath) : the ones the API
+// test sheets of api-tests/ were written against. What they have of their own (the `.env` file, the
+// environment, the command line) wins over them; connection strings and secrets are never here.
+{
+    // How many sandboxes an account runs is its own Sandbox settings now (automatic by default : one sandbox, whose
+    // runners grow to the cores of the machine) : the test accounts of the sheets ask for one each (`sandboxCount: 1`
+    // in their fixtures), so the hooks of one request run in the same sandbox, and what a pre hook leaves in `g.shared`
+    // is there for the post hook.
+    sandbox: {
+        // A sandbox nothing used goes after half a minute (the least there is ; 0 would keep it) : a run of the sheets
+        // leaves few behind.
+        removeSandboxInactiveSinceMinutes: 0.5,
+    },
+    // The password of the API user a new account gets.
+    defaultCreation: {
+        apiUserPass: '12345',
+    },
+    // The zone the schedulers of the sheets were written in.
+    cron_job_time_zone: 'Asia/Kolkata',
+    logs: {
+        maxLogsCount: 10000,
+    },
+    bodyLimit: 10484711424,
+}

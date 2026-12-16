@@ -1,0 +1,25 @@
+# Build output
+/target
+
+# Local configuration : holds connection strings and secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data
+/temp
+/uploads
+/logs
+*.log
+
+# Editors and OS
+.idea
+.vscode
+.DS_Store
+
+# Packages of npm of the tools and of the tests of the local client
+node_modules
+/data/
+
+# Python bytecode of the scripts
+__pycache__/

@@ -1,0 +1,25 @@
+{
+    "_id": "608ea15e890e0c4d20101a4d",
+    "name": "TestUser",
+    "email": "test@test.com",
+    "password": "test",
+    "apiPath": "test",
+    "userType": "ADMIN",
+    "active": true,
+    // The sandboxes of API Maker v4 hold only the packages the account adds : the ones the code of the sheets imports.
+    // One sandbox of each language on the server : the hooks of one request then run in the same sandbox, and what a
+    // pre hook leaves in `g.shared` is there for the post hook (rows of the sheets rely on it).
+    "settings": {
+        "sandbox": {
+            "sandboxCount": 1,
+            "environments": {
+                "javascript": {
+                    "packages": [
+                        { "name": "moment", "version": "2.30.1", "active": true },
+                        { "name": "lodash", "version": "4.17.21", "active": true }
+                    ]
+                }
+            }
+        }
+    }
+}

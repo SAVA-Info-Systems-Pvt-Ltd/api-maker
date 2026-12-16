@@ -1,0 +1,67 @@
+/* ═══════════════════════════ The sandboxes on the servers ═══════════════════════════
+   Inside the card of the sandboxes of the Sandbox Settings page : the settings of every server are rows of a form on the
+   card, the servers a grid of the app (p-table, .g-table). The colours are the tokens of the grids (var(--g-…)), so the
+   rules are written once for both themes. */
+:host {
+    display: block;
+    --sc-mono: 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+}
+
+/* ───────── The scopes : every server, each server ───────── */
+.sc-scope { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--g-muted); }
+.sc-scope > i { font-size: 10px; color: var(--g-blue); }
+
+/* ───────── Every server : a setting a row, its label on the right of its column as in the other settings pages ───────── */
+.sc-form { display: grid; grid-template-columns: max-content minmax(0, 340px) minmax(0, 1fr); align-items: center; gap: 8px 14px; padding: 2px 4px 0; }
+.sc-field { display: contents; }
+.sc-label { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 0; font-size: 12px; font-weight: 600; color: var(--content-secondary); white-space: nowrap; }
+.sc-control { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sc-control > .form-control { width: 100%; }
+
+/* A narrow page : the label above its field, the hint below. */
+@media (max-width: 900px) {
+    .sc-form { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .sc-label { justify-content: flex-start; margin-top: 8px; }
+}
+
+/* ───────── A count : [ − | Auto | + ] , a small input group of the app ───────── */
+.sc-count { display: flex; align-items: center; gap: 6px; }
+.sc-stepper { flex: none; flex-wrap: nowrap; width: auto; }
+.sc-stepper > .form-control.sc-count-input { flex: 0 0 64px; width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
+.sc-count-input::placeholder { color: var(--g-blue); opacity: .9; font-weight: 600; }
+
+/* A choice which is on or off (Auto, Never) : a small button of the app, filled while it is on. */
+.sc-toggle { flex: none; white-space: nowrap; }
+
+/* ───────── Minutes : [ 5 min ] ───────── */
+.sc-idle { display: flex; align-items: center; gap: 6px; }
+.sc-unit { position: relative; flex: 1 1 auto; min-width: 0; }
+.sc-unit input.form-control { padding-right: 36px !important; }
+.sc-unit-text { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--g-muted); pointer-events: none; }
+.sc-unit.is-off .sc-unit-text, .sc-unit input:placeholder-shown + .sc-unit-text { display: none; }
+.sc-unit.is-off input.form-control::placeholder { color: var(--g-blue); font-weight: 600; }
+
+.sc-hint { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 11.5px; line-height: 1.45; color: var(--g-muted); }
+.sc-hint > i { flex: none; width: 12px; font-size: 10px; color: var(--g-blue); text-align: center; }
+.sc-hint b { color: var(--g-strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* ───────── Each server : a grid of the app ───────── */
+.sc-servers { margin-top: 16px; }
+.sc-servers-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.sc-servers-head .sc-scope { margin-bottom: 0; }
+.sc-servers-head .g-count { margin-left: 0; }
+.sc-servers-note { margin-left: auto; font-size: 11.5px; color: var(--g-muted); }
+.sc-servers-note b { color: var(--content-secondary); }
+.sc-frame { border: 1px solid var(--g-line); overflow-x: auto; }
+
+/* A server with settings of its own : the accent of the grids on the edge of its row. */
+:host ::ng-deep .sc-table .p-datatable-tbody > tr.sc-own-row > td:first-child { box-shadow: inset 3px 0 0 var(--g-blue); }
+/* The name of a server keeps its room : its id gives way first. */
+.sc-name { flex: 0 0 auto; max-width: 60%; font-weight: 600; }
+.sc-cores { font-size: .78rem; font-weight: 600; color: var(--content-secondary); }
+
+.sc-value { gap: 7px; font-size: 12.5px; color: var(--content-secondary); }
+.sc-value b { font-weight: 700; color: var(--g-strong); font-variant-numeric: tabular-nums; }
+.sc-value > i { font-size: 10px; color: var(--g-blue); }
+.sc-value.is-never b { color: var(--g-blue); }
+.sc-idle .sc-unit { max-width: 210px; }

@@ -1,0 +1,521 @@
+//! The values of the rows a statement writes, in the forms their columns take ([`super::sql::SqlDriver::adapt`]).
+//!
+//! A request writes JSON : texts, numbers, booleans, `null`, lists and objects. A text and a number go into any
+//! column as they are, and the database makes of them what the column holds. A list and an object do not : each
+//! database takes them in a form of its own, some only once it is known what the column holds.
+//!
+//! - **A JSON column** takes the JSON text of a list or an object (`{ $json }` of the builder).
+//! - **A vector** (`VECTOR` of MySQL 9 and MariaDB 11.7) takes its numbers as floats of 4 bytes, little endian :
+//!   from a list of numbers, or from its JSON text (`"[1,2,3]"`, what a schema which says the column holds texts
+//!   makes of the list). Both servers refuse a text there, so nothing which worked before is read otherwise.
+//! - **A shape** (`GEOMETRY`, `POINT` ... of MySQL and MariaDB) takes the bytes the database keeps it as : the
+//!   system of coordinates of the column, then the shape as WKB. From the forms the APIs read a shape in (`{ x, y }`,
+//!   a list of points, a list of lists ...) where the column says which shape that is, or from GeoJSON.
+//! - **Bytes** (`BLOB`, `VARBINARY`, `RAW`, `bytea`) take what the APIs read them as, `{ type: 'Buffer', data }`,
+//!   and bytes of code.
+//!
+//! What a column holds is asked of the catalog of the database, and kept for a while ([`Remembered`]) : a table
+//! whose columns change is seen as it is after that while at most. It is asked only for rows which hold such a
+//! value, never for rows of plain values.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use am_value::js::value::as_number;
+use bson::{Binary, Bson, Document, doc, spec::BinarySubtype};
+use parking_lot::Mutex;
+
+use crate::error::Outcome;
+
+/// What a column holds, as far as a value written into it has to know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    /// A JSON value.
+    Json,
+    /// A vector : floats of 4 bytes.
+    Vector,
+    /// A shape of this kind, in the system of coordinates of this id (MySQL, MariaDB : their bytes).
+    Shape(Shape, u32),
+    /// Bytes.
+    Bytes,
+}
+
+/// The kinds of shapes of MySQL and MariaDB.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// Any shape (`GEOMETRY`).
+    Geometry,
+    /// `POINT`.
+    Point,
+    /// `LINESTRING`.
+    LineString,
+    /// `POLYGON`.
+    Polygon,
+    /// `MULTIPOINT`.
+    MultiPoint,
+    /// `MULTILINESTRING`.
+    MultiLineString,
+    /// `MULTIPOLYGON`.
+    MultiPolygon,
+    /// `GEOMETRYCOLLECTION`.
+    Collection,
+}
+
+impl Shape {
+    /// The kind of shape of a type of MySQL and MariaDB, by its name in the catalog (`point`).
+    #[must_use]
+    pub fn of_type(name: &str) -> Option<Self> {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "geometry" => Self::Geometry,
+            "point" => Self::Point,
+            "linestring" => Self::LineString,
+            "polygon" => Self::Polygon,
+            "multipoint" => Self::MultiPoint,
+            "multilinestring" => Self::MultiLineString,
+            "multipolygon" => Self::MultiPolygon,
+            "geometrycollection" | "geomcollection" => Self::Collection,
+            _ => return None,
+        })
+    }
+}
+
+/// The columns of a table which hold such values, by their names. A column of plain values is not in it.
+pub type Columns = HashMap<String, Holds>;
+
+/// How long what a catalog said of a table is taken as it is.
+pub const KEPT: Duration = Duration::from_secs(30);
+
+/// The most tables kept : beyond them everything is asked again.
+const MOST_TABLES: usize = 4096;
+
+/// What the catalogs said of the columns of tables, for a while ([`KEPT`]), by table.
+#[derive(Debug, Default)]
+pub struct Remembered {
+    tables: Mutex<HashMap<String, (Instant, Arc<Columns>)>>,
+}
+
+impl Remembered {
+    /// The columns of the table `key` names, as they were asked of its catalog less than [`KEPT`] ago, or asked
+    /// now (`ask`).
+    ///
+    /// # Errors
+    ///
+    /// What the catalog answers.
+    pub async fn of<F>(&self, key: String, ask: impl FnOnce() -> F) -> Outcome<Arc<Columns>>
+    where
+        F: Future<Output = Outcome<Columns>>,
+    {
+        if let Some(known) = self.known(&key) {
+            return Ok(known);
+        }
+        let found = Arc::new(ask().await?);
+        let mut tables = self.tables.lock();
+        if tables.len() >= MOST_TABLES {
+            tables.clear();
+        }
+        tables.insert(key, (Instant::now(), Arc::clone(&found)));
+        Ok(found)
+    }
+
+    /// The columns of a table as they were asked less than [`KEPT`] ago, without asking.
+    #[must_use]
+    pub fn known(&self, key: &str) -> Option<Arc<Columns>> {
+        let tables = self.tables.lock();
+        tables.get(key).filter(|(asked, _)| asked.elapsed() < KEPT).map(|(_, columns)| Arc::clone(columns))
+    }
+
+    /// Forgets every table : after a script changed tables, they are asked again.
+    pub fn forget(&self) {
+        self.tables.lock().clear();
+    }
+}
+
+/// The names of the columns which hold JSON values.
+#[must_use]
+pub fn json_of(held: &Columns) -> Vec<String> {
+    let mut names: Vec<String> =
+        held.iter().filter(|(_, holds)| **holds == Holds::Json).map(|(name, _)| name.clone()).collect();
+    names.sort_unstable();
+    names
+}
+
+/// The key of a table for [`Remembered`] : the server, the database and the table.
+#[must_use]
+pub fn key_of(connection: &str, database: &str, table: &str) -> String {
+    format!("{connection}\u{0}{database}\u{0}{table}")
+}
+
+/// A value the driver writes itself (`{ $bind: value }` of the builder, [`am_sql::BIND`]).
+#[must_use]
+pub fn bound(value: Bson) -> Bson {
+    let mut wrapped = Document::new();
+    wrapped.insert(am_sql::BIND, value);
+    Bson::Document(wrapped)
+}
+
+/// A list or an object which goes to its column as its JSON text (`{ $json: value }` of the builder).
+#[must_use]
+pub fn as_json(value: Bson) -> Bson {
+    Bson::Document(doc! { "$json": value })
+}
+
+/// Bytes as a value of BSON.
+#[must_use]
+pub fn bytes(bytes: Vec<u8>) -> Bson {
+    Bson::Binary(Binary { subtype: BinarySubtype::Generic, bytes })
+}
+
+/// Whether a value is a list or an object which is not wrapped yet : a row with one needs to know its columns,
+/// or to have the value wrapped.
+#[must_use]
+pub fn is_list_or_object(value: &Bson) -> bool {
+    matches!(value, Bson::Array(_) | Bson::Document(_)) && !am_sql::is_wrapped(value)
+}
+
+/// Whether a text may be the JSON text of a list or an object : `[` ... `]`, `{` ... `}`.
+#[must_use]
+pub fn may_be_json_text(value: &Bson) -> bool {
+    matches!(value, Bson::String(text) if {
+        let text = text.trim();
+        (text.starts_with('[') && text.ends_with(']')) || (text.starts_with('{') && text.ends_with('}'))
+    })
+}
+
+/// Whether a text may be a vector written as its JSON text : `[` ... `]`.
+#[must_use]
+pub fn may_be_vector_text(value: &Bson) -> bool {
+    matches!(value, Bson::String(text) if text.trim_start().starts_with('[') && text.trim_end().ends_with(']'))
+}
+
+/// The bytes of a vector of floats of 4 bytes, little endian (`VECTOR` of MySQL and MariaDB) : from a list of
+/// numbers, or from its JSON text. `None` for anything else, and for a number a float of 4 bytes does not hold
+/// (the database is given the value as it is then, and refuses it in its own words).
+#[must_use]
+pub fn vector_bytes(value: &Bson) -> Option<Vec<u8>> {
+    let numbers = match value {
+        Bson::Array(numbers) => numbers,
+        Bson::String(text) if may_be_vector_text(value) => {
+            let Ok(Bson::Array(numbers)) = am_value::json::parse(text) else { return None };
+            return vector_bytes(&Bson::Array(numbers));
+        }
+        _ => return None,
+    };
+    let mut out = Vec::with_capacity(numbers.len() * 4);
+    for number in numbers {
+        #[expect(clippy::cast_precision_loss, reason = "a number of JSON is a double")]
+        let number = match number {
+            Bson::Double(number) => *number,
+            Bson::Int32(number) => f64::from(*number),
+            Bson::Int64(number) => *number as f64,
+            _ => return None,
+        };
+        #[expect(clippy::cast_possible_truncation, reason = "the floats of a vector are of 4 bytes")]
+        let float = number as f32;
+        if !float.is_finite() {
+            return None;
+        }
+        out.extend_from_slice(&float.to_le_bytes());
+    }
+    Some(out)
+}
+
+/// The bytes MySQL and MariaDB keep a shape as : the id of its system of coordinates (4 bytes, little endian), then
+/// the shape as WKB, little endian. From GeoJSON (`{ type: 'Point', coordinates: [x, y] }`), or from the form the
+/// APIs read a shape of this kind in (`{ x, y }`, a list of points, a list of lists of points ...). A column of any
+/// shape (`GEOMETRY`) takes a point as `{ x, y }`, and every other shape as GeoJSON only : as a list it could be one
+/// of two shapes. A collection takes GeoJSON only. `None` for anything else.
+#[must_use]
+pub fn shape_bytes(value: &Bson, shape: Shape, srid: u32) -> Option<Vec<u8>> {
+    let value = match value {
+        Bson::Document(_) | Bson::Array(_) => std::borrow::Cow::Borrowed(value),
+        Bson::String(text) if text.trim_start().starts_with(['{', '[']) => {
+            std::borrow::Cow::Owned(am_value::json::parse(text).ok()?)
+        }
+        _ => return None,
+    };
+    let geo = Geo::of_geojson(&value).or_else(|| Geo::of_read(&value, shape))?;
+    if !geo.fits(shape) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(64);
+    out.extend_from_slice(&srid.to_le_bytes());
+    geo.write(&mut out);
+    Some(out)
+}
+
+/// A point.
+type Xy = (f64, f64);
+
+/// A shape, read from a request.
+#[derive(Debug, Clone, PartialEq)]
+enum Geo {
+    Point(Xy),
+    LineString(Vec<Xy>),
+    Polygon(Vec<Vec<Xy>>),
+    MultiPoint(Vec<Xy>),
+    MultiLineString(Vec<Vec<Xy>>),
+    MultiPolygon(Vec<Vec<Vec<Xy>>>),
+    Collection(Vec<Geo>),
+}
+
+impl Geo {
+    /// A shape of GeoJSON : a geometry, with two numbers to a position.
+    fn of_geojson(value: &Bson) -> Option<Self> {
+        let Bson::Document(object) = value else { return None };
+        let kind = object.get_str("type").ok()?;
+        if kind == "GeometryCollection" {
+            let geometries = object.get_array("geometries").ok()?;
+            return geometries.iter().map(Self::of_geojson).collect::<Option<Vec<_>>>().map(Self::Collection);
+        }
+        let coordinates = object.get("coordinates")?;
+        Some(match kind {
+            "Point" => Self::Point(position(coordinates)?),
+            "LineString" => Self::LineString(positions(coordinates)?),
+            "Polygon" => Self::Polygon(rings(coordinates)?),
+            "MultiPoint" => Self::MultiPoint(positions(coordinates)?),
+            "MultiLineString" => Self::MultiLineString(rings(coordinates)?),
+            "MultiPolygon" => Self::MultiPolygon(list_of(coordinates, rings)?),
+            _ => return None,
+        })
+    }
+
+    /// A shape in the form the APIs read one in (`parseGeometryValue` of `mysql2`), where the kind of the column
+    /// says which shape it is.
+    fn of_read(value: &Bson, shape: Shape) -> Option<Self> {
+        Some(match shape {
+            Shape::Point | Shape::Geometry => Self::Point(point(value)?),
+            Shape::LineString => Self::LineString(list_of(value, point)?),
+            Shape::MultiPoint => Self::MultiPoint(list_of(value, point)?),
+            Shape::Polygon => Self::Polygon(list_of(value, |line| list_of(line, point))?),
+            Shape::MultiLineString => Self::MultiLineString(list_of(value, |line| list_of(line, point))?),
+            Shape::MultiPolygon => {
+                Self::MultiPolygon(list_of(value, |polygon| list_of(polygon, |line| list_of(line, point)))?)
+            }
+            Shape::Collection => return None,
+        })
+    }
+
+    /// Whether a column of this kind of shape takes the shape.
+    fn fits(&self, shape: Shape) -> bool {
+        match shape {
+            Shape::Geometry => true,
+            Shape::Point => matches!(self, Self::Point(_)),
+            Shape::LineString => matches!(self, Self::LineString(_)),
+            Shape::Polygon => matches!(self, Self::Polygon(_)),
+            Shape::MultiPoint => matches!(self, Self::MultiPoint(_)),
+            Shape::MultiLineString => matches!(self, Self::MultiLineString(_)),
+            Shape::MultiPolygon => matches!(self, Self::MultiPolygon(_)),
+            Shape::Collection => matches!(self, Self::Collection(_)),
+        }
+    }
+
+    /// The shape as WKB, little endian.
+    fn write(&self, out: &mut Vec<u8>) {
+        fn head(out: &mut Vec<u8>, kind: u32) {
+            out.push(1);
+            out.extend_from_slice(&kind.to_le_bytes());
+        }
+        fn count(out: &mut Vec<u8>, count: usize) {
+            out.extend_from_slice(&u32::try_from(count).unwrap_or(u32::MAX).to_le_bytes());
+        }
+        fn xy(out: &mut Vec<u8>, (x, y): Xy) {
+            out.extend_from_slice(&x.to_le_bytes());
+            out.extend_from_slice(&y.to_le_bytes());
+        }
+        fn line(out: &mut Vec<u8>, points: &[Xy]) {
+            count(out, points.len());
+            points.iter().for_each(|point| xy(out, *point));
+        }
+        fn polygon(out: &mut Vec<u8>, rings: &[Vec<Xy>]) {
+            count(out, rings.len());
+            rings.iter().for_each(|ring| line(out, ring));
+        }
+        match self {
+            Self::Point(point) => {
+                head(out, 1);
+                xy(out, *point);
+            }
+            Self::LineString(points) => {
+                head(out, 2);
+                line(out, points);
+            }
+            Self::Polygon(rings) => {
+                head(out, 3);
+                polygon(out, rings);
+            }
+            Self::MultiPoint(points) => {
+                head(out, 4);
+                count(out, points.len());
+                for point in points {
+                    Self::Point(*point).write(out);
+                }
+            }
+            Self::MultiLineString(lines) => {
+                head(out, 5);
+                count(out, lines.len());
+                for points in lines {
+                    Self::LineString(points.clone()).write(out);
+                }
+            }
+            Self::MultiPolygon(polygons) => {
+                head(out, 6);
+                count(out, polygons.len());
+                for rings in polygons {
+                    Self::Polygon(rings.clone()).write(out);
+                }
+            }
+            Self::Collection(shapes) => {
+                head(out, 7);
+                count(out, shapes.len());
+                for shape in shapes {
+                    shape.write(out);
+                }
+            }
+        }
+    }
+}
+
+/// A point read as `{ x, y }` : those two numbers and nothing else.
+fn point(value: &Bson) -> Option<Xy> {
+    let Bson::Document(object) = value else { return None };
+    if object.len() != 2 {
+        return None;
+    }
+    let x = as_number(object.get("x")?)?;
+    let y = as_number(object.get("y")?)?;
+    (x.is_finite() && y.is_finite()).then_some((x, y))
+}
+
+/// A position of GeoJSON : two numbers.
+fn position(value: &Bson) -> Option<Xy> {
+    let Bson::Array(numbers) = value else { return None };
+    let [x, y] = numbers.as_slice() else { return None };
+    let (x, y) = (as_number(x)?, as_number(y)?);
+    (x.is_finite() && y.is_finite()).then_some((x, y))
+}
+
+fn positions(value: &Bson) -> Option<Vec<Xy>> {
+    list_of(value, position)
+}
+
+fn rings(value: &Bson) -> Option<Vec<Vec<Xy>>> {
+    list_of(value, positions)
+}
+
+/// Every item of a list read by `item` : `None` for what is no list, or when an item is not one.
+fn list_of<T>(value: &Bson, item: impl Fn(&Bson) -> Option<T>) -> Option<Vec<T>> {
+    let Bson::Array(items) = value else { return None };
+    items.iter().map(item).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use bson::bson;
+
+    use super::*;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+    }
+
+    #[test]
+    fn a_vector_is_its_floats_of_four_bytes() {
+        // `0000803F 00000040 00004040` : what MySQL and MariaDB keep `[1,2,3]` as.
+        assert_eq!(
+            vector_bytes(&bson!([1, 2, 3])).map(|bytes| hex(&bytes)).as_deref(),
+            Some("0000803F0000004000004040")
+        );
+        assert_eq!(
+            vector_bytes(&bson!(" [1.5, 2, 3] ")).map(|bytes| hex(&bytes)).as_deref(),
+            Some("0000C03F0000004000004040")
+        );
+        assert_eq!(vector_bytes(&bson!([])), Some(Vec::new()));
+        // What is no vector is left to the database, which refuses it.
+        assert_eq!(vector_bytes(&bson!([1, "x"])), None);
+        assert_eq!(vector_bytes(&bson!([1e39])), None);
+        assert_eq!(vector_bytes(&bson!("[1, 2")), None);
+        assert_eq!(vector_bytes(&bson!("{}")), None);
+        assert_eq!(vector_bytes(&bson!({ "a": 1 })), None);
+        assert!(may_be_vector_text(&bson!(" [1] ")) && !may_be_vector_text(&bson!("1")));
+    }
+
+    #[test]
+    fn a_shape_is_the_bytes_mysql_keeps_it_as() {
+        // What MySQL answers `HEX(ST_GeomFromText('LINESTRING(1 2, 3 4)'))` with.
+        let line = "00000000010200000002000000000000000000F03F000000000000004000000000000008400000000000001040";
+        let read = bson!([{ "x": 1, "y": 2 }, { "x": 3, "y": 4 }]);
+        assert_eq!(shape_bytes(&read, Shape::LineString, 0).map(|bytes| hex(&bytes)).as_deref(), Some(line));
+        let geojson = bson!({ "type": "LineString", "coordinates": [[1, 2], [3, 4]] });
+        assert_eq!(shape_bytes(&geojson, Shape::LineString, 0).map(|bytes| hex(&bytes)).as_deref(), Some(line));
+        assert_eq!(shape_bytes(&geojson, Shape::Geometry, 0).map(|bytes| hex(&bytes)).as_deref(), Some(line));
+        // A point in the system of coordinates 4326 : `E6100000` first, then x (the longitude) and y.
+        let point = "E6100000010100000000000000000034400000000000002440";
+        assert_eq!(
+            shape_bytes(&bson!({ "x": 20, "y": 10 }), Shape::Point, 4326).map(|bytes| hex(&bytes)).as_deref(),
+            Some(point)
+        );
+        let geojson = bson!({ "type": "Point", "coordinates": [20, 10] });
+        assert_eq!(shape_bytes(&geojson, Shape::Point, 4326).map(|bytes| hex(&bytes)).as_deref(), Some(point));
+        // A shape the column does not take, or which can not be told from another, is left to the database.
+        assert_eq!(shape_bytes(&geojson, Shape::LineString, 0), None);
+        assert_eq!(shape_bytes(&read, Shape::Geometry, 0), None);
+        assert_eq!(shape_bytes(&bson!([[{ "x": 1, "y": 2 }]]), Shape::Collection, 0), None);
+        assert_eq!(shape_bytes(&bson!({ "x": 1, "y": 2, "z": 3 }), Shape::Point, 0), None);
+        assert_eq!(shape_bytes(&bson!({ "type": "Point", "coordinates": [1, 2, 3] }), Shape::Point, 0), None);
+        assert_eq!(shape_bytes(&bson!("POINT(1 2)"), Shape::Point, 0), None);
+    }
+
+    #[test]
+    fn every_kind_of_shape_is_written_from_what_is_read_and_from_geojson() {
+        let ring = bson!([{ "x": 0, "y": 0 }, { "x": 1, "y": 0 }, { "x": 1, "y": 1 }, { "x": 0, "y": 0 }]);
+        let coordinates = bson!([[0, 0], [1, 0], [1, 1], [0, 0]]);
+        let cases = [
+            (Shape::Polygon, bson!([ring.clone()]), bson!({ "type": "Polygon", "coordinates": [coordinates.clone()] })),
+            (Shape::MultiPoint, bson!([{ "x": 1, "y": 2 }]), bson!({ "type": "MultiPoint", "coordinates": [[1, 2]] })),
+            (
+                Shape::MultiLineString,
+                bson!([ring.clone()]),
+                bson!({ "type": "MultiLineString", "coordinates": [coordinates.clone()] }),
+            ),
+            (Shape::MultiPolygon, bson!([[ring]]), bson!({ "type": "MultiPolygon", "coordinates": [[coordinates]] })),
+        ];
+        for (shape, read, geojson) in cases {
+            let from_read = shape_bytes(&read, shape, 0).unwrap_or_else(|| panic!("{shape:?} from {read}"));
+            assert_eq!(shape_bytes(&geojson, shape, 0), Some(from_read.clone()), "{shape:?}");
+            // After the id of the system of coordinates and the order of the bytes : the kind of the shape of WKB.
+            let kind = match shape {
+                Shape::Polygon => 3,
+                Shape::MultiPoint => 4,
+                Shape::MultiLineString => 5,
+                _ => 6,
+            };
+            assert_eq!(from_read[5], kind, "{shape:?}");
+        }
+        let collection = bson!({ "type": "GeometryCollection", "geometries": [
+            { "type": "Point", "coordinates": [1, 2] },
+            { "type": "LineString", "coordinates": [[1, 2], [3, 4]] },
+        ] });
+        let written = shape_bytes(&collection, Shape::Collection, 0).expect("a collection");
+        assert_eq!(hex(&written[..13]), "00000000010700000002000000");
+        assert_eq!(written.len(), 4 + 9 + 21 + 41);
+    }
+
+    #[tokio::test]
+    async fn what_a_catalog_said_is_kept_for_a_while() {
+        let remembered = Remembered::default();
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let ask = || async {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Columns::from([("v".to_owned(), Holds::Vector)]))
+        };
+        let key = key_of("mysql://a", "shop", "items");
+        assert_eq!(remembered.of(key.clone(), ask).await.expect("columns").get("v"), Some(&Holds::Vector));
+        assert_eq!(remembered.of(key.clone(), ask).await.expect("columns").len(), 1);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "asked once");
+        remembered.forget();
+        assert!(remembered.known(&key).is_none());
+        remembered.of(key, ask).await.expect("columns");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2, "asked again once forgotten");
+    }
+}

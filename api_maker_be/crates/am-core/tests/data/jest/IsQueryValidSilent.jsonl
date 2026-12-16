@@ -1,0 +1,6 @@
+{"f":"main","a":[{"address":1},{"$u":1}],"async":true,"r":true}
+{"f":"main","a":[{"address":{"$in":[]}},{"$u":1}],"async":true,"r":false}
+{"f":"main","a":[{"address":{"$gt":0}},{"$u":1}],"async":true,"r":true}
+{"f":"main","a":[{"address":{"$gt":[]}},{"$u":1}],"async":true,"e":"[object Object]","ev":[{"message":"$gt/$gte/$lt/$lte value should be valid [string, number, date (iso format)].","code":400}]}
+{"f":"main","a":[{"address":{"$gt":{}}},{"$u":1}],"async":true,"e":"[object Object]","ev":[{"message":"$gt/$gte/$lt/$lte value should be valid [string, number, date (iso format)].","code":400}]}
+{"f":"main","a":[{"address":{"$gt":null}},{"$u":1}],"async":true,"e":"[object Object]","ev":[{"message":"$gt/$gte/$lt/$lte value should be valid [string, number, date (iso format)].","code":400}]}

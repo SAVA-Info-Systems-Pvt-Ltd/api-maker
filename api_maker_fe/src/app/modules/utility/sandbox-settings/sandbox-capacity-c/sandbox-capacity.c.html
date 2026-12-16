@@ -1,0 +1,197 @@
+<div class="sc">
+    <!-- ─────────── Every server : a setting a row, its label, its field and what it does ─────────── -->
+    <div class="sc-scope"><i class="fas fa-globe-americas"></i> Every server</div>
+    <div class="sc-form" data-test="sc-every">
+        <div class="sc-field">
+            <label class="sc-label" for="sbCount">Sandboxes
+                <app-help-tip-c label="Help : sandbox count">
+                    The most sandboxes this account runs at once on a server. Each sandbox opens one runner, and one more
+                    while all of its runners are busy, up to as many as the server has CPU cores : the runners of one sandbox keep every core busy.
+                    <br><b>Auto</b> (0, the default) : one sandbox, whose runners grow to the cores of the server : 10 runners on 10 cores.
+                    <br>A number adds sandboxes, each with its own runners : a second one takes the requests while another starts anew,
+                    at the cost of more memory. A separate sandbox group of custom APIs keeps its own count.
+                </app-help-tip-c>
+            </label>
+            <div class="sc-control sc-count">
+                <div class="input-group input-group-sm sc-stepper">
+                    <div class="input-group-prepend">
+                        <button type="button" class="btn btn-outline-secondary sc-step" (click)="stepEvery(-1)" [disabled]="!capacity.sandboxCount" aria-label="One sandbox less on every server">
+                            <i class="fas fa-minus fa-fw"></i>
+                        </button>
+                    </div>
+                    <input id="sbCount" class="form-control form-control-sm sc-count-input" type="number" min="0" [max]="MOST_SANDBOXES" step="1"
+                           [ngModel]="capacity.sandboxCount || null" (ngModelChange)="setEvery($event)" placeholder="Auto"
+                           aria-label="Sandboxes on every server">
+                    <div class="input-group-append">
+                        <button type="button" class="btn btn-outline-secondary sc-step" (click)="stepEvery(1)" [disabled]="capacity.sandboxCount >= MOST_SANDBOXES" aria-label="One sandbox more on every server">
+                            <i class="fas fa-plus fa-fw"></i>
+                        </button>
+                    </div>
+                </div>
+                <button type="button" class="btn btn-sm sc-toggle" [ngClass]="!capacity.sandboxCount ? 'btn-primary is-on' : 'btn-outline-secondary'" [attr.aria-pressed]="!capacity.sandboxCount"
+                        (click)="setEvery(0)" pTooltip="One sandbox, its runners up to the cores of each server" tooltipPosition="top" data-test="sc-auto">
+                    <i class="fas fa-magic fa-fw"></i> Auto
+                </button>
+            </div>
+            <div class="sc-hint" data-test="sc-count-hint">
+                <i class="fas fa-microchip"></i>
+                <span *ngIf="!capacity.sandboxCount">
+                    <b>1</b> sandbox<ng-container *ngIf="here?.cores; else runnersUnknown">, up to <b>{{ here.cores }}</b> runners on this server (its cores)</ng-container>
+                </span>
+                <span *ngIf="capacity.sandboxCount"><b>{{ capacity.sandboxCount }}</b> sandbox{{ capacity.sandboxCount === 1 ? '' : 'es' }} on every server<ng-container *ngIf="here?.cores">, each up to <b>{{ here.cores }}</b> runners here</ng-container></span>
+                <ng-template #runnersUnknown>, its runners up to the cores of each server</ng-template>
+            </div>
+        </div>
+
+        <div class="sc-field">
+            <label class="sc-label" for="sbIdle">Remove idle sandboxes after
+                <app-help-tip-c label="Help : idle sandboxes">
+                    A sandbox no request used for this long is stopped, and gives its memory back ; the next request starts one again, which
+                    takes a second or two. <b>Never</b> (0, the default) keeps idle sandboxes running : the first request is always fast.
+                    <br>Empty : the default of each server (<b>{{ idleText(defaultIdle) }}</b> here, from its Deployment settings). In minutes,
+                    fractions allowed, half a minute at the least. Sandboxes are looked at every minute.
+                </app-help-tip-c>
+            </label>
+            <div class="sc-control sc-idle">
+                <!-- While Never is on, the field says so : a number typed in it is the minutes again. -->
+                <div class="sc-unit" [class.is-off]="everyNever">
+                    <input id="sbIdle" class="form-control form-control-sm" type="number" min="0" step="any"
+                           [ngModel]="capacity.idleMinutes === 0 ? null : capacity.idleMinutes" (ngModelChange)="setEveryIdle($event)"
+                           [placeholder]="everyNever ? 'Never' : 'Default · ' + idleText(defaultIdle)"
+                           aria-label="Minutes after which an idle sandbox is removed, on every server">
+                    <span class="sc-unit-text">min</span>
+                </div>
+                <button type="button" class="btn btn-sm sc-toggle" [ngClass]="everyNever ? 'btn-primary is-on' : 'btn-outline-secondary'" [attr.aria-pressed]="everyNever"
+                        (click)="toggleEveryNever()" pTooltip="Keep idle sandboxes running (the default)" tooltipPosition="top" data-test="sc-never">
+                    <i class="fas fa-infinity fa-fw"></i> Never
+                </button>
+            </div>
+            <div class="sc-hint" data-test="sc-idle-hint">
+                <i class="far fa-clock"></i>
+                <span *ngIf="capacity.idleMinutes === 0">Idle sandboxes stay : nothing removes them for being idle</span>
+                <span *ngIf="capacity.idleMinutes == null && everyNever">Idle sandboxes stay : the default of each server</span>
+                <span *ngIf="capacity.idleMinutes == null && !everyNever">The default of each server : <b>{{ idleText(defaultIdle) }}</b> here</span>
+                <span *ngIf="capacity.idleMinutes > 0">Removed after <b>{{ idleText(capacity.idleMinutes) }}</b> without a request</span>
+            </div>
+        </div>
+
+        <div class="sc-field">
+            <label class="sc-label" for="sbRestart">Restart every (seconds)
+                <app-help-tip-c label="Help : restart">Sandboxes start anew after this long, one after the other, without dropping a request. Empty : never.</app-help-tip-c>
+            </label>
+            <div class="sc-control">
+                <input id="sbRestart" class="form-control form-control-sm" type="number" min="0" [ngModel]="restart" (ngModelChange)="setRestart($event)" placeholder="Never">
+            </div>
+            <div class="sc-hint">
+                <i class="fas fa-redo-alt"></i>
+                <span *ngIf="!restart">Never : a sandbox runs for as long as it is used</span>
+                <span *ngIf="restart">A new sandbox takes the place of each one every <b>{{ idleText(restart / 60) }}</b></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- ─────────── Each server : a grid of the app, its own settings edited in place ─────────── -->
+    <div class="sc-servers">
+        <div class="sc-servers-head">
+            <span class="sc-scope"><i class="fas fa-server"></i> On each server</span>
+            <span class="g-count" *ngIf="rows.length">{{ rows.length }}</span>
+            <app-help-tip-c label="Help : each server">
+                Every server runs with the settings above, unless you switch on <b>Own</b> for it : more sandboxes on a big server, fewer on
+                a small one, idle sandboxes kept where the traffic is. A server is known by its id : <b>uniqueServerId</b> of its .env, else
+                its machine and port. The settings of a server which is not running now are kept until you switch Own off.
+            </app-help-tip-c>
+            <span class="sc-servers-note">Switch on <b>Own</b> to give a server settings of its own</span>
+        </div>
+
+        <div class="sc-frame">
+            <p-table [value]="rows" [rowTrackBy]="trackById" dataKey="id" styleClass="p-datatable-striped g-table g-table--fixed sc-table" [tableStyle]="{ 'min-width': '52rem' }" data-test="sc-servers">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th>Server</th>
+                        <th class="text-right" style="width: 76px;" title="The CPU cores of the server : each sandbox opens up to this many runners">Cores</th>
+                        <th style="width: 28%;">Sandboxes</th>
+                        <th style="width: 30%;">Remove idle after</th>
+                        <th class="text-center" style="width: 72px;">Own</th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-row>
+                    <tr [class.sc-own-row]="!!row.own" [attr.data-server]="row.id" data-test="sc-server-row">
+                        <td>
+                            <div class="g-cell">
+                                <span class="g-dot" [ngClass]="row.live ? 'g-dot--on' : 'g-dot--off'" [title]="row.live ? 'Running' : 'Not running now'"></span>
+                                <span class="g-name sc-name" [title]="row.name">{{ row.name }}</span>
+                                <span class="g-chip g-chip--info" *ngIf="row.isThis" data-test="sc-this-server">this server</span>
+                                <span class="g-chip g-chip--warn" *ngIf="!row.live">not running now</span>
+                                <span class="g-sub g-mono" [title]="'The id of the server : ' + row.id">{{ row.id }}<ng-container *ngIf="row.version"> · v{{ row.version }}</ng-container></span>
+                            </div>
+                        </td>
+
+                        <td class="text-right"><span class="g-num sc-cores">{{ row.cores || '–' }}</span></td>
+
+                        <td>
+                            <div class="sc-count" *ngIf="row.own as own; else countAsEvery">
+                                <div class="input-group input-group-sm sc-stepper">
+                                    <div class="input-group-prepend">
+                                        <button type="button" class="btn btn-outline-secondary sc-step" (click)="stepServer(own, -1)" [disabled]="!own.sandboxCount" [attr.aria-label]="'One sandbox less on ' + row.name">
+                                            <i class="fas fa-minus fa-fw"></i>
+                                        </button>
+                                    </div>
+                                    <input class="form-control form-control-sm sc-count-input" type="number" min="0" [max]="MOST_SANDBOXES" step="1"
+                                           [ngModel]="own.sandboxCount || null" (ngModelChange)="setServerCount(own, $event)" placeholder="Auto"
+                                           [attr.aria-label]="'Sandboxes on ' + row.name" data-test="sc-server-count">
+                                    <div class="input-group-append">
+                                        <button type="button" class="btn btn-outline-secondary sc-step" (click)="stepServer(own, 1)" [disabled]="own.sandboxCount >= MOST_SANDBOXES" [attr.aria-label]="'One sandbox more on ' + row.name">
+                                            <i class="fas fa-plus fa-fw"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                                <span class="g-chip g-chip--muted" *ngIf="!own.sandboxCount">auto · {{ row.automatic }}</span>
+                            </div>
+                            <ng-template #countAsEvery>
+                                <div class="g-cell sc-value" [title]="countTitle(row)" data-test="sc-server-count-value">
+                                    <b>{{ row.count }}</b>
+                                    <span class="g-chip g-chip--muted">{{ row.isAutomatic ? 'auto' : 'every server' }}</span>
+                                    <span class="g-sub" *ngIf="row.cores">× {{ row.cores }} runners</span>
+                                </div>
+                            </ng-template>
+                        </td>
+
+                        <td>
+                            <div class="sc-idle" *ngIf="row.own as own; else idleAsEvery">
+                                <div class="sc-unit" [class.is-off]="serverNever(row, own)">
+                                    <input class="form-control form-control-sm" type="number" min="0" step="any"
+                                           [ngModel]="own.removeSandboxInactiveSinceMinutes === 0 ? null : own.removeSandboxInactiveSinceMinutes"
+                                           (ngModelChange)="setServerIdle(own, $event)" [placeholder]="serverIdlePlaceholder(row, own)"
+                                           [attr.aria-label]="'Minutes after which an idle sandbox is removed on ' + row.name" data-test="sc-server-idle">
+                                    <span class="sc-unit-text">min</span>
+                                </div>
+                                <button type="button" class="btn btn-sm sc-toggle" [ngClass]="serverNever(row, own) ? 'btn-primary is-on' : 'btn-outline-secondary'"
+                                        [attr.aria-pressed]="serverNever(row, own)" (click)="toggleServerNever(own)"
+                                        [attr.aria-label]="'Keep idle sandboxes on ' + row.name" data-test="sc-server-never">
+                                    <i class="fas fa-infinity fa-fw"></i> Never
+                                </button>
+                            </div>
+                            <ng-template #idleAsEvery>
+                                <div class="g-cell sc-value" [class.is-never]="row.idle === 0" [title]="idleTitle(row)" data-test="sc-server-idle-value">
+                                    <i *ngIf="row.idle === 0" class="fas fa-infinity"></i>
+                                    <b>{{ row.idle === 0 ? 'never' : idleText(row.idle) }}</b>
+                                    <span class="g-chip g-chip--muted">{{ row.idleFrom === 'every' ? 'every server' : 'default of the server' }}</span>
+                                </div>
+                            </ng-template>
+                        </td>
+
+                        <td class="text-center">
+                            <p-inputSwitch [ngModel]="!!row.own" (ngModelChange)="setOwn(row, $event)" data-test="sc-own"
+                                           [ariaLabel]="(row.live ? 'Settings of its own for ' : 'Keep the settings of ') + row.name"></p-inputSwitch>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="5"><div class="g-empty"><i class="fas fa-circle-notch fa-spin"></i> Asking the servers…</div></td>
+                    </tr>
+                </ng-template>
+            </p-table>
+        </div>
+    </div>
+</div>

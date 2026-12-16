@@ -1,0 +1,15 @@
+# Every pull request asks these owners for a review (branch protection can make it a rule).
+# https://docs.github.com/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+*                       @sava-info-systems
+
+# The license, the notice and the policies
+/LICENSE                @sava-info-systems
+/NOTICE                 @sava-info-systems
+/SECURITY.md            @sava-info-systems
+/CODE_OF_CONDUCT.md     @sava-info-systems
+
+# What GitHub runs for this repository, and what a release builds and publishes
+/.github/                               @sava-info-systems
+/api_maker_be/scripts/release/          @sava-info-systems
+/api_maker_be/clients/names.json        @sava-info-systems

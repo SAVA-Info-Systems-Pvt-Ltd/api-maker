@@ -1,0 +1,131 @@
+<div class="card shadow-sm" style="height: calc(100vh - 52px);">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/secret.svg' | themeIcon" alt="Secret Management" class="fa-fw mr-1"> Secrets</span>
+
+        <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/secrets/secrets.html" target="_blank">
+            <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px">
+        </a>
+
+        <!-- add -->
+        <span data-tour="secret-add" (click)="add()" class="float-right cursor-pointer ml-3" tooltipPosition="left" pTooltip="Add New">
+            <i class="fas fa-plus text-success fa-fw"></i>
+        </span>
+    </div>
+
+    <div class="card-body p-0 h-100 overflow-hidden position-relative">
+        <!-- Empty state -->
+        <div *ngIf="!loading.grid && !rows.length && !envCards.length" class="sec-empty">
+            <i class="fas fa-key fa-fw mb-2"></i>
+            <div>No secrets yet. Use <i class="fas fa-plus text-success"></i> above to add one.</div>
+        </div>
+
+        <!-- Cards grid -->
+        <div class="sec-grid">
+            <div *ngFor="let secret of rows"
+                 class="sec-card"
+                 [class.sec-card--selected]="selectedId === secret._id"
+                 (click)="secretSelected(secret)"
+                 (dblclick)="edit(secret)">
+
+                <!-- Per-card actions (revealed on hover / when selected) -->
+                <div class="sec-card__actions" (click)="$event.stopPropagation()">
+                    <span class="sec-card__act sec-card__act--edit" (click)="edit(secret)" pTooltip="Edit" tooltipPosition="top">
+                        <i class="fas fa-pencil-alt fa-fw"></i>
+                    </span>
+                    <span class="sec-card__act sec-card__act--clone" (click)="clone(secret)" pTooltip="Clone" tooltipPosition="top">
+                        <i class="fas fa-copy fa-fw"></i>
+                    </span>
+                    <span class="sec-card__act sec-card__act--delete" (click)="removePermanentDialog(secret)" pTooltip="Permanent Delete" tooltipPosition="top">
+                        <i class="far fa-trash-alt fa-fw"></i>
+                    </span>
+                </div>
+
+                <!-- Title row: key icon (gold + star when default) + name -->
+                <div class="sec-card__title">
+                    <span class="sec-card__icon" [class.sec-card__icon--default]="secret.isDefault"
+                          [pTooltip]="secret.isDefault ? 'Default secret' : null" tooltipPosition="top">
+                        <i class="fas fa-key fa-fw"></i>
+                        <i *ngIf="secret.isDefault" class="fas fa-star sec-card__star"></i>
+                    </span>
+                    <span class="sec-card__name" [pTooltip]="secret.name" tooltipPosition="top">{{ secret.name }}</span>
+                </div>
+
+                <!-- ID row: label + monospaced id + copy button -->
+                <div class="sec-card__id">
+                    <span class="sec-card__id-label">ID</span>
+                    <span class="sec-card__id-value" [pTooltip]="secret._id" tooltipPosition="bottom">{{ secret._id }}</span>
+                    <span class="sec-card__copy" (click)="$event.stopPropagation(); copyId(secret)" pTooltip="Copy ID" tooltipPosition="top">
+                        <i class="far fa-copy fa-fw"></i>
+                    </span>
+                </div>
+            </div>
+            <!-- Read-only secrets : from the environment, and the project's for a project moved from Supabase -->
+            <div *ngFor="let card of envCards"
+                 class="sec-card sec-card--env"
+                 [attr.data-test]="'env-card-' + card.key"
+                 [class.sec-card--selected]="openCard?.key === card.key"
+                 (click)="toggleCard(card)">
+                <div class="sec-card__title">
+                    <span class="sec-card__icon sec-card__icon--env">
+                        <i class="fa-fw" [ngClass]="card.key === 'supabase' ? 'fas fa-bolt' : 'fas fa-leaf'"></i>
+                    </span>
+                    <span class="sec-card__name">{{ card.name }}</span>
+                    <span class="g-chip g-chip--muted sec-card__ro"><i class="fas fa-lock fa-fw"></i> Read only</span>
+                </div>
+                <div class="sec-card__id">
+                    <span class="sec-card__id-label">{{ card.key === 'supabase' ? 'Project' : 'From' }}</span>
+                    <span class="sec-card__id-value">{{ card.key === 'supabase' ? card.project : 'Environment of the server' }}</span>
+                    <span class="sec-card__count">{{ card.items.length }} {{ card.items.length === 1 ? 'value' : 'values' }}</span>
+                </div>
+            </div>
+
+            <!-- The values of the card which is open : names, sources and digests, never values -->
+            <div *ngIf="openCard" class="sec-env" data-test="env-details">
+                <div class="sec-env__head">
+                    <span class="sec-env__title"><i class="fas fa-lock fa-fw mr-1"></i>{{ openCard.name }} (read only)</span>
+                    <span class="float-right cursor-pointer" role="button" tabindex="0" pTooltip="Close" tooltipPosition="left" (click)="openCard = null">
+                        <i class="fas fa-times text-danger fa-fw"></i>
+                    </span>
+                </div>
+                <p class="sec-env__text" *ngIf="openCard.key === 'environment'">
+                    Your code reads these with <code>g.sys.system.getSecret('NAME')</code>, after the default secret.
+                    The server lists them in <code>{{ openCard.setting }}</code>.
+                    <span *ngIf="openCard.patterns.length">It lists : <code>{{ openCard.patterns.join(', ') }}</code>.</span>
+                    <span *ngIf="!openCard.patterns.length">It lists none yet.</span>
+                    They change in the environment of the server, not here.
+                </p>
+                <p class="sec-env__text" *ngIf="openCard.key === 'supabase'">
+                    The secrets of the project's Edge Functions. Your custom APIs read them too, with
+                    <code>g.sys.system.getSecret('NAME')</code>. They change in the <code>.env</code> files of the project,
+                    in <code>config.toml</code>, or with <code>npx api-maker supabase secrets set</code>.
+                </p>
+                <p-table [value]="openCard.items" styleClass="p-datatable-striped g-table g-table--fixed" dataKey="name">
+                    <ng-template pTemplate="header">
+                        <tr>
+                            <th style="width: 34%">Name</th>
+                            <th style="width: 30%">From</th>
+                            <th>Digest (SHA-256)</th>
+                        </tr>
+                    </ng-template>
+                    <ng-template pTemplate="body" let-item>
+                        <tr class="g-row--still">
+                            <td class="g-cell g-name g-mono">{{ item.name }}</td>
+                            <td class="g-cell g-sub">{{ item.source }}</td>
+                            <td class="g-cell g-mono">
+                                <span [pTooltip]="item.digest" tooltipPosition="top">{{ item.digest.slice(0, 16) }}…</span>
+                                <span class="sec-card__copy ml-1" role="button" tabindex="0" pTooltip="Copy the name" tooltipPosition="top" (click)="copyName(item.name)">
+                                    <i class="far fa-copy fa-fw"></i>
+                                </span>
+                            </td>
+                        </tr>
+                    </ng-template>
+                    <ng-template pTemplate="emptymessage">
+                        <tr><td colspan="3" class="g-empty">No value yet.</td></tr>
+                    </ng-template>
+                </p-table>
+            </div>
+        </div>
+
+        <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </div>
+</div>

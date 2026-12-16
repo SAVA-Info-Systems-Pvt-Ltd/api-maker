@@ -1,0 +1,11 @@
+{
+  "error": {
+    "answer": {
+      "body": "Function not found",
+      "headers": {},
+      "status": 404
+    },
+    "message": "Edge Function returned a non-2xx status code",
+    "name": "FunctionsHttpError"
+  }
+}

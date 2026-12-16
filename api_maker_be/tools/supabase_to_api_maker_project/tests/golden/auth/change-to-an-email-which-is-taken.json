@@ -1,0 +1,12 @@
+{
+  "data": {
+    "user": null
+  },
+  "error": {
+    "code": "email_exists",
+    "message": "A user with this email address has already been registered",
+    "name": "AuthApiError",
+    "status": 422,
+    "statusCode": null
+  }
+}

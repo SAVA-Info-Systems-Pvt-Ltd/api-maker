@@ -1,0 +1,244 @@
+/* ════════════════════════════════════════════════════════════════
+   Log Explorer — design primitives shared by the page and its
+   detail drawer.
+
+   Both components need the same buttons, badges, empty states and
+   colour language, and Angular's style encapsulation stops one from
+   reaching into the other, so the shared half lives here and each
+   component imports it.
+
+   Palette is the app's brand set. Colour is never the only signal —
+   every state also carries a label or an icon — and both themes are
+   styled explicitly rather than one being the default.
+   ════════════════════════════════════════════════════════════════ */
+
+$lx-good: var(--am-green-44);
+$lx-warn: var(--am-amber-60);
+$lx-crit: var(--am-red-61);
+$lx-info: var(--am-blue-66);
+$lx-muted: var(--am-slate-74);
+
+$lx-surface: var(--am-grad-surface-1);
+$lx-surface-light: var(--am-grad-surface-1); // html.LIGHT re-points the token itself
+$lx-border: rgba(var(--am-blue-66-rgb), .18);
+$lx-border-light: rgba(var(--am-blue-35-rgb), .16);
+
+@mixin lx-card-surface {
+    background-image: $lx-surface;
+    border: 1px solid $lx-border;
+    border-radius: 10px;
+}
+
+.txt-good { color: $lx-good !important; }
+.txt-warn { color: $lx-warn !important; }
+.txt-crit { color: $lx-crit !important; }
+
+.lx-muted { color: $lx-muted; }
+
+.lx-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.76rem;
+}
+
+.lx-wrap {
+    white-space: normal;
+    word-break: break-all;
+}
+
+.spacer { flex: 1 1 auto; }
+
+/* ── buttons ── */
+.lx-btn {
+    background-color: rgba(var(--am-blue-66-rgb), .1);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .35);
+    color: var(--am-slate-91);
+    border-radius: 6px;
+    padding: 4px 10px;
+    cursor: pointer;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+
+    &:hover:not(:disabled) { background-color: rgba(var(--am-blue-66-rgb), .2); }
+    &:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    &.active {
+        background-color: rgba(var(--am-blue-66-rgb), .25);
+        border-color: rgba(var(--am-blue-66-rgb), .6);
+        color: var(--am-slate-95);
+    }
+
+    /* The one action a toolbar full of equal-weight buttons should still lead with. */
+    &.primary {
+        background-color: rgba(var(--am-blue-66-rgb), .22);
+        border-color: rgba(var(--am-blue-66-rgb), .55);
+        color: var(--am-slate-95);
+        font-weight: 600;
+
+        &:hover:not(:disabled) { background-color: rgba(var(--am-blue-66-rgb), .3); }
+    }
+
+    &.live {
+        border-color: rgba(var(--am-green-44-rgb), .55);
+        color: var(--am-green-83);
+        background-color: rgba(var(--am-green-44-rgb), .12);
+    }
+
+    &.danger {
+        border-color: rgba(var(--am-red-61-rgb), .5);
+        color: var(--am-red-85);
+        background-color: rgba(var(--am-red-61-rgb), .08);
+
+        &:hover { background-color: rgba(var(--am-red-61-rgb), .18); }
+    }
+
+    &.sm { padding: 2px 8px; font-size: 0.73rem; }
+}
+
+.lx-icon-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: $lx-muted;
+    border-radius: 6px;
+    width: 28px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+
+    &:hover {
+        color: var(--am-slate-95);
+        background-color: rgba(var(--am-blue-66-rgb), .14);
+    }
+
+    &.sm { width: 22px; height: 20px; font-size: 0.72rem; }
+}
+
+.lx-link-btn {
+    background: none;
+    border: none;
+    color: $lx-info;
+    cursor: pointer;
+    font-size: 0.76rem;
+    padding: 2px 4px;
+
+    &:hover { text-decoration: underline; }
+}
+
+/* ── HTTP method tag ── */
+.lx-method {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    cursor: pointer;
+
+    &.get { color: $lx-good; border-color: rgba(var(--am-green-44-rgb), .4); background: rgba(var(--am-green-44-rgb), .1); }
+    &.post { color: $lx-info; border-color: rgba(var(--am-blue-66-rgb), .4); background: rgba(var(--am-blue-66-rgb), .1); }
+    &.put { color: $lx-warn; border-color: rgba(var(--am-amber-60-rgb), .4); background: rgba(var(--am-amber-60-rgb), .1); }
+    &.delete { color: $lx-crit; border-color: rgba(var(--am-red-61-rgb), .4); background: rgba(var(--am-red-61-rgb), .1); }
+}
+
+/* ── empty / error states ── */
+.lx-empty {
+    text-align: center;
+    padding: 30px 14px;
+    color: $lx-muted;
+    font-size: 0.82rem;
+
+    > i {
+        font-size: 1.8rem;
+        opacity: 0.35;
+        display: block;
+        margin-bottom: 10px;
+    }
+
+    .lx-empty-title {
+        font-size: 0.95rem;
+        font-weight: 600;
+        color: var(--am-slate-95);
+        margin-bottom: 4px;
+    }
+
+    &.sm { padding: 12px 10px; font-size: 0.78rem; > i { display: inline; font-size: 1rem; margin: 0 4px 0 0; } }
+    &.big { padding: 70px 20px; }
+}
+
+/* ── live indicator ── */
+.lx-live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: $lx-good;
+    display: inline-block;
+    animation: lx-pulse 1.6s infinite;
+}
+
+@keyframes lx-pulse {
+    0% { box-shadow: 0 0 0 0 rgba(var(--am-green-44-rgb), .55); }
+    70% { box-shadow: 0 0 0 7px rgba(var(--am-green-44-rgb), 0); }
+    100% { box-shadow: 0 0 0 0 rgba(var(--am-green-44-rgb), 0); }
+}
+
+/* ── key/value table (drawer overview, headers) ── */
+table.lx-kv {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+    margin-bottom: 10px;
+
+    td {
+        padding: 5px 8px;
+        border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .1);
+        color: var(--am-slate-86);
+        vertical-align: top;
+    }
+
+    td:first-child {
+        width: 150px;
+        color: $lx-muted;
+        white-space: nowrap;
+    }
+
+    &.lx-headers td:first-child { width: 220px; }
+}
+
+.lx-copy {
+    color: $lx-muted;
+    cursor: pointer;
+    margin-left: 8px;
+    font-size: 0.72rem;
+
+    &:hover { color: $lx-info; }
+}
+
+/* ════════════════════════════ LIGHT THEME ════════════════════════════ */
+:host-context(html.LIGHT) {
+    .lx-muted, .lx-icon-btn { color: var(--am-slate-43); }
+    .lx-btn {
+        color: var(--am-blue-19);
+        border-color: rgba(var(--am-blue-35-rgb), .28);
+        background-color: rgba(var(--am-blue-35-rgb), .06);
+
+        &:hover:not(:disabled) { background-color: rgba(var(--am-blue-35-rgb), .12); }
+        &.active { background-color: rgba(var(--am-blue-35-rgb), .16); color: var(--am-blue-19); }
+        &.primary {
+            background-color: rgba(var(--am-blue-35-rgb), .14);
+            border-color: rgba(var(--am-blue-35-rgb), .4);
+            color: var(--am-blue-19);
+
+            &:hover:not(:disabled) { background-color: rgba(var(--am-blue-35-rgb), .22); }
+        }
+        &.live { color: var(--am-green-28); background-color: rgba(var(--am-green-44-rgb), .12); }
+        &.danger { color: var(--am-red-44); background-color: rgba(var(--am-red-61-rgb), .08); }
+    }
+    .lx-empty .lx-empty-title { color: var(--am-slate-12); }
+    table.lx-kv td { color: var(--am-slate-21); border-bottom-color: rgba(var(--am-blue-35-rgb), .1); }
+    table.lx-kv td:first-child { color: var(--am-slate-43); }
+}

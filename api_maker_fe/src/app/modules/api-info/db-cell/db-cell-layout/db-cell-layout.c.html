@@ -1,0 +1,46 @@
+<div class="pt-1 pl-1 pr-1 overflow-auto">
+
+    <p-splitter [panelSizes]="[40, 50, 65, 85]" [minSizes]="[40, 50, 65, 85]" styleClass="am-page-bottom" [style]="{ height: 'calc(100vh - 52px)', width: '160rem' }">
+        <ng-template pTemplate>
+            <app-w-instances class="w-100" [showHooksCount]="true" [showCheckbox]="false"></app-w-instances>
+        </ng-template>
+        <ng-template pTemplate>
+            <p-splitter [panelSizes]="[50, 50]" [minSizes]="[50, 50]" layout="vertical">
+                <ng-template pTemplate>
+                    <app-w-databases class="w-100" [showHooksCount]="true" [showCheckbox]="false"></app-w-databases>
+                </ng-template>
+                <ng-template pTemplate>
+                    <app-w-instance-api-settings class="w-100" [insertCodeModalC]="insertCodeModalC" [mode]="EInstanceApiWidgetMode.Database"></app-w-instance-api-settings>
+                </ng-template>
+            </p-splitter>
+        </ng-template>
+
+        <ng-template pTemplate>
+            <p-splitter [panelSizes]="[50, 50]" [minSizes]="[50, 50]" layout="vertical">
+                <ng-template pTemplate>
+                    <app-w-collections class="w-100" [showHooksCount]="true"
+                                       [showTableCountInUI]="true"
+                                       [showIndexInUI]="true" [showCheckbox]="false"></app-w-collections>
+                </ng-template>
+                <ng-template pTemplate>
+                    <app-w-instance-api-settings class="w-100" [insertCodeModalC]="insertCodeModalC" [mode]="EInstanceApiWidgetMode.Collection"></app-w-instance-api-settings>
+                </ng-template>
+            </p-splitter>
+        </ng-template>
+
+        <ng-template pTemplate>
+            <p-splitter [panelSizes]="[50, 50]" [minSizes]="[50, 50]" layout="vertical">
+                <ng-template pTemplate>
+                    <app-col-api-w class="w-100" [showHooksCount]="true" [showCheckbox]="false"></app-col-api-w>
+                </ng-template>
+                <ng-template pTemplate>
+                    <app-w-instance-api-settings class="w-100" [insertCodeModalC]="insertCodeModalC" [mode]="EInstanceApiWidgetMode.API" style="width: 45.8%;"></app-w-instance-api-settings>
+                </ng-template>
+            </p-splitter>
+        </ng-template>
+
+    </p-splitter>
+</div>
+
+<app-create-schema-form></app-create-schema-form>
+<app-insert-code-modal #insertCodeModalC [frameId]="'IdInsertCode'" [modalId]="'IdInsertCodeApiList'" [docsHostPort]="DOCS_HOST_PORT"></app-insert-code-modal>

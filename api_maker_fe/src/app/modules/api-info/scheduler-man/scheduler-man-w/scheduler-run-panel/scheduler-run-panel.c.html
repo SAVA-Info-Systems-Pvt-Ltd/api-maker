@@ -1,0 +1,202 @@
+<!--
+    Schedule panel. Top to bottom :
+
+      hero        the countdown to the next run, and whether the scheduler is running at all
+      upcoming    the next runs of every interval of the form, numbered like its grid of intervals
+      recent      the runs which happened, the one in progress first
+-->
+<div class="sr" [class.sr--off]="hero.state === 'switchedOff'">
+
+    <!-- ══════════════ hero ══════════════ -->
+    <section class="sr-hero" [ngClass]="'is-' + hero.state">
+        <div class="sr-hero-head">
+            <span class="sr-eyebrow">
+                <i class="fas" [ngClass]="hero.state === 'counting' ? 'fa-hourglass-half' : (hero.state === 'switchedOff' ? 'fa-pause-circle' : 'fa-stopwatch')"></i>
+                <ng-container [ngSwitch]="hero.state">
+                    <ng-container *ngSwitchCase="'counting'">Next run in</ng-container>
+                    <ng-container *ngSwitchCase="'switchedOff'">Switched off · it would run in</ng-container>
+                    <ng-container *ngSwitchDefault>Next run</ng-container>
+                </ng-container>
+            </span>
+
+            <span class="sr-chips">
+                <!-- a saved scheduler : is anything going to fire it ? -->
+                <ng-container *ngIf="info && schedulerId">
+                    <span *ngIf="info.isDevUserItem" class="g-chip g-chip--warn" tooltipPosition="left"
+                          pTooltip="Schedulers of a developer account are not started. They run once they are part of the admin account.">
+                        <i class="fas fa-code"></i>Developer account
+                    </span>
+                    <ng-container *ngIf="!info.isDevUserItem">
+                        <span *ngIf="!active" class="g-chip g-chip--muted" tooltipPosition="left"
+                              pTooltip="The scheduler is not active, so none of its intervals starts a run.">
+                            <i class="fas fa-pause"></i>Switched off
+                        </span>
+                        <span *ngIf="active && info.isRunning" class="g-chip g-chip--success" tooltipPosition="left" data-test="sr-running-on"
+                              [pTooltip]="runningOnTip">
+                            <i class="fas fa-check"></i>Runs on {{ runningOnText }}
+                        </span>
+                        <span *ngIf="active && !info.isRunning" class="g-chip g-chip--warn" tooltipPosition="left"
+                              [pTooltip]="waitingTip">
+                            <i class="fas fa-hourglass-start"></i>Waiting for a server
+                        </span>
+                    </ng-container>
+                </ng-container>
+
+                <span *ngIf="!schedulerId" class="g-chip g-chip--info" tooltipPosition="left"
+                      pTooltip="The scheduler starts running once it is saved with Active on.">
+                    <i class="far fa-eye"></i>Preview
+                </span>
+                <span *ngIf="schedulerId && unsaved" class="g-chip g-chip--info" tooltipPosition="left"
+                      pTooltip="The times follow the form. The scheduler keeps running what is saved until you save.">
+                    <i class="fas fa-pen"></i>Unsaved changes
+                </span>
+            </span>
+
+            <button type="button" class="g-action sr-refresh" (click)="refresh()" pTooltip="Refresh" tooltipPosition="left">
+                <i class="fas fa-sync-alt" [class.fa-spin]="loading"></i>
+            </button>
+        </div>
+
+        <!-- the countdown -->
+        <ng-container *ngIf="hero.at">
+            <div class="sr-clock" role="timer" [attr.aria-label]="'Next run ' + hero.day + ' at ' + hero.time">
+                <ng-container *ngIf="hero.parts.days">
+                    <span class="sr-unit"><b>{{ hero.parts.days }}</b><i>{{ hero.parts.days === 1 ? 'day' : 'days' }}</i></span>
+                    <span class="sr-colon"></span>
+                </ng-container>
+                <span class="sr-unit"><b>{{ hero.parts.hours }}</b><i>hours</i></span>
+                <span class="sr-colon">:</span>
+                <span class="sr-unit"><b>{{ hero.parts.minutes }}</b><i>min</i></span>
+                <span class="sr-colon">:</span>
+                <span class="sr-unit sr-unit--seconds"><b>{{ hero.parts.seconds }}</b><i>sec</i></span>
+            </div>
+
+            <div class="sr-when">
+                <span class="sr-when-main"><i class="far fa-calendar-alt"></i>{{ hero.day }} <span class="sr-sep">·</span> {{ hero.time }}</span>
+                <span *ngIf="hero.zoneTime" class="sr-when-zone" pTooltip="The same moment on the clock of the time zone of the interval" tooltipPosition="top">
+                    <i class="fas fa-globe"></i>{{ hero.zoneTime }} in {{ hero.timeZone }}
+                </span>
+                <span class="sr-when-by" pTooltip="The interval which starts this run" tooltipPosition="top">
+                    <span class="g-seq">{{ hero.cardIndex }}</span>{{ hero.label }}
+                </span>
+            </div>
+
+            <div class="sr-progress" pTooltip="Time gone since the run before this one" tooltipPosition="bottom"><i [style.width.%]="hero.progress"></i></div>
+        </ng-container>
+
+        <!-- nothing to count to -->
+        <div class="sr-hero-empty" *ngIf="!hero.at && !errorMessage">
+            <ng-container *ngIf="!info && loading"><i class="fas fa-circle-notch fa-spin"></i> Reading the schedule…</ng-container>
+            <ng-container *ngIf="info || !loading" [ngSwitch]="hero.state">
+                <ng-container *ngSwitchCase="'noInterval'"><i class="fas fa-plus-circle"></i> Add an interval to see when this scheduler runs.</ng-container>
+                <ng-container *ngSwitchCase="'allOff'"><i class="fas fa-pause-circle"></i> Every interval is switched off, so nothing starts a run.</ng-container>
+                <ng-container *ngSwitchCase="'invalid'"><i class="fas fa-exclamation-triangle"></i> The intervals which are switched on can not be evaluated, see below.</ng-container>
+            </ng-container>
+        </div>
+
+        <!-- the last request failed : what was read before stays on screen, with this under it -->
+        <div class="sr-alert" *ngIf="errorMessage">
+            <i class="fas fa-exclamation-triangle"></i> {{ errorMessage }}
+            <button type="button" class="sr-link" (click)="refresh()">Try again</button>
+        </div>
+    </section>
+
+    <div class="sr-cols" *ngIf="info || !errorMessage" [class.sr-cols--many]="cards.length > 1">
+        <!-- ══════════════ upcoming runs ══════════════ -->
+        <section class="sr-col sr-col--upcoming">
+            <div class="sr-sub">
+                <span><i class="far fa-clock"></i>Upcoming runs</span>
+                <span class="sr-sub-note" *ngIf="cards.length">next {{ showRuns }} of each interval · your local time</span>
+            </div>
+
+            <div class="sr-empty" *ngIf="!cards.length">
+                <ng-container *ngIf="loading && !info">Reading the schedule…</ng-container>
+                <ng-container *ngIf="!(loading && !info)">No interval yet.</ng-container>
+            </div>
+
+            <div class="sr-cards">
+                <div class="sr-card" *ngFor="let card of cards; trackBy: cardTrackBy" [class.is-off]="!card.active" [class.is-invalid]="!card.valid">
+                    <div class="sr-card-head">
+                        <span class="g-seq" [class.g-seq--off]="!card.active">{{ card.index }}</span>
+                        <span class="sr-card-name" [title]="card.label">{{ card.label }}</span>
+                        <span *ngIf="!card.active" class="g-chip g-chip--muted" tooltipPosition="top"
+                              pTooltip="This interval is switched off : it does not start a run. These are the times it would run at."><i class="fas fa-pause"></i>Off</span>
+                        <span class="sr-card-zone" [title]="card.timeZone + ' ' + card.offset"><i class="fas fa-globe"></i>{{ card.timeZone }}<small *ngIf="card.offset">{{ card.offset }}</small></span>
+                    </div>
+                    <div class="sr-card-meta">
+                        <code [title]="'Cron expression : ' + card.cron">{{ card.cron }}</code>
+                        <span *ngIf="card.cadence" class="sr-cadence"><i class="fas fa-redo-alt"></i>{{ card.cadence }}</span>
+                    </div>
+
+                    <div class="sr-card-error" *ngIf="!card.valid">
+                        <i class="fas fa-exclamation-triangle"></i> {{ card.error || 'This cron expression is not valid.' }}
+                    </div>
+
+                    <ol class="sr-runs" *ngIf="card.valid">
+                        <li class="sr-run" *ngFor="let row of card.rows; let i = index; trackBy: rowTrackBy" [class.is-next]="row.isNext">
+                            <span class="sr-run-n">{{ i + 1 }}</span>
+                            <span class="sr-run-day">{{ row.day }}</span>
+                            <span class="sr-run-time" [title]="row.zoneTime ? row.zoneTime + ' in ' + card.timeZone : ''">{{ row.time }}</span>
+                            <span class="sr-run-rel">{{ row.relative }}</span>
+                        </li>
+                    </ol>
+                </div>
+            </div>
+        </section>
+
+        <!-- ══════════════ recent runs ══════════════ -->
+        <section class="sr-col sr-col--recent">
+            <div class="sr-sub">
+                <span><i class="fas fa-history"></i>Recent runs</span>
+                <span class="sr-sub-right">
+                    <span class="sr-sub-note" *ngIf="recent.length">
+                        last {{ recent.length }}<ng-container *ngIf="failedCount"> · <b class="sr-bad">{{ failedCount }} failed</b></ng-container>
+                    </span>
+                    <!-- only there while the log profile saves the logs of this scheduler -->
+                    <app-log-link *ngIf="schedulerId && name" kind="SCHEDULER" [name]="name" label="Logs"
+                                  tooltip="Open the logs of this scheduler in the Log Explorer, in a new tab"></app-log-link>
+                </span>
+            </div>
+
+            <div class="sr-list">
+                <!-- a run which is going on right now -->
+                <div class="sr-past sr-past--now" *ngFor="let run of inProgress; trackBy: rowTrackBy">
+                    <span class="sr-past-icon"><i class="fas fa-circle-notch fa-spin"></i></span>
+                    <span class="sr-past-main">
+                        <span class="sr-past-when">Running now</span>
+                        <span class="sr-past-note" [title]="run.server || ''">started {{ run.time }}<ng-container *ngIf="run.label"> · {{ run.label }}</ng-container></span>
+                        <span class="sr-past-where" *ngIf="run.where" [title]="run.server || ''"><i class="fas fa-server"></i>{{ run.where }}</span>
+                    </span>
+                    <span class="sr-past-dur" pTooltip="Time elapsed" tooltipPosition="left">{{ run.elapsed }}</span>
+                </div>
+
+                <div class="sr-past" *ngFor="let run of recentRows; trackBy: rowTrackBy" [class.is-failed]="!run.success">
+                    <span class="sr-past-icon" [pTooltip]="run.success ? 'The run went well' : 'The run failed'" tooltipPosition="right">
+                        <i class="fas" [ngClass]="run.success ? 'fa-check-circle' : 'fa-times-circle'"></i>
+                    </span>
+                    <span class="sr-past-main">
+                        <span class="sr-past-when">{{ run.day }} <span class="sr-sep">·</span> {{ run.time }}</span>
+                        <span class="sr-past-note" *ngIf="run.success" [title]="run.server ? 'Ran on ' + run.server : ''">{{ run.ago }}<ng-container *ngIf="run.label"> · {{ run.label }}</ng-container></span>
+                        <span class="sr-past-note sr-past-note--error" *ngIf="!run.success" [title]="run.errorMessage">{{ run.ago }} · {{ run.errorMessage }}</span>
+                        <!-- a scheduler of every server : the server of the run, and its runner, on a line of their own -->
+                        <span class="sr-past-where" *ngIf="run.where" [title]="run.server ? 'Ran on ' + run.server : ''"><i class="fas fa-server"></i>{{ run.where }}</span>
+                    </span>
+                    <span class="sr-past-dur" pTooltip="How long the run took" tooltipPosition="left">{{ run.duration }}</span>
+                </div>
+
+                <div class="sr-empty" *ngIf="!recent.length && !inProgress.length">
+                    <ng-container *ngIf="!schedulerId">Nothing ran yet : this scheduler is not saved.</ng-container>
+                    <ng-container *ngIf="schedulerId && info?.isDevUserItem">Schedulers of a developer account are not started.</ng-container>
+                    <ng-container *ngIf="schedulerId && info && !info.isDevUserItem && !info.isActive">No run on record. The scheduler is switched off, so nothing starts one.</ng-container>
+                    <ng-container *ngIf="schedulerId && info && !info.isDevUserItem && info.isActive">No run on record yet. Runs are listed here from the next one on.</ng-container>
+                    <ng-container *ngIf="schedulerId && !info && loading">Reading the runs…</ng-container>
+                </div>
+
+                <button type="button" class="sr-link sr-more" *ngIf="recent.length > showRecent" (click)="toggleRecent()">
+                    <i class="fas" [ngClass]="showAllRecent ? 'fa-angle-up' : 'fa-angle-down'"></i>
+                    {{ showAllRecent ? 'Show fewer' : 'Show all ' + recent.length }}
+                </button>
+            </div>
+        </section>
+    </div>
+</div>

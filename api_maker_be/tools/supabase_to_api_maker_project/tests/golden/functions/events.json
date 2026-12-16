@@ -1,0 +1,5 @@
+{
+  "status": 200,
+  "text": "event: step\ndata: ready\n\nevent: step\ndata: steady\n\nevent: step\ndata: go\n\n",
+  "type": "text/event-stream"
+}

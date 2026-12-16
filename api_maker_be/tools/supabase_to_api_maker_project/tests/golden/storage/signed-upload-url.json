@@ -1,0 +1,8 @@
+{
+  "data": {
+    "path": "<team:rocket>/upload.txt",
+    "signedUrl": "<api>/storage/v1/object/upload/sign/attachments/<team:rocket>/upload.txt?token=<token>",
+    "token": "<volatile>"
+  },
+  "error": null
+}

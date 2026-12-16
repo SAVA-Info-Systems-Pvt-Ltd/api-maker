@@ -1,0 +1,137 @@
+<section class="nl" *ngIf="runtime" aria-label="Native process">
+    <div class="nl-head">
+        <span class="nl-title"><i class="fas fa-microchip"></i> Native process
+            <app-help-tip-c label="Help : native process">
+                Only for code marked <b>Run on native process</b> : it runs on the servers themselves, so it needs {{ language?.name || 'the language' }} there.
+                The sandboxes keep the image above. Each version is downloaded from <b>{{ language?.from }}</b>, checked against the checksum its publisher gives (when it gives one),
+                and installed on every server in <span class="nl-mono">__native_languages_installed</span> next to the server, for your account :
+                nothing else on the servers changes, and the versions of the other admins are left alone.
+            </app-help-tip-c>
+        </span>
+        <span class="nl-scope" pTooltip="Code with « Run on native process » on : custom APIs, hooks, schedulers, events… It runs on the servers themselves, not in a sandbox." tooltipPosition="top">runOnNativeProcess only</span>
+        <span class="nl-runs" *ngIf="language" data-test="native-runs-on">
+            Runs on <b>{{ usingLabel }}</b>
+        </span>
+        <span class="nl-head-tools">
+            <a href="https://docs.apimaker.dev/v4/docs/settings/sandboxSettings.html#native-languages" target="_blank"
+               pTooltip="How the languages of the native code work" tooltipPosition="left" aria-label="Documentation">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="nl-docs-logo" alt="Docs">
+            </a>
+            <span class="cursor-pointer" role="button" tabindex="0" (click)="load()" (keydown.enter)="load()" pTooltip="Ask the servers again" tooltipPosition="left" aria-label="Ask the servers again">
+                <i class="fas fa-sync-alt text-info fa-fw" [class.fa-spin]="loading"></i>
+            </span>
+        </span>
+    </div>
+
+    <div class="nl-empty" *ngIf="loading && !overview"><i class="fas fa-circle-notch fa-spin"></i> Asking the servers…</div>
+    <div class="nl-alert is-bad" *ngIf="loadError">
+        <i class="fas fa-exclamation-triangle"></i> {{ loadError }}
+        <button type="button" class="btn btn-sm btn-outline-secondary ml-auto" (click)="load()"><i class="fas fa-sync-alt fa-fw"></i> Try again</button>
+    </div>
+
+    <ng-container *ngIf="overview && language">
+        <div class="nl-notes" *ngIf="language.notes?.length">
+            <div class="nl-note" *ngFor="let note of language.notes"><i class="fas fa-info-circle"></i><span>{{ note }}</span></div>
+        </div>
+
+        <!-- What the native code runs on : the server's own program, or a version of the account -->
+        <div class="nl-choices" role="radiogroup" [attr.aria-label]="'What the native code of ' + language.name + ' runs on'">
+            <div class="nl-choice" role="radio" tabindex="0" [class.is-on]="!chosen.use" [attr.aria-checked]="!chosen.use"
+                 (click)="use('')" (keydown.enter)="use('')" (keydown.space)="use(''); $event.preventDefault()" data-test="native-choice-system">
+                <span class="nl-radio" aria-hidden="true"></span>
+                <span class="nl-choice-icon"><i class="fas fa-server"></i></span>
+                <div class="nl-choice-main">
+                    <div class="nl-choice-title">The server's own {{ language.name }}</div>
+                    <div class="nl-choice-sub">
+                        <span class="nl-server" *ngFor="let row of systemRows" [class.is-missing]="!row.said" [title]="row.program || ('No ' + language.program + ' on the PATH of ' + row.serverName)">
+                            <i class="fas" [ngClass]="row.said ? 'fa-check' : 'fa-times'"></i>
+                            <b>{{ row.serverName }}</b><span class="nl-here" *ngIf="row.isThisServer && systemRows.length > 1">this server</span>
+                            <span class="nl-mono">{{ row.said || ('no ' + language.program + ' on its PATH') }}</span>
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="nl-choice" *ngFor="let row of rows; trackBy: trackByVersion" role="radio" tabindex="0" [class.is-on]="chosen.use === row.version"
+                 [class.is-disabled]="!row.readyHere" [attr.aria-checked]="chosen.use === row.version" [attr.aria-disabled]="!row.readyHere"
+                 (click)="use(row.version)" (keydown.enter)="use(row.version)" (keydown.space)="use(row.version); $event.preventDefault()"
+                 [attr.data-test]="'native-choice-' + row.version">
+                <span class="nl-radio" aria-hidden="true"></span>
+                <app-code-logo class="nl-choice-icon" [name]="runtime" [size]="18"></app-code-logo>
+                <div class="nl-choice-main">
+                    <div class="nl-choice-title">
+                        {{ language.name }} <span class="nl-mono">{{ row.version }}</span>
+                        <span class="nl-tag" *ngFor="let tag of row.release?.tags">{{ tag }}</span>
+                        <span class="nl-tag is-star" *ngIf="row.release?.recommended" pTooltip="The newest release of the line the sandboxes run" tooltipPosition="top"><i class="fas fa-star"></i> recommended</span>
+                        <span class="nl-state" [attr.data-state]="row.ready ? 'ready' : row.failed ? 'failed' : 'installing'">
+                            <i class="fas" [ngClass]="row.ready ? 'fa-check' : row.failed ? 'fa-times' : 'fa-circle-notch fa-spin'"></i>
+                            {{ row.ready ? 'Ready on every server' : row.failed ? 'Failed' : (row.percent >= 0 ? 'Installing ' + row.percent + ' %' : 'Installing') }}
+                        </span>
+                    </div>
+                    <div class="nl-bar" *ngIf="row.installing && !row.failed" aria-hidden="true">
+                        <span [class.is-indeterminate]="row.percent < 0" [style.width.%]="row.percent < 0 ? 35 : row.percent"></span>
+                    </div>
+                    <div class="nl-choice-sub">
+                        <span class="nl-server" *ngFor="let state of row.servers; trackBy: trackByServer" [attr.data-state]="state.state" [title]="state.error || state.said || ''">
+                            <i class="fas" [ngClass]="{ 'fa-check': state.state === 'ready', 'fa-circle-notch fa-spin': state.state === 'installing', 'fa-times': state.state === 'failed', 'fa-clock': state.state === 'waiting' }"></i>
+                            <b>{{ state.serverName }}</b><span class="nl-here" *ngIf="state.isThisServer && row.servers.length > 1">this server</span>
+                            <span>{{ stageLabel(state) }}</span>
+                        </span>
+                    </div>
+                    <div class="nl-error" *ngFor="let state of row.servers" [hidden]="state.state !== 'failed'">
+                        <b>{{ state.serverName }} :</b> {{ state.error }}
+                    </div>
+                </div>
+                <div class="nl-choice-tools" (click)="$event.stopPropagation()">
+                    <button type="button" class="btn btn-sm btn-outline-warning" *ngIf="row.failed" (click)="retry(row.version)" [attr.aria-label]="'Try ' + row.version + ' again'">
+                        <i class="fas fa-redo-alt fa-fw"></i> Try again
+                    </button>
+                    <button type="button" class="g-action g-action--danger" (click)="remove(row.version)" [disabled]="saving" pTooltip="Remove from my versions" tooltipPosition="left"
+                            [attr.aria-label]="'Remove ' + row.version" data-test="native-remove">
+                        <i class="far fa-trash-alt fa-fw"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Install a version -->
+        <div class="nl-install">
+            <p-dropdown class="nl-pick" styleClass="w-100" panelStyleClass="nl-dd-panel" [options]="releaseChoices" optionLabel="label" optionValue="value"
+                        [(ngModel)]="pick" [placeholder]="releasesLoading ? 'Asking ' + language.from + '…' : 'Choose a version of ' + language.name"
+                        [filter]="releaseChoices.length > 8" filterBy="label" filterPlaceholder="Find a version" appendTo="body" scrollHeight="300px"
+                        emptyMessage="No release is listed" emptyFilterMessage="No such version" [ariaLabel]="'Version of ' + language.name + ' to install'"
+                        (onShow)="loadReleases()" (onFocus)="loadReleases()" [disabled]="atMost">
+                <ng-template let-choice pTemplate="item">
+                    <div class="nl-release">
+                        <span class="nl-mono nl-release-version">{{ choice.release.version }}</span>
+                        <span class="nl-tag" *ngFor="let tag of choice.release.tags">{{ tag }}</span>
+                        <span class="nl-tag is-star" *ngIf="choice.release.recommended"><i class="fas fa-star"></i></span>
+                        <span class="nl-release-note" *ngIf="choice.installed">installed</span>
+                        <span class="nl-release-size">{{ choice.release.estimated ? '~' : '' }}{{ size(choice.release.downloadBytes) }}</span>
+                        <span class="nl-release-date" *ngIf="choice.release.date">{{ choice.release.date }}</span>
+                    </div>
+                </ng-template>
+            </p-dropdown>
+            <button type="button" class="btn btn-sm btn-outline-success" (click)="install()" [disabled]="!pick || saving || atMost" data-test="native-install">
+                <i class="fas fa-fw" [ngClass]="saving ? 'fa-circle-notch fa-spin' : 'fa-download'"></i> Install
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" (click)="loadReleases(true)" [pTooltip]="'Ask ' + language.from + ' again'" tooltipPosition="left" aria-label="Ask the publisher again">
+                <i class="fas fa-sync-alt text-info fa-fw" [class.fa-spin]="releasesLoading"></i>
+            </button>
+        </div>
+        <div class="nl-alert is-bad" *ngIf="releasesError"><i class="fas fa-exclamation-triangle"></i> {{ releasesError }}</div>
+        <div class="nl-picked" *ngIf="pickedRelease as release">
+            <span><i class="fas fa-download"></i> {{ release.estimated ? 'About ' : '' }}{{ size(release.downloadBytes) }} to download, {{ release.estimated ? 'about ' : '' }}{{ size(release.diskBytes) }} on the disk of each server</span>
+            <span><i class="fas" [ngClass]="release.checksum ? 'fa-shield-alt' : 'fa-lock'"></i>
+                {{ release.checksum ? release.checksum + ' of ' + release.from + ' checked' : 'HTTPS only : published without checksums' }}</span>
+            <span><i class="fas fa-globe"></i> {{ release.from }}</span>
+            <span class="nl-picked-note" *ngIf="release.note">{{ release.note }}</span>
+        </div>
+        <div class="nl-foot">
+            <span *ngIf="folderHere" [title]="'Where the versions are on ' + folderHere.name + ' : ' + folderHere.folder"><i class="fas fa-folder"></i> <span class="nl-mono">{{ folderHere.short }}</span></span>
+            <span *ngIf="atMost">At most {{ overview.mostVersions }} versions of {{ language.name }} per account : remove one to install another.</span>
+            <span *ngIf="freeOnServers"><i class="fas fa-hdd"></i> {{ freeOnServers }}</span>
+            <span><i class="fas fa-box"></i> {{ language.packages }}.</span>
+        </div>
+    </ng-container>
+</section>

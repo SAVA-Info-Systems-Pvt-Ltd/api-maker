@@ -1,0 +1,2422 @@
+[
+ {
+  "method": "DELETE",
+  "url": "/api/custom-api/*"
+ },
+ {
+  "method": "GET",
+  "url": "/api/custom-api/*"
+ },
+ {
+  "method": "OPTIONS",
+  "url": "/api/custom-api/*"
+ },
+ {
+  "method": "POST",
+  "url": "/api/custom-api/*"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/custom-api/*"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/:id/:primaryKey"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/aggregate"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/array-operations"
+ },
+ {
+  "method": "POST",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/distinct/:field/:order"
+ },
+ {
+  "method": "GET",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/distinct/:field"
+ },
+ {
+  "method": "POST",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/distinct/:field"
+ },
+ {
+  "method": "GET",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/get-by-id/:id/:primaryKey"
+ },
+ {
+  "method": "GET",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/get-by-id/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/get-by-id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/master-save"
+ },
+ {
+  "method": "POST",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/query-stream"
+ },
+ {
+  "method": "POST",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/query"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/replace-by-id/:id/:primaryKey"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/replace-by-id/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/replace-by-id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/save-single-or-multiple"
+ },
+ {
+  "method": "GET",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/stream"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/update-by-id/:id/:primaryKey"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/update-by-id/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/update-by-id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection/update-many"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection"
+ },
+ {
+  "method": "GET",
+  "url": "/api/gen/:apiPath/:instanceName/:database/:collection"
+ },
+ {
+  "method": "POST",
+  "url": "/api/local-run/git/branches"
+ },
+ {
+  "method": "POST",
+  "url": "/api/local-run/git/commit"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/local-run/git"
+ },
+ {
+  "method": "GET",
+  "url": "/api/local-run/git"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/local-run/git"
+ },
+ {
+  "method": "GET",
+  "url": "/api/local-run/info"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/local-run/instances/:name"
+ },
+ {
+  "method": "GET",
+  "url": "/api/local-run/instances"
+ },
+ {
+  "method": "POST",
+  "url": "/api/local-run/instances"
+ },
+ {
+  "method": "GET",
+  "url": "/api/local-run/local-client"
+ },
+ {
+  "method": "GET",
+  "url": "/api/local-run/sync-token"
+ },
+ {
+  "method": "POST",
+  "url": "/api/local-run/sync-token"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/:id/:primaryKey"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/aggregate"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/array-operations"
+ },
+ {
+  "method": "POST",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/distinct/:field/:order"
+ },
+ {
+  "method": "GET",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/distinct/:field"
+ },
+ {
+  "method": "POST",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/distinct/:field"
+ },
+ {
+  "method": "GET",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/get-by-id/:id/:primaryKey"
+ },
+ {
+  "method": "GET",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/get-by-id/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/get-by-id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/master-save"
+ },
+ {
+  "method": "POST",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/query-stream"
+ },
+ {
+  "method": "POST",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/query"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/replace-by-id/:id/:primaryKey"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/replace-by-id/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/replace-by-id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/save-single-or-multiple"
+ },
+ {
+  "method": "GET",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/stream"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/update-by-id/:id/:primaryKey"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/update-by-id/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/update-by-id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection/update-many"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection"
+ },
+ {
+  "method": "GET",
+  "url": "/api/schema/:apiPath/:instanceName/:database/:collection"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/admin-dashboards/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/admin-dashboards/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/admin-dashboards/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/admin-dashboards/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/admin-dashboards/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/admin-dashboards/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/admin-dashboards/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/admin-dashboards/distinct/:field/:order"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/admin-dashboards/get-admin-dashboard/:adminId"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/admin-dashboards/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/admin-dashboards/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/admin-dashboards"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/admin-dashboards"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/am-api-testing-states/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/am-api-testing-states/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-api-testing-states/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/am-api-testing-states/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-api-testing-states/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-api-testing-states/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-api-testing-states/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-api-testing-states/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-api-testing-states/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-api-testing-states/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-api-testing-states"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-api-testing-states"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-events/:apiPath/:amEvent/events-api-list-arr"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/am-events/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/am-events/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-events/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/am-events/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-events/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-events/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-events/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-events/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-events/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-events/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-events"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-events"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/:apiPath/action"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/:apiPath/auto-scan-run"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/:apiPath/auto-scan-status"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/:apiPath/export"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/:apiPath/preview"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/:apiPath/report"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/:apiPath/scan"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/:apiPath/settings"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/am-security-reports/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/am-security-reports/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-security-reports/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/am-security-reports/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-security-reports/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-security-reports"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-security-reports"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/am-system-logs/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/am-system-logs/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-system-logs/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/am-system-logs/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-system-logs/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-system-logs/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-system-logs/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-system-logs/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-system-logs/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-system-logs/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-system-logs"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-system-logs"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-test-cases/:apiPath/run/:runId/cancel"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/am-test-cases/:apiPath/run/last/coverage"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/am-test-cases/:apiPath/run/last"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-test-cases/:apiPath/run/last"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-test-cases/:apiPath/run"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-test-cases/:apiPath/test-all-selected-test-cases"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/am-test-cases/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/am-test-cases/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-test-cases/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/am-test-cases/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-test-cases/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-test-cases/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-test-cases/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-test-cases/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-test-cases/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-test-cases/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/am-test-cases"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/am-test-cases"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/api-users/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/api-users/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/api-users/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/api-users/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/api-users/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/api-users/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/api-users/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/api-users/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/api-users/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/api-users/query"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/api-users/token/is-server-ready-t"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/api-users/token/user-authorization-user-list"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/api-users"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/api-users"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/collection-hooks/:apiPath/collection-hooks-list-arr"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/collection-hooks/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/collection-hooks/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/collection-hooks/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/collection-hooks/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/collection-hooks/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/collection-hooks/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/collection-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/collection-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/collection-hooks/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/collection-hooks/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/collection-hooks"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/collection-hooks"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/database-hooks/:apiPath/database-hooks-list-arr"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/database-hooks/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/database-hooks/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/database-hooks/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/database-hooks/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/database-hooks/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/database-hooks/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/database-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/database-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/database-hooks/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/database-hooks/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/database-hooks"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/database-hooks"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/databases-migration/:apiPath/db-migration-scripts-list-arr"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/databases-migration/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/databases-migration/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/databases-migration/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/databases-migration/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/databases-migration/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/databases-migration/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/databases-migration/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/databases-migration/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/databases-migration/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/databases-migration/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/databases-migration"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/databases-migration"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/deploy/:apiPath/:deploymentURL"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/deployment-hooks/:apiPath/clear-list-of-recent-hits-from-ips"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/deployment-hooks/:apiPath/get-list-of-recent-hits-from-ips"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/deployment-hooks/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/deployment-hooks/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/deployment-hooks/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/deployment-hooks/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/deployment-hooks/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/deployment-hooks/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/deployment-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/deployment-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/deployment-hooks/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/deployment-hooks/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/deployment-hooks"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/deployment-hooks"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/engine-hooks/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/engine-hooks/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/engine-hooks/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/engine-hooks/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/engine-hooks/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/engine-hooks/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/engine-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/engine-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/engine-hooks/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/engine-hooks/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/engine-hooks"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/engine-hooks"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/engine-hooks/:apiPath/recent-calls"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/engine-hooks/:apiPath/clear-recent-calls"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/engine-update/:apiPath/:hookUrl"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/engine-update/:apiPath/:hookUrl"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/engine-update/:apiPath/:hookUrl/status"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/engine-update/:apiPath/:hookUrl/status"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/functions/:apiPath/custom-api-list-arr"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/functions/:apiPath/get-custom-apis-tree"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/functions/:apiPath/get-event-kendo-tree"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/functions/:apiPath/get-utility-class-kendo-tree"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/functions/:apiPath/get-ws-event-kendo-tree"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/functions/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/functions/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/functions/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/functions/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/functions/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/functions/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/functions/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/functions/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/functions/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/functions/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/functions"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/functions"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/git/:apiPath/commit-changes-to-branch"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/git/:apiPath/create-branch"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/git/:apiPath/delete-branch"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/git/:apiPath/get-git-branch-list"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/git/:apiPath/get-git-item-history"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/git/:apiPath/get-git-status"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/git/:apiPath/revert-git-changes"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/git/:apiPath/revert-git-item-to-version"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/git/:apiPath/sync-branch"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/groups/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/groups/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/groups/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/groups/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/groups/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/groups/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/groups/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/groups/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/groups/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/groups/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/groups"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/groups"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/instance-api-hooks/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/instance-api-hooks/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instance-api-hooks/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/instance-api-hooks/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-hooks/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-hooks/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instance-api-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-hooks/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-hooks/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instance-api-hooks"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-hooks"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-settings/:apiPath/get-instance-api-settings"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/instance-api-settings/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/instance-api-settings/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instance-api-settings/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/instance-api-settings/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-settings/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-settings/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instance-api-settings/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-settings/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-settings/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-settings/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instance-api-settings"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-api-settings"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-hooks/:apiPath/instance-hooks-list-arr"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/instance-hooks/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/instance-hooks/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instance-hooks/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/instance-hooks/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-hooks/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-hooks/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instance-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-hooks/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-hooks/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instance-hooks"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instance-hooks"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/:apiPath/:instanceName/:database/:collection/get-schema"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/instances/:apiPath/:instanceName/:database/collections/:collection"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/:instanceName/:database/collections"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/instances/:apiPath/:instanceName/:database/collections"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/:instanceName/databases"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/instances/:apiPath/clear-console-logs"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/clear-server-logs"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/compact-database"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/compact-instance"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/create-indexes"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/delete-auto-increment-key"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/deploy-api-maker"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/:apiPath/download-native-process-logs"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/drop-indexes"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-all-auto-increment"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-all-connected-servers"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-all-native-process-logs"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-all-schemas-tree"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-collections"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/:apiPath/get-connection-string-secret"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/:apiPath/get-console-logs"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-database-compact-stats"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-databases"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-diagram-image"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/:apiPath/get-full-system-information"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-generated-interface-code"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-index-fields"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-indexes"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-instance-compact-stats"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/get-table-count"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/instance-api-list"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/remove-database"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/restart-all-backend-processes"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/restart-all-sandbox"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/schemas"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/:apiPath/system-api-list"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/instances/:apiPath/update-auto-increment-key"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/instances/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/instances/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/instances/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/aggregate"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/cache/reset"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/execute-data-migration-script"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/generate-payload-for-api"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/get-default-api-values-for-ui"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/get-default-content"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/get-external-setup-status"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/get-redis-keys-tree"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/get-redis-value"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/query"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/redis-keys-delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/save-redis-keys"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/settings/backend-settings"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/settings/get-installed-packages-and-schemas"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances/summary-dashboard"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances/test-instance"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/instances/update-redis-keys"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/instances"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/instances"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/local-client-sync-tokens/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/local-client-sync-tokens/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/local-client-sync-tokens/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/local-client-sync-tokens/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/local-client-sync-tokens/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/local-client-sync-tokens/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/local-client-sync-tokens/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/local-client-sync-tokens/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/local-client-sync-tokens/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/local-client-sync-tokens/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/local-client-sync-tokens"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/local-client-sync-tokens"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/log-profile/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/log-profile/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/log-profile/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/log-profile/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/log-profile/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/log-profile/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/log-profile/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/log-profile/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/log-profile/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/log-profile/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/log-profile"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/log-profile"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/logs/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/logs/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/logs/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/logs/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/logs/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/logs/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/logs/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/logs/distinct/:field/:order"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/logs/explorer/detail/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/logs/explorer/export"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/logs/explorer/query"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/logs/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/logs/query"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/logs/user-logs/clear"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/logs"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/logs"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/mock/get-model-from-json"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/npm/search"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/postman/get-snippet"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/postman/language-list"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/process-initializers/:apiPath/process-initializers-list-arr"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/process-initializers/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/process-initializers/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/process-initializers/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/process-initializers/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/process-initializers/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/process-initializers/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/process-initializers/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/process-initializers/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/process-initializers/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/process-initializers/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/process-initializers"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/process-initializers"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/root-user-settings/get-root-user-settings"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/root-user-settings/operate-api-maker-using-api"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/root-user-settings/set-root-user-settings"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/root-user-settings/verify-root-user-settings"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schedulers/:apiPath/schedulers-list-arr"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/schedulers/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/schedulers/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/schedulers/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/schedulers/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schedulers/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schedulers/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/schedulers/cron/is-expression-valid"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/schedulers/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schedulers/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schedulers/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schedulers/query"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schedulers/run-info"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/schedulers"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schedulers"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/schemas/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/schemas/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/schemas/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/schemas/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schemas/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schemas/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/schemas/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schemas/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schemas/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schemas/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/schemas"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/schemas"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/secrets/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/secrets/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/secrets/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/secrets/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/secrets/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/secrets/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/secrets/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/secrets/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/secrets/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/secrets/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/secrets"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/secrets"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/system-api-hooks/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/system-api-hooks/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/system-api-hooks/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/system-api-hooks/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-hooks/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-hooks/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/system-api-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-hooks/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-hooks/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-hooks/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/system-api-hooks"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-hooks"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/system-api-settings/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/system-api-settings/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/system-api-settings/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/system-api-settings/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-settings/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-settings/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/system-api-settings/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-settings/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-settings/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-settings/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/system-api-settings"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/system-api-settings"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/token-generators/:apiPath/token-generators-api-list-arr"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/token-generators/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/token-generators/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/token-generators/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/token-generators/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/token-generators/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/token-generators/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/token-generators/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/token-generators/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/token-generators/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/token-generators/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/token-generators"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/token-generators"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/types/:adminUserId/db-interfaces"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/types/:adminUserId/get-common-types-from-be"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/types/:adminUserId/language-types"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/types/:adminUserId/settings-types"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/types/:adminUserId/utility-class-types"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/types/get-api-logs"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/types/get-default-dockerfile-base"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/types/get-default-dockerfile-extended-base"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/types/get-default-dockerfile"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/types/get-default-pnpm-workspace-yaml"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/users/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/users/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/users/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/users/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/captcha"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/users/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/distinct/:field/:order"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/users/get-user-info"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/login"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/mfa/confirm-totp"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/mfa/disable-totp"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/mfa/regenerate-recovery-codes"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/mfa/setup-totp"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/users/mfa/status"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/mfa/verify"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/query"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users/refresh-token"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/users/settings/get-settings"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/users"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/users"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/utility-classes/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/utility-classes/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/utility-classes/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/utility-classes/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/utility-classes/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/utility-classes/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/utility-classes/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/utility-classes/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/utility-classes/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/utility-classes/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/utility-classes"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/utility-classes"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/web-socket-events/:apiPath/get-ws-event-kendo-grid"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/web-socket-events/:apiPath/web-socket-user-can-connect-api-list"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/web-socket-events/:id/replace"
+ },
+ {
+  "method": "DELETE",
+  "url": "/api/sites/web-socket-events/:id"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/web-socket-events/:id"
+ },
+ {
+  "method": "PUT",
+  "url": "/api/sites/web-socket-events/:id"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/web-socket-events/aggregate"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/web-socket-events/count"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/web-socket-events/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/web-socket-events/distinct/:field/:order"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/web-socket-events/query/delete"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/web-socket-events/query"
+ },
+ {
+  "method": "GET",
+  "url": "/api/sites/web-socket-events"
+ },
+ {
+  "method": "POST",
+  "url": "/api/sites/web-socket-events"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/call-external-api"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/create-indexes"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/decrypt-data"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/drop-indexes"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/emit-event-ws"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/emit-event"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/encrypt-data"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/execute-plain-query"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/get-indexes"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/get-redis-key"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/get-secret-by-name"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/get-table-meta"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/hash-data"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/is-valid-connection-string"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/is-valid-data-for-custom-api"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/is-valid-data-for-table"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/remove-redis-key"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/reset-redis-cache-custom-apis"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/reset-redis-cache-db"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/reset-redis-cache-system-apis"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/set-redis-key"
+ },
+ {
+  "method": "POST",
+  "url": "/api/system-api/:apiPath/token"
+ },
+ {
+  "method": "GET",
+  "url": "/"
+ },
+ {
+  "method": "GET",
+  "url": "/index.html"
+ }
+]

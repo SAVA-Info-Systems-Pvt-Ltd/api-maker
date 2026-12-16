@@ -1,0 +1,179 @@
+<div class="card shadow-sm h-100">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/event.svg' | themeIcon" alt="Events" class="fa-fw mr-1"> Events</span>
+        <span *ngIf="rows.length" class="g-count" [class.g-count--selected]="selectedRows.length"
+              [pTooltip]="selectedRows.length ? selectedRows.length + ' of ' + rows.length + ' selected' : rows.length + ' events'" tooltipPosition="right">
+            {{ selectedRows.length ? selectedRows.length + '/' + rows.length : rows.length }}
+        </span>
+
+        <div class="float-right">
+            <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/apis-all/events/user-created-events-api.html" target="_blank">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="fa-fw ml-3 mr-1 mt-n1" style="font-size: 25px">
+            </a>
+        </div>
+
+        <span *ngIf="!isReadOnly">
+
+            <!-- secondary actions — three-dot menu keeps the header down to add / edit / delete -->
+            <span class="float-right ml-3 dropdown g-more">
+                <span class="cursor-pointer" data-toggle="dropdown" tooltipPosition="left" pTooltip="More Actions">
+                    <i class="fas fa-ellipsis-v text-light fa-fw"></i>
+                </span>
+                <div class="dropdown-menu dropdown-menu-right">
+                    <a class="dropdown-item" href="javascript:" *ngIf="rows.length" (click)="toggleTreeView()">
+                        <i class="fas fa-sitemap text-yellow fa-rotate-270"></i> Tree View
+                    </a>
+                    <a class="dropdown-item" href="javascript:" *ngIf="selectedRows.length" (click)="clone()">
+                        <i class="fas fa-copy text-warning"></i> Clone
+                    </a>
+                </div>
+            </span>
+
+            <!-- add -->
+            <span data-tour="event-add" (click)="add()" class="float-right cursor-pointer ml-3" pTooltip="Add New">
+                <i class="fas fa-plus text-success fa-fw"></i>
+            </span>
+
+            <!-- edit -->
+            <span (click)="edit()" *ngIf="selectedRows.length" class="float-right cursor-pointer ml-3" pTooltip="Edit">
+                <i class="fas fa-pencil-alt text-light fa-fw"></i>
+            </span>
+
+            <!-- permanent delete (single or bulk) -->
+            <span (click)="removePermanentDialog()" *ngIf="selectedRows.length >= 1" class="float-right cursor-pointer ml-3" tooltipPosition="left" [pTooltip]="selectedRows.length > 1 ? 'Permanent Delete (' + selectedRows.length + ' selected)' : 'Permanent Delete'">
+                <i class="far fa-trash-alt fa-fw text-danger"></i>
+            </span>
+
+        </span>
+        <span *ngIf="isDependentOnGroup" class="float-right cursor-pointer" pTooltip="All Events">
+            <p-checkbox [(ngModel)]="eventCenterS.group.apisRegex.allEvents" [binary]="true"></p-checkbox>
+        </span>
+
+        <!-- all checkbox log filter -->
+        <span *ngIf="isFilterLogTable" class="float-right cursor-pointer" pTooltip="All Events">
+            <p-checkbox [(ngModel)]="eventCenterS.filterInLog.apisRegex.allEvents" [binary]="true"></p-checkbox>
+        </span>
+
+    </div>
+    <div class="card-body p-0 h-100 overflow-hidden">
+        <div *ngIf="eventCenterS.group.apisRegex.allEvents || eventCenterS.filterInLog.apisRegex.allEvents">
+            <div class="g-note g-note--success">{{ constantsS.group.allAmEventsPermitted }}</div>
+        </div>
+        <div class="h-100" *ngIf="!(eventCenterS.group.apisRegex.allEvents || eventCenterS.filterInLog.apisRegex.allEvents)">
+
+            <p-table [selectionMode]="'multiple'"
+                     [metaKeySelection]="metaKeySelection"
+                     [(selection)]="selectedRows"
+                     [styleClass]="'p-datatable-striped events-grid-height g-table ' + (isFullView ? 'g-table--fixed' : '')"
+                     [tableStyle]="{ 'min-width': tableMinWidth }"
+                     [dataKey]="gridKey"
+                     [scrollable]="true"
+                     scrollHeight="flex"
+                     (selectionChange)="functionSelected()"
+                     (dblclick)="dblClickEvent()"
+                     [value]="rows">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th *ngIf="showCheckbox" style="width: 45px;">
+                            <p-tableHeaderCheckbox></p-tableHeaderCheckbox>
+                        </th>
+                        <th *ngIf="isFullView" class="g-col-index">#</th>
+                        <th>Name</th>
+                        <th *ngIf="isFullView" style="width: 150px;">Listeners</th>
+                        <th *ngIf="isFullView" style="width: 130px;">Trigger</th>
+                        <!-- run time & runs : sortable, the slowest / busiest first -->
+                        <th *ngIf="isLPM" class="g-lpm"></th>
+                        <!-- 84px : the log button, and the slot of the save button of a selected row -->
+                        <th style="width: 84px;" *ngIf="isFullView"></th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                    <tr [pSelectableRow]="dataItem">
+                        <td *ngIf="showCheckbox">
+                            <p-tableCheckbox [value]="dataItem" [pSelectableRow]="dataItem"></p-tableCheckbox>
+                        </td>
+                        <td *ngIf="isFullView" class="g-col-index">
+                            <span class="g-index">{{ rowIndex + 1 }}</span>
+                        </td>
+                        <td>
+                            <div class="g-cell">
+                                <span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span>
+                                <i *ngIf="dataItem.name" class="fas fa-copy fa-fw g-copy" (click)="copyValue($event, dataItem.name)" pTooltip="Copy name" tooltipPosition="top"></i>
+                                <!-- narrow picker panes have no Listeners column, so the count rides along with the name -->
+                                <span *ngIf="!isFullView" class="g-chips">
+                                    <span *ngIf="dataItem.eventListeners?.length" class="g-chip g-chip--violet"
+                                          [pTooltip]="dataItem.eventListeners.length + ' event listener(s)'" tooltipPosition="top">
+                                        <i class="fas fa-headphones"></i>{{ dataItem.eventListeners.length }}
+                                    </span>
+                                    <span *ngIf="!dataItem.eventListeners?.length" class="g-chip g-chip--muted" pTooltip="No event listeners yet" tooltipPosition="top">
+                                        <i class="fas fa-headphones"></i>0
+                                    </span>
+                                </span>
+                            </div>
+                        </td>
+
+                        <!-- an event with no listener fires into the void — call that out rather than printing 0 -->
+                        <td *ngIf="isFullView">
+                            <div class="g-cell g-meta">
+                                <span *ngIf="dataItem.eventListeners?.length" class="g-meta-item g-meta-item--hooks"
+                                      [pTooltip]="dataItem.eventListeners.length + ' event listener(s)'" tooltipPosition="top">
+                                    <i class="fas fa-headphones"></i>{{ dataItem.eventListeners.length }}
+                                </span>
+                                <span *ngIf="!dataItem.eventListeners?.length" class="g-chip g-chip--warn" pTooltip="This event has no listener — triggering it does nothing" tooltipPosition="top">
+                                    <i class="fas fa-headphones-alt"></i>None
+                                </span>
+                                <span *ngIf="nativeListenersMap[dataItem._id]" class="g-chip g-chip--danger"
+                                      [pTooltip]="nativeListenersMap[dataItem._id] + ' listener(s) run on the native process'" tooltipPosition="top">
+                                    <i class="fas fa-microchip"></i>Native
+                                </span>
+                            </div>
+                        </td>
+
+                        <td *ngIf="isFullView">
+                            <div class="g-cell">
+                                <span *ngIf="dataItem.isAutomaticallyTriggerOnApiHit" class="g-chip g-chip--info"
+                                      [pTooltip]="(dataItem.triggerOnApis?.length || 0) + ' API(s) trigger this event automatically'" tooltipPosition="top">
+                                    <i class="fas fa-bolt"></i>Auto · {{ dataItem.triggerOnApis?.length || 0 }}
+                                </span>
+                                <span *ngIf="!dataItem.isAutomaticallyTriggerOnApiHit" class="g-sub" pTooltip="Fired from code only" tooltipPosition="top">Manual</span>
+                            </div>
+                        </td>
+
+
+                        <td *ngIf="isLPM" class="g-lpm">
+                            <label *ngIf="selectedRows.indexOf(dataItem) >= 0" class="g-lpm-toggle"
+                                   pTooltip="Save this event's response in the log" tooltipPosition="left">
+                                <p-checkbox
+                                        label="Log Response"
+                                        (ngModelChange)="checkedChangeGridItem(dataItem)"
+                                        [(ngModel)]="dataItem.saveResponseInLog" [binary]="true"></p-checkbox>
+                            </label>
+                        </td>
+                        <td *ngIf="isFullView">
+                            <div class="g-actions g-actions--end">
+                                <app-log-link kind="EVENT" [name]="dataItem.name"></app-log-link>
+                                <span class="g-slot">
+                                    <button *ngIf="selectedRows.indexOf(dataItem) > -1" class="g-action g-action--success"
+                                            pTooltip="Save" tooltipPosition="left" (click)="eventManFormC.save(dataItem, $event)">
+                                        <i class="fas fa-save"></i>
+                                    </button>
+                                </span>
+                            </div>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td [attr.colspan]="emptyColSpan">
+                            <div class="g-empty">No events to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+            </p-table>
+
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+
+        </div>
+    </div>
+</div>
+<app-w-event-man-form #eventManFormC [id]="'idEventFormGrid'" [data]="data"></app-w-event-man-form>

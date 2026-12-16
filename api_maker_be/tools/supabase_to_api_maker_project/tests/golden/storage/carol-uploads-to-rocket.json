@@ -1,0 +1,10 @@
+{
+  "data": null,
+  "error": {
+    "code": "AccessDenied",
+    "message": "new row violates row-level security policy",
+    "name": "StorageApiError",
+    "status": 400,
+    "statusCode": "403"
+  }
+}

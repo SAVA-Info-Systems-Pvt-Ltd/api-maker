@@ -1,0 +1,31 @@
+<div class="cu" data-test="tour-curl-card">
+    <div class="cu-line" *ngFor="let line of lines; let at = index; trackBy: trackByTitle">
+        <div class="cu-line__top">
+            <span>{{ line.title }}</span>
+            <button type="button" class="cu-copy" [attr.aria-label]="'Copy : ' + line.title" (click)="copy(at)">
+                <i class="fas fa-fw" [class.fa-copy]="copied !== at" [class.fa-check]="copied === at"></i>
+            </button>
+        </div>
+        <code class="cu-code">{{ line.code }}</code>
+    </div>
+
+    <!-- The password : the step before sets it. The card says what the server sees, never the password. -->
+    <p class="cu-note" *ngIf="!password || (password.user && password.set)" data-test="tour-curl-password">
+        <i class="fas fa-check-circle fa-fw text-success" *ngIf="password?.set"></i>
+        Put the password you set in your Default secret, at <code>{{ passwordPath }}</code>, in place of YOUR_PASSWORD.
+    </p>
+    <p class="cu-note cu-note--warn" *ngIf="password?.user && !password?.set" data-test="tour-curl-no-password">
+        <i class="fas fa-exclamation-triangle fa-fw text-warning"></i>
+        No password yet. Open your Default secret and type one at <code>{{ passwordPath }}</code>. Save. Without it, the first line gets no token.
+    </p>
+    <p class="cu-note cu-note--warn" *ngIf="password && !password.user" data-test="tour-curl-no-user">
+        <i class="fas fa-exclamation-triangle fa-fw text-warning"></i>
+        This account has no API user named "default". Add one in API Users, or put the name of your own API user in the first line.
+    </p>
+
+    <!-- The same lines work in a tool for API testing : it reads curl. -->
+    <p class="cu-note" data-test="tour-curl-import">
+        <i class="fas fa-file-import fa-fw text-info"></i>
+        Use Postman, Insomnia or Bruno? Import a line as curl. In Postman : Import, then paste the line. The request is made for you.
+    </p>
+</div>

@@ -1,0 +1,246 @@
+<div aria-hidden="true" class="modal" id="idMfaSettingsForm" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span><i class="fas fa-user-shield text-light fa-fw mr-1"></i> My Security</span>
+                <button aria-label="Close" class="close" type="button" (click)="hideModal()">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body mfa-set__body">
+
+                <!-- ===== Freshly minted recovery codes — shown once, blocks everything else ===== -->
+                <ng-container *ngIf="recoveryCodes">
+                    <div class="mfa-set__warn">
+                        <i class="fas fa-exclamation-triangle fa-fw"></i>
+                        <span>
+                            These codes are shown <strong>once</strong> and cannot be retrieved later.
+                            Save them somewhere you can reach without this account.
+                        </span>
+                    </div>
+
+                    <div class="mfa-set__codes">
+                        <span *ngFor="let code of recoveryCodes; let i = index" class="mfa-set__code">
+                            <span class="mfa-set__code-no">{{ i + 1 }}</span>{{ code }}
+                        </span>
+                    </div>
+
+                    <div class="mfa-set__code-actions">
+                        <button type="button" class="btn btn-outline-info btn-sm" (click)="copyRecoveryCodes()">
+                            <i class="fas fa-copy fa-fw"></i> Copy
+                        </button>
+                        <button type="button" class="btn btn-outline-info btn-sm" (click)="downloadRecoveryCodes()">
+                            <i class="fas fa-download fa-fw"></i> Download
+                        </button>
+                        <button type="button" class="btn btn-success btn-sm" (click)="dismissRecoveryCodes()">
+                            <i class="fas fa-check fa-fw"></i> I've saved them
+                        </button>
+                    </div>
+                </ng-container>
+
+                <ng-container *ngIf="!recoveryCodes && status">
+
+                    <!-- ===== Where this account stands right now ===== -->
+                    <div class="mfa-set__posture" [ngClass]="'mfa-set__posture--' + postureLevel">
+                        <i class="fas fa-fw" [ngClass]="postureIcon"></i>
+                        <div>
+                            <div class="mfa-set__posture-title">{{ postureTitle }}</div>
+                            <div class="mfa-set__posture-sub">{{ postureSub }}</div>
+                        </div>
+                    </div>
+
+                    <!-- ===== What this deployment requires ===== -->
+                    <div class="mfa-set__section">
+                        <div class="mfa-set__title">
+                            <span class="mfa-set__ico"><i class="fas fa-gavel"></i></span>
+                            <span>Sign-in policy</span>
+                            <span class="mfa-set__title-note">Set by your root user — shown here read only</span>
+                        </div>
+
+                        <div class="mfa-set__policy">
+                            <div class="mfa-set__policy-row">
+                                <i class="fas fa-fw" [ngClass]="status.totpEnforced ? 'fa-mobile-alt text-success' : 'fa-mobile-alt mfa-set__ico-off'"></i>
+                                <div class="mfa-set__policy-body">
+                                    <div class="mfa-set__policy-name">Authenticator app at login</div>
+                                    <div class="mfa-set__policy-why">{{ totpPolicyNote }}</div>
+                                </div>
+                                <span class="mfa-set__pill" [class.mfa-set__pill--on]="status.totpEnforced">
+                                    {{ status.totpEnforced ? 'On' : 'Off' }}
+                                </span>
+                            </div>
+                            <div class="mfa-set__policy-row">
+                                <i class="fas fa-fw" [ngClass]="status.recoveryCodesEnabled ? 'fa-key text-success' : 'fa-key mfa-set__ico-off'"></i>
+                                <div class="mfa-set__policy-body">
+                                    <div class="mfa-set__policy-name">Recovery codes</div>
+                                    <div class="mfa-set__policy-why">{{ recoveryCodesPolicyNote }}</div>
+                                </div>
+                                <span class="mfa-set__pill" [class.mfa-set__pill--on]="status.recoveryCodesEnabled">
+                                    {{ status.recoveryCodesEnabled ? 'On' : 'Off' }}
+                                </span>
+                            </div>
+                        </div>
+
+                    </div>
+
+                    <!-- ===== Authenticator app ===== -->
+                    <div class="mfa-set__section">
+                        <div class="mfa-set__title">
+                            <span class="mfa-set__ico"><i class="fas fa-mobile-alt"></i></span>
+                            <span>Authenticator app</span>
+                            <span class="mfa-set__pill mfa-set__pill--trail" [class.mfa-set__pill--on]="status.totpEnabled">
+                                {{ status.totpEnabled ? 'Linked' : 'Not linked' }}
+                            </span>
+                        </div>
+
+                        <!-- linked -->
+                        <div *ngIf="status.totpEnabled && !totpSetup" class="mfa-set__state mfa-set__state--ok">
+                            <i class="fas fa-check-circle fa-fw text-success"></i>
+                            <div>
+                                <div class="mfa-set__state-title">Linked</div>
+                                <div class="mfa-set__state-sub">Connected on {{ status.totpConfirmedAt | date: 'dd MMM yyyy, HH:mm' }}</div>
+                            </div>
+                            <div class="mfa-set__state-actions">
+                                <button type="button" class="btn btn-outline-info btn-sm" (click)="startTotpSetup()" pTooltip="Move to a new phone or app" tooltipPosition="top">
+                                    <i class="fas fa-sync fa-fw"></i> Re-link
+                                </button>
+                                <button *ngIf="!status.totpEnforced" type="button" class="btn btn-outline-danger btn-sm" (click)="showDisableConfirm = !showDisableConfirm">
+                                    <i class="fas fa-unlink fa-fw"></i> Unlink
+                                </button>
+                            </div>
+                        </div>
+
+                        <div *ngIf="status.totpEnabled && status.totpEnforced && !totpSetup" class="mfa-set__hint">
+                            <i class="fas fa-lock fa-fw"></i>
+                            Your administrator requires an authenticator app, so it cannot be unlinked. Use "Re-link" if you changed device.
+                        </div>
+
+                        <!-- unlink confirmation -->
+                        <div *ngIf="showDisableConfirm && !totpSetup" class="mfa-set__confirm">
+                            <div class="mfa-set__confirm-text">Enter a current code from your authenticator app to confirm.</div>
+                            <div class="mfa-set__confirm-row">
+                                <input class="form-control form-control-sm mfa-set__code-input"
+                                       [(ngModel)]="disableCode" maxlength="10" placeholder="000000"
+                                       (keyup.enter)="disableTotp()" spellcheck="false" type="text"/>
+                                <button type="button" class="btn btn-danger btn-sm" (click)="disableTotp()" [disabled]="loading.action">
+                                    <i class="fas fa-unlink fa-fw"></i> Unlink
+                                </button>
+                                <button type="button" class="btn btn-secondary btn-sm" (click)="showDisableConfirm = false; disableCode = ''">
+                                    Cancel
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- not linked -->
+                        <div *ngIf="!status.totpEnabled && !totpSetup" class="mfa-set__state" [class.mfa-set__state--warn]="status.totpEnforced">
+                            <i class="fas fa-fw" [ngClass]="status.totpEnforced ? 'fa-exclamation-triangle text-warning' : 'fa-times-circle mfa-set__ico-off'"></i>
+                            <div>
+                                <div class="mfa-set__state-title">Not linked</div>
+                                <div class="mfa-set__state-sub">Codes from an app work offline and never depend on email delivery.</div>
+                            </div>
+                            <div class="mfa-set__state-actions">
+                                <button type="button" class="btn btn-primary btn-sm" (click)="startTotpSetup()" [disabled]="loading.action">
+                                    <i class="fas fa-plus fa-fw"></i> Set up
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- enrolment in progress -->
+                        <div *ngIf="totpSetup" class="mfa-set__enroll">
+                            <div class="mfa-set__steps">
+                                <div class="mfa-set__step">
+                                    <span class="mfa-set__step-no">1</span>
+                                    <span>Scan the square with Google&nbsp;Authenticator, Microsoft&nbsp;Authenticator, Authy or 1Password.</span>
+                                </div>
+                                <div class="mfa-set__step">
+                                    <span class="mfa-set__step-no">2</span>
+                                    <span>Type the 6&nbsp;digit code your app shows, then press Confirm.</span>
+                                </div>
+                            </div>
+
+                            <div class="mfa-set__qr-wrap">
+                                <div class="mfa-set__qr" [innerHTML]="totpQrSvg"></div>
+                            </div>
+
+                            <div class="text-center mb-2">
+                                <a href="javascript:" class="small" (click)="showTotpSecret = !showTotpSecret">
+                                    <i class="fas fa-fw" [ngClass]="showTotpSecret ? 'fa-chevron-up' : 'fa-chevron-down'"></i> Can't scan it?
+                                </a>
+                            </div>
+                            <div *ngIf="showTotpSecret" class="mfa-set__secret">
+                                <span class="mfa-set__secret-value">{{ formattedTotpSecret }}</span>
+                                <a href="javascript:" (click)="copyTotpSecret()" pTooltip="Copy secret"><i class="fas fa-copy fa-fw"></i></a>
+                            </div>
+
+                            <div class="mfa-set__confirm-row mfa-set__confirm-row--center mt-3">
+                                <input class="form-control form-control-sm mfa-set__code-input"
+                                       [(ngModel)]="totpCode" maxlength="10" placeholder="000000"
+                                       (keyup.enter)="confirmTotp()" spellcheck="false" autocomplete="one-time-code" type="text"/>
+                                <button type="button" class="btn btn-success btn-sm" (click)="confirmTotp()" [disabled]="!totpCode || loading.action">
+                                    <i class="fas fa-check fa-fw"></i> Confirm
+                                </button>
+                                <button type="button" class="btn btn-secondary btn-sm" (click)="cancelTotpSetup()">Cancel</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ===== Recovery codes ===== -->
+                    <div class="mfa-set__section" *ngIf="status.recoveryCodesEnabled">
+                        <div class="mfa-set__title">
+                            <span class="mfa-set__ico"><i class="fas fa-key"></i></span>
+                            <span>Recovery codes</span>
+                            <span class="mfa-set__pill mfa-set__pill--trail"
+                                  [class.mfa-set__pill--on]="status.recoveryCodesRemaining > 2"
+                                  [class.mfa-set__pill--warn]="isRecoveryLow"
+                                  [class.mfa-set__pill--bad]="hasNoRecoveryCodes">
+                                {{ status.recoveryCodesRemaining }} left
+                            </span>
+                        </div>
+
+                        <div class="mfa-set__state"
+                             [class.mfa-set__state--ok]="status.recoveryCodesRemaining > 2"
+                             [class.mfa-set__state--warn]="isRecoveryLow"
+                             [class.mfa-set__state--bad]="hasNoRecoveryCodes">
+                            <i class="fas fa-fw"
+                               [ngClass]="{
+                                   'fa-check-circle text-success': status.recoveryCodesRemaining > 2,
+                                   'fa-exclamation-triangle text-warning': isRecoveryLow,
+                                   'fa-times-circle text-danger': hasNoRecoveryCodes
+                               }"></i>
+                            <div>
+                                <div class="mfa-set__state-title">
+                                    <span *ngIf="hasNoRecoveryCodes">No recovery codes</span>
+                                    <span *ngIf="!hasNoRecoveryCodes">{{ status.recoveryCodesRemaining }} code{{ status.recoveryCodesRemaining === 1 ? '' : 's' }} remaining</span>
+                                </div>
+                                <div class="mfa-set__state-sub">
+                                    <span *ngIf="status.recoveryCodesGeneratedAt">Generated {{ status.recoveryCodesGeneratedAt | date: 'dd MMM yyyy, HH:mm' }}. </span>
+                                    <span *ngIf="hasNoRecoveryCodes">Generate a set so a lost phone or a broken inbox cannot lock you out.</span>
+                                    <span *ngIf="isRecoveryLow">You are running low — generate a new set before you run out.</span>
+                                </div>
+                            </div>
+                            <div class="mfa-set__state-actions">
+                                <button type="button" class="btn btn-sm"
+                                        [ngClass]="hasNoRecoveryCodes || isRecoveryLow ? 'btn-primary' : 'btn-outline-info'"
+                                        (click)="regenerateRecoveryCodes()" [disabled]="loading.action">
+                                    <i class="fas fa-redo fa-fw"></i> {{ hasNoRecoveryCodes ? 'Generate' : 'Regenerate' }}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="mfa-set__hint">
+                            <i class="fas fa-info-circle fa-fw"></i>
+                            Regenerating replaces every existing code. Each code works once, and they are the only way in
+                            when your authenticator app is unavailable.
+                        </div>
+                    </div>
+
+                </ng-container>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-sm btn-secondary" type="button" (click)="hideModal()">
+                    <i class="fas fa-times text-danger fa-fw"></i> Close
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.form || loading.action" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

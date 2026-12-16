@@ -1,0 +1,169 @@
+<div class="mk">
+
+    <!-- ── No mock yet : what a mock is, and mocks to start from ── -->
+    <div class="mk-start" *ngIf="!drafts.length">
+        <div class="mk-start-icon"><i class="fas fa-theater-masks"></i></div>
+        <div class="mk-start-title">No mock yet</div>
+        <div class="mk-start-text">A mock answers a <code>g.sys</code> call of the test with your data, so the test never reaches the database, the cache or the web. Start from one of these :</div>
+        <div class="mk-templates">
+            <button type="button" class="mk-template" *ngFor="let template of templates" (click)="addFromTemplate(template)">
+                <span class="mk-template-icon"><i [class]="template.icon"></i></span>
+                <span class="mk-template-text"><b>{{ template.title }}</b><code>{{ methodOf(template.method)?.short }}</code></span>
+            </button>
+        </div>
+        <button type="button" class="mk-btn" (click)="addBlank()"><i class="fas fa-plus"></i> Blank mock</button>
+        <div class="mk-start-note"><i class="fas fa-code"></i> Mocks can also be written next to a test, in its code (<code>mocks: [...]</code>) : those are tried first.</div>
+    </div>
+
+    <ng-container *ngIf="drafts.length">
+
+        <!-- ── Left : the mocks, in the order the sandbox tries them ── -->
+        <aside class="mk-list">
+            <div class="mk-list-head">
+                <span class="mk-list-title">{{ drafts.length }} mock{{ drafts.length === 1 ? '' : 's' }}</span>
+                <span class="mk-list-sub" pTooltip="For every g.sys call of the test, the sandbox tries the mocks from the top : the first one whose call and arguments match answers, the real API runs when none does. Mocks written in the code of a test are tried before these."
+                      tooltipPosition="bottom" tooltipStyleClass="mk-tooltip">tried from the top <i class="far fa-question-circle"></i></span>
+                <button type="button" class="mk-btn mk-btn--primary" (click)="addBlank()"><i class="fas fa-plus"></i> Add</button>
+            </div>
+            <div class="mk-cards" aria-label="Mocks of the test case">
+                <div class="mk-card" *ngFor="let view of views; trackBy: trackByDraft" tabindex="0"
+                     [attr.aria-current]="view.draft === selected ? 'true' : null" [class.on]="view.draft === selected" [class.bad]="!!view.error" [class.warn]="!view.error && !!view.warning"
+                     (click)="select(view.draft)" (keydown.enter)="select(view.draft)">
+                    <span class="mk-card-n">{{ view.index + 1 }}</span>
+                    <span class="mk-card-body">
+                        <span class="mk-card-method" [class.none]="!view.method"><i [class]="view.icon"></i>{{ view.method?.short || 'Pick a call' }}</span>
+                        <span class="mk-card-line" [title]="view.whenLine"><em>when</em>{{ view.whenLine }}</span>
+                        <span class="mk-card-line" [title]="view.returnLine"><em>{{ view.fails ? 'fails' : 'answers' }}</em><span class="mk-card-value">{{ view.answerLine }}</span><span class="mk-card-times" *ngIf="view.times">· {{ view.times }} call{{ view.times === 1 ? '' : 's' }}</span></span>
+                    </span>
+                    <span class="mk-card-side">
+                        <i class="fas fa-exclamation-circle mk-flag bad" *ngIf="view.error" [pTooltip]="view.error" tooltipPosition="right" tooltipStyleClass="mk-tooltip"></i>
+                        <i class="fas fa-exclamation-triangle mk-flag warn" *ngIf="!view.error && view.warning" [pTooltip]="view.warning" tooltipPosition="right" tooltipStyleClass="mk-tooltip"></i>
+                        <span class="mk-card-move">
+                            <button type="button" (click)="move(view.index, -1, $event)" [disabled]="view.index === 0" aria-label="Try it earlier" pTooltip="Try it earlier" tooltipPosition="right"><i class="fas fa-arrow-up"></i></button>
+                            <button type="button" (click)="move(view.index, 1, $event)" [disabled]="view.index === drafts.length - 1" aria-label="Try it later" pTooltip="Try it later" tooltipPosition="right"><i class="fas fa-arrow-down"></i></button>
+                        </span>
+                    </span>
+                </div>
+            </div>
+            <div class="mk-list-foot"><i class="fas fa-code"></i> Mocks written next to a test, in its code, are tried before these.</div>
+        </aside>
+
+        <!-- ── Right : the selected mock, read as a sentence ── -->
+        <section class="mk-edit" *ngIf="selectedView as view">
+            <header class="mk-edit-head">
+                <span class="mk-edit-title">Mock {{ view.index + 1 }}<small> of {{ drafts.length }}</small></span>
+                <button type="button" class="mk-btn" (click)="duplicate(view.draft)" pTooltip="A copy right below it, to answer other arguments" tooltipPosition="bottom"><i class="far fa-copy"></i> Duplicate</button>
+                <button type="button" class="mk-btn mk-btn--danger" (click)="remove(view.draft)"><i class="far fa-trash-alt"></i> Delete</button>
+            </header>
+
+            <div class="mk-edit-body">
+
+                <!-- an earlier mock answers every call this one would -->
+                <div class="mk-banner" *ngIf="view.hiddenBy !== null">
+                    <i class="fas fa-exclamation-triangle"></i>
+                    <span>This mock never answers : mock {{ view.hiddenBy + 1 }} answers the same calls first.</span>
+                    <button type="button" class="mk-btn" (click)="moveAbove(view.index, view.hiddenBy)"><i class="fas fa-level-up-alt"></i> Move above it</button>
+                </div>
+
+                <!-- 1 : the call -->
+                <div class="mk-step">
+                    <span class="mk-step-n">1</span>
+                    <div class="mk-step-main">
+                        <div class="mk-step-title">When the test calls</div>
+                        <p-dropdown [options]="groups" [group]="true" optionGroupLabel="label" optionGroupChildren="items" optionLabel="name" optionValue="id"
+                                    [ngModel]="view.draft.method" (ngModelChange)="setMethod(view.draft, $event)"
+                                    [filter]="true" filterBy="name" filterPlaceholder="getAll, hash, getKey…" placeholder="Pick the g.sys call to fake"
+                                    appendTo="body" styleClass="w-100 mk-method" panelStyleClass="mk-method-panel">
+                            <ng-template let-group pTemplate="group"><i [class]="group.icon"></i>{{ group.label }}</ng-template>
+                            <ng-template let-method pTemplate="item">
+                                <span class="mk-opt"><span class="mk-opt-name">{{ method.name }}</span><span class="mk-opt-args">({{ method.args.join(', ') }})</span></span>
+                            </ng-template>
+                        </p-dropdown>
+                        <div class="mk-chips" *ngIf="!view.method">
+                            <span class="mk-chips-k">Often faked :</span>
+                            <button type="button" class="mk-chip" *ngFor="let method of popular" (click)="setMethod(view.draft, method.id)">{{ method.short }}</button>
+                        </div>
+                        <div class="mk-sig" *ngIf="view.method">
+                            <code>{{ view.method.name }}({{ view.method.args.join(', ') }})</code><span *ngIf="view.method.returns"> answers {{ view.method.returns }}.</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2 : its arguments -->
+                <div class="mk-step">
+                    <span class="mk-step-n">2</span>
+                    <div class="mk-step-main">
+                        <div class="mk-step-title">with the arguments<small>optional, one condition per argument</small></div>
+                        <div class="mk-any" *ngIf="!view.args.length">
+                            <i class="fas fa-asterisk"></i>
+                            <span *ngIf="view.method">Any arguments : every call of <code>{{ view.method.short }}</code> gets this answer.</span>
+                            <span *ngIf="!view.method">Any arguments : every call gets this answer.</span>
+                        </div>
+                        <div class="mk-arg" *ngFor="let arg of view.args; let argIndex = index; trackBy: trackByArg">
+                            <div class="mk-arg-label"><span>{{ arg.ordinal }} argument</span><b [title]="arg.name">{{ arg.name }}</b></div>
+                            <div class="mk-arg-field">
+                                <textarea class="mk-input" [class.bad]="!!arg.problem" [(ngModel)]="arg.draft.text" (ngModelChange)="changed()" [rows]="rowsOf(arg.draft.text, 1, 6)"
+                                          wrap="off" spellcheck="false" autocomplete="off" [placeholder]="arg.placeholder" [attr.aria-label]="arg.ordinal + ' argument, ' + arg.name"></textarea>
+                                <div class="mk-note">
+                                    <span class="mk-type" [ngClass]="'t-' + arg.value.kind">{{ arg.typeLabel }}</span>
+                                    <span class="mk-note-text" [class.bad]="!!arg.problem" [class.warn]="!arg.problem && !!arg.warning">{{ arg.problem || arg.warning || arg.hint }}</span>
+                                </div>
+                            </div>
+                            <button type="button" class="mk-icon-btn" (click)="removeArg(view.draft, argIndex)" aria-label="Remove this condition" pTooltip="Remove this condition" tooltipPosition="left"><i class="fas fa-times"></i></button>
+                        </div>
+                        <button type="button" class="mk-add-arg" *ngIf="view.nextArg" (click)="addArg(view.draft)"><i class="fas fa-plus"></i> {{ view.nextArg }}</button>
+                    </div>
+                </div>
+
+                <!-- 3 : the answer, or the error the call fails with -->
+                <div class="mk-step">
+                    <span class="mk-step-n">3</span>
+                    <div class="mk-step-main">
+                        <div class="mk-step-title mk-step-title--kinds">
+                            <span class="mk-kinds" role="radiogroup" aria-label="What the call gives">
+                                <button type="button" class="mk-kind" role="radio" [attr.aria-checked]="!view.fails" [class.on]="!view.fails" (click)="setFails(view.draft, false)"><i class="fas fa-reply"></i> answer with</button>
+                                <button type="button" class="mk-kind" role="radio" [attr.aria-checked]="view.fails" [class.on]="view.fails" (click)="setFails(view.draft, true)"
+                                        pTooltip="The call fails as the API would : the code sees its errors. Tests what the code does when the database, the cache or the web fails." tooltipPosition="top" tooltipStyleClass="mk-tooltip"><i class="fas fa-bug"></i> fail with an error</button>
+                            </span>
+                        </div>
+                        <textarea class="mk-input mk-input--answer" [class.bad]="!!view.answerProblem" [(ngModel)]="view.draft.answer" (ngModelChange)="changed()" [rows]="rowsOf(view.draft.answer, 4, 14)"
+                                  wrap="off" spellcheck="false" autocomplete="off" [placeholder]="view.answerPlaceholder" aria-label="The answer of the call"></textarea>
+                        <div class="mk-note">
+                            <span class="mk-type" [ngClass]="'t-' + view.answer.kind">{{ view.answerType }}</span>
+                            <span class="mk-note-text" [class.bad]="!!view.answerProblem" [class.warn]="!view.answerProblem && !!view.answerWarning">{{ view.answerProblem || view.answerWarning || view.answerHint }}</span>
+                            <span class="mk-note-tools">
+                                <button type="button" class="mk-link" *ngIf="view.canFormat" (click)="format(view.draft)"><i class="fas fa-align-left"></i>Format</button>
+                                <button type="button" class="mk-link" *ngIf="view.method?.example && !view.fails" (click)="useExample(view.draft)" [pTooltip]="'An answer of the shape ' + view.method.short + ' gives'" tooltipPosition="top"><i class="far fa-lightbulb"></i>Example</button>
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 4 : how many calls -->
+                <div class="mk-step">
+                    <span class="mk-step-n">4</span>
+                    <div class="mk-step-main">
+                        <div class="mk-step-title">for<small>optional</small></div>
+                        <div class="mk-times">
+                            <input type="text" inputmode="numeric" class="mk-input mk-input--times" [class.bad]="!!view.timesProblem" [(ngModel)]="view.draft.times" (ngModelChange)="changed()"
+                                   placeholder="every" autocomplete="off" aria-label="How many calls the mock answers">
+                            <span>call{{ view.times === 1 ? '' : 's' }}</span>
+                        </div>
+                        <div class="mk-note">
+                            <span class="mk-note-text" [class.bad]="!!view.timesProblem">{{ view.timesProblem || (view.times
+                                ? 'It answers the first ' + (view.times === 1 ? 'call' : view.times + ' calls') + ' it matches, then the mocks below it (or the real API) answer : a retry, a first failure then a success.'
+                                : 'Empty : it answers every call it matches.') }}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- the same mock, written in the code of a test -->
+            <footer class="mk-code" *ngIf="view.code">
+                <span class="mk-code-k">In code</span>
+                <code class="mk-code-text" [title]="view.code">{{ view.code }}</code>
+                <button type="button" class="mk-icon-btn" (click)="copyCode(view)" aria-label="Copy the mock as code" pTooltip="Copy it, to paste into the mocks of a test" tooltipPosition="left"><i class="far fa-copy"></i></button>
+            </footer>
+        </section>
+    </ng-container>
+</div>

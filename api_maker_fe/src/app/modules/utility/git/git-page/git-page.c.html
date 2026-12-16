@@ -1,0 +1,470 @@
+<div class="gt-page">
+
+    <!-- ══════════════ The repository ══════════════ -->
+    <header class="gt-card gt-bar">
+        <span class="gt-bar-title">
+            <img [src]="'/assets/images/icons/git-integration.svg' | themeIcon" alt="" class="gt-bar-icon">
+            <span>Git Integration</span>
+        </span>
+
+        <ng-container *ngIf="isGitConfigured">
+            <a *ngIf="repo?.webUrl" class="gt-repo" [href]="repo.webUrl" target="_blank" rel="noopener"
+               [pTooltip]="'Open the repository on ' + repo.hostLabel" tooltipPosition="bottom">
+                <i [class]="repo.faIcon"></i>
+                <span class="gt-repo-host">{{ repo.host }}</span>
+                <span class="gt-repo-sep">/</span>
+                <span class="gt-repo-path">{{ repo.path }}</span>
+                <i class="fas fa-external-link-alt gt-repo-out"></i>
+            </a>
+            <span *ngIf="commitEmail" class="gt-fact gt-fact--bar"
+                  pTooltip="The email of the commits made from here. It is set in User info." tooltipPosition="bottom">
+                <i class="far fa-envelope"></i> {{ commitEmail }}
+            </span>
+        </ng-container>
+
+        <span class="gt-bar-tools">
+            <button *ngIf="lastError" type="button" class="gt-btn gt-btn--bad" (click)="viewError()">
+                <i class="fas fa-exclamation-circle"></i> View error
+            </button>
+            <button *ngIf="isGitConfigured" type="button" class="btn btn-sm btn-outline-secondary text-nowrap" (click)="openPullHistory()"
+                    pTooltip="Every pull of this account, with its log" tooltipPosition="bottom" data-test="git-pull-history">
+                <i class="fas fa-history text-info fa-fw"></i> Pull history
+            </button>
+            <button data-tour="git-settings" type="button" class="btn btn-sm btn-outline-secondary" (click)="openGitSettings()" aria-label="Git settings"
+                    pTooltip="Git URL and commit email (User info)" tooltipPosition="bottom">
+                <i class="fas fa-cog fa-fw"></i>
+            </button>
+            <a [href]="docsUrl" target="_blank" rel="noopener" class="gt-icon-btn" pTooltip="Documentation" tooltipPosition="left">
+                <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" alt="Docs" class="gt-docs-logo">
+            </a>
+        </span>
+    </header>
+
+    <!-- ══════════════ No repository yet ══════════════ -->
+    <section *ngIf="!isGitConfigured" class="gt-card gt-onboard">
+        <div class="gt-flow gt-flow--lg" aria-hidden="true">
+            <div class="gt-flow-node">
+                <span class="gt-flow-tile"><i class="fas fa-database"></i></span>
+                <b>Your project</b>
+                <small>in this account</small>
+            </div>
+            <div class="gt-flow-links">
+                <div class="gt-flow-link is-commit"><span>Commit</span><i></i></div>
+                <div class="gt-flow-link is-pull"><i></i><span>Pull</span></div>
+            </div>
+            <div class="gt-flow-node">
+                <span class="gt-flow-tile is-git"><i class="fas fa-code-branch"></i></span>
+                <b>Your repository</b>
+                <small>branch by branch</small>
+            </div>
+        </div>
+        <h2 class="gt-onboard-title">Keep this project in Git</h2>
+        <p class="gt-onboard-text">
+            All you build here is text : schemas, custom APIs, hooks, events, schedulers and settings. Connect your own repository to keep it there, branch by branch. Then pull it on any other server.
+        </p>
+        <div class="gt-steps">
+            <div class="gt-step"><b><span>1</span>Connect</b>Give the Git URL, its credentials and the email for commits. Do it in <b>User info</b>.</div>
+            <div class="gt-step"><b><span>2</span>Commit</b>See what changed. Compare it, or revert it. Then commit it to your branch with a message.</div>
+            <div class="gt-step"><b><span>3</span>Pull</b>Bring a branch into this server.</div>
+        </div>
+        <button type="button" class="gt-primary-btn gt-primary-btn--lg" (click)="openGitSettings()">
+            <i class="fas fa-link"></i> Connect a repository
+        </button>
+        <code class="gt-onboard-example">https://username:access_token&#64;github.com/username/example.git</code>
+    </section>
+
+    <div *ngIf="isGitConfigured" class="gt-body">
+
+        <!-- ══════════════ Left : branches ══════════════ -->
+        <div class="gt-side">
+
+            <section class="gt-card gt-branches">
+                <header class="gt-head">
+                    <span class="gt-head-title">
+                        <i class="fas fa-code-branch"></i>
+                        <span>Branches</span>
+                        <span class="gt-count" *ngIf="branchRows.length">{{ branchRows.length }}</span>
+                    </span>
+                    <span class="gt-tools">
+                        <button type="button" class="gt-icon-btn" (click)="reloadBranches()" [disabled]="loading.branches"
+                                aria-label="Reload the branches" pTooltip="Read the branches from the remote again" tooltipPosition="bottom">
+                            <i class="fas fa-sync-alt" [class.fa-spin]="loading.branches"></i>
+                        </button>
+                        <button data-tour="git-new-branch" type="button" class="gt-primary-btn" (click)="openNewBranch()" [disabled]="!branchList.length || newBranch.open || isBusy">
+                            <i class="fas fa-plus"></i> New branch
+                        </button>
+                    </span>
+                </header>
+
+                <!-- A new branch, made right here : its name, and the branch it starts from. -->
+                <form *ngIf="newBranch.open" class="gt-new" (ngSubmit)="createBranch()" autocomplete="off">
+                    <div class="gt-new-field">
+                        <label for="idGitNewBranchName">Name</label>
+                        <input #newBranchInput id="idGitNewBranchName" name="gitNewBranchName" type="text" class="form-control form-control-sm" spellcheck="false"
+                               placeholder="feature/my-change" [(ngModel)]="newBranch.name" (ngModelChange)="validateNewBranch()"
+                               [class.is-invalid]="!!newBranch.error" [disabled]="newBranch.saving">
+                    </div>
+                    <div class="gt-new-error" *ngIf="newBranch.error"><i class="fas fa-exclamation-circle"></i> {{ newBranch.error }}</div>
+                    <div class="gt-new-field">
+                        <label>From</label>
+                        <p-dropdown [options]="branchList" [(ngModel)]="newBranch.from" name="gitNewBranchFrom"
+                                    optionLabel="name" optionValue="value" filterBy="name" appendTo="body"
+                                    styleClass="w-100 p-input-filled" [filter]="true" [disabled]="newBranch.saving"></p-dropdown>
+                    </div>
+                    <div class="gt-new-preview" *ngIf="newBranch.name.trim() && !newBranch.error">
+                        <span class="from">{{ newBranch.from }}</span>
+                        <i class="fas fa-arrow-right"></i>
+                        <span class="to">{{ newBranch.name.trim() }}</span>
+                    </div>
+                    <div class="gt-new-foot">
+                        <label class="gt-check">
+                            <input type="checkbox" name="gitNewBranchSwitch" [(ngModel)]="newBranch.switchTo" [disabled]="newBranch.saving">
+                            <span>Work on it right away</span>
+                        </label>
+                        <button type="button" class="gt-btn" (click)="closeNewBranch()" [disabled]="newBranch.saving">Cancel</button>
+                        <button type="submit" class="gt-primary-btn" [disabled]="!canCreateBranch">
+                            <i class="fas" [ngClass]="newBranch.saving ? 'fa-circle-notch fa-spin' : 'fa-check'"></i> Create
+                        </button>
+                    </div>
+                </form>
+
+                <div class="gt-search" *ngIf="branchRows.length > 5">
+                    <i class="fas fa-search"></i>
+                    <input type="text" class="form-control form-control-sm" placeholder="Filter branches" aria-label="Filter branches" spellcheck="false"
+                           [(ngModel)]="branchFilter" (ngModelChange)="filterBranches()">
+                    <i class="fas fa-times-circle gt-search-clear" *ngIf="branchFilter" (click)="branchFilter = ''; filterBranches()"></i>
+                </div>
+
+                <div #branchListEl class="gt-branch-list">
+                    <!-- the first load -->
+                    <ng-container *ngIf="(loading.page || loading.branches) && !branchRows.length">
+                        <div class="br-skeleton" *ngFor="let width of [62, 44, 71, 38, 55]"><span></span><i [style.width.%]="width"></i></div>
+                    </ng-container>
+
+                    <!-- One row per branch. A click makes it the working branch : the one commits go to and pulls come from. -->
+                    <div class="br-rows" [class.is-locked]="isBusy">
+                        <div *ngFor="let row of visibleBranchRows; trackBy: trackByBranch" class="br-row"
+                             [class.is-working]="row.isWorking" [class.is-last-pulled]="row.isLastPulled"
+                             [class.is-saving]="switchingTo === row.name || deletingBranch === row.name"
+                             role="button" [attr.tabindex]="row.isWorking ? null : 0" [attr.aria-current]="row.isWorking ? 'true' : null"
+                             [attr.aria-label]="row.isWorking ? row.name + ', the working branch' : 'Work on the branch ' + row.name"
+                             (click)="switchBranch(row)" (keydown.enter)="switchBranch(row)" (keydown.space)="switchBranch(row); $event.preventDefault()">
+                            <span class="br-rail">
+                                <span class="br-node">
+                                    <i *ngIf="switchingTo === row.name || deletingBranch === row.name" class="fas fa-circle-notch fa-spin"></i>
+                                </span>
+                            </span>
+                            <span class="br-body">
+                                <span class="br-line">
+                                    <span class="br-name" [title]="row.name"><span class="br-prefix">{{ row.prefix }}</span>{{ row.leaf }}</span>
+                                    <span class="br-tags">
+                                        <span *ngIf="row.isNew" class="br-tag is-new">new</span>
+                                        <span *ngIf="row.isEnvironment" class="br-tag is-env"
+                                              pTooltip="An environment branch : Auto Increments are meant to be committed here" tooltipPosition="bottom">env</span>
+                                        <span *ngIf="row.isLastPulled" class="br-tag is-live"
+                                              pTooltip="The branch this account pulled last : what it runs now" tooltipPosition="bottom">last pulled</span>
+                                        <span *ngIf="row.isWorking" class="br-tag is-working"
+                                              pTooltip="Commits go to this branch and pulls come from it" tooltipPosition="bottom">working</span>
+                                    </span>
+                                    <span class="br-actions" (click)="onRowAction($event)" (keydown.enter)="onRowAction($event)" (keydown.space)="onRowAction($event)">
+                                        <a *ngIf="row.webUrl" class="gt-icon-btn" [href]="row.webUrl" target="_blank" rel="noopener"
+                                           [attr.aria-label]="'Open ' + row.name + ' on ' + repo.hostLabel"
+                                           [pTooltip]="'Open on ' + repo.hostLabel" tooltipPosition="bottom"><i class="fas fa-external-link-alt"></i></a>
+                                        <button type="button" class="gt-icon-btn" (click)="copyText(row.name, 'Branch name')"
+                                                [attr.aria-label]="'Copy the name ' + row.name" pTooltip="Copy the name" tooltipPosition="bottom"><i class="far fa-copy"></i></button>
+                                        <button type="button" class="gt-icon-btn" (click)="openNewBranch(row.name)" [disabled]="isBusy"
+                                                [attr.aria-label]="'New branch from ' + row.name" pTooltip="New branch from this one" tooltipPosition="bottom"><i class="fas fa-code-branch"></i></button>
+                                        <button type="button" class="gt-icon-btn danger" (click)="deleteBranch($event, row)" [disabled]="!!deletingBranch || isBusy"
+                                                [attr.aria-label]="'Delete the branch ' + row.name" pTooltip="Delete the branch" tooltipPosition="bottom"><i class="far fa-trash-alt"></i></button>
+                                    </span>
+                                </span>
+                                <span class="br-meta">
+                                    <span *ngIf="row.createdLabel" class="br-meta-item" [pTooltip]="row.createdTitle" tooltipPosition="bottom">
+                                        <i class="far fa-calendar-plus"></i> created {{ row.createdLabel }}
+                                    </span>
+                                    <span *ngIf="row.pulledLabel" class="br-meta-item" [pTooltip]="row.pulledTitle" tooltipPosition="bottom">
+                                        <i class="fas fa-cloud-download-alt"></i> pulled {{ row.pulledLabel }}
+                                    </span>
+                                    <span *ngIf="pullHistory && !row.pulledLabel" class="br-meta-item is-muted">never pulled here</span>
+                                </span>
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="gt-empty" *ngIf="!loading.page && !loading.branches && !branchRows.length && !branchesFailed">
+                        <div class="gt-empty-icon"><i class="fas fa-code-branch"></i></div>
+                        <div class="gt-empty-title">No branch on the remote yet</div>
+                        <div>Push a first commit to the repository from your machine, then reload the branches.</div>
+                    </div>
+                    <div class="gt-empty" *ngIf="!loading.page && !loading.branches && !branchRows.length && branchesFailed">
+                        <div class="gt-empty-icon is-bad"><i class="fas fa-unlink"></i></div>
+                        <div class="gt-empty-title">The branches could not be read</div>
+                        <div>Check the Git URL and its access token, then try again.</div>
+                        <div class="gt-empty-actions">
+                            <button type="button" class="gt-btn" (click)="openGitSettings()"><i class="fas fa-cog"></i> Git settings</button>
+                            <button type="button" class="gt-btn" (click)="reloadBranches()"><i class="fas fa-sync-alt"></i> Try again</button>
+                        </div>
+                    </div>
+                    <div class="gt-empty" *ngIf="branchRows.length && !visibleBranchRows.length">
+                        <div class="gt-empty-icon"><i class="fas fa-filter"></i></div>
+                        <div class="gt-empty-title">No branch matches “{{ branchFilter }}”</div>
+                        <a href="javascript:" (click)="branchFilter = ''; filterBranches()">Clear the filter</a>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- ══════════════ Right : the working branch ══════════════ -->
+        <div class="gt-main">
+
+            <section class="gt-card gt-hero">
+                <div class="gt-hero-main">
+                    <div class="gt-hero-label">Working branch</div>
+                    <div class="gt-hero-branch">
+                        <i class="fas fa-code-branch"></i>
+                        <span class="gt-hero-name" [class.is-empty]="!workingBranch" [title]="workingBranch">{{ workingBranch || (branchRows.length ? 'Pick a branch in the list' : 'No branch yet') }}</span>
+                        <button *ngIf="workingBranch" type="button" class="gt-icon-btn" (click)="copyText(workingBranch, 'Branch name')"
+                                aria-label="Copy the name of the working branch" pTooltip="Copy the name" tooltipPosition="bottom"><i class="far fa-copy"></i></button>
+                        <a *ngIf="workingBranchUrl" class="gt-icon-btn" [href]="workingBranchUrl" target="_blank" rel="noopener"
+                           aria-label="Open the working branch on the Git host" [pTooltip]="'Open on ' + repo.hostLabel" tooltipPosition="bottom"><i class="fas fa-external-link-alt"></i></a>
+                    </div>
+                    <div class="gt-hero-facts">
+                        <span class="gt-fact is-warn" *ngIf="workingBranchMissing">
+                            <i class="fas fa-exclamation-triangle"></i> Not on the remote any more : pick another branch
+                        </span>
+                        <span class="gt-fact" *ngIf="lastPulledBranch" [pTooltip]="lastPulledTitle" tooltipPosition="bottom">
+                            <i class="fas fa-cloud-download-alt"></i>
+                            <span>Last pulled <b>{{ lastPulledBranch === workingBranch ? 'this branch' : lastPulledBranch }}</b><ng-container *ngIf="lastPulledLabel"> · {{ lastPulledLabel }}</ng-container></span>
+                        </span>
+                        <span class="gt-fact" *ngIf="!lastPulledBranch">
+                            <i class="fas fa-cloud-download-alt"></i> Nothing pulled into this account yet
+                        </span>
+                        <!-- What went wrong last time stays one click away, once the live panel is closed. -->
+                        <button type="button" class="gt-fact is-bad is-action" *ngIf="pull.syncErrors && !pull.isVisible" (click)="viewSyncErrors()"
+                                pTooltip="What could not be written by the pull which failed" tooltipPosition="bottom">
+                            <i class="fas fa-exclamation-triangle"></i> Sync errors of the last pull
+                        </button>
+                        <button type="button" class="gt-fact is-bad is-action" *ngIf="lastPullFailedLabel && !pull.syncErrors && !pull.isVisible" (click)="openPullHistory()"
+                                pTooltip="Open the pull history to read its log" tooltipPosition="bottom">
+                            <i class="fas fa-exclamation-circle"></i> The last pull failed · {{ lastPullFailedLabel }}
+                        </button>
+                    </div>
+                </div>
+
+                <!-- A quiet commit graph in the room between the branch and its actions : it gives way first when the window narrows. -->
+                <div class="gt-hero-art" aria-hidden="true">
+                    <svg width="360" height="60" viewBox="0 0 360 60">
+                        <path class="lane" d="M0 44H360"/>
+                        <path class="lane is-branch" d="M70 44C98 44 96 16 124 16H236C264 16 262 44 290 44"/>
+                        <circle class="dot" cx="26" cy="44" r="4.5"/>
+                        <circle class="dot" cx="70" cy="44" r="4.5"/>
+                        <circle class="dot is-branch" cx="140" cy="16" r="4.5"/>
+                        <circle class="dot is-branch" cx="180" cy="16" r="4.5"/>
+                        <circle class="dot is-branch" cx="220" cy="16" r="4.5"/>
+                        <circle class="dot" cx="290" cy="44" r="4.5"/>
+                        <circle class="dot" cx="334" cy="44" r="4.5"/>
+                    </svg>
+                </div>
+
+                <div class="gt-hero-actions">
+                    <a *ngIf="pullRequestUrl" class="btn btn-sm btn-outline-secondary text-nowrap" [href]="pullRequestUrl" target="_blank" rel="noopener"
+                       [pTooltip]="'Open a pull request for this branch on ' + repo.hostLabel" tooltipPosition="bottom" data-test="git-pull-request">
+                        <i class="fas fa-code-branch text-info fa-fw"></i> Pull request <i class="fas fa-external-link-alt gt-btn-out"></i>
+                    </a>
+                    <button type="button" class="gt-btn gt-btn--info" (click)="loadStatus()" [disabled]="isBusy || !workingBranch"
+                            pTooltip="Compare the code of this account with the branch" tooltipPosition="bottom">
+                        <i class="fas fa-sync-alt" [class.fa-spin]="loading.status"></i> {{ hasStatus ? 'Refresh status' : 'Check status' }}
+                    </button>
+                    <span class="gt-split" data-gt-menu>
+                        <button data-tour="git-pull" type="button" class="gt-btn gt-btn--pull" (click)="confirmPull(EGitSyncMode.SYNC_ALL)" [disabled]="isBusy || !workingBranch"
+                                pTooltip="Replace the code of this account with the branch" tooltipPosition="bottom">
+                            <i class="fas fa-cloud-download-alt"></i> Pull
+                        </button>
+                        <button type="button" class="gt-btn gt-btn--pull gt-split-caret" (click)="toggleMenu('PULL', $event)" [disabled]="isBusy || !workingBranch"
+                                aria-label="More ways to pull" [attr.aria-expanded]="openMenu === 'PULL'">
+                            <i class="fas fa-caret-down"></i>
+                        </button>
+                        <div class="gt-menu gt-menu--right" *ngIf="openMenu === 'PULL'" role="menu">
+                            <button type="button" class="gt-menu-item" role="menuitem" (click)="confirmPull(EGitSyncMode.SYNC_WITHOUT_SECRET)">
+                                <b><i class="fas fa-user-secret"></i> Pull without secret</b>
+                                <span>For a repository made on another installation : the passwords of the API users can not be decrypted there, so they are read from your secret instead.</span>
+                            </button>
+                        </div>
+                    </span>
+                </div>
+            </section>
+
+            <!-- A pull, live : it takes the place of the changes until it is over. -->
+            <app-git-pull-panel *ngIf="pull.isVisible" (viewSyncErrors)="viewSyncErrors()"></app-git-pull-panel>
+
+            <section class="gt-card gt-changes" *ngIf="!pull.isVisible">
+                <header class="gt-head">
+                    <span class="gt-head-title">
+                        <i class="fas fa-layer-group"></i>
+                        <span>Changes</span>
+                        <span class="gt-count" *ngIf="hasStatus">{{ changesCount }}</span>
+                        <span class="gt-head-note" *ngIf="hasStatus">against <b>{{ statusBranch }}</b> · checked at {{ statusCheckedLabel }}</span>
+                    </span>
+                    <span class="gt-tools" *ngIf="hasStatus && changesCount">
+                        <button *ngIf="selectedRevertable.length" type="button" class="gt-btn gt-btn--warn" (click)="bulkRevert()"
+                                [pTooltip]="revertTooltip" tooltipPosition="bottom">
+                            <i class="fas fa-undo"></i> Revert {{ selectedRevertable.length }} selected
+                        </button>
+                        <button type="button" class="gt-icon-btn" (click)="viewUnifiedDiff()" aria-label="View all changes in one diff"
+                                pTooltip="View all changes in one diff" tooltipPosition="bottom"><i class="fas fa-file-code"></i></button>
+                        <button type="button" class="gt-icon-btn" (click)="expandAll()" aria-label="Expand all"
+                                pTooltip="Expand all" tooltipPosition="bottom"><i class="fas fa-expand-alt"></i></button>
+                        <button type="button" class="gt-icon-btn" (click)="collapseAll()" aria-label="Collapse all"
+                                pTooltip="Collapse all" tooltipPosition="left"><i class="fas fa-compress-alt"></i></button>
+                    </span>
+                </header>
+
+                <div class="gt-filterbar" *ngIf="hasStatus && changesCount">
+                    <!-- Picks every listed change, or none : a commit carries the changes picked, "Revert selected" puts them back. -->
+                    <input type="checkbox" class="gt-pick-all" aria-label="Pick every listed change"
+                           [checked]="allListedSelected" [indeterminate]="someListedSelected" (change)="toggleListedSelection()"
+                           pTooltip="Pick every listed change, or none" tooltipPosition="bottom">
+                    <div class="dlg-seg dlg-seg--tabs gt-seg" role="tablist" aria-label="Which changes">
+                        <button type="button" class="dlg-seg__btn" role="tab" [class.on]="statusFilter === 'ALL'" [class.is-on]="statusFilter === 'ALL'" [attr.aria-selected]="statusFilter === 'ALL'" (click)="setStatusFilter('ALL')">All<span class="dlg-seg__count">{{ changesCount }}</span></button>
+                        <button type="button" class="dlg-seg__btn is-added" role="tab" [class.on]="statusFilter === 'ADDED'" [class.is-on]="statusFilter === 'ADDED'" [attr.aria-selected]="statusFilter === 'ADDED'" (click)="setStatusFilter('ADDED')">Added<span class="dlg-seg__count">{{ gitStatusSummary.added }}</span></button>
+                        <button type="button" class="dlg-seg__btn is-modified" role="tab" [class.on]="statusFilter === 'MODIFIED'" [class.is-on]="statusFilter === 'MODIFIED'" [attr.aria-selected]="statusFilter === 'MODIFIED'" (click)="setStatusFilter('MODIFIED')">Modified<span class="dlg-seg__count">{{ gitStatusSummary.modified }}</span></button>
+                        <button type="button" class="dlg-seg__btn is-deleted" role="tab" [class.on]="statusFilter === 'DELETED'" [class.is-on]="statusFilter === 'DELETED'" [attr.aria-selected]="statusFilter === 'DELETED'" (click)="setStatusFilter('DELETED')">Deleted<span class="dlg-seg__count">{{ gitStatusSummary.deleted }}</span></button>
+                    </div>
+                    <div class="gt-search gt-search--inline">
+                        <i class="fas fa-search"></i>
+                        <input type="text" class="form-control form-control-sm" placeholder="Filter files" aria-label="Filter files" spellcheck="false"
+                               [(ngModel)]="filterText" (ngModelChange)="computeGroupedStatus()">
+                        <i class="fas fa-times-circle gt-search-clear" *ngIf="filterText" (click)="filterText = ''; computeGroupedStatus()"></i>
+                    </div>
+                </div>
+
+                <div class="gt-files" [class.is-waiting]="loading.commit || loading.revert">
+                    <!-- the status is being read -->
+                    <div class="gt-state" *ngIf="loading.status">
+                        <div class="gt-state-icon is-spin"><i class="fas fa-circle-notch fa-spin"></i></div>
+                        <div class="gt-state-title">Comparing your code with <span class="gt-mono">{{ workingBranch }}</span></div>
+                        <div class="gt-state-text">The server clones the branch and checks every file against it. It takes a few seconds.</div>
+                    </div>
+
+                    <!-- not asked for yet -->
+                    <div class="gt-state" *ngIf="!loading.status && !hasStatus">
+                        <div class="gt-flow" aria-hidden="true">
+                            <div class="gt-flow-node">
+                                <span class="gt-flow-tile"><i class="fas fa-database"></i></span>
+                                <b>Your code</b>
+                                <small>live in this account</small>
+                            </div>
+                            <div class="gt-flow-links">
+                                <div class="gt-flow-link is-commit"><span>Commit</span><i></i></div>
+                                <div class="gt-flow-link is-pull"><i></i><span>Pull</span></div>
+                            </div>
+                            <div class="gt-flow-node">
+                                <span class="gt-flow-tile is-git"><i class="fas fa-code-branch"></i></span>
+                                <b class="gt-mono">{{ workingBranch || 'your branch' }}</b>
+                                <small>{{ repo ? 'on ' + repo.host : 'in your repository' }}</small>
+                            </div>
+                        </div>
+                        <div class="gt-state-title">What changed since the last commit?</div>
+                        <div class="gt-state-text">
+                            The status lists each file of this account that differs from the branch. Compare it. Revert what you do not want. Then commit the rest.
+                        </div>
+                        <button type="button" class="gt-primary-btn gt-primary-btn--lg" (click)="loadStatus()" [disabled]="isBusy || !workingBranch">
+                            <i class="fas fa-sync-alt"></i> Check status
+                        </button>
+                    </div>
+
+                    <!-- nothing differs -->
+                    <div class="gt-state" *ngIf="!loading.status && hasStatus && !changesCount">
+                        <div class="gt-state-icon is-good"><i class="fas fa-check"></i></div>
+                        <div class="gt-state-title">Nothing to commit</div>
+                        <div class="gt-state-text">The code of this account is the same as <span class="gt-mono">{{ statusBranch }}</span>.</div>
+                    </div>
+
+                    <!-- the changed files, by kind of item, then by item -->
+                    <ng-container *ngIf="!loading.status && hasStatus && changesCount">
+                        <ng-container *ngFor="let group of groupedGitStatus; trackBy: trackByType">
+                            <div class="gf-type" (click)="toggleGroup(group.type)">
+                                <input type="checkbox" [attr.aria-label]="'Select every file of ' + group.type"
+                                       [checked]="group.allSelected" [indeterminate]="group.someSelected"
+                                       (change)="toggleGroupSelection(group, $event)" (click)="$event.stopPropagation()">
+                                <i class="fas fa-fw gf-caret" [ngClass]="collapsedGroups.has(group.type) ? 'fa-caret-right' : 'fa-caret-down'"></i>
+                                <span class="gf-type-name">{{ group.label }}</span>
+                                <span class="gf-badge">{{ group.count }}</span>
+                            </div>
+
+                            <ng-container *ngIf="!collapsedGroups.has(group.type)">
+                                <ng-container *ngFor="let sub of group.subGroups; trackBy: trackBySubId">
+                                    <div *ngIf="!sub.isStandalone" class="gf-sub">
+                                        <input type="checkbox" [attr.aria-label]="'Select every file of ' + sub.name"
+                                               [checked]="sub.allSelected" [indeterminate]="sub.someSelected" (change)="toggleSubSelection(sub)">
+                                        <i class="fas fa-folder fa-fw"></i>
+                                        <span>{{ sub.name }}</span>
+                                        <span class="gf-badge">{{ sub.files.length }}</span>
+                                    </div>
+
+                                    <div *ngFor="let row of sub.files; trackBy: trackByFile" class="gf-row"
+                                         [class.is-left-out]="!selectedKeys.has(row.key)" [class.is-nested]="!sub.isStandalone"
+                                         (dblclick)="compareChange(null, row.file)">
+                                        <span class="gf-check">
+                                            <input type="checkbox" [attr.aria-label]="'Select ' + row.path"
+                                                   [checked]="selectedKeys.has(row.key)" (change)="toggleRowSelection(row)" (click)="$event.stopPropagation()">
+                                        </span>
+                                        <span class="gf-letter" [ngClass]="row.letterClass" [title]="row.statusLabel">{{ row.letter }}</span>
+                                        <span class="gf-path" [title]="row.fullPath">{{ row.path }}</span>
+                                        <span *ngIf="row.file.gitSyncSub1" class="gf-kind">{{ row.file.gitSyncSub1 }}</span>
+                                        <span class="gf-actions">
+                                            <button *ngIf="row.file.isRevertSupported" type="button" class="gt-icon-btn warn" (click)="revertChange($event, row.file)"
+                                                    [attr.aria-label]="'Revert ' + row.path" pTooltip="Revert" tooltipPosition="left"><i class="fas fa-undo"></i></button>
+                                            <button type="button" class="gt-icon-btn" (click)="compareChange($event, row.file)"
+                                                    [attr.aria-label]="'Compare ' + row.path" pTooltip="Compare" tooltipPosition="left"><i class="fas fa-not-equal"></i></button>
+                                        </span>
+                                    </div>
+                                </ng-container>
+                            </ng-container>
+                        </ng-container>
+
+                        <div class="gt-empty" *ngIf="!groupedGitStatus.length">
+                            <div class="gt-empty-icon"><i class="fas fa-filter"></i></div>
+                            <div class="gt-empty-title">No file matches</div>
+                            <a href="javascript:" (click)="clearFileFilter()">Clear the filters</a>
+                        </div>
+                    </ng-container>
+                </div>
+
+                <!-- The commit : what it carries (the changes ticked in the list), a message, and the branch it goes to. -->
+                <footer class="gt-commit">
+                    <div class="gt-commit-sum" [class.is-empty]="!selectedFiles.length" [title]="commitSummaryTitle">
+                        <ng-container *ngIf="selectedFiles.length; else nothingPicked">
+                            <i class="fas fa-check-square"></i>
+                            <b class="gt-commit-sum-count">{{ commitCountLabel }}</b>
+                            <span class="gt-commit-sum-left" *ngIf="autoIncrementsLeftOut">· Auto Increments left out</span>
+                            <span class="gt-commit-sum-parts">
+                                <span class="gt-commit-sum-part" *ngFor="let part of commitParts">· {{ part.label }} <b>{{ part.count }}</b></span>
+                            </span>
+                        </ng-container>
+                        <ng-template #nothingPicked>
+                            <i class="far fa-square"></i>
+                            <span>{{ !hasStatus ? 'Check the status, then tick the changes to commit' : changesCount ? 'No change ticked : tick the changes to commit' : 'Nothing to commit' }}</span>
+                        </ng-template>
+                    </div>
+                    <textarea #commitInput class="form-control gt-commit-input" rows="2" spellcheck="true" aria-label="Commit message"
+                              placeholder="Commit message : what changed, and why" [(ngModel)]="commitMessage"
+                              (keydown)="onCommitKeydown($event)" [disabled]="loading.commit"></textarea>
+                    <div class="gt-commit-row">
+                        <span class="gt-commit-hint"><kbd>{{ commitKey }}</kbd> + <kbd>Enter</kbd> commits</span>
+                        <button type="button" class="gt-primary-btn gt-primary-btn--lg gt-commit-btn" (click)="confirmCommit()" [disabled]="isBusy || !workingBranch || !selectedFiles.length">
+                            <i class="fas" [ngClass]="loading.commit ? 'fa-circle-notch fa-spin' : 'fa-cloud-upload-alt'"></i>
+                            <span>Commit to</span>
+                            <span class="gt-commit-branch">{{ workingBranch || '…' }}</span>
+                        </button>
+                    </div>
+                </footer>
+            </section>
+        </div>
+    </div>
+</div>
+
+<app-monaco-editor-modal #monacoEditorModalC [modalId]="'idGitPageViewer'" [editorOptionsMonacoEditorModal]="editorOptionsMonacoEditorModal" [modalTitle]="modalTitle"></app-monaco-editor-modal>
+<app-git-unified-diff #gitUnifiedDiffC></app-git-unified-diff>
+<!-- This very id is what makes the compare dialog head its two sides "Git incoming changes" and "Current changes". -->
+<app-test-case-view-result-compare #testCaseViewResultCompareC [modalId]="'IdCompareModalFromGitInfo'"></app-test-case-view-result-compare>

@@ -1,0 +1,188 @@
+{
+ "templates": {
+  "CUSTOM_APIS": {
+   "code": "import * as T from 'types';\nimport * as db from 'db-interfaces';\n\nasync function main(g: T.IAMGlobal) {\n    // Place your code here.\n    return { hello: 'world' };\n};\nmodule.exports = main;"
+  },
+  "SYSTEM_APIS": {
+   "code": "import * as T from 'types';\n\nlet systemApi: T.ISystemApiSettingsTypes = {\n    enableCaching: false, // need to provide external redis settings from root user.\n    acceptOnlyEncryptedData: false,\n    apiAccessType: T.EAPIAccessType.TOKEN_ACCESS,\n    \n    // No value = pickup authTokenInfo from default secret \n    // Empty Array = Only AM authorization required because we are overriding default secret's authTokenInfo\n    // authProviders: ['name_of_token_generator'],\n\n};\nmodule.exports = systemApi;"
+  },
+  "EVENTS": {
+   "code": "import * as T from 'types';\nimport * as db from 'db-interfaces';\n\nasync function main(g: T.IAMGlobal) {\n    // Place your code here.\n    return { hello: 'world' };\n};\nmodule.exports = main;"
+  },
+  "SCHEDULERS": {
+   "code": "import * as T from 'types';\nimport * as db from 'db-interfaces';\n\nasync function main(g: T.IAMGlobal) {\n    // Place your code here.\n    return { hello: 'world' };\n};\nmodule.exports = main;"
+  },
+  "MIGRATION_SCRIPT": {
+   "code": "import * as T from 'types';\nimport * as db from 'db-interfaces';\n\nasync function main(g: T.IAMGlobal) {\n    // Place your code here.\n    return { hello: 'world' };\n};\nmodule.exports = main;"
+  },
+  "PROCESS_INITIALIZER": {
+   "code": "import * as T from 'types';\nimport * as db from 'db-interfaces';\n\nasync function main(g: T.IAMGlobal) {\n    // Place your code here.\n    return { hello: 'world' };\n};\nmodule.exports = main;"
+  },
+  "SECRET_JSON": {
+   "code": "import * as T from 'types';\n\nlet Secret: T.ISecretType | any = {\n    // Place your keys here in json format.\n    common: <T.ISecretTypeCommon>{\n        hashingAlgorithm: 'SHA256', // it is default algorithm for generating hash\n        nonce: '\u0000uuid', // if available, used for hashing, if not available secret will be used for hashing\n\n        /**\n        Used in [encryption, decryption] property conversion.\n        If 'nonce' is not available, 'secret' will be used for hashing.\n        - Do not change value of 'secret' and do not share it with anyone or any application,\n        If you are changing it's value, Need to decrypt, encrypted values of database with old secret and encrypt with new secret value manually.\n        And need to recalculate hash with new secret value, if we didn't provide nonce earlier.\n        */\n        encryptionAlgorithm: 'AES',\n        secret: '\u0000uuid',\n\n        /**\n        Used in [encryptData, decryptData] system API calls.\n        Used to decrypt data, sent by frontend or mobile app or any client.\n        secretFETransfer can be shared with FE/mobile app, so backend can decrypt data sent by them, and they can decrypt data shared by backend.\n        */\n        encryptionAlgorithmFETransfer: 'AES',\n        secretFETransfer: '\u0000uuid',\n        feTransferDataValidityInSeconds: 300, // (now - createdAt) > this value, means payload is invalid\n\n        /** You can define API User passwords in this section. */\n        apiUserPasswords: {\n            default: '\u0000apiUserPass',\n        },\n\n        /**\n        Database connection strings, We can define anywhere in secret, below is just for standard.\n        */\n        connectionString: { // to maintain some standard, try to keep connection strings in this place.\n            mongodb: 'mongodb://your_username:your_password@server_ip:server_port(27017)/?authSource=admin&replicaSet=rs0&directConnection=true',\n            mysql_8: 'mysql://your_username:your_password@server_ip:server_port?multipleStatements=true',\n            mysql_5: 'mysql://your_username:your_password@server_ip:server_port?multipleStatements=true',\n            mariadb: 'mariadb://your_username:your_password@server_ip:server_port?multipleStatements=true',\n            postgresql: 'postgresql://your_username:your_password@server_ip:server_port',\n        },\n        // Empty Array = Only AM authorization required because we are overriding default secret's authProviders\n        // authProviders: <string[]>[],\n    }\n\n};\nmodule.exports = Secret;"
+  },
+  "INSTANCE_API_SETTINGS_JSON": {
+   "code": "import * as T from 'types';\n\n// Remove properties which you want to apply from parent level\nlet instanceColSetting: T.IInstanceApiSettingsTypesForAPI = {\n    acceptOnlyEncryptedData: false,\n    apiAccessType: T.EAPIAccessType.TOKEN_ACCESS,\n    \n    // No value = pickup authTokenInfo from default secret \n    // Empty Array = Only AM authorization required because we are overriding default secret's authTokenInfo\n    // authProviders: ['name_of_token_generator'],\n\n};\nmodule.exports = instanceColSetting;",
+   "named": "import * as T from 'types';\n\n// Remove properties which you want to apply from parent level\nlet instanceColSetting: T.IInstanceApiSettingsTypesForAPI = {\n    name: '\u0000name', // Folder name of this item in git. It has to be unique.\n    acceptOnlyEncryptedData: false,\n    apiAccessType: T.EAPIAccessType.TOKEN_ACCESS,\n    \n    // No value = pickup authTokenInfo from default secret \n    // Empty Array = Only AM authorization required because we are overriding default secret's authTokenInfo\n    // authProviders: ['name_of_token_generator'],\n\n};\nmodule.exports = instanceColSetting;"
+  },
+  "CUSTOM_API_JSON": {
+   "code": "import * as T from 'types';\nimport { EType } from 'types';\n\nlet customApi: T.ICustomApiSettingsTypes = {\n    name: 'Hello World',\n    requestMethod: T.ERequestMethod.POST,\n    path: '/hello-world',\n    enableCaching: false, // need to provide external redis settings from root user.\n    resetCacheOnModificationOf: [\n        // 'DB: instance_name:database_name:collection|table', // If modify|delete data of this collection|table system will automatically reset cache of this [Hello World] API.\n        // 'CA: custom_api_name', // if we hit this custom_api, it will reset cache of this [Hello World] API.\n    ],\n    acceptOnlyEncryptedData: false,\n    // customApiTimeoutInSeconds: 10, // System will allow maximum this much of time(in seconds) to this API to complete it's operation.\n    apiAccessType: T.EAPIAccessType.TOKEN_ACCESS,\n    \n    // No value = pickup authTokenInfo from default secret\n    // Empty Array = Only AM authorization required because we are overriding default secret's authTokenInfo\n    // authProviders: ['name_of_token_generator'],\n    \n    fileUpload: {\n        enable: false,\n        allowFileUploadFields: [\n            T.EFilesVariables.files,\n        ],\n        validations: {\n        }\n    }\n\n};\nmodule.exports = customApi;"
+  },
+  "TOKEN_GENERATOR_JSON": {
+   "code": "import * as T from 'types';\n\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: '',\n    instance: '',\n    database: '',\n    collection: '',\n    // table: '',\n    usernameColumn: 'username',\n    passwordColumn: 'password',\n    // passwordChangedAtColumn: 'passwordChangedAt',\n    expiresInSeconds: 259200,\n    runOnNativeProcess: false, // true = Fields Generator code runs on the native process, false = it runs inside the sandbox.\n};\nmodule.exports = dbTokenGenerator;"
+  },
+  "TOKEN_GENERATOR_FIELDS_GENERATOR": {
+   "code": "import * as T from 'types';\nimport * as db from 'db-interfaces';\n\n// Return an object of fields you want to include in the JWT token.\n// This function runs every time a token is generated.\n// It runs inside the sandbox, or on the native process when \"runOnNativeProcess\" is true in Basic Info.\nasync function main(g: T.IAMGlobal) {\n    const user = g.req.body; // logged in user's record.\n\n    return {\n        // new_field: '',\n\n        // Example: return any other fields you want inside the token.\n        // full_name: `${user.first_name} ${user.last_name}`,\n        // department: user.department,\n    };\n};\nmodule.exports = main;"
+  },
+  "AWS_TOKEN_GENERATOR_JSON": {
+   "code": "import * as T from 'types';\n\n// AWS Cognito token generator config. Returned properties get stored on the record.\nlet awsTokenGenerator: T.IAuthTokenAWS & { name: string; testObj?: any; } = {\n    name: 'aws_token_generator',\n    cognitoUserPoolId: 'us-east-1_xxxxxx',\n    region: 'us-east-1',\n    tokenUse: 'access', // 'access' | 'id'\n    tokenExpiration: 3600000,\n    // sourceFieldOfUniqueId: 'sub',\n    // groupsDataSource: { instance: '', database: '', collection: '', targetFieldForUniqueId: '', groupsColumn: '' },\n    // testObj: {},\n};\nmodule.exports = awsTokenGenerator;"
+  },
+  "AZURE_TOKEN_GENERATOR_JSON": {
+   "code": "import * as T from 'types';\n\n// Azure AD token generator config. Returned properties get stored on the record.\nlet azureTokenGenerator: T.IAuthTokenAzureAD & { name: string; testObj?: any; } = {\n    name: 'azure_token_generator',\n    appId: '',\n    tenant: '',\n    audience: '', // the application (client) id your tokens are made for : left empty, a token made for any application is taken\n    issuer: '', // the issuer of your directory, https://login.microsoftonline.com/<directory id>/v2.0\n    maxRetries: 3,\n    // sourceFieldOfUniqueId: 'oid',\n    // groupsDataSource: { instance: '', database: '', collection: '', targetFieldForUniqueId: '', groupsColumn: '' },\n    // testObj: {},\n};\nmodule.exports = azureTokenGenerator;"
+  },
+  "GOOGLE_TOKEN_GENERATOR_JSON": {
+   "code": "import * as T from 'types';\n\n// Google OAuth token generator config. Returned properties get stored on the record.\nlet googleTokenGenerator: T.IAuthTokenGoogle & { name: string; testObj?: any; } = {\n    name: 'google_token_generator',\n    clientId: '',\n    // sourceFieldOfUniqueId: 'sub',\n    // groupsDataSource: { instance: '', database: '', collection: '', targetFieldForUniqueId: '', groupsColumn: '' },\n    // testObj: {},\n};\nmodule.exports = googleTokenGenerator;"
+  },
+  "CUSTOM_TOKEN_GENERATOR_BASIC_INFO_JSON": {
+   "code": "import * as T from 'types';\n\n// Basic info for a Custom Token Generator.\n// Returned properties (name, apiAccessType, authTokenInfo, expiresInSeconds, runOnNativeProcess) get stored on the record.\nlet customTokenBasicInfo: Partial<T.IAuthTokenAMDB> = {\n    name: 'my_custom_token',\n    expiresInSeconds: 3600,\n    runOnNativeProcess: false,\n};\nmodule.exports = customTokenBasicInfo;"
+  },
+  "CUSTOM_TOKEN_GENERATOR_FUN": {
+   "code": "import * as T from 'types';\nimport * as db from 'db-interfaces';\n\n// Produce and return a token string from the request context.\n// Runs at token-generation time.\nasync function main(g: T.IAMGlobal) {\n    const body = g.req.body;\n\n    // return 'your-signed-token-here';\n    return { // you can return properties as you like.\n        access_token: 'access_token_test',\n        refresh_token: 'refresh_token_test',\n        validity: 19200\n    };\n};\nmodule.exports = main;"
+  },
+  "CUSTOM_TOKEN_VALIDATOR_FUN": {
+   "code": "import * as T from 'types';\nimport * as db from 'db-interfaces';\n\n// Validate an incoming token. Return a truthy object (usually the decoded payload) to mark valid.\n// Throw or return null/undefined to mark invalid.\nasync function main(g: T.IAMGlobal) {\n    const accessToken = g.req.body.token;\n    return true; // if truthy value returned, means token is valid.\n    // return false; // if token is not valid\n    // return {}; // You can return some object also and it means token is valid.\n};\nmodule.exports = main;"
+  },
+  "REDIS": {
+   "code": "import * as T from 'types';\nimport * as db from 'db-interfaces';\n\nasync function main(g: T.IAMGlobal) {\n    // Place your code here.\n    return { hello: 'world' };\n};\nmodule.exports = main;"
+  },
+  "DATABASE_SETTINGS_JSON": {
+   "code": "import * as T from 'types';\n\n// Remove properties which you want to apply from parent level\nlet instanceColSetting: T.IInstanceApiSettingsTypes = {\n    enableCaching: false, // need to provide external redis settings from root user.\n    acceptOnlyEncryptedData: false,\n    apiAccessType: T.EAPIAccessType.TOKEN_ACCESS,\n    \n    // No value = pickup authTokenInfo from default secret \n    // Empty Array = Only AM authorization required because we are overriding default secret's authTokenInfo\n    // authProviders: ['name_of_token_generator'],\n\n};\nmodule.exports = instanceColSetting;",
+   "named": "import * as T from 'types';\n\n// Remove properties which you want to apply from parent level\nlet instanceColSetting: T.IInstanceApiSettingsTypes = {\n    name: '\u0000name', // Folder name of this item in git. It has to be unique.\n    enableCaching: false, // need to provide external redis settings from root user.\n    acceptOnlyEncryptedData: false,\n    apiAccessType: T.EAPIAccessType.TOKEN_ACCESS,\n    \n    // No value = pickup authTokenInfo from default secret \n    // Empty Array = Only AM authorization required because we are overriding default secret's authTokenInfo\n    // authProviders: ['name_of_token_generator'],\n\n};\nmodule.exports = instanceColSetting;"
+  },
+  "COLLECTION_SETTINGS_JSON": {
+   "code": "import * as T from 'types';\n\n// Remove properties which you want to apply from parent level\nlet instanceColSetting: T.IInstanceApiSettingsTypes = {\n    enableCaching: false, // need to provide external redis settings from root user.\n    acceptOnlyEncryptedData: false,\n    apiAccessType: T.EAPIAccessType.TOKEN_ACCESS,\n    \n    // No value = pickup authTokenInfo from default secret \n    // Empty Array = Only AM authorization required because we are overriding default secret's authTokenInfo\n    // authProviders: ['name_of_token_generator'],\n\n};\nmodule.exports = instanceColSetting;",
+   "named": "import * as T from 'types';\n\n// Remove properties which you want to apply from parent level\nlet instanceColSetting: T.IInstanceApiSettingsTypes = {\n    name: '\u0000name', // Folder name of this item in git. It has to be unique.\n    enableCaching: false, // need to provide external redis settings from root user.\n    acceptOnlyEncryptedData: false,\n    apiAccessType: T.EAPIAccessType.TOKEN_ACCESS,\n    \n    // No value = pickup authTokenInfo from default secret \n    // Empty Array = Only AM authorization required because we are overriding default secret's authTokenInfo\n    // authProviders: ['name_of_token_generator'],\n\n};\nmodule.exports = instanceColSetting;"
+  },
+  "HOOKS_CODE_JSON": {
+   "code": "import * as T from 'types';\nimport * as db from 'db-interfaces';\n\nasync function main(g: T.IAMGlobal) {\n    if (!g.req.isApiRequestFromUser) return;\n\n    // g.req.body = modify/validate request body in pre hooks\n    // g.res.output = modify/assign response in post hooks\n\n    // if you return from pre/post hook, it will be returned as response and it will stop execution.\n    // for stream APIs we can not return response to user from post hook because API response is already sent.\n    // return { hello: 'world' };\n};\nmodule.exports = main;"
+  },
+  "WEB_SOCKET_EVENT_CAN_USER_CONNECT_CODE": {
+   "code": "import * as T from 'types';\nimport * as db from 'db-interfaces';\n\nasync function main(g: T.IAMGlobal) {\n    // canConnect value will decide user can connect or not, and if not errorText will be thrown to user.\n    return { canConnect: true, errorText: ''  };\n};\nmodule.exports = main;"
+  }
+ },
+ "apiValuesForUi": {
+  "headers": [
+   {
+    "name": "x-am-meta",
+    "type": "boolean",
+    "readonlyKey": true,
+    "readonlyValue": false,
+    "required": false,
+    "value": "false",
+    "nonRemovable": true
+   },
+   {
+    "name": "x-am-content-type-response",
+    "type": "dropdown",
+    "readonlyKey": true,
+    "readonlyValue": false,
+    "required": false,
+    "valueArr": [
+     "application/json",
+     "text/xml",
+     "text/yaml",
+     "application/octet-stream"
+    ],
+    "value": "application/json",
+    "nonRemovable": true
+   },
+   {
+    "name": "x-am-response-case",
+    "type": "dropdown",
+    "readonlyKey": true,
+    "readonlyValue": false,
+    "required": false,
+    "valueArr": [
+     "noChange",
+     "camelCase",
+     "capitalCase",
+     "constantCase",
+     "dotCase",
+     "headerCase",
+     "noCase",
+     "paramCase",
+     "pascalCase",
+     "pathCase",
+     "sentenceCase",
+     "snakeCase"
+    ],
+    "value": "noChange",
+    "nonRemovable": true
+   },
+   {
+    "name": "x-am-response-object-type",
+    "type": "dropdown",
+    "readonlyKey": true,
+    "readonlyValue": false,
+    "required": false,
+    "valueArr": [
+     "no_action",
+     "make_flat"
+    ],
+    "value": "no_action",
+    "nonRemovable": true
+   },
+   {
+    "name": "x-am-cache-control",
+    "type": "dropdown",
+    "readonlyKey": true,
+    "readonlyValue": false,
+    "required": false,
+    "valueArr": [
+     "no_action",
+     "reset_cache"
+    ],
+    "value": "no_action",
+    "nonRemovable": true
+   },
+   {
+    "name": "x-am-sandbox-timeout",
+    "type": "number",
+    "readonlyKey": true,
+    "readonlyValue": false,
+    "required": false,
+    "value": 13000,
+    "nonRemovable": true
+   },
+   {
+    "name": "x-am-get-encrypted-data",
+    "type": "dropdown",
+    "readonlyKey": true,
+    "readonlyValue": false,
+    "required": false,
+    "valueArr": [
+     "no_encryption",
+     "get_only_encryption",
+     "get_data_and_encryption"
+    ],
+    "value": "no_encryption",
+    "nonRemovable": true
+   }
+  ],
+  "requestBodyTypeSupported": [
+   "JSON",
+   "FORM_DATA"
+  ],
+  "reqBodyFormData": [
+   {
+    "type": "text",
+    "name": "",
+    "readonlyKey": false,
+    "readonlyValue": false,
+    "valueArr": [],
+    "required": false,
+    "nonRemovable": false
+   }
+  ]
+ }
+}

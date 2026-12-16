@@ -1,0 +1,326 @@
+<div *ngIf="statistics">
+    <div class="row">
+        <div class="col-6 pl-3 pr-1">
+            <div>
+                <h4 class="m-0">Normal APIs</h4>
+            </div>
+            <table class="table mt-1 pl-2 table-striped table-bordered table-sm">
+                <tbody>
+                <tr>
+                    <td class="text-center p-3" colspan="2">Total ({{statistics.apiTotalCountNormal || '⁃'}})</td>
+                </tr>
+                <tr>
+                    <td class="w-50 p-2">
+                        <div class="card p-3 shadow-sm rounded text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Error ({{statistics.normalMissCount || '⁃'}})</div>
+                            </div>
+                        </div>
+                    </td>
+                    <td class="p-2">
+                        <div class="card p-3 shadow-sm rounded text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Success ({{statistics.normalSuccessCount || '⁃'}})</div>
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td>
+                        <table class="table mt-2 table-striped table-bordered table-sm">
+                            <tbody>
+                            <tr>
+                                <td class="w-50">Error Count 400 Normal</td>
+                                <td>{{statistics.errorCount400Normal || '⁃'}}</td>
+                            </tr>
+                            <tr>
+                                <td class="w-50">Error Count 401 Normal</td>
+                                <td>{{statistics.errorCount401Normal || '⁃'}}</td>
+                            </tr>
+                            <tr>
+                                <td class="w-50">Error Count 403 Normal</td>
+                                <td>{{statistics.errorCount403Normal || '⁃'}}</td>
+                            </tr>
+                            <tr>
+                                <td class="w-50">Error Count 404 Normal</td>
+                                <td>{{statistics.errorCount404Normal || '⁃'}}</td>
+                            </tr>
+                            <tr>
+                                <td class="w-50">Error Count 500 Normal</td>
+                                <td>{{statistics.errorCount500Normal || '⁃'}}</td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </td>
+                    <td>
+                        <table class="table mt-2 table-striped table-bordered table-sm">
+                            <tbody>
+                            <tr>
+                                <td class="w-50">Success Count 200 Normal</td>
+                                <td>{{statistics.successCount200Normal || '⁃'}}</td>
+                            </tr>
+                            <tr>
+                                <td class="w-50">Success Count 201 Normal</td>
+                                <td>{{statistics.successCount201Normal || '⁃'}}</td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+
+        </div>
+        <div class="col-6 pl-1 pr-3">
+            <div>
+                <h4 class="m-0">Cache APIs</h4>
+            </div>
+            <table class="table mt-1 pl-2 table-striped table-bordered table-sm">
+                <tbody>
+                <tr>
+                    <td class="text-center p-3" colspan="2">Total ({{statistics.apiTotalCountCache || '⁃'}})</td>
+                </tr>
+                <tr>
+                    <td class="w-50 p-2">
+                        <div class="card p-3 shadow-sm rounded text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Error ({{statistics.cacheMissCount || '⁃'}})</div>
+                            </div>
+                        </div>
+                    </td>
+                    <td class="p-2">
+                        <div class="card p-3 shadow-sm rounded text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Success ({{statistics.cacheSuccessCount || '⁃'}})</div>
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td>
+                        <table class="table mt-2 table-striped table-bordered table-sm">
+                            <tbody>
+                            <tr>
+                                <td class="w-50">Error Count 400 Cache</td>
+                                <td>{{statistics.errorCount400Cache || '⁃'}}</td>
+                            </tr>
+                            <tr>
+                                <td class="w-50">Error Count 401 Cache</td>
+                                <td>{{statistics.errorCount401Cache || '⁃'}}</td>
+                            </tr>
+                            <tr>
+                                <td class="w-50">Error Count 403 Cache</td>
+                                <td>{{statistics.errorCount403Cache || '⁃'}}</td>
+                            </tr>
+                            <tr>
+                                <td class="w-50">Error Count 404 Cache</td>
+                                <td>{{statistics.errorCount404Cache || '⁃'}}</td>
+                            </tr>
+                            <tr>
+                                <td class="w-50">Error Count 500 Cache</td>
+                                <td>{{statistics.errorCount500Cache || '⁃'}}</td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </td>
+                    <td>
+                        <table class="table mt-2 table-striped table-bordered table-sm">
+                            <tbody>
+                            <tr>
+                                <td class="w-50">Success Count 200 Cache</td>
+                                <td>{{statistics.successCount200Cache || '⁃'}}</td>
+                            </tr>
+                            <tr>
+                                <td class="w-50">Success Count 201 Cache</td>
+                                <td>{{statistics.successCount201Cache || '⁃'}}</td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="row mr-0 mb-2">
+        <div class="col-12 pl-3 pr-1">
+            <div class="shadow-sm p-2">
+                <div>
+                    <h4 class="m-0">Latency Of All Api</h4>
+                </div>
+                <div class="row mt-2">
+                    <div class="col-4">
+                        <div class="card shadow-sm rounded text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Min</div>
+                                <div class="card-title">{{statistics.minLatencyOfAllApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-4">
+                        <div class="card shadow-sm rounded text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Max</div>
+                                <div class="card-title">{{statistics.maxLatencyOfAllApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-4">
+                        <div class="card shadow-sm rounded text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Avg.</div>
+                                <div class="card-title">{{statistics.avgLatencyOfAllApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="row mr-0 mt-2">
+        <div class="col-3 pl-3 pr-1">
+            <div class="shadow-sm p-2">
+                <div>
+                    <h4 class="text-center mb-0">Normal Success Api Latency</h4>
+                </div>
+                <div class="row mt-2">
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Max</div>
+                                <div class="card-title">{{statistics.maxLatencyOfNormalSuccessApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Min</div>
+                                <div class="card-title">{{statistics.minLatencyOfNormalSuccessApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="row mt-2">
+                    <div class="col-3"></div>
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Avg.</div>
+                                <div class="card-title">{{statistics.avgLatencyOfNormalSuccessApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-3 pl-3 pr-1">
+            <div class="shadow-sm p-2">
+                <div>
+                    <h4 class="text-center mb-0">Normal Error Api Latency</h4>
+                </div>
+                <div class="row mt-2">
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Max</div>
+                                <div class="card-title">{{statistics.maxLatencyOfNormalErrorApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Min</div>
+                                <div class="card-title">{{statistics.minLatencyOfNormalErrorApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="row mt-2">
+                    <div class="col-3"></div>
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Avg.</div>
+                                <div class="card-title">{{statistics.avgLatencyOfNormalErrorApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-3 pl-3 pr-1">
+            <div class="shadow-sm p-2">
+                <div>
+                    <h4 class="text-center mb-0">Cache Success Api Latency</h4>
+                </div>
+                <div class="row mt-2">
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Max</div>
+                                <div class="card-title">{{statistics.maxLatencyOfCacheSuccessApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Min</div>
+                                <div class="card-title">{{statistics.minLatencyOfCacheSuccessApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="row mt-2">
+                    <div class="col-3"></div>
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Avg.</div>
+                                <div class="card-title">{{statistics.avgLatencyOfCacheSuccessApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-3 pl-3 pr-1">
+            <div class="shadow-sm p-2">
+                <div>
+                    <h4 class="text-center mb-0">Cache Error Api Latency</h4>
+                </div>
+                <div class="row mt-2">
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Max</div>
+                                <div class="card-title">{{statistics.maxLatencyOfCacheErrorApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Min</div>
+                                <div class="card-title">{{statistics.minLatencyOfCacheErrorApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="row mt-2">
+                    <div class="col-3"></div>
+                    <div class="col-6">
+                        <div class="text-center">
+                            <div class="pt-2">
+                                <div class="card-title">Avg.</div>
+                                <div class="card-title">{{statistics.avgLatencyOfCacheErrorApi || '⁃'}}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,582 @@
+{
+ "AM_00001": {
+  "template": "Please provide valid '{field}' field with type '{type}'.",
+  "data": {
+   "field": "string",
+   "type": "string"
+  }
+ },
+ "AM_00002": {
+  "template": "Please provide minimum '{value}' for '{field}' field.",
+  "data": {
+   "field": "string",
+   "value": "string"
+  }
+ },
+ "AM_00003": {
+  "template": "Please provide maximum '{value}' for '{field}' field.",
+  "data": {
+   "field": "string",
+   "value": "string"
+  }
+ },
+ "AM_00004": {
+  "template": "Property '{field}' should have minimum length of '{value}'.",
+  "data": {
+   "field": "string",
+   "value": "string"
+  }
+ },
+ "AM_00005": {
+  "template": "Property '{field}' should have maximum length of '{value}'.",
+  "data": {
+   "field": "string",
+   "value": "string"
+  }
+ },
+ "AM_00006": {
+  "template": "Please provide unique value '{value}' for key '{field}' in data index '{dataIndex}'.",
+  "data": {
+   "field": "string",
+   "value": "string",
+   "dataIndex": "string"
+  }
+ },
+ "AM_00007": {
+  "template": "Please provide unique combination for keys ['{validationPath}'] in data index '{dataIndex}'. It is violating '{validationType}' constrain '{validationName}'.",
+  "data": {
+   "validationPath": "string",
+   "validationType": "string",
+   "validationName": "string",
+   "dataIndex": "string"
+  }
+ },
+ "AM_00008": {
+  "template": "Please provide unique combination for keys ['{validationPath}'] in data index '{dataIndex}'.",
+  "data": {
+   "validationPath": "string",
+   "dataIndex": "string"
+  }
+ },
+ "AM_00009": {
+  "template": "{field} should be array as it is logical operator.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00010": {
+  "template": "{field} should be array in schema as data is in array.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00011": {
+  "template": "'{value}' is not a valid number for key '{field}'.",
+  "data": {
+   "field": "string",
+   "value": "string"
+  }
+ },
+ "AM_00012": {
+  "template": "Please provide id param value",
+  "data": {}
+ },
+ "AM_00013": {
+  "template": "Invalid value in '{field}' field, expected number and received '{value}'. You can pass multiple numbers with comma separated.",
+  "data": {
+   "field": "string",
+   "value": "string"
+  }
+ },
+ "AM_00014": {
+  "template": "Invalid number in '{field}' field.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00015": {
+  "template": "Invalid date in '{field}' field.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00017": {
+  "template": "Can not convert object to objectId in '{field}' field.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00018": {
+  "template": "Can not convert array to objectId in '{field}' field.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00019": {
+  "template": "Invalid objectId in '{field}' field.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00020": {
+  "template": "{field} should be array as it is logical operator.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00021": {
+  "template": "Invalid date in min field in schema validation for '{field}' field.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00022": {
+  "template": "Invalid date in max field in schema validation for '{field}' field.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00023": {
+  "template": "Array is expected in key '{field}'.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00024": {
+  "template": "Array is expected in key '{field}', and it's length is zero.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00025": {
+  "template": "A default secret is required because of encryption used in key '{field}'.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00026": {
+  "template": "Unable to find valid algorithm named '{algorithm}' for '{field}' field. These are valid encryption algorithms ['AES', 'RC4', 'TRIPLEDES'].",
+  "data": {
+   "field": "string",
+   "algorithm": "string"
+  }
+ },
+ "AM_00027": {
+  "template": "Unable to find encryption algorithm for '{field}' field. You can provide its value in 'common.encryptionAlgorithm' & 'common.encryptionAlgorithmFETransfer' key.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00028": {
+  "template": "Unable to find hashing algorithm for '{field}' field. You can provide its value in 'secret.common.hashingAlgorithm' key.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00029": {
+  "template": "Unable to find secret for encryption algorithm for '{field}' field. You can provide its value in 'common.secret' & 'common.secretFETransfer' key.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00030": {
+  "template": "Unable to find nonce/secret for hashing algorithm for '{field}' field. You can provide its value in ['common.nonce', 'common.secret'] key.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00031": {
+  "template": "Instance with name '{instanceName}' does not exist.",
+  "data": {
+   "instanceName": "string"
+  }
+ },
+ "AM_00032": {
+  "template": "Invalid request origin. You can give access to this host '{origin}' from settings.",
+  "data": {
+   "origin": "string"
+  }
+ },
+ "AM_00034": {
+  "template": "User '{name}' with username '{username}' is not having access to this API '{url}'.",
+  "data": {
+   "url": "string",
+   "name": "string",
+   "username": "string"
+  }
+ },
+ "AM_00035": {
+  "template": "Authorization header 'x-am-authorization' is not valid.",
+  "data": {}
+ },
+ "AM_00036": {
+  "template": "Please provide t_col value.",
+  "data": {}
+ },
+ "AM_00037": {
+  "template": "Unable to find collection for s_key:'{field}', You can provide it in schema or deep by 't_col' property.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00039": {
+  "template": "Unable to find collection with name '{collectionName}' on path '{instanceName} -> {databaseName} -> {collectionName}'.",
+  "data": {
+   "instanceName": "string",
+   "databaseName": "string",
+   "collectionName": "string"
+  }
+ },
+ "AM_00040": {
+  "template": "Unable to find primary key for target collection '{collectionName}'. Please provide primary key in table '{collectionName}' or provide target key as 't_key' or add 'column' in '{collectionName}' table schema.",
+  "data": {
+   "collectionName": "string"
+  }
+ },
+ "AM_00042": {
+  "template": "This API is only supported for mongodb.",
+  "data": {}
+ },
+ "AM_00044": {
+  "template": "Please provide array for aggregate body.",
+  "data": {}
+ },
+ "AM_00045": {
+  "template": "Please provide field for distinct API. You can also provide multiple fields separated by comma.",
+  "data": {}
+ },
+ "AM_00046": {
+  "template": "Invalid column ['{field}'] found in your field list.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00047": {
+  "template": "Please provide field for distinct API. You can also provide multiple fields separated by comma.",
+  "data": {}
+ },
+ "AM_00048": {
+  "template": "Invalid column ['{field}'] found in your field list.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00049": {
+  "template": "Please provide 'find' property having query to remove data.",
+  "data": {}
+ },
+ "AM_00050": {
+  "template": "User '{name}' does not have access to fields [{field}].",
+  "data": {
+   "name": "string",
+   "field": "string"
+  }
+ },
+ "AM_00051": {
+  "template": "Primary key '{field}' not found in schema.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00052": {
+  "template": "Unable to convert '{value}' to number based on your schema type.",
+  "data": {
+   "value": "string"
+  }
+ },
+ "AM_00053": {
+  "template": "Unable to convert '{value}' to objectId based on your schema type.",
+  "data": {
+   "value": "string"
+  }
+ },
+ "AM_00054": {
+  "template": "Invalid primary key type '{type}' found for '{field}'.",
+  "data": {
+   "type": "string",
+   "field": "string"
+  }
+ },
+ "AM_00055": {
+  "template": "Primary key not found in '{instanceName}' -> '{databaseName}' -> '{collectionName}'.",
+  "data": {
+   "instanceName": "string",
+   "databaseName": "string",
+   "collectionName": "string"
+  }
+ },
+ "AM_00056": {
+  "template": "Schema is not defined for this collection '{collectionName}'. You can define schema or please try /api/gen version of the api.",
+  "data": {
+   "collectionName": "string"
+  }
+ },
+ "AM_00057": {
+  "template": "Path '{url}' does not exist.",
+  "data": {
+   "url": "string"
+  }
+ },
+ "AM_00058": {
+  "template": "Found empty schema to validate.",
+  "data": {}
+ },
+ "AM_00059": {
+  "template": "Default secret is not present in the system.",
+  "data": {}
+ },
+ "AM_00060": {
+  "template": "find property should be string of valid JSON/JSON5.",
+  "data": {}
+ },
+ "AM_00061": {
+  "template": "Invalid data found for saving. Please provide data in JSON object format to save.",
+  "data": {}
+ },
+ "AM_00062": {
+  "template": "Type of '{field}' should be array in schema.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00063": {
+  "template": "Unable to find schema [{instanceName} -> {databaseName} -> {collectionName}] for keys {field}",
+  "data": {
+   "field": "string",
+   "instanceName": "string",
+   "databaseName": "string",
+   "collectionName": "string"
+  }
+ },
+ "AM_00066": {
+  "template": "Unable to find property '{field}' in schema of '{instanceName}' ➞ '{databaseName}' ➞ '{collectionName}'.",
+  "data": {
+   "field": "string",
+   "instanceName": "string",
+   "databaseName": "string",
+   "collectionName": "string"
+  }
+ },
+ "AM_00067": {
+  "template": "Unable to find schema for '{instanceName}' ➞ '{databaseName}' ➞ '{collectionName}'.",
+  "data": {
+   "instanceName": "string",
+   "databaseName": "string",
+   "collectionName": "string"
+  }
+ },
+ "AM_00068": {
+  "template": "Invalid request. Please provide valid value for header x-am-code-hash.",
+  "data": {}
+ },
+ "AM_00069": {
+  "template": "Migration script does not found with id '{apiId}'.",
+  "data": {
+   "apiId": "string"
+  }
+ },
+ "AM_00073": {
+  "template": "Unable to find custom API with name '{name}'.",
+  "data": {
+   "name": "string"
+  }
+ },
+ "AM_00084": {
+  "template": "Invalid access token.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00085": {
+  "template": "$in/$nin operator value must be non empty array.",
+  "data": {}
+ },
+ "AM_00086": {
+  "template": "$gt/$gte/$lt/$lte value should be valid [string, number, date (iso format)].",
+  "data": {}
+ },
+ "AM_00087": {
+  "template": "Please provide valid value in {field}.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00090": {
+  "template": "Please provide token request with ['u', 'p'] or ['refresh_token'].",
+  "data": {}
+ },
+ "AM_00092": {
+  "template": "Please provide '{name}' token in request headers.",
+  "data": {
+   "name": "string"
+  }
+ },
+ "AM_00093": {
+  "template": "Invalid token provided in '{name}' header.",
+  "data": {
+   "name": "string"
+  }
+ },
+ "AM_00094": {
+  "template": "Token user not found in '{instanceName}' -> '{databaseName}' -> '{collectionName}'.",
+  "data": {
+   "instanceName": "string",
+   "databaseName": "string",
+   "collectionName": "string"
+  }
+ },
+ "AM_00095": {
+  "template": "Replace by id API is not supported for instance type '{type}'.",
+  "data": {
+   "type": "string"
+  }
+ },
+ "AM_00096": {
+  "template": "Unable to find system API with name '{name}'.",
+  "data": {
+   "name": "string"
+  }
+ },
+ "AM_00097": {
+  "template": "Please provide 'path' property.",
+  "data": {}
+ },
+ "AM_00098": {
+  "template": "Please provide request body.",
+  "data": {}
+ },
+ "AM_00099": {
+  "template": "Please provide valid API path. Can not find any user with path '{value}'.",
+  "data": {
+   "value": "string"
+  }
+ },
+ "AM_00100": {
+  "template": "WebSocket event not found with name '{name}'. You can create this event in API Info → WebSocket Events.",
+  "data": {
+   "name": "string"
+  }
+ },
+ "AM_00101": {
+  "template": "{message}",
+  "data": {
+   "field": "string",
+   "message": "string"
+  }
+ },
+ "AM_00103": {
+  "template": "Unable to decrypt data of 'dataEncFE' field.",
+  "data": {}
+ },
+ "AM_00104": {
+  "template": "Please provide value of 'encryptionAlgorithmFETransfer' and 'secretFETransfer' in secret.",
+  "data": {}
+ },
+ "AM_00105": {
+  "template": "Multiple entries exists for this username '{value}' in database collection|table.",
+  "data": {
+   "value": "string"
+  }
+ },
+ "AM_00106": {
+  "template": "Payload expired.",
+  "data": {}
+ },
+ "AM_00108": {
+  "template": "Please provide field 'createdAt' with current time in ISO format [2030-12-31T20:06:18.669Z | new Date().toISOString()]. Hint: Data should be in this format {dataEncFE: JSON.stringify({ data: your_data, createdAt: new Date() })}",
+  "data": {}
+ },
+ "AM_00109": {
+  "template": "Access groups not assigned to user.",
+  "data": {}
+ },
+ "AM_00111": {
+  "template": "Property '{field}' should be valid email address.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00112": {
+  "template": "Please provide valid value in '{field}'. It should be array in schema.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00113": {
+  "template": "You are not authorized to access this API.",
+  "data": {}
+ },
+ "AM_00114": {
+  "template": "[{field}] is duplicate having value [{value}].",
+  "data": {
+   "field": "string",
+   "value": "string"
+  }
+ },
+ "AM_00115": {
+  "template": "Invalid JWT token provided.",
+  "data": {}
+ },
+ "AM_00116": {
+  "template": "Property '{field}' should have any value from {value}.",
+  "data": {
+   "field": "string",
+   "value": "string"
+  }
+ },
+ "AM_00117": {
+  "template": "Concurrency version mismatch in '{field}'. This row/document is already updated.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00118": {
+  "template": "Virtual field can not be used in find join feature. '{field}' is virtual field.",
+  "data": {
+   "field": "string"
+  }
+ },
+ "AM_00119": {
+  "template": "Record not found.",
+  "data": {}
+ },
+ "AM_00120": {
+  "template": "File upload is not supported in [{name}] API.",
+  "data": {
+   "name": "string"
+  }
+ },
+ "AM_00121": {
+  "template": "Minimum file size supported is '{value}' bytes and you provided [{name}] file with '{value2}' bytes in '{field}' field.",
+  "data": {
+   "name": "string",
+   "field": "string",
+   "value": "number",
+   "value2": "number"
+  }
+ },
+ "AM_00122": {
+  "template": "Maximum file size supported is '{value}' bytes and you provided [{name}] file with '{value2}' bytes in '{field}' field.",
+  "data": {
+   "name": "string",
+   "field": "string",
+   "value": "number",
+   "value2": "number"
+  }
+ },
+ "AM_00123": {
+  "template": "Allowed extensions are [{value}] and you provided file '{name}' with extension '{value2}'.",
+  "data": {
+   "name": "string",
+   "value": "string",
+   "value2": "string"
+  }
+ },
+ "AM_00124": {
+  "template": "Allowed fields are [{value}] and you have provided value in field '{field}'.",
+  "data": {
+   "value": "string",
+   "field": "string"
+  }
+ }
+}

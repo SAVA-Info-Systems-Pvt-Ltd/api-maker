@@ -1,0 +1,67 @@
+<div aria-hidden="true" aria-labelledby="logProfileLayoutTitle" class="pt-1 pl-1 pr-1 overflow-auto modal" id="logProfileLayout" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="logProfileLayoutTitle"><i class="fas fa-clipboard-list text-info fa-fw mr-1"></i> Log Profile</span>
+                <button aria-label="Close" class="close" data-dismiss="modal" type="button">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+
+                <!-- what picking a profile does -->
+                <div class="dlg-note">
+                    <i class="fas fa-clipboard-list"></i>
+                    <div>The default log profile of your account says which API calls are written to the log. Select another one to make it the default.</div>
+                </div>
+
+                <div class="dlg-frame">
+                    <p-table [selectionMode]="'multiple'"
+                             [metaKeySelection]="true"
+                             [(selection)]="selectedRows"
+                             styleClass="p-datatable-striped g-table"
+                             [dataKey]="gridKey"
+                             [scrollable]="true"
+                             scrollHeight="calc(100vh - 250px)"
+                             [value]="rows">
+                        <ng-template pTemplate="header">
+                            <tr>
+                                <th>Name</th>
+                                <th style="width: 110px;"></th>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="body" let-dataItem let-rowIndex="rowIndex">
+                            <tr [pSelectableRow]="dataItem">
+                                <td>
+                                    <div class="g-cell"><span class="g-name" [title]="dataItem.name">{{ dataItem.name }}</span></div>
+                                </td>
+                                <td>
+                                    <span *ngIf="dataItem.isDefault" class="g-chip g-chip--success"><i class="fas fa-check"></i> Default</span>
+                                </td>
+                            </tr>
+                        </ng-template>
+                        <ng-template pTemplate="emptymessage">
+                            <tr>
+                                <td colspan="2">
+                                    <div class="g-empty">No log profiles to show.</div>
+                                </td>
+                            </tr>
+                        </ng-template>
+                    </p-table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <span *ngIf="rows.length" class="dlg-foot" [class.dlg-foot--todo]="!selectedRows.length" role="status">
+                    <i class="fas fa-fw" [ngClass]="selectedRows.length ? 'fa-check' : 'fa-mouse-pointer'"></i>
+                    <span>{{ selectedRows.length ? (selectedRows[0].isDefault ? selectedRows[0].name + ' is the default already' : selectedRows[0].name) : 'Select a log profile' }}</span>
+                </span>
+                <button class="btn btn-sm btn-secondary" data-dismiss="modal" type="button"><i class="fas fa-times text-danger fa-fw"></i> Close</button>
+                <!-- publish -->
+                <button (click)="defaultDialog()" [disabled]="!selectedRows.length || selectedRows[0].isDefault" class="btn btn-primary btn-sm" type="button" pTooltip="Make Active" tooltipPosition="top">
+                    <i class="fas fa-check text-success fa-fw mr-1"></i> Make Active
+                </button>
+            </div>
+            <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        </div>
+    </div>
+</div>

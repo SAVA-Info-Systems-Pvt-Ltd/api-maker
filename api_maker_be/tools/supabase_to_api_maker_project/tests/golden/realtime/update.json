@@ -1,0 +1,57 @@
+{
+  "commit_timestamp": "<time>",
+  "errors": null,
+  "eventType": "UPDATE",
+  "new": {
+    "archived": false,
+    "assignee_id": "<bob>",
+    "created_at": "<time>",
+    "created_by": "<alice>",
+    "description": "Concrete and steel for the pad",
+    "due_on": "2026-03-01",
+    "estimate": "[3,8)",
+    "id": 1,
+    "metadata": {
+      "label": "big",
+      "points": 5
+    },
+    "priority": 1,
+    "project_id": 1,
+    "search": "'build':1 'concret':5 'launch':3 'pad':4,10 'steel':7",
+    "status": "done",
+    "tags": [
+      "infra",
+      "urgent"
+    ],
+    "team_id": "<team:rocket>",
+    "title": "Build the launch pad",
+    "updated_at": "<time>"
+  },
+  "old": {
+    "archived": false,
+    "assignee_id": "<bob>",
+    "created_at": "<time>",
+    "created_by": "<alice>",
+    "description": "Concrete and steel for the pad",
+    "due_on": "2026-03-01",
+    "estimate": "[3,8)",
+    "id": 1,
+    "metadata": {
+      "label": "big",
+      "points": 5
+    },
+    "priority": 1,
+    "project_id": 1,
+    "search": "'build':1 'concret':5 'launch':3 'pad':4,10 'steel':7",
+    "status": "doing",
+    "tags": [
+      "infra",
+      "urgent"
+    ],
+    "team_id": "<team:rocket>",
+    "title": "Build the launch pad",
+    "updated_at": "<time>"
+  },
+  "schema": "public",
+  "table": "tasks"
+}

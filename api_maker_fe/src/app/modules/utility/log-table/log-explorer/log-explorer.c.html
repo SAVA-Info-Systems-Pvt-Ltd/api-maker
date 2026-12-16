@@ -1,0 +1,552 @@
+<!--
+    Log Explorer. Layout, top to bottom:
+
+      toolbar        what window, how often it refreshes, and the destructive/export actions
+      search bar     free text, the "failures only" shortcut, sort and view controls
+      filter chips   every active facet filter, each one removable and invertible
+      body           facet sidebar | summary tiles + histogram + the event table
+      drawer         one event in full (its own component, lazily mounted)
+-->
+<div class="lx-page" [class.cosy]="density === 'cosy'">
+
+    <!-- ══════════════ logs not configured ══════════════ -->
+    <div *ngIf="isLogsSetupDone === false" class="lx-empty big">
+        <i class="fas fa-database"></i>
+        <div class="lx-empty-title">Log storage is not configured</div>
+        <div>{{ constantsS.logTable.setupExternalLogs }}</div>
+    </div>
+
+    <ng-container *ngIf="isLogsSetupDone">
+        <!-- ══════════════ toolbar ══════════════ -->
+        <div class="lx-toolbar">
+            <div class="lx-title" *ngIf="!focus">
+                <i class="fas fa-search-plus"></i> Log Explorer
+            </div>
+
+            <!--
+                Opened from the log button of a grid : the logs of one item. The title says which one, and
+                "All logs" leaves it for the whole explorer.
+            -->
+            <div class="lx-title lx-focus" *ngIf="focus">
+                <i class="fas fa-file-alt"></i>
+                <span class="lx-focus-kind">{{ focus.kind }} logs</span>
+                <span class="lx-focus-name" [title]="focus.label">{{ focus.label }}</span>
+                <span class="lx-focus-trail" *ngIf="focus.trail?.length" [title]="focus.trail.join(' › ')">
+                    <ng-container *ngFor="let part of focus.trail; let last = last">{{ part }}<i class="fas fa-chevron-right" *ngIf="!last"></i></ng-container>
+                </span>
+                <button type="button" class="lx-btn sm" (click)="exitFocus()"
+                        pTooltip="Open the whole Log Explorer, with the logs of every API" tooltipPosition="bottom">
+                    <i class="fas fa-layer-group"></i> All logs
+                </button>
+            </div>
+
+            <div class="spacer"></div>
+
+            <!--
+                Time window. Two ways to say the same thing, in one control: a relative preset, or an
+                exact start–end. Picking either one clears the other, and `custom` marks which of the
+                two is currently in force so the state is readable without opening anything.
+            -->
+            <div class="lx-range" [class.custom]="!rangeMinutes">
+                <i class="far fa-clock" pTooltip="Time window" tooltipPosition="bottom"></i>
+
+                <p-dropdown [options]="presets" [ngModel]="rangeMinutes"
+                            (ngModelChange)="onRangeMinutesChange($event)"
+                            optionLabel="label" optionValue="minutes" appendTo="body"
+                            styleClass="lx-dd" [style]="{ minWidth: '146px' }"
+                            placeholder="Custom range"></p-dropdown>
+
+                <span class="lx-range-sep"></span>
+
+                <p-calendar [(ngModel)]="absoluteRange" (ngModelChange)="onAbsoluteRangeChange()"
+                            selectionMode="range" appendTo="body" [showTime]="true" [showSeconds]="false"
+                            [showButtonBar]="true" [readonlyInput]="true" dateFormat="dd-M-yy"
+                            placeholder="Exact range…" styleClass="lx-cal"
+                            [pTooltip]="absoluteRange ? 'Change the exact window' : 'Pick an exact start and end'"
+                            tooltipPosition="bottom"></p-calendar>
+
+                <button type="button" class="lx-icon-btn" *ngIf="!rangeMinutes" (click)="resetZoom()"
+                        pTooltip="Back to a relative window" tooltipPosition="bottom">
+                    <i class="fas fa-undo"></i>
+                </button>
+            </div>
+
+            <button data-tour="logs-search" type="button" class="lx-btn primary" (click)="search()" [disabled]="loading"
+                    pTooltip="Refresh (r)" tooltipPosition="bottom">
+                <i class="fas fa-sync-alt" [class.fa-spin]="loading"></i> Refresh
+            </button>
+
+            <button data-tour="logs-live" type="button" class="lx-btn" [class.live]="liveTail" (click)="toggleLiveTail()"
+                    [pTooltip]="liveTail ? 'Following new events — click to stop' : 'Follow new events as they arrive'"
+                    tooltipPosition="bottom">
+                <span class="lx-live-dot" *ngIf="liveTail"></span>
+                <i class="fas fa-play" *ngIf="!liveTail"></i>
+                {{ liveTail ? 'Live' : 'Live tail' }}
+            </button>
+
+            <label class="lx-inline-field" *ngIf="liveTail">
+                every
+                <input type="number" min="2" max="60" [(ngModel)]="liveIntervalSec" (change)="onLiveIntervalChange()">
+                s
+            </label>
+
+            <div class="lx-menu-host">
+                <button type="button" class="lx-btn" (click)="showColumnPicker = !showColumnPicker"
+                        pTooltip="Columns, density and saved searches" tooltipPosition="bottom">
+                    <i class="fas fa-sliders-h"></i> View
+                </button>
+
+                <div class="lx-menu" *ngIf="showColumnPicker">
+                    <div class="lx-menu-head">Columns</div>
+                    <label class="lx-menu-item" *ngFor="let c of allColumns" [class.disabled]="c.always">
+                        <input type="checkbox" [checked]="isColumnVisible(c.key)" [disabled]="c.always"
+                               (change)="toggleColumn(c)">
+                        {{ c.label }}
+                        <span class="lx-muted" *ngIf="c.always">always</span>
+                    </label>
+                    <div class="lx-menu-sep"></div>
+                    <button type="button" class="lx-menu-item as-button" (click)="resetColumns()">
+                        <i class="fas fa-undo"></i> Reset columns
+                    </button>
+                    <button type="button" class="lx-menu-item as-button" (click)="toggleDensity()">
+                        <i class="fas fa-grip-lines"></i> {{ density === 'compact' ? 'Cosy rows' : 'Compact rows' }}
+                    </button>
+                    <button type="button" class="lx-menu-item as-button" (click)="showFacets = !showFacets">
+                        <i class="fas fa-columns"></i> {{ showFacets ? 'Hide' : 'Show' }} filter sidebar
+                    </button>
+
+                    <div class="lx-menu-sep"></div>
+                    <div class="lx-menu-head">Page size</div>
+                    <div class="lx-menu-pills">
+                        <button type="button" *ngFor="let size of [50, 100, 200]" class="lx-pill"
+                                [class.active]="pageSize === size" (click)="onPageSizeChange(size)">{{ size }}</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="lx-menu-host">
+                <button type="button" class="lx-btn" (click)="exportRows('csv')" pTooltip="Download every matching event as CSV"
+                        tooltipPosition="bottom">
+                    <i class="fas fa-file-csv"></i> CSV
+                </button>
+            </div>
+
+            <button type="button" class="lx-btn" (click)="exportRows('json')" pTooltip="Download every matching event as JSON"
+                    tooltipPosition="bottom">
+                <i class="fas fa-file-code"></i> JSON
+            </button>
+
+            <!-- deletes the logs of the whole account, so it is not offered on the logs of one item -->
+            <button type="button" class="lx-btn danger" *ngIf="!focus" (click)="clearAllLogsDialog()"
+                    pTooltip="Delete every stored log of this account" tooltipPosition="bottom">
+                <i class="far fa-trash-alt"></i> Clear
+            </button>
+
+            <a href="https://docs.apimaker.dev/v4/docs/logs/log-table.html" target="_blank" class="lx-icon-btn"
+               pTooltip="Documentation" tooltipPosition="bottom">
+                <i class="far fa-question-circle"></i>
+            </a>
+        </div>
+
+        <!-- ══════════════ search bar ══════════════ -->
+        <div class="lx-searchbar">
+            <!-- the way back to the filter sidebar while it is closed : a button of the bar, not something laid over the tiles -->
+            <button type="button" class="lx-btn" *ngIf="!showFacets" (click)="showFacets = true"
+                    pTooltip="Show the filter sidebar" tooltipPosition="bottom">
+                <i class="fas fa-filter"></i> Filters
+            </button>
+
+            <div class="lx-search">
+                <i class="fas fa-search"></i>
+                <input id="logExplorerSearchInput" type="text" [(ngModel)]="searchText"
+                       (keyup.enter)="applySearchText()"
+                       [placeholder]="focus ? 'Search these logs by URL, error message, API user or a request id — press Enter  ( / to focus )' : 'Search API name, URL, error message, API user or a request id — press Enter  ( / to focus )'">
+                <i class="fas fa-times lx-clear" *ngIf="searchText" (click)="clearSearchText()" pTooltip="Clear"></i>
+            </div>
+
+            <button type="button" class="lx-btn" [class.active]="errorsOnly" (click)="toggleErrorsOnly()"
+                    pTooltip="Show failures only" tooltipPosition="bottom">
+                <i class="fas fa-exclamation-circle"></i> Failures
+            </button>
+
+            <div class="lx-menu-host">
+                <button type="button" class="lx-btn" [class.active]="minDurationMS || maxDurationMS"
+                        (click)="showDurationPicker = !showDurationPicker"
+                        pTooltip="Filter by how long the call took" tooltipPosition="bottom">
+                    <i class="fas fa-stopwatch"></i> Duration
+                </button>
+
+                <div class="lx-menu" *ngIf="showDurationPicker">
+                    <div class="lx-menu-head">Duration is between</div>
+                    <div class="lx-duration-row">
+                        <input type="number" min="0" [(ngModel)]="minDurationMS" placeholder="min">
+                        <span class="lx-muted">–</span>
+                        <input type="number" min="0" [(ngModel)]="maxDurationMS" placeholder="max">
+                        <span class="lx-muted">ms</span>
+                    </div>
+                    <div class="lx-menu-pills">
+                        <button type="button" class="lx-pill" *ngFor="let ms of [200, 500, 1000, 3000]"
+                                [class.active]="minDurationMS === ms" (click)="applyDurationFilter(ms, null)">
+                            &gt; {{ ms }} ms
+                        </button>
+                    </div>
+                    <div class="lx-menu-sep"></div>
+                    <button type="button" class="lx-menu-item as-button" (click)="applyDurationFilter(minDurationMS, maxDurationMS)">
+                        <i class="fas fa-check"></i> Apply
+                    </button>
+                    <button type="button" class="lx-menu-item as-button" (click)="applyDurationFilter(null, null)">
+                        <i class="fas fa-times"></i> Clear
+                    </button>
+                </div>
+            </div>
+
+            <div class="lx-sort">
+                <p-dropdown [options]="sortOptions" [ngModel]="sort" (ngModelChange)="onSortChange($event)"
+                            optionLabel="label" optionValue="value" appendTo="body" styleClass="lx-dd"
+                            [style]="{ minWidth: '140px' }"></p-dropdown>
+            </div>
+
+            <button type="button" class="lx-btn" *ngIf="!focus" (click)="saveCurrentSearch()" [disabled]="!hasActiveFilters"
+                    pTooltip="Save this filter in this browser" tooltipPosition="bottom">
+                <i class="far fa-bookmark"></i> Save
+            </button>
+        </div>
+
+        <!-- saved searches -->
+        <div class="lx-saved" *ngIf="savedSearches?.length && !focus">
+            <span class="lx-muted"><i class="fas fa-bookmark"></i> Saved:</span>
+            <button type="button" class="lx-saved-chip" *ngFor="let s of savedSearches" (click)="applySavedSearch(s)"
+                    [pTooltip]="s.name" tooltipPosition="bottom">
+                {{ s.name }}
+                <i class="fas fa-times" (click)="deleteSavedSearch(s, $event)"></i>
+            </button>
+        </div>
+
+        <!-- ══════════════ active filters ══════════════ -->
+        <div class="lx-chips" *ngIf="hasActiveFilters">
+            <span class="lx-chip text" *ngIf="appliedText">
+                <i class="fas fa-search"></i>
+                <span class="v">“{{ appliedText }}”</span>
+                <i class="fas fa-times x" (click)="clearSearchText()"></i>
+            </span>
+
+            <span class="lx-chip" *ngFor="let clause of fields" [class.negated]="clause.negate">
+                <i class="fas" [ngClass]="fieldIcon(clause.field)"></i>
+                <span class="k">{{ fieldLabel(clause.field) }}</span>
+                <span class="op">{{ clause.negate ? 'is not' : 'is' }}</span>
+                <span class="v" *ngFor="let value of clause.values">
+                    {{ facetValueLabel(clause.field, value) }}
+                    <i class="fas fa-times x sm" (click)="removeFilterValue(clause, value)"></i>
+                </span>
+                <i class="fas fa-exchange-alt invert" (click)="negateFilterClause(clause)"
+                   pTooltip="Invert this filter" tooltipPosition="bottom"></i>
+                <i class="fas fa-times x" (click)="removeFilterClause(clause)"></i>
+            </span>
+
+            <span class="lx-chip" *ngIf="minDurationMS || maxDurationMS">
+                <i class="fas fa-stopwatch"></i>
+                <span class="k">Duration</span>
+                <span class="v">{{ minDurationMS || 0 }}–{{ maxDurationMS || '∞' }} ms</span>
+                <i class="fas fa-times x" (click)="applyDurationFilter(null, null)"></i>
+            </span>
+
+            <button type="button" class="lx-link-btn" (click)="clearAllFilters()">
+                <i class="fas fa-times"></i> Clear all
+            </button>
+        </div>
+
+        <!-- ══════════════ body ══════════════ -->
+        <div class="lx-main">
+            <!-- ── facet sidebar ── -->
+            <aside class="lx-facets" *ngIf="showFacets">
+                <div class="lx-facets-head">
+                    <span><i class="fas fa-filter"></i> Filters</span>
+                    <button type="button" class="lx-icon-btn sm" (click)="showFacets = false" pTooltip="Hide sidebar">
+                        <i class="fas fa-angle-double-left"></i>
+                    </button>
+                </div>
+
+                <div class="lx-facets-hint" *ngIf="shownFacets.length && shownFacets[0]?.sampled">
+                    <i class="fas fa-info-circle"></i>
+                    Counts come from the {{ fmtNum(facetSampleSize) }} most recent matching events.
+                </div>
+
+                <div *ngIf="!shownFacets.length && !loading" class="lx-empty sm">
+                    Nothing to filter on yet — no events in this window.
+                </div>
+
+                <div class="lx-facet" *ngFor="let facet of shownFacets">
+                    <button type="button" class="lx-facet-head" (click)="toggleFacetCollapse(facet.field)">
+                        <i class="fas" [ngClass]="fieldIcon(facet.field)"></i>
+                        <span class="name">{{ fieldLabel(facet.field) }}</span>
+                        <i class="fas caret" [ngClass]="collapsedFacets[facet.field] ? 'fa-chevron-right' : 'fa-chevron-down'"></i>
+                    </button>
+
+                    <div class="lx-facet-body" *ngIf="!collapsedFacets[facet.field]">
+                        <div class="lx-facet-value" *ngFor="let value of facetValues(facet)"
+                             [class.active]="isFilterActive(facet.field, value.value, false)"
+                             [class.excluded]="isFilterActive(facet.field, value.value, true)">
+                            <button type="button" class="label" (click)="toggleFilter(facet.field, value.value)"
+                                    [pTooltip]="facetValueLabel(facet.field, value.value)" tooltipPosition="right">
+                                <span class="dot" *ngIf="facet.field === ELogFilterField.category"
+                                      [style.background]="categoryColor(value.value)"></span>
+                                <span class="text">{{ facetValueLabel(facet.field, value.value) }}</span>
+                                <span class="count">{{ fmtNum(value.count) }}</span>
+                            </button>
+                            <span class="bar"><span [style.width.%]="facetBarWidth(facet, value)"></span></span>
+                            <button type="button" class="exclude" (click)="toggleFilter(facet.field, value.value, true)"
+                                    pTooltip="Exclude" tooltipPosition="left">
+                                <i class="fas fa-ban"></i>
+                            </button>
+                        </div>
+
+                        <button type="button" class="lx-facet-more" *ngIf="facet.values.length > 5"
+                                (click)="toggleFacetExpand(facet.field, $event)">
+                            {{ expandedFacets[facet.field] ? 'Show less' : 'Show all ' + facet.values.length }}
+                        </button>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- ── content ── -->
+            <div class="lx-content">
+                <!-- summary tiles -->
+                <div class="lx-tiles" *ngIf="summary">
+                    <div class="lx-tile info">
+                        <span class="label"><i class="fas fa-list-ul"></i> Events</span>
+                        <span class="value">{{ summary.totalCapped ? fmtNum(summary.total) + '+' : fmtNum(summary.total) }}</span>
+                        <span class="sub" *ngIf="summary.totalCapped">counting stops at {{ fmtNum(summary.total) }}</span>
+                        <span class="sub" *ngIf="!summary.totalCapped">in this window</span>
+                    </div>
+                    <div class="lx-tile" [ngClass]="summary.errorRate >= 5 ? 'crit' : (summary.errorRate >= 1 ? 'warn' : 'good')">
+                        <span class="label"><i class="fas fa-exclamation-circle"></i> Failures</span>
+                        <span class="value">{{ summary.errorRate }}%</span>
+                        <span class="sub">{{ fmtNum(summary.failCount) }} failed · {{ fmtNum(summary.successCount) }} ok</span>
+                    </div>
+                    <div class="lx-tile info" [pTooltip]="sampleNote" tooltipPosition="bottom">
+                        <span class="label">
+                            <i class="fas fa-stopwatch"></i> Avg duration
+                            <i class="fas fa-asterisk sampled" *ngIf="summary.sampled"></i>
+                        </span>
+                        <span class="value">{{ fmtMs(summary.avgDurationMS) }}</span>
+                        <span class="sub">max {{ fmtMs(summary.maxDurationMS) }}</span>
+                    </div>
+                    <div class="lx-tile" [ngClass]="summary.slowCount ? 'warn' : 'good'"
+                         [pTooltip]="sampleNote" tooltipPosition="bottom">
+                        <span class="label">
+                            <i class="fas fa-tachometer-alt"></i> Slow calls
+                            <i class="fas fa-asterisk sampled" *ngIf="summary.sampled"></i>
+                        </span>
+                        <span class="value">{{ fmtNum(summary.slowCount) }}</span>
+                        <span class="sub">over {{ fmtMs(summary.slowThresholdMS) }}</span>
+                    </div>
+                    <div class="lx-tile info" [pTooltip]="sampleNote" tooltipPosition="bottom">
+                        <span class="label">
+                            <i class="fas fa-network-wired"></i> Payload
+                            <i class="fas fa-asterisk sampled" *ngIf="summary.sampled"></i>
+                        </span>
+                        <span class="value">{{ fmtBytes(summary.bytesIn + summary.bytesOut) }}</span>
+                        <span class="sub">in {{ fmtBytes(summary.bytesIn) }} · out {{ fmtBytes(summary.bytesOut) }}</span>
+                    </div>
+                    <div class="lx-tile info" [pTooltip]="sampleNote" tooltipPosition="bottom">
+                        <span class="label">
+                            <i class="fas fa-bolt"></i> Cache hits
+                            <i class="fas fa-asterisk sampled" *ngIf="summary.sampled"></i>
+                        </span>
+                        <span class="value">{{ fmtNum(summary.cacheHitCount) }}</span>
+                        <span class="sub">{{ fmtNum(summary.rowCount) }} rows returned</span>
+                    </div>
+                </div>
+
+                <!-- histogram -->
+                <div class="lx-card lx-histogram-card">
+                    <div class="lx-card-head">
+                        <i class="fas fa-chart-bar"></i> Events over time
+                        <span class="lx-muted lx-hint">drag to zoom · click a bar to jump to it</span>
+                        <div class="spacer"></div>
+                        <span class="lx-legend"><span class="sw good"></span> Success</span>
+                        <span class="lx-legend"><span class="sw crit"></span> Failed</span>
+                    </div>
+                    <div id="logExplorerHistogram" class="lx-histogram"></div>
+                </div>
+
+                <!-- results -->
+                <div class="lx-card lx-results">
+                    <div class="lx-card-head">
+                        <i class="fas fa-table"></i> Events
+                        <span class="lx-muted lx-hint" *ngIf="rows?.length">
+                            showing {{ fmtNum(rows.length) }}{{ hasMore ? ' of ' + (summary?.totalCapped ? fmtNum(summary?.total) + '+' : fmtNum(summary?.total || rows.length)) : '' }}
+                            · {{ tookMS }} ms
+                        </span>
+                        <div class="spacer"></div>
+                        <span class="lx-muted lx-hint">click a row to open it</span>
+                    </div>
+
+                    <div class="lx-error-banner" *ngIf="errorMessage">
+                        <i class="fas fa-exclamation-triangle"></i> {{ errorMessage }}
+                        <button type="button" class="lx-link-btn" (click)="search()">Try again</button>
+                    </div>
+
+                    <div class="lx-loading-bar" *ngIf="loading"><span></span></div>
+
+                    <div class="lx-empty" *ngIf="!loading && !rows?.length && !errorMessage">
+                        <i class="fas fa-inbox"></i>
+                        <ng-container *ngIf="!focus">
+                            <div class="lx-empty-title">No events match this search</div>
+                            <div>Widen the time range, drop a filter, or check that the log profile is recording these APIs.</div>
+                        </ng-container>
+                        <ng-container *ngIf="focus">
+                            <div class="lx-empty-title">No log of {{ focus.label }} in this window</div>
+                            <div>It was not called in this time, or its calls were not logged then.</div>
+                            <div class="lx-empty-actions" *ngIf="!hasActiveFilters && widerPresets.length">
+                                <span class="lx-muted">Look further back :</span>
+                                <button type="button" class="lx-btn" *ngFor="let preset of widerPresets"
+                                        (click)="onRangeMinutesChange(preset.minutes)">{{ preset.label }}</button>
+                            </div>
+                        </ng-container>
+                        <button type="button" class="lx-btn mt-2" *ngIf="hasActiveFilters" (click)="clearAllFilters()">
+                            <i class="fas fa-times"></i> Clear all filters
+                        </button>
+                    </div>
+
+                    <!--
+                        Created only once there are rows: the virtual scroller measures its viewport on
+                        init, and a `display: none` parent would have it measure zero and then render an
+                        empty window when the rows arrived.
+                    -->
+                    <div class="lx-table-wrap" *ngIf="rows?.length">
+                        <p-table [value]="rows"
+                                 [scrollable]="true"
+                                 scrollHeight="flex"
+                                 [virtualScroll]="true"
+                                 [virtualScrollItemSize]="density === 'cosy' ? 40 : 30"
+                                 [virtualScrollOptions]="virtualScrollOptions"
+                                 [rowTrackBy]="rowTrackBy"
+                                 styleClass="lx-table p-datatable-sm g-table">
+                            <ng-template pTemplate="header">
+                                <tr>
+                                    <th *ngIf="isColumnVisible('time')" style="width: 190px">Time</th>
+                                    <th *ngIf="isColumnVisible('status')" style="width: 104px">Status</th>
+                                    <th *ngIf="isColumnVisible('method')" style="width: 78px">Method</th>
+                                    <th *ngIf="isColumnVisible('category')" style="width: 118px">Category</th>
+                                    <th *ngIf="isColumnVisible('api')">{{ focusIsOneApi ? 'Details' : 'API' }}</th>
+                                    <th *ngIf="isColumnVisible('duration')" style="width: 96px" class="ta-r">Duration</th>
+                                    <th *ngIf="isColumnVisible('rows')" style="width: 74px" class="ta-r">Rows</th>
+                                    <th *ngIf="isColumnVisible('size')" style="width: 96px" class="ta-r">Size</th>
+                                    <th *ngIf="isColumnVisible('apiUser')" style="width: 130px">API user</th>
+                                    <th *ngIf="isColumnVisible('server')" style="width: 160px">Server</th>
+                                    <th *ngIf="isColumnVisible('url')" style="width: 260px">URL</th>
+                                </tr>
+                            </ng-template>
+
+                            <ng-template pTemplate="body" let-row>
+                                <tr class="lx-row" [class.fresh]="row.isNewInGrid" [class.failed]="!row.success"
+                                    (click)="openDetail(row)">
+
+                                    <td *ngIf="isColumnVisible('time')">
+                                        <span class="lx-time">{{ formatTime(row.createdAt) }}</span>
+                                        <span class="lx-ago">{{ timeAgo(row.createdAt) }}</span>
+                                    </td>
+
+                                    <td *ngIf="isColumnVisible('status')">
+                                        <span class="lx-status" [class.ok]="row.success" [class.bad]="!row.success"
+                                              (click)="filterByRow(row, ELogFilterField.statusCode, $event)"
+                                              [pTooltip]="row.success ? 'Success — click to filter on ' + row.statusCode : (row.errorMessage || 'Failed') "
+                                              tooltipPosition="top">
+                                            <i class="fas" [ngClass]="row.success ? 'fa-check-circle' : 'fa-times-circle'"></i>
+                                            {{ row.statusCode || (row.success ? 'OK' : 'ERR') }}
+                                        </span>
+                                    </td>
+
+                                    <td *ngIf="isColumnVisible('method')">
+                                        <span class="lx-method" [ngClass]="methodClass(row.requestMethod)"
+                                              (click)="filterByRow(row, ELogFilterField.requestMethod, $event)">
+                                            {{ row.requestMethod || '—' }}
+                                        </span>
+                                    </td>
+
+                                    <td *ngIf="isColumnVisible('category')">
+                                        <span class="lx-cat" (click)="filterByRow(row, ELogFilterField.category, $event)"
+                                              pTooltip="Filter on this category" tooltipPosition="top">
+                                            <span class="dot" [style.background]="categoryColor(row.category)"></span>
+                                            {{ categoryLabel(row.category) }}
+                                        </span>
+                                    </td>
+
+                                    <td *ngIf="isColumnVisible('api')" class="lx-api-cell" [class.lx-api-cell--focus]="focusIsOneApi">
+                                        <div class="lx-api-line">
+                                            <!-- every row is the same API in the focused view : the cell says what differs -->
+                                            <ng-container *ngIf="focusIsOneApi">
+                                                <span class="name lx-mono" *ngIf="!row.errorMessage && row.url" [title]="row.url">{{ row.url }}</span>
+                                                <span class="lx-muted" *ngIf="!row.errorMessage && !row.url">—</span>
+                                            </ng-container>
+                                            <ng-container *ngIf="!focusIsOneApi">
+                                                <span class="name" [title]="rowApiName(row)">{{ rowApiName(row) }}</span>
+                                                <i class="fas fa-filter lx-row-filter" *ngIf="row.apiIdentity"
+                                                   (click)="filterByRow(row, ELogFilterField.apiIdentity, $event)"
+                                                   pTooltip="Only this API" tooltipPosition="top"></i>
+                                            </ng-container>
+                                            <span class="lx-tag" *ngIf="row.isCachedResponse" pTooltip="Served from cache">
+                                                <i class="fas fa-bolt"></i>
+                                            </span>
+                                            <span class="lx-tag" *ngIf="row.hasConsoleLogs" pTooltip="Has console output">
+                                                <i class="fas fa-terminal"></i>
+                                            </span>
+                                            <span class="lx-err" *ngIf="row.errorMessage" [title]="row.errorMessage">{{ row.errorMessage }}</span>
+                                        </div>
+                                    </td>
+
+                                    <td *ngIf="isColumnVisible('duration')" class="ta-r">
+                                        <span [ngClass]="durationClass(row.executionTimeMS)">{{ fmtMs(row.executionTimeMS) }}</span>
+                                    </td>
+
+                                    <td *ngIf="isColumnVisible('rows')" class="ta-r">{{ row.rowCount || '—' }}</td>
+
+                                    <td *ngIf="isColumnVisible('size')" class="ta-r">{{ fmtBytes((row.reqSize || 0) + (row.resSize || 0)) }}</td>
+
+                                    <td *ngIf="isColumnVisible('apiUser')">
+                                        <span class="lx-clickable" (click)="filterByRow(row, ELogFilterField.apiUserName, $event)">
+                                            {{ row.apiUserName || '—' }}
+                                        </span>
+                                    </td>
+
+                                    <td *ngIf="isColumnVisible('server')">
+                                        <span class="lx-clickable lx-mono" (click)="filterByRow(row, ELogFilterField.server, $event)"
+                                              [title]="row.server">{{ row.server }}</span>
+                                    </td>
+
+                                    <td *ngIf="isColumnVisible('url')">
+                                        <span class="lx-mono" [title]="row.url">{{ row.url }}</span>
+                                    </td>
+                                </tr>
+                            </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="100">
+                            <div class="g-empty">No log records to show.</div>
+                        </td>
+                    </tr>
+                </ng-template>
+                        </p-table>
+                    </div>
+
+                    <div class="lx-results-foot" *ngIf="rows?.length">
+                        <span class="lx-muted" *ngIf="loadingMore"><i class="fas fa-circle-notch fa-spin"></i> Loading more…</span>
+                        <span class="lx-muted" *ngIf="!loadingMore && !hasMore">End of results.</span>
+                        <button type="button" class="lx-btn sm" *ngIf="!loadingMore && hasMore && rows.length < maxLoadedRows"
+                                (click)="loadMore()">
+                            <i class="fas fa-angle-double-down"></i> Load more
+                        </button>
+                        <span class="lx-muted" *ngIf="rows.length >= maxLoadedRows">
+                            <i class="fas fa-info-circle"></i>
+                            {{ fmtNum(maxLoadedRows) }} events loaded — narrow the window or add a filter to see the rest.
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </ng-container>
+
+    <!-- the one-event view; mounts itself on first open -->
+    <app-log-detail #logDetail></app-log-detail>
+</div>

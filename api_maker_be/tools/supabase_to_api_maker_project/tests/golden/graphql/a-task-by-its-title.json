@@ -1,0 +1,18 @@
+{
+  "body": {
+    "data": {
+      "tasksCollection": {
+        "edges": [
+          {
+            "node": {
+              "priority": 1,
+              "title": "Build the launch pad"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "headers": {},
+  "status": 200
+}

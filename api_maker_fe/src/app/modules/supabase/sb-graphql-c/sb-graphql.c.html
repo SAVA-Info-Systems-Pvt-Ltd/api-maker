@@ -1,0 +1,98 @@
+<div class="kit-page sb-graphql" data-test="sb-graphql">
+    <div class="kit-bar">
+        <div class="kit-bar__title">
+            <a class="sb-back" routerLink="/supabase/home" pTooltip="All pages of Supabase" tooltipPosition="bottom" data-test="sb-back">
+                <img class="kit-bar__ico" [src]="'/assets/images/icons/supabase.svg' | themeIcon" alt="Supabase"/>
+                <span>Supabase</span>
+            </a>
+            <i class="fas fa-angle-right sb-crumb" aria-hidden="true"></i>
+            <span><i class="fas fa-project-diagram fa-fw"></i> GraphQL</span>
+        </div>
+        <span class="kit-fact" *ngIf="page" data-test="sb-graphql-chip">
+            <i class="fas fa-fw" [ngClass]="page.installed ? 'fa-check-circle text-success' : 'fa-minus-circle text-warning'"></i> {{ page.installed ? 'pg_graphql ' + page.installed : 'pg_graphql is off' }}
+        </span>
+        <div class="kit-bar__tools">
+            <button type="button" class="btn btn-outline-secondary btn-sm" (click)="load()" [disabled]="loading" data-test="sb-graphql-refresh">
+                <i class="fas fa-sync-alt text-info fa-fw"></i> Refresh
+            </button>
+        </div>
+    </div>
+
+    <div class="dlg-note dlg-note--bad" *ngIf="problem && !page" data-test="sb-graphql-problem">
+        <i class="fas fa-exclamation-triangle fa-fw"></i><span>{{ problem }}</span>
+    </div>
+
+    <div class="sb-body">
+        <p-progressSpinner *ngIf="loading && !page" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+
+        <ng-container *ngIf="page">
+            <div class="card kit-card-wrap" data-test="sb-graphql-state">
+                <div class="card-header kit-card-header"><span><i class="fas fa-plug text-info fa-fw"></i> How apps reach it</span></div>
+                <div class="card-body">
+                    <div class="dlg-form">
+                        <div class="dlg-row"><label class="dlg-label">Address</label>
+                            <div class="dlg-field sb-key"><span class="g-mono">{{ page.url }}</span>
+                                <button type="button" class="g-action" (click)="copy(page.url, 'The address')" pTooltip="Copy"><i class="far fa-copy"></i></button>
+                            </div>
+                        </div>
+                        <div class="dlg-row"><label class="dlg-label">pg_graphql</label>
+                            <div class="dlg-field" data-test="sb-graphql-extension">
+                                <span *ngIf="page.installed"><i class="fas fa-check-circle text-success fa-fw"></i> On, version {{ page.installed }}.</span>
+                                <ng-container *ngIf="!page.installed && page.available">
+                                    <span><i class="fas fa-minus-circle text-warning fa-fw"></i> Off. Your database has it (version {{ page.available }}).</span>
+                                    <button type="button" class="btn btn-sm btn-success ml-2" (click)="turnOn()" [disabled]="turningOn" data-test="sb-graphql-on"><i class="fas fa-power-off fa-fw"></i> Turn it on</button>
+                                    <small class="dlg-hint">Or add <span class="kit-mono">create extension if not exists pg_graphql;</span> to a migration, as on Supabase.</small>
+                                </ng-container>
+                                <span *ngIf="!page.installed && !page.available"><i class="fas fa-times-circle text-danger fa-fw"></i> Your database has no pg_graphql. Use the image supabase/postgres.</span>
+                            </div>
+                        </div>
+                        <div class="dlg-row"><label class="dlg-label">Schema</label>
+                            <div class="dlg-field" data-test="sb-graphql-exposed">
+                                <span *ngIf="page.exposed"><i class="fas fa-check-circle text-success fa-fw"></i> <span class="kit-mono">{{ page.schema }}</span> is exposed.</span>
+                                <span *ngIf="!page.exposed"><i class="fas fa-exclamation-triangle text-warning fa-fw"></i> Add <span class="kit-mono">"{{ page.schema }}"</span> to <span class="kit-mono">[api] schemas</span> of config.toml, then restart the engine.</span>
+                            </div>
+                        </div>
+                    </div>
+                    <small class="dlg-hint">Apps send <span class="kit-mono">POST {{ page.url }}</span> with their key, and a body <span class="kit-mono">{{ '{' }} "query": "…" {{ '}' }}</span>. Row level security applies, as on Supabase.</small>
+                </div>
+            </div>
+
+            <div class="card kit-card-wrap" data-test="sb-graphql-run">
+                <div class="card-header kit-card-header"><span><i class="fas fa-play text-info fa-fw"></i> Run a query</span></div>
+                <div class="card-body">
+                    <div class="dlg-form">
+                        <div class="dlg-row">
+                            <label class="dlg-label" for="idSbGqlQuery">Query</label>
+                            <div class="dlg-field"><textarea id="idSbGqlQuery" class="form-control form-control-sm dlg-mono sb-code" rows="7" spellcheck="false" [(ngModel)]="query" data-test="sb-graphql-query"></textarea></div>
+                        </div>
+                        <div class="dlg-row">
+                            <label class="dlg-label" for="idSbGqlVariables">Variables</label>
+                            <div class="dlg-field"><textarea id="idSbGqlVariables" class="form-control form-control-sm dlg-mono sb-code" rows="3" spellcheck="false" [(ngModel)]="variables" placeholder='{"first": 10}' data-test="sb-graphql-variables"></textarea></div>
+                        </div>
+                        <div class="dlg-row">
+                            <label class="dlg-label">Run as</label>
+                            <div class="dlg-field">
+                                <div class="btn-group btn-group-sm" role="radiogroup" aria-label="Run as">
+                                    <button type="button" *ngFor="let one of roles" class="btn" role="radio" [attr.aria-checked]="role === one.key"
+                                            [ngClass]="role === one.key ? 'btn-primary' : 'btn-outline-secondary'" (click)="role = one.key" [attr.data-test]="'sb-graphql-role-' + one.key">{{ one.label }}</button>
+                                </div>
+                                <small class="dlg-hint">{{ roleHint }}</small>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dlg-note dlg-note--warn" *ngIf="formProblem" data-test="sb-graphql-form-problem"><i class="fas fa-exclamation-triangle fa-fw"></i><span>{{ formProblem }}</span></div>
+                    <div class="sb-actions">
+                        <button type="button" class="btn btn-success btn-sm" (click)="run()" [disabled]="running || !!formProblem" data-test="sb-graphql-go"><i class="fas fa-play fa-fw"></i> Run</button>
+                    </div>
+                    <ng-container *ngIf="result">
+                        <div class="sb-result-head" data-test="sb-graphql-status">
+                            <span class="sb-chip" [ngClass]="resultFailed ? 'g-chip--warn' : 'g-chip--info'">{{ result.status }}</span>
+                            <span class="g-sub">{{ resultFailed ? 'The answer holds errors.' : 'The answer of /graphql/v1.' }}</span>
+                        </div>
+                        <pre class="sb-transcript" data-test="sb-graphql-result">{{ resultText }}</pre>
+                    </ng-container>
+                </div>
+            </div>
+        </ng-container>
+    </div>
+</div>

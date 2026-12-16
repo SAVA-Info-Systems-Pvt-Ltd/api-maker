@@ -1,0 +1,13 @@
+{
+  "data": {
+    "session": null,
+    "user": null
+  },
+  "error": {
+    "code": "user_already_exists",
+    "message": "User already registered",
+    "name": "AuthApiError",
+    "status": 422,
+    "statusCode": null
+  }
+}

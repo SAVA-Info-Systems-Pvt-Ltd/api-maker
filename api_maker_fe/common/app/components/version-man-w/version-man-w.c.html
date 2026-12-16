@@ -1,0 +1,63 @@
+<div *ngIf="tab?.api && (tab.apiCategory.id === EAPICategory.CUSTOM_APIS
+                                            || tab.apiCategory.id === EAPICategory.EVENTS
+                                            || tab.apiCategory.id === EAPICategory.SCHEDULERS
+                                            || tab.apiCategory.id === EAPICategory.WEB_SOCKET_EVENT_CAN_USER_CONNECT_CODE
+                                            || tab.apiCategory.id === EAPICategory.UTILITY_CLASS
+                                            || (tab.apiCategory.id === EAPICategory.INSTANCES && tab.testHook)
+                                            || (tab.apiCategory.id === EAPICategory.SYSTEM_APIS && tab.testHook))" class="pt-1 pb-1">
+    <!-- when not testing hooks -->
+    <div *ngIf="!tab.testHook" class="row m-0">
+        <div class="col-6 p-0">
+
+            <!-- keep onChange, because ngModelChange is called automatically and $event value is not proper sometimes. -->
+            <p-dropdown [options]="tab.api.codeVersions"
+                        [ngModel]="tab.api.selectedVersion"
+                        (onChange)="takeBackupOfCurrentMonacoValue($event.value)"
+                        optionLabel="version"
+                        filterBy="version"
+                        appendTo="body"
+                        styleClass="w-100 p-input-filled"
+                        [filter]="true">
+
+                <!-- item & selectedItem both are same -->
+                <ng-template let-dataItem pTemplate="item">
+                    <div *ngIf="dataItem" class="text-nowrap w-100">
+                        <span class="mr-3">{{ dataItem.version === '-1' ? 'Original' : dataItem.version }}</span>
+                        <span *ngIf="dataItem.name !== 'Original'">{{ dataItem.name}}</span>
+                        <span *ngIf="dataItem.isActive" class="float-right small"><i class="fas fa-check fa-fw text-success pt-1"></i> active</span>
+                    </div>
+                </ng-template>
+
+                <!-- item & selectedItem both are same -->
+                <ng-template let-dataItem pTemplate="selectedItem">
+                    <div *ngIf="dataItem" class="text-nowrap w-100">
+                        <span class="mr-3">{{ dataItem.version === '-1' ? 'Original' : dataItem.version }}</span>
+                        <span *ngIf="dataItem.name !== 'Original'">{{ dataItem.name}}</span>
+                        <span *ngIf="dataItem.isActive" class="float-right small"><i class="fas fa-check fa-fw text-success pt-1"></i> active</span>
+                    </div>
+                </ng-template>
+            </p-dropdown>
+        </div>
+        <div class="col-6 pr-1 text-right">
+            <a *ngIf="apiCS.lastError && isModel && projectType === 'AM'" href="javascript:;" class="text-danger mr-2" pTooltip="View error" (click)="viewError()">View error</a>
+            <button [disabled]="tab.api.selectedVersion?.isActive" (click)="deleteVersionDialog()" class="btn btn-outline-danger btn-icon-only btn-sm mr-1 mt-1px" tooltipPosition="left" pTooltip="Remove This Version" sava-no-dbl-click type="button">
+                <i class="fas fa-minus fa-fw"></i>
+            </button>
+            <button (click)="editVersion()" class="btn btn-outline-secondary btn-icon-only btn-sm mr-1 mt-1px" tooltipPosition="left" pTooltip="Edit This Version" sava-no-dbl-click type="button">
+                <i class="fas fa-pencil-alt fa-fw"></i>
+            </button>
+            <button (click)="addNewVersion()" class="btn btn-outline-success btn-icon-only btn-sm mr-1 mt-1px" tooltipPosition="left" pTooltip="Create New Version" sava-no-dbl-click type="button">
+                <i class="fas fa-plus fa-fw"></i>
+            </button>
+            <button [disabled]="tab.api.selectedVersion?.isActive" (click)="makeActive()" class="btn btn-outline-info btn-icon-only btn-sm mr-1 mt-1px" tooltipPosition="left" pTooltip="Make Active" sava-no-dbl-click type="button">
+                <i class="fas fa-check fa-fw"></i>
+            </button>
+            <button [disabled]="eventCenterCS.utilityClasses.isSaveButtonDisable" (click)="saveVersionCode(tab)" class="btn btn-outline-success btn-icon-only btn-sm mt-1px" tooltipPosition="left" pTooltip="Save Code" sava-no-dbl-click type="button">
+                <i class="fas fa-save fa-fw"></i>
+            </button>
+        </div>
+    </div>
+</div>
+
+<app-versions-modal #versionsModelC [data]="data" [codeVersions]="tab?.api?.codeVersions" [modalId]="modalId" (saveVerCode)="saveVersionCode(tab)"></app-versions-modal>
+<app-monaco-editor-modal #monacoEditorModalC [modalId]="'idMonacoEditorModal' + modalId" [editorOptionsMonacoEditorModal]="editorOptionsMonacoEditorModal" [modalTitle]="'Error info'"></app-monaco-editor-modal>

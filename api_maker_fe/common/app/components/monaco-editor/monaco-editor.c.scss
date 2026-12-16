@@ -1,0 +1,186 @@
+:host {
+    display: block;
+    height: 100%;
+    min-height: 0;
+}
+
+.monaco-editor-shell {
+    position: relative;
+    height: 100%;
+    min-height: 0;
+}
+
+.monaco-editor-shell--zoomed {
+    position: fixed;
+    inset: 0;
+    z-index: 1080;
+    height: auto;
+    // Brand navy code slab + brand-blue hairline (was monaco's default grey #1e1e1e).
+    background: var(--am-slate-09);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .22);
+    border-radius: 0.5rem;
+    box-shadow: 0 1.5rem 4rem rgba(var(--am-slate-00-rgb), .45);
+}
+
+.monaco-editor-shell--zoomed::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: rgba(var(--am-slate-13-rgb), .45);
+}
+
+// The buttons of the editor : one row at its top right, every button of one height (2rem), a square for the zoom, the
+// Types button as wide as its word.
+.monaco-editor-toolbar {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.monaco-editor-btn {
+    flex: none;
+    height: 2rem;
+    min-width: 2rem;
+    padding: 0;
+    // Brand navy surface + brand-blue hairline (matches the app's panels and the table-viewer zoom button).
+    border: 1px solid rgba(var(--am-blue-66-rgb), .28);
+    border-radius: 6px;
+    background: rgba(var(--am-slate-12-rgb), .92);
+    color: var(--am-slate-66);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+
+.monaco-editor-btn:hover:not(:disabled) {
+    background: rgba(var(--am-blue-35-rgb), .55);
+    border-color: rgba(var(--am-blue-66-rgb), .5);
+    color: var(--am-slate-100);
+    transform: translateY(-1px);
+}
+
+.monaco-editor-btn:focus {
+    outline: none;
+    box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-35-rgb), .35);
+}
+
+.monaco-editor-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.monaco-editor-zoom-btn {
+    width: 2rem;
+}
+
+.monaco-editor-btn--types {
+    padding: 0 0.6rem;
+    font-size: 11.5px;
+    font-weight: 600;
+
+    > i {
+        font-size: 10.5px;
+    }
+}
+
+.monaco-editor-btn--types.is-busy {
+    cursor: progress;
+
+    > i {
+        color: var(--am-blue-66);
+    }
+}
+
+.monaco-editor-frame {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: none;
+}
+
+.monaco-editor-loader {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    // Brand navy surface (matches the editor + iframe loading background).
+    background: rgba(var(--am-slate-09-rgb), .92);
+    z-index: 10;
+    pointer-events: none;
+}
+
+.monaco-editor-loader__spinner {
+    width: 28px;
+    height: 28px;
+    // Brand-blue spinner.
+    border: 3px solid rgba(var(--am-blue-66-rgb), .18);
+    border-top-color: var(--am-blue-66);
+    border-radius: 50%;
+    animation: monaco-spin 0.7s linear infinite, monaco-loader-in 0.2s ease 0.3s both;
+}
+
+.monaco-editor-loader__label {
+    font-size: 12px;
+    color: rgba(var(--am-slate-88-rgb), .7);
+    font-family: monospace;
+    letter-spacing: 0.03em;
+    animation: monaco-loader-in 0.2s ease 0.3s both;
+}
+
+@keyframes monaco-spin {
+    to { transform: rotate(360deg); }
+}
+
+// The spinner and its label only show when the editor takes longer than 0.3 s (the first time the browser
+// downloads Monaco). An editor normally opens faster than that : the plain surface, then the code, no flicker.
+@keyframes monaco-loader-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+/* ---- LIGHT theme: the buttons, the loaders (dark backgrounds/text don't suit the white editor) ---- */
+:host-context(html.LIGHT) {
+    .monaco-editor-shell--zoomed {
+        background: var(--am-slate-97);
+        border: 1px solid rgba(var(--am-blue-35-rgb), .22);
+    }
+    .monaco-editor-btn {
+        background: rgba(var(--am-slate-100-rgb), .95);
+        border: 1px solid rgba(var(--am-blue-35-rgb), .30);
+        color: var(--am-blue-35);
+    }
+    .monaco-editor-btn:hover:not(:disabled) {
+        background: var(--am-slate-94);
+        border-color: rgba(var(--am-blue-35-rgb), .5);
+        color: var(--am-blue-35);
+    }
+    .monaco-editor-btn:focus {
+        box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-35-rgb), .30);
+    }
+    .monaco-editor-btn--types.is-busy > i {
+        color: var(--am-blue-35);
+    }
+    .monaco-editor-loader {
+        // Brand cool-white surface (matches the editor + iframe light bg).
+        background: rgba(var(--am-slate-99-rgb), .92);
+    }
+    .monaco-editor-loader__spinner {
+        border: 3px solid rgba(var(--am-blue-35-rgb), .18);
+        border-top-color: var(--am-blue-35);
+    }
+    .monaco-editor-loader__label {
+        color: var(--am-slate-34);
+    }
+}

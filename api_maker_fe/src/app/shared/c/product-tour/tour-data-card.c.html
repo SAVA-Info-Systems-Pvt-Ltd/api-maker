@@ -1,0 +1,91 @@
+<div class="cc td" data-test="tour-data-card">
+    <div class="td-wait" *ngIf="loading || working" data-test="tour-data-wait">
+        <p-progressSpinner styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+        <span *ngIf="working && showAdd">Making {{ plan?.tables?.length }} tables and {{ rows }} rows…</span>
+    </div>
+
+    <p class="cc-bad" *ngIf="failed" data-test="tour-data-failed"><i class="fas fa-exclamation-triangle"></i> {{ failed }}</p>
+
+    <ng-container *ngIf="plan && !loading">
+        <!-- No database yet : the step before makes one. -->
+        <p class="cc-none" *ngIf="noInstance" data-test="tour-data-no-instance">
+            Connect a database first : the step before this one does it. Tour data goes on MongoDB, MySQL, MariaDB and PostgreSQL.
+        </p>
+
+        <!-- What was removed. -->
+        <p class="cc-result" *ngIf="removedText" data-test="tour-data-removed"><i class="fas fa-check-circle"></i> {{ removedText }}</p>
+        <div class="cc-group cc-group--changed" *ngIf="removed?.failed?.length" data-test="tour-data-remove-failed">
+            <div class="cc-group__title"><i class="fas fa-exclamation-triangle"></i> Stays</div>
+            <ul class="cc-names">
+                <li *ngFor="let one of removed.failed; trackBy: trackByValue"><b>{{ one.instance }} · {{ one.database }}</b> <span>{{ one.why }}</span></li>
+            </ul>
+        </div>
+
+        <!-- Tour data there is. -->
+        <div class="cc-group" *ngIf="found.length" data-test="tour-data-found">
+            <div class="cc-group__title"><i class="fas fa-store"></i> Tour data is here</div>
+            <ul class="td-found">
+                <li *ngFor="let one of found; trackBy: trackByValue">
+                    <span class="td-found__where"><b>{{ one.instance }}</b> · {{ one.label }} · {{ one.database }}</span>
+                    <span class="td-found__what">{{ one.tables.length }} tables{{ one.made ? ', in a database the tour made' : '' }}</span>
+                    <button type="button" class="btn btn-outline-danger btn-sm" [disabled]="working" [attr.data-test]="'tour-data-remove-' + one.instance" (click)="remove(one)">
+                        <i class="fas fa-trash-alt fa-fw"></i> Remove
+                    </button>
+                </li>
+            </ul>
+        </div>
+
+        <!-- What would be made. -->
+        <ng-container *ngIf="showAdd">
+            <div class="td-where">
+                <label class="td-field" *ngIf="instances.length > 1">
+                    <span>Instance</span>
+                    <p-dropdown [options]="instances" optionLabel="label" optionValue="value" [ngModel]="instance" (ngModelChange)="instanceChanged($event)"
+                                appendTo="body" [baseZIndex]="1300" styleClass="w-100" panelStyleClass="tour-panel" data-test="tour-data-instance" ariaLabel="Instance of the tour data"></p-dropdown>
+                </label>
+                <p class="td-one" *ngIf="instances.length === 1" data-test="tour-data-on">On <b>{{ plan.instance }}</b> · {{ plan.label }}</p>
+                <label class="td-field" *ngIf="places.length > 1">
+                    <span>Database</span>
+                    <p-dropdown [options]="places" optionLabel="label" optionValue="value" [(ngModel)]="into"
+                                appendTo="body" [baseZIndex]="1300" styleClass="w-100" panelStyleClass="tour-panel" data-test="tour-data-database" ariaLabel="Database of the tour data"></p-dropdown>
+                </label>
+                <p class="td-one" *ngIf="places.length === 1" data-test="tour-data-in">{{ places[0].label }}</p>
+            </div>
+
+            <p class="cc-bad" *ngIf="plan.reachable === false" data-test="tour-data-unreachable">
+                The server of {{ plan.instance }} does not answer : {{ plan.problem }}
+                {{ sampleOnly ? 'Connect a database of yours first : the step before this one does it.' : 'Check its connection on Instance API.' }}
+            </p>
+            <p class="cc-note" *ngIf="plan.reachable && plan.taken">A database {{ plan.database }} is there already : pick a database you have, or remove it first.</p>
+
+            <div class="cc-group" data-test="tour-data-tables">
+                <div class="cc-group__title"><i class="fas fa-table"></i> A small shop : {{ plan.tables?.length }} tables, {{ rows }} rows</div>
+                <ul class="td-tables">
+                    <li *ngFor="let table of plan.tables; trackBy: trackByValue" [attr.title]="table.about">
+                        <span class="td-tables__n">{{ table.rows }}</span>
+                        <span class="td-tables__name">{{ table.base }}</span>
+                        <i *ngIf="table.relations" class="fas fa-project-diagram td-tables__rel" aria-hidden="true"></i>
+                    </li>
+                </ul>
+            </div>
+
+            <ul class="td-notes" *ngIf="plan.notes?.length" data-test="tour-data-notes">
+                <li *ngFor="let note of plan.notes; trackBy: trackByIndex"><i class="fas fa-database" aria-hidden="true"></i> {{ note }}</li>
+            </ul>
+
+            <ul class="td-tries" data-test="tour-data-tries">
+                <li *ngFor="let line of tries; trackBy: trackByIndex"><i class="fas fa-check" aria-hidden="true"></i> {{ line }}</li>
+            </ul>
+
+            <p class="cc-note">The tour writes only what it makes. Nothing of yours changes. The schemas show on the Git page like any change.</p>
+        </ng-container>
+
+        <div class="cc-actions">
+            <button *ngIf="found.length && !showAdd" type="button" class="btn btn-outline-secondary btn-sm" data-test="tour-data-keep" [disabled]="working" (click)="keep()">Keep it</button>
+            <button *ngIf="showAdd || noInstance" type="button" class="btn btn-outline-secondary btn-sm" data-test="tour-data-not-now" [disabled]="working" (click)="notNow()">Not now</button>
+            <button *ngIf="showAdd" type="button" class="btn btn-success btn-sm" data-test="tour-data-add" [disabled]="!canAdd" (click)="add()">
+                <i class="fas fa-magic fa-fw"></i> Add tour data
+            </button>
+        </div>
+    </ng-container>
+</div>

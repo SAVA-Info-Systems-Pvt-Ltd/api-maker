@@ -1,0 +1,113 @@
+// The page Queues of the Supabase section : the page kit (page-kit), its tables the kit's (g-table).
+@import '../../../shared/styles/page-kit';
+
+.sb-queues {
+    --dlg-label: 7.5rem;
+}
+
+.sb-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: inherit;
+    text-decoration: none;
+
+    &:hover {
+        color: var(--brand-primary);
+        text-decoration: none;
+    }
+}
+
+.sb-crumb {
+    margin: 0 8px;
+    opacity: .5;
+}
+
+.sb-body {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 120px;
+}
+
+.kit-card-wrap {
+    overflow: hidden;
+}
+
+.kit-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.sb-label--help {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+}
+
+.sb-options {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sb-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 10px;
+}
+
+.sb-chip {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-size: .72rem;
+}
+
+.sb-code {
+    font-size: .8rem;
+    resize: vertical;
+}
+
+.sb-delay {
+    max-width: 180px;
+}
+
+.sb-send {
+    border-top: 1px solid var(--g-line);
+}
+
+.sb-ellipsis {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+tr.is-open > td {
+    background: var(--am-grad-brand-tint-16);
+}
+
+th.sb-col-xs,
+td.sb-col-xs {
+    width: 80px;
+}
+
+th.sb-col-sm,
+td.sb-col-sm {
+    width: 120px;
+}
+
+th.sb-col-md,
+td.sb-col-md {
+    width: 200px;
+}
+
+th.sb-col-act,
+td.sb-col-act {
+    width: 110px;
+}

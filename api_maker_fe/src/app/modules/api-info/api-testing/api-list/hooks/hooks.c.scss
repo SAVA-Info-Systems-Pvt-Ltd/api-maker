@@ -1,0 +1,16 @@
+.vertical-align-sub {
+    vertical-align: sub;
+}
+
+/* A hook of the instance, the database or the table of the API : it runs for the API, it is changed elsewhere. */
+:host ::ng-deep tr.hook-of-level td {
+    opacity: .8;
+    cursor: default;
+}
+
+.hook-level {
+    font-size: 9px;
+    border: 1px solid var(--am-amber-56);
+    color: var(--am-amber-56);
+    background: transparent;
+}

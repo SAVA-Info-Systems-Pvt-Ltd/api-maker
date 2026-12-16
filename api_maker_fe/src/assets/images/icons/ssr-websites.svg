@@ -1,0 +1,9 @@
+<svg width="350" height="350" viewBox="0 0 350 350" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect width="350" height="350" rx="25" fill="#FFFFFF"/>
+<rect x="56" y="70" width="238" height="210" rx="24" stroke="url(#amBrandGradient)" stroke-width="18"/>
+<path d="M56 120H294" stroke="url(#amBrandGradient)" stroke-width="16"/>
+<circle cx="90" cy="95" r="9" fill="url(#amBrandGradient)"/>
+<circle cx="117" cy="95" r="9" fill="url(#amBrandGradient)"/>
+<circle cx="144" cy="95" r="9" fill="url(#amBrandGradient)"/>
+<path d="M140 164L106 199L140 234M210 164L244 199L210 234M190 156L160 242" stroke="url(#amBrandGradient)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+<defs><linearGradient id="amBrandGradient" x1="0" y1="0" x2="350" y2="350" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0C53A4"/><stop offset="0.55" stop-color="#0A6A5F"/><stop offset="1" stop-color="#00893F"/></linearGradient></defs></svg>

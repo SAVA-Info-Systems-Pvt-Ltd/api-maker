@@ -1,0 +1,12 @@
+{
+  "data": {
+    "user": null
+  },
+  "error": {
+    "code": "user_not_found",
+    "message": "User not found",
+    "name": "AuthApiError",
+    "status": 404,
+    "statusCode": null
+  }
+}

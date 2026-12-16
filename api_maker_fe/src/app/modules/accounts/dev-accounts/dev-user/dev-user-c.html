@@ -1,0 +1,71 @@
+<div class="card shadow-sm" style="height: calc(100vh - 52px);">
+    <div class="card-header">
+        <span><img [src]="'/assets/images/icons/dev.svg' | themeIcon" alt="Dev Accounts" class="fa-fw mr-1"> Developer Users</span>
+
+        <a aria-label="Read the docs" href="https://docs.apimaker.dev/v4/docs/dev-accounts/dev-accounts.html" target="_blank">
+            <img [src]="'/assets/brand/logo_docs.svg' | themeIcon" class="float-right fa-fw ml-3 mr-1" style="font-size: 25px">
+        </a>
+
+        <!-- add -->
+        <span data-tour="developer-add" (click)="add()" class="float-right cursor-pointer ml-3" tooltipPosition="left" pTooltip="Add New">
+            <i class="fas fa-plus text-success fa-fw"></i>
+        </span>
+    </div>
+
+    <div class="card-body p-0 h-100 overflow-hidden position-relative">
+        <!-- Empty state -->
+        <div *ngIf="!loading.grid && !rows.length" class="dev-empty">
+            <i class="fas fa-user-cog fa-fw mb-2"></i>
+            <div>No developer users yet. Use <i class="fas fa-plus text-success"></i> above to add one.</div>
+        </div>
+
+        <!-- Cards grid -->
+        <div class="dev-grid">
+            <div *ngFor="let devUser of rows"
+                 class="dev-card"
+                 [class.dev-card--selected]="selectedId === devUser._id"
+                 (click)="devUserSelected(devUser)"
+                 (dblclick)="edit(devUser)">
+
+                <!-- Per-card actions (revealed on hover / when selected) -->
+                <div class="dev-card__actions" (click)="$event.stopPropagation()">
+                    <span class="dev-card__act dev-card__act--edit" (click)="edit(devUser)" pTooltip="Edit" tooltipPosition="top">
+                        <i class="fas fa-pencil-alt fa-fw"></i>
+                    </span>
+                    <span class="dev-card__act dev-card__act--delete" (click)="removePermanentDialog(devUser)" pTooltip="Permanent Delete" tooltipPosition="top">
+                        <i class="far fa-trash-alt fa-fw"></i>
+                    </span>
+                </div>
+
+                <!-- Title row: user icon + name -->
+                <div class="dev-card__title">
+                    <span class="dev-card__icon">
+                        <i class="fas fa-user fa-fw"></i>
+                    </span>
+                    <span class="dev-card__name" [pTooltip]="devUser.name" tooltipPosition="top">{{ devUser.name }}</span>
+                </div>
+
+                <!-- Email row: label + email + copy button -->
+                <div class="dev-card__meta">
+                    <span class="dev-card__meta-label">Email</span>
+                    <span class="dev-card__meta-value" [pTooltip]="devUser.email" tooltipPosition="bottom">{{ devUser.email }}</span>
+                    <span class="dev-card__copy" (click)="$event.stopPropagation(); copyEmail(devUser)" pTooltip="Copy Email" tooltipPosition="top">
+                        <i class="far fa-copy fa-fw"></i>
+                    </span>
+                </div>
+
+                <!-- API Path row: label + path + copy button -->
+                <div class="dev-card__meta">
+                    <span class="dev-card__meta-label">API Path</span>
+                    <span class="dev-card__meta-value dev-card__meta-value--mono" [pTooltip]="devUser.apiPath" tooltipPosition="bottom">{{ devUser.apiPath || '—' }}</span>
+                    <span *ngIf="devUser.apiPath" class="dev-card__copy" (click)="$event.stopPropagation(); copyApiPath(devUser)" pTooltip="Copy API Path" tooltipPosition="top">
+                        <i class="far fa-copy fa-fw"></i>
+                    </span>
+                </div>
+            </div>
+        </div>
+
+        <p-progressSpinner *ngIf="loading.grid" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
+    </div>
+</div>
+<app-w-dev-user-form #devUserFormC [data]="data"></app-w-dev-user-form>

@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# The scratch services of the tests, each in a container of its own, on ports of their own : they leave the databases of
+# development alone, and what they hold goes with them.
+#
+#   scripts/test-all/services.sh up        starts what is not running and waits until each answers
+#   scripts/test-all/services.sh down      stops them
+#   scripts/test-all/services.sh status
+set -uo pipefail
+source "$(dirname "$0")/env.sh"
+
+MONGO=am_test_all_mongo REDIS=am_test_all_redis MYSQL=am_test_all_mysql MARIA=am_test_all_maria PG=am_test_all_pg
+ALL="$MONGO $REDIS $MYSQL $MARIA $PG"
+
+running() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = "true" ]; }
+
+# Runs a container when it is not running. A container which died leaves its name taken for a while.
+start() {
+    local name="$1"
+    shift
+    running "$name" && return 0
+    docker rm -f "$name" >/dev/null 2>&1
+    docker run -d --rm --name "$name" "$@" >/dev/null && return 0
+    echo "$name did not start : a port of its own may be taken"
+    docker rm -f "$name" >/dev/null 2>&1
+    exit 1
+}
+
+# Waits for a command to succeed, up to a number of seconds.
+wait_for() {
+    local name="$1" seconds="$2"
+    shift 2
+    for _ in $(seq 1 "$seconds"); do
+        "$@" >/dev/null 2>&1 && {
+            echo "$name answers"
+            return 0
+        }
+        sleep 1
+    done
+    echo "$name does not answer after $seconds s"
+    return 1
+}
+
+up() {
+    local failed=0
+    start "$MONGO" -p 127.0.0.1:27197:27197 mongo:8.0 --replSet rs0 --port 27197 --bind_ip_all
+    start "$REDIS" -p 127.0.0.1:6497:6379 redis:7.0.9-alpine
+    start "$MYSQL" -e MYSQL_ROOT_PASSWORD=scratch -p 127.0.0.1:33417:3306 mysql:9.4
+    start "$MARIA" -e MARIADB_ROOT_PASSWORD=scratch -p 127.0.0.1:33418:3306 mariadb:12.1
+    start "$PG" -e POSTGRES_PASSWORD=scratch -p 127.0.0.1:54417:5432 pgvector/pgvector:pg17
+
+    wait_for MongoDB 60 docker exec "$MONGO" mongosh --quiet --port 27197 --eval 'db.runCommand({ ping: 1 })' || failed=1
+    docker exec "$MONGO" mongosh --quiet --port 27197 --eval \
+        "try { rs.status() } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27197' }] }) }" >/dev/null
+    wait_for 'its replica set' 60 docker exec "$MONGO" mongosh --quiet --port 27197 --eval \
+        'if (!db.hello().isWritablePrimary) quit(1)' || failed=1
+    wait_for Redis 30 docker exec "$REDIS" redis-cli ping || failed=1
+    wait_for MySQL 120 docker exec "$MYSQL" mysql -uroot -pscratch -e 'select 1' || failed=1
+    wait_for MariaDB 120 docker exec "$MARIA" mariadb -uroot -pscratch -e 'select 1' || failed=1
+    wait_for PostgreSQL 60 docker exec "$PG" pg_isready -U postgres || failed=1
+    return "$failed"
+}
+
+case "${1:-status}" in
+    up) up ;;
+    down) docker rm -f $ALL >/dev/null 2>&1 ;;
+    *) docker ps --filter name=am_test_all --format '{{.Names}}\t{{.Status}}' ;;
+esac

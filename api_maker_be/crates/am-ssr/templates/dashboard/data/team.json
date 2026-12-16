@@ -1,0 +1,35 @@
+[
+    {
+        "email": "ann@example.com",
+        "name": "Ann Ortega",
+        "role": "Lead",
+        "groups": [
+            "admin",
+            "staff"
+        ]
+    },
+    {
+        "email": "ravi@example.com",
+        "name": "Ravi Menon",
+        "role": "Support",
+        "groups": [
+            "staff"
+        ]
+    },
+    {
+        "email": "mei@example.com",
+        "name": "Mei Tanaka",
+        "role": "Support",
+        "groups": [
+            "staff"
+        ]
+    },
+    {
+        "email": "li@example.com",
+        "name": "Li Wei",
+        "role": "Billing",
+        "groups": [
+            "staff"
+        ]
+    }
+]

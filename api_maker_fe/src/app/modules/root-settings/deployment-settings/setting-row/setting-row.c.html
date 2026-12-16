@@ -1,0 +1,124 @@
+<div class="row mt-3 dep-row" [class.dep-row--unsaved]="cfg.isUnsaved(setting)" [attr.data-path]="setting.path">
+
+    <!-- What it is : its help shows on hover -->
+    <label class="col-3 col-form-label col-form-label-sm text-right dep-label" [attr.for]="id">
+        <span class="dep-help-target" [pTooltip]="cfg.helpOf(setting)" tooltipPosition="right" tooltipStyleClass="dep-help-tip">
+            {{ setting.label }}
+            <span *ngIf="setting.required" class="text-danger">*</span>
+            <i class="far fa-question-circle dep-help-icon"></i>
+        </span>
+        <span class="dep-badge dep-badge--unsaved" *ngIf="cfg.isUnsaved(setting)">unsaved</span>
+    </label>
+
+    <!-- Its value -->
+    <div class="col-5" [ngSwitch]="setting.type">
+
+        <p-dropdown *ngSwitchCase="'boolean'" [inputId]="id"
+                    [options]="cfg.optionsOf(setting)" [ngModel]="cfg.choiceOf(setting)" (onChange)="cfg.onChoice(setting, $event.value)"
+                    optionLabel="label" optionValue="value" [filter]="true" filterBy="label" appendTo="body"
+                    styleClass="w-100 p-input-filled"></p-dropdown>
+
+        <p-dropdown *ngSwitchCase="'enum'" [inputId]="id"
+                    [options]="cfg.optionsOf(setting)" [ngModel]="cfg.choiceOf(setting)" (onChange)="cfg.onChoice(setting, $event.value)"
+                    optionLabel="label" optionValue="value" [filter]="true" filterBy="label" appendTo="body"
+                    styleClass="w-100 p-input-filled"></p-dropdown>
+
+        <p-dropdown *ngSwitchCase="'timezone'" [inputId]="id"
+                    [options]="cfg.optionsOf(setting, timeZones)" [ngModel]="cfg.choiceOf(setting)" (onChange)="cfg.onChoice(setting, $event.value)"
+                    optionLabel="label" optionValue="value" [filter]="true" filterBy="label" appendTo="body" [virtualScroll]="true" [virtualScrollItemSize]="32"
+                    styleClass="w-100 p-input-filled"></p-dropdown>
+
+        <div *ngSwitchCase="'redisNodes'">
+            <div class="dep-node" *ngFor="let node of cfg.nodesOf(setting); let index = index">
+                <input class="form-control form-control-sm font-monospaced dep-node-host" type="text" [ngModel]="node.host" (ngModelChange)="cfg.changeNode(setting, index, 'host', $event)"
+                       placeholder="host" spellcheck="false" aria-label="Host">
+                <input class="form-control form-control-sm font-monospaced dep-node-port" type="number" [ngModel]="node.port" (ngModelChange)="cfg.changeNode(setting, index, 'port', $event)"
+                       placeholder="port" min="1" max="65535" aria-label="Port">
+                <input class="form-control form-control-sm font-monospaced dep-node-pass" [type]="revealed ? 'text' : 'password'" [ngModel]="node.pass"
+                       (ngModelChange)="cfg.changeNode(setting, index, 'pass', $event)" placeholder="password (none)" autocomplete="new-password" spellcheck="false" aria-label="Password">
+                <i class="fas fa-trash-alt text-danger fa-fw ml-2 cursor-pointer" (click)="cfg.removeNode(setting, index)" pTooltip="Remove this node"></i>
+            </div>
+            <a href="javascript:" class="small text-info" (click)="cfg.addNode(setting)"><i class="fas fa-plus fa-fw"></i> Add a node</a>
+            <a href="javascript:" class="small text-muted ml-3" *ngIf="cfg.nodesOf(setting).length" (click)="cfg.toggleReveal(setting.path)">
+                <i class="fas fa-fw" [ngClass]="revealed ? 'fa-eye-slash' : 'fa-eye'"></i> {{ revealed ? 'Hide' : 'Show' }} passwords
+            </a>
+            <span class="small text-muted ml-3" *ngIf="!cfg.isSet(setting)">Not set here : {{ cfg.defaultShown(setting) }}.</span>
+        </div>
+
+        <div *ngSwitchCase="'secret'" class="input-group input-group-sm">
+            <input class="form-control form-control-sm font-monospaced" [id]="id" [type]="revealed ? 'text' : 'password'" [ngModel]="cfg.inputValue(setting)"
+                   (ngModelChange)="cfg.onText(setting, $event)" [placeholder]="cfg.isSet(setting) ? '' : 'Not set here'" autocomplete="new-password" spellcheck="false">
+            <div class="input-group-append">
+                <button type="button" class="btn btn-outline-secondary" (click)="cfg.toggleReveal(setting.path)" [pTooltip]="revealed ? 'Hide' : 'Show'">
+                    <i class="fas fa-fw" [ngClass]="revealed ? 'fa-eye-slash' : 'fa-eye'"></i>
+                </button>
+                <button type="button" class="btn btn-outline-secondary" (click)="cfg.generate(setting)" pTooltip="Generate 32 random characters">
+                    <i class="fas fa-random fa-fw"></i>
+                </button>
+            </div>
+        </div>
+
+        <input *ngSwitchCase="'audience'" class="form-control form-control-sm" [id]="id" type="text" [ngModel]="cfg.audienceText(setting)"
+               (ngModelChange)="cfg.onAudience(setting, $event)" [placeholder]="setting.example ? 'e.g. ' + setting.example + ' (commas between several)' : ''" spellcheck="false">
+
+        <div *ngSwitchCase="'cron'">
+            <input class="form-control form-control-sm font-monospaced" [id]="id" type="text" [ngModel]="cfg.inputValue(setting)"
+                   (ngModelChange)="cfg.onText(setting, $event)" [placeholder]="cfg.placeholderOf(setting)" spellcheck="false">
+            <div class="small mt-1">
+                <a href="javascript:" class="text-info mr-3" (click)="cfg.setValue(setting, '0 0 0 * * *')">every day at 00:00</a>
+                <a href="javascript:" class="text-info mr-3" (click)="cfg.setValue(setting, '0 0 * * * *')">every hour</a>
+                <a href="javascript:" class="text-info" (click)="cfg.setValue(setting, '0 */30 * * * *')">every 30 minutes</a>
+            </div>
+        </div>
+
+        <div *ngSwitchCase="'integer'" class="input-group input-group-sm">
+            <input class="form-control form-control-sm font-monospaced" [id]="id" type="number" [ngModel]="cfg.inputValue(setting)" (ngModelChange)="cfg.onText(setting, $event)"
+                   [placeholder]="cfg.placeholderOf(setting)" [attr.min]="setting.min" [attr.max]="setting.max" step="1">
+            <div class="input-group-append" *ngIf="setting.unit"><span class="input-group-text">{{ setting.unit }}</span></div>
+        </div>
+
+        <div *ngSwitchCase="'number'" class="input-group input-group-sm">
+            <input class="form-control form-control-sm font-monospaced" [id]="id" type="number" [ngModel]="cfg.inputValue(setting)" (ngModelChange)="cfg.onText(setting, $event)"
+                   [placeholder]="cfg.placeholderOf(setting)" [attr.min]="setting.min" [attr.max]="setting.max" step="any">
+            <div class="input-group-append" *ngIf="setting.unit"><span class="input-group-text">{{ setting.unit }}</span></div>
+        </div>
+
+        <input *ngSwitchDefault class="form-control form-control-sm" [class.font-monospaced]="setting.type !== 'text'" [id]="id" type="text"
+               [ngModel]="cfg.inputValue(setting)" (ngModelChange)="cfg.onText(setting, $event)" [placeholder]="cfg.placeholderOf(setting)" spellcheck="false">
+
+        <div class="text-danger small mt-1" *ngIf="cfg.problemOf(setting)"><i class="fas fa-exclamation-circle fa-fw"></i> {{ cfg.problemOf(setting) }}</div>
+    </div>
+
+    <!-- What changed, and what the servers run with -->
+    <div class="col-4 pl-2 small dep-status">
+        <div *ngIf="cfg.isUnsaved(setting)" class="text-muted">
+            Saved : <b>{{ cfg.wasSet(setting) ? cfg.show(setting, cfg.saved[setting.path]) : 'default' }}</b>
+            <a href="javascript:" class="text-info ml-1" (click)="cfg.undo(setting)"><i class="fas fa-undo fa-fw"></i>undo</a>
+        </div>
+        <div *ngIf="cfg.rowHere(setting) as here" class="dep-runs">
+            <a href="javascript:" class="text-secondary" (click)="cfg.toggleExpanded(setting)" [pTooltip]="ORIGINS[here.origin].label">
+                <i [class]="ORIGINS[here.origin].icon + ' fa-fw'"></i>
+                {{ cfg.servers.length > 1 ? (cfg.thisServer?.serverName + ' runs') : 'Runs' }}
+                <b>{{ cfg.showOnServer(setting, here) }}</b>
+                <i class="fas fa-fw" [ngClass]="cfg.expanded.has(setting.path) ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
+            </a>
+            <span class="dep-badge dep-badge--amber" *ngIf="cfg.pendingServers(setting).length" pTooltip="Saved : the servers take it when they start again">
+                <i class="fas fa-hourglass-half"></i> restart
+            </span>
+            <span class="dep-badge" *ngIf="cfg.overriddenServers(setting).length" pTooltip="The .env file, the environment or the command line of the server wins over this page">
+                <i class="fas fa-shield-alt"></i> {{ ORIGINS[cfg.overriddenServers(setting)[0].row.nextOrigin || cfg.overriddenServers(setting)[0].row.origin].short }} wins
+            </span>
+            <a href="javascript:" class="text-muted ml-1" *ngIf="cfg.isSet(setting)" (click)="cfg.reset(setting)" pTooltip="Nothing set here : the default, or the value of the layers of each server">
+                <i class="fas fa-eraser fa-fw"></i>default
+            </a>
+        </div>
+        <div *ngIf="cfg.expanded.has(setting.path)" class="mt-1">
+            <div *ngFor="let entry of cfg.rowsOf(setting)" class="text-muted">
+                <i class="fas fa-server fa-fw"></i> {{ entry.server.serverName || entry.server.serverId }} :
+                <b>{{ cfg.showOnServer(setting, entry.row) }}</b> ({{ ORIGINS[entry.row.origin].short }})
+                <span *ngIf="entry.row.pending"><i class="fas fa-long-arrow-alt-right fa-fw"></i> after a restart <b>{{ cfg.showOnServer(setting, entry.row, true) }}</b></span>
+            </div>
+            <a href="javascript:" class="text-muted" (click)="copy(cfg.variable(setting))"><i class="far fa-copy fa-fw"></i>{{ cfg.variable(setting) }}</a>
+        </div>
+    </div>
+</div>

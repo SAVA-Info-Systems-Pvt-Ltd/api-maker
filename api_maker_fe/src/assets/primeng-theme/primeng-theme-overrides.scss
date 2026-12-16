@@ -1,0 +1,1852 @@
+.p-component { font-size: .875rem; }
+.p-datatable .p-datatable-tbody > tr > td,
+.p-datatable .p-datatable-thead > tr > th {
+    padding: .3rem .75rem;
+}
+.p-datatable .p-datatable-thead > tr > th {
+    // brand-tinted dark navy header, a touch lighter than rows
+    background-color: var(--am-slate-16);
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .14);
+}
+// Scrollable datatable sticky header/footer — brand navy (was grey #3b3b3b).
+.p-datatable.p-datatable-scrollable > .p-datatable-wrapper > .p-datatable-table > .p-datatable-thead,
+.p-datatable.p-datatable-scrollable > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tfoot,
+.p-datatable.p-datatable-scrollable > .p-datatable-wrapper > .p-scroller-viewport > .p-scroller > .p-datatable-table > .p-datatable-thead,
+.p-datatable.p-datatable-scrollable > .p-datatable-wrapper > .p-scroller-viewport > .p-scroller > .p-datatable-table > .p-datatable-tfoot {
+    background-color: var(--am-slate-16) !important;
+}
+.p-treenode-label { width: 100%; }
+.p-tree, .p-tree .p-tree-container .p-treenode .p-treenode-content { padding: 0; }
+.p-tree-container { margin: 0 }
+p-progressSpinner {
+    position: absolute;
+    top: 0;
+    left: 0;
+    // Flat navy glass loading overlay (no gradient).
+    background-color: rgba(var(--am-slate-05-rgb), .7);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    width: 100%;
+    height: 100%;
+    z-index: 2;
+}
+// Branded spinner: replace primeng's rotating SVG with the API Maker rocket
+// mark (pulsing, stays upright) inside a rotating brand blue->green ring.
+p-progressSpinner .p-progress-spinner-svg { display: none !important; }
+p-progressSpinner .p-progress-spinner {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 56px !important;
+    height: 56px !important;
+    transform: translate(-50%, -50%);
+
+    // Rotating brand ring — a fixed 56px square so it stays a perfect circle
+    // regardless of the host element's aspect ratio. Centred about its own
+    // midpoint so rotation has no wobble.
+    // Complete brand ring via a conic-gradient (full 360° circle, no border gaps),
+    // masked in the centre to leave a 3px-thick ring. Rotates for the loading motion.
+    &::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 56px;
+        height: 56px;
+        box-sizing: border-box;
+        border-radius: 50%;
+        background: conic-gradient(
+            from 0deg,
+            rgba(var(--am-blue-66-rgb), .18) 0deg,
+            rgba(var(--am-blue-66-rgb), .18) 90deg,
+            var(--am-blue-66) 200deg,
+            var(--am-accent-44) 320deg,
+            rgba(var(--am-blue-66-rgb), .18) 360deg
+        );
+        // carve out the centre so the gradient reads as a 3px ring (full circle)
+        -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), var(--am-slate-00) calc(100% - 3px));
+        mask: radial-gradient(farthest-side, transparent calc(100% - 3px), var(--am-slate-00) calc(100% - 3px));
+        transform-origin: 50% 50%;
+        animation: am-spin 0.9s linear infinite;
+    }
+    // API Maker rocket mark, gently pulsing in the centre.
+    // Dark theme (default): the rocket of the global loader (white wings, brand green body).
+    &::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 30px;
+        height: 30px;
+        transform: translate(-50%, -50%);
+        background: url("/assets/brand/loader.svg") center / contain no-repeat;
+        filter: drop-shadow(0 0 6px rgba(var(--am-blue-66-rgb), .4));
+        animation: am-pulse 1.2s ease-in-out infinite;
+    }
+}
+// Light theme: the brand rocket of the light logo (blue wings, green body).
+html.LIGHT p-progressSpinner .p-progress-spinner::after {
+    background: url("/assets/brand/loader-light.svg") center / contain no-repeat !important;
+    filter: drop-shadow(0 0 5px rgba(var(--am-blue-35-rgb), .3));
+}
+@keyframes am-spin {
+    from { transform: rotate(0deg); }
+    to   { transform: rotate(360deg); }
+}
+@keyframes am-pulse {
+    /* keep the centring translate; only the scale changes */
+    0%, 100% { transform: translate(-50%, -50%) scale(0.9); opacity: 0.75; }
+    50%      { transform: translate(-50%, -50%) scale(1.05); opacity: 1; }
+}
+.p-tabview .p-tabview-panels { padding: 0; }
+// New UI standard: brand-blue tinted tab strip underline (was flat grey #4f4f4f).
+.p-tabview .p-tabview-nav {
+    margin-bottom: 0;
+    border-color: rgba(var(--am-blue-66-rgb), .18) !important;
+}
+.p-tabview .p-tabview-nav li .p-tabview-nav-link { padding: .4rem .75rem; background: transparent; }
+
+.p-tabview .p-tabview-nav li .p-tabview-nav-link { color: var(--am-slate-74); }
+.p-tabview .p-tabview-nav li.p-highlight .p-tabview-nav-link { color: var(--am-slate-100); }
+
+// Active tab base fill — brand navy (was a flat grey #4e4e4e). The fully-branded
+// tabview block further down carries the gradient + borders with !important.
+.p-tabview .p-tabview-nav li.p-highlight .p-tabview-nav-link {
+    background: var(--am-slate-17);
+}
+// Kill the theme's red/maroon focus ring on a pressed/focused tab header —
+// replace with a subtle brand-blue ring (same pattern as the datatable rows
+// and confirm-dialog buttons above).
+.p-tabview .p-tabview-nav li .p-tabview-nav-link:focus,
+.p-tabview .p-tabview-nav li .p-tabview-nav-link:focus-visible,
+.p-tabview .p-tabview-nav li .p-tabview-nav-link.p-focus,
+.p-tabview .p-tabview-nav li.p-highlight .p-tabview-nav-link:focus {
+    outline: none !important;
+    box-shadow: inset 0 0 0 0.12rem rgba(var(--am-blue-66-rgb), .5) !important;
+}
+.p-dialog .p-dialog-footer,
+// Match the bootstrap .modal-header height (padding .25rem .5rem + line-height 1.5rem).
+.p-dialog .p-dialog-header { padding: .25rem .5rem !important; line-height: 1.5rem; }
+.p-dialog .p-dialog-content { padding: 0 1rem; }
+// Dialog title — proper modal-title size (was oversized from the theme default).
+.p-dialog .p-dialog-title { font-size: 1.05rem !important; font-weight: 700 !important; }
+// Confirm buttons — fixed 30px height (matches the standard modal buttons).
+.p-confirm-dialog .p-dialog-footer .p-button {
+    height: 30px !important;
+    padding: 0 0.6rem !important;
+    font-size: 0.875rem !important;
+    line-height: 1 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+}
+.p-confirm-dialog .p-dialog-footer .p-button .p-button-icon { font-size: 0.875rem !important; }
+
+// New UI standard: brand-navy dialog (was flat grey #3b3b3b).
+.p-dialog .p-dialog-content,
+.p-dialog .p-dialog-footer {
+    background: var(--am-slate-12) !important;
+    color: var(--am-slate-86) !important;
+}
+// Footer top divider — brand-blue hairline (was the leftover grey #4f4f4f from theme.css).
+.p-dialog .p-dialog-footer { border-top: 1px solid rgba(var(--am-blue-66-rgb), .18) !important; }
+.p-dialog .p-dialog-header {
+    background-color: var(--am-slate-16) !important;
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .28) 0%, rgba(var(--am-accent-27-rgb), .18) 100%) !important;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .18) !important;
+    color: var(--am-slate-100) !important;
+}
+// Standard modal radius (matches Bootstrap .modal-content; cards in this app are square,
+// so keep the dialog to the conventional subtle 0.3rem rather than an exaggerated round).
+.p-dialog { border: 1px solid rgba(var(--am-blue-66-rgb), .2) !important; border-radius: 0.3rem !important; overflow: hidden; }
+.p-dialog .p-dialog-header { border-top-left-radius: 0.3rem; border-top-right-radius: 0.3rem; }
+.p-dialog .p-dialog-footer { border-bottom-left-radius: 0.3rem; border-bottom-right-radius: 0.3rem; }
+// Confirm "No" (reject) = neutral dark navy; "Yes" (accept) = brand blue->green (was maroon).
+.p-confirm-dialog-reject {
+    background-color: var(--am-slate-16) !important;
+    background-image: linear-gradient(180deg, var(--am-slate-16) 0%, var(--am-slate-12) 100%) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .25) !important;
+    color: var(--am-slate-86) !important;
+}
+// Kill the theme's red/maroon focus ring on the auto-focused reject/accept buttons — use brand (or none).
+.p-confirm-dialog-reject:focus,
+.p-confirm-dialog-reject.p-focus,
+.p-confirm-dialog-reject:enabled:focus {
+    border: 1px solid rgba(var(--am-blue-66-rgb), .45) !important;
+    box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-66-rgb), .25) !important;
+    outline: 0 none !important;
+}
+.p-confirm-dialog-accept {
+    background-color: var(--am-blue-35) !important;
+    background-image: var(--am-grad-brand-3) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .45) !important;
+    color: var(--am-slate-100) !important;
+}
+.p-confirm-dialog-accept:enabled:hover,
+.p-confirm-dialog-accept:enabled:focus,
+.p-confirm-dialog-accept:enabled:active,
+.p-confirm-dialog-accept:focus,
+.p-confirm-dialog-accept.p-focus {
+    background-image: var(--am-grad-brand-3-hover) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .6) !important;
+    box-shadow: 0 0 0 0.2rem rgba(var(--am-blue-66-rgb), .3) !important;
+    outline: 0 none !important;
+}
+// ===== Confirm dialog — polished alert layout =====
+// Content: comfortable padding, icon + message aligned on a single centred row.
+.p-confirm-dialog .p-dialog-content {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 1.35rem 1.5rem !important;
+}
+// The badge takes the tone of the message (common/app/utils/confirm-message.ts) : amber for a
+// warning (and for a message written without the standard format), red for danger, blue for info.
+// The light theme re-points the same variables in the html.LIGHT block below.
+.p-confirm-dialog {
+    --cm-badge: var(--am-amber-62);
+    --cm-badge-rgb: var(--am-amber-50-rgb);
+}
+.p-confirm-dialog:has(.cm--danger) {
+    --cm-badge: var(--am-red-61);
+    --cm-badge-rgb: var(--am-red-61-rgb);
+}
+.p-confirm-dialog:has(.cm--info) {
+    --cm-badge: var(--am-blue-66);
+    --cm-badge-rgb: var(--am-blue-66-rgb);
+}
+// Soft circular "caution badge" (halo) rather than a bare glyph — a clearer, more finished affordance.
+.p-confirm-dialog .p-confirm-dialog-icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    margin: 0 !important;
+    color: var(--cm-badge) !important;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 50%, rgba(var(--cm-badge-rgb), .22) 0%, rgba(var(--cm-badge-rgb), .08) 70%, transparent 100%);
+    border: 1px solid rgba(var(--cm-badge-rgb), .35);
+    box-shadow: 0 0 12px rgba(var(--cm-badge-rgb), .2), inset 0 0 6px rgba(var(--cm-badge-rgb), .14);
+}
+// Center the glyph itself inside the badge. The pi-exclamation-triangle glyph carries
+// internal top/bottom padding in its em box that makes it sit high; line-height:1 on the
+// ::before (the actual icon char) + flex-centering pins it to the true optical center.
+.p-confirm-dialog .p-confirm-dialog-icon::before {
+    display: block;
+    line-height: 1 !important;
+    font-size: 1.5rem !important;
+    margin-bottom: 5px;
+}
+// An info message asks a question, it does not warn : pi-question-circle instead of the triangle.
+.p-confirm-dialog:has(.cm--info) .p-confirm-dialog-icon::before {
+    content: "\e959";
+    margin-bottom: 0;
+}
+// Message text — left aligned next to the badge, comfortable size/leading, readable in both themes.
+// (Overrides the global .dialog-text `margin:30px; text-align:center` used by callers so
+//  the icon+message read as one tidy row instead of a large centred block.)
+.p-confirm-dialog .p-confirm-dialog-message {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0 !important;
+    line-height: 1.5;
+    font-size: 0.95rem;
+    color: var(--content-primary) !important;
+}
+.p-confirm-dialog .p-confirm-dialog-message .dialog-text {
+    margin: 0 !important;
+    text-align: left !important;
+}
+// The standard format (common/app/utils/confirm-message.ts) : the question, then details, then the warning.
+.p-confirm-dialog .cm {
+    --cm-tone: var(--accent-warning);
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+.p-confirm-dialog .cm--danger { --cm-tone: var(--accent-error); }
+.p-confirm-dialog .cm--info { --cm-tone: var(--accent-info); }
+.p-confirm-dialog .cm p { margin: 0 !important; }
+.p-confirm-dialog .cm-question {
+    font-size: 0.95rem;
+    line-height: 1.55;
+    color: var(--content-primary);
+}
+.p-confirm-dialog .cm-detail {
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--content-secondary);
+}
+.p-confirm-dialog .cm-warning {
+    font-size: 0.85rem;
+    line-height: 1.5;
+    font-weight: 600;
+    color: var(--cm-tone);
+}
+// The verb : what happens, in the colour of the tone.
+.p-confirm-dialog .cm-action {
+    font-weight: 700;
+    color: var(--cm-tone);
+}
+.p-confirm-dialog .cm b {
+    font-weight: 700;
+    color: var(--content-primary);
+}
+// The name of the item the action is about : a chip, so it reads as a value and not as prose. Inline-block keeps
+// it in one piece : it moves to the next line as a whole, and breaks inside itself only when longer than a line.
+.p-confirm-dialog .cm-name {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: baseline;
+    padding: 0 0.3em;
+    border-radius: 4px;
+    border: 1px solid var(--border-brand);
+    background: var(--surface-active);
+    color: var(--content-primary);
+    font-weight: 600;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    margin-right: 0.3em;
+    margin-left: 0.2em;
+}
+// A chip and the punctuation right after it ("[name]?") stay on the same line.
+.p-confirm-dialog .cm-glue { white-space: nowrap; }
+.p-confirm-dialog .cm-glue > .cm-name { white-space: normal; }
+// Messages written before the standard format : their accents follow the theme too.
+.p-confirm-dialog .p-confirm-dialog-message .text-danger { color: var(--accent-error) !important; font-weight: 700; }
+.p-confirm-dialog .p-confirm-dialog-message .text-warning { color: var(--accent-warning) !important; }
+.p-confirm-dialog .p-confirm-dialog-message .text-success { color: var(--accent-success) !important; }
+.p-confirm-dialog .p-confirm-dialog-message .text-info { color: var(--accent-info) !important; }
+.p-confirm-dialog .p-confirm-dialog-message .text-muted { color: var(--content-tertiary) !important; }
+
+// Footer — a touch more breathing room and a consistent gap between No / Yes.
+.p-confirm-dialog .p-dialog-footer {
+    padding: 0.6rem 0.85rem !important;
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+.p-confirm-dialog .p-dialog-footer .p-button { margin: 0 !important; }
+// New UI standard: brand-tinted dark navy for grids/tables (matches inputs, cards, tiles).
+// Selection/hover use brand blue instead of the legacy maroon from theme.css.
+.p-datatable { background: var(--am-slate-10); }
+// Caption/header area (holds toolbar dropdowns etc.) — brand navy instead of the legacy
+// grey #3b3b3b from theme.css, so a control inside it doesn't read as a dark border band.
+.p-datatable .p-datatable-header {
+    background: var(--am-slate-12);
+    color: var(--am-slate-83);
+    border: 0 none;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .14);
+}
+.p-datatable .p-datatable-tbody > tr { background: var(--am-slate-12); color: var(--am-slate-83); transition: background-color .12s ease; }
+.p-datatable.p-datatable-striped .p-datatable-tbody > tr:nth-child(2n) { background-color: var(--am-slate-16); }
+// Hover (incl. selectable rows) — brand blue->green gradient wash.
+.p-datatable .p-datatable-tbody > tr:not(.p-highlight):hover,
+.p-datatable .p-datatable-tbody > tr.p-selectable-row:not(.p-highlight):hover {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .22) 0%, rgba(var(--am-accent-27-rgb), .14) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    color: var(--am-slate-100) !important;
+}
+// Kill the maroon focus outline on rows (replace with a brand-blue ring).
+.p-datatable .p-datatable-tbody > tr:focus {
+    outline: 0.15rem solid rgba(var(--am-blue-66-rgb), .5) !important;
+    outline-offset: -0.15rem !important;
+}
+.p-treetable .p-treetable-tbody > tr:focus {
+    outline: 0.15rem solid rgba(var(--am-blue-66-rgb), .5) !important;
+    outline-offset: -0.15rem !important;
+}
+// Hoverable-rows variant also defaults to maroon in theme.css.
+.p-datatable.p-datatable-hoverable-rows .p-datatable-tbody > tr:not(.p-highlight):hover {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .22) 0%, rgba(var(--am-accent-27-rgb), .14) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    color: var(--am-slate-100) !important;
+}
+// Selected row — brand blue->green gradient + left accent. Beats theme.css maroon, incl. striped-even.
+.p-datatable .p-datatable-tbody > tr.p-highlight,
+.p-datatable .p-datatable-tbody > tr.p-selectable-row.p-highlight,
+.p-datatable.p-datatable-striped .p-datatable-tbody > tr:nth-child(even).p-highlight,
+.p-datatable.p-datatable-striped .p-datatable-tbody > tr:nth-child(odd).p-highlight {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .45) 0%, rgba(var(--am-accent-27-rgb), .28) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    color: var(--am-slate-100) !important;
+    box-shadow: none !important;
+}
+.p-datatable .p-datatable-tbody > tr > td {
+    border-top: 0.5px solid rgba(var(--am-blue-66-rgb), .12);
+    border-bottom: 0;
+    border-left: 0;
+    border-right: 0;
+}
+
+// Tooltip settings — New UI standard: brand-tinted dark navy (was bright gold #e3b70f).
+$tooltip-bg: var(--am-slate-17);
+.p-tooltip.p-tooltip-right .p-tooltip-arrow { border-right-color: $tooltip-bg;}
+.p-tooltip.p-tooltip-left .p-tooltip-arrow { border-left-color: $tooltip-bg;}
+.p-tooltip.p-tooltip-top .p-tooltip-arrow { border-top-color: $tooltip-bg;}
+.p-tooltip.p-tooltip-bottom .p-tooltip-arrow { border-bottom-color: $tooltip-bg;}
+.p-tooltip .p-tooltip-text {
+    background-color: $tooltip-bg;
+    background-image: linear-gradient(135deg, var(--am-blue-19) 0%, var(--am-accent-13) 100%);
+    color: var(--am-slate-95);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .35);
+    box-shadow: 0 4px 14px rgba(var(--am-slate-00-rgb), .45);
+    padding: .25rem .75rem;
+}
+
+// ===== Switch (p-inputSwitch) — brand pill: off = navy track + light round knob, on = brand
+//       blue->green track + white knob, focus = brand-blue ring. Was grey/maroon. =====
+.p-inputswitch { width: 2.5rem; height: 1.25rem; }
+.p-inputswitch .p-inputswitch-slider {
+    background: var(--am-slate-16) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .3);
+    border-radius: 1rem !important;            // pill track
+}
+// Round knob, vertically centred, sized to the track (off state = light slate so it's visible on navy).
+.p-inputswitch .p-inputswitch-slider::before {
+    width: 0.9rem; height: 0.9rem;
+    left: 0.18rem; top: 50%; margin-top: -0.45rem;
+    border-radius: 50% !important;
+    background: var(--am-slate-83) !important;
+    transition: transform 0.15s ease, background 0.15s ease;
+}
+.p-inputswitch:not(.p-disabled):hover .p-inputswitch-slider { background: var(--am-slate-24) !important; }
+.p-inputswitch.p-inputswitch-checked .p-inputswitch-slider,
+.p-inputswitch.p-inputswitch-checked:not(.p-disabled):hover .p-inputswitch-slider {
+    background-image: var(--am-grad-brand) !important;
+    background-color: var(--am-blue-35) !important;
+    border-color: rgba(var(--am-blue-66-rgb), .5);
+}
+// On state — white knob slid to the right.
+.p-inputswitch.p-inputswitch-checked .p-inputswitch-slider::before {
+    background: var(--am-slate-100) !important;
+    transform: translateX(1.25rem);
+}
+.p-inputswitch.p-focus .p-inputswitch-slider {
+    box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-66-rgb), .35) !important;
+    outline: 0 none !important;
+}
+
+.mt-2px { margin-top: 2px; }
+
+// Dropdown size related changes
+.p-inputtext { font-size: 14px; padding: .25rem .5rem; }
+// New UI standard: brand navy fill + brand-blue border on primeng text inputs (e.g. p-tree-filter).
+// Beats theme.css greys (#4f4f4f) and maroon focus (#8a0000/#7a0000).
+.p-inputtext:not(.p-dropdown-label) {
+    background-color: var(--am-slate-12) !important;
+    background-image: linear-gradient(160deg, var(--am-slate-17) 0%, var(--am-slate-12) 100%) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .28) !important;
+    color: var(--am-slate-86) !important;
+}
+.p-inputtext:not(.p-dropdown-label):enabled:hover {
+    border-color: rgba(var(--am-blue-66-rgb), .45) !important;
+}
+.p-inputtext:not(.p-dropdown-label):enabled:focus {
+    border-color: rgba(var(--am-blue-66-rgb), .7) !important;
+    box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-66-rgb), .3) !important;
+    outline: 0 none !important;
+}
+.p-inputtext::placeholder { color: var(--am-slate-51) !important; }
+.p-component.p-overlay { z-index: 1100 !important; }
+// A dropdown of the product tour opens above the tour card (z-index 1220) : the panel carries .tour-panel.
+.p-component.p-overlay:has(.tour-panel) { z-index: 1300 !important; }
+.p-dropdown-panel .p-dropdown-header { padding: 0.3rem 0.3rem; }
+.p-dropdown-panel .p-dropdown-items .p-dropdown-item { padding: .25rem 1rem; }
+ol, ul, dl { margin-bottom: 0; }
+// New UI standard: brand-tinted navy gradient for dropdowns (color-only, matches .form-control).
+.p-dropdown .p-dropdown-trigger { background-color: transparent !important; }
+// Dropdown control fill — brand navy gradient. Covers plain, compound .p-input-filled (same element),
+// descendant .p-input-filled, hover/focus — to beat theme.css #2e2e2e / #404040 / #4f4f4f.
+.p-dropdown,
+.p-dropdown.p-input-filled,
+.p-dropdown.p-input-filled:not(.p-disabled):hover,
+.p-input-filled .p-dropdown,
+.p-input-filled .p-dropdown:not(.p-disabled):hover {
+    // Subtle brand-blue hairline border (matches .form-control) — a touch brighter than card edges.
+    border: 1px solid rgba(var(--am-blue-66-rgb), .28) !important;
+    background-color: var(--am-slate-16) !important;
+    background-image: linear-gradient(160deg, var(--am-slate-17) 0%, var(--am-slate-12) 100%) !important;
+}
+// Focus — brand-blue border, matching .form-control:focus.
+.p-dropdown.p-input-filled:not(.p-disabled).p-focus,
+.p-input-filled .p-dropdown:not(.p-disabled).p-focus,
+.p-dropdown:not(.p-disabled).p-focus {
+    border: 1px solid rgba(var(--am-blue-66-rgb), .55) !important;
+    background-color: var(--am-slate-16) !important;
+    background-image: linear-gradient(160deg, var(--am-slate-17) 0%, var(--am-slate-12) 100%) !important;
+    box-shadow: 0 0 0 0.2rem rgba(var(--am-blue-66-rgb), .35) !important;
+}
+// The inner label/input never shows its own grey fill.
+.p-dropdown .p-dropdown-label,
+.p-dropdown.p-input-filled .p-dropdown-label,
+.p-dropdown .p-inputtext { background: transparent !important; }
+// Selected-value text must match the .form-control font-size + colour (was a faint theme.css grey
+// at a different size, so dropdowns looked inconsistent next to plain inputs).
+.p-dropdown .p-dropdown-label {
+    color: var(--am-slate-86) !important;
+    font-size: 0.875rem !important;
+    line-height: 1.5 !important;
+}
+.p-dropdown .p-dropdown-label.p-placeholder { color: var(--am-slate-51) !important; }
+// Dropdown items in the panel — same size for consistency.
+.p-dropdown-panel .p-dropdown-items .p-dropdown-item { font-size: 0.875rem !important; }
+
+// TreeSelect control — theme.css leaves it on its own grey fill (#2e2e2e / #404040 when .p-input-filled),
+// so it stood out next to .form-control and .p-dropdown. Same navy gradient + brand hairline as those.
+.p-treeselect,
+.p-treeselect.p-input-filled,
+.p-treeselect.p-input-filled:not(.p-disabled):hover,
+.p-input-filled .p-treeselect,
+.p-input-filled .p-treeselect:not(.p-disabled):hover {
+    border: 1px solid rgba(var(--am-blue-66-rgb), .28) !important;
+    background-color: var(--am-slate-16) !important;
+    background-image: linear-gradient(160deg, var(--am-slate-17) 0%, var(--am-slate-12) 100%) !important;
+}
+.p-treeselect.p-input-filled:not(.p-disabled).p-focus,
+.p-input-filled .p-treeselect:not(.p-disabled).p-focus,
+.p-treeselect:not(.p-disabled).p-focus {
+    border: 1px solid rgba(var(--am-blue-66-rgb), .55) !important;
+    background-color: var(--am-slate-16) !important;
+    background-image: linear-gradient(160deg, var(--am-slate-17) 0%, var(--am-slate-12) 100%) !important;
+    box-shadow: 0 0 0 0.2rem rgba(var(--am-blue-66-rgb), .35) !important;
+}
+// The inner label never shows its own grey fill, and matches the .form-control text.
+.p-treeselect .p-treeselect-label,
+.p-treeselect.p-input-filled .p-treeselect-label {
+    background: transparent !important;
+    color: var(--am-slate-86) !important;
+    font-size: 0.875rem !important;
+    line-height: 1.5 !important;
+}
+.p-treeselect .p-treeselect-label.p-placeholder { color: var(--am-slate-51) !important; }
+.p-treeselect .p-treeselect-trigger { background-color: transparent !important; color: var(--am-slate-74) !important; }
+.p-treeselect-panel { background: var(--am-slate-12) !important; border: 1px solid rgba(var(--am-blue-66-rgb), .2) !important; }
+.p-treeselect-panel .p-treeselect-header { background: var(--am-slate-16) !important; border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .14) !important; }
+// Required/invalid still shows red — the fills above would otherwise swallow theme.css's invalid border.
+p-treeselect.ng-invalid.ng-dirty > .p-treeselect,
+p-treeselect.ng-invalid.ng-dirty > .p-treeselect.p-input-filled { border-color: var(--am-red-61) !important; }
+// ...but while focused the brand-blue border + ring wins, like every other input. The invalid selector
+// above is more specific than the .p-focus one, so it has to be restated at the invalid specificity.
+p-treeselect.ng-invalid.ng-dirty > .p-treeselect:not(.p-disabled).p-focus,
+p-treeselect.ng-invalid.ng-dirty > .p-treeselect.p-input-filled:not(.p-disabled).p-focus {
+    border-color: rgba(var(--am-blue-66-rgb), .55) !important;
+    box-shadow: 0 0 0 0.2rem rgba(var(--am-blue-66-rgb), .35) !important;
+}
+
+html.DARK .p-tabview .p-tabview-panels { background: var(--am-slate-12); }
+html.LIGHT .p-tabview .p-tabview-panels { background: var(--am-slate-100); color: var(--am-slate-21); }
+
+.p-input-small-dropdown {
+    .p-inputtext { padding: 0 0.5rem; }
+}
+
+// ===== API dropdown (api-testing filter-section) — aligned columns =====
+// Styled globally (panel is appendTo="body"). Each row is .api-dd-row :
+//   method | [CATEGORY] | language | name (+ groups) | path | check of the picked API
+// Method, category and language are fixed-width ; the name column has one width for every row (so the paths start
+// at one line) and cuts a long name with « … » ; the path fills the rest, its folder part faint, its last part plain.
+.api-dd-panel {
+    border-radius: 0.5rem;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(var(--am-slate-00-rgb), .45);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .22);
+}
+/* filter box — give it room, round it and add a brand focus ring */
+.api-dd-panel .p-dropdown-header { padding: 0.5rem 0.6rem 0.45rem; }
+.api-dd-panel .p-dropdown-filter-container { width: 100%; }
+.api-dd-panel .p-dropdown-filter-container .p-dropdown-filter {
+    border-radius: 0.4rem;
+    padding: 0.4rem 2.25rem 0.4rem 0.75rem;
+    font-size: 0.875rem;
+}
+.api-dd-panel .p-dropdown-filter-container .p-dropdown-filter-icon {
+    right: 0.85rem; color: var(--brand-secondary, var(--am-blue-66));
+}
+.api-dd-panel .p-dropdown-items { padding: 0.25rem; }
+.api-dd-panel .p-dropdown-items .p-dropdown-item {
+    padding: 0.3rem 0.6rem !important;
+    border-radius: 0.35rem;
+    margin-bottom: 1px;
+}
+.api-dd-panel .p-dropdown-empty-message { padding: 0.75rem 1rem; font-size: 0.8125rem; opacity: .75; }
+
+.api-dd-row {
+    display: flex; align-items: center; gap: 0.6rem;
+    width: 100%; min-width: 0;
+    line-height: 1.35;
+}
+/* method — a small tinted badge in the colour of the method */
+.api-dd-method {
+    flex: 0 0 48px; width: 48px;
+    text-align: center;
+    font-size: 0.625rem !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 0.12rem 0;
+    border-radius: 0.25rem;
+    border: 1px solid rgba(var(--am-slate-74-rgb), .32);
+    color: var(--am-slate-74);
+    background: rgba(var(--am-slate-74-rgb), .12);
+}
+/* colours set with !important so they keep their tone on the highlighted row and in the closed control's label
+   (both force their own text colour) */
+.api-dd-method.get    { color: var(--accent-success) !important;  border-color: rgba(var(--am-green-44-rgb), .32); background: rgba(var(--am-green-44-rgb), .14); }
+.api-dd-method.post   { color: var(--accent-warning) !important;  border-color: rgba(var(--am-amber-44-rgb), .32); background: rgba(var(--am-amber-44-rgb), .14); }
+.api-dd-method.put    { color: var(--brand-secondary) !important; border-color: rgba(var(--am-blue-66-rgb), .32);  background: rgba(var(--am-blue-66-rgb), .14); }
+.api-dd-method.delete { color: var(--accent-error) !important;    border-color: rgba(var(--am-red-61-rgb), .32);   background: rgba(var(--am-red-61-rgb), .14); }
+/* language column — the logo of the language (and of its runtime on its corner) */
+.api-dd-row .api-lang { flex: 0 0 22px; display: inline-flex; align-items: center; }
+/* [CATEGORY] column — a small chip ; SCHEMA and GEN each in a tone of their own */
+.api-dd-row .api-cat {
+    flex: 0 0 64px; width: 64px; margin: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 0.5625rem; font-weight: 700; letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 0.12rem 0.3rem;
+    border-radius: 0.25rem;
+    border: 1px solid;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.api-dd-row .api-cat[data-cat="SCHEMA"] {
+    color: var(--am-blue-66) !important; border-color: rgba(var(--am-blue-66-rgb), .32); background: rgba(var(--am-blue-66-rgb), .12);
+}
+.api-dd-row .api-cat[data-cat="GEN"] {
+    color: var(--am-green-52) !important; border-color: rgba(var(--am-green-52-rgb), .32); background: rgba(var(--am-green-44-rgb), .12);
+}
+.api-dd-row .api-cat:not([data-cat="SCHEMA"]):not([data-cat="GEN"]) {
+    color: var(--am-slate-74) !important; border-color: rgba(var(--am-slate-74-rgb), .32); background: rgba(var(--am-slate-74-rgb), .1);
+}
+/* name — one width for every row so the paths line up ; a long name is cut, the whole name shows on hover */
+.api-dd-name {
+    flex: 0 0 clamp(160px, 34%, 360px); min-width: 0;
+    display: flex; align-items: baseline; gap: 0.45rem;
+}
+.api-dd-name--wide { flex: 1 1 auto; }
+.api-dd-name-text {
+    min-width: 0; font-weight: 500;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* groups of the API — a faint chip after the name */
+.api-dd-groups {
+    flex: 0 1 auto; min-width: 0;
+    font-size: 0.6875rem; font-weight: 600;
+    padding: 0 0.35rem; border-radius: 0.25rem;
+    color: var(--brand-secondary, var(--am-blue-66));
+    background: rgba(var(--am-blue-66-rgb), .1);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* path — fills the rest ; the folder part (« /custom-api/admin/ ») is the same on most rows, so it is faint and the
+   last part, which tells the APIs apart, stays readable. Cut with « … » at its end when too long. */
+.api-dd-path {
+    flex: 1 1 0; min-width: 0;
+    font-family: var(--font-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    font-size: 0.75rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    opacity: .85;
+}
+.api-dd-path-base { opacity: .55; }
+/* the picked API — a check mark at the end of its row */
+.api-dd-picked {
+    flex: 0 0 auto; margin-left: auto;
+    font-size: 0.75rem;
+    color: var(--brand-secondary, var(--am-blue-66));
+}
+.api-dd-row--picked .api-dd-name-text { font-weight: 600; }
+
+// ===== Auth providers multi select (websocket event form) =====
+// Styled globally (panel is appendTo="body"). The options are a flat list, so the tree toggler column is
+// dropped and every row is a plain "checkbox + name + type" line.
+.ws-auth-provider-panel {
+    border-radius: 0.5rem;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(var(--am-slate-00-rgb), .45);
+    border: 1px solid rgba(var(--am-blue-66-rgb), .22);
+}
+/* filter row — compact, brand focus ring, small close button */
+.ws-auth-provider-panel .p-treeselect-header { padding: 0.5rem 0.5rem 0.4rem; gap: 0.25rem; }
+.ws-auth-provider-panel .p-treeselect-filter {
+    border-radius: 0.4rem;
+    padding: 0.4rem 2.1rem 0.4rem 0.7rem;
+    font-size: 0.875rem;
+}
+.ws-auth-provider-panel .p-treeselect-filter-icon { right: 0.75rem; color: var(--brand-secondary, var(--am-blue-66)); }
+.ws-auth-provider-panel .p-treeselect-close { width: 1.75rem; height: 1.75rem; }
+
+.ws-auth-provider-panel .p-treeselect-items-wrapper { padding: 0.25rem; }
+.ws-auth-provider-panel .p-tree { padding: 0; border: 0; background: transparent; }
+/* flat list, so the toggler of a node without children is only an empty gutter */
+.ws-auth-provider-panel .p-tree .p-tree-toggler { display: none; }
+
+/* compact rows (the global rule strips their padding for the full page trees) */
+.ws-auth-provider-panel .p-tree .p-tree-container .p-treenode .p-treenode-content {
+    padding: 0.3rem 0.5rem !important;
+    border-radius: 0.35rem;
+}
+/* no striping in a short list, it only competes with the selection colour. Selected and hovered rows are
+   left to the global tree styling, so this control still reads like every other tree in the app. */
+.ws-auth-provider-panel p-treenode:nth-of-type(even) > .p-treenode > .p-treenode-content:not(.p-highlight),
+.ws-auth-provider-panel p-treenode:nth-of-type(odd) > .p-treenode > .p-treenode-content:not(.p-highlight) {
+    background-color: transparent !important;
+    background-image: none !important;
+}
+/* name + type laid out as two columns, so the types line up instead of hugging the names */
+.ws-auth-provider-panel .p-tree .p-treenode-label,
+.ws-auth-provider-panel .p-tree .p-treenode-label > span { display: block; width: 100%; min-width: 0; }
+.ws-auth-provider-option {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+    min-width: 0;
+}
+.ws-auth-provider-option-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.875rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.ws-auth-provider-option-type {
+    flex: 0 0 auto;
+    font-size: 0.625rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    padding: 0.1rem 0.4rem;
+    border-radius: 0.25rem;
+    color: var(--am-slate-74);
+    border: 1px solid rgba(var(--am-slate-74-rgb), .3);
+    background: rgba(var(--am-slate-74-rgb), .1);
+}
+
+// ===== API dropdown — SELECTED item (the closed control's label) =====
+// The selectedItem template is the same .api-dd-row as the list ; here the name keeps its whole width (no column to
+// line up with) and only the path is cut when the control is narrow.
+.api-dd-control .p-dropdown-label {
+    display: flex !important; align-items: center;
+    overflow: hidden;
+}
+.api-dd-control .p-dropdown-label .api-dd-name { flex: 0 1 auto; }
+.api-dd-control .p-dropdown-label .api-dd-path { flex: 1 1 0; }
+
+// ===== Timezone dropdown — zone name on the left, offset chip on the right =====
+// Styled globally (the panel is appendTo="body", so component styles can't reach it).
+.tz-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.75rem; width: 100%;
+}
+.tz-row__zone { font-size: 0.875rem; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tz-row__offset {
+    flex: 0 0 auto;
+    font-family: "JetBrains Mono", monospace; font-size: 0.72rem; font-weight: 600;
+    color: var(--am-green-65);
+    padding: 1px 7px; border-radius: 10px;
+    background: rgba(var(--am-green-27-rgb), .14); border: 1px solid rgba(var(--am-green-27-rgb), .3);
+}
+// roomier items in the timezone panel
+.tz-dropdown-panel .p-dropdown-items .p-dropdown-item { padding: 0.45rem 0.85rem !important; }
+.tz-dropdown-panel .p-dropdown-items .p-dropdown-item.p-highlight .tz-row__offset {
+    color: var(--am-slate-100); background: rgba(var(--am-slate-100-rgb), .18); border-color: rgba(var(--am-slate-100-rgb), .35);
+}
+
+html.LIGHT {
+    .tz-row__offset { color: var(--am-green-27); background: rgba(var(--am-green-27-rgb), .1); border-color: rgba(var(--am-green-27-rgb), .28); }
+    .tz-dropdown-panel .p-dropdown-items .p-dropdown-item.p-highlight .tz-row__offset {
+        color: var(--am-slate-100); background: rgba(var(--am-slate-100-rgb), .25); border-color: rgba(var(--am-slate-100-rgb), .45);
+    }
+}
+
+.p-multiselect-sm {
+    .p-multiselect-label { padding: 0.25rem 0.5rem; }
+}
+
+p-dropdown.text-secondary {
+    .p-dropdown-label {
+        color: var(--am-slate-51);
+    }
+}
+
+// Paginator footer — brand-navy surface + brand-blue controls (was flat grey).
+.p-paginator {
+    background: var(--am-slate-12) !important;
+    border-top: 1px solid rgba(var(--am-blue-66-rgb), .18) !important;
+    color: var(--am-slate-59) !important;
+}
+.p-paginator .p-paginator-pages .p-paginator-page { color: var(--am-slate-86); }
+
+.p-paginator .p-paginator-first, .p-paginator .p-paginator-prev, .p-paginator .p-paginator-next, .p-paginator .p-paginator-last {
+    color: var(--am-blue-77) !important;
+    border-radius: 6px;
+}
+.p-paginator .p-paginator-first:not(.p-disabled):not(.p-highlight):hover, .p-paginator .p-paginator-prev:not(.p-disabled):not(.p-highlight):hover, .p-paginator .p-paginator-next:not(.p-disabled):not(.p-highlight):hover, .p-paginator .p-paginator-last:not(.p-disabled):not(.p-highlight):hover,
+.p-paginator .p-paginator-pages .p-paginator-page:not(.p-highlight):hover {
+    color: var(--am-slate-100) !important;
+    background: rgba(var(--am-blue-35-rgb), .22) !important;
+}
+// Active page = brand-blue fill.
+.p-paginator .p-paginator-pages .p-paginator-page.p-highlight {
+    background: var(--am-blue-35) !important;
+    color: var(--am-slate-100) !important;
+    border-color: var(--am-blue-35) !important;
+}
+// Rows-per-page dropdown — brand navy + brand-blue border.
+.p-paginator .p-dropdown {
+    background: var(--am-slate-12) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .3) !important;
+}
+.p-paginator .p-dropdown .p-dropdown-label { color: var(--am-slate-92) !important; }
+.p-paginator .p-dropdown .p-dropdown-trigger { color: var(--am-blue-77) !important; }
+.p-paginator .p-dropdown:not(.p-disabled):hover { border-color: rgba(var(--am-blue-66-rgb), .55) !important; }
+
+p-paginator {
+    .p-paginator .p-dropdown .p-dropdown-label { padding-top: 8px; }
+}
+
+.p-button.p-button-text { color: var(--am-slate-100); }
+// NOTE: the :hover here is superseded by the brand-blue-tint rule below
+// (`.p-button.p-button-text:enabled:hover { ... !important }`), which is the
+// effective style. Kept on the brand tint so it can never fall back to grey.
+.p-button.p-button-text:enabled:hover { background: rgba(var(--am-blue-66-rgb), .14); color: var(--am-slate-100); }
+
+// Text / plain / rounded buttons (e.g. p-table row toggler chevron) — transparent, no maroon fill.
+// The theme's base .p-button bg is maroon (#790109); text/plain buttons must stay see-through.
+.p-button.p-button-text,
+.p-button.p-button-plain,
+.p-button.p-button-rounded.p-button-text,
+.p-row-toggler.p-button {
+    background: transparent !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    color: var(--am-blue-66) !important;
+}
+.p-button.p-button-text:enabled:hover,
+.p-button.p-button-plain:enabled:hover,
+.p-row-toggler.p-button:enabled:hover {
+    background: rgba(var(--am-blue-66-rgb), .14) !important;
+    color: var(--am-slate-100) !important;
+    border-color: transparent !important;
+}
+.p-button.p-button-plain { color: var(--am-slate-74) !important; }
+// ===== Calendar / date picker — brand navy panel + brand-blue accents (was grey/maroon) =====
+.p-datepicker:not(.p-datepicker-inline),
+.p-datepicker {
+    background: var(--am-slate-12) !important;
+    color: var(--am-slate-86) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .2) !important;
+    border-radius: 10px !important;
+    // Size the panel to its calendar grid, not the (full-width) input it is
+    // appended next to — PrimeNG otherwise stretches the panel to match the
+    // trigger width via an inline min-width.
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: 19rem !important;
+}
+// ---- Compact sizing (theme-agnostic): the base theme.css cells (2.5rem, font 1rem,
+//      .5rem padding everywhere) make the panel oversized. Tighten it up. ----
+.p-datepicker { padding: 0.25rem !important; }
+.p-datepicker .p-datepicker-header { padding: 0.35rem 0.5rem !important; }
+.p-datepicker .p-datepicker-header .p-datepicker-prev,
+.p-datepicker .p-datepicker-header .p-datepicker-next { width: 1.75rem !important; height: 1.75rem !important; }
+.p-datepicker table { font-size: 0.85rem !important; margin: 0.25rem 0 !important; }
+.p-datepicker table th { padding: 0.2rem !important; }
+.p-datepicker table th > span { width: 2rem !important; height: 1.6rem !important; }
+.p-datepicker table td { padding: 0.1rem !important; }
+.p-datepicker table td > span { width: 2rem !important; height: 2rem !important; }
+.p-datepicker .p-datepicker-buttonbar { padding: 0.35rem 0.5rem !important; }
+.p-datepicker .p-datepicker-buttonbar .p-button { padding: 0.25rem 0.5rem !important; font-size: 0.8rem !important; }
+.p-datepicker .p-datepicker-header {
+    background: var(--am-slate-16) !important;
+    color: var(--am-slate-100) !important;
+    border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .18) !important;
+}
+.p-datepicker .p-datepicker-header .p-datepicker-title .p-datepicker-month,
+.p-datepicker .p-datepicker-header .p-datepicker-title .p-datepicker-year { color: var(--am-slate-100) !important; }
+.p-datepicker .p-datepicker-header .p-datepicker-prev,
+.p-datepicker .p-datepicker-header .p-datepicker-next { color: var(--am-slate-74) !important; }
+.p-datepicker .p-datepicker-header .p-datepicker-prev:enabled:hover,
+.p-datepicker .p-datepicker-header .p-datepicker-next:enabled:hover {
+    color: var(--am-slate-100) !important; background: rgba(var(--am-blue-66-rgb), .12) !important;
+}
+.p-datepicker table th > span { color: var(--am-slate-74) !important; }
+.p-datepicker table td > span { color: var(--am-slate-86) !important; border-radius: 7px !important; }
+.p-datepicker:not(.p-disabled) table td span:not(.p-highlight):not(.p-disabled):hover {
+    color: var(--am-slate-100) !important; background: rgba(var(--am-blue-66-rgb), .14) !important;
+}
+.p-datepicker table td.p-datepicker-today > span {
+    background: rgba(var(--am-blue-66-rgb), .18) !important; color: var(--am-slate-100) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .35) !important;
+}
+.p-datepicker table td > span.p-highlight {
+    background-image: var(--am-grad-brand) !important;
+    color: var(--am-slate-100) !important;
+}
+.p-datepicker .p-datepicker-buttonbar { border-top: 1px solid rgba(var(--am-blue-66-rgb), .14) !important; }
+.p-datepicker .p-datepicker-buttonbar .p-button.p-button-text { color: var(--am-blue-66) !important; }
+// The calendar input's trigger icon button — brand blue->green (was maroon primary).
+.p-calendar .p-datepicker-trigger.p-button {
+    background-color: var(--am-blue-35) !important;
+    background-image: var(--am-grad-brand) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .45) !important;
+    color: var(--am-slate-100) !important;
+}
+.p-calendar .p-datepicker-trigger.p-button:enabled:hover { filter: brightness(1.08); }
+
+// Calendar input text must match the normal form inputs (0.875rem / .form-control),
+// not the theme's larger 1rem .p-inputtext.
+.p-calendar .p-inputtext { font-size: 0.875rem !important; }
+
+// ---- Time picker (the HH:MM AM/PM spinner under the calendar) ----
+// Base theme.css leaves it with oversized 0.5rem padding everywhere; tighten + brand it.
+.p-datepicker .p-timepicker {
+    padding: 0.4rem 0.5rem !important;
+    border-top: 1px solid rgba(var(--am-blue-66-rgb), .14) !important;
+    gap: 0.25rem;
+}
+.p-datepicker .p-timepicker span { font-size: 0.9rem !important; color: var(--am-slate-86) !important; }
+.p-datepicker .p-timepicker > div { padding: 0 0.25rem !important; }
+.p-datepicker .p-timepicker button {
+    width: 1.75rem !important; height: 1.75rem !important;
+    color: var(--am-slate-74) !important; border-radius: 7px !important;
+}
+.p-datepicker .p-timepicker button:enabled:hover {
+    color: var(--am-slate-100) !important; background: rgba(var(--am-blue-66-rgb), .14) !important;
+}
+
+// ===== Log-table summary chips — brand-tinted by category (was loud red/orange/blue/grey) =====
+// Recolour the Bootstrap contextual classes ONLY when applied to a p-chip, keeping the
+// per-category distinction but in a calm brand palette. Text/remove-icon kept readable.
+.p-chip {
+    border-radius: 14px;
+    .p-chip-text { color: inherit; }
+    .p-chip-remove-icon { color: inherit; opacity: 0.7; }
+    .p-chip-remove-icon:hover { opacity: 1; }
+}
+.p-chip.bg-danger  { background-color: var(--am-blue-35) !important; color: var(--am-slate-100) !important; }   // instances -> brand blue
+.p-chip.bg-warning { background-color: var(--am-teal-23) !important; color: var(--am-slate-100) !important; }   // databases -> teal
+.p-chip.bg-info    { background-color: var(--am-green-27) !important; color: var(--am-slate-100) !important; }   // collections -> green
+.p-chip.bg-light   { background-color: var(--am-slate-24) !important; color: var(--am-slate-90) !important; }   // apis -> slate
+.p-chip.bg-danger.text-dark,
+.p-chip.bg-warning.text-dark,
+.p-chip.bg-info.text-dark { color: var(--am-slate-100) !important; }
+.p-chip.bg-light.text-dark { color: var(--am-slate-90) !important; }
+
+p-tree {
+    p-checkbox {
+        label { margin-bottom: 0.1rem; }
+        .p-checkbox-label { margin-left: 0; }
+    }
+}
+
+p-table {
+    p-checkbox {
+        label { margin-bottom: 0.1rem; }
+    }
+}
+
+// New UI standard: brand navy splitter + brand-tinted gutter/handle (was grey #3b3b3b / #4f4f4f).
+.p-splitter {
+    background: var(--am-slate-12) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .18) !important;
+    color: var(--am-slate-83) !important;
+}
+.p-splitter .p-splitter-gutter { background: rgba(var(--am-blue-66-rgb), .06) !important; }
+.p-splitter .p-splitter-gutter .p-splitter-gutter-handle { background: rgba(var(--am-blue-66-rgb), .35) !important; }
+.p-splitter .p-splitter-gutter-resizing { background: linear-gradient(135deg, var(--am-blue-35), var(--am-accent-27)) !important; }
+// A splitter of panels has no frame of its own : each panel has one, the two drew a double border. Both themes.
+html .p-splitter.p-component:has(.card) {
+    background: transparent !important;
+    border: 0 !important;
+}
+
+.p-component.p-overlay {
+    box-shadow: var(--mdc-dialog-container-elevation,0 11px 15px -7px rgba(var(--am-slate-00-rgb), .2),0 24px 38px 3px rgba(var(--am-slate-00-rgb), .14),0 9px 46px 8px rgba(var(--am-slate-00-rgb), .12));
+}
+
+a.p-element.p-ripple.p-tabview-nav-link { border-bottom: none; }
+a.p-element.p-ripple.p-tabview-nav-link:hover { text-decoration: none; }
+
+p-checkbox {
+    label.p-checkbox-label {
+        margin-bottom: 0;
+    }
+}
+
+.p-button { padding: 0.25rem 0.5rem; }
+// brand-tinted dark navy tree background + subtle hover/selected states
+.p-tree { background: var(--am-slate-12); border: none; }
+// Tree checkbox nodes (events-tree, custom-api-tree, web-socket-events-tree, etc.) render
+// <td style="width:24px"><p-checkbox></td><td>{{label}}</td> with no gap — checkbox sits
+// flush against the label. Add breathing room without touching per-component markup.
+.p-tree .p-treenode-content td:has(> .p-checkbox) {
+    padding-right: 8px;
+}
+// Striped rows for p-tree (like the grids/tables) — at EVERY nesting level.
+// PrimeNG renders each row as <p-treenode> ... > .p-treenode-content. nth-of-type on the
+// <p-treenode> wrapper alternates within each sibling group (top-level AND nested children).
+p-treenode:nth-of-type(even) > .p-treenode > .p-treenode-content:not(.p-highlight) {
+    background-color: var(--am-slate-16) !important;
+}
+p-treenode:nth-of-type(odd) > .p-treenode > .p-treenode-content:not(.p-highlight) {
+    background-color: transparent !important;
+}
+// Full-specificity selectors to beat theme.css ( .p-tree .p-tree-container .p-treenode .p-treenode-content... )
+// Hover (selectable node) — was maroon #610000.
+.p-tree .p-tree-container .p-treenode .p-treenode-content.p-treenode-selectable:not(.p-highlight):hover,
+.p-tree .p-tree-container .p-treenode .p-treenode-content:not(.p-highlight):hover {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .22) 0%, rgba(var(--am-accent-27-rgb), .14) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    color: var(--am-slate-100) !important;
+}
+// Selected node — was maroon #750008.
+.p-tree .p-tree-container .p-treenode .p-treenode-content.p-highlight {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .45) 0%, rgba(var(--am-accent-27-rgb), .28) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    color: var(--am-slate-100) !important;
+    box-shadow: none !important;
+}
+.p-tree .p-tree-container .p-treenode .p-treenode-content.p-highlight .p-tree-toggler,
+.p-tree .p-tree-container .p-treenode .p-treenode-content.p-highlight .p-treenode-icon { color: var(--am-slate-100) !important; }
+// Focus ring — was maroon #8a0000.
+.p-tree .p-tree-container .p-treenode .p-treenode-content:focus {
+    box-shadow: inset 0 0 0 0.15rem rgba(var(--am-blue-66-rgb), .5) !important;
+}
+
+// TreeTable (e.g. Custom APIs list): brand-tinted dark navy rows/header,
+// brand-blue selection/hover instead of the legacy maroon.
+.p-treetable .p-treetable-thead > tr > th {
+    background: var(--am-slate-16);
+    color: var(--am-slate-83);
+    border-color: rgba(var(--am-blue-66-rgb), .14);
+}
+.p-treetable .p-treetable-tbody > tr { background: var(--am-slate-12); color: var(--am-slate-83); }
+// kill maroon focus rings on tree togglers
+.p-treetable .p-treetable-tbody > tr > td .p-treetable-toggler:focus,
+.p-tree .p-tree-toggler:focus { box-shadow: 0 0 0 1px rgba(var(--am-blue-66-rgb), .5) !important; }
+.p-treetable .p-treetable-tbody > tr.p-highlight,
+.p-treetable .p-treetable-tbody > tr.p-selectable-row.p-highlight {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .45) 0%, rgba(var(--am-accent-27-rgb), .28) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    color: var(--am-slate-100) !important;
+    box-shadow: none !important;
+}
+.p-treetable .p-treetable-tbody > tr:not(.p-highlight):hover,
+.p-treetable.p-treetable-hoverable-rows .p-treetable-tbody > tr:not(.p-highlight):hover,
+.p-treetable .p-treetable-tbody > tr.p-selectable-row:not(.p-highlight):hover {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .22) 0%, rgba(var(--am-accent-27-rgb), .14) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    color: var(--am-slate-100) !important;
+}
+// ---- New UI standard: brand-tint checkboxes, tabs, dropdown panels (was red/grey) ----
+
+// Checkbox: unchecked = dark navy; checked = brand blue->green gradient (was maroon #790109).
+.p-checkbox .p-checkbox-box {
+    background: var(--am-slate-12) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .3) !important;
+}
+.p-checkbox .p-checkbox-box.p-highlight,
+.p-checkbox:not(.p-checkbox-disabled) .p-checkbox-box.p-highlight:hover,
+.p-input-filled .p-checkbox .p-checkbox-box.p-highlight {
+    border-color: rgba(var(--am-blue-66-rgb), .6) !important;
+    background-image: var(--am-grad-brand-3) !important;
+    background-color: var(--am-blue-35) !important;
+    color: var(--am-slate-100) !important;
+}
+// Kill the theme's dark-red focus ring (#8a0000) — use a brand-blue ring +
+// hover border instead (matches the datatable/tab focus treatment).
+.p-checkbox .p-checkbox-box.p-focus {
+    outline: 0 none !important;
+    box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-66-rgb), .35) !important;
+    border-color: rgba(var(--am-blue-66-rgb), .6) !important;
+}
+.p-checkbox:not(.p-checkbox-disabled) .p-checkbox-box:hover {
+    border-color: rgba(var(--am-blue-66-rgb), .6) !important;
+}
+
+// Dropdown overlay panel + header + items (was grey #3b3b3b / maroon selection).
+.p-dropdown-panel { background: var(--am-slate-12) !important; border: 1px solid rgba(var(--am-blue-66-rgb), .2) !important; }
+.p-dropdown-panel .p-dropdown-header { background: var(--am-slate-16) !important; border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .14) !important; }
+// Dropdown filter (search) input — brand navy, brand-blue border + focus (was grey + red focus).
+.p-dropdown-panel .p-dropdown-header .p-dropdown-filter {
+    background-color: var(--am-slate-12) !important;
+    background-image: linear-gradient(160deg, var(--am-slate-17) 0%, var(--am-slate-12) 100%) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .3) !important;
+    color: var(--am-slate-86) !important;
+}
+.p-dropdown-panel .p-dropdown-header .p-dropdown-filter:focus,
+.p-dropdown-panel .p-dropdown-header .p-dropdown-filter:enabled:focus {
+    border-color: rgba(var(--am-blue-66-rgb), .7) !important;
+    box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-66-rgb), .3) !important;
+    outline: 0 none !important;
+}
+.p-dropdown-panel .p-dropdown-header .p-dropdown-filter-icon { color: var(--am-blue-66) !important; }
+.p-dropdown-panel .p-dropdown-items .p-dropdown-item-group { background: var(--am-slate-16) !important; color: var(--am-slate-74) !important; }
+.p-dropdown-panel .p-dropdown-items .p-dropdown-item.p-highlight {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .45) 0%, rgba(var(--am-accent-27-rgb), .28) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    color: var(--am-slate-100) !important;
+}
+.p-dropdown-panel .p-dropdown-items .p-dropdown-item:not(.p-highlight):not(.p-disabled):hover {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .22) 0%, rgba(var(--am-accent-27-rgb), .14) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    color: var(--am-slate-100) !important;
+}
+
+// Tabview nav (Header / params tabs): dark navy, selected = brand-tinted with brand-blue accent.
+.p-tabview .p-tabview-nav li .p-tabview-nav-link {
+    background: var(--am-slate-12) !important;
+    border-color: var(--am-slate-16) var(--am-slate-16) rgba(var(--am-blue-66-rgb), .25) var(--am-slate-16) !important;
+    color: var(--am-slate-59) !important;
+}
+.p-tabview .p-tabview-nav li:not(.p-highlight):not(.p-disabled):hover .p-tabview-nav-link {
+    background: var(--am-slate-17) !important;
+    border-color: rgba(var(--am-blue-66-rgb), .25) !important;
+    color: var(--am-slate-86) !important;
+}
+.p-tabview .p-tabview-nav li.p-highlight .p-tabview-nav-link {
+    background-image: linear-gradient(180deg, rgba(var(--am-blue-35-rgb), .3) 0%, rgba(var(--am-accent-27-rgb), .18) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    border-color: rgba(var(--am-blue-66-rgb), .35) rgba(var(--am-blue-66-rgb), .35) transparent rgba(var(--am-blue-66-rgb), .35) !important;
+    color: var(--am-slate-100) !important;
+    //box-shadow: inset 0 2px 0 #61AFEF !important;
+}
+.p-tabview .p-tabview-nav-btn.p-link { background: var(--am-slate-12) !important; color: var(--am-slate-59) !important; }
+
+// ===== Radio button — unchecked dark navy; checked = brand blue dot (was maroon #790109). =====
+.p-radiobutton .p-radiobutton-box {
+    background: var(--am-slate-12) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .3) !important;
+}
+.p-radiobutton .p-radiobutton-box.p-highlight,
+.p-radiobutton:not(.p-radiobutton-disabled) .p-radiobutton-box.p-highlight:hover,
+.p-input-filled .p-radiobutton .p-radiobutton-box.p-highlight {
+    border-color: rgba(var(--am-blue-66-rgb), .65) !important;
+    background-image: var(--am-grad-brand) !important;
+    background-color: var(--am-blue-35) !important;
+}
+.p-radiobutton .p-radiobutton-box .p-radiobutton-icon { background-color: var(--am-slate-100) !important; }
+.p-radiobutton:not(.p-radiobutton-disabled) .p-radiobutton-box:not(.p-highlight):hover { border-color: rgba(var(--am-blue-66-rgb), .5) !important; }
+.p-radiobutton .p-radiobutton-box:focus, .p-radiobutton .p-radiobutton-box.p-focus {
+    box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-66-rgb), .3) !important; outline: 0 none !important;
+}
+
+// ===== MultiSelect — match the dropdown treatment (control, panel, items, checkboxes). =====
+.p-multiselect {
+    background: var(--am-slate-12) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .3) !important;
+    border-radius: 6px;
+}
+.p-multiselect:not(.p-disabled):hover { border-color: rgba(var(--am-blue-66-rgb), .5) !important; }
+.p-multiselect:not(.p-disabled).p-focus { border-color: rgba(var(--am-blue-66-rgb), .85) !important; box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-66-rgb), .25) !important; }
+.p-multiselect .p-multiselect-label { color: var(--am-slate-86) !important; }
+.p-multiselect .p-multiselect-trigger { color: var(--am-slate-74) !important; }
+.p-multiselect-panel { background: var(--am-slate-12) !important; border: 1px solid rgba(var(--am-blue-66-rgb), .2) !important; }
+.p-multiselect-panel .p-multiselect-header { background: var(--am-slate-16) !important; border-bottom: 1px solid rgba(var(--am-blue-66-rgb), .14) !important; }
+.p-multiselect-panel .p-multiselect-header .p-multiselect-filter-container .p-inputtext {
+    background: var(--am-slate-12) !important; border: 1px solid rgba(var(--am-blue-66-rgb), .35) !important; color: var(--am-slate-86) !important;
+}
+.p-multiselect-panel .p-multiselect-items .p-multiselect-item { color: var(--am-slate-86) !important; }
+.p-multiselect-panel .p-multiselect-items .p-multiselect-item:not(.p-highlight):not(.p-disabled):hover {
+    background: rgba(var(--am-blue-66-rgb), .12) !important; color: var(--am-slate-100) !important;
+}
+.p-multiselect-panel .p-multiselect-items .p-multiselect-item.p-highlight {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .45) 0%, rgba(var(--am-accent-27-rgb), .28) 100%) !important;
+    background-color: var(--am-slate-17) !important; color: var(--am-slate-100) !important;
+}
+// chips inside the multiselect label
+.p-multiselect .p-multiselect-token {
+    background: rgba(var(--am-blue-35-rgb), .3) !important; color: var(--am-slate-95) !important; border: 1px solid rgba(var(--am-blue-66-rgb), .3);
+}
+// Sizes of the kit : the control is 31 px high like a .form-control-sm or a p-dropdown (0.875rem text on 1.5 lines,
+// 0.25rem 0.5rem around), its options 29 px like the options of a dropdown. theme.css made it 39 px with 1rem text.
+.p-multiselect .p-multiselect-label { padding: 0.25rem 0.5rem; font-size: 0.875rem; line-height: 1.5; }
+.p-multiselect-panel .p-multiselect-header { padding: 0.3rem 1rem; }
+.p-multiselect-panel .p-multiselect-items .p-multiselect-item { padding: 0.25rem 1rem; font-size: 0.875rem; }
+// Chips (display="chip") : 21 px chips inside the same 31 px, spaced, the whole name up to 16rem ; more chips than the
+// field holds go on a new row instead of being cut off. theme.css + PrimeNG left them touching, names cut at 100 px.
+.p-inputwrapper-filled .p-multiselect.p-multiselect-chip .p-multiselect-label {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem;
+    padding: 0.25rem; white-space: normal;
+}
+.p-multiselect.p-multiselect-chip .p-multiselect-token {
+    height: 1.3125rem; padding: 0 0.375rem 0 0.5rem; border-radius: 4px;
+    font-size: 0.8125rem; line-height: 1;
+}
+.p-multiselect.p-multiselect-chip .p-multiselect-token .p-multiselect-token-label { max-width: 16rem; }
+.p-multiselect.p-multiselect-chip .p-multiselect-token .p-multiselect-token-icon { width: 0.8125rem; height: 0.8125rem; margin-left: 0.375rem; opacity: .75; }
+.p-multiselect.p-multiselect-chip .p-multiselect-token .p-multiselect-token-icon:hover { opacity: 1; }
+
+// ===== AutoComplete — control + panel + selection (was grey/maroon). =====
+.p-autocomplete .p-inputtext { background: var(--am-slate-12) !important; border: 1px solid rgba(var(--am-blue-66-rgb), .3) !important; color: var(--am-slate-86) !important; }
+.p-autocomplete .p-inputtext:enabled:focus { border-color: rgba(var(--am-blue-66-rgb), .85) !important; box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-66-rgb), .25) !important; }
+.p-autocomplete-panel { background: var(--am-slate-12) !important; border: 1px solid rgba(var(--am-blue-66-rgb), .2) !important; }
+.p-autocomplete-panel .p-autocomplete-item { color: var(--am-slate-86) !important; }
+.p-autocomplete-panel .p-autocomplete-item:not(.p-highlight):hover { background: rgba(var(--am-blue-66-rgb), .12) !important; color: var(--am-slate-100) !important; }
+.p-autocomplete-panel .p-autocomplete-item.p-highlight {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .45) 0%, rgba(var(--am-accent-27-rgb), .28) 100%) !important;
+    background-color: var(--am-slate-17) !important; color: var(--am-slate-100) !important;
+}
+
+// ===== ProgressBar — brand blue->green gradient fill (was flat default). =====
+.p-progressbar { background: var(--am-slate-12) !important; border: 1px solid rgba(var(--am-blue-66-rgb), .18) !important; border-radius: 6px; }
+.p-progressbar .p-progressbar-value {
+    background-color: var(--am-blue-35) !important;
+    background-image: linear-gradient(90deg, var(--am-blue-35) 0%, var(--am-bridge-23) 55%, var(--am-accent-27) 100%) !important;
+}
+.p-progressbar .p-progressbar-label { color: var(--am-slate-100) !important; font-weight: 600; }
+
+// ===== FileUpload — brand buttons + brand-navy content (was grey + maroon primary). =====
+.p-fileupload .p-fileupload-buttonbar {
+    background: var(--am-slate-16) !important; border: 1px solid rgba(var(--am-blue-66-rgb), .18) !important;
+    border-bottom: 0 !important;
+}
+.p-fileupload .p-fileupload-content { background: var(--am-slate-12) !important; border: 1px solid rgba(var(--am-blue-66-rgb), .18) !important; color: var(--am-slate-86) !important; }
+.p-fileupload .p-fileupload-buttonbar .p-button {
+    background-color: var(--am-blue-35) !important;
+    background-image: var(--am-grad-brand-3) !important;
+    border: 1px solid rgba(var(--am-blue-66-rgb), .45) !important; color: var(--am-slate-100) !important;
+}
+.p-fileupload .p-fileupload-buttonbar .p-button:enabled:hover { filter: brightness(1.08); }
+.p-fileupload .p-fileupload-row > div { color: var(--am-slate-86) !important; }
+
+// ===== Column filter (inline) — its input follows the brand inputtext; menu/overlay = dropdown panel. =====
+.p-columnfilter .p-column-filter-menu-button,
+.p-columnfilter .p-column-filter-clear-button { color: var(--am-slate-74) !important; }
+.p-columnfilter .p-column-filter-menu-button:hover { background: rgba(var(--am-blue-66-rgb), .12) !important; color: var(--am-slate-100) !important; }
+.p-column-filter-overlay { background: var(--am-slate-12) !important; border: 1px solid rgba(var(--am-blue-66-rgb), .2) !important; color: var(--am-slate-86) !important; }
+.p-column-filter-overlay .p-column-filter-row-item:not(.p-highlight):hover { background: rgba(var(--am-blue-66-rgb), .12) !important; }
+.p-column-filter-overlay .p-column-filter-row-item.p-highlight {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .45) 0%, rgba(var(--am-accent-27-rgb), .28) 100%) !important; color: var(--am-slate-100) !important;
+}
+
+// ===== Sortable column — kill the theme's maroon hover/sorted/focus states,
+// use brand-blue tints instead. =====
+.p-datatable .p-sortable-column:not(.p-highlight):hover,
+.p-treetable .p-sortable-column:not(.p-highlight):hover {
+    background: rgba(var(--am-blue-35-rgb), .22) !important;
+    color: var(--am-slate-100) !important;
+}
+.p-datatable .p-sortable-column.p-highlight,
+.p-treetable .p-sortable-column.p-highlight {
+    background: rgba(var(--am-blue-35-rgb), .3) !important;
+    color: var(--am-slate-100) !important;
+}
+.p-datatable .p-sortable-column.p-highlight:hover,
+.p-treetable .p-sortable-column.p-highlight:hover {
+    background: rgba(var(--am-blue-35-rgb), .4) !important;
+}
+.p-datatable .p-sortable-column:focus,
+.p-treetable .p-sortable-column:focus {
+    box-shadow: inset 0 0 0 0.15rem rgba(var(--am-blue-66-rgb), .35) !important;
+    outline: 0 none !important;
+}
+
+// ===== Sort icon — neutral, brand-blue when active (was theme default). =====
+.p-sortable-column .p-sortable-column-icon { color: var(--am-slate-59) !important; }
+.p-sortable-column.p-highlight .p-sortable-column-icon,
+.p-sortable-column .p-sortable-column-icon.pi-sort-amount-up-alt,
+.p-sortable-column .p-sortable-column-icon.pi-sort-amount-down { color: var(--am-blue-66) !important; }
+
+// ===== Sort icon GEOMETRY (theme-agnostic — same in dark & light). =====
+// PrimeNG 16 renders `p-sortIcon` as an inline <svg> with hard-coded
+// width="14" height="14" attributes, NOT as a `pi` webfont glyph. So a
+// `font-size` rule (the obvious fix, and what grids.scss used to carry) does
+// nothing: every sort arrow rendered at a flat 14px next to a 0.66rem/10.5px
+// uppercase column label — louder than the label it belongs to. Only width /
+// height on the SVG box resize it. Set once here, for every table and tree in
+// the app, so the affordance stays subordinate to the header text.
+// `!important` because the theme's own rule is more specific and this file is
+// where PrimeNG geometry is normalised.
+.p-datatable .p-sortable-column .p-sortable-column-icon,
+.p-treetable .p-sortable-column .p-sortable-column-icon {
+    width: 0.75rem !important;
+    height: 0.75rem !important;
+    margin-left: 0.3rem !important;   // theme ships 0.5rem, too airy at this size
+    vertical-align: middle;           // SVGs sit on the baseline by default, which rides high
+}
+
+// Multi-sort order badge — scaled to match the smaller arrow it annotates.
+.p-datatable .p-sortable-column .p-sortable-column-badge,
+.p-treetable .p-sortable-column .p-sortable-column-badge {
+    width: 1.1rem;
+    height: 1.1rem;
+    min-width: 1.1rem;
+    margin-left: 0.25rem;
+    line-height: 1.1rem;
+    font-size: 0.65rem;
+}
+
+// =====================================================================
+// LIGHT THEME — PrimeNG component overrides (white surfaces + brand accents).
+// =====================================================================
+html.LIGHT {
+    // Base text color for primeng components (theme.css defaults them to grey #b0b0b0 — too faint on white).
+    .p-component, .p-inputtext, .p-dropdown, .p-dropdown-label, .p-dropdown-item,
+    .p-treenode-content, .p-datatable, .p-treetable, .p-multiselect, .p-listbox,
+    .p-checkbox-label, .p-tabview, .p-paginator, .p-tree { color: var(--am-slate-21); }
+
+    // Paginator footer — light surface + brand-blue controls (was flat grey).
+    .p-paginator {
+        background: var(--am-slate-95) !important;
+        border-top: 1px solid rgba(var(--am-blue-35-rgb), .18) !important;
+        color: var(--am-slate-34) !important;
+    }
+    .p-paginator .p-paginator-first, .p-paginator .p-paginator-prev,
+    .p-paginator .p-paginator-next, .p-paginator .p-paginator-last { color: var(--am-blue-35) !important; }
+    .p-paginator .p-paginator-first:not(.p-disabled):not(.p-highlight):hover,
+    .p-paginator .p-paginator-prev:not(.p-disabled):not(.p-highlight):hover,
+    .p-paginator .p-paginator-next:not(.p-disabled):not(.p-highlight):hover,
+    .p-paginator .p-paginator-last:not(.p-disabled):not(.p-highlight):hover,
+    .p-paginator .p-paginator-pages .p-paginator-page:not(.p-highlight):hover {
+        color: var(--am-blue-35) !important;
+        background: rgba(var(--am-blue-35-rgb), .1) !important;
+    }
+    .p-paginator .p-paginator-pages .p-paginator-page.p-highlight {
+        background: var(--am-blue-35) !important;
+        color: var(--am-slate-100) !important;
+        border-color: var(--am-blue-35) !important;
+    }
+    .p-paginator .p-dropdown {
+        background: var(--am-slate-100) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .25) !important;
+    }
+    .p-paginator .p-dropdown .p-dropdown-label { color: var(--am-slate-21) !important; }
+    .p-paginator .p-dropdown .p-dropdown-trigger { color: var(--am-blue-35) !important; }
+    .p-paginator .p-dropdown:not(.p-disabled):hover { border-color: rgba(var(--am-blue-35-rgb), .5) !important; }
+    .p-component .p-disabled, .p-disabled { color: var(--am-slate-59); }
+
+    // ===== Calendar / date picker — light brand panel (was grey/maroon) =====
+    .p-datepicker:not(.p-datepicker-inline),
+    .p-datepicker {
+        background: var(--am-slate-100) !important;
+        color: var(--am-slate-21) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .2) !important;
+    }
+    .p-datepicker .p-datepicker-header {
+        background: var(--am-slate-95) !important;
+        color: var(--am-slate-17) !important;
+        border-bottom: 1px solid rgba(var(--am-blue-35-rgb), .14) !important;
+    }
+    .p-datepicker .p-datepicker-header .p-datepicker-title .p-datepicker-month,
+    .p-datepicker .p-datepicker-header .p-datepicker-title .p-datepicker-year { color: var(--am-slate-17) !important; }
+    .p-datepicker .p-datepicker-header .p-datepicker-prev,
+    .p-datepicker .p-datepicker-header .p-datepicker-next { color: var(--am-slate-43) !important; }
+    .p-datepicker .p-datepicker-header .p-datepicker-prev:enabled:hover,
+    .p-datepicker .p-datepicker-header .p-datepicker-next:enabled:hover {
+        color: var(--am-blue-35) !important; background: rgba(var(--am-blue-35-rgb), .08) !important;
+    }
+    .p-datepicker table th > span { color: var(--am-slate-43) !important; }
+    .p-datepicker table td > span { color: var(--am-slate-21) !important; }
+    .p-datepicker:not(.p-disabled) table td span:not(.p-highlight):not(.p-disabled):hover {
+        color: var(--am-slate-17) !important; background: rgba(var(--am-blue-35-rgb), .08) !important;
+    }
+    .p-datepicker table td.p-datepicker-today > span {
+        background: rgba(var(--am-blue-35-rgb), .1) !important; color: var(--am-blue-35) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .3) !important;
+    }
+    .p-datepicker table td > span.p-highlight {
+        background-image: var(--am-grad-brand) !important;
+        color: var(--am-slate-100) !important;
+    }
+    .p-datepicker .p-datepicker-buttonbar { border-top: 1px solid rgba(var(--am-blue-35-rgb), .12) !important; }
+    .p-datepicker .p-datepicker-buttonbar .p-button.p-button-text { color: var(--am-blue-35) !important; }
+    .p-calendar .p-datepicker-trigger.p-button {
+        background-color: var(--am-blue-35) !important;
+        background-image: var(--am-grad-brand) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .45) !important;
+        color: var(--am-slate-100) !important;
+    }
+    // Time picker (light) — tighter padding + brand accents on white.
+    .p-datepicker .p-timepicker {
+        border-top: 1px solid rgba(var(--am-blue-35-rgb), .12) !important;
+    }
+    .p-datepicker .p-timepicker span { color: var(--am-slate-17) !important; }
+    .p-datepicker .p-timepicker button { color: var(--am-slate-43) !important; }
+    .p-datepicker .p-timepicker button:enabled:hover {
+        color: var(--am-blue-35) !important; background: rgba(var(--am-blue-35-rgb), .08) !important;
+    }
+
+    // ===== Log-table summary chips — light brand-tinted by category =====
+    .p-chip.bg-danger  { background-color: var(--am-blue-35) !important; color: var(--am-slate-100) !important; }   // instances
+    .p-chip.bg-warning { background-color: var(--am-teal-23) !important; color: var(--am-slate-100) !important; }   // databases
+    .p-chip.bg-info    { background-color: var(--am-green-27) !important; color: var(--am-slate-100) !important; }   // collections
+    .p-chip.bg-light   { background-color: var(--am-slate-96) !important; color: var(--am-slate-21) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .18); }  // apis
+    .p-chip.bg-danger.text-dark,
+    .p-chip.bg-warning.text-dark,
+    .p-chip.bg-info.text-dark { color: var(--am-slate-100) !important; }
+    .p-chip.bg-light.text-dark { color: var(--am-slate-21) !important; }
+
+    // Grids / tables
+    .p-datatable { background: var(--am-slate-100); }
+    // Caption/header area — light brand tint instead of the legacy dark grey from theme.css,
+    // so a dropdown inside the caption no longer sits on a dark band (double-border look).
+    .p-datatable .p-datatable-header {
+        background: var(--am-slate-95);
+        color: var(--am-slate-16);
+        border: 0 none;
+        border-bottom: 1px solid rgba(var(--am-blue-35-rgb), .14);
+    }
+    .p-datatable .p-datatable-thead > tr > th { background-color: var(--am-slate-95) !important; color: var(--am-slate-16); border-bottom: 1px solid rgba(var(--am-blue-35-rgb), .14); }
+    .p-datatable .p-datatable-tbody > tr { background: var(--am-slate-100); color: var(--am-slate-21); }
+    .p-datatable.p-datatable-striped .p-datatable-tbody > tr:nth-child(even) { background-color: var(--am-slate-95); }
+    .p-datatable .p-datatable-tbody > tr > td { border-top: 0.5px solid rgba(var(--am-blue-35-rgb), .1); }
+    .p-datatable .p-datatable-tbody > tr.p-highlight,
+    .p-datatable .p-datatable-tbody > tr.p-selectable-row.p-highlight,
+    .p-datatable.p-datatable-striped .p-datatable-tbody > tr:nth-child(even).p-highlight,
+    .p-datatable.p-datatable-striped .p-datatable-tbody > tr:nth-child(odd).p-highlight {
+        background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .28) 0%, rgba(var(--am-accent-27-rgb), .18) 100%) !important;
+        background-color: var(--am-slate-92) !important; color: var(--am-blue-20) !important; box-shadow: none !important;
+    }
+    .p-datatable .p-datatable-tbody > tr:not(.p-highlight):hover,
+    .p-datatable.p-datatable-hoverable-rows .p-datatable-tbody > tr:not(.p-highlight):hover {
+        background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .08) 0%, rgba(var(--am-accent-27-rgb), .06) 100%) !important;
+        background-color: var(--am-slate-95) !important; color: var(--am-slate-17) !important;
+    }
+    .p-datatable .p-datatable-tbody > tr:focus { outline: 0.15rem solid rgba(var(--am-blue-35-rgb), .4) !important; outline-offset: -0.15rem !important; }
+
+    // TreeTable
+    .p-treetable .p-treetable-thead > tr > th { background: var(--am-slate-95) !important; color: var(--am-slate-16); border-color: rgba(var(--am-blue-35-rgb), .14); }
+    .p-treetable .p-treetable-tbody > tr { background: var(--am-slate-100); color: var(--am-slate-21); }
+    .p-treetable .p-treetable-tbody > tr.p-highlight {
+        background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .28) 0%, rgba(var(--am-accent-27-rgb), .18) 100%) !important;
+        background-color: var(--am-slate-92) !important; color: var(--am-blue-20) !important; box-shadow: none !important;
+    }
+    .p-treetable .p-treetable-tbody > tr:not(.p-highlight):hover { background-color: var(--am-slate-95) !important; color: var(--am-slate-17) !important; }
+
+    // Tree
+    .p-tree { background: var(--am-slate-100); color: var(--am-slate-21); }
+    .p-tree .p-treenode-content { color: var(--am-slate-21) !important; }
+    p-treenode:nth-of-type(even) > .p-treenode > .p-treenode-content:not(.p-highlight) { background-color: var(--am-slate-95) !important; }
+    p-treenode:nth-of-type(odd) > .p-treenode > .p-treenode-content:not(.p-highlight) { background-color: transparent !important; }
+    .p-tree .p-tree-container .p-treenode .p-treenode-content.p-treenode-selectable:not(.p-highlight):hover,
+    .p-tree .p-tree-container .p-treenode .p-treenode-content:not(.p-highlight):hover {
+        background-color: var(--am-slate-95) !important; color: var(--am-slate-17) !important;
+    }
+    .p-tree .p-tree-container .p-treenode .p-treenode-content.p-highlight {
+        background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .28) 0%, rgba(var(--am-accent-27-rgb), .18) 100%) !important;
+        background-color: var(--am-slate-92) !important; color: var(--am-blue-20) !important; box-shadow: none !important;
+    }
+
+    // Dropdown control + panel
+    .p-dropdown, .p-dropdown.p-input-filled, .p-input-filled .p-dropdown,
+    .p-dropdown.p-input-filled:not(.p-disabled):hover,
+    .p-input-filled .p-dropdown:not(.p-disabled):hover,
+    .p-dropdown.p-input-filled:not(.p-disabled).p-focus,
+    .p-input-filled .p-dropdown:not(.p-disabled).p-focus,
+    .p-dropdown:not(.p-disabled).p-focus {
+        background: var(--am-slate-100) !important; background-image: none !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .25) !important;
+        color: var(--am-slate-21) !important;
+    }
+    .p-dropdown .p-dropdown-label { color: var(--am-slate-21) !important; }
+    // Lighter overlay shadow in light mode (the global Material-elevation
+    // shadow was too heavy a halo on the white panels).
+    .p-component.p-overlay {
+        box-shadow: 0 6px 18px rgba(var(--am-blue-14-rgb), .12) !important;
+    }
+    .p-dropdown-panel { background: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .2) !important; }
+    .p-dropdown-panel .p-dropdown-header { background: var(--am-slate-95) !important; }
+    .p-dropdown-panel .p-dropdown-items .p-dropdown-item { color: var(--am-slate-21); }
+    // Group headers of a grouped dropdown : the base theme paints them navy, which reads as a black bar on white.
+    .p-dropdown-panel .p-dropdown-items .p-dropdown-item-group { background: var(--am-slate-95) !important; color: var(--am-slate-43) !important; }
+    .p-dropdown-panel .p-dropdown-items .p-dropdown-item.p-highlight {
+        background-image: var(--am-grad-brand-tint-45) !important;
+        background-color: var(--am-slate-96) !important; color: var(--am-slate-17) !important;
+    }
+    .p-dropdown-panel .p-dropdown-items .p-dropdown-item:not(.p-highlight):not(.p-disabled):hover {
+        background-color: var(--am-slate-95) !important; color: var(--am-slate-17) !important;
+    }
+    .p-dropdown-panel .p-dropdown-header .p-dropdown-filter {
+        background: var(--am-slate-100) !important; background-image: none !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .25) !important; color: var(--am-slate-21) !important;
+    }
+
+    // TreeSelect control + panel — same white surface as the dropdown above.
+    .p-treeselect, .p-treeselect.p-input-filled, .p-input-filled .p-treeselect,
+    .p-treeselect.p-input-filled:not(.p-disabled):hover,
+    .p-input-filled .p-treeselect:not(.p-disabled):hover,
+    .p-treeselect.p-input-filled:not(.p-disabled).p-focus,
+    .p-input-filled .p-treeselect:not(.p-disabled).p-focus,
+    .p-treeselect:not(.p-disabled).p-focus {
+        background: var(--am-slate-100) !important; background-image: none !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .25) !important;
+        color: var(--am-slate-21) !important;
+    }
+    .p-treeselect .p-treeselect-label { background: transparent !important; color: var(--am-slate-21) !important; }
+    .p-treeselect .p-treeselect-trigger { color: var(--am-slate-43) !important; }
+    .p-treeselect-panel { background: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .2) !important; }
+    .p-treeselect-panel .p-treeselect-header { background: var(--am-slate-95) !important; border-bottom: 1px solid rgba(var(--am-blue-35-rgb), .14) !important; }
+    // Focused (including while invalid) — the light brand blue, not the theme's red.
+    p-treeselect.ng-invalid.ng-dirty > .p-treeselect:not(.p-disabled).p-focus,
+    p-treeselect.ng-invalid.ng-dirty > .p-treeselect.p-input-filled:not(.p-disabled).p-focus,
+    .p-treeselect:not(.p-disabled).p-focus {
+        border-color: rgba(var(--am-blue-35-rgb), .6) !important;
+        box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-35-rgb), .18) !important;
+    }
+
+    // p-inputtext
+    .p-inputtext:not(.p-dropdown-label) {
+        background: var(--am-slate-100) !important; background-image: none !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .25) !important; color: var(--am-slate-21) !important;
+    }
+    .p-inputtext:not(.p-dropdown-label):enabled:focus {
+        border-color: rgba(var(--am-blue-35-rgb), .6) !important; box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-35-rgb), .18) !important;
+    }
+
+    // Checkbox — white box + brand-blue border; brand gradient + white check when selected.
+    .p-checkbox .p-checkbox-box {
+        background: var(--am-slate-100) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .35) !important;
+        color: var(--am-slate-100) !important;
+    }
+    .p-checkbox .p-checkbox-box.p-highlight,
+    .p-checkbox:not(.p-checkbox-disabled) .p-checkbox-box.p-highlight:hover,
+    .p-input-filled .p-checkbox .p-checkbox-box.p-highlight {
+        background-image: var(--am-grad-brand-3) !important;
+        background-color: var(--am-blue-35) !important;
+        border-color: rgba(var(--am-blue-35-rgb), .9) !important;
+    }
+    .p-checkbox .p-checkbox-box.p-highlight .p-checkbox-icon { color: var(--am-slate-100) !important; }
+    // Brand-blue focus ring (not the theme's dark-red) + hover border.
+    .p-checkbox .p-checkbox-box.p-focus {
+        outline: 0 none !important;
+        box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-35-rgb), .3) !important;
+        border-color: rgba(var(--am-blue-35-rgb), .6) !important;
+    }
+    .p-checkbox:not(.p-checkbox-disabled) .p-checkbox-box:hover {
+        border-color: rgba(var(--am-blue-35-rgb), .6) !important;
+    }
+
+    // InputSwitch (light) — light track + brand-blue knob (off), brand gradient + white knob (on).
+    .p-inputswitch .p-inputswitch-slider { background: var(--am-slate-90) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .25); }
+    .p-inputswitch .p-inputswitch-slider::before { background: var(--am-slate-100) !important; }
+    .p-inputswitch:not(.p-disabled):hover .p-inputswitch-slider { background: var(--am-slate-83) !important; }
+    .p-inputswitch.p-inputswitch-checked .p-inputswitch-slider,
+    .p-inputswitch.p-inputswitch-checked:not(.p-disabled):hover .p-inputswitch-slider {
+        background-image: var(--am-grad-brand) !important; background-color: var(--am-blue-35) !important;
+    }
+    .p-inputswitch.p-inputswitch-checked .p-inputswitch-slider::before { background: var(--am-slate-100) !important; }
+
+    // Tabview — consistent brand-blue borders (match dropdown/input @ 0.25 / 0.18).
+    .p-tabview .p-tabview-nav { border-color: rgba(var(--am-blue-35-rgb), .18) !important; }
+    .p-tabview .p-tabview-nav li .p-tabview-nav-link {
+        background: var(--am-slate-95) !important; color: var(--am-slate-34) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .18) !important;
+        border-bottom-color: rgba(var(--am-blue-35-rgb), .18) !important;
+    }
+    .p-tabview .p-tabview-nav li:not(.p-highlight):not(.p-disabled):hover .p-tabview-nav-link {
+        background: var(--am-slate-96) !important; border-color: rgba(var(--am-blue-35-rgb), .3) !important; color: var(--am-blue-35) !important;
+    }
+    .p-tabview .p-tabview-nav li.p-highlight .p-tabview-nav-link {
+        background-image: linear-gradient(180deg, rgba(var(--am-blue-35-rgb), .14) 0%, rgba(var(--am-accent-27-rgb), .08) 100%) !important;
+        background-color: var(--am-slate-96) !important; color: var(--am-blue-35) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .3) !important;
+        border-bottom-color: transparent !important;
+        //box-shadow: inset 0 2px 0 #0C53A4 !important;
+    }
+    // dropdown trigger seam: keep the trigger border-less so the control reads as one bordered box
+    .p-dropdown .p-dropdown-trigger { border: 0 none !important; }
+
+    // Splitter
+    .p-splitter { background: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .18) !important; }
+
+    // Tooltip
+    .p-tooltip .p-tooltip-text { background-color: var(--am-slate-16) !important; background-image: linear-gradient(135deg, var(--am-blue-19) 0%, var(--am-accent-13) 100%) !important; color: var(--am-slate-100) !important; }
+
+    // Toast (light glass) — white glass + per-severity accent gradient, hairline and coloured icon/progress bar
+    // (a hairline all round : no stripe of colour on its left).
+    .p-toast .p-toast-message {
+        background: rgba(var(--am-slate-100-rgb), .9) !important;
+        backdrop-filter: blur(10px);
+        border: 1px solid rgba(var(--am-blue-35-rgb), .22) !important;
+        border-radius: 10px !important;
+        box-shadow: 0 8px 24px rgba(var(--am-blue-14-rgb), .14) !important;
+        color: var(--am-slate-21) !important;
+    }
+    .p-toast .p-toast-summary { color: var(--am-slate-17) !important; }
+    .p-toast .p-toast-detail { color: var(--am-slate-21) !important; }
+    .p-toast .p-toast-icon-close { color: var(--am-slate-34) !important; }
+    // per-severity: accent hairline + icon + progress bar
+    .p-toast .p-toast-message-info { border-color: rgba(var(--am-blue-35-rgb), .45) !important; background-image: linear-gradient(135deg, rgba(var(--am-blue-35-rgb), .1) 0%, rgba(var(--am-slate-100-rgb), 0) 60%) !important; }
+    .p-toast .p-toast-message-info .p-toast-message-icon { color: var(--am-blue-35) !important; }
+    .p-toast .p-toast-message-success { border-color: rgba(var(--am-green-27-rgb), .45) !important; background-image: linear-gradient(135deg, rgba(var(--am-green-27-rgb), .1) 0%, rgba(var(--am-slate-100-rgb), 0) 60%) !important; }
+    .p-toast .p-toast-message-success .p-toast-message-icon { color: var(--am-green-27) !important; }
+    .p-toast .p-toast-message-warn { border-color: rgba(var(--am-amber-44-rgb), .45) !important; background-image: linear-gradient(135deg, rgba(var(--am-amber-44-rgb), .12) 0%, rgba(var(--am-slate-100-rgb), 0) 60%) !important; }
+    .p-toast .p-toast-message-warn .p-toast-message-icon { color: var(--am-amber-44) !important; }
+    .p-toast .p-toast-message-error { border-color: rgba(var(--am-red-46-rgb), .45) !important; background-image: linear-gradient(135deg, rgba(var(--am-red-46-rgb), .1) 0%, rgba(var(--am-slate-100-rgb), 0) 60%) !important; }
+    .p-toast .p-toast-message-error .p-toast-message-icon { color: var(--am-red-46) !important; }
+
+    // Confirm dialog
+    .p-dialog .p-dialog-content, .p-dialog .p-dialog-footer { background: var(--am-slate-100) !important; color: var(--am-slate-21) !important; }
+    .p-dialog .p-dialog-footer { border-top: 1px solid rgba(var(--am-blue-35-rgb), .14) !important; }
+    .p-dialog .p-dialog-header { background-color: var(--am-slate-95) !important; background-image: var(--am-grad-brand-tint-28) !important; color: var(--am-slate-17) !important; border-bottom: 1px solid rgba(var(--am-blue-35-rgb), .18) !important; }
+    .p-confirm-dialog-reject {
+        background: var(--am-slate-96) !important;
+        background-image: linear-gradient(180deg, var(--am-slate-95) 0%, var(--am-slate-90) 100%) !important;
+        color: var(--am-slate-16) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .35) !important;
+    }
+    .p-confirm-dialog-reject:hover, .p-confirm-dialog-reject:focus {
+        background-image: linear-gradient(180deg, var(--am-slate-96) 0%, var(--am-slate-90) 100%) !important;
+        border-color: rgba(var(--am-blue-35-rgb), .5) !important;
+        color: var(--am-slate-17) !important;
+    }
+    // Kill the theme's red focus ring on the auto-focused reject button (light).
+    .p-confirm-dialog-reject:focus, .p-confirm-dialog-reject.p-focus, .p-confirm-dialog-reject:enabled:focus {
+        box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-35-rgb), .2) !important;
+        outline: 0 none !important;
+    }
+    // No-button label + icon must be dark/visible on the light neutral bg (high specificity to beat primeng/white-flip).
+    .p-confirm-dialog .p-confirm-dialog-reject.p-button,
+    .p-confirm-dialog .p-confirm-dialog-reject .p-button-label,
+    .p-confirm-dialog .p-confirm-dialog-reject .p-button-icon,
+    .p-confirm-dialog .p-confirm-dialog-reject span.p-button-icon,
+    .p-confirm-dialog .p-confirm-dialog-reject i,
+    button.p-confirm-dialog-reject .p-button-icon,
+    button.p-confirm-dialog-reject i { color: var(--am-slate-16) !important; }
+    .p-confirm-dialog-accept { background-color: var(--am-blue-35) !important; background-image: var(--am-grad-brand-3) !important; color: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .45) !important; }
+    // Badge — deeper shades of the tone for contrast on the white dialog.
+    .p-confirm-dialog {
+        --cm-badge: var(--am-amber-35);
+        --cm-badge-rgb: var(--am-amber-44-rgb);
+    }
+    .p-confirm-dialog:has(.cm--danger) {
+        --cm-badge: var(--am-red-44);
+        --cm-badge-rgb: var(--am-red-44-rgb);
+    }
+    .p-confirm-dialog:has(.cm--info) {
+        --cm-badge: var(--am-blue-39);
+        --cm-badge-rgb: var(--am-blue-35-rgb);
+    }
+    .p-confirm-dialog .p-confirm-dialog-icon { filter: drop-shadow(0 0 5px rgba(var(--cm-badge-rgb), .3)); }
+
+    // progress spinner overlay
+    // Light loading overlay — flat translucent white (no gradient). The logo
+    // rocket spinner (defined globally above) carries over.
+    p-progressSpinner {
+        background-color: rgba(var(--am-slate-100-rgb), .6) !important;
+        backdrop-filter: blur(2px) !important;
+        -webkit-backdrop-filter: blur(2px) !important;
+    }
+
+    // ===== Radio button (light) — white box, brand-blue checked dot. =====
+    .p-radiobutton .p-radiobutton-box { background: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .3) !important; }
+    .p-radiobutton .p-radiobutton-box.p-highlight,
+    .p-radiobutton:not(.p-radiobutton-disabled) .p-radiobutton-box.p-highlight:hover {
+        border-color: rgba(var(--am-blue-35-rgb), .6) !important;
+        background-image: var(--am-grad-brand) !important;
+        background-color: var(--am-blue-35) !important;
+    }
+    .p-radiobutton .p-radiobutton-box .p-radiobutton-icon { background-color: var(--am-slate-100) !important; }
+    .p-radiobutton:not(.p-radiobutton-disabled) .p-radiobutton-box:not(.p-highlight):hover { border-color: rgba(var(--am-blue-35-rgb), .5) !important; }
+
+    // ===== MultiSelect (light) — white control + panel, brand selection. =====
+    .p-multiselect { background: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .3) !important; }
+    .p-multiselect:not(.p-disabled):hover { border-color: rgba(var(--am-blue-35-rgb), .5) !important; }
+    .p-multiselect:not(.p-disabled).p-focus { border-color: rgba(var(--am-blue-35-rgb), .7) !important; box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-35-rgb), .18) !important; }
+    .p-multiselect .p-multiselect-label { color: var(--am-slate-21) !important; }
+    .p-multiselect .p-multiselect-trigger { color: var(--am-slate-43) !important; }
+    .p-multiselect-panel { background: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .2) !important; }
+    .p-multiselect-panel .p-multiselect-header { background: var(--am-slate-95) !important; border-bottom: 1px solid rgba(var(--am-blue-35-rgb), .14) !important; }
+    .p-multiselect-panel .p-multiselect-header .p-multiselect-filter-container .p-inputtext { background: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .3) !important; color: var(--am-slate-21) !important; }
+    .p-multiselect-panel .p-multiselect-items .p-multiselect-item { color: var(--am-slate-21) !important; }
+    .p-multiselect-panel .p-multiselect-items .p-multiselect-item:not(.p-highlight):not(.p-disabled):hover { background: rgba(var(--am-blue-35-rgb), .08) !important; color: var(--am-slate-17) !important; }
+    .p-multiselect-panel .p-multiselect-items .p-multiselect-item.p-highlight {
+        background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .28) 0%, rgba(var(--am-accent-27-rgb), .18) 100%) !important;
+        background-color: var(--am-slate-92) !important; color: var(--am-blue-20) !important;
+    }
+    .p-multiselect .p-multiselect-token { background: rgba(var(--am-blue-35-rgb), .12) !important; color: var(--am-slate-17) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .25); }
+
+    // ===== AutoComplete (light). =====
+    .p-autocomplete .p-inputtext { background: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .3) !important; color: var(--am-slate-21) !important; }
+    .p-autocomplete .p-inputtext:enabled:focus { border-color: rgba(var(--am-blue-35-rgb), .7) !important; box-shadow: 0 0 0 0.15rem rgba(var(--am-blue-35-rgb), .18) !important; }
+    .p-autocomplete-panel { background: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .2) !important; }
+    .p-autocomplete-panel .p-autocomplete-item { color: var(--am-slate-21) !important; }
+    .p-autocomplete-panel .p-autocomplete-item:not(.p-highlight):hover { background: rgba(var(--am-blue-35-rgb), .08) !important; color: var(--am-slate-17) !important; }
+    .p-autocomplete-panel .p-autocomplete-item.p-highlight {
+        background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .28) 0%, rgba(var(--am-accent-27-rgb), .18) 100%) !important;
+        background-color: var(--am-slate-92) !important; color: var(--am-blue-20) !important;
+    }
+
+    // ===== ProgressBar (light) — light track, brand gradient fill. =====
+    .p-progressbar { background: var(--am-slate-96) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .14) !important; }
+    .p-progressbar .p-progressbar-value {
+        background-color: var(--am-blue-35) !important;
+        background-image: linear-gradient(90deg, var(--am-blue-35) 0%, var(--am-bridge-23) 55%, var(--am-accent-27) 100%) !important;
+    }
+    .p-progressbar .p-progressbar-label { color: var(--am-slate-100) !important; }
+
+    // ===== FileUpload (light). =====
+    .p-fileupload .p-fileupload-buttonbar { border-bottom: 0 !important; }
+    .p-fileupload .p-fileupload-content { background: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .14) !important; color: var(--am-slate-21) !important; }
+    .p-fileupload .p-fileupload-buttonbar .p-button {
+        background-color: var(--am-blue-35) !important;
+        background-image: var(--am-grad-brand-3) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .45) !important; color: var(--am-slate-100) !important;
+    }
+    .p-fileupload .p-fileupload-row > div { color: var(--am-slate-21) !important; }
+
+    // ===== Column filter (light). =====
+    .p-columnfilter .p-column-filter-menu-button, .p-columnfilter .p-column-filter-clear-button { color: var(--am-slate-43) !important; }
+    .p-columnfilter .p-column-filter-menu-button:hover { background: rgba(var(--am-blue-35-rgb), .08) !important; color: var(--am-blue-35) !important; }
+    .p-column-filter-overlay { background: var(--am-slate-100) !important; border: 1px solid rgba(var(--am-blue-35-rgb), .2) !important; color: var(--am-slate-21) !important; }
+
+    // ===== Sortable column (light) — brand-blue tints, no maroon. =====
+    .p-datatable .p-sortable-column:not(.p-highlight):hover,
+    .p-treetable .p-sortable-column:not(.p-highlight):hover {
+        background: rgba(var(--am-blue-35-rgb), .1) !important;
+        color: var(--am-slate-17) !important;
+    }
+    .p-datatable .p-sortable-column.p-highlight,
+    .p-treetable .p-sortable-column.p-highlight {
+        background: rgba(var(--am-blue-35-rgb), .14) !important;
+        color: var(--am-blue-35) !important;
+    }
+    .p-datatable .p-sortable-column.p-highlight:hover,
+    .p-treetable .p-sortable-column.p-highlight:hover {
+        background: rgba(var(--am-blue-35-rgb), .2) !important;
+    }
+    .p-datatable .p-sortable-column:focus,
+    .p-treetable .p-sortable-column:focus {
+        box-shadow: inset 0 0 0 0.15rem rgba(var(--am-blue-35-rgb), .3) !important;
+        outline: 0 none !important;
+    }
+
+    // ===== Sort icon (light). =====
+    .p-sortable-column .p-sortable-column-icon { color: var(--am-slate-51) !important; }
+    .p-sortable-column.p-highlight .p-sortable-column-icon { color: var(--am-blue-35) !important; }
+
+    // ===== Text/plain/rounded buttons (row toggler) — transparent, brand-blue (light). =====
+    .p-button.p-button-text,
+    .p-button.p-button-plain,
+    .p-button.p-button-rounded.p-button-text,
+    .p-row-toggler.p-button {
+        background: transparent !important; background-image: none !important;
+        border-color: transparent !important; box-shadow: none !important; color: var(--am-blue-35) !important;
+    }
+    .p-button.p-button-text:enabled:hover,
+    .p-button.p-button-plain:enabled:hover,
+    .p-row-toggler.p-button:enabled:hover {
+        background: rgba(var(--am-blue-35-rgb), .1) !important; color: var(--am-blue-35) !important;
+    }
+    .p-button.p-button-plain { color: var(--am-slate-43) !important; }
+
+    // ===== API dropdown popup (light) — softer frame + lighter badge tints =====
+    .api-dd-panel {
+        box-shadow: 0 10px 28px rgba(var(--am-blue-14-rgb), .14) !important;
+        border: 1px solid rgba(var(--am-blue-35-rgb), .18) !important;
+    }
+    .api-dd-panel .p-dropdown-items .p-dropdown-item .get    { background: rgba(var(--am-green-44-rgb), .12); }
+    .api-dd-panel .p-dropdown-items .p-dropdown-item .post   { background: rgba(var(--am-amber-50-rgb), .14); }
+    .api-dd-panel .p-dropdown-items .p-dropdown-item .put    { background: rgba(var(--am-blue-60-rgb), .12); }
+    .api-dd-panel .p-dropdown-items .p-dropdown-item .delete { background: rgba(var(--am-red-61-rgb), .12); }
+    .api-dd-panel .p-dropdown-items .p-dropdown-item.p-highlight .get,
+    .api-dd-panel .p-dropdown-items .p-dropdown-item:hover .get    { background: rgba(var(--am-green-44-rgb), .18); }
+    .api-dd-panel .p-dropdown-items .p-dropdown-item.p-highlight .post,
+    .api-dd-panel .p-dropdown-items .p-dropdown-item:hover .post   { background: rgba(var(--am-amber-50-rgb), .2); }
+    .api-dd-panel .p-dropdown-items .p-dropdown-item.p-highlight .put,
+    .api-dd-panel .p-dropdown-items .p-dropdown-item:hover .put    { background: rgba(var(--am-blue-60-rgb), .18); }
+    .api-dd-panel .p-dropdown-items .p-dropdown-item.p-highlight .delete,
+    .api-dd-panel .p-dropdown-items .p-dropdown-item:hover .delete { background: rgba(var(--am-red-61-rgb), .18); }
+    // category chips — darker text on the white panel
+    .api-dd-panel .p-dropdown-items .p-dropdown-item .api-cat[data-cat="SCHEMA"] {
+        color: var(--am-blue-35); border-color: rgba(var(--am-blue-35-rgb), .35); background: rgba(var(--am-blue-35-rgb), .08);
+    }
+    .api-dd-panel .p-dropdown-items .p-dropdown-item .api-cat[data-cat="GEN"] {
+        color: var(--am-green-27); border-color: rgba(var(--am-green-27-rgb), .35); background: rgba(var(--am-green-27-rgb), .08);
+    }
+    .api-dd-panel .p-dropdown-items .p-dropdown-item .api-cat:not([data-cat="SCHEMA"]):not([data-cat="GEN"]) {
+        color: var(--am-slate-43); border-color: rgba(var(--am-slate-43-rgb), .3); background: rgba(var(--am-slate-43-rgb), .08);
+    }
+    // selected control (closed dropdown label) — chips + badges on the white control
+    .api-dd-control .p-dropdown-label .get    { color: var(--am-green-27) !important; }
+    .api-dd-control .p-dropdown-label .post   { color: var(--am-amber-38) !important; }
+    .api-dd-control .p-dropdown-label .put    { color: var(--am-blue-35) !important; }
+    .api-dd-control .p-dropdown-label .delete { color: var(--am-red-61) !important; }
+    .api-dd-control .p-dropdown-label .api-cat[data-cat="SCHEMA"] {
+        color: var(--am-blue-35) !important; border-color: rgba(var(--am-blue-35-rgb), .35); background: rgba(var(--am-blue-35-rgb), .08);
+    }
+    .api-dd-control .p-dropdown-label .api-cat[data-cat="GEN"] {
+        color: var(--am-green-27) !important; border-color: rgba(var(--am-green-27-rgb), .35); background: rgba(var(--am-green-27-rgb), .08);
+    }
+    .api-dd-control .p-dropdown-label .api-cat:not([data-cat="SCHEMA"]):not([data-cat="GEN"]) {
+        color: var(--am-slate-43) !important; border-color: rgba(var(--am-slate-43-rgb), .3); background: rgba(var(--am-slate-43-rgb), .08);
+    }
+}
+
+// ===== The item chosen and the item under the pointer, told apart (2026-10-24) =====
+// The item chosen (a row of a table or of a tree table, a node of a tree, an option of a list) and the item under the
+// pointer were the same blue->green wash at two strengths : a list looked as if two items were chosen while the pointer
+// rested on one (plain to see in the videos of the panel). Chosen : a stronger wash and a bar of brand blue on its left
+// edge. Under the pointer : a light wash only. A row or a node clicked with the mouse keeps no focus ring : the ring is
+// for the keyboard (:focus-visible).
+.p-datatable .p-datatable-tbody > tr.p-highlight,
+.p-datatable .p-datatable-tbody > tr.p-selectable-row.p-highlight,
+.p-datatable.p-datatable-striped .p-datatable-tbody > tr:nth-child(even).p-highlight,
+.p-datatable.p-datatable-striped .p-datatable-tbody > tr:nth-child(odd).p-highlight,
+.p-treetable .p-treetable-tbody > tr.p-highlight,
+.p-treetable .p-treetable-tbody > tr.p-selectable-row.p-highlight,
+.p-tree .p-tree-container .p-treenode .p-treenode-content.p-highlight,
+.p-dropdown-panel .p-dropdown-items .p-dropdown-item.p-highlight,
+.p-multiselect-panel .p-multiselect-items .p-multiselect-item.p-highlight,
+.p-autocomplete-panel .p-autocomplete-item.p-highlight,
+.p-listbox .p-listbox-list .p-listbox-item.p-highlight,
+.p-column-filter-overlay .p-column-filter-row-item.p-highlight {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .62) 0%, rgba(var(--am-accent-27-rgb), .36) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    color: var(--am-slate-100) !important;
+}
+// The bar : on the first cell of a row (a row of a table draws no shadow of its own), on the item itself elsewhere
+.p-datatable .p-datatable-tbody > tr.p-highlight > td:first-child,
+.p-treetable .p-treetable-tbody > tr.p-highlight > td:first-child,
+.p-tree .p-tree-container .p-treenode .p-treenode-content.p-highlight,
+.p-dropdown-panel .p-dropdown-items .p-dropdown-item.p-highlight,
+.p-multiselect-panel .p-multiselect-items .p-multiselect-item.p-highlight,
+.p-autocomplete-panel .p-autocomplete-item.p-highlight,
+.p-listbox .p-listbox-list .p-listbox-item.p-highlight,
+.p-column-filter-overlay .p-column-filter-row-item.p-highlight {
+    box-shadow: inset 3px 0 0 var(--am-blue-66) !important;
+}
+.p-datatable .p-datatable-tbody > tr:not(.p-highlight):hover,
+.p-datatable .p-datatable-tbody > tr.p-selectable-row:not(.p-highlight):hover,
+.p-datatable.p-datatable-hoverable-rows .p-datatable-tbody > tr:not(.p-highlight):hover,
+.p-treetable .p-treetable-tbody > tr:not(.p-highlight):hover,
+.p-treetable.p-treetable-hoverable-rows .p-treetable-tbody > tr:not(.p-highlight):hover,
+.p-tree .p-tree-container .p-treenode .p-treenode-content.p-treenode-selectable:not(.p-highlight):hover,
+.p-tree .p-tree-container .p-treenode .p-treenode-content:not(.p-highlight):hover,
+.p-dropdown-panel .p-dropdown-items .p-dropdown-item:not(.p-highlight):not(.p-disabled):hover,
+.p-multiselect-panel .p-multiselect-items .p-multiselect-item:not(.p-highlight):not(.p-disabled):hover,
+.p-autocomplete-panel .p-autocomplete-item:not(.p-highlight):hover,
+.p-listbox .p-listbox-list .p-listbox-item:not(.p-highlight):not(.p-disabled):hover,
+.p-column-filter-overlay .p-column-filter-row-item:not(.p-highlight):hover {
+    background-image: linear-gradient(90deg, rgba(var(--am-blue-35-rgb), .12) 0%, rgba(var(--am-accent-27-rgb), .07) 100%) !important;
+    background-color: var(--am-slate-17) !important;
+    color: var(--am-slate-100) !important;
+}
+.p-datatable .p-datatable-tbody > tr:focus:not(:focus-visible),
+.p-treetable .p-treetable-tbody > tr:focus:not(:focus-visible) {
+    outline: 0 none !important;
+}
+.p-tree .p-tree-container .p-treenode .p-treenode-content:focus:not(:focus-visible) {
+    box-shadow: none !important;
+}
+.p-tree .p-tree-container .p-treenode .p-treenode-content.p-highlight:focus:not(:focus-visible) {
+    box-shadow: inset 3px 0 0 var(--am-blue-66) !important;
+}
+// The light theme keeps its own washes (html.LIGHT above, flat slate under the pointer) and takes the same bar
+html.LIGHT {
+    .p-datatable .p-datatable-tbody > tr.p-highlight > td:first-child,
+    .p-treetable .p-treetable-tbody > tr.p-highlight > td:first-child,
+    .p-tree .p-tree-container .p-treenode .p-treenode-content.p-highlight,
+    .p-dropdown-panel .p-dropdown-items .p-dropdown-item.p-highlight,
+    .p-multiselect-panel .p-multiselect-items .p-multiselect-item.p-highlight,
+    .p-autocomplete-panel .p-autocomplete-item.p-highlight,
+    .p-listbox .p-listbox-list .p-listbox-item.p-highlight,
+    .p-column-filter-overlay .p-column-filter-row-item.p-highlight {
+        box-shadow: inset 3px 0 0 var(--am-blue-35) !important;
+    }
+}

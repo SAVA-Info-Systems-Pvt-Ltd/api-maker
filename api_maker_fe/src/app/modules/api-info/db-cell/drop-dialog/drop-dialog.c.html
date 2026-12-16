@@ -1,0 +1,66 @@
+<div aria-hidden="true" [attr.aria-labelledby]="modalId + 'Title'" class="modal" [id]="modalId" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content" *ngIf="options">
+            <div class="modal-header">
+                <span [id]="modalId + 'Title'">
+                    <i class="far fa-trash-alt text-danger fa-fw mr-1"></i> Remove {{ options.what }} <span class="dd-name">{{ options.name }}</span>
+                </span>
+                <button aria-label="Close" class="close" type="button" (click)="cancel()">
+                    <span aria-hidden="true"><i class="fas fa-window-close"></i></span>
+                </button>
+            </div>
+            <div class="modal-body dlg-body">
+                <div class="dlg-note dlg-note--bad">
+                    <i class="fas fa-exclamation-triangle"></i>
+                    <div class="dlg-grow">
+                        <b>{{ options.consequence }}</b>
+                        <div>It can not be undone. On {{ options.where }}.</div>
+                    </div>
+                </div>
+
+                <div class="dd-options" *ngIf="options.cascade || options.force || options.schemas">
+                    <label *ngIf="options.cascade">
+                        <p-checkbox [binary]="true" [(ngModel)]="choice.cascade" (ngModelChange)="write()"></p-checkbox>
+                        <span>{{ options.cascade.label }}<small>{{ options.cascade.hint }}</small></span>
+                    </label>
+                    <label *ngIf="options.force">
+                        <p-checkbox [binary]="true" [(ngModel)]="choice.force" (ngModelChange)="write()"></p-checkbox>
+                        <span>{{ options.force.label }}<small>{{ options.force.hint }}</small></span>
+                    </label>
+                    <label *ngIf="options.schemas">
+                        <p-checkbox [binary]="true" [(ngModel)]="choice.removeSchemas"></p-checkbox>
+                        <span>Remove the schema{{ options.schemas === 1 ? '' : 's' }} too ({{ options.schemas }})
+                            <small>With the settings and hooks of {{ options.schemas === 1 ? 'its' : 'their' }} APIs. Else {{ options.schemas === 1 ? 'it stays' : 'they stay' }}, marked as having no table.</small>
+                        </span>
+                    </label>
+                </div>
+
+                <div class="dlg-frame">
+                    <div class="dlg-frame__head">
+                        <span><i class="fas fa-code mr-1"></i>What runs</span>
+                        <i *ngIf="loading" class="fas fa-circle-notch fa-spin ml-2"></i>
+                    </div>
+                    <pre class="dd-script" *ngIf="generated?.script">{{ generated.script }}</pre>
+                    <div *ngFor="let issue of errors" class="dlg-note dlg-note--bad"><i class="fas fa-exclamation-circle"></i> {{ issue.message }}</div>
+                    <div *ngFor="let issue of warnings" class="dlg-note dlg-note--warn"><i class="fas fa-exclamation-triangle"></i> {{ issue.message }}</div>
+                </div>
+
+                <div class="dd-record" *ngIf="options.record">
+                    <span class="dd-record__cap">Every server</span>
+                    <app-migration-recorder [operation]="options.record.operation" [about]="options.record.about" [up]="false"></app-migration-recorder>
+                </div>
+
+                <div class="dd-confirm">
+                    <label class="dlg-cap" [attr.for]="modalId + 'Name'">Type <span class="dd-name">{{ options.name }}</span> to confirm</label>
+                    <input [id]="modalId + 'Name'" class="form-control form-control-sm" [(ngModel)]="typed" (keyup.enter)="confirm()" autocomplete="off" spellcheck="false" [placeholder]="options.name"/>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-sm btn-secondary" type="button" (click)="cancel()"><i class="fas fa-times fa-fw"></i> Cancel</button>
+                <button class="btn btn-sm btn-danger" type="button" (click)="confirm()" [disabled]="!confirmed">
+                    <i class="far fa-trash-alt fa-fw mr-1"></i> Remove {{ options.what }}
+                </button>
+            </div>
+        </div>
+    </div>
+</div>

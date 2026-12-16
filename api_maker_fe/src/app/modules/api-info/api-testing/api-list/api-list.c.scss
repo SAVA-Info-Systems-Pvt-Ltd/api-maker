@@ -1,0 +1,208 @@
+.custom-tab-title { padding: 0.50rem .5rem; }
+
+.min-width { width: 45px; display: inline-block; }
+
+.get {color: var(--accent-success);@extend .min-width;}
+
+.put {color: var(--brand-secondary);@extend .min-width;}
+
+.post {color: var(--accent-warning);@extend .min-width;}
+
+.delete {color: var(--accent-error);@extend .min-width;}
+
+.none {color: var(--accent-success--shade--three);@extend .min-width;}
+
+.width-160 { width: 160px; }
+
+/* One row of header icons with the same gap between every two of them. Each icon is centred on the line box of the
+   header (1.5em), so glyphs, the two icon components and the docs logo all sit on one line.
+   Every icon is a button of one size (1.75em square, rounded) : quiet colour at rest, a soft fill and the full colour
+   under the pointer, a ring on keyboard focus. The square is taller than the line box, so a negative margin takes the
+   difference back : the header keeps its height. */
+.header-icons {
+    --hdr-ico-size: 1.75em;
+    --hdr-ico-pull: calc((1.5em - var(--hdr-ico-size)) / 2);
+
+    display: flex;
+    align-items: center;
+    gap: .25rem;
+    min-height: 1.5em;
+
+    > * {
+        display: inline-flex;
+        align-items: center;
+        line-height: 1;
+    }
+
+    // The two icon components draw their own span : it takes the same button look.
+    .hdr-ico,
+    ::ng-deep app-api-testing-states-btn > span,
+    ::ng-deep app-git-history-btn > span {
+        justify-content: center;
+        display: inline-flex;
+        align-items: center;
+        width: var(--hdr-ico-size);
+        height: var(--hdr-ico-size);
+        margin: var(--hdr-ico-pull) 0;
+        border-radius: 6px;
+        color: var(--g-muted);
+        font-weight: 600;
+        text-decoration: none;
+        transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
+
+        &:hover {
+            background-color: rgba(var(--am-blue-66-rgb), .14);
+            color: var(--g-strong);
+        }
+
+        &:active {
+            background-color: rgba(var(--am-blue-66-rgb), .22);
+        }
+
+        &:focus-visible {
+            outline: none;
+            box-shadow: 0 0 0 2px rgba(var(--am-blue-66-rgb), .55);
+        }
+    }
+
+    // Glyphs keep the colour of their button, whatever text-* class a component gives them.
+    .hdr-ico > i,
+    ::ng-deep app-api-testing-states-btn > span > i,
+    ::ng-deep app-git-history-btn > span > i {
+        color: inherit !important;
+        font-size: .95em;
+    }
+
+    // A tone of their own for the tools that open something (history, code, utilities).
+    ::ng-deep app-api-testing-states-btn > span,
+    ::ng-deep app-git-history-btn > span { color: var(--g-amber); }
+    .hdr-ico--blue { color: var(--g-blue); }
+    .hdr-ico--violet { color: var(--g-violet); }
+
+    // SEND (maximized panel only) : a word, so a wider pill in green.
+    .hdr-ico--send {
+        width: auto;
+        padding: 0 .6em;
+        color: var(--g-green);
+        font-size: .9em;
+        letter-spacing: .03em;
+    }
+
+    .hdr-ico--docs {
+        width: auto;
+        padding: 0 .25em;
+    }
+
+    .docs-logo { height: 1.4em; }
+
+    // A thin upright line between the groups : tools, layout of the page, docs.
+    .hdr-ico-sep {
+        width: 1px;
+        height: 1.1em;
+        margin: 0 .3rem;
+        background: var(--g-line);
+    }
+}
+
+/* Request / response toggles : a small window drawn in CSS, the half it shows filled. Same size as the glyphs (1em). */
+.hdr-pane-glyph {
+    position: relative;
+    display: inline-block;
+    width: 1em;
+    height: .82em;
+    border: 1.5px solid currentColor;
+    border-radius: 2px;
+    box-sizing: border-box;
+
+    &::after {
+        content: '';
+        position: absolute;
+        top: 1px;
+        bottom: 1px;
+        width: calc(50% - 1.5px);
+        border-radius: 1px;
+        background: currentColor;
+        opacity: .85;
+    }
+
+    &--left::after { left: 1px; }
+    &--right::after { right: 1px; }
+}
+
+/* The request and the response side by side : the request takes the share the line between them was dragged to, the
+   response the rest. Each side shrinks inside itself (its tabs scroll, its editors lay out again), never the page. */
+.req-res {
+    &__pane {
+        min-width: 0;
+        overflow: hidden;
+    }
+
+    /* `position: relative` : the loading overlay of a sent request (an absolute `p-progressSpinner`, 100 % of its
+       box) covers only the response section, not the whole page. */
+    &__pane--response {
+        flex: 1 1 0;
+        position: relative;
+
+        /* The overlay fades in once the answer takes a moment : most answers come at once, and the overlay flashed the
+           response away and back on every Send. */
+        p-progressSpinner {
+            animation: req-res-cover-in .15s ease-in .3s both;
+        }
+    }
+
+    &__line {
+        flex: 0 0 6px;
+        position: relative;
+        cursor: col-resize;
+        touch-action: none;
+        background: var(--g-fill);
+        border-left: 1px solid var(--g-line);
+        border-right: 1px solid var(--g-line);
+        transition: background 0.15s ease;
+
+        &::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 2px;
+            width: 1px;
+            height: 34px;
+            margin-top: -17px;
+            background: var(--g-faint);
+        }
+
+        &:hover, &:focus-visible {
+            outline: none;
+            background: rgba(var(--am-blue-66-rgb), .2);
+        }
+    }
+
+    // While the line is dragged : the editors (their frames) do not take the pointer, nothing is selected.
+    &--resizing {
+        cursor: col-resize;
+        user-select: none;
+
+        .req-res__line { background: rgba(var(--am-blue-66-rgb), .28); }
+
+        ::ng-deep iframe { pointer-events: none; }
+    }
+}
+
+@keyframes req-res-cover-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+/* A narrow response : the tabs which are not shown say their name to the screen readers (and to who looks for them by
+   their text) alone, the one shown says it to everybody. */
+.tab-label--hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}

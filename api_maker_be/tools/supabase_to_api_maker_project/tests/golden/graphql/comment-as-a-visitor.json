@@ -1,0 +1,12 @@
+{
+  "body": {
+    "data": null,
+    "errors": [
+      {
+        "message": "new row violates row-level security policy for table \"comments\""
+      }
+    ]
+  },
+  "headers": {},
+  "status": 200
+}

@@ -1,0 +1,14 @@
+{"f":"main","a":[{"banana":"banana","dog":"dog","cat":"cat","apple":"apple"}],"r":{"apple":"","banana":"","cat":"","dog":""}}
+{"f":"main","a":[[{"banana":"banana","dog":"dog","cat":"cat","apple":"apple"}]],"r":[{"apple":"","banana":"","cat":"","dog":""}]}
+{"f":"main","a":[{"dog":{"cat":"cat","banana":{"cat":"cat","apple":"apple"},"apple":"apple"},"apple":"apple"}],"r":{"apple":"","dog":{"apple":"","banana":{"apple":"","cat":""},"cat":""}}}
+{"f":"main","a":[{"dog":{"cat":"cat","banana":{"cat":"cat","apple":"apple","arr":[2,3,1,5]},"apple":"apple"},"apple":"apple"}],"r":{"apple":"","dog":{"apple":"","banana":{"apple":"","arr":"","cat":""},"cat":""}}}
+{"f":"main","a":[{"apple":{"$oid":"6ac3563c7b1b685b199acf78"},"dog":"dog","cat":"cat"}],"r":{"apple":"","cat":"","dog":""}}
+{"f":"main","a":[{"$or":[{"name":"Vincenza"},{"name":"Keshaun"}]}],"r":{"$or":[{"name":""},{"name":""}]}}
+{"f":"main","a":[{"$and":[{"name":"Vincenza"},{"email":{"$regex":{"$regex":"@hotmail\\.com$","$flags":"i"}}}]}],"r":{"$and":[{"name":""},{"email":{"$regex":""}}]}}
+{"f":"main","a":[{"$and":[{"profile.address.city":"Ahmedabad"},{"$or":[{"roles":"beta"},{"preferences.notifications.email":true}]}]}],"r":{"$and":[{"profile.address.city":""},{"$or":[{"roles":""},{"preferences.notifications.email":""}]}]}}
+{"f":"main","a":[{"$and":[{"contacts":{"$elemMatch":{"type":"phone","primary":true}}},{"email":{"$regex":{"$regex":"@hotmail\\.com$","$flags":"i"}}}]}],"r":{"$and":[{"contacts":{"$elemMatch":{"primary":"","type":""}}},{"email":{"$regex":""}}]}}
+{"f":"main","a":[{"contacts":{"$elemMatch":{"$or":[{"type":"email","primary":true},{"type":"phone","primary":true}]}}}],"r":{"contacts":{"$elemMatch":{"$or":[{"primary":"","type":""},{"primary":"","type":""}]}}}}
+{"f":"main","a":[{"$match":{"$and":[{"status":"active"},{"profile.age":{"$gte":25}},{"$or":[{"email":{"$regex":{"$regex":"@hotmail\\.com$","$flags":"i"}}},{"roles":"beta"}]}]}}],"r":{"$match":{"$and":[{"status":""},{"profile.age":{"$gte":""}},{"$or":[{"email":{"$regex":""}},{"roles":""}]}]}}}
+{"f":"main","a":[{"id":10}],"r":{"id":""}}
+{"f":"main","a":[{"b":"banana","a":"apple"}],"r":{"a":"","b":""}}
+{"f":"main","a":[{"dog":{"cat":"cat","banana":{"cat":"cat","apple":"apple","complexObjArr":[{"b":"banana","z":{"c":"cat","a":"apple","arr":[2,3,1,5],"objArr":[{"b":"b","a":"a"},{"x":"x","a":"a"},2,4,1,3]},"a":"apple"}]},"apple":"apple"},"apple":"apple"}],"r":{"apple":"","dog":{"apple":"","banana":{"apple":"","cat":"","complexObjArr":""},"cat":""}}}

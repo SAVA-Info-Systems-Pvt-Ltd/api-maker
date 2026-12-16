@@ -1,0 +1,11 @@
+{
+  "count": null,
+  "data": {
+    "created_by": "<alice>",
+    "id": 7,
+    "status": "todo",
+    "title": "Order more fuel"
+  },
+  "error": null,
+  "status": 201
+}

@@ -1,0 +1,182 @@
+<!-- Icon of a page, in every size : its SVG (light variant in light mode) or its Font Awesome glyph. -->
+<ng-template #ico let-page>
+    <img *ngIf="page.icon" [src]="icon(page.icon)" [class]="iconSizeClass(page.icon)" alt=""/>
+    <i *ngIf="!page.icon && page.faIcon" [class]="page.faIcon + ' dash-fa'"></i>
+</ng-template>
+
+<!-- The dashboard : greeting + search, five columns, a quiet bottom row.
+     The columns are the five sections of the website (dash-bands.ts) : Development, Testing, Deployment, Security,
+     Maintenance. Each opens with its most used pages, large and with their description, then a list of the others.
+     The pages come from the page registry (single source of truth, shared with the Cmd/Ctrl+K palette and the top menus,
+     which keep the sections of the registry).
+     In a small window (under 1280px) it is another view : the five columns become tabs, one column at a time,
+     and each page is a row with its description. A search shows the matches of every column, tabs aside. -->
+<div class="dash" [class.dash--searching]="hits">
+
+    <header class="dash-hero">
+        <div class="dash-hello">
+            <h1 class="dash-hello__title">{{ greeting }}<ng-container *ngIf="userName">, <span class="dash-hello__name">{{ userName }}</span></ng-container></h1>
+            <p class="dash-hello__sub">Start typing to find a page, or pick one below.</p>
+        </div>
+
+        <!-- Search : pages stay in place, the ones which do not match fade. Enter opens the marked match. -->
+        <div class="dash-search" data-tour="dash-search" [class.dash-search--none]="hits && !hitList.length">
+            <i class="fas fa-search dash-search__icon"></i>
+            <input #searchInput
+                   data-tour-part
+                   type="text"
+                   class="dash-search__input"
+                   [(ngModel)]="query"
+                   (ngModelChange)="applyFilter()"
+                   (keydown)="onSearchKeydown($event)"
+                   placeholder="Search pages…"
+                   aria-label="Search pages"
+                   autocomplete="off"
+                   spellcheck="false"/>
+            <span *ngIf="hits" class="dash-search__count" aria-live="polite">{{ hitText }}</span>
+            <button *ngIf="query" type="button" class="dash-search__clear"
+                    (click)="clearFilter()" aria-label="Clear search">
+                <i class="fas fa-times"></i>
+            </button>
+            <span *ngIf="!query" class="dash-kbd">{{ shortcut }}</span>
+        </div>
+
+        <nav class="dash-links" aria-label="Docs and learning">
+            <!-- The way back to the tour, for who said Not now : it leaves once the tour is off or done. -->
+            <button *ngIf="tourS.on && tourS.percent < 100" type="button" class="dash-link" data-test="dash-tour" (click)="tourS.open()">
+                <i class="fas fa-route dash-link__ico"></i>
+                <span>{{ tourS.percent ? 'Continue the tour' : 'Take the tour' }}</span>
+            </button>
+            <a *ngFor="let page of resources; trackBy: trackByLabel"
+               class="dash-link"
+               [attr.data-tour-name]="page.label"
+               [class.is-dim]="isDim(page)"
+               [class.is-active]="page === activeHit"
+               [attr.href]="page.href || page.route"
+               [attr.target]="page.href ? '_blank' : null"
+               [attr.rel]="page.href ? 'noopener' : null"
+               [pTooltip]="page.description" tooltipPosition="bottom" [showDelay]="400"
+               (click)="open(page, $event)">
+                <i [class]="page.faIcon + ' dash-link__ico'"></i>
+                <span>{{ page.label }}</span>
+                <i *ngIf="page.href" class="fas fa-external-link-alt dash-ext"></i>
+            </a>
+        </nav>
+    </header>
+
+    <!-- Small window only : the column to show (CSS keeps it hidden in a large one). -->
+    <nav class="dash-tabs" role="tablist" aria-label="Sections" data-test="dash-tabs">
+        <button *ngFor="let band of bands; trackBy: trackByKey"
+                type="button"
+                role="tab"
+                class="dash-tab"
+                [ngClass]="'dash-tab--' + band.key"
+                [class.is-on]="band.key === tab"
+                [attr.aria-selected]="band.key === tab"
+                (click)="tab = band.key">
+            <i [class]="band.faIcon + ' dash-tab__ico'"></i>
+            <span class="dash-tab__label">{{ band.name }}</span>
+            <span class="dash-tab__short" aria-hidden="true">{{ band.short }}</span>
+        </button>
+    </nav>
+
+    <main class="dash-bento" #bento>
+        <section *ngFor="let band of bands; trackBy: trackByKey"
+                 class="dash-panel"
+                 [ngClass]="'dash-panel--' + band.key"
+                 [class.is-current]="band.key === tab"
+                 [class.is-quiet]="isQuiet(band)"
+                 [attr.aria-label]="band.name">
+            <header class="dash-panel__head">
+                <span class="dash-panel__chip"><i [class]="band.faIcon"></i></span>
+                <h2 class="dash-panel__title">{{ band.name }}</h2>
+                <span class="dash-panel__count" [attr.aria-label]="band.count + ' pages'">{{ band.count }}</span>
+            </header>
+
+            <div class="dash-panel__body">
+                <!-- The most used pages of the section : large, with their description. -->
+                <div class="dash-panel__tiles">
+                    <a *ngFor="let page of band.tiles; let i = index; trackBy: trackByLabel"
+                       class="dash-tile"
+                       [class.dash-tile--new]="!!page.badge"
+                       [style.--i]="i"
+                       [attr.data-tour-name]="page.label"
+                       [attr.data-tour-route]="page.route"
+                       [class.is-dim]="isDim(page)"
+                       [class.is-active]="page === activeHit"
+                       [attr.href]="page.route || page.href"
+                       [attr.target]="page.href ? '_blank' : null"
+                       [attr.rel]="page.href ? 'noopener' : null"
+                       [attr.tabindex]="isDim(page) ? -1 : null"
+                       [pTooltip]="engineUpdateS.tip" [tooltipDisabled]="!engineUpdateS.marks(page.route)" tooltipPosition="top" [showDelay]="400"
+                       (click)="open(page, $event)">
+                        <span class="dash-tile__ico"><ng-container *ngTemplateOutlet="ico; context: { $implicit: page }"></ng-container><span *ngIf="engineUpdateS.marks(page.route)" class="dash-dot" data-test="dash-engine-update-dot"></span></span>
+                        <span class="dash-tile__text">
+                            <span class="dash-tile__name"><span class="dash-tile__label">{{ page.label }}</span><i *ngIf="page.href" class="fas fa-external-link-alt dash-ext"></i></span>
+                            <span *ngIf="page.description" class="dash-tile__desc">{{ page.description }}</span>
+                        </span>
+                        <!-- The "new" mark : top right corner of the card ; the first line of the name stops before it. -->
+                        <span *ngIf="page.badge" class="dash-new">{{ page.badge }}</span>
+                        <span *ngIf="page === activeHit" class="dash-kbd dash-enter">↵</span>
+                    </a>
+                </div>
+
+                <!-- The other pages of the section : a list on a recessed shelf under them. -->
+                <div class="dash-panel__more" *ngIf="band.more.length">
+                    <a *ngFor="let page of band.more; trackBy: trackByLabel"
+                       class="dash-row"
+                       [attr.data-tour-name]="page.label"
+                       [attr.data-tour-route]="page.route"
+                       [class.is-dim]="isDim(page)"
+                       [class.is-active]="page === activeHit"
+                       [attr.href]="page.route || page.href"
+                       [attr.target]="page.href ? '_blank' : null"
+                       [attr.rel]="page.href ? 'noopener' : null"
+                       [attr.tabindex]="isDim(page) ? -1 : null"
+                       [pTooltip]="engineUpdateS.marks(page.route) ? engineUpdateS.tip : page.description" tooltipPosition="top" [showDelay]="400"
+                       (click)="open(page, $event)">
+                        <!-- Upgrade Engine, when a new version is out : a small dot on its icon, the version in its tooltip. -->
+                        <span class="dash-row__ico"><ng-container *ngTemplateOutlet="ico; context: { $implicit: page }"></ng-container><span *ngIf="engineUpdateS.marks(page.route)" class="dash-dot" data-test="dash-engine-update-dot"></span></span>
+                        <span class="dash-row__label">{{ page.short || page.label }}</span>
+                        <i *ngIf="page.href" class="fas fa-external-link-alt dash-ext"></i>
+                        <span *ngIf="page.badge" class="dash-new">{{ page.badge }}</span>
+                        <span *ngIf="page === activeHit" class="dash-kbd dash-enter">↵</span>
+                    </a>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="dash-foot">
+        <!-- Product website : quiet, opens in a new tab. -->
+        <a class="dash-site" [href]="siteUrl" target="_blank" rel="noopener noreferrer"
+           pTooltip="Open the website in a new tab" tooltipPosition="top" [showDelay]="400">
+            <i class="fas fa-globe dash-site__ico"></i>
+            <span class="dash-site__label">{{ siteLabel }}</span>
+            <i class="fas fa-external-link-alt dash-site__out"></i>
+        </a>
+
+        <!-- Deprecated pages : still one click away, kept out of the way. -->
+        <div class="dash-old" *ngIf="deprecated.length">
+            <span class="dash-old__label"><i class="fas fa-archive"></i> Deprecated<span class="dash-old__note"> · removed in version 4</span></span>
+            <a *ngFor="let page of deprecated; trackBy: trackByLabel"
+               class="dash-old__item"
+               [attr.data-tour-name]="page.label"
+               [attr.data-tour-route]="page.route"
+               [class.is-dim]="isDim(page)"
+               [class.is-active]="page === activeHit"
+               [attr.href]="page.route || page.href"
+               [attr.tabindex]="isDim(page) ? -1 : null"
+               [pTooltip]="page.tooltip" tooltipPosition="top" [showDelay]="400"
+               (click)="open(page, $event)">{{ page.label }}</a>
+        </div>
+
+        <div class="dash-keys" aria-hidden="true">
+            <span><span class="dash-kbd">{{ shortcut }}</span> search</span>
+            <span><span class="dash-kbd">↑</span><span class="dash-kbd">↓</span> choose</span>
+            <span><span class="dash-kbd">↵</span> open</span>
+            <span><span class="dash-kbd">esc</span> clear</span>
+        </div>
+    </footer>
+
+</div>
