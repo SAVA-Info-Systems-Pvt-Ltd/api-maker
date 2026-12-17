@@ -28,6 +28,7 @@
     <a href="https://apimaker.dev/videos">Videos</a> ·
     <a href="../api_maker_fe">Admin panel</a> ·
     <a href="internal/README.md">Engine internals</a> ·
+    <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker">GitHub</a> ·
     <a href="../CONTRIBUTING.md">Contributing</a>
   </p>
 </div>
@@ -332,6 +333,32 @@ CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm cargo test --workspace
 Release and image scripts live in [`scripts/release`](scripts/release). The Docker image, its Compose file and how to
 run it are in [`scripts/release/docker`](scripts/release/docker/README.md). A release takes the built admin panel and
 puts it into every package, so one download serves both.
+
+## Source on GitHub
+
+<!-- github:repositories -->
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker"><b>⚙️ api-maker</b></a><br/>
+      <sub>The engine (Rust) and the admin panel (Angular), open source.</sub><br/><br/>
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker"><img src="https://img.shields.io/github/stars/SAVA-Info-Systems-Pvt-Ltd/api-maker?style=flat-square&logo=github&label=stars&color=0C53A4" alt="GitHub stars of api-maker"/></a>
+    </td>
+    <td width="33%" valign="top">
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker-docs"><b>📚 api-maker-docs</b></a><br/>
+      <sub>The documentation at docs.apimaker.dev: fix a page, add an example.</sub><br/><br/>
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker-docs"><img src="https://img.shields.io/github/stars/SAVA-Info-Systems-Pvt-Ltd/api-maker-docs?style=flat-square&logo=github&label=stars&color=0C53A4" alt="GitHub stars of api-maker-docs"/></a>
+    </td>
+    <td width="33%" valign="top">
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker-website"><b>🌐 api-maker-website</b></a><br/>
+      <sub>The website at apimaker.dev.</sub><br/><br/>
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker-website"><img src="https://img.shields.io/github/stars/SAVA-Info-Systems-Pvt-Ltd/api-maker-website?style=flat-square&logo=github&label=stars&color=0C53A4" alt="GitHub stars of api-maker-website"/></a>
+    </td>
+  </tr>
+</table>
+
+<p>⭐ A star helps other developers find API Maker. Found a bug or have an idea? <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker/issues/new/choose">Open an issue</a>.</p>
+<!-- /github:repositories -->
 
 ## Contributing, security and license
 

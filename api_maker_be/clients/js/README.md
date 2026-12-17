@@ -69,6 +69,32 @@ await g.sys.cache.setKey('greeting', 'hello', 60)
 - A table made by a migration has no schema of API Maker : its calls are the ones of `g.sys.db.gen` (`getAllGen`…), as
   `/rest/v1` makes them. `g.sys.db.getAll` and the others take a table whose schema the admin panel saved.
 
+## Source on GitHub
+
+<!-- github:repositories -->
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker"><b>⚙️ api-maker</b></a><br/>
+      <sub>The engine (Rust) and the admin panel (Angular), open source.</sub><br/><br/>
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker"><img src="https://img.shields.io/github/stars/SAVA-Info-Systems-Pvt-Ltd/api-maker?style=flat-square&logo=github&label=stars&color=0C53A4" alt="GitHub stars of api-maker"/></a>
+    </td>
+    <td width="33%" valign="top">
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker-docs"><b>📚 api-maker-docs</b></a><br/>
+      <sub>The documentation at docs.apimaker.dev: fix a page, add an example.</sub><br/><br/>
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker-docs"><img src="https://img.shields.io/github/stars/SAVA-Info-Systems-Pvt-Ltd/api-maker-docs?style=flat-square&logo=github&label=stars&color=0C53A4" alt="GitHub stars of api-maker-docs"/></a>
+    </td>
+    <td width="33%" valign="top">
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker-website"><b>🌐 api-maker-website</b></a><br/>
+      <sub>The website at apimaker.dev.</sub><br/><br/>
+      <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker-website"><img src="https://img.shields.io/github/stars/SAVA-Info-Systems-Pvt-Ltd/api-maker-website?style=flat-square&logo=github&label=stars&color=0C53A4" alt="GitHub stars of api-maker-website"/></a>
+    </td>
+  </tr>
+</table>
+
+<p>⭐ A star helps other developers find API Maker. Found a bug or have an idea? <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker/issues/new/choose">Open an issue</a>.</p>
+<!-- /github:repositories -->
+
 Tests : `npm test` (Node.js 18 or newer). The types of `g` : `AM_TEST_TYPESCRIPT=<a typescript package> npm test`. On a
 real engine in the process : `AM_TEST_LIBRARY_PROJECT=<api_maker folder> AM_TEST_G_PROJECT=<api_maker folder>
 AM_ENGINE_LIBRARY=<libam_engine> AM_ENGINE_ADDON=<am_engine.node> node --test test/library.test.js test/g.live.test.js`.

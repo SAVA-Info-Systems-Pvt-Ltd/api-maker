@@ -476,7 +476,8 @@ test('the fonts : Roboto in the panel, some two hundred of Google Fonts, Verdana
     const scss = fs.readFileSync(APPEARANCE_SCSS, 'utf8');
     assert.doesNotMatch(scss, /"AM (Inter|Lato|Poppins|Verdana)"/);
     const files = fs.readdirSync(path.join(ROOT, 'src/assets/styles/fonts')).sort();
-    assert.deepEqual(files.filter((file) => !/^(roboto-|JetBrainsMono)/.test(file)), [], 'only Roboto and JetBrains Mono are files of the panel');
+    // The licence of a font (OFL-<font>.txt) goes with its files.
+    assert.deepEqual(files.filter((file) => !/^(roboto-|JetBrainsMono|OFL-JetBrainsMono\.txt$)/.test(file)), [], 'only Roboto and JetBrains Mono are files of the panel');
 });
 
 test('the fonts of the code editors : JetBrains Mono as they come, then some forty monospace families made for code', () => {
