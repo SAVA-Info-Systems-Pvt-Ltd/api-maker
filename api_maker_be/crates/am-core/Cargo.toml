@@ -123,6 +123,8 @@ proptest = { workspace = true }
 tempfile = { workspace = true }
 # The tests run on the embedded store by default (`testing::test_store`).
 am-internal-db = { workspace = true, features = ["sqlite"] }
+# The file of an embedded store read by a test itself : triggers count what the engine writes (`project_files_tests.rs`).
+rusqlite = { workspace = true }
 
 [features]
 # The program am_tools served on a thread of this process (`am_tools::serve`), not started as a program : what the

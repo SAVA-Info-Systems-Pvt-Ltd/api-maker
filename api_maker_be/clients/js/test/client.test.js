@@ -1,5 +1,6 @@
 // Tests of the client : it is supabase-js (the same exports), API_MAKER=off and remote mode start nothing, the engine
-// of a folder is attached through the program AM_ENGINE_PATH names, the browser build holds no Node.js code.
+// of a folder runs in the process (its library is found or named : test/library.test.js runs it), the browser build
+// holds no Node.js code.
 //     node --test test/
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -65,15 +66,31 @@ test('API_MAKER=off and remote mode give plain supabase-js, and start nothing', 
     assert.equal(elsewhere.supabaseUrl, 'https://api.example.com')
 })
 
-test('a local URL attaches the engine of the folder, and uses the address it answers at', () => {
+test('a local URL runs the engine of the folder in this process : without its library, it says where it looks', () => {
+    const { root } = app()
+    const before = process.env.AM_ENGINE_LIBRARY
+    process.env.AM_ENGINE_LIBRARY = path.join(root, 'nowhere', 'libam_engine.so')
+    try {
+        assert.throws(
+            () => client.createClient('http://127.0.0.1:54321', 'key', { apiMaker: { project: path.join(root, 'api_maker') } }),
+            error => error.message.includes('AM_ENGINE_LIBRARY names') && error.message.includes('nowhere'),
+        )
+        // Nothing of it is started for a URL of another machine, nor in remote mode.
+        assert.ok(client.createClient('https://api.example.com', 'key', { apiMaker: { project: path.join(root, 'api_maker') } }))
+        assert.ok(client.createClient('http://127.0.0.1:54321', 'key', { apiMaker: { engine: 'remote', project: path.join(root, 'api_maker') } }))
+    } finally {
+        if (before === undefined) delete process.env.AM_ENGINE_LIBRARY
+        else process.env.AM_ENGINE_LIBRARY = before
+    }
+})
+
+test('attach finds the engine program of a folder (or starts it), for an app which wants it as a process of its own', () => {
     const { root, program, called } = app()
     const before = process.env.AM_ENGINE_PATH
     process.env.AM_ENGINE_PATH = program
     try {
-        const made_ = client.createClient('http://127.0.0.1:54321', 'key', { apiMaker: { project: path.join(root, 'api_maker') } })
-        assert.equal(made_.supabaseUrl, 'http://127.0.0.1:54999')
-        assert.equal(called(), `project attach --json --dir=${path.join(root, 'api_maker')}`)
         assert.equal(attach(path.join(root, 'api_maker')).pid, 7)
+        assert.equal(called(), `project attach --json --dir=${path.join(root, 'api_maker')}`)
     } finally {
         if (before === undefined) delete process.env.AM_ENGINE_PATH
         else process.env.AM_ENGINE_PATH = before

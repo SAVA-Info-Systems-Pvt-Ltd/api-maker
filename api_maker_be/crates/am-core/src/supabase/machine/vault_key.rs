@@ -7,7 +7,7 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use am_core::supabase::keys::write_private;
+use crate::supabase::keys::write_private;
 use am_supabase::config::Project;
 
 /// The folder the image reads the key from, and the name of the file.
@@ -17,7 +17,7 @@ const IN_CONTAINER: (&str, &str) = ("/etc/postgresql-custom", "pgsodium_root.key
 const OF_THE_CLI: &str = "d4dc5b6d4a1d6a10b2c1e76112c994d65db7cec380572cc1839624d4be3fa275";
 
 /// Whether the PostgreSQL of an image keeps the key of Vault this way.
-pub(super) fn is_for(image: &str) -> bool {
+pub fn is_for(image: &str) -> bool {
     image.contains("supabase/postgres")
 }
 
@@ -38,7 +38,7 @@ fn kept(folder: &Path) -> Option<String> {
 }
 
 /// Keeps a key in the project.
-pub(super) fn keep(folder: &Path, key: &str) -> Result<(), String> {
+pub fn keep(folder: &Path, key: &str) -> Result<(), String> {
     let file = file_of(folder);
     let said = |error: std::io::Error| format!("{} : {error}", file.display());
     std::fs::create_dir_all(folder.join("data")).map_err(said)?;
@@ -52,14 +52,14 @@ fn named(project: &Project) -> Option<String> {
 
 /// The key of the database of a Supabase project : the one of its container, when that is there, else the one its settings
 /// name, else the one the CLI gives.
-pub(super) fn of_supabase(project: &Project, container: &str) -> String {
+pub fn of_supabase(project: &Project, container: &str) -> String {
     of_container(container).or_else(|| named(project)).unwrap_or_else(|| OF_THE_CLI.to_owned())
 }
 
 /// The key of the database of a project, kept in the project from now on : the one which is there, the one of the
 /// container which ran it so far, the one the settings name, the one of Supabase when the volume is a copy of its database,
 /// else a new one.
-pub(super) fn of_project(folder: &Path, project: &Project, container: &str, volume: &str) -> Result<String, String> {
+pub fn of_project(folder: &Path, project: &Project, container: &str, volume: &str) -> Result<String, String> {
     if let Some(key) = kept(folder) {
         return Ok(key);
     }
@@ -77,7 +77,7 @@ pub(super) fn of_project(folder: &Path, project: &Project, container: &str, volu
     Ok(key)
 }
 
-/// Whether a volume is the copy of a database of Supabase (`super::supabase_migrate` labels it so).
+/// Whether a volume is the copy of a database of Supabase (`supabase import` of `api_maker_be project` labels it so).
 fn is_copy(volume: &str) -> bool {
     let format = "{{index .Labels \"api-maker.copy-of\"}}";
     let asked = Command::new("docker").args(["volume", "inspect", "--format", format, volume]).output();
@@ -92,7 +92,7 @@ fn of_container(name: &str) -> Option<String> {
 }
 
 /// Puts a key into a container before its first start.
-pub(super) fn put(container: &str, key: &str) -> Result<(), String> {
+pub fn put(container: &str, key: &str) -> Result<(), String> {
     let said = |error: std::io::Error| format!("the key of Vault could not be put into {container} : {error}");
     let archive = archive_of(key).map_err(said)?;
     let mut copying = Command::new("docker")

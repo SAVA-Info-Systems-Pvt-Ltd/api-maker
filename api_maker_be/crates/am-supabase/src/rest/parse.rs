@@ -777,82 +777,84 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// What the `Prefer` headers of a request ask for. Several headers, and several preferences in one, separated by
-/// commas ; what is not known is left out (and refused with `handling=strict`).
+/// What the `Prefer` headers of a request ask for, as PostgREST 16.7 reads them : several headers, and several
+/// preferences in one, separated by commas, each one as it is written (`count = exact` and `Count=exact` are not known).
+/// Of several of one name, the first one known is followed. What is not known (`params=single-object` too, which
+/// PostgREST 16.7 no longer knows) is left out, and refused with `handling=strict`.
 #[must_use]
 pub fn prefer<'a>(headers: impl IntoIterator<Item = &'a str>) -> Prefer {
     let mut prefer = Prefer::default();
+    let mut followed: Vec<&str> = Vec::new();
     for header in headers {
         for part in header.split(',') {
             let part = part.trim();
-            let (name, value) = part.split_once('=').map_or((part, ""), |(name, value)| (name.trim(), value.trim()));
-            let applied = match (name, value) {
-                ("return", "minimal") => {
-                    prefer.return_ = Some(Return::Minimal);
-                    true
-                }
-                ("return", "headers-only") => {
-                    prefer.return_ = Some(Return::HeadersOnly);
-                    true
-                }
-                ("return", "representation") => {
-                    prefer.return_ = Some(Return::Representation);
-                    true
-                }
-                ("count", "exact") => {
-                    prefer.count = Some(Count::Exact);
-                    true
-                }
-                ("count", "planned") => {
-                    prefer.count = Some(Count::Planned);
-                    true
-                }
-                ("count", "estimated") => {
-                    prefer.count = Some(Count::Estimated);
-                    true
-                }
-                ("resolution", "merge-duplicates") => {
-                    prefer.resolution = Some(Resolution::MergeDuplicates);
-                    true
-                }
-                ("resolution", "ignore-duplicates") => {
-                    prefer.resolution = Some(Resolution::IgnoreDuplicates);
-                    true
-                }
-                ("missing", "default") => {
-                    prefer.missing_default = true;
-                    true
-                }
-                ("handling", "strict") => {
-                    prefer.strict = true;
-                    true
-                }
-                ("handling", "lenient") => true,
-                ("tx", "rollback") => {
-                    prefer.rollback = true;
-                    true
-                }
-                ("tx", "commit") => true,
-                ("max-affected", number) => match number.parse::<u64>() {
-                    Ok(most) => {
-                        prefer.max_affected = Some(most);
-                        true
-                    }
-                    Err(_) => false,
-                },
-                ("params", "single-object") => {
-                    prefer.single_object = true;
-                    true
-                }
-                _ => false,
-            };
             if part.is_empty() {
                 continue;
             }
-            if applied {
-                prefer.applied.push(part.to_owned());
-            } else {
+            let name = part.split_once('=').map_or(part, |(name, _)| name);
+            let known = matches!(
+                part,
+                "return=minimal"
+                    | "return=headers-only"
+                    | "return=representation"
+                    | "count=exact"
+                    | "count=planned"
+                    | "count=estimated"
+                    | "resolution=merge-duplicates"
+                    | "resolution=ignore-duplicates"
+                    | "missing=default"
+                    | "missing=null"
+                    | "handling=strict"
+                    | "handling=lenient"
+                    | "tx=commit"
+                    | "tx=rollback"
+            ) || part.starts_with("timezone=")
+                || part.strip_prefix("max-affected=").is_some_and(|number| number.parse::<u64>().is_ok());
+            if !known {
                 prefer.unknown.push(part.to_owned());
+                continue;
+            }
+            if followed.contains(&name) {
+                continue;
+            }
+            followed.push(name);
+            let value = part.split_once('=').map_or("", |(_, value)| value);
+            match name {
+                "return" => {
+                    prefer.return_ = Some(match value {
+                        "minimal" => Return::Minimal,
+                        "headers-only" => Return::HeadersOnly,
+                        _ => Return::Representation,
+                    });
+                }
+                "count" => {
+                    prefer.count = Some(match value {
+                        "exact" => Count::Exact,
+                        "planned" => Count::Planned,
+                        _ => Count::Estimated,
+                    });
+                }
+                "resolution" => {
+                    prefer.resolution = Some(if value == "merge-duplicates" {
+                        Resolution::MergeDuplicates
+                    } else {
+                        Resolution::IgnoreDuplicates
+                    });
+                }
+                "missing" => {
+                    prefer.missing_default = value == "default";
+                    prefer.missing_null = value == "null";
+                }
+                "handling" => {
+                    prefer.strict = value == "strict";
+                    prefer.lenient = value == "lenient";
+                }
+                "tx" => {
+                    prefer.rollback = value == "rollback";
+                    prefer.commit = value == "commit";
+                }
+                "timezone" => prefer.timezone = Some(value.to_owned()),
+                _ => prefer.max_affected = value.parse::<u64>().ok(),
             }
         }
     }
@@ -1252,9 +1254,90 @@ mod tests {
         assert_eq!(read.count, Some(Count::Exact));
         assert_eq!(read.return_, Some(Return::Representation));
         assert_eq!(read.resolution, Some(Resolution::MergeDuplicates));
-        assert_eq!(read.applied, ["count=exact", "return=representation", "resolution=merge-duplicates"]);
         assert_eq!(read.unknown, ["nothing=here"]);
         assert!(prefer(["return=minimal,tx=rollback"]).rollback);
+        // As PostgREST 16.7 reads them (17 Dec 2026) : the first of one name, each part as it is written.
+        assert_eq!(prefer(["count=exact, count=planned"]).count, Some(Count::Exact));
+        assert_eq!(prefer(["count=bogus, count=planned"]).count, Some(Count::Planned), "the first one known");
+        let lenient = prefer(["handling=lenient", "handling=strict"]);
+        assert!(lenient.lenient && !lenient.strict);
+        assert_eq!(prefer(["count = exact", "Count=exact"]).unknown, ["count = exact", "Count=exact"]);
+        assert_eq!(prefer(["handling=strict,  count=exact ,bogus"]).unknown, ["bogus"]);
+        assert_eq!(prefer(["params=single-object"]).unknown, ["params=single-object"]);
+        assert_eq!(prefer(["max-affected=abc"]).unknown, ["max-affected=abc"]);
+        assert_eq!(prefer(["timezone="]).timezone.as_deref(), Some(""), "the database refuses it");
+        assert!(prefer(["missing=null"]).missing_null);
+        assert_eq!(prefer(["max-affected=5"]).most_affected(), None, "without handling=strict");
+        assert_eq!(prefer(["max-affected=5, handling=strict"]).most_affected(), Some(5));
+    }
+
+    /// `Preference-Applied` as PostgREST 16.7 said it (17 Dec 2026), for each thing a request does. `tx` is said as with
+    /// `db-tx-end = commit-allow-override`, which the engine follows.
+    #[test]
+    fn preference_applied_is_said_as_postgrest_says_it() {
+        use crate::rest::Act;
+        let applied = |header: &str, act: Act| prefer([header]).applied(act);
+        for (header, act, said) in [
+            (
+                "tx=rollback, count=exact, handling=strict, timezone=UTC",
+                Act::Read,
+                Some("count=exact, tx=rollback, handling=strict, timezone=UTC"),
+            ),
+            ("timezone=UTC, count=exact", Act::Read, Some("count=exact, timezone=UTC")),
+            ("bogus=1, count=exact", Act::Read, Some("count=exact")),
+            ("handling=lenient", Act::Read, Some("handling=lenient")),
+            ("handling=strict, max-affected=1", Act::Read, Some("handling=strict")),
+            ("return=representation", Act::Read, None),
+            ("missing=default", Act::Read, None),
+            ("max-affected=5", Act::Read, None),
+            (
+                "tx=rollback, return=representation, count=exact, handling=strict, missing=default, resolution=merge-duplicates, timezone=UTC, max-affected=5",
+                Act::Insert,
+                Some(
+                    "resolution=merge-duplicates, missing=default, return=representation, count=exact, tx=rollback, handling=strict, timezone=UTC",
+                ),
+            ),
+            ("return=minimal, max-affected=1, handling=strict", Act::Insert, Some("return=minimal, handling=strict")),
+            ("missing=null, handling=strict", Act::Insert, Some("missing=null, handling=strict")),
+            (
+                "max-affected=5, handling=strict, tx=rollback, return=representation, count=exact, timezone=UTC",
+                Act::Update,
+                Some("return=representation, count=exact, tx=rollback, handling=strict, timezone=UTC, max-affected=5"),
+            ),
+            (
+                "missing=default, resolution=merge-duplicates, return=minimal",
+                Act::Update,
+                Some("missing=default, return=minimal"),
+            ),
+            ("max-affected=1", Act::Update, None),
+            (
+                "tx=rollback, count=exact, return=representation, handling=strict, max-affected=5",
+                Act::Delete,
+                Some("return=representation, count=exact, tx=rollback, handling=strict, max-affected=5"),
+            ),
+            ("missing=default, resolution=merge-duplicates, return=minimal", Act::Delete, Some("return=minimal")),
+            (
+                "tx=rollback, return=representation, handling=strict",
+                Act::Put,
+                Some("return=representation, tx=rollback, handling=strict"),
+            ),
+            (
+                "missing=default, resolution=merge-duplicates, return=minimal, max-affected=1, handling=strict",
+                Act::Put,
+                Some("return=minimal, handling=strict"),
+            ),
+            ("timezone=Asia/Kolkata, count=exact", Act::Put, Some("count=exact, timezone=Asia/Kolkata")),
+            (
+                "handling=strict, max-affected=5, count=exact",
+                Act::Call,
+                Some("count=exact, handling=strict, max-affected=5"),
+            ),
+            ("return=minimal, missing=default, resolution=merge-duplicates", Act::Call, None),
+            ("params=single-object, tx=rollback", Act::Call, Some("tx=rollback")),
+            ("timezone=Asia/Kolkata, return=headers-only", Act::Call, Some("timezone=Asia/Kolkata")),
+        ] {
+            assert_eq!(applied(header, act).as_deref(), said, "{header} ({act:?})");
+        }
     }
 
     #[test]

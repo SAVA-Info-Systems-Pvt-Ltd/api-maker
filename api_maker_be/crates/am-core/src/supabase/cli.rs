@@ -244,9 +244,10 @@ pub fn engine_settings(
     settings
 }
 
-/// The `admin-panel` folder next to the running program, when it holds the panel.
+/// The `admin-panel` folder next to the running program (or the library of the engine an app loaded), when it holds
+/// the panel.
 fn panel_of_the_package() -> Option<std::path::PathBuf> {
-    let folder = std::env::current_exe().ok()?.parent()?.join("admin-panel");
+    let folder = crate::program::path()?.parent()?.join("admin-panel");
     folder.join("index.html").is_file().then_some(folder)
 }
 

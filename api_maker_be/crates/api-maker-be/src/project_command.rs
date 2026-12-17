@@ -7,7 +7,6 @@
 //! port), or starts one and waits for it. Exit codes : 0 done, 1 a check failed, 2 the command could not be done.
 
 mod supabase_migrate;
-mod vault_key;
 
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
@@ -15,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use am_core::supabase::machine::{self, ensure_database_container_said, prepare_fresh_database_said, vault_key};
 use am_core::supabase::{Context, cli, environment_of, read_settings};
 use am_supabase::config::Project;
 use serde_json::{Value, json};
@@ -264,15 +264,12 @@ impl Options {
 
 /// The folder, made absolute.
 fn absolute(folder: &Path) -> Result<PathBuf, String> {
-    am_core::files::canonical(folder)
-        .map_err(|error| format!("{} : {error}. `api_maker_be project init` writes it.", folder.display()))
+    machine::absolute(folder)
 }
 
 /// The context of the project of a folder : its settings, its keys, its database.
 fn context_of(folder: &Path) -> Result<Context, String> {
-    let folder = absolute(folder)?;
-    let environment = environment_of(&folder);
-    Context::of_folder(&folder, &|name| environment.get(name).cloned())
+    machine::context_of(folder)
 }
 
 /// A runtime for what reaches the database.
@@ -322,285 +319,29 @@ fn init(options: &Options, supabase: bool) -> Result<(), Failure> {
         std::fs::write(&path, text).map_err(|error| format!("{} : {error}", path.display()))?;
         out(&format!("wrote {}\n", path.display()));
     }
+    // The instance of the project's database, so that the APIs of API Maker and `g.sys.db` reach its tables : the
+    // importer writes its own (`supabase init`). An instance which is there already is the developer's.
+    if !supabase {
+        let instance = am_core::supabase::importer::INSTANCE;
+        let path = folder.join("src").join("instances").join(instance).join(format!("{instance}.yaml"));
+        if !path.is_file() {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| format!("{} : {error}", parent.display()))?;
+            }
+            let text = am_core::supabase::importer::instance_yaml_written_by("`api-maker init`");
+            std::fs::write(&path, text).map_err(|error| format!("{} : {error}", path.display()))?;
+            out(&format!("wrote {}\n", path.display()));
+        }
+    }
     Ok(())
 }
 
 // ───────────────────────────────────────────── dev, start, attach, stop
 
-/// The settings the engine of a folder runs with, as defaults of its environment.
+/// The settings the engine of a folder runs with, as defaults of its environment ([`machine::engine_defaults`]) : what
+/// it does is printed.
 fn engine_defaults(folder: &Path) -> Result<Vec<(String, String)>, String> {
-    let folder = absolute(folder)?;
-    let environment = environment_of(&folder);
-    let (own, supabase) = read_settings(&folder)?;
-    let project = Project::read(own.as_deref(), supabase.as_ref(), &|name| environment.get(name).cloned())?;
-    let redis = match (&project.redis_url, &project.redis_docker) {
-        (Some(url), _) => cli::redis_setting(url).ok_or_else(|| format!("[redis] url is no redis:// URL : {url}"))?,
-        (None, Some(docker)) => {
-            ensure_redis_container(&project.name, docker)?;
-            redis_in_docker(docker.port, address_of_redis(&project.name).as_deref())
-        }
-        (None, None) => match environment.get("am__redisInternal") {
-            Some(setting) => setting.clone(),
-            None => {
-                return Err("No Redis : set [redis] url = \"env(REDIS_URL)\" with REDIS_URL=redis://127.0.0.1:6379, or [redis] docker = true \
-                            (docker run -d -p 127.0.0.1:6379:6379 redis:7-alpine)."
-                    .to_owned());
-            }
-        },
-    };
-    if project.db_url.is_none()
-        && let Some(docker) = &project.db_docker
-        && ensure_database_container(&folder, &project, docker)?
-    {
-        prepare_fresh_database(&folder)?;
-    }
-    let secrets = cli::engine_secrets(&folder).map_err(|error| format!("{}/data : {error}", folder.display()))?;
-    Ok(cli::engine_settings(&folder, &project, &redis, &secrets))
-}
-
-/// Starts a container when it does not run : the one made before, else a new one (`create` : what `docker create` is
-/// told), prepared before its first start.
-fn ensure_container(
-    name: &str,
-    create: &[String],
-    prepare: impl FnOnce(&str) -> Result<(), String>,
-) -> Result<(), String> {
-    let start = || {
-        let started =
-            std::process::Command::new("docker").args(["start", name]).stdout(std::process::Stdio::null()).status();
-        match started {
-            Ok(status) if status.success() => Ok(()),
-            _ => Err(format!("docker start {name} failed")),
-        }
-    };
-    let running = std::process::Command::new("docker").args(["inspect", "-f", "{{.State.Running}}", name]).output();
-    match running {
-        Ok(output) if output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "true" => {
-            return Ok(());
-        }
-        Ok(output) if output.status.success() => return start(),
-        Ok(_) => {}
-        Err(error) => return Err(format!("Docker is needed for {name} : {error}")),
-    }
-    // `docker create` prints the id of the container : nothing a person (or `--progress=json`) reads.
-    let made = std::process::Command::new("docker")
-        .arg("create")
-        .args(create)
-        .stdout(std::process::Stdio::null())
-        .status()
-        .map_err(|error| format!("docker create : {error}"))?;
-    if !made.success() {
-        return Err(format!("docker create {} failed", create.join(" ")));
-    }
-    prepare(name).and_then(|()| start()).inspect_err(|_| {
-        // Not left behind half made : the next start makes it again, with the settings of that moment.
-        let _ = std::process::Command::new("docker").args(["rm", "-f", name]).output();
-    })
-}
-
-/// The setting of the Redis of a project in Docker. `beside` : the address of its container, for the sandboxes the code of
-/// the account runs in.
-fn redis_in_docker(port: u16, beside: Option<&str>) -> String {
-    let mut node = json!({ "host": "127.0.0.1", "port": port, "pass": "" });
-    if let Some(address) = beside {
-        node["sandboxHost"] = json!(address);
-        node["sandboxPort"] = json!(6379);
-    }
-    json!({ "nodes": [node] }).to_string()
-}
-
-/// The address of the container of the Redis of a project on the network of the containers, on Linux : its port is open on
-/// 127.0.0.1 of this machine alone, which a container does not reach there (it does on Docker Desktop and OrbStack). A
-/// sandbox is a container beside it, and needs no rule of a firewall for it.
-fn address_of_redis(project: &str) -> Option<String> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
-    let asked = std::process::Command::new("docker")
-        .args(["inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}"])
-        .arg(format!("am-redis-{project}"))
-        .output()
-        .ok()?;
-    let said = String::from_utf8_lossy(&asked.stdout);
-    said.split_whitespace().next().filter(|address| address.parse::<std::net::IpAddr>().is_ok()).map(str::to_owned)
-}
-
-fn ensure_redis_container(project: &str, docker: &am_supabase::config::DockerRedis) -> Result<(), String> {
-    let name = format!("am-redis-{project}");
-    let create: Vec<String> = [
-        "--name",
-        &name,
-        "--label",
-        &format!("api-maker.project={project}"),
-        "-p",
-        &format!("127.0.0.1:{}:6379", docker.port),
-        &docker.image,
-    ]
-    .iter()
-    .map(|part| (*part).to_owned())
-    .collect();
-    ensure_container(&name, &create, |_| Ok(()))?;
-    wait_for_port(docker.port, Duration::from_secs(20))
-        .map_err(|()| format!("Redis of {name} does not answer on 127.0.0.1:{}", docker.port))
-}
-
-/// The Supabase baseline : what Supabase's own services make in a fresh database (`auth`, `storage`, `realtime`).
-const SUPABASE_BASELINE: &str = include_str!("supabase_baseline.sql");
-
-/// Starts the PostgreSQL of the project in Docker when it does not run : whether it is fresh, the Supabase baseline
-/// applied to it now (a database a Supabase project used already has it).
-fn ensure_database_container(
-    folder: &Path,
-    project: &Project,
-    docker: &am_supabase::config::DockerDatabase,
-) -> Result<bool, String> {
-    ensure_database_container_said(folder, project, docker, &mut |line| out(&format!("{line}\n")))
-}
-
-/// What `docker create` is told of the PostgreSQL of a project. `linux` : Docker gives a container no name for its machine
-/// there unless it is asked (`host.docker.internal`, as the Supabase CLI asks). A function of the database which calls the
-/// project (pg_net) finds the engine by that name.
-fn database_container(project: &str, docker: &am_supabase::config::DockerDatabase, linux: bool) -> Vec<String> {
-    let mut create: Vec<String> = [
-        "--name",
-        &format!("am-db-{project}"),
-        "--label",
-        &format!("api-maker.project={project}"),
-        "-e",
-        "POSTGRES_PASSWORD=postgres",
-        "-p",
-        &format!("127.0.0.1:{}:5432", docker.port),
-        "-v",
-        &format!("{}:/var/lib/postgresql/data", docker.volume),
-    ]
-    .iter()
-    .map(|part| (*part).to_owned())
-    .collect();
-    if linux {
-        create.extend(["--add-host", "host.docker.internal:host-gateway"].map(str::to_owned));
-    }
-    create.push(docker.image.clone());
-    // Supabase's image starts with its own settings (`-D /etc/postgresql` : logical replication, pg_cron and pg_net
-    // loaded) ; another PostgreSQL is told to replicate logically, for Realtime.
-    if !docker.image.contains("supabase/postgres") {
-        create.extend(["postgres", "-c", "wal_level=logical"].map(str::to_owned));
-    }
-    create
-}
-
-/// [`ensure_database_container`], what it does said to `say`.
-fn ensure_database_container_said(
-    folder: &Path,
-    project: &Project,
-    docker: &am_supabase::config::DockerDatabase,
-    say: &mut dyn FnMut(&str),
-) -> Result<bool, String> {
-    let name = format!("am-db-{}", project.name);
-    let create = database_container(&project.name, docker, cfg!(target_os = "linux"));
-    let key = vault_key::is_for(&docker.image)
-        .then(|| vault_key::of_project(folder, project, &name, &docker.volume))
-        .transpose()?;
-    ensure_container(&name, &create, |container| key.map_or(Ok(()), |key| vault_key::put(container, &key)))?;
-    // Docker's proxy takes connections on the port before PostgreSQL listens : PostgreSQL itself is asked, on TCP inside
-    // the container (during its first start the image runs its scripts on a server which listens on no TCP port).
-    let began = Instant::now();
-    loop {
-        let ready = std::process::Command::new("docker")
-            .args(["exec", &name, "pg_isready", "-U", "postgres", "-h", "127.0.0.1", "-q"])
-            .status()
-            .is_ok_and(|status| status.success());
-        if ready {
-            break;
-        }
-        if began.elapsed() > Duration::from_secs(120) {
-            return Err(format!("PostgreSQL of {name} did not start in 120 s : docker logs {name}"));
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    wait_for_port(docker.port, Duration::from_secs(30))
-        .map_err(|()| format!("PostgreSQL of {name} does not answer on 127.0.0.1:{}", docker.port))?;
-    // The image ran its own scripts before it listened on TCP : what they made is there now.
-    let asked = std::process::Command::new("docker")
-        .args([
-            "exec",
-            &name,
-            "psql",
-            "-U",
-            "supabase_admin",
-            "-d",
-            "postgres",
-            "-At",
-            "-c",
-            "SELECT to_regclass('auth.identities') IS NULL",
-        ])
-        .output()
-        .map_err(|error| format!("docker exec {name} : {error}"))?;
-    if !asked.status.success() {
-        return Err(format!("{name} : {}", String::from_utf8_lossy(&asked.stderr).trim()));
-    }
-    if String::from_utf8_lossy(&asked.stdout).trim() != "t" {
-        return Ok(false);
-    }
-    say(&format!("Applying the Supabase baseline to {name}…"));
-    let mut psql = std::process::Command::new("docker")
-        .args(["exec", "-i", &name, "psql", "-U", "supabase_admin", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-q"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("docker exec {name} psql : {error}"))?;
-    if let Some(mut input) = psql.stdin.take() {
-        input.write_all(SUPABASE_BASELINE.as_bytes()).map_err(|error| error.to_string())?;
-    }
-    let done = psql.wait_with_output().map_err(|error| error.to_string())?;
-    if !done.status.success() {
-        return Err(format!(
-            "the Supabase baseline could not be applied to {name} : {}",
-            String::from_utf8_lossy(&done.stderr).trim()
-        ));
-    }
-    Ok(true)
-}
-
-/// A fresh database : what the settings set before the migrations ([`am_core::supabase::importer::prepare`]), the
-/// migrations of the project, then its seed, as `supabase start` does the first time.
-fn prepare_fresh_database(folder: &Path) -> Result<(), String> {
-    prepare_fresh_database_said(folder, &mut |line| out(&format!("{line}\n")))
-}
-
-/// [`prepare_fresh_database`], what it does said to `say`.
-fn prepare_fresh_database_said(folder: &Path, say: &mut dyn FnMut(&str)) -> Result<(), String> {
-    let context = context_of(folder)?;
-    let rt = runtime()?;
-    for line in rt.block_on(am_core::supabase::importer::prepare(&context))? {
-        say(&line);
-    }
-    let applied = rt.block_on(am_core::supabase::importer::migration_up(&context))?;
-    for version in &applied {
-        say(&format!("Applied migration {version}"));
-    }
-    let seeded = rt.block_on(am_core::supabase::importer::seed(&context))?;
-    for warning in &seeded.warnings {
-        say(&format!("WARNING: {warning} ([db.seed] sql_paths)"));
-    }
-    for (file, statements) in &seeded.files {
-        say(&format!("Seeded the database from {file} ({statements} statements)."));
-    }
-    if !context.project.seed_enabled {
-        say("No seed : [db.seed] enabled = false.");
-    }
-    Ok(())
-}
-
-fn wait_for_port(port: u16, patience: Duration) -> Result<(), ()> {
-    let began = Instant::now();
-    while began.elapsed() < patience {
-        if TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(500)).is_ok() {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    }
-    Err(())
+    machine::engine_defaults(folder, &mut |line| out(&format!("{line}\n")))
 }
 
 /// `dev` : the engine of the folder, in this process.
@@ -1519,14 +1260,14 @@ mod tests {
             port: 54322,
             volume: "shop_db".to_owned(),
         };
-        let linux = database_container("shop", &docker, true);
+        let linux = machine::database_container("shop", &docker, true);
         let told = linux.iter().position(|part| part == "--add-host").expect("told of its machine");
         assert_eq!(linux[told + 1], "host.docker.internal:host-gateway");
         assert_eq!(linux.last(), Some(&docker.image), "the image is the last one : Supabase's own start follows");
-        let other = database_container("shop", &docker, false);
+        let other = machine::database_container("shop", &docker, false);
         assert!(!other.contains(&"--add-host".to_owned()), "Docker Desktop and OrbStack name it themselves");
         // Another PostgreSQL is told to replicate logically, after its image.
-        let plain = database_container(
+        let plain = machine::database_container(
             "shop",
             &am_supabase::config::DockerDatabase { image: "postgres:17".to_owned(), ..docker },
             true,
@@ -1536,7 +1277,7 @@ mod tests {
 
     #[test]
     fn the_redis_of_a_project_is_told_to_the_sandboxes() {
-        let setting = |beside| serde_json::from_str::<Value>(&redis_in_docker(6380, beside)).unwrap();
+        let setting = |beside| serde_json::from_str::<Value>(&machine::redis_in_docker(6380, beside)).unwrap();
         assert_eq!(setting(None), json!({ "nodes": [{ "host": "127.0.0.1", "port": 6380, "pass": "" }] }));
         assert_eq!(
             setting(Some("172.17.0.3")),
@@ -1700,6 +1441,26 @@ mod tests {
         assert!(said.contains("has no ../supabase/config.jsonc and no ../supabase/config.toml"), "{said}");
         let said = wrote(&[("config.jsonc", "{ \"project_id\" }")]).unwrap_err();
         assert_eq!(said, "supabase/config.jsonc : expected colon at line 1 column 16");
+    }
+
+    #[test]
+    fn init_without_supabase_gives_the_project_the_instance_of_its_database() {
+        let app = tempfile::tempdir().unwrap();
+        let folder = app.path().join("api_maker");
+        let options = parsed(&format!("init --dir={}", folder.display()));
+        assert!(init(&options, false).is_ok());
+        let path = folder.join("src/instances/supabase/supabase.yaml");
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(written.starts_with("# Written by `api-maker init` : the project's database"), "{written}");
+        assert_eq!(
+            written.replacen("`api-maker init`", "`api-maker supabase import`", 1),
+            am_core::supabase::importer::instance_yaml(),
+            "the item the importer writes"
+        );
+        // The developer's own instance is theirs, even with --force.
+        std::fs::write(&path, "name: supabase\n").unwrap();
+        assert!(init(&parsed(&format!("init --force --dir={}", folder.display())), false).is_ok());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "name: supabase\n");
     }
 
     #[test]

@@ -1,0 +1,44 @@
+[package]
+name = "am-library"
+description = "API Maker as a library of an app : the engine of the app's project folder (api_maker/) inside the app's own process, called by functions of C. The clients of every language load it (crate am-engine, libam_engine) and reach the engine without the network : the Supabase-compatible endpoints, g.sys, Realtime."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+# The name of the sources the library was built from (`am_engine_build`).
+am-build = { workspace = true }
+am-core = { workspace = true }
+# The projects keep API Maker's own data in an embedded store (`sqlite:` in `api_maker/data/`) : the feature only the
+# server and this library enable.
+am-internal-db = { workspace = true, features = ["sqlite"] }
+am-server = { workspace = true }
+am-settings = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+parking_lot = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+# The file of the library this code is part of (`dladdr`), and the library kept loaded (`RTLD_NODELETE`).
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+# The rows of the store of a project, read beside its engines.
+bson = { workspace = true }
+# The servers of the tests serve the program am_tools on a thread of their process : nothing is to be built beside them.
+am-core = { workspace = true, features = ["tools-in-process"] }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

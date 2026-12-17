@@ -378,9 +378,26 @@ def readme(language: str) -> Callable[[str, Names], str]:
             )
         else:
             body = f"From {REGISTRIES[language]} :\n\n```sh\n{install}\n```"
-        return block(text, "install", body, where)
+        text = block(text, "install", body, where)
+        # The imports of `g` further down : the parts of the package (JavaScript) and of the module (Go).
+        if language == "javascript":
+            text = js_parts(text, names)
+        elif language == "go":
+            text = go_imports(text, names)
+        return text
 
     return render
+
+
+def js_parts(text: str, names: Names) -> str:
+    """What names a part of the JavaScript client (`'<package>/g'`, `<package>/types` in back quotes) names the package of
+    now."""
+    return re.sub(r"(['`])@[^'`/\s]+/[^'`/\s]+/(g|types)\1", lambda found: f"{found.group(1)}{names['javascript']}/{found.group(2)}{found.group(1)}", text)
+
+
+def go_imports(text: str, names: Names) -> str:
+    """What imports the Go module, or its package `am`, imports the module of now (`<module>/v<major>`, `…/am`)."""
+    return re.sub(r'"[A-Za-z0-9._~/-]+/v\d+(/am)?"', lambda found: f'"{names["go"]}{found.group(1) or ""}"', text)
 
 
 def overview(text: str, names: Names) -> str:
@@ -404,11 +421,15 @@ TARGETS = [
     Target("js/package-lock.json", js_lock),
     Target("js/src/names.js", js_names, generated=True),
     Target("js/README.md", readme("javascript")),
+    Target("js/test/types/g.check.ts", js_parts),
     Target("python/pyproject.toml", lambda text, names: one(toml_table("project"), text, names["python"], "python/pyproject.toml", re.M | re.S)),
     Target("python/src/api_maker_client/_names.py", py_names, generated=True),
     Target("python/README.md", readme("python")),
     Target("go/go.mod", lambda text, names: one(r"^module\s+(\S+)", text, names["go"], "go/go.mod")),
     Target("go/names.go", go_names, generated=True),
+    Target("go/g.go", go_imports),
+    Target("go/g_test.go", go_imports),
+    Target("go/g_live_test.go", go_imports),
     Target("go/README.md", readme("go")),
     Target("rust/Cargo.toml", lambda text, names: one(toml_table("package"), text, names["rust"], "rust/Cargo.toml", re.M | re.S)),
     Target("rust/Cargo.lock", rust_lock),

@@ -78,6 +78,7 @@ pub mod oldest;
 pub mod payload;
 pub mod product;
 pub mod product_tour;
+pub mod program;
 pub mod project_files;
 pub mod quiet;
 pub mod recorder;

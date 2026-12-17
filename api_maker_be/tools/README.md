@@ -9,7 +9,7 @@ A tool is run from the root of the repository, as its first lines say.
 
 | Tool | What it writes | When it is run |
 |---|---|---|
-| `js/compile_types.sh` | `crates/am-sandbox/assets/javascript/types.js` : the declarations of API Maker (`crates/am-core/assets/standalone/am-types/types.ts`) compiled, for `require('types')` in the runner of JavaScript. | After `types.ts` changes : `cargo test` fails until then. |
+| `js/compile_types.sh` | `crates/am-sandbox/assets/javascript/types.js` : the declarations of API Maker (`crates/am-core/assets/standalone/am-types/types.ts`) compiled, for `require('types')` in the runner of JavaScript ; and the same declarations, enums and calls of `g.sys` in the client of JavaScript (`clients/g_library.py`). | After `types.ts` changes : `cargo test` fails until then. |
 | `js/bundle_local_client.sh` | `crates/am-core/assets/standalone/localClient.js` : the local client (`local-client/`), bundled. | After the source of the local client changes : `cargo test` fails until then. |
 | `js/bundle_js_libraries.mjs` * | `crates/am-tools/assets/*.js.br` : quicktype-core and postman-code-generators, for QuickJS in the program `am_tools`. `AM_BUNDLE_LIST=<folder>` lists what each bundle is made of. | To take a library at another version. |
 | `js/copy_editor_types.sh` * | `editor-types.json.br` : the declarations of Node.js (`@types/node`) for the code editors. | To take `@types/node` at another version. |
@@ -48,6 +48,7 @@ in Node.js, to the functions the entries of `js/bundle_js_libraries.mjs` are mad
 
 `scripts/release/pgo.sh` builds a release with a profile of its runs (PGO) : it starts a server on scratch databases,
 `bench/setup.mjs` makes an account with its data there, `bench/pgo_train.mjs` is the load the server is trained on and
-`bench/pgo_train_agents.mjs` the one of the agent libraries (custom APIs which run on the machine of the server). The
-first lines of each file say what its `BENCH_…` and `PGO_…` variables are. They run packages of npm too
-(`npm install`, above).
+`bench/pgo_train_agents.mjs` the one of the agent libraries (custom APIs which run on the machine of the server).
+`bench/pgo_train_engine.mjs` is the load of the library of the engine : Node.js loads it as the client of JavaScript
+does, on a project of Supabase whose tables `bench/pgo_train_engine.sql` makes. The first lines of each file say what
+its `BENCH_…` and `PGO_…` variables are. They run packages of npm too (`npm install`, above).

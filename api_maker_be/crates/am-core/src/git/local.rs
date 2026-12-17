@@ -2,6 +2,7 @@
 //! account (`LocalClientWebSocketUtils.saveFoldersChangedOnLocalSystem`, `deleteItemsOfFoldersDeletedOnLocalSystem`,
 //! `sendLocalChangesApplied`).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use bson::{Bson, Document, doc};
@@ -107,11 +108,127 @@ pub fn tree_of(files: &Document) -> MemFs {
 
 /// `LC_FOLDER_CHANGED_ON_LOCAL_SYSTEM` : the items of the folders the local client sent saved, one part at a time.
 pub async fn save_folders(app: &Arc<App>, user: &Document, asked: &Document) -> Applied {
+    let files = asked.get_document("folderChangedOnLocalSystem").cloned().unwrap_or_default();
+    let mut reader = for_local_client(app, tree_of(&files), user);
+    save_with(app, user, asked, &mut reader).await
+}
+
+/// What a save of the item folders of a project did ([`save_project_folders`]).
+#[derive(Debug, Default)]
+pub struct ProjectSave {
+    /// What a local client is told of it.
+    pub applied: Applied,
+    /// The row each item folder is, as a text, by the path of the folder from the folder of the project
+    /// (`src/<part>/<item>`) : the one it was saved into, else the one it was found to be (its save failed, the row
+    /// stays as it was). Not the rows of hooks, nor the settings of the account.
+    pub rows: BTreeMap<String, String>,
+    /// Of them, the folders whose items were saved.
+    pub saved: BTreeSet<String>,
+}
+
+/// The item folders of a part of the folder of a project ([`crate::project_files`]) saved where their items are : no
+/// row is deleted to be made again ([`save_folders`] does, for a local client), so no process of the project ever finds
+/// one of its items missing. `files` : the folders (`/repo/src/<part>/<item>/…` → `{ encoding, content }`). `before` :
+/// the part as the account has it now ([`super::written`]), with the row each of its item folders was written from
+/// (`rows`, by the path of the folder). `taken` : the rows of the other item folders of the part, which these items are
+/// not.
+///
+/// An item is the row of the guid its files give, else the row its folder was written from, else a new one.
+pub async fn save_project_folders(
+    app: &Arc<App>,
+    user: &Document,
+    kind: SyncType,
+    files: &Document,
+    before: MemFs,
+    rows: &std::collections::HashMap<String, Bson>,
+    taken: &std::collections::HashSet<String>,
+) -> ProjectSave {
+    let fs = tree_of(files);
+    let (chosen, keys) = project_rows(app, user, kind, &fs, before, rows, taken).await;
+    let mut rows: BTreeMap<String, String> = chosen
+        .iter()
+        .filter_map(|(at, id)| Some((at.strip_prefix(&format!("{REPO}/"))?.to_owned(), to_text(id))))
+        .collect();
+    let asked = doc! { "category": kind.folder(), "folderChangedOnLocalSystem": files.clone() };
+    let mut reader = super::read::for_project(app, fs, user, chosen, keys);
+    let applied = save_with(app, user, &asked, &mut reader).await;
+    // The items which were saved, by the folders they were read from : a row of hooks has a folder for each hook.
+    let mut saved = BTreeSet::new();
+    if let super::read::Saves::InPlace(place) = &reader.saves {
+        for item in
+            place.done.iter().filter(|item| item.kind != SyncType::AdminUser && !super::hooks::is_kind(item.kind))
+        {
+            let (Some(id), [name]) = (&item.id, item.folders.as_slice()) else { continue };
+            let folder = format!("{SRC}/{}/{name}", item.kind.folder());
+            rows.insert(folder.clone(), to_text(id));
+            saved.insert(folder);
+        }
+    }
+    ProjectSave { applied, rows, saved }
+}
+
+/// The row each item folder of `fs` is saved into ([`save_project_folders`]), by the path of its folder as the reader
+/// names it (`/repo/src/<part>/<item>`), with the keys the YAML of that row has now : one the new YAML has no more
+/// goes. A row is the item of one folder only. Rows of hooks are found by their place, the settings of the account are
+/// the account : none is chosen for them.
+async fn project_rows(
+    app: &Arc<App>,
+    user: &Document,
+    kind: SyncType,
+    fs: &MemFs,
+    before: MemFs,
+    rows: &std::collections::HashMap<String, Bson>,
+    taken: &std::collections::HashSet<String>,
+) -> (std::collections::HashMap<String, Bson>, std::collections::HashMap<String, Vec<String>>) {
+    let mut chosen = std::collections::HashMap::new();
+    let mut keys = std::collections::HashMap::new();
+    let Some(model) = super::model_of(kind).filter(|model| *model != Model::Users && !super::hooks::is_model(*model))
+    else {
+        return (chosen, keys);
+    };
+    let mut taken = taken.clone();
+    // The folder each row is written in now, and a reader of the YAML of each : the folders, and the part as it is.
+    let folder_of_row: crate::FastMap<String, String> =
+        rows.iter().map(|(folder, id)| (to_text(id), folder.clone())).collect();
+    let (now, read) = (for_local_client(app, before, user), for_local_client(app, fs.clone(), user));
+    let user_id = super::write::lean(user.get("_id").cloned().unwrap_or(Bson::Null));
+    let main = join(&[REPO, SRC, super::kinds::folder_in(fs, kind)]);
+    // In the order the reader saves them : of two folders which give one guid, the first keeps it.
+    for entry in fs.read_dir(&main).into_iter().filter(|entry| entry.is_folder) {
+        let at = join(&[REPO, SRC, kind.folder(), &entry.name]);
+        let guid = read
+            .yaml_of_folder(model, &join(&[&main, &entry.name]), &entry.name)
+            .and_then(|yaml| yaml.get_str("guid").ok().map(str::trim).map(str::to_owned))
+            .filter(|guid| !guid.is_empty());
+        let of_guid = match guid {
+            Some(guid) => generic::find_one(app, model, &doc! { "guid": guid, "user": user_id.clone() }, None)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|row| row.get("_id").cloned())
+                .map(super::write::lean),
+            None => None,
+        };
+        let free = |id: &Bson| !taken.contains(&to_text(id));
+        let Some(id) = of_guid.filter(free).or_else(|| rows.get(&at).filter(|id| free(id)).cloned()) else {
+            continue;
+        };
+        taken.insert(to_text(&id));
+        if let Some(there) = folder_of_row.get(&to_text(&id))
+            && let Some(yaml) = now.yaml_of_folder(model, there, basename(there))
+        {
+            keys.insert(at.clone(), yaml.keys().cloned().collect());
+        }
+        chosen.insert(at, id);
+    }
+    (chosen, keys)
+}
+
+/// [`save_folders`] with the reader of the files : the part `asked` names saved by it.
+async fn save_with(app: &Arc<App>, user: &Document, asked: &Document, reader: &mut super::read::Reader<'_>) -> Applied {
     let category = asked.get("category").cloned().unwrap_or(Bson::Undefined);
     // The category is the folder of the part on the disk of the local client.
     let kind = category.as_str().and_then(SyncType::of_folder);
-    let files = asked.get_document("folderChangedOnLocalSystem").cloned().unwrap_or_default();
-    let mut reader = for_local_client(app, tree_of(&files), user);
     let mut general: Vec<Bson> = Vec::new();
     let mut applied = Applied::default();
     if asked.get("shouldReplaceAllItemsOfCategory").is_some_and(is_truthy) {

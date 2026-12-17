@@ -214,9 +214,9 @@ fn writes_and_calls_are_built() {
     .expect_err("refused");
     assert_eq!(refused.body()["message"], "Could not find the 'nope' column of 'labels' in the schema cache");
 
-    let add = build::function(&cache, "public", "add_numbers", &["a".to_owned()], false).expect("found");
+    let add = build::function(&cache, "public", "add_numbers", &["a".to_owned()]).expect("found");
     assert_eq!(add.name, "add_numbers");
-    let missing = build::function(&cache, "public", "add_numbers", &["x".to_owned()], false).expect_err("none");
+    let missing = build::function(&cache, "public", "add_numbers", &["x".to_owned()]).expect_err("none");
     assert_eq!(missing.body()["message"], "Could not find the function public.add_numbers(x) in the schema cache");
     assert_eq!(
         missing.body()["details"],
@@ -241,7 +241,7 @@ fn writes_and_calls_are_built() {
 fn a_function_which_is_not_there_is_said_as_postgrest_says_it() {
     let cache = cache();
     // POST /rpc/no_such_fn with `{}`.
-    let missing = build::function(&cache, "public", "no_such_fn", &[], false).expect_err("none");
+    let missing = build::function(&cache, "public", "no_such_fn", &[]).expect_err("none");
     assert_eq!(
         missing.body()["message"],
         "Could not find the function public.no_such_fn without parameters in the schema cache"
@@ -293,7 +293,7 @@ fn a_function_which_is_not_there_is_said_as_postgrest_says_it() {
     }));
     let with_json = SchemaCache::from_catalog(&catalog.to_string(), &["public".to_owned()]).expect("read");
     let given = ["a".to_owned()];
-    assert_eq!(build::function(&with_json, "public", "take_json", &given, false).expect("found").name, "take_json");
+    assert_eq!(build::function(&with_json, "public", "take_json", &given).expect("found").name, "take_json");
     let refused = build::function_by_get(&with_json, "public", "take_json", &given).expect_err("none");
     assert_eq!(refused.status, 404);
 }

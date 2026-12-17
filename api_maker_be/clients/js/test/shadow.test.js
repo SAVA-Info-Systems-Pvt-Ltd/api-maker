@@ -2,7 +2,7 @@
 //     node --test test/shadow.test.js
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
@@ -84,30 +84,45 @@ test('the same answers tell nothing ; a write is not tried ; an engine which is 
     await Promise.all(pending)
 })
 
-test('API_MAKER_SHADOW=1 gives supabase-js on Supabase, with the engine of the folder beside it', async () => {
+test('API_MAKER_SHADOW=1 gives supabase-js on Supabase ; without the library of the engine it is Supabase alone', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'am-shadow-'))
     made.push(() => rmSync(root, { recursive: true, force: true }))
     mkdirSync(path.join(root, 'api_maker'))
     writeFileSync(path.join(root, 'api_maker', 'config.toml'), '[project]\nname = "demo"\n')
     const supabase = await serve(() => json(200, [{ id: 1, done: false }]))
-    const engine = await serve((request) => (request.url.startsWith('/am/v1/shadow') ? [204, {}, ''] : json(200, [{ id: 1, done: true }])))
-    const program = path.join(root, 'api_maker_be')
-    writeFileSync(program, `#!/bin/sh\necho '{"pid": 7, "api": "${engine.url}", "keys": {"publishable": "sb_publishable_engine"}}'\n`)
-    chmodSync(program, 0o755)
     const before = { ...process.env }
-    process.env.AM_ENGINE_PATH = program
+    process.env.AM_ENGINE_LIBRARY = path.join(root, 'nowhere', 'libam_engine.so')
     process.env.API_MAKER_SHADOW = '1'
+    const warned = []
+    const warn = console.warn
+    console.warn = (...said) => warned.push(said.join(' '))
     try {
         const supabaseClient = client.createClient(supabase.url, 'sb_publishable_supabase', { apiMaker: { project: path.join(root, 'api_maker') } })
         assert.equal(supabaseClient.supabaseUrl, supabase.url, 'the app stays on Supabase')
         const { data } = await supabaseClient.from('todos').select('*')
         assert.deepEqual(data, [{ id: 1, done: false }])
-        for (let wait = 0; wait < 50 && !engine.got.some((got) => got.url === '/am/v1/shadow'); wait++) {
-            await new Promise((resolve) => setTimeout(resolve, 20))
-        }
-        const told = JSON.parse(engine.got.find((got) => got.url === '/am/v1/shadow').body)
-        assert.equal(told.difference, '$[0].done')
+        assert.ok(warned.some(line => line.includes('shadow mode is off')), warned.join('\n'))
     } finally {
+        console.warn = warn
         process.env = before
     }
+})
+
+test('the engine of the folder is tried through its own fetch : the engine in the process, never the network', async () => {
+    const supabase = await serve(() => json(200, [{ id: 1, done: false }]))
+    const tried = []
+    const engineFetch = async (url, init) => {
+        tried.push({ url, init })
+        if (url.endsWith('/am/v1/shadow')) return new Response(null, { status: 204 })
+        return new Response(JSON.stringify([{ id: 1, done: true }]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const pending = []
+    const described = Promise.resolve({ api: 'http://127.0.0.1:1', keys: { publishable: 'sb_publishable_engine' } })
+    const fetchOf = shadowFetch(globalThis.fetch, described, 'sb_publishable_supabase', (p) => pending.push(p), engineFetch)
+    const answer = await fetchOf(`${supabase.url}/rest/v1/todos?select=*`, { headers: { apikey: 'sb_publishable_supabase' } })
+    assert.deepEqual(await answer.json(), [{ id: 1, done: false }])
+    await Promise.all(pending)
+    assert.equal(tried[0].url, 'http://127.0.0.1:1/rest/v1/todos?select=*')
+    assert.equal(tried[0].init.headers.get('apikey'), 'sb_publishable_engine')
+    assert.equal(JSON.parse(tried[1].init.body).difference, '$[0].done')
 })

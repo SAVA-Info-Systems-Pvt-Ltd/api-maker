@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The library of the engine is called through function pointers (Library.cs). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- The package's name comes from clients/names.json (python3 clients/names.py) ; the assembly and the namespace
          an app uses do not follow it : ApiMaker. -->
     <PackageId>api-maker-client</PackageId>

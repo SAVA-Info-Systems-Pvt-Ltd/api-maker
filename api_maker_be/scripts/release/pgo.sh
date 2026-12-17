@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# The profiles of the runs of the Linux servers and of their agent libraries (profile-guided optimization), which a
-# release builds them with. Every release makes them : scripts/release/build.sh runs this for linux-x64 and linux-arm64
-# before it compiles them (not with release.sh --no-pgo). By hand :
+# The profiles of the runs of the Linux servers, of their agent libraries and of their libraries of the engine
+# (profile-guided optimization), which a release builds them with. Every release makes them : scripts/release/build.sh
+# runs this for linux-x64 and linux-arm64 before it compiles them (not with release.sh --no-pgo). By hand :
 #
-#   scripts/release/pgo.sh [--platforms=linux-x64,linux-arm64] [--for=server,agents] [--seconds=4] [--sources=<folder>]
+#   scripts/release/pgo.sh [--platforms=linux-x64,linux-arm64] [--for=server,agents,engine] [--seconds=4]
+#                          [--sources=<folder>]
 #
 # Measured on a Mac (the requests of tools/bench) : the server takes 10 to 18 % fewer cycles of the processor for each
 # request (2026-11-07), routes it was not trained on included, and is 10 % smaller than the build of `release` ; the
@@ -30,6 +31,16 @@
 # the calls through a pointer, the sizes of the copies) : the libraries are built with `-disable-vp` when they count, and
 # when they are built with what they counted.
 #
+# The library of the engine goes the same way into <triple>.engine.profdata (--for=engine) : the whole engine as a
+# library of an app (libam_engine.so, with am_engine.node, its addon of Node-API), which the clients of every language
+# load into the app's own process. Built so that it counts what runs, next to am_tools as a release delivers it, it is
+# loaded by Node.js as the client of JavaScript loads it (clients/js/src/library.js) on a project of Supabase, whose
+# PostgreSQL is the image the engine runs a project's database with (SUPABASE_POSTGRES_IMAGE of crates/am-supabase),
+# with the Supabase baseline and the tables of tools/bench/pgo_train_engine.sql, beside a Redis :
+# tools/bench/pgo_train_engine.mjs asks it what an app asks (the REST of its tables, Auth, Storage, Realtime, g.sys),
+# through the library, never the network. The app ends, the library writes what it counted : the whole program, its
+# values too, as the server's.
+#
 # The sources : with --sources, that folder as it is (build.sh names the copy the release compiles, so the profiles fit
 # it) ; else a copy of the working tree as a release makes it (target/am-release/pgo/src). Each profile keeps the print of
 # the sources it was made of (<profile>.sources) : the same sources again (a release run again, a sequential release
@@ -50,8 +61,8 @@
 #                            databases (killed by the system of that machine, not by this limit). Stop what runs in
 #                            Docker, or give it more memory, for that one. linux-x64 fits either way.
 #   AM_RELEASE_JOBS (6)      how many crates are compiled at a time
-#   AM_RELEASE_PGO_LTO (thin) the LTO of the server which counts, the one compile_linux.sh links the server of the
-#                            release with (fat : as before 2 Dec 2026)
+#   AM_RELEASE_PGO_LTO (thin) the LTO of the server and of the library of the engine which count, the one
+#                            compile_linux.sh links them with in the release (fat : as before 2 Dec 2026)
 #   AM_PGO_DATASET           the rows of the benchmark (default : tools/bench/benchmark_dataset.json)
 set -euo pipefail
 
@@ -61,7 +72,7 @@ source "$root/scripts/release/cache.sh"
 platforms="linux-x64,linux-arm64"
 seconds=4
 only=""
-what="server,agents"
+what="server,agents,engine"
 sources_given=""
 stamp=""
 for argument in "$@"; do
@@ -79,8 +90,8 @@ for argument in "$@"; do
 done
 for one in ${what//,/ }; do
     case "$one" in
-        server | agents) ;;
-        *) echo "--for=$what : server, agents or both (server,agents)" >&2; exit 2 ;;
+        server | agents | engine) ;;
+        *) echo "--for=$what : server, agents, engine, or several of them (server,agents,engine)" >&2; exit 2 ;;
     esac
 done
 for platform in ${platforms//,/ } $only; do
@@ -104,6 +115,8 @@ port=48289
 network=am-pgo
 mongo=am_pgo_mongo redis_internal=am_pgo_redis_internal redis_external=am_pgo_redis_external mysql=am_pgo_mysql server=am_pgo_server
 mongo_port=27159 redis_internal_port=6559 redis_external_port=6560 mysql_port=33459
+# The database of the project the library of the engine is trained on.
+postgres=am_pgo_postgres
 # What the server is started with : only this run knows them.
 secret_communication=pgoTrainingCommunication1234567 secret_jwt=pgoTrainingJWT12345678901234567 secret_database=pgoTrainingDatabase1234567890123
 token=pgo_training_access_token
@@ -193,6 +206,7 @@ tools_folder() {
 services_up() {
     services_down
     docker network create "$network" >/dev/null
+    [ "${1:-}" != engine ] || { engine_services_up; return; }
     docker run -d --rm --name "$mongo" --network "$network" -p "127.0.0.1:$mongo_port:27017" mongo:8.0 --replSet rs0 --bind_ip_all >/dev/null
     docker run -d --rm --name "$redis_internal" --network "$network" -p "127.0.0.1:$redis_internal_port:6379" redis:7.0.9-alpine >/dev/null
     docker run -d --rm --name "$redis_external" --network "$network" -p "127.0.0.1:$redis_external_port:6379" redis:7.0.9-alpine >/dev/null
@@ -210,9 +224,34 @@ services_up() {
     return 1
 }
 
+# engine_services_up : the databases of the project of Supabase the library of the engine is trained on : PostgreSQL
+# of the image the engine runs a project's database with, made as the engine makes it (the Supabase baseline when the
+# image did not make auth.identities, as crates/am-core/src/supabase/machine.rs does), with the tables of the training,
+# and a Redis.
+engine_services_up() {
+    local image tries made
+    image="$(sed -n 's/^pub const SUPABASE_POSTGRES_IMAGE: &str = "\(.*\)";$/\1/p' "$copy/crates/am-supabase/src/config.rs")"
+    [ -n "$image" ] || { echo "no SUPABASE_POSTGRES_IMAGE in $copy/crates/am-supabase/src/config.rs" >&2; return 1; }
+    docker run -d --rm --name "$redis_internal" --network "$network" redis:7.0.9-alpine >/dev/null
+    docker run -d --rm --name "$postgres" --network "$network" -e POSTGRES_PASSWORD=postgres "$image" >/dev/null
+    # The image runs its own scripts first, on a server which listens on no TCP port : it is ready once it does.
+    for tries in $(seq 1 120); do
+        docker exec "$postgres" pg_isready -U postgres -h 127.0.0.1 -q >/dev/null 2>&1 && break
+        sleep 1
+    done
+    docker exec "$postgres" pg_isready -U postgres -h 127.0.0.1 -q || { echo "PostgreSQL ($image) does not answer" >&2; return 1; }
+    made="$(docker exec "$postgres" psql -U supabase_admin -d postgres -At -c "SELECT to_regclass('auth.identities') IS NULL")" || return 1
+    if [ "$made" = t ]; then
+        docker exec -i -e PGOPTIONS='-c client_min_messages=warning' "$postgres" psql -U supabase_admin -d postgres \
+            -v ON_ERROR_STOP=1 -q <"$copy/crates/am-core/src/supabase/machine/supabase_baseline.sql" >/dev/null || return 1
+    fi
+    docker exec -i -e PGOPTIONS='-c client_min_messages=warning' "$postgres" psql -U postgres -d postgres \
+        -v ON_ERROR_STOP=1 -q <"$copy/tools/bench/pgo_train_engine.sql" >/dev/null
+}
+
 # The server runs in a container : removed with it, it takes its runners along.
 services_down() {
-    docker rm -f "$server" "$mongo" "$redis_internal" "$redis_external" "$mysql" >/dev/null 2>&1 || true
+    docker rm -f "$server" "$mongo" "$redis_internal" "$redis_external" "$mysql" "$postgres" >/dev/null 2>&1 || true
     docker network rm "$network" >/dev/null 2>&1 || true
 }
 
@@ -300,10 +339,45 @@ counted() {
     return 1
 }
 
-# linux <arch> <server|agents> : the build in the builder of the releases, its runs in a container of that processor.
+# write_project <folder> : the project of Supabase the library of the engine is trained on, in <folder>/api_maker : its
+# database and its Redis (engine_services_up), and the instance of its database for g.sys, as `api-maker init` writes it
+# (importer::instance_yaml). The engine of an app listens on no port of the project : its ports are named, not used.
+write_project() {
+    local project="$1/api_maker"
+    mkdir -p "$project/src/instances/supabase"
+    cat >"$project/config.toml" <<EOF
+# The project of the training of the library of the engine (scripts/release/pgo.sh, tools/bench/pgo_train_engine.mjs).
+[project]
+name = "pgotraining"
+
+[api]
+port = 54321
+panel_port = 54323
+
+[db]
+url = "postgresql://postgres:postgres@$postgres:5432/postgres"
+
+[redis]
+url = "redis://$redis_internal:6379"
+EOF
+    cat >"$project/src/instances/supabase/supabase.yaml" <<'EOF'
+name: supabase
+type: POSTGRE_SQL_DB
+connectionString: SUPABASE_DB_URL
+connectionStringSandbox: SUPABASE_DB_URL
+maxPoolConnections: 10
+rowLevelSecurity:
+  enabled: true
+  claimsFrom: authSupabase
+active: true
+EOF
+}
+
+# linux <arch> <server|agents|engine> : the build in the builder of the releases, its runs in a container of that
+# processor.
 linux() {
     local arch=$1 what=$2 triple machine rust_version image trainer toolchain volume run built libs registry
-    local runs=() mounted=() profile made
+    local runs=() mounted=() profile made files
     case "$arch" in
         x64) triple=x86_64-unknown-linux-gnu machine=amd64 ;;
         arm64) triple=aarch64-unknown-linux-gnu machine=arm64 ;;
@@ -317,8 +391,11 @@ linux() {
     volume="$(cache_folder "linux-$arch" "am-release-target-$arch" "$image")" || return 1
     registry="$(cache_folder cargo-registry am-release-registry "$image")" || return 1
     toolchain="$rust_version"
-    profile="$triple.profdata"
-    [ "$what" = server ] || profile="$triple.agents.profdata"
+    case "$what" in
+        server) profile="$triple.profdata" ;;
+        agents) profile="$triple.agents.profdata" ;;
+        engine) profile="$triple.engine.profdata" ;;
+    esac
     # Made of these sources already (a release run again, or resumed) : as it is.
     if [ -n "$stamp" ]; then
         made="$(docker run --rm -v "$volume:/target/$arch" "$image" sh -c \
@@ -333,20 +410,49 @@ linux() {
         return 1
     }
     run="$work/run/linux-$arch"
-    [ "$what" = server ] || run="$run-agents"
+    [ "$what" = server ] || run="$run-$what"
     # Docker on a Mac (OrbStack) still sees, for minutes, what was deleted from a folder it was given : a folder made
     # again at the same place would hand the containers the files of the run before (what was counted then). So each run
     # has a folder of its own, and the ones before go.
     rm -rf "$run" "$run".*
     run="$run.$(date +%Y%m%d-%H%M%S)"
-    mkdir -p "$run/bin" "$run/libs"
-    # The server which counts (the one of the agents too : any server of these sources would do, this one is built),
-    # linked by the LTO the server of the release gets (AM_RELEASE_PGO_LTO, compile_linux.sh). What it counts is the same
-    # either way : each crate is given its counters when it is compiled, before any LTO (cargo compiles them alike for
-    # both), so the program of the other LTO, which cargo takes for fresh in the same folder, counts the same.
-    built="AM_RELEASE_LTO=$pgo_lto cargo build --locked --profile release --target $triple --target-dir /target/$arch/$toolchain/pgo-server -p api-maker-be --bin api_maker_be \
-        && AM_RELEASE_RUSTC_FLAGS= cargo build --locked --profile dist --target $triple --target-dir /target/$arch/$toolchain/tools -p am-tools --bin am_tools \
-        && cp /target/$arch/$toolchain/pgo-server/$triple/release/api_maker_be /target/$arch/$toolchain/tools/$triple/dist/am_tools /bin-out/"
+    mkdir -p "$run/bin" "$run/libs" "$run/engine"
+    # am_tools, next to what counts as a release delivers it : the compilers the engine starts (the code of the default
+    # secret of an account, among others) are no part of what is trained.
+    local tools="AM_RELEASE_RUSTC_FLAGS= cargo build --locked --profile dist --target $triple --target-dir /target/$arch/$toolchain/tools -p am-tools --bin am_tools"
+    # What counts is linked by lld on arm64, the rust-lld of the toolchain (through its gcc-ld, which gcc runs for
+    # -fuse-ld=lld) : a call of arm64 reaches ±128 MB (134.2 MB), and what counts holds about as much code, 133.8 MB for
+    # the server of 17 Dec 2026 (124 MB in 4.7.0), 152 MB for the library of the engine. Past that GNU ld refuses the
+    # calls of the code to the runtime of the counts ("relocation truncated to fit: R_AARCH64_CALL26 against symbol
+    # __llvm_profile_instrument_target", the library of the engine, 17 Dec 2026) ; lld puts a thunk between them. A call
+    # of x86-64 reaches ±2 GB : GNU ld links
+    # both there, as it links every program of the release. What is counted does not depend on the linker, and what the
+    # release builds with the profile, without the counters, is linked by GNU ld everywhere.
+    local gcc_ld='gcc_ld="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n "s/^host: //p")/bin/gcc-ld"'
+    local counting="-Cprofile-generate=/pgo-data"
+    [ "$arch" != arm64 ] || counting="$counting -Clink-arg=-fuse-ld=lld -Clink-arg=-B\$gcc_ld"
+    if [ "$what" = engine ]; then
+        # The library of the engine which counts, with its addon, linked by the LTO the library of the release gets
+        # (AM_RELEASE_PGO_LTO, compile_linux.sh), as the server below.
+        built="$gcc_ld \
+            && AM_RELEASE_LTO=$pgo_lto AM_RELEASE_RUSTC_FLAGS=\"$counting\" \
+                cargo build --locked --profile release --target $triple --target-dir /target/$arch/$toolchain/pgo-engine -p am-engine -p am-engine-napi \
+            && $tools \
+            && cp /target/$arch/$toolchain/pgo-engine/$triple/release/libam_engine.so /engine-out/libam_engine.so \
+            && cp /target/$arch/$toolchain/pgo-engine/$triple/release/libam_engine_napi.so /engine-out/am_engine.node \
+            && cp /target/$arch/$toolchain/tools/$triple/dist/am_tools /engine-out/"
+        say "linux-$arch : the library of the engine which counts what it runs"
+    else
+        # The server which counts (the one of the agents too : any server of these sources would do, this one is built),
+        # linked by the LTO the server of the release gets (AM_RELEASE_PGO_LTO, compile_linux.sh). What it counts is the
+        # same either way : each crate is given its counters when it is compiled, before any LTO (cargo compiles them
+        # alike for both), so the program of the other LTO, which cargo takes for fresh in the same folder, counts the same.
+        built="$gcc_ld \
+            && AM_RELEASE_LTO=$pgo_lto AM_RELEASE_RUSTC_FLAGS=\"$counting\" \
+                cargo build --locked --profile release --target $triple --target-dir /target/$arch/$toolchain/pgo-server -p api-maker-be --bin api_maker_be \
+            && $tools \
+            && cp /target/$arch/$toolchain/pgo-server/$triple/release/api_maker_be /target/$arch/$toolchain/tools/$triple/dist/am_tools /bin-out/"
+    fi
     if [ "$what" = agents ]; then
         # In a folder of their flags ; the builds of other flags never serve again.
         libs="/target/$arch/$toolchain/pgo-libs-$(flags_folder "$agents_flags")"
@@ -355,24 +461,41 @@ linux() {
                 --target-dir $libs -p am-napi -p am-ffi \
             && cp $libs/$triple/release/libam_napi.so $libs/$triple/release/libam_ffi.so /libs-out/"
         say "linux-$arch : the server and the agent libraries which count what they run"
-    else
+    elif [ "$what" = server ]; then
         say "linux-$arch : the server which counts what it runs"
     fi
     docker run --rm --init --memory="$memory" -e CARGO_BUILD_JOBS="$jobs" \
         -e RUSTC_WRAPPER=/src/scripts/release/lto_places.pl -e AM_RELEASE_RUSTC_FLAGS=-Cprofile-generate=/pgo-data \
         -v "$copy:/src:ro" -w /src -v "$registry:/usr/local/cargo/registry" -v "$volume:/target/$arch" \
-        -v "$run/bin:/bin-out" -v "$run/libs:/libs-out" "$image" bash -c "$built"
+        -v "$run/bin:/bin-out" -v "$run/libs:/libs-out" -v "$run/engine:/engine-out" "$image" bash -c "$built"
     # A training which fails is made once more, on a server and databases started afresh : under the emulation of amd64
     # (linux-x64 on a Mac) the custom APIs of a run now and then answered no request well (2026-11-22, 0 good of 66631 ;
     # the same sources passed when trained again). Each try counts into folders of its own : what a failed try counted is
     # no profile, and a folder made again at the same place would hand the containers its files (see above).
     # The server and the agent libraries are trained on the store of API Maker's own data, on databases started afresh.
+    # The library of the engine on its project of Supabase, whose own data is SQLite inside it.
     local stores=(sqlite) store try trained
+    [ "$what" != engine ] || stores=(project)
     for store in "${stores[@]}"; do
         trained=""
         for try in 1 2; do
             say "linux-$arch : its runs on $store (try $try)"
             mkdir -p "$run/profiles.$store.$try" "$run/agents.$store.$try"
+            if [ "$what" = engine ]; then
+                # The app : Node.js with the library which counts, on the project of the training. What it counts goes to
+                # /pgo-data when the app ends ; what the engine logs, to .run/app.log of the project.
+                if services_up engine && write_project "$run/project.$try" && docker run --rm --init --platform "linux/$machine" \
+                    --name "$server" --network "$network" -v "$run/engine:/engine:ro" -v "$copy/clients/js/src:/client:ro" \
+                    -v "$copy/tools/bench:/bench:ro" -v "$run/project.$try:/work" -v "$run/profiles.$store.$try:/pgo-data" \
+                    -e AM_ENGINE_LIBRARY=/engine/libam_engine.so -e AM_ENGINE_ADDON=/engine/am_engine.node \
+                    -e PGO_CLIENT=/client/library.js -e PGO_SECONDS="$seconds" \
+                    "$trainer" node /bench/pgo_train_engine.mjs /work/api_maker; then
+                    trained=yes
+                    break
+                fi
+                echo "linux-$arch : the training of the library of the engine failed (try $try) ; the log of the engine : $run/project.$try/api_maker/.run/app.log" >&2
+                continue
+            fi
             services_up
             write_env "$run/root.$store.$try" "$store" "$mongo:27017" "$redis_internal" 6379 "$redis_external" 6379
             # What the server counts goes to /pgo-data : for the agents that is no profile of anything, the folder of the
@@ -393,6 +516,16 @@ linux() {
             docker stop -t 60 "$server" >/dev/null 2>&1 || true
         done
         [ -n "$trained" ] || return 1
+        if [ "$what" = engine ]; then
+            # The library and its addon, each in a file of its own.
+            files="$(find "$run/profiles.$store.$try" -maxdepth 1 -name '*.profraw' | wc -l | tr -d ' ')"
+            if [ "$files" -lt 2 ]; then
+                echo "the library of the engine and its addon wrote $files files of counts, not one each : did the app end as it should ? (the log of the engine : $run/project.$try/api_maker/.run/app.log)" >&2
+                return 1
+            fi
+            mounted+=(-v "$run/profiles.$store.$try:/counted/$store:ro")
+            continue
+        fi
         docker logs "$server" >"$run/server.$store.log" 2>&1 || true
         # It writes what it counted when it ends ; its runners are killed with it, theirs is written already.
         docker stop -t 60 "$server" >/dev/null
@@ -404,16 +537,16 @@ linux() {
             mounted+=(-v "$run/agents.$store.$try:/counted/$store:ro")
         fi
     done
-    if [ "$what" = server ]; then
-        say "linux-$arch : its profile, of its runs on ${stores[*]}"
-    else
-        say "linux-$arch : the profile of the agent libraries"
-    fi
+    case "$what" in
+        server) say "linux-$arch : its profile, of its runs on ${stores[*]}" ;;
+        agents) say "linux-$arch : the profile of the agent libraries" ;;
+        engine) say "linux-$arch : the profile of the library of the engine" ;;
+    esac
     # Merged where the release reads it, with the print of the sources it was made of.
     docker run --rm "${mounted[@]}" -v "$volume:/target/$arch" -e STAMP="$stamp" "$image" bash -c "
         set -e
         profdata=\"\$(echo \"\$(rustc --print sysroot)\"/lib/rustlib/*/bin/llvm-profdata)\"
-        if [ $what = agents ]; then
+        if [ $what != server ]; then
             for raw in /counted/*/*.profraw; do echo \"\$raw :\"; \"\$profdata\" show \"\$raw\" | grep -E 'Total functions|Maximum function count'; done
         fi
         mkdir -p /target/$arch/$toolchain/pgo

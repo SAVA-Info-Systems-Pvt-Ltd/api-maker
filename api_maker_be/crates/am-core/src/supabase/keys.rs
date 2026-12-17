@@ -258,7 +258,9 @@ impl ProjectKeys {
     }
 
     /// Checks a JWT : HS256 with the JWT secret, ES256 with the signing keys, and a token of an issuer of
-    /// `[auth.third_party]` with the keys it publishes. What PostgREST, Storage, Realtime and the functions take.
+    /// `[auth.third_party]` with the keys it publishes ; `exp` without leeway. What Realtime and API Maker's own APIs
+    /// take : `/rest/v1`, `/graphql/v1`, Storage and the functions check a token as their service does
+    /// ([`super::tokens`]), PostgREST with 30 seconds of leeway.
     ///
     /// # Errors
     ///

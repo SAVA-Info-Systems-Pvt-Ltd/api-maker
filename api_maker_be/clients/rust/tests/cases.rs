@@ -6,7 +6,7 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
-use api_maker_client::{Options, attach, describe, engine_command, engine_url, is_local};
+use api_maker_client::{Options, attach, describe, engine_command, is_local, local_folder};
 use serde_json::Value;
 
 fn cases() -> Value {
@@ -49,10 +49,8 @@ fn every_decision_of_the_spec() {
 }
 
 fn engine_urls(cases: &Value) {
-    let printed = cases["description"]["printed"].as_str().unwrap();
-    let api = cases["description"]["api"].as_str().unwrap();
     let start = std::env::current_dir().unwrap();
-    for case in cases["engineUrl"].as_array().unwrap() {
+    for case in cases["localFolder"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let root = tempfile::tempdir().unwrap();
         // <root> is the temporary folder of the case : a folder named by its full path.
@@ -66,16 +64,8 @@ fn engine_urls(cases: &Value) {
             std::fs::create_dir_all(folder).unwrap();
             std::fs::write(folder.join("config.toml"), "[project]\nname = \"demo\"\n").unwrap();
         }
-        let program = root.path().join("api_maker_be");
-        let script = format!(
-            "#!/bin/sh\necho \"$*\" > \"{}/called\"\nprintf '%s' '{}'\n",
-            root.path().display(),
-            printed.replace('\'', "'\\''")
-        );
-        executable(&program, &script);
         // SAFETY of the test : the parts which change the environment run one by one, in one test.
         unsafe {
-            std::env::set_var("AM_ENGINE_PATH", &program);
             std::env::remove_var("API_MAKER");
             std::env::remove_var("API_MAKER_PROJECT");
             for (key, value) in case["env"].as_object().unwrap() {
@@ -84,23 +74,21 @@ fn engine_urls(cases: &Value) {
         }
         std::env::set_current_dir(root.path()).unwrap();
         let text = |name: &str| case["options"].get(name).and_then(Value::as_str).map(rooted);
-        let got =
-            engine_url(case["url"].as_str().unwrap(), &Options { engine: text("engine"), project: text("project") })
-                .unwrap();
-        let called = std::fs::read_to_string(root.path().join("called")).unwrap_or_default();
-        if case["attaches"].as_bool().unwrap() {
-            assert_eq!(got, api, "{name}");
+        let got = local_folder(
+            case["url"].as_str().unwrap(),
+            &Options { engine: text("engine"), project: text("project"), listen: false },
+        );
+        if case["inProcess"].as_bool().unwrap() {
             let folder = std::fs::canonicalize(folder.unwrap()).unwrap();
-            assert_eq!(called.trim(), format!("project attach --json --dir={}", folder.display()), "{name}");
+            assert_eq!(got, Some(folder), "{name}");
         } else {
-            assert_eq!(got, case["url"].as_str().unwrap(), "{name}");
-            assert!(called.is_empty(), "{name} : nothing is started");
+            assert_eq!(got, None, "{name} : the URL as it is");
         }
         std::env::set_current_dir(&start).unwrap();
     }
     // SAFETY of the test : as above.
     unsafe {
-        for name in ["AM_ENGINE_PATH", "API_MAKER", "API_MAKER_PROJECT"] {
+        for name in ["API_MAKER", "API_MAKER_PROJECT"] {
             std::env::remove_var(name);
         }
     }
@@ -132,7 +120,10 @@ fn engine_commands(cases: &Value) {
                 let said = got.unwrap_err().to_string();
                 assert!(said.contains("engine is not found") && said.contains("AM_ENGINE_PATH"), "{name} : {said}");
                 // The engine package of names.json (clients/names.py writes src/names.rs) : how the person adds it.
-                assert!(said.contains(&format!("npm install {}", api_maker_client::names::ENGINE_PACKAGE)), "{name} : {said}");
+                assert!(
+                    said.contains(&format!("npm install {}", api_maker_client::names::ENGINE_PACKAGE)),
+                    "{name} : {said}"
+                );
             }
             command => {
                 let path = path.display().to_string();

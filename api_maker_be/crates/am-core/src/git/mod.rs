@@ -293,6 +293,21 @@ pub async fn rendered(
     admin: &Document,
     items: &BTreeSet<SyncType>,
 ) -> Result<Document, Thrown> {
+    Ok(files::serialized(&written(app, user, admin, items).await?.fs))
+}
+
+/// [`rendered`], as the writer leaves it : every file by its path in [`Writer::fs`] (`/repo/src/…`), and what each one
+/// was written from in [`Writer::status`] (the row of an item : `itemObjectIdMain`).
+///
+/// # Errors
+///
+/// What a writer throws.
+pub async fn written<'a>(
+    app: &'a Arc<App>,
+    user: &Document,
+    admin: &Document,
+    items: &BTreeSet<SyncType>,
+) -> Result<Writer<'a>, Thrown> {
     let mut writer = Writer {
         app,
         fs: memfs::MemFs::new(),
@@ -305,7 +320,7 @@ pub async fn rendered(
     writer.old_admin_user = Some(Bson::Document(write::json_copy(&writer.admin)));
     remove_previous(&mut writer, items);
     write_parts(&mut writer, items).await?;
-    Ok(files::serialized(&writer.fs))
+    Ok(writer)
 }
 
 /// The files of an account for its local client (`getAllDataForLocalClient`) : the repository with every item

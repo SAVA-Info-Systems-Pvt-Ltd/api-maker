@@ -120,12 +120,8 @@ final class EngineTest extends TestCase
 
     public function testEveryDecisionOfTheSpec(): void
     {
-        if (PHP_OS_FAMILY === 'Windows') {
-            $this->markTestSkipped('the fake engine is a shell script');
-        }
         $cases = self::cases();
-        $printed = $cases['description']['printed'];
-        foreach ($cases['engineUrl'] as $case) {
+        foreach ($cases['localFolder'] as $case) {
             $name = $case['name'];
             $root = $this->root();
             $folder = $case['folder'] === true ? "$root/api_maker" : (is_string($case['folder']) ? "$root/{$case['folder']}" : null);
@@ -133,23 +129,49 @@ final class EngineTest extends TestCase
                 self::project($folder);
             }
             $rooted = static fn (string $value): string => str_replace('<root>', $root, $value);
-            putenv('AM_ENGINE_PATH=' . self::fakeEngine($root, $printed));
-            putenv('API_MAKER');
-            putenv('API_MAKER_PROJECT');
-            foreach ($case['env'] as $variable => $value) {
-                putenv("$variable=" . $rooted($value));
-            }
-            chdir($root);
-            $got = Engine::engineUrl($case['url'], array_map($rooted, $case['options']));
-            $called = self::called($root);
-            if ($case['attaches']) {
-                $this->assertSame($cases['description']['api'], $got, "$name : the engine's address");
-                $this->assertSame('project attach --json --dir=' . realpath((string) $folder), $called, $name);
+            $variables = array_map($rooted, $case['env']);
+            $read = static fn (string $variable): ?string => $variables[$variable] ?? null;
+            $got = Engine::localFolder($case['url'], array_map($rooted, $case['options']) + ['cwd' => $root], $read);
+            if ($case['inProcess']) {
+                $this->assertSame(realpath((string) $folder), $got, "$name : the engine of the folder in the process");
             } else {
-                $this->assertSame($case['url'], $got, "$name : the URL as it is");
-                $this->assertSame('', $called, "$name : nothing is started");
+                $this->assertNull($got, "$name : the URL as it is");
             }
         }
+    }
+
+    public function testTheLibraryIsFoundInItsOrder(): void
+    {
+        $root = $this->root();
+        $file = Engine::libraryFile();
+        $read = static fn (array $variables): \Closure => static fn (string $name): ?string => $variables[$name] ?? null;
+        try {
+            Engine::libraryPath($read(['AM_ENGINE_LIBRARY' => "$root/nowhere/$file"]), $root);
+            $this->fail('a library which is not there is an error');
+        } catch (RuntimeException $none) {
+            $this->assertStringContainsString("AM_ENGINE_LIBRARY names $root/nowhere/$file", $none->getMessage());
+        }
+        try {
+            Engine::libraryPath($read(['PATH' => "$root/bin"]), "$root/app");
+            $this->fail('no library is an error');
+        } catch (RuntimeException $none) {
+            $this->assertStringContainsString('npm install ' . Names::ENGINE_PACKAGE, $none->getMessage());
+            $this->assertStringContainsString('AM_ENGINE_LIBRARY', $none->getMessage());
+        }
+        // The npm package of the engine for this machine, in node_modules of the app or of a folder above it.
+        $package = "$root/node_modules/" . Names::ENGINE_PACKAGE . '-' . Engine::platformKey();
+        mkdir($package, 0755, true);
+        mkdir("$root/app");
+        file_put_contents("$package/$file", '');
+        $this->assertSame(realpath("$package/$file"), realpath(Engine::libraryPath($read(['PATH' => "$root/bin"]), "$root/app")));
+        // Next to api_maker_be on the PATH, before the package ; next to AM_ENGINE_PATH before both.
+        self::executable("$root/bin/" . (PHP_OS_FAMILY === 'Windows' ? 'api_maker_be.exe' : 'api_maker_be'), "#!/bin/sh\nexit 0\n");
+        file_put_contents("$root/bin/$file", '');
+        $this->assertSame(realpath("$root/bin/$file"), realpath(Engine::libraryPath($read(['PATH' => "$root/bin"]), "$root/app")));
+        self::executable("$root/named/api_maker_be", "#!/bin/sh\nexit 0\n");
+        file_put_contents("$root/named/$file", '');
+        $this->assertSame(realpath("$root/named/$file"), realpath(Engine::libraryPath($read(['PATH' => "$root/bin", 'AM_ENGINE_PATH' => "$root/named/api_maker_be"]), "$root/app")));
+        $this->assertSame(realpath("$package/$file"), realpath(Engine::libraryPath($read(['AM_ENGINE_LIBRARY' => "$package/$file", 'PATH' => "$root/bin"]), "$root/app")));
     }
 
     public function testTheEngineIsFoundInItsOrder(): void

@@ -1,10 +1,12 @@
-// Keep your Supabase client of .NET, and run your project on the API Maker engine of your app's api_maker/ folder.
+// Keep your Supabase client of .NET, and run your project on the API Maker engine of your app's api_maker/ folder,
+// inside the app's own process.
 //
 //     var supabase = ApiMakerClient.Create(Environment.GetEnvironmentVariable("SUPABASE_URL")!, Environment.GetEnvironmentVariable("SUPABASE_ANON_KEY")!);
 //     await supabase.InitializeAsync();
 //
-// For a local URL, the engine of ./api_maker is attached first (started when it does not run) and its address is given
-// to the client ; API_MAKER=off gives the URL as it is. The rules are the ones of every adapter (clients/spec).
+// For a local URL, the engine of ./api_maker runs inside this process (ApiMakerEngine.Open) : the client's requests and
+// Realtime's socket reach it through the library of the engine (libam_engine), never over HTTP. A URL of another
+// machine is plain HTTP, and API_MAKER=off is plain Supabase. The rules are the ones of every client (clients/spec).
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -14,10 +16,11 @@ namespace ApiMaker;
 /// <summary>Where the engine comes from, when the defaults do not fit.</summary>
 /// <param name="Engine">"auto" (the default), "local", "remote" or "off".</param>
 /// <param name="Project">The api_maker folder (default ./api_maker, or API_MAKER_PROJECT).</param>
-public sealed record ApiMakerOptions(string Engine = "auto", string? Project = null);
+/// <param name="Listen">The ports of the project open too, when its engine runs in this process (its APIs for browsers, the admin panel) : one process of a machine may.</param>
+public sealed record ApiMakerOptions(string Engine = "auto", string? Project = null, bool Listen = false);
 
-/// <summary>The engine of a project, from .NET : found, attached, described by its .run/engine.json.</summary>
-public static class ApiMakerEngine
+/// <summary>The engine of a project, from .NET : the one of the folder inside this process (Library.cs), and the program of the engine (its verbs, attached as a process of its own for an app which wants it apart).</summary>
+public sealed partial class ApiMakerEngine
 {
     /// <summary>Whether a URL is one of this machine, where an engine next to the app answers.</summary>
     public static bool IsLocal(string url)
@@ -83,22 +86,29 @@ public static class ApiMakerEngine
         return Describe(printed);
     }
 
-    /// <summary>The URL a Supabase client of the app is given : the engine of the folder's address when the mode and the URL say so, the URL as it is otherwise.</summary>
-    public static string EngineUrl(string supabaseUrl, ApiMakerOptions? options = null)
+    /// <summary>Where the app's Supabase client goes : the api_maker folder whose engine runs in this process (a local URL, or "local"), or null when it goes to the URL (a URL of another machine, "remote", "off", API_MAKER=off, no api_maker folder).</summary>
+    public static string? LocalFolder(string supabaseUrl, ApiMakerOptions? options = null)
     {
         options ??= new ApiMakerOptions();
         var mode = Environment.GetEnvironmentVariable("API_MAKER") == "off" ? "off" : options.Engine;
-        if (mode is "off" or "remote") return supabaseUrl;
+        if (mode is "off" or "remote") return null;
         var folder = ProjectFolder(options.Project);
-        if (folder == null || (mode == "auto" && !IsLocal(supabaseUrl))) return supabaseUrl;
-        var engine = Attach(folder);
-        return engine.TryGetProperty("api", out var api) && api.ValueKind == JsonValueKind.String ? api.GetString()! : supabaseUrl;
+        if (folder == null || (mode == "auto" && !IsLocal(supabaseUrl))) return null;
+        return folder;
     }
 }
 
-/// <summary>Supabase's client of .NET, the engine of the project attached first. The keys stay yours.</summary>
+/// <summary>Supabase's client of .NET : for a local URL its requests and Realtime's socket go to the engine of the folder in this process. The keys stay yours : the engine of the project takes the same ones.</summary>
 public static class ApiMakerClient
 {
     public static Supabase.Client Create(string supabaseUrl, string supabaseKey, Supabase.SupabaseOptions? options = null, ApiMakerOptions? apiMaker = null)
-        => new(ApiMakerEngine.EngineUrl(supabaseUrl, apiMaker), supabaseKey, options);
+    {
+        var folder = ApiMakerEngine.LocalFolder(supabaseUrl, apiMaker);
+        if (folder == null) return new Supabase.Client(supabaseUrl, supabaseKey, options);
+        var engine = ApiMakerEngine.Open(folder, new ApiMakerEngineOptions(Listen: apiMaker?.Listen ?? false));
+        options ??= new Supabase.SupabaseOptions();
+        options.HttpClient = engine.HttpClient();
+        options.WebSocketFactory = engine.WebSocketFactory();
+        return new Supabase.Client(supabaseUrl, supabaseKey, options);
+    }
 }

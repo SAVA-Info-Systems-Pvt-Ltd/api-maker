@@ -15,3 +15,7 @@ export interface Engine {
 }
 /** The running engine of a folder, else one started. */
 export declare function attach(folder: string, env?: NodeJS.ProcessEnv): Engine
+/** How the engine's commands are run : the program AM_ENGINE_PATH names, else the launcher of the engine package. */
+export declare function engineCommand(env?: NodeJS.ProcessEnv): { command: string; prefix: string[] }
+/** The arguments of a project verb, for the command engineCommand gives. */
+export declare function verbArguments(verb: string, args: string[], env?: NodeJS.ProcessEnv): string[]

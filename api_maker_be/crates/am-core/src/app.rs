@@ -557,7 +557,7 @@ fn sandbox_config(settings: &Settings, builds: Arc<dyn am_sandbox::Builds>) -> a
         .map(std::path::PathBuf::from);
     let agent = am_sandbox::agent::Supply {
         named,
-        beside: std::env::current_exe().ok().map(|program| program.with_file_name("am_agent")),
+        beside: crate::program::path().map(|program| program.with_file_name("am_agent")),
         cache: scratch.join("agent"),
         builder: settings.env.get("AM_SANDBOX_AGENT_BUILDER").cloned().unwrap_or_default(),
     };
@@ -572,7 +572,7 @@ fn sandbox_config(settings: &Settings, builds: Arc<dyn am_sandbox::Builds>) -> a
     let mut cores: Vec<std::path::PathBuf> = Vec::new();
     let named = settings.args.get_string("sandboxCore").or_else(|| settings.env.get("AM_SANDBOX_CORE").cloned());
     cores.extend(named.filter(|path| !path.is_empty()).map(std::path::PathBuf::from));
-    if let Ok(program) = std::env::current_exe() {
+    if let Some(program) = crate::program::path() {
         cores.push(program.with_file_name("am_agent.node"));
         // A program built in the folder of its sources : `target/<profile>/api_maker_be`.
         if let Some(target) = program.parent().and_then(std::path::Path::parent) {
@@ -586,7 +586,7 @@ fn sandbox_config(settings: &Settings, builds: Arc<dyn am_sandbox::Builds>) -> a
     let named = settings.args.get_string("nativeCore").or_else(|| settings.env.get("AM_NATIVE_CORE").cloned());
     let named = named.filter(|path| !path.is_empty()).map(std::path::PathBuf::from);
     let native_cores = am_sandbox::native::Cores::new(
-        native_places(named, &cores, std::env::current_exe().ok().as_deref()),
+        native_places(named, &cores, crate::program::path().as_deref()),
         crate::agent::wanted_build(settings),
         scratch.join(format!("server-{port}")).join("cores"),
     );

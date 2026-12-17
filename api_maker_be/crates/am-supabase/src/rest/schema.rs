@@ -5,8 +5,10 @@
 //! Relationships are made as PostgREST makes them : a foreign key is many-to-one from its table, one-to-many from the
 //! table it references, one-to-one when its columns are unique ; a table whose primary key holds the columns of two
 //! foreign keys joins their tables many-to-many. A view takes the relationships of the base columns it shows unchanged
-//! (`resorigtbl`, `resorigcol` of its rule). A function of a row of a table which gives rows of another one is a
-//! relationship too (a computed one).
+//! (`resorigtbl`, `resorigcol` of its rule), followed through the views of the exposed schemas to a table of any
+//! schema : a view relates to a table, to a view, and joins many-to-many with the primary key PostgREST infers for it
+//! (of each table whose whole primary key it shows, the first column showing each column of that key). A function of a
+//! row of a table which gives rows of another one is a relationship too (a computed one).
 //!
 //! The settings of the roles come with it : the time limits Supabase gives `anon` and `authenticated`, and what a project
 //! sets for PostgREST in its database (`ALTER ROLE authenticator SET pgrst.db_aggregates_enabled = 'true'`).
@@ -27,6 +29,12 @@ rels AS (
          CASE WHEN c.relkind IN ('r', 'p') THEN 28 ELSE pg_relation_is_updatable(c.oid::regclass, true) END AS updatable
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'v', 'm', 'f', 'p') AND n.nspname IN (SELECT name FROM schemas)
+),
+bases AS (
+  SELECT DISTINCT d.refobjid AS oid
+  FROM pg_rewrite rw JOIN rels r ON r.oid = rw.ev_class
+  JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = rw.oid AND d.refclassid = 'pg_class'::regclass
+  WHERE r.kind IN ('v', 'm') AND d.refobjid NOT IN (SELECT oid FROM rels)
 )
 SELECT json_build_object(
   'tables', (SELECT coalesce(json_agg(json_build_object(
@@ -48,8 +56,13 @@ SELECT json_build_object(
       'foreign_table', CASE WHEN con.contype = 'f' THEN con.confrelid::int8 END,
       'foreign_columns', (SELECT json_agg(a.attname ORDER BY k.o) FROM unnest(con.confkey) WITH ORDINALITY k(n, o)
                   JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.n)) ORDER BY con.conname), '[]')
-    FROM pg_constraint con JOIN rels r ON r.oid = con.conrelid
-    WHERE con.contype IN ('p', 'u', 'f')),
+    FROM pg_constraint con
+    WHERE con.contype IN ('p', 'u', 'f')
+      AND (con.conrelid IN (SELECT oid FROM rels) OR con.conrelid IN (SELECT oid FROM bases))),
+  'hidden', (SELECT coalesce(json_agg(json_build_object('oid', b.oid::int8,
+      'columns', (SELECT coalesce(json_agg(json_build_object('name', a.attname, 'position', a.attnum) ORDER BY a.attnum), '[]')
+                  FROM pg_attribute a WHERE a.attrelid = b.oid AND a.attnum > 0 AND NOT a.attisdropped)) ORDER BY b.oid), '[]')
+    FROM bases b),
   'views', (SELECT coalesce(json_agg(json_build_object('view', rw.ev_class::int8, 'rule', rw.ev_action::text)), '[]')
     FROM pg_rewrite rw JOIN rels r ON r.oid = rw.ev_class WHERE r.kind IN ('v', 'm') AND rw.rulename = '_RETURN'),
   'functions', (SELECT coalesce(json_agg(json_build_object(
@@ -148,8 +161,12 @@ pub struct Column {
     pub generated: Generated,
     /// Its comment.
     pub comment: Option<String>,
-    /// For a column of a view : the column of a table it shows unchanged.
+    /// For a column of a view : the column of a table or a view of the exposed schemas it shows unchanged (`gen types`
+    /// reads its nullability).
     pub origin: Option<(i64, String)>,
+    /// For a column of a view : the column it shows unchanged followed through the views of the exposed schemas, to a
+    /// relation of any schema, as PostgREST follows it for the keys and the relationships of views.
+    pub base: Option<(i64, String)>,
 }
 
 /// A table, a view, a materialized view or a foreign table of an exposed schema.
@@ -186,6 +203,40 @@ impl Table {
     #[must_use]
     pub fn column(&self, name: &str) -> Option<&Column> {
         self.columns.iter().find(|column| column.name == name)
+    }
+
+    /// A relation of a schema which is not exposed, which a view reads : its columns' names and numbers alone.
+    fn hidden(relation: &CatalogHidden) -> Self {
+        let columns = relation
+            .columns
+            .iter()
+            .map(|column| Column {
+                name: column.name.clone(),
+                position: column.position,
+                data_type: String::new(),
+                type_oid: 0,
+                not_null: false,
+                default: None,
+                generated: Generated::No,
+                comment: None,
+                origin: None,
+                base: None,
+            })
+            .collect();
+        Self {
+            oid: relation.oid,
+            schema: String::new(),
+            name: String::new(),
+            kind: Kind::Table,
+            rls: false,
+            comment: None,
+            insertable: false,
+            updatable: false,
+            deletable: false,
+            columns,
+            primary_key: Vec::new(),
+            uniques: Vec::new(),
+        }
     }
 }
 
@@ -442,6 +493,9 @@ struct Catalog {
     columns: Vec<CatalogColumn>,
     constraints: Vec<CatalogConstraint>,
     views: Vec<CatalogView>,
+    /// The relations of the schemas which are not exposed that the views of the exposed ones read.
+    #[serde(default)]
+    hidden: Vec<CatalogHidden>,
     functions: Vec<CatalogFunction>,
     types: Vec<CatalogType>,
     #[serde(default)]
@@ -488,6 +542,19 @@ struct CatalogConstraint {
 struct CatalogView {
     view: i64,
     rule: String,
+}
+
+/// A relation of a schema which is not exposed, which a view of an exposed one reads : its columns.
+#[derive(Debug, Deserialize)]
+struct CatalogHidden {
+    oid: i64,
+    columns: Vec<CatalogHiddenColumn>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CatalogHiddenColumn {
+    name: String,
+    position: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -587,36 +654,54 @@ impl SchemaCache {
                 },
                 comment: column.comment,
                 origin: None,
+                base: None,
             });
         }
-        // The columns of the views which show a column of a table unchanged.
-        for view in &catalog.views {
-            let Some(at) = at_of.get(&view.view) else { continue };
-            for (name, origin_table, origin_column) in view_origins(&view.rule) {
-                let found = at_of.get(&origin_table).and_then(|origin| {
-                    tables[*origin]
-                        .columns
-                        .iter()
-                        .find(|column| column.position == origin_column)
-                        .map(|column| column.name.clone())
-                });
-                if let (Some(origin_name), Some(column)) =
-                    (found, tables[*at].columns.iter_mut().find(|column| column.name == name))
-                {
-                    column.origin = Some((origin_table, origin_name));
-                }
+        // The relations of the schemas which are not exposed that the views read : their columns, their keys below. They
+        // serve no request ; their keys and foreign keys are those of the views which show them.
+        let mut hidden: Vec<Table> = catalog.hidden.iter().map(Table::hidden).collect();
+        let hidden_at: BTreeMap<i64, usize> = hidden.iter().enumerate().map(|(at, table)| (table.oid, at)).collect();
+        // The columns of the views which show a column of a table unchanged : followed through the views of the exposed
+        // schemas to the relation they come from, of any schema, as PostgREST follows them.
+        let direct: BTreeMap<i64, Vec<(String, i64, i64)>> =
+            catalog.views.iter().map(|view| (view.view, view_origins(&view.rule))).collect();
+        let name_at = |oid: i64, position: i64| -> Option<String> {
+            let table =
+                at_of.get(&oid).map(|at| &tables[*at]).or_else(|| hidden_at.get(&oid).map(|at| &hidden[*at]))?;
+            table.columns.iter().find(|column| column.position == position).map(|column| column.name.clone())
+        };
+        type Shown = Option<(i64, String)>;
+        let mut origins: Vec<(usize, String, Shown, Shown)> = Vec::new();
+        for (view, entries) in &direct {
+            let Some(at) = at_of.get(view) else { continue };
+            for (name, table, column) in entries {
+                let origin =
+                    at_of.get(table).and_then(|_| name_at(*table, *column)).map(|origin_name| (*table, origin_name));
+                let base = base_of(&direct, &name_at, *table, *column)
+                    .and_then(|(base, position)| name_at(base, position).map(|base_name| (base, base_name)));
+                origins.push((*at, name.clone(), origin, base));
+            }
+        }
+        for (at, name, origin, base) in origins {
+            if let Some(column) = tables[at].columns.iter_mut().find(|column| column.name == name) {
+                column.origin = origin;
+                column.base = base;
             }
         }
         let mut foreign_keys: Vec<ForeignKey> = Vec::new();
         for constraint in &catalog.constraints {
-            let Some(at) = at_of.get(&constraint.table) else { continue };
+            let owner = match (at_of.get(&constraint.table), hidden_at.get(&constraint.table)) {
+                (Some(at), _) => &mut tables[*at],
+                (None, Some(at)) => &mut hidden[*at],
+                (None, None) => continue,
+            };
             let columns = constraint.columns.clone().unwrap_or_default();
             match constraint.kind.as_str() {
                 "p" => {
-                    tables[*at].primary_key.clone_from(&columns);
-                    tables[*at].uniques.insert(0, columns);
+                    owner.primary_key.clone_from(&columns);
+                    owner.uniques.insert(0, columns);
                 }
-                "u" => tables[*at].uniques.push(columns),
+                "u" => owner.uniques.push(columns),
                 "f" => {
                     if let Some(foreign) = constraint.foreign_table {
                         foreign_keys.push((
@@ -630,6 +715,42 @@ impl SchemaCache {
                 }
                 _ => {}
             }
+        }
+        // The primary key of a view, as PostgREST infers it : of each table whose whole primary key the view shows, the
+        // first column which shows each column of that key, in the order of the view's columns.
+        let keys: Vec<(usize, Vec<String>)> = tables
+            .iter()
+            .enumerate()
+            .filter(|(_, view)| view.kind.is_view())
+            .map(|(at, view)| {
+                let mut bases: Vec<i64> =
+                    view.columns.iter().filter_map(|column| column.base.as_ref().map(|(oid, _)| *oid)).collect();
+                bases.sort_unstable();
+                bases.dedup();
+                let mut chosen: Vec<usize> = Vec::new();
+                for base in bases {
+                    let key = at_of
+                        .get(&base)
+                        .map(|base| &tables[*base].primary_key)
+                        .or_else(|| hidden_at.get(&base).map(|base| &hidden[*base].primary_key));
+                    let Some(key) = key.filter(|key| !key.is_empty()) else { continue };
+                    let shown: Option<Vec<usize>> = key
+                        .iter()
+                        .map(|wanted| {
+                            view.columns.iter().position(|column| {
+                                column.base.as_ref().is_some_and(|(oid, name)| *oid == base && name == wanted)
+                            })
+                        })
+                        .collect();
+                    chosen.extend(shown.unwrap_or_default());
+                }
+                chosen.sort_unstable();
+                chosen.dedup();
+                (at, chosen.iter().map(|column| view.columns[*column].name.clone()).collect())
+            })
+            .collect();
+        for (at, key) in keys {
+            tables[at].primary_key = key;
         }
         let types: BTreeMap<i64, Type> = catalog
             .types
@@ -746,7 +867,7 @@ impl SchemaCache {
             types,
             settings: catalog.settings,
         };
-        cache.relationships = relationships_of(&cache, &foreign_keys);
+        cache.relationships = relationships_of(&cache, &foreign_keys, &hidden);
         Ok(cache)
     }
 
@@ -806,6 +927,7 @@ impl SchemaCache {
                 generated: Generated::No,
                 comment: None,
                 origin: None,
+                base: None,
             })
             .collect();
         Some(Table {
@@ -935,13 +1057,23 @@ impl SchemaCache {
 /// A foreign key as the catalog gives it : the table, its name, its columns, the table it references, their columns.
 type ForeignKey = (i64, String, Vec<String>, i64, Vec<String>);
 
-fn relationships_of(cache: &SchemaCache, foreign_keys: &[ForeignKey]) -> Vec<Relationship> {
-    let by_oid: BTreeMap<i64, &Table> = cache.tables.iter().map(|table| (table.oid, table)).collect();
+fn relationships_of(cache: &SchemaCache, foreign_keys: &[ForeignKey], hidden: &[Table]) -> Vec<Relationship> {
+    // A table of the exposed schemas is a side of its foreign keys ; one of another schema is not, its views are.
+    let by_oid: BTreeMap<i64, (&Table, bool)> = cache
+        .tables
+        .iter()
+        .map(|table| (table.oid, (table, true)))
+        .chain(hidden.iter().map(|table| (table.oid, (table, false))))
+        .collect();
     let name_of = |table: &Table| (table.schema.clone(), table.name.clone());
     let mut found: Vec<Relationship> = Vec::new();
     // Each foreign key, then its views : a view which shows the columns of a side unchanged takes that side's place.
     for (table_oid, constraint, columns, foreign_oid, foreign_columns) in foreign_keys {
-        let (Some(table), Some(foreign)) = (by_oid.get(table_oid), by_oid.get(foreign_oid)) else { continue };
+        let (Some((table, table_exposed)), Some((foreign, foreign_exposed))) =
+            (by_oid.get(table_oid), by_oid.get(foreign_oid))
+        else {
+            continue;
+        };
         let pairs: Vec<(String, String)> = columns.iter().cloned().zip(foreign_columns.iter().cloned()).collect();
         let unique = table.uniques.iter().any(|unique| {
             let mut sorted_unique = unique.clone();
@@ -951,14 +1083,11 @@ fn relationships_of(cache: &SchemaCache, foreign_keys: &[ForeignKey]) -> Vec<Rel
             sorted_unique == sorted_columns
         });
         // The sides : the table and the views of its columns, the foreign table and the views of its columns.
-        let sources = sides(cache, table, columns);
-        let targets = sides(cache, foreign, foreign_columns);
+        let sources = sides(cache, table, *table_exposed, columns);
+        let targets = sides(cache, foreign, *foreign_exposed, foreign_columns);
+        // Every pair of sides, a view to a view too, as PostgREST 16.7 relates them.
         for (source, source_columns) in &sources {
             for (target, target_columns) in &targets {
-                // A view to a view is not a relationship PostgREST makes from a foreign key.
-                if source.kind.is_view() && target.kind.is_view() {
-                    continue;
-                }
                 let pairs: Vec<(String, String)> =
                     source_columns.iter().cloned().zip(target_columns.iter().cloned()).collect();
                 found.push(Relationship {
@@ -979,7 +1108,8 @@ fn relationships_of(cache: &SchemaCache, foreign_keys: &[ForeignKey]) -> Vec<Rel
         }
         let _ = pairs;
     }
-    // Many-to-many : a table whose primary key holds the columns of two of its foreign keys.
+    // Many-to-many : a table, or a view with the primary key PostgREST infers for it, whose primary key holds the columns
+    // of two of its foreign keys.
     let many_to_one: Vec<Relationship> = found
         .iter()
         .filter(|relationship| {
@@ -993,9 +1123,6 @@ fn relationships_of(cache: &SchemaCache, foreign_keys: &[ForeignKey]) -> Vec<Rel
                 continue;
             }
             let Some(junction) = cache.table(&first.table.0, &first.table.1) else { continue };
-            if junction.kind.is_view() {
-                continue;
-            }
             let held: Vec<&String> = first.columns.iter().chain(second.columns.iter()).map(|(own, _)| own).collect();
             if !held.iter().all(|column| junction.primary_key.contains(column)) {
                 continue;
@@ -1020,31 +1147,36 @@ fn relationships_of(cache: &SchemaCache, foreign_keys: &[ForeignKey]) -> Vec<Rel
             });
         }
     }
+    // The junctions of one pair of tables by their names, as PostgREST lists them.
     found.sort_by(|a, b| {
-        (&a.table, &a.foreign_table, &a.constraint, a.cardinality_name()).cmp(&(
+        (&a.table, &a.foreign_table, &a.constraint, a.cardinality_name(), a.hint_name()).cmp(&(
             &b.table,
             &b.foreign_table,
             &b.constraint,
             b.cardinality_name(),
+            b.hint_name(),
         ))
     });
     found.dedup();
     found
 }
 
-/// A table with the columns of one side of a foreign key, and every view which shows all those columns unchanged
-/// (with the names it shows them under).
-fn sides<'a>(cache: &'a SchemaCache, table: &'a Table, columns: &[String]) -> Vec<(&'a Table, Vec<String>)> {
-    let mut sides = vec![(table, columns.to_vec())];
+/// A table with the columns of one side of a foreign key (when it is of an exposed schema), and every view which shows
+/// all those columns unchanged (with the names it shows them under).
+fn sides<'a>(
+    cache: &'a SchemaCache,
+    table: &'a Table,
+    exposed: bool,
+    columns: &[String],
+) -> Vec<(&'a Table, Vec<String>)> {
+    let mut sides = if exposed { vec![(table, columns.to_vec())] } else { Vec::new() };
     for view in cache.tables.iter().filter(|view| view.kind.is_view()) {
         let shown: Option<Vec<String>> = columns
             .iter()
             .map(|wanted| {
                 view.columns
                     .iter()
-                    .find(|column| {
-                        column.origin.as_ref().is_some_and(|(oid, name)| *oid == table.oid && name == wanted)
-                    })
+                    .find(|column| column.base.as_ref().is_some_and(|(oid, name)| *oid == table.oid && name == wanted))
                     .map(|column| column.name.clone())
             })
             .collect();
@@ -1053,6 +1185,25 @@ fn sides<'a>(cache: &'a SchemaCache, table: &'a Table, columns: &[String]) -> Ve
         }
     }
     sides
+}
+
+/// The relation and the column number a column shows unchanged : through the views of the exposed schemas (`direct`, the
+/// entries of their rules), to a table, or to a relation of a schema which is not exposed, where PostgREST stops too.
+/// `None` when a view on the way computes it.
+fn base_of(
+    direct: &BTreeMap<i64, Vec<(String, i64, i64)>>,
+    name_at: &impl Fn(i64, i64) -> Option<String>,
+    mut oid: i64,
+    mut position: i64,
+) -> Option<(i64, i64)> {
+    // A view can not read itself : the bound only guards against a catalog which would say so.
+    for _ in 0..64 {
+        let Some(entries) = direct.get(&oid) else { return Some((oid, position)) };
+        let name = name_at(oid, position)?;
+        let (_, table, column) = entries.iter().find(|(shown, _, _)| *shown == name)?;
+        (oid, position) = (*table, *column);
+    }
+    None
 }
 
 /// The columns of a view which show a column of a table unchanged, from the text of its rule (`pg_rewrite.ev_action`) :
@@ -1176,6 +1327,99 @@ pub(crate) mod tests {
              :resorigcol 3 :resjunk false}) :override 0})";
         assert_eq!(view_origins(rule), [("id".to_owned(), 16443, 1), ("project_name".to_owned(), 16420, 3)]);
         assert_eq!(view_origins("nothing"), []);
+    }
+
+    /// The primary keys PostgREST 16.7 inferred for such views (17 Dec 2026), and the relationships of the foreign key of
+    /// a table of a schema which is not exposed, read from a catalog : `items` (1, key `id`), `pairs` (2, key `a, b`), a
+    /// hidden `things` (100, key `id`) and a hidden `notes` (101) whose `item_id` references `items`.
+    #[test]
+    fn a_view_takes_the_primary_key_postgrest_infers() {
+        let table = |oid: i64, name: &str, kind: &str| serde_json::json!({ "oid": oid, "schema": "s", "name": name, "kind": kind, "rls": false, "comment": null, "updatable": 28 });
+        let column = |table: i64, name: &str, position: i64| {
+            serde_json::json!({ "table": table, "name": name, "position": position, "data_type": "integer", "type": 23,
+                "not_null": false, "default": null, "identity": "", "generated": "", "comment": null })
+        };
+        // A rule with the entries PostgreSQL writes : (name, table, column).
+        let rule = |entries: &[(&str, i64, i64)]| {
+            let listed: Vec<String> = entries
+                .iter()
+                .map(|(name, table, column)| {
+                    format!("{{TARGETENTRY :resname {name} :resorigtbl {table} :resorigcol {column} :resjunk false}}")
+                })
+                .collect();
+            format!("({{QUERY :targetList ({}) :override 0}})", listed.join(" "))
+        };
+        let view = |oid: i64, entries: &[(&str, i64, i64)]| serde_json::json!({ "view": oid, "rule": rule(entries) });
+        let key = |table: i64, name: &str, columns: &[&str]| serde_json::json!({ "table": table, "name": name, "kind": "p", "columns": columns, "foreign_table": null, "foreign_columns": null });
+        let catalog = serde_json::json!({
+            "tables": [
+                table(1, "items", "r"), table(2, "pairs", "r"), table(3, "v_pair_full", "v"), table(4, "v_on_view", "v"),
+                table(5, "v_hidden", "v"), table(6, "v_pair_part", "v"), table(7, "v_twice", "v"), table(8, "v_notes", "v"),
+                table(9, "v_items", "v"), table(10, "v_computed", "v")
+            ],
+            "columns": [
+                column(1, "id", 1), column(1, "note", 2), column(2, "a", 1), column(2, "b", 2), column(2, "note", 3),
+                column(3, "b", 1), column(3, "a", 2), column(3, "note", 3), column(4, "a", 1), column(4, "b", 2),
+                column(5, "id", 1), column(5, "n", 2), column(6, "a", 1), column(6, "note", 2),
+                column(7, "first_id", 1), column(7, "second_id", 2), column(8, "id", 1), column(8, "item_id", 2),
+                column(9, "id", 1), column(10, "id", 1)
+            ],
+            "constraints": [
+                key(1, "items_pkey", &["id"]), key(2, "pairs_pkey", &["a", "b"]), key(100, "things_pkey", &["id"]),
+                key(101, "notes_pkey", &["id"]),
+                { "table": 101, "name": "notes_item_id_fkey", "kind": "f", "columns": ["item_id"], "foreign_table": 1, "foreign_columns": ["id"] }
+            ],
+            "views": [
+                view(3, &[("b", 2, 2), ("a", 2, 1), ("note", 2, 3)]),
+                // A view of a view : its entries name the view, which names the table.
+                view(4, &[("a", 3, 2), ("b", 3, 1)]),
+                view(5, &[("id", 100, 1), ("n", 100, 2)]),
+                view(6, &[("a", 2, 1), ("note", 2, 3)]),
+                view(7, &[("first_id", 1, 1), ("second_id", 1, 1)]),
+                view(8, &[("id", 101, 1), ("item_id", 101, 2)]),
+                view(9, &[("id", 1, 1)]),
+                view(10, &[])
+            ],
+            "hidden": [
+                { "oid": 100, "columns": [{ "name": "id", "position": 1 }, { "name": "n", "position": 2 }] },
+                { "oid": 101, "columns": [{ "name": "id", "position": 1 }, { "name": "item_id", "position": 2 }] }
+            ],
+            "functions": [], "types": []
+        });
+        let cache = SchemaCache::from_catalog(&catalog.to_string(), &["s".to_owned()]).expect("read");
+        let key_of = |name: &str| cache.table("s", name).map(|table| table.primary_key.clone()).unwrap_or_default();
+        assert_eq!(key_of("v_pair_full"), ["b", "a"], "the order of the view");
+        assert_eq!(key_of("v_on_view"), ["a", "b"], "through the view it reads");
+        assert_eq!(key_of("v_hidden"), ["id"], "of a table of a schema which is not exposed");
+        assert!(key_of("v_pair_part").is_empty(), "a part of a key is none");
+        assert_eq!(key_of("v_twice"), ["first_id"], "the first column which shows it");
+        assert!(key_of("v_computed").is_empty());
+        assert_eq!(key_of("items"), ["id"], "a table keeps its own");
+        // `gen types` reads the column a view shows as such (here a view's) ; the keys and the relationships follow it to
+        // the table.
+        let shown = cache.table("s", "v_on_view").and_then(|view| view.column("a")).expect("a column");
+        assert_eq!((shown.origin.clone(), shown.base.clone()), (Some((3, "a".to_owned())), Some((2, "a".to_owned()))));
+        let hidden = cache.table("s", "v_hidden").and_then(|view| view.column("id")).expect("a column");
+        assert_eq!((hidden.origin.clone(), hidden.base.clone()), (None, Some((100, "id".to_owned()))));
+        // The foreign key of a hidden table relates its views : to the table it references, and to a view of it.
+        let related: Vec<(String, &str)> = cache
+            .relationships_from("s", "v_notes")
+            .map(|found| (found.foreign_table.1.clone(), found.cardinality_name()))
+            .collect();
+        // `v_twice` shows `items.id` too : it is a side of the foreign key, by its first column showing it.
+        assert_eq!(
+            related,
+            [
+                ("items".to_owned(), "many-to-one"),
+                ("v_items".to_owned(), "many-to-one"),
+                ("v_twice".to_owned(), "many-to-one")
+            ]
+        );
+        assert!(cache.table("s", "things").is_none(), "a hidden table serves no request");
+        assert!(
+            cache.relationships.iter().all(|found| !found.table.1.is_empty() && !found.foreign_table.1.is_empty()),
+            "a hidden table is a side of no relationship, its views are"
+        );
     }
 
     /// The catalog of a database whose only exposed schema is `pgmq_public`, as Supabase Queues make it : its

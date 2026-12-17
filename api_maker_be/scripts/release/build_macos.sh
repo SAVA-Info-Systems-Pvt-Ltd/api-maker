@@ -7,6 +7,11 @@
 #   libam_napi.dylib, libam_ffi.dylib
 #                       the core of API Maker as the library the runners of Node.js and Bun load, for code which runs on
 #                       the Mac itself (runOnNativeProcess) : the server finds them next to itself under these names
+#   libam_engine.dylib, am_engine.node
+#                       API Maker as a library of an app : the whole engine of an app's api_maker/ folder, which the
+#                       clients of every language load into the app's own process (crate am-engine), and the addon of
+#                       Node-API the client of JavaScript reaches it through (am-engine-napi). The clients look for them
+#                       next to the server
 #   admin-panel/, VERSION, README.md
 #
 # The sandboxes of a Mac are Linux containers : their agent (am_agent) and their libraries are the ones of the sandbox
@@ -22,13 +27,14 @@
 # and into <logs> (default : <out>/logs) what each build printed, with its timings (cargo --timings).
 #
 # Compiled on this Mac (the Xcode command line tools, the rustup targets aarch64-apple-darwin and x86_64-apple-darwin),
-# every architecture at once, and for each the server, the agent libraries and am_tools side by side : three cargo
-# builds, each in its folder of AM_RELEASE_MAC_TARGET_DIR (default darwin/ of the release cache, scripts/release/cache.sh
-# : never target/debug, which a development server runs from). They share no compiled crate anyway (see compile_linux.sh). AM_RELEASE_MAC_JOBS
+# every architecture at once, and for each the server, the agent libraries, am_tools and the library of the engine side
+# by side : four cargo builds, each in its folder of AM_RELEASE_MAC_TARGET_DIR (default darwin/ of the release cache,
+# scripts/release/cache.sh : never target/debug, which a development server runs from). They share no compiled crate
+# anyway (see compile_linux.sh). AM_RELEASE_MAC_JOBS
 # (8) compilations at a time in all, AM_RELEASE_MAC_LTO_PLACES (2) fat LTO links or compilations of am-core at a time :
-# each takes gigabytes. Each processor is packed as soon as its three builds ended. With --sequential (release.sh
-# --sequential) one after the other instead : the server, the libraries, am_tools, then the package, of each processor
-# in turn.
+# each takes gigabytes. Each processor is packed as soon as its four builds ended. With --sequential (release.sh
+# --sequential) one after the other instead : the server, the libraries, am_tools, the library of the engine, then the
+# package, of each processor in turn.
 #
 # No profile of the runs (profile-guided optimization) : only the servers of Linux and their agent libraries, which run
 # in production, are built with one (scripts/release/build.sh, pgo.sh).
@@ -80,6 +86,9 @@ trap 'exit 143' TERM
 
 # The agent libraries for code which runs on the Mac, as cargo names them : the server looks for these names.
 cores="libam_napi.dylib libam_ffi.dylib"
+# API Maker as a library of an app, and the addon of Node-API to it, under the names the clients look for next to the
+# server (the addon is the library cargo names after am-engine-napi).
+engine_files="libam_engine.dylib am_engine.node"
 
 triple_of() {
     case "$1" in
@@ -105,7 +114,7 @@ run_step rust-targets "$logs/darwin-targets.log" add_targets || exit 1
 clear_other_toolchains "$target_dir" "$toolchain"
 mkdir -p "$base"
 # The cargo processes which run at once : one, one after the other.
-cargos=$(($(echo ${arches//,/ } | wc -w) * 3))
+cargos=$(($(echo ${arches//,/ } | wc -w) * 4))
 [ "$sequential" = 0 ] || cargos=1
 start_jobserver "$base" "${AM_RELEASE_MAC_JOBS:-8}" "$cargos"
 export RUSTC_WRAPPER="$root/scripts/release/lto_places.pl" AM_RELEASE_LTO_LOCKS="$base/lto-places" \
@@ -145,9 +154,11 @@ package() {
     cp "$base/$arch-server/$triple/$profile/api_maker_be" "$package/api_maker_be"
     cp "$base/$arch-tools/$triple/$profile/am_tools" "$package/am_tools"
     for library in $cores; do cp "$base/$arch-libs/$triple/$profile/$library" "$package/$library"; done
+    cp "$base/$arch-engine/$triple/$profile/libam_engine.dylib" "$package/libam_engine.dylib"
+    cp "$base/$arch-engine/$triple/$profile/libam_engine_napi.dylib" "$package/am_engine.node"
     # Each file for this processor, signed as the linker signs it (macOS runs no program of Apple silicon without a
     # signature), and the server and am_tools start : they say their version.
-    for file in api_maker_be am_tools $cores; do
+    for file in api_maker_be am_tools $cores $engine_files; do
         lipo -archs "$package/$file" | grep -qx "$machine" || { echo "$file is not built for $machine : $(lipo -archs "$package/$file")" >&2; exit 1; }
         codesign --verify "$package/$file" 2>/dev/null || codesign --force --sign - "$package/$file"
     done
@@ -169,18 +180,18 @@ package() {
     echo "$version" >"$package/VERSION"
     cp "$readme" "$package/README.md"
     chmod 755 "$package/api_maker_be" "$package/am_tools"
-    for library in $cores; do chmod 755 "$package/$library"; done
+    for library in $cores $engine_files; do chmod 755 "$package/$library"; done
     cat >"$package/package.json" <<EOF
 {
     "name": "@sava-info-systems/api-maker-darwin-$arch",
     "version": "$version",
-    "description": "API Maker v4 for macOS ($arch) : the server, its tools, the agents for code which runs on the Mac, and the admin panel ; its sandboxes run in Docker with the agents of @sava-info-systems/api-maker-sandbox-linux-$arch. Installed by @sava-info-systems/api-maker.",
+    "description": "API Maker v4 for macOS ($arch) : the server, its tools, the agents for code which runs on the Mac, the engine as a library of an app, and the admin panel ; its sandboxes run in Docker with the agents of @sava-info-systems/api-maker-sandbox-linux-$arch. Installed by @sava-info-systems/api-maker.",
     "homepage": "https://apimaker.dev",
     "author": "SAVA INFO SYSTEMS PRIVATE LIMITED",
     "license": "Apache-2.0",
     "os": ["darwin"],
     "cpu": ["$arch"],
-    "files": ["api_maker_be", "am_tools", "libam_napi.dylib", "libam_ffi.dylib", "admin-panel", "VERSION", "README.md"],
+    "files": ["api_maker_be", "am_tools", "libam_napi.dylib", "libam_ffi.dylib", "libam_engine.dylib", "am_engine.node", "admin-panel", "VERSION", "README.md"],
     "publishConfig": { "access": "public" }
 }
 EOF
@@ -217,8 +228,11 @@ for arch in ${arches//,/ }; do
         compile "$arch" libs --profile "$profile" --target "$triple" -p am-napi -p am-ffi
     job "darwin-$arch am_tools" "$logs/darwin-$arch-am_tools.log" \
         compile "$arch" tools --profile "$profile" --target "$triple" -p am-tools --bin am_tools
-    # Packed as soon as the three are built, while the other processor still compiles.
-    job --after="darwin-$arch server,darwin-$arch libraries,darwin-$arch am_tools" --waits "darwin-$arch package" \
-        "$logs/darwin-$arch-package.log" package "$arch"
+    # API Maker as a library of an app, with the addon of Node-API to it : a build of their own, as the libraries.
+    job "darwin-$arch engine" "$logs/darwin-$arch-engine.log" \
+        compile "$arch" engine --profile "$profile" --target "$triple" -p am-engine -p am-engine-napi
+    # Packed as soon as the four are built, while the other processor still compiles.
+    job --after="darwin-$arch server,darwin-$arch libraries,darwin-$arch am_tools,darwin-$arch engine" --waits \
+        "darwin-$arch package" "$logs/darwin-$arch-package.log" package "$arch"
 done
 wait_jobs

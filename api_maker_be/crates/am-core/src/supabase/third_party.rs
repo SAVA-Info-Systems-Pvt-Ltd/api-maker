@@ -1,8 +1,9 @@
 //! The tokens of other services the endpoints take besides the project's own (`[auth.third_party]`) : Firebase, Auth0,
 //! AWS Cognito, Clerk, WorkOS, and issuers of OpenID Connect of one's own. The Supabase CLI gives PostgREST, Storage,
 //! Realtime and the functions the keys these issuers publish ; Auth takes only the project's own tokens. Here a token is
-//! taken when its `iss` is one of these issuers, a key that issuer publishes signed it, and it has not expired. Its
-//! `role` claim is its role, `anon` when it has none, as PostgREST decides.
+//! taken when its `iss` is one of these issuers, a key that issuer publishes signed it, and it has not expired : with the
+//! leeway of the service which checks it, as for the project's own tokens ([`super::tokens`] : PostgREST gives `exp` 30
+//! seconds). Its `role` claim is its role, `anon` when it has none, as PostgREST decides.
 //!
 //! The keys are read when the project starts, then every hour, and once more (not more than once a minute) for a key id
 //! the issuer did not publish yet : one which rotated its keys since.

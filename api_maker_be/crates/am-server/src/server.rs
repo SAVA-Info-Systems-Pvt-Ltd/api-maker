@@ -66,6 +66,9 @@ pub struct Server {
     listener: TcpListener,
     /// Says when to stop : every open connection holds a receiver.
     stop: watch::Sender<bool>,
+    /// The memory the kernel gives the TCP connections of the machine is kept for this server's ([`crate::tcp_memory`]) :
+    /// not for the private port of an engine an app loaded, which a handful of processes of the app reach.
+    keeps_tcp_memory: bool,
 }
 
 /// A listening socket bound with the rules of the server : every address (IPv6, and IPv4 through it), the address
@@ -125,10 +128,22 @@ impl Server {
         Self::of(state, listen(address)?)
     }
 
+    /// Serves on a socket bound already : the private port of an engine an app loaded (crate am-library), a port of
+    /// 127.0.0.1 the process took itself before its settings were read. The settings of the kernel are not touched for it.
+    ///
+    /// # Errors
+    ///
+    /// When the socket can not be made non-blocking, or handed to the runtime.
+    pub fn private(state: Arc<AppState>, listener: std::net::TcpListener) -> io::Result<Self> {
+        let mut server = Self::of(state, listener)?;
+        server.keeps_tcp_memory = false;
+        Ok(server)
+    }
+
     fn of(state: Arc<AppState>, listener: std::net::TcpListener) -> io::Result<Self> {
         listener.set_nonblocking(true)?;
         let (stop, _) = watch::channel(false);
-        Ok(Self { state, listener: TcpListener::from_std(listener)?, stop })
+        Ok(Self { state, listener: TcpListener::from_std(listener)?, stop, keeps_tcp_memory: true })
     }
 
     /// The address the server listens on.
@@ -161,13 +176,13 @@ impl Server {
     /// meanwhile wait in the queue of the kernel. On a real stop it is closed at once : new connections are refused
     /// while the open ones finish.
     pub async fn serve_and_keep(self, shutdown: impl Future<Output = ()>) -> Option<std::net::TcpListener> {
-        let Self { state, listener, stop } = self;
+        let Self { state, listener, stop, keeps_tcp_memory } = self;
         let builder = http1_builder();
         // Every open connection holds a receiver : the sender says when to stop, and knows when they are all gone.
         let stopping = stop.subscribe();
 
         // The memory the kernel gives its TCP connections is kept above what the open connections need.
-        let keeping = tokio::spawn(crate::tcp_memory::keep(Arc::clone(&state)));
+        let keeping = keeps_tcp_memory.then(|| tokio::spawn(crate::tcp_memory::keep(Arc::clone(&state))));
 
         // The connections which were accepted and are not looked at yet ([`ACCEPTED_AHEAD`]).
         let ahead = Arc::new(Semaphore::new(ACCEPTED_AHEAD));
@@ -179,7 +194,9 @@ impl Server {
         // A restart keeps the socket for the next program; a stop refuses new connections while the open ones finish.
         let keep = state.core.restart.is_asked() && cfg!(unix);
         let kept = if keep { listener.into_std().ok() } else { None };
-        keeping.abort();
+        if let Some(keeping) = keeping {
+            keeping.abort();
+        }
         drop(stopping);
         let open = stop.receiver_count();
         let _ = stop.send(true);

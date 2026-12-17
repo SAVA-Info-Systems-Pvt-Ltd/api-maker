@@ -30,6 +30,9 @@ pub struct Statement {
     pub sql: String,
     /// `$1`, `$2`… : `None` is null.
     pub values: Vec<Option<String>>,
+    /// The embedded tables a filter, an order or a range names by their names while the `select` gives them aliases :
+    /// (name, alias). PostgREST warns of them ([`super::location::renamed_warning`]).
+    pub renamed: Vec<(String, String)>,
 }
 
 impl Statement {
@@ -66,6 +69,8 @@ pub mod answer {
     pub const STATUS: usize = 4;
     /// For an upsert which merges : how many of the rows were inserted.
     pub const INSERTED: usize = 5;
+    /// For an insert with `return=headers-only` : the key of each row written, as a JSON list of lists of texts.
+    pub const LOCATION: usize = 6;
 }
 
 /// What a request runs as : the settings of its transaction.
@@ -87,6 +92,8 @@ pub struct Session<'a> {
     pub search_path: &'a [String],
     /// The settings of the role ([`SchemaCache::settings_of`]) : its time limits.
     pub limits: &'a [(&'a str, &'a str)],
+    /// `Prefer: timezone=` : the time zone of the transaction, as given.
+    pub timezone: Option<&'a str>,
 }
 
 /// The statement which sets up the transaction of a request, as PostgREST does : the role, the claims of the JWT (which
@@ -106,7 +113,8 @@ pub fn settings(session: &Session<'_>) -> Statement {
     ];
     let mut sql = String::from("SELECT ");
     let limits = session.limits.iter().map(|(name, value)| (*name, (*value).to_owned()));
-    for (at, (name, value)) in parts.into_iter().chain(limits).enumerate() {
+    let zone = session.timezone.map(|zone| ("timezone", zone.to_owned()));
+    for (at, (name, value)) in parts.into_iter().chain(limits).chain(zone).enumerate() {
         if at > 0 {
             sql.push_str(", ");
         }
@@ -265,13 +273,21 @@ fn body_sql(media: Media) -> &'static str {
     }
 }
 
-/// The end of every statement : the row of [`answer`].
-fn finish(sql: &mut String, total: &str, body: &str, inserted: &str, source: &str) {
+/// An upsert counts the rows it inserts as PostgREST does, in `pgrst.inserted` : one up for each row it is asked to write
+/// ([`COUNTED_UP`], in the `WHERE` of its `SELECT`), one down for each one which was there ([`COUNTED_DOWN`], in the
+/// `WHERE` of its `DO UPDATE`). `xmax` would tell it of a table, not of a view.
+const COUNTED_UP: &str = " WHERE pg_catalog.set_config('pgrst.inserted', (coalesce(nullif(pg_catalog.current_setting('pgrst.inserted', true), '')::int, 0) + 1)::text, true) <> '0'";
+/// See [`COUNTED_UP`].
+const COUNTED_DOWN: &str = " WHERE pg_catalog.set_config('pgrst.inserted', (coalesce(nullif(pg_catalog.current_setting('pgrst.inserted', true), '')::int, 0) - 1)::text, true) <> '-1'";
+
+/// The end of every statement : the row of [`answer`], with [`answer::LOCATION`] when it is asked for.
+fn finish(sql: &mut String, total: &str, body: &str, inserted: &str, source: &str, location: Option<&str>) {
+    let location = location.map(|location| format!(", {location} AS location")).unwrap_or_default();
     let _ = write!(
         sql,
         " SELECT {total} AS total_result_set, pg_catalog.count(_postgrest_t) AS page_total, {body} AS body, \
          nullif(current_setting('response.headers', true), '') AS response_headers, \
-         nullif(current_setting('response.status', true), '') AS response_status, {inserted} AS inserted \
+         nullif(current_setting('response.status', true), '') AS response_status, {inserted} AS inserted{location} \
          FROM ( {source} ) _postgrest_t"
     );
 }
@@ -299,7 +315,7 @@ pub fn read(
         "null::bigint".to_owned()
     };
     let mut sql = format!("WITH pgrst_source AS ( {source} )");
-    finish(&mut sql, &total, body_sql(shape.media), "null::bigint", "SELECT * FROM pgrst_source");
+    finish(&mut sql, &total, body_sql(shape.media), "null::bigint", "SELECT * FROM pgrst_source", None);
     let mut statement = planner.statement;
     statement.sql = sql;
     Ok(statement)
@@ -446,9 +462,26 @@ pub fn write(
         matches!(asked.prefer.return_, Some(Return::Representation)) || matches!(asked.media, Media::Object);
     let merges = asked.kind == Write::Insert && asked.prefer.resolution == Some(Resolution::MergeDuplicates);
     let mut returning = if represented { format!("{target}.*") } else { "1".to_owned() };
-    if merges || asked.kind == Write::Put {
-        returning.push_str(", (xmax = 0) AS pgrst_inserted");
+    let counts = merges || asked.kind == Write::Put;
+    // `return=headers-only` : the key of the row written says where it is (`Location`).
+    let located = asked.kind == Write::Insert
+        && asked.prefer.return_ == Some(Return::HeadersOnly)
+        && !represented
+        && !table.primary_key.is_empty();
+    if located {
+        for column in &table.primary_key {
+            let _ = write!(returning, ", {target}.{}", quote(column));
+        }
     }
+    let location = located.then(|| {
+        let key = table
+            .primary_key
+            .iter()
+            .map(|column| format!("_postgrest_t.{}::text", quote(column)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("pg_catalog.json_agg(pg_catalog.json_build_array({key}))::text")
+    });
     let mutation = match asked.kind {
         Write::Insert | Write::Put => {
             let body = asked.body.ok_or_else(|| ApiError::invalid_body("Empty or invalid json"))?;
@@ -491,6 +524,9 @@ pub fn write(
                     "INSERT INTO {target}({list}) SELECT {picked} FROM (SELECT {payload}::json AS json_data) pgrst_payload, LATERAL (SELECT {source_columns} FROM {rows}) pgrst_body"
                 )
             };
+            if counts {
+                sql.push_str(COUNTED_UP);
+            }
             let conflict = match asked.kind {
                 Write::Put => Some(table.primary_key.clone()),
                 _ => asked
@@ -510,7 +546,8 @@ pub fn write(
                         .map(|column| format!("{} = EXCLUDED.{}", quote(column), quote(column)))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    let _ = write!(sql, " ON CONFLICT({on}) DO UPDATE SET {set}");
+                    let down = if counts { COUNTED_DOWN } else { "" };
+                    let _ = write!(sql, " ON CONFLICT({on}) DO UPDATE SET {set}{down}");
                 }
             }
             let _ = write!(sql, " RETURNING {returning}");
@@ -548,11 +585,8 @@ pub fn write(
             format!("DELETE FROM {target} WHERE {} RETURNING {returning}", conditions.join(" AND "))
         }
     };
-    let inserted = if merges || asked.kind == Write::Put {
-        "(SELECT pg_catalog.count(*) FROM pgrst_source WHERE pgrst_source.pgrst_inserted)"
-    } else {
-        "null::bigint"
-    };
+    let inserted =
+        if counts { "nullif(pg_catalog.current_setting('pgrst.inserted', true), '')::int" } else { "null::bigint" };
     let total =
         if asked.prefer.count.is_some() { "(SELECT pg_catalog.count(*) FROM pgrst_source)" } else { "null::bigint" };
     let mut sql = format!("WITH pgrst_source AS ( {mutation} )");
@@ -561,9 +595,9 @@ pub fn write(
         // filters are the ones of the write : the rows read back are all the written ones.
         let root = planner.root(table, Source::named("pgrst_source", &table.name), &query.select, true)?;
         let projection = planner.render(&root.of_every_row(), None);
-        finish(&mut sql, total, body_sql(asked.media), inserted, &projection);
+        finish(&mut sql, total, body_sql(asked.media), inserted, &projection, None);
     } else {
-        finish(&mut sql, total, "''", inserted, "SELECT * FROM pgrst_source");
+        finish(&mut sql, total, "''", inserted, "SELECT * FROM pgrst_source", location.as_deref());
     }
     let mut statement = planner.statement;
     statement.sql = sql;
@@ -581,9 +615,8 @@ pub fn function<'a>(
     schema: &str,
     name: &str,
     given: &[String],
-    single_object: bool,
 ) -> Result<&'a Function, ApiError> {
-    resolve(cache, schema, name, given, single_object, true)
+    resolve(cache, schema, name, given, true)
 }
 
 /// [`function`] for a call by `GET` or `HEAD` : PostgREST then tries no function of a single unnamed `json`/`jsonb`
@@ -598,7 +631,7 @@ pub fn function_by_get<'a>(
     name: &str,
     given: &[String],
 ) -> Result<&'a Function, ApiError> {
-    resolve(cache, schema, name, given, false, false)
+    resolve(cache, schema, name, given, false)
 }
 
 /// [`function`] and [`function_by_get`] : `posted` for a call which sends its arguments in a body.
@@ -607,7 +640,6 @@ fn resolve<'a>(
     schema: &str,
     name: &str,
     given: &[String],
-    single_object: bool,
     posted: bool,
 ) -> Result<&'a Function, ApiError> {
     let candidates: Vec<&Function> = cache.functions_named(schema, name).collect();
@@ -616,12 +648,8 @@ fn resolve<'a>(
             && cache
                 .type_of(function.arguments[0].type_oid)
                 .is_some_and(|found| matches!(found.name.as_str(), "json" | "jsonb"))
-            && (function.arguments[0].name.is_empty() || single_object)
     };
     let fits = |function: &Function| -> bool {
-        if single_object {
-            return json_argument(function);
-        }
         let all_given_known =
             given.iter().all(|asked| function.arguments.iter().any(|argument| argument.name == *asked));
         let all_required_given = function
@@ -761,7 +789,7 @@ pub fn call(
         };
         let _ = write!(sql, "pgrst_source AS ( SELECT pgrst_scalar FROM pgrst_rows )");
         let total = if shape.count { "(SELECT pg_catalog.count(*) FROM pgrst_rows)" } else { "null::bigint" };
-        finish(&mut sql, total, body, "null::bigint", "SELECT * FROM pgrst_source");
+        finish(&mut sql, total, body, "null::bigint", "SELECT * FROM pgrst_source", None);
     } else {
         let Returns::Rows { relation, type_oid, .. } = &function.returns else {
             return Err(ApiError::not_implemented("function result"));
@@ -792,7 +820,7 @@ pub fn call(
         } else {
             shape.media
         };
-        finish(&mut sql, &total, body_sql(media), "null::bigint", "SELECT * FROM pgrst_source");
+        finish(&mut sql, &total, body_sql(media), "null::bigint", "SELECT * FROM pgrst_source", None);
     }
     let mut statement = planner.statement;
     statement.sql = sql;
@@ -814,7 +842,7 @@ mod tests {
         // `supabase.schema('pgmq_public').rpc('read', …)` : rows of `pgmq.message_record`, a schema not exposed.
         let cache = crate::rest::schema::tests::queues_catalog();
         let given = ["queue_name".to_owned(), "sleep_seconds".to_owned(), "n".to_owned()];
-        let read = function(&cache, "pgmq_public", "read", &given, false).expect("found");
+        let read = function(&cache, "pgmq_public", "read", &given).expect("found");
         let statement = call(
             &cache,
             "pgmq_public",
@@ -834,7 +862,7 @@ mod tests {
         // Without the type's attributes (a type the catalog did not describe) : PostgREST's PGRST205, as before.
         let mut unknown = cache.clone();
         unknown.types.remove(&9001);
-        let read = function(&unknown, "pgmq_public", "read", &given, false).expect("found");
+        let read = function(&unknown, "pgmq_public", "read", &given).expect("found");
         let refused = call(
             &unknown,
             "pgmq_public",

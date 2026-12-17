@@ -209,20 +209,60 @@ async fn the_data_api_answers_a_token_of_another_service_with_the_rows_of_its_us
     )
     .await;
     let as_anon = handle_whole(&context, &read(vec![("apikey", key.clone())]), &path, now).await;
-    let expired =
-        rsa_token(&pair, "r1", &json!({ "iss": realm, "sub": "user-1", "role": "authenticated", "exp": now - 10 }));
-    let as_old = handle_whole(
-        &context,
-        &read(vec![("apikey", key.clone()), ("authorization", format!("Bearer {expired}"))]),
-        &path,
-        now,
-    )
-    .await;
+    let expired = |ago: i64| {
+        let claims = json!({ "iss": realm, "sub": "user-1", "role": "authenticated", "exp": now - ago });
+        read(vec![("apikey", key.clone()), ("authorization", format!("Bearer {}", rsa_token(&pair, "r1", &claims)))])
+    };
+    let as_late = handle_whole(&context, &expired(10), &path, now).await;
+    let as_old = handle_whole(&context, &expired(60), &path, now).await;
     let _ = context.sql(&format!("drop table public.{table}"), &[]).await;
     assert_eq!(
         (as_user.status, String::from_utf8_lossy(&as_user.body).into_owned()),
         (200, r#"[{"note":"mine"}]"#.to_owned())
     );
     assert_eq!((as_anon.status, String::from_utf8_lossy(&as_anon.body).into_owned()), (200, "[]".to_owned()));
-    assert_eq!(as_old.status, 401, "{}", String::from_utf8_lossy(&as_old.body));
+    // PostgREST gives `exp` 30 seconds of leeway, to a token of another service too : 10 seconds after, the rows of its
+    // user ; a minute after, 401 `JWT expired`, never the rows of the visitor of the `apikey`.
+    assert_eq!(
+        (as_late.status, String::from_utf8_lossy(&as_late.body).into_owned()),
+        (200, r#"[{"note":"mine"}]"#.to_owned())
+    );
+    assert_eq!(
+        (as_old.status, String::from_utf8_lossy(&as_old.body).into_owned()),
+        (401, r#"{"code":"PGRST303","details":null,"hint":null,"message":"JWT expired"}"#.to_owned())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_data_api_refuses_an_expired_token_of_another_service_after_the_leeway_of_postgrest() {
+    let pair = rsa_pair();
+    let published: Published = Arc::new(parking_lot::Mutex::new(vec![rsa_jwk(&pair, "r1")]));
+    let (_base, realm, _seen) = issuer(published).await;
+    let (_app, context) = project(&realm, "postgresql://postgres:postgres@127.0.0.1:1/postgres");
+    assert_eq!(context.keys.third_party.read().await, Vec::<String>::new());
+    let now = chrono::Utc::now().timestamp();
+    let key = context.keys.publishable[0].clone();
+    let expired = |ago: i64| {
+        let claims = json!({ "iss": realm, "sub": "user-1", "role": "authenticated", "exp": now - ago });
+        format!("Bearer {}", rsa_token(&pair, "r1", &claims))
+    };
+    // Supabase's PostgREST (v16.7, the key of the issuer in its JWKS, as the CLI gives it) takes a token of another
+    // service 29 seconds after its `exp` and refuses it 31 seconds after : the leeway of the project's own tokens.
+    let late = context.keys.caller(Some(&key), Some(&expired(29)), now).expect("inside the leeway");
+    assert_eq!((late.role.as_str(), late.user_id()), ("authenticated", Some("user-1")));
+    // Past it : 401 in PostgREST's words, before the database is asked, and never as the visitor of the `apikey`.
+    for ago in [31, 3600] {
+        let old = handle_whole(
+            &context,
+            &asked("/rest/v1/notes", "select=note", &[("apikey", &key), ("authorization", &expired(ago))]),
+            "/rest/v1/notes",
+            now,
+        )
+        .await;
+        assert_eq!(
+            (old.status, String::from_utf8_lossy(&old.body).into_owned()),
+            (401, r#"{"code":"PGRST303","details":null,"hint":null,"message":"JWT expired"}"#.to_owned()),
+            "{ago} seconds after its exp"
+        );
+    }
 }

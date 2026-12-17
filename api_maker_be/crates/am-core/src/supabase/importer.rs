@@ -44,6 +44,13 @@ active: true\n"
     )
 }
 
+/// [`instance_yaml`], said to be written by `who` (`` `api-maker init` ``) : what a project made without Supabase gets,
+/// so that `g.sys.db` reaches its database too.
+#[must_use]
+pub fn instance_yaml_written_by(who: &str) -> String {
+    instance_yaml().replacen("`api-maker supabase import`", who, 1)
+}
+
 /// The roles of a project : each one a group of the account, which the API keys of its role stand for.
 pub const ROLES: [&str; 3] = ["anon", "authenticated", "service_role"];
 

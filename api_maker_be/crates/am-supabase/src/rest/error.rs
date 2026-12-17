@@ -17,7 +17,8 @@ pub struct ApiError {
     pub details: Box<Value>,
     /// What to do.
     pub hint: Box<Value>,
-    /// The headers a function of the database gives its error (`RAISE SQLSTATE 'PGRST'`).
+    /// The headers of the answer which are the error's own : those a function of the database gives its error
+    /// (`RAISE SQLSTATE 'PGRST'`), PostgREST's challenge when it refuses a token or a right (`WWW-Authenticate`).
     pub headers: Vec<(String, String)>,
 }
 
@@ -69,10 +70,18 @@ impl ApiError {
         Self::new(400, "PGRST102", message)
     }
 
-    /// `PGRST106` : a schema which is not exposed.
+    /// `PGRST106` : a schema which is not exposed (`asked`, as the profile header names it), as PostgREST 16.7 says it.
     #[must_use]
-    pub fn invalid_schema(schemas: &[String]) -> Self {
-        Self::new(406, "PGRST106", format!("The schema must be one of the following: {}", schemas.join(", ")))
+    pub fn invalid_schema(schemas: &[String], asked: &str) -> Self {
+        Self::new(406, "PGRST106", format!("Invalid schema: {asked}"))
+            .hint(format!("Only the following schemas are exposed: {}", schemas.join(", ")))
+    }
+
+    /// `PGRST103` : a range past the rows, which a count found (`416`). PostgREST answers it with the headers of rows.
+    #[must_use]
+    pub fn range_not_satisfiable(offset: u64, total: i64) -> Self {
+        Self::new(416, "PGRST103", "Requested range not satisfiable")
+            .details(format!("An offset of {offset} was requested, but there are only {total} rows."))
     }
 
     /// `PGRST116` : one object was asked for, and the result has another number of rows.
@@ -162,13 +171,33 @@ impl ApiError {
     /// `PGRST301` : a JWT which can not be used.
     #[must_use]
     pub fn jwt(message: impl Into<String>) -> Self {
-        Self::new(401, "PGRST301", message)
+        Self::new(401, "PGRST301", message).token_refused()
     }
 
     /// `PGRST303` : a JWT whose claims can not be used (it expired).
     #[must_use]
     pub fn jwt_claims(message: impl Into<String>) -> Self {
-        Self::new(401, "PGRST303", message)
+        Self::new(401, "PGRST303", message).token_refused()
+    }
+
+    /// With the challenge PostgREST answers a token it refuses with : `WWW-Authenticate: Bearer error="invalid_token",
+    /// error_description="<message>"`. The message is in quotes, a quote or a backslash in it escaped, as Haskell's
+    /// `show` writes a text. The details are not in it.
+    fn token_refused(mut self) -> Self {
+        let mut described = String::with_capacity(self.message.len() + 2);
+        described.push('"');
+        for character in self.message.chars() {
+            if matches!(character, '"' | '\\') {
+                described.push('\\');
+            }
+            described.push(character);
+        }
+        described.push('"');
+        self.headers.push((
+            "www-authenticate".to_owned(),
+            format!("Bearer error=\"invalid_token\", error_description={described}"),
+        ));
+        self
     }
 
     /// `PGRST127` : a feature which is not done.
@@ -209,16 +238,17 @@ impl DatabaseError {
                 message: self.message.clone(),
                 details: Box::new(self.detail.clone().map_or(Value::Null, Value::String)),
                 hint: Box::new(self.hint.clone().map_or(Value::Null, Value::String)),
-                headers: Vec::new(),
+                headers: challenge_of(status),
             };
         }
+        let status = status_of(&self.code, &self.message, authenticated);
         ApiError {
-            status: status_of(&self.code, &self.message, authenticated),
+            status,
             code: self.code.clone(),
             message: self.message.clone(),
             details: Box::new(self.detail.clone().map_or(Value::Null, Value::String)),
             hint: Box::new(self.hint.clone().map_or(Value::Null, Value::String)),
-            headers: Vec::new(),
+            headers: challenge_of(status),
         }
     }
 
@@ -258,6 +288,13 @@ impl DatabaseError {
             .collect();
         Ok(error)
     }
+}
+
+/// PostgREST's challenge on an error of the database it answers with 401 (a right the anonymous role lacks,
+/// `RAISE … USING ERRCODE = 'PT401'`) : `WWW-Authenticate: Bearer`. A function's `RAISE SQLSTATE 'PGRST'` with 401 has
+/// none.
+fn challenge_of(status: u16) -> Vec<(String, String)> {
+    if status == 401 { vec![("www-authenticate".to_owned(), "Bearer".to_owned())] } else { Vec::new() }
 }
 
 /// The status PostgREST answers an error of the database with, by its SQLSTATE.
@@ -371,6 +408,51 @@ mod tests {
             assert_eq!((refused.status, refused.code.as_str()), (500, "PGRST121"), "{message}");
             assert_eq!(*refused.details, json!(said));
         }
+    }
+
+    /// Recorded on PostgREST 16.7 (17 Dec 2026) : a refused token is challenged with why, a right the anonymous role
+    /// lacks (and `PT401`) with a bare `Bearer`, a function's own error of 401 not at all.
+    #[test]
+    fn refusals_are_challenged_as_postgrest_challenges_them() {
+        let challenge = |error: &ApiError| -> Vec<String> {
+            error
+                .headers
+                .iter()
+                .filter(|(name, _)| name == "www-authenticate")
+                .map(|(_, value)| value.clone())
+                .collect()
+        };
+        assert_eq!(
+            challenge(&ApiError::jwt_claims("JWT expired")),
+            [r#"Bearer error="invalid_token", error_description="JWT expired""#]
+        );
+        assert_eq!(
+            challenge(
+                &ApiError::jwt("Wrong or unsupported encoding algorithm")
+                    .details("JWT is unsecured but expected 'alg' was not 'none'")
+            ),
+            [r#"Bearer error="invalid_token", error_description="Wrong or unsupported encoding algorithm""#],
+            "the details are not said"
+        );
+        assert_eq!(
+            challenge(&ApiError::jwt_claims("The JWT 'exp' claim must be a number")),
+            [r#"Bearer error="invalid_token", error_description="The JWT 'exp' claim must be a number""#]
+        );
+        assert_eq!(
+            challenge(&ApiError::jwt(r#"a "b" \c"#)),
+            [r#"Bearer error="invalid_token", error_description="a \"b\" \\c""#]
+        );
+        let rls = "new row violates row-level security policy for table \"notes\"";
+        assert_eq!(challenge(&database("42501", rls, None).to_api(false)), ["Bearer"]);
+        assert!(database("42501", rls, None).to_api(true).headers.is_empty(), "a 403 is not challenged");
+        assert_eq!(challenge(&database("PT401", "need login", None).to_api(true)), ["Bearer"]);
+        assert!(database("PT403", "go away", None).to_api(false).headers.is_empty());
+        assert!(database("23505", "duplicate key value", None).to_api(false).headers.is_empty());
+        let raised =
+            database("PGRST", r#"{"code":"abc","message":"Who are you"}"#, Some(r#"{"status":401,"headers":{}}"#))
+                .to_api(false);
+        assert_eq!((raised.status, raised.headers.len()), (401, 0), "a function's own error has its own headers alone");
+        assert!(ApiError::singular(5).headers.is_empty(), "the other errors of PostgREST have none");
     }
 
     #[test]

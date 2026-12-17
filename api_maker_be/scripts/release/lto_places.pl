@@ -7,7 +7,8 @@
 # machine compiles it, six at once in the container, which killed them all for its memory). Such a one first takes one
 # of the AM_RELEASE_LTO_PLACES places of the folder AM_RELEASE_LTO_LOCKS, so that the builds which run at once never
 # hold more of them than the memory of the machine takes ; the fat LTO of a program (the server : 5.5 GB on Linux, the
-# most of all) takes two, so that it runs beside no other one. The first one which waits takes the turn, and the ones
+# most of all) or of the library of the engine (am_engine : the whole engine too, as a library of an app) takes two, so
+# that it runs beside no other one. The first one which waits takes the turn, and the ones
 # after it wait for that turn : one which needs two places is not passed by the ones which need one. While it waits,
 # its token of the jobserver of cargo (CARGO_MAKEFLAGS) is given back, so that the other compilations go on in its
 # stead ; it takes one again before it starts. It says when it starts, and when it ends how long it ran, how long it
@@ -92,8 +93,9 @@ exec { $rustc[0] } @rustc or die "$rustc[0] : $!\n" unless $folder ne '' && $pla
 my $name = ($argument{'--crate-name'} // '?') . (defined $argument{'--target'} ? " ($argument{'--target'})" : '');
 my $linked = $kind eq 'lto' ? lto_of() : '';
 my $what = $kind eq 'lto' ? "the $linked LTO of $name" : "the compilation of $name";
-# The places it takes : never more than there are.
-my $needs = $kind eq 'lto' && $program ? 2 : 1;
+# The places it takes : never more than there are. The whole engine takes two : a program, or the library of the engine.
+my $whole = $program || ($argument{'--crate-name'} // '') eq 'am_engine';
+my $needs = $kind eq 'lto' && $whole ? 2 : 1;
 $needs = $places if $needs > $places;
 my $board = ($ENV{AM_RELEASE_PROGRESS} // '') ne '' && ($ENV{AM_RELEASE_JOB} // '') ne ''
     ? "$ENV{AM_RELEASE_PROGRESS}/$ENV{AM_RELEASE_JOB}.$kind." . ($argument{'--crate-name'} // 'crate') : undef;

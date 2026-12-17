@@ -12,6 +12,9 @@
 //   agent libraries of Linux, nothing of the server), which npm installs next to the one of the machine
 //   (`AM_SANDBOX_AGENT`, `AM_SANDBOX_CORE`). The agents for code which runs on the Mac or the Windows machine itself are
 //   next to its server.
+// The package of the platform also holds the engine as a library of an app (`libam_engine` and its addon of Node-API,
+// `am_engine.node`, next to the server) : the clients of every language load it into the app's own process, this
+// command never does.
 //
 // No dependency : only Node.js (18 or newer) itself. Built into the package by scripts/release/release.sh, tested by
 // scripts/release/npm/test/api-maker.test.js.
@@ -34,6 +37,12 @@ const SANDBOX_FILES = ['am_agent', 'am_agent.node', 'libam_agent.so'];
 const MAC_FILES = ['libam_napi.dylib', 'libam_ffi.dylib'];
 /** The agent libraries for code which runs on a Windows machine itself, next to its server. */
 const WINDOWS_FILES = ['am_napi.dll', 'am_ffi.dll'];
+/** The engine as a library of an app and its addon of Node-API, next to the server of each system. */
+const ENGINE_FILES = {
+    linux: ['libam_engine.so', 'am_engine.node'],
+    darwin: ['libam_engine.dylib', 'am_engine.node'],
+    win32: ['am_engine.dll', 'am_engine.node'],
+};
 
 const DEFAULTS = { port: 48246, panelPort: 4626, redisPort: 6379 };
 const REDIS_IMAGE = 'redis:7.0.5-alpine';
@@ -437,6 +446,7 @@ function info() {
     say(`Sandbox agents    ${runtime.sandboxes ? `${runtime.sandboxes}\n                  ${files(runtime.sandboxes, SANDBOX_FILES)}` : `(${sandboxPackageOf(process.arch)} is not installed)`}`);
     if (runtime.key.startsWith('darwin-')) say(`Mac agents        ${files(runtime.server, MAC_FILES)}`);
     if (runtime.key.startsWith('win32-')) say(`Windows agents    ${files(runtime.server, WINDOWS_FILES)}`);
+    say(`Engine library    ${files(runtime.server, ENGINE_FILES[runtime.key.split('-')[0]])}`);
     const version = spawnSync(runtime.program, ['--version'], { encoding: 'utf8' });
     say(`Runs here         ${version.status === 0 ? `yes : ${version.stdout.trim()}` : `no : ${(version.stderr || version.error?.message || '').trim()}`}`);
 }

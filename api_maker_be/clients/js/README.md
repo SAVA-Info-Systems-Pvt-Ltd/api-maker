@@ -3,9 +3,10 @@
 <!-- /names:title -->
 
 supabase-js, with API Maker as the engine. The same client : `createClient(url, key, options)` takes supabase-js's
-arguments and gives supabase-js's client. In Node.js, the first `createClient` of a local URL starts the engine of
-the app's `api_maker/` folder (or finds the one running) ; in a browser, a worker or an edge runtime it is supabase-js
-against the URL it is given.
+arguments and gives supabase-js's client. In Node.js, the first `createClient` of a local URL runs the engine of the
+app's `api_maker/` folder inside the app's process : supabase-js's requests (its `fetch`) and its Realtime (its
+transport) reach it by calls of the engine's library, never over HTTP. In a browser, a worker or an edge runtime it is
+supabase-js against the URL it is given.
 
 <!-- names:install -->
 ```sh
@@ -19,13 +20,55 @@ const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_AN
 ```
 <!-- /names:install -->
 
-- `apiMaker: { engine: 'auto' | 'local' | 'remote' | 'off', project: './api_maker' }` : only when the defaults do not
-  fit.
-- `API_MAKER=off` : plain supabase-js against `SUPABASE_URL` : back to Supabase in one variable.
-- `AM_ENGINE_PATH` : run another `api_maker_be` program than the one of the engine package.
+- `apiMaker: { engine: 'auto' | 'local' | 'remote' | 'off', project: './api_maker', listen: false }` : only when the
+  defaults do not fit. `listen` opens the ports of the project too (its API, its admin panel) : one process of a
+  machine may (a cluster of Node.js runs an engine in each process).
+- `API_MAKER=off` : plain supabase-js against `SUPABASE_URL` : back to Supabase in one variable. A URL of another
+  machine is reached over HTTP.
+- The library of the engine (`libam_engine`, and `am_engine.node` next to it) comes with the engine package ;
+  `AM_ENGINE_LIBRARY` names another one. One engine for a folder in a process ; it stops with the process. Its log :
+  `api_maker/.run/app.log`.
+- `AM_ENGINE_PATH` : run another `api_maker_be` program than the one of the engine package, for `npx api-maker`.
 - `API_MAKER_SHADOW=1` (or `apiMaker: { shadow: true }`) : shadow mode. Supabase answers the app as before ; each
   read is tried on the engine of `./api_maker` too, and what differs shows on the page Shadow mode of the panel.
 - `npx api-maker supabase status -o env`, `npx api-maker supabase gen types typescript`, `npx api-maker dev` : the
   engine's commands (`npx api-maker project --help` lists them).
 
-Tests : `npm test` (Node.js 18 or newer).
+## `g` : the calls of the code of API Maker
+
+`g.sys` of a custom API, a hook or a scheduler, in the app : the same calls, the same arguments, the same answers.
+
+```ts
+import { createG } from '@sava-info-systems/api-maker-client/g'
+
+const g = createG()     // the engine of ./api_maker, in this process : nothing is reached before the first call
+const notes = await g.sys.db.gen.getAllGen({ instance: 'supabase', database: 'postgres', collection: 'public.notes' })
+notes[0].created_at     // a Date, as in a custom API
+await g.sys.db.gen.queryByStreamGen({ instance: 'supabase', database: 'postgres', collection: 'public.notes' }, async row => {})
+await g.sys.system.executeQuery({ instance: 'supabase', database: 'postgres', query: { text: 'select now()' } })
+await g.sys.cache.setKey('greeting', 'hello', 60)
+```
+
+- `g` is for code on a server, never in a browser.
+- In Node.js, with a local URL or none, each call is a call of the library of the engine of `./api_maker`, in the
+  process, with no key : the engine `createClient` runs. `createG({ url, key })` (or `SUPABASE_URL` and
+  `SUPABASE_SECRET_KEY`) reaches an engine of another machine with the project's **secret key** : any runtime with
+  `fetch` (Node.js, Bun, Deno, an edge function).
+- A call which fails throws the list of its errors (`errors[0].message`), as in a custom API.
+- Types : `g.sys` is `IAMGlobalSys` of `@sava-info-systems/api-maker-client/types` (the declarations of API Maker).
+  The rows of your tables, from the `Database` of `supabase gen types typescript` :
+
+  ```ts
+  import type { SupabaseTables } from '@sava-info-systems/api-maker-client/g'
+  import type { Database } from './api_maker/types/database.types'
+
+  declare module '@sava-info-systems/api-maker-client/types' {
+      interface IAMDatabaseTables extends SupabaseTables<Database> {}
+  }
+  ```
+- A table made by a migration has no schema of API Maker : its calls are the ones of `g.sys.db.gen` (`getAllGen`…), as
+  `/rest/v1` makes them. `g.sys.db.getAll` and the others take a table whose schema the admin panel saved.
+
+Tests : `npm test` (Node.js 18 or newer). The types of `g` : `AM_TEST_TYPESCRIPT=<a typescript package> npm test`. On a
+real engine in the process : `AM_TEST_LIBRARY_PROJECT=<api_maker folder> AM_TEST_G_PROJECT=<api_maker folder>
+AM_ENGINE_LIBRARY=<libam_engine> AM_ENGINE_ADDON=<am_engine.node> node --test test/library.test.js test/g.live.test.js`.

@@ -7,10 +7,10 @@
         [--sequential=0|1] [--kept=<platform>,…] [--pgo=0|1]
 
 With --sequential=1 the platforms build one after the other, in their order, and the builds of each platform one after
-the other too (its server, its libraries, its agent, am_tools, then its package) ; --kept names the platforms a resumed
-release built before (shown done, kept, and never timed). With --pgo=1 a Linux platform has the profiles of its runs
-made first (the column pgo, scripts/release/pgo.sh run by build.sh) : at once, one Linux platform after the other, and
-every build of Linux and Windows after them (they compile in one container).
+the other too (its server, its libraries, its agent, am_tools, its library of the engine, then its package) ; --kept
+names the platforms a resumed release built before (shown done, kept, and never timed). With --pgo=1 a Linux platform
+has the profiles of its runs made first (the column pgo, scripts/release/pgo.sh run by build.sh) : at once, one Linux
+platform after the other, and every build of Linux and Windows after them (they compile in one container).
 
 Every step of a release is a task : the steps of release.sh itself, and the builds of the scripts it starts (build.sh
 and compile_linux.sh in Docker, build_macos.sh), which run at once. They tell the board what they do with the files
@@ -55,15 +55,17 @@ TARGET_KIND = re.compile(r'"kind":\[([^\]]*)\]')
 DEFAULTS = {
     "tools": 2, "sources": 4, "npm-main": 3, "builder-image": 3, "rust-targets": 2,
     "server": 600, "libraries": 900, "agent": 60, "am_tools": 420, "package": 40, "check": 30, "publish": 10,
+    # The library of the engine (crate am-engine, with its addon of Node-API) : the whole engine, as long as the server.
+    "engine": 600,
     # The Docker image of both processors, made of the archives of Linux (scripts/release/docker/image.sh) : its
     # packages of Debian under the emulation of amd64 the first time.
     "docker-image": 300,
     # The clients of every language (scripts/release/clients.sh) : npm pack, python -m build, cargo package, dotnet
     # pack, the Maven bundle of Gradle.
     "clients": 120,
-    # The profiles of the runs of a Linux platform the first time (scripts/release/pgo.sh) : its server and libraries
-    # which count, built and trained.
-    "pgo": 2400,
+    # The profiles of the runs of a Linux platform the first time (scripts/release/pgo.sh) : its server, libraries and
+    # library of the engine which count, built and trained.
+    "pgo": 3000,
 }
 
 # name : (16 colors, 256 colors, 24-bit color). Colors which read on a dark and on a light terminal.
@@ -333,7 +335,7 @@ def make_plan(arguments):
     # a Linux platform.
     pgo = arguments.pgo == "1" and "linux" in families
     columns = (["pgo"] if pgo else []) + ["server", "libraries"] + (["agent"] if "linux" in families else []) \
-        + ["am_tools", "package"]
+        + ["am_tools", "engine", "package"]
     # At once, the builds of Linux and Windows run in one container once every profile is made : those come first.
     trainings = {}
     if pgo and not sequential:
@@ -348,7 +350,7 @@ def make_plan(arguments):
         family = platform.split("-", 1)[0]
         mac = family == "darwin"
         context = mac_context if mac else linux_context
-        builds = ["server", "libraries"] + (["agent"] if family == "linux" else []) + ["am_tools"]
+        builds = ["server", "libraries"] + (["agent"] if family == "linux" else []) + ["am_tools", "engine"]
         first = ["rust-targets" if mac else "builder-image"] + ((packages[-1:] or ["npm-main"]) if sequential else [])
         cells = {}
         if pgo and family == "linux":

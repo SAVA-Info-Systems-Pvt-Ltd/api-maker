@@ -77,6 +77,34 @@ pub struct Stopped {
     pub listeners: Vec<(u16, std::net::TcpListener)>,
 }
 
+/// How a process serves : the program of the server, or an app which loaded the engine into its own process (crate
+/// `am-library`).
+#[derive(Default)]
+pub struct Serving {
+    /// A socket of 127.0.0.1 the process bound itself, which the server listens on instead of the ports of its
+    /// settings : the APIs are reached there by what the engine starts itself (the Edge Functions of a project), and
+    /// no port of the settings is opened (the APIs, the admin panel, the built-in web server, the mail catcher, the
+    /// local socket of a project). Its port is the port of the settings (`am__port`) : the sandboxes, the folders and
+    /// the name of the server among the servers of the installation are told apart by it, as for any server.
+    pub private: Option<std::net::TcpListener>,
+    /// The process is an app which loaded the engine : it is the app's, and stays so (no version a deployment staged
+    /// takes its place).
+    pub in_app: bool,
+    /// Handed the state of the server once it answers requests : an app sends its own requests to it, in its process.
+    #[allow(clippy::type_complexity, reason = "a function called once, with the state")]
+    pub started: Option<Box<dyn FnOnce(Arc<AppState>) + Send>>,
+}
+
+impl std::fmt::Debug for Serving {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Serving")
+            .field("private", &self.private)
+            .field("in_app", &self.in_app)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Serves until `stop` completes, or a restart is asked from the admin panel : whether a restart was asked, and the
 /// listening sockets a restart keeps.
 ///
@@ -88,6 +116,23 @@ pub async fn serve(
     settings: Arc<Settings>,
     stop: impl Future<Output = ()> + Send,
 ) -> Result<Stopped, Box<dyn std::error::Error>> {
+    serve_with(settings, stop, Serving::default()).await
+}
+
+/// [`serve`], the way `serving` says.
+///
+/// # Errors
+///
+/// See [`serve`].
+#[allow(clippy::too_many_lines, reason = "the start of the server, step after step, as it was in one function")]
+pub async fn serve_with(
+    settings: Arc<Settings>,
+    stop: impl Future<Output = ()> + Send,
+    serving: Serving,
+) -> Result<Stopped, Box<dyn std::error::Error>> {
+    let Serving { private, in_app, started } = serving;
+    // The ports of the settings are opened unless the server listens on a private socket.
+    let public = private.is_none();
     // The sources this program was built from : the core of its sandboxes has to be built from the same.
     am_core::agent::built_from(am_build::BUILD);
     let meta = connect_meta(&settings).await?;
@@ -98,11 +143,20 @@ pub async fn serve(
     let workers = am_settings::machine_cores();
     // The admin panel, on a port of its own, when the settings name its folder.
     let panel_port = settings.am.admin_panel.port;
-    let panel = crate::panel::Panel::bind(&settings)
-        .map_err(|error| format!("unable to serve the admin panel on port {panel_port}: {error}"))?;
+    let panel = if public {
+        crate::panel::Panel::bind(&settings)
+            .map_err(|error| format!("unable to serve the admin panel on port {panel_port}: {error}"))?
+    } else {
+        None
+    };
     let state = Arc::new(AppState::new(settings, meta));
-    let server =
-        Server::bind(Arc::clone(&state)).map_err(|error| format!("unable to listen on port {port}: {error}"))?;
+    let server = match private {
+        Some(listener) => Server::private(Arc::clone(&state), listener)
+            .map_err(|error| format!("unable to listen on the private port {port}: {error}"))?,
+        None => {
+            Server::bind(Arc::clone(&state)).map_err(|error| format!("unable to listen on port {port}: {error}"))?
+        }
+    };
     // The panel stops accepting when the server does : its socket is kept for the next program of a restart.
     let (panel_stop, panel_stopped) = tokio::sync::oneshot::channel::<()>();
     let panel = panel.map(|panel| {
@@ -136,17 +190,26 @@ pub async fn serve(
         return Err(format!("Migration script execution failed : {error}").into());
     }
     am_core::startup::default_users(&state.core);
-    // The Supabase-compatible endpoints of the project folder this server runs (`am__project`).
-    if let Err(error) = am_core::supabase::start(&state.core).await {
+    // The Supabase-compatible endpoints of the project folder this server runs (`am__project`) : a server on a private
+    // port describes nothing, the engine of the project another process runs keeps its description.
+    if let Err(error) = am_core::supabase::start(&state.core, public).await {
         return Err(format!("the project : {error}").into());
     }
-    crate::supabase::serve_mail(&state, server.stop_signal().subscribe());
-    #[cfg(unix)]
-    crate::supabase::serve_local(&state, server.stop_signal().subscribe());
+    if public {
+        crate::supabase::serve_mail(&state, server.stop_signal().subscribe());
+        #[cfg(unix)]
+        crate::supabase::serve_local(&state, server.stop_signal().subscribe());
+    }
     // The work on clocks : the schedulers of the accounts.
     am_core::jobs::start(&state.core);
-    tracing::info!("✅ Server started on port : http://0.0.0.0:{port} ({workers} worker threads)");
-    tracing::info!("✅ WebSocket server started on the same port : ws://0.0.0.0:{port}");
+    if public {
+        tracing::info!("✅ Server started on port : http://0.0.0.0:{port} ({workers} worker threads)");
+        tracing::info!("✅ WebSocket server started on the same port : ws://0.0.0.0:{port}");
+    } else {
+        tracing::info!(
+            "✅ Engine started in the process of the app ({workers} worker threads) : its own port only, http://127.0.0.1:{port}"
+        );
+    }
     match (open_files, state.intake.most_connections()) {
         (Some(limit), Some(most)) => {
             let web_sockets = state.intake.most_web_sockets().unwrap_or(most);
@@ -159,19 +222,26 @@ pub async fn serve(
         (None, Some(most)) => tracing::info!("up to {most} connections at the same time"),
         (None, None) => tracing::info!("no limit on open files"),
     }
-    // The firewall of the machine tracks every connection (Docker makes it) : its table can be what ends first.
-    match crate::server::tracked_connections_said(
-        crate::server::tracked_connections_limit(),
-        state.intake.most_connections(),
-        crate::server::memory_of_the_machine(),
-    ) {
+    // The firewall of the machine tracks every connection (Docker makes it) : its table can be what ends first. Only a
+    // server whose ports are open takes clients.
+    match public
+        .then(|| {
+            crate::server::tracked_connections_said(
+                crate::server::tracked_connections_limit(),
+                state.intake.most_connections(),
+                crate::server::memory_of_the_machine(),
+            )
+        })
+        .flatten()
+    {
         Some((true, said)) => tracing::warn!("⚠️ {said}"),
         Some((false, said)) => tracing::info!("{said}"),
         None => {}
     }
     // The memory the kernel gives its TCP connections : raised as the connections of this server come.
-    if let Some(said) =
-        crate::tcp_memory::said_at_the_start(&crate::tcp_memory::Linux, state.settings.am.tcp_memory_percent)
+    if public
+        && let Some(said) =
+            crate::tcp_memory::said_at_the_start(&crate::tcp_memory::Linux, state.settings.am.tcp_memory_percent)
     {
         tracing::info!("{said}");
     }
@@ -179,8 +249,14 @@ pub async fn serve(
     for warning in am_core::startup::warnings_of(&state.settings) {
         tracing::warn!("⚠️ {warning}");
     }
-    // A version a deployment just put in place serves : it stays.
-    am_core::self_update::serving();
+    // A version a deployment just put in place serves : it stays. (An app is never replaced by a version.)
+    if !in_app {
+        am_core::self_update::serving();
+    }
+    // The app which loaded the engine sends its requests from now on.
+    if let Some(started) = started {
+        started(Arc::clone(&state));
+    }
 
     let restart = Arc::clone(&state.core);
     let kept = server

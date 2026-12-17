@@ -1,16 +1,33 @@
-//! Keep your Supabase client of Rust, and run your project on the API Maker engine of your app's `api_maker/` folder.
+//! Run your app's project on the API Maker engine of its `api_maker/` folder, inside the app's own process.
 //!
 //! ```ignore
-//! let url = api_maker_client::engine_url(&std::env::var("SUPABASE_URL").unwrap(), &api_maker_client::Options::default())?;
-//! let rest = postgrest::Postgrest::new(format!("{url}/rest/v1")).insert_header("apikey", std::env::var("SUPABASE_ANON_KEY").unwrap());
+//! let url = std::env::var("SUPABASE_URL").unwrap();
+//! if let Some(engine) = api_maker_client::engine(&url, &api_maker_client::Options::default())? {
+//!     let notes = engine.fetch("GET", "/rest/v1/notes?select=*", &[("apikey", &key)], b"");
+//! }
 //! # Ok::<(), api_maker_client::Error>(())
 //! ```
 //!
-//! For a local URL, the engine of `./api_maker` is attached first (started when it does not run) and its address is
-//! given back ; `API_MAKER=off` gives the URL as it is. The rules are the ones of every adapter of API Maker
-//! (`clients/spec`). The crate needs only `serde_json` : it goes with `postgrest`, `supabase-rs` or any client.
+//! For a local URL, the engine of `./api_maker` runs inside this process ([`Engine`]) : every request goes to it through
+//! the library of the engine (`libam_engine`), never over HTTP. A URL of another machine is reached by the app's own
+//! client, and `API_MAKER=off` is plain Supabase. The rules are the ones of every client of API Maker (`clients/spec`).
+//!
+//! [`G`] is `g` of the code of API Maker in the app : `g.sys.db`, `g.sys.system`, `g.sys.cache`, with their types (the
+//! module [`am`]), each call made by the engine for the project (see the module `g`).
 
+// The library of `g`, written from types.ts : its lints are not the client's.
+#[allow(clippy::doc_lazy_continuation, clippy::needless_update)]
+#[rustfmt::skip]
+pub mod am;
+mod g;
+mod library;
 pub mod names;
+
+pub use g::{EngineInfo, G, GOptions, Logger};
+pub use library::{
+    Answer, Engine, EngineOptions, Piece, close_all, library_file, library_loaded, library_path, read_answer,
+    write_head,
+};
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,6 +42,9 @@ pub struct Options {
     pub engine: Option<String>,
     /// The `api_maker` folder (default `./api_maker`, or `API_MAKER_PROJECT`).
     pub project: Option<String>,
+    /// The ports of the project open too, when its engine runs in this process (its APIs for browsers, the admin
+    /// panel) : one process of a machine may.
+    pub listen: bool,
 }
 
 /// Why the engine could not be reached.
@@ -34,6 +54,8 @@ pub enum Error {
     NotFound,
     /// The engine did not start, or answered no description : what it said.
     Attach(String),
+    /// The engine of the folder can not run in this process : why (its library, its folder).
+    Engine(String),
 }
 
 impl std::fmt::Display for Error {
@@ -45,17 +67,20 @@ impl std::fmt::Display for Error {
                 names::ENGINE_PACKAGE
             ),
             Self::Attach(said) => write!(formatter, "the engine could not be attached : {said}"),
+            Self::Engine(said) => formatter.write_str(said),
         }
     }
 }
 
 impl std::error::Error for Error {}
 
-/// What a running engine says of itself (`.run/engine.json`) : `api`, `panel`, `keys`, `pid`…
+/// What an engine which runs as a process of its own says of itself (`.run/engine.json`) : `api`, `panel`, `keys`,
+/// `pid`… [`attach`] gives it, for an app which wants the engine apart (its admin panel, its port). The app's own client
+/// does not use it : it runs the engine in its process ([`Engine`]).
 #[derive(Debug, Clone, PartialEq)]
-pub struct Engine(pub Value);
+pub struct Description(pub Value);
 
-impl Engine {
+impl Description {
     /// Where its APIs answer.
     #[must_use]
     pub fn api(&self) -> Option<&str> {
@@ -124,11 +149,11 @@ pub fn engine_command() -> Result<Vec<String>, Error> {
 /// # Errors
 ///
 /// [`Error::Attach`] when there is no JSON object.
-pub fn describe(printed: &str) -> Result<Engine, Error> {
+pub fn describe(printed: &str) -> Result<Description, Error> {
     let start = printed.find('{').ok_or_else(|| Error::Attach(format!("no description : {}", printed.trim())))?;
     let mut values = serde_json::Deserializer::from_str(&printed[start..]).into_iter::<Value>();
     match values.next() {
-        Some(Ok(value)) if value.is_object() => Ok(Engine(value)),
+        Some(Ok(value)) if value.is_object() => Ok(Description(value)),
         _ => Err(Error::Attach(format!("the description is no JSON : {}", printed.trim()))),
     }
 }
@@ -138,7 +163,7 @@ pub fn describe(printed: &str) -> Result<Engine, Error> {
 /// # Errors
 ///
 /// When no engine program is found, or it fails.
-pub fn attach(folder: &Path) -> Result<Engine, Error> {
+pub fn attach(folder: &Path) -> Result<Description, Error> {
     let command = engine_command()?;
     let output = Command::new(&command[0])
         .args(&command[1..])
@@ -151,25 +176,30 @@ pub fn attach(folder: &Path) -> Result<Engine, Error> {
     describe(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// The URL a Supabase client of the app is given : the engine of the folder's address when the mode and the URL say
-/// so (attached, started when it does not run), the URL as it is otherwise.
-///
-/// # Errors
-///
-/// When the engine had to be attached and could not be.
-pub fn engine_url(supabase_url: &str, options: &Options) -> Result<String, Error> {
+/// Where the app's Supabase client goes : the api_maker folder whose engine runs in this process (a local URL, or
+/// `engine` `local`), or `None` when it goes to the URL (a URL of another machine, `remote`, `off`, `API_MAKER=off`, no
+/// api_maker folder).
+#[must_use]
+pub fn local_folder(supabase_url: &str, options: &Options) -> Option<PathBuf> {
     let mut mode = options.engine.clone().unwrap_or_else(|| "auto".to_owned());
     if std::env::var("API_MAKER").is_ok_and(|said| said == "off") {
         "off".clone_into(&mut mode);
     }
     if mode == "off" || mode == "remote" {
-        return Ok(supabase_url.to_owned());
+        return None;
     }
-    let cwd = std::env::current_dir().map_err(|error| Error::Attach(error.to_string()))?;
-    let Some(folder) = project_folder(options.project.as_deref(), &cwd) else { return Ok(supabase_url.to_owned()) };
-    if mode == "auto" && !is_local(supabase_url) {
-        return Ok(supabase_url.to_owned());
-    }
-    let engine = attach(&folder)?;
-    Ok(engine.api().map_or_else(|| supabase_url.to_owned(), str::to_owned))
+    let cwd = std::env::current_dir().ok()?;
+    let folder = project_folder(options.project.as_deref(), &cwd)?;
+    (mode != "auto" || is_local(supabase_url)).then_some(folder)
+}
+
+/// The engine of the folder in this process, when the app's Supabase client is its ([`local_folder`]) : `None` when the
+/// client goes to the URL.
+///
+/// # Errors
+///
+/// [`Error::Engine`] : its library is not found, or the folder is no project.
+pub fn engine(supabase_url: &str, options: &Options) -> Result<Option<std::sync::Arc<Engine>>, Error> {
+    let Some(folder) = local_folder(supabase_url, options) else { return Ok(None) };
+    Engine::open(&folder, EngineOptions { listen: options.listen, log: None }).map(Some)
 }

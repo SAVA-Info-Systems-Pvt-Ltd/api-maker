@@ -19,7 +19,15 @@ name = "api_maker_client"
 [workspace]
 
 [dependencies]
-serde_json = "1"
+# The module `am` (the library of `g`) : objects keep the order of their members.
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+# The calls of `g` to an engine of another machine : HTTP, and TLS with the roots it comes with.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+# The library of the engine (libam_engine), loaded while the app runs : the engine of the folder in the app's process.
+libloading = "0.9"
 
 [dev-dependencies]
 tempfile = "3"
+# The tests of the module `am` read rows as structs of the code.
+serde = { version = "1", features = ["derive"] }

@@ -1,4 +1,5 @@
-// supabase-kt's client, the engine of the project attached first. The keys stay yours.
+// supabase-kt's client : for a local URL its requests go to the engine of the folder in this process, through the
+// library of the engine (its engine of Ktor), never over HTTP. The keys stay yours : the engine takes the same ones.
 //
 //     val supabase = createApiMakerClient(System.getenv("SUPABASE_URL"), System.getenv("SUPABASE_ANON_KEY")) {
 //         install(Postgrest)
@@ -23,4 +24,11 @@ internal fun createApiMakerClient(
     apiMaker: ApiMakerOptions,
     around: Surroundings,
     builder: SupabaseClientBuilder.() -> Unit,
-): SupabaseClient = createSupabaseClient(ApiMakerEngine.engineUrl(supabaseUrl, apiMaker, around), supabaseKey, builder)
+): SupabaseClient {
+    val folder = ApiMakerEngine.localFolder(supabaseUrl, apiMaker, around) ?: return createSupabaseClient(supabaseUrl, supabaseKey, builder)
+    val engine = Engines.open(folder, ApiMakerEngineOptions(listen = apiMaker.listen), around)
+    return createSupabaseClient(supabaseUrl, supabaseKey) {
+        builder()
+        httpEngine = engine.ktorEngine()
+    }
+}

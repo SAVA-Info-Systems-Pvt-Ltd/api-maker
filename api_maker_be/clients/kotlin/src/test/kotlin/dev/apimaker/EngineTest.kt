@@ -76,12 +76,8 @@ class EngineTest {
     }
 
     @Test
-    @DisabledOnOs(OS.WINDOWS, disabledReason = "the fake engine is a shell script")
     fun everyDecisionOfTheSpec() {
-        val description = cases["description"]!!.jsonObject
-        val printed = description["printed"]!!.jsonPrimitive.content
-        val api = description["api"]!!.jsonPrimitive.content
-        cases["engineUrl"]!!.jsonArray.map { it.jsonObject }.forEach { case ->
+        cases["localFolder"]!!.jsonArray.map { it.jsonObject }.forEach { case ->
             val name = case["name"]!!.jsonPrimitive.content
             val root = root()
             val named = case["folder"]!!.jsonPrimitive
@@ -92,21 +88,19 @@ class EngineTest {
             }
             folder?.let(::project)
             fun rooted(value: String) = value.replace("<root>", root.path)
-            val variables = mutableMapOf("AM_ENGINE_PATH" to fakeEngine(root, printed).path)
+            val variables = mutableMapOf<String, String>()
             case["env"]!!.jsonObject.forEach { (key, value) -> variables[key] = rooted(value.jsonPrimitive.content) }
             val options = case["options"]!!.jsonObject
             fun text(key: String) = options[key]?.jsonPrimitive?.contentOrNull?.let(::rooted)
-            val got = ApiMakerEngine.engineUrl(
+            val got = ApiMakerEngine.localFolder(
                 case["url"]!!.jsonPrimitive.content,
                 ApiMakerOptions(text("engine") ?: "auto", text("project")),
                 Surroundings(variables::get, root),
             )
-            if (case["attaches"]!!.jsonPrimitive.boolean) {
-                assertEquals(api, got, "$name : the engine's address")
-                assertEquals("project attach --json --dir=${folder!!.canonicalPath}", called(root), name)
+            if (case["inProcess"]!!.jsonPrimitive.boolean) {
+                assertEquals(folder!!.canonicalFile, got, "$name : the engine of the folder in the process")
             } else {
-                assertEquals(case["url"]!!.jsonPrimitive.content, got, "$name : the URL as it is")
-                assertEquals("", called(root), "$name : nothing is started")
+                assertEquals(null, got, "$name : the URL as it is")
             }
         }
     }
@@ -155,21 +149,20 @@ class EngineTest {
     }
 
     @Test
-    @DisabledOnOs(OS.WINDOWS, disabledReason = "the fake engine is a shell script")
-    fun theClientOfSupabaseIsGivenTheEnginesAddress() {
+    fun theClientOfSupabaseOfALocalUrlRunsTheEngineOfTheFolderInThisProcess() {
+        org.junit.jupiter.api.Assumptions.assumeFalse(Engines.libraryLoaded, "the library of the engine is loaded in this JVM already : it is loaded once")
         val root = root()
-        val description = cases["description"]!!.jsonObject
         project(File(root, "api_maker"))
-        val variables = mapOf("AM_ENGINE_PATH" to fakeEngine(root, description["printed"]!!.jsonPrimitive.content).path)
+        val variables = mapOf("AM_ENGINE_LIBRARY" to File(root, "nowhere/${Engines.libraryFile}").path)
+        val refused = assertFailsWith<IllegalStateException> {
+            createApiMakerClient("http://127.0.0.1:54321", "sb_publishable_x", ApiMakerOptions(), Surroundings(variables::get, root)) {}
+        }
+        assertContains(refused.message!!, "AM_ENGINE_LIBRARY names")
 
-        val client = createApiMakerClient("http://127.0.0.1:54321", "sb_publishable_x", ApiMakerOptions(), Surroundings(variables::get, root)) {}
-        assertEquals(description["api"]!!.jsonPrimitive.content, client.supabaseHttpUrl)
-        assertEquals("sb_publishable_x", client.supabaseKey)
-
-        File(root, "called").delete()
         val off = Surroundings((variables + ("API_MAKER" to "off"))::get, root)
         val plain = createApiMakerClient("http://127.0.0.1:54321", "sb_publishable_x", ApiMakerOptions(), off) {}
         assertEquals("http://127.0.0.1:54321", plain.supabaseHttpUrl)
-        assertEquals("", called(root))
+        val remote = createApiMakerClient("https://api.example.com", "sb_publishable_x", ApiMakerOptions(), Surroundings(variables::get, root)) {}
+        assertEquals("https://api.example.com", remote.supabaseHttpUrl)
     }
 }

@@ -131,8 +131,13 @@ pub(super) struct Planner<'a> {
     pub statement: Statement,
 }
 
-/// The place of the embedded table a path names : the first one of each level with this alias or this name.
-fn place_of(select: &[SelectItem], path: &[String]) -> Result<Vec<usize>, ApiError> {
+/// The place of the embedded table a path names : the first one of each level with this alias or this name. One named
+/// by its name while it has an alias is noted in `renamed` (name, alias) : PostgREST warns of it.
+fn place_of(
+    select: &[SelectItem],
+    path: &[String],
+    renamed: &mut Vec<(String, String)>,
+) -> Result<Vec<usize>, ApiError> {
     let mut items = select;
     let mut places = Vec::with_capacity(path.len());
     for step in path {
@@ -141,6 +146,9 @@ fn place_of(select: &[SelectItem], path: &[String]) -> Result<Vec<usize>, ApiErr
             _ => None,
         });
         let Some((at, embed)) = found else { return Err(ApiError::not_embedded(step)) };
+        if let Some(alias) = embed.alias.as_ref().filter(|alias| *alias != step) {
+            renamed.push((step.clone(), alias.clone()));
+        }
         places.push(at);
         items = &embed.select;
     }
@@ -183,8 +191,9 @@ impl<'a> Planner<'a> {
         aggregates: bool,
     ) -> Result<Self, ApiError> {
         let mut levels: Vec<(Vec<usize>, Level)> = Vec::with_capacity(query.levels.len());
+        let mut renamed = Vec::new();
         for (path, level) in &query.levels {
-            let place = place_of(&query.select, path)?;
+            let place = place_of(&query.select, path, &mut renamed)?;
             // `projects.name=…` and `project.name=…` are the same level when `project` is an alias of `projects`.
             match levels.iter_mut().find(|(found, _)| *found == place) {
                 Some((_, found)) => {
@@ -196,7 +205,8 @@ impl<'a> Planner<'a> {
                 None => levels.push((place, level.clone())),
             }
         }
-        Ok(Self { cache, schema, levels, aggregates, refused: None, statement: Statement::default() })
+        let statement = Statement { renamed, ..Statement::default() };
+        Ok(Self { cache, schema, levels, aggregates, refused: None, statement })
     }
 
     /// The level of a place.

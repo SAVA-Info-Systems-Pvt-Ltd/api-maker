@@ -517,6 +517,22 @@ fn every_service_answers_each_token_as_supabase_does() {
         if rest != expected {
             wrong.push(format!("{} : PostgREST {rest:?}, Supabase {expected:?}", case.name));
         }
+        // The answer of a refusal has PostgREST's headers : the code, and the challenge which says why (measured on
+        // PostgREST 16.7, 17 Dec 2026).
+        if let (Err(refused), Err((code, message, _))) = (postgrest(&case.token, &keys, NOW), case.rest) {
+            let headers = crate::supabase::Reply::of_error(&refused).headers;
+            let wanted = [
+                ("content-type".to_owned(), "application/json; charset=utf-8".to_owned()),
+                ("proxy-status".to_owned(), format!("PostgREST; error={code}")),
+                (
+                    "www-authenticate".to_owned(),
+                    format!("Bearer error=\"invalid_token\", error_description=\"{message}\""),
+                ),
+            ];
+            if headers != wanted {
+                wrong.push(format!("{} : PostgREST's headers {headers:?}, Supabase {wanted:?}", case.name));
+            }
+        }
         let said = |answer: Result<Map<String, Value>, String>| answer.map_or_else(Words, |_| Taken);
         let auth = said(gotrue(&case.token, &auth_keys, NOW));
         if auth != case.auth {

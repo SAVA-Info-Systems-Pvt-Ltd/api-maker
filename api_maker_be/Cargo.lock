@@ -170,6 +170,7 @@ dependencies = [
  "regex",
  "regress 0.12.0",
  "ring",
+ "rusqlite",
  "rustix",
  "rustls",
  "serde",
@@ -281,6 +282,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "am-engine"
+version = "4.7.0"
+dependencies = [
+ "am-library",
+ "jni",
+ "mimalloc",
+]
+
+[[package]]
+name = "am-engine-napi"
+version = "4.7.0"
+dependencies = [
+ "libloading",
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "parking_lot",
+]
+
+[[package]]
 name = "am-ffi"
 version = "4.7.0"
 dependencies = [
@@ -348,6 +369,29 @@ dependencies = [
  "rustix",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "am-library"
+version = "4.7.0"
+dependencies = [
+ "am-build",
+ "am-core",
+ "am-internal-db",
+ "am-server",
+ "am-settings",
+ "bson",
+ "bytes",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "libc",
+ "parking_lot",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

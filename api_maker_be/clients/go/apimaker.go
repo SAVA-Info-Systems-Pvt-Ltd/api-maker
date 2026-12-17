@@ -1,11 +1,13 @@
-// Package apimaker lets a Go app keep its Supabase client and talk to the API Maker engine of its api_maker/ folder.
+// Package apimaker lets a Go app keep its Supabase client and run its project on the API Maker engine of its
+// api_maker/ folder, inside the app's own process.
 //
-//	url, err := apimaker.EngineURL(os.Getenv("SUPABASE_URL"), apimaker.Options{})
-//	client, err := supabase.NewClient(url, os.Getenv("SUPABASE_ANON_KEY"), nil)
+//	http, err := apimaker.HTTPClient(os.Getenv("SUPABASE_URL"), apimaker.Options{})
+//	// give `http` to the Supabase client of Go (any client which takes an *http.Client), with your Supabase keys
 //
-// For a local URL, the engine of ./api_maker is attached first (started when it does not run) and its address is given
-// back ; API_MAKER=off gives the URL as it is. The rules are the ones of every adapter (clients/spec). The package needs
-// nothing but Go's own library, so it goes with any Supabase client of Go.
+// For a local URL, the engine of ./api_maker runs inside this process (OpenEngine) : the requests of the client go to
+// it through the library of the engine (libam_engine, loaded with cgo), never over HTTP. A URL of another machine is
+// plain HTTP, and API_MAKER=off is plain Supabase. The rules are the ones of every client (clients/spec). The package
+// needs nothing but Go's own library (and cgo for the engine in the process), so it goes with any Supabase client of Go.
 package apimaker
 
 import (
@@ -27,10 +29,15 @@ type Options struct {
 	Engine string
 	// Project is the api_maker folder (default ./api_maker, or API_MAKER_PROJECT).
 	Project string
+	// Listen opens the ports of the project too (its APIs for browsers, the admin panel), when its engine runs in this
+	// process : one process of a machine may.
+	Listen bool
 }
 
-// Engine is what a running engine says of itself (.run/engine.json).
-type Engine struct {
+// Description is what an engine which runs as a process of its own says of itself (.run/engine.json) : Attach gives
+// it, for an app which wants the engine apart (its admin panel, its port). The app's own client does not use it : it
+// runs the engine in its process (Engine).
+type Description struct {
 	PID     int               `json:"pid"`
 	Version string            `json:"version"`
 	Project string            `json:"project"`
@@ -99,8 +106,8 @@ func EngineCommand() ([]string, error) {
 }
 
 // Describe reads the description an engine printed : lines may come first, the JSON object starts at the first {.
-func Describe(printed string) (Engine, error) {
-	var engine Engine
+func Describe(printed string) (Description, error) {
+	var engine Description
 	start := strings.Index(printed, "{")
 	if start < 0 {
 		return engine, fmt.Errorf("the engine did not describe itself : %s", strings.TrimSpace(printed))
@@ -112,10 +119,10 @@ func Describe(printed string) (Engine, error) {
 }
 
 // Attach gives the running engine of a folder, else one started : what its .run/engine.json says.
-func Attach(folder string) (Engine, error) {
+func Attach(folder string) (Description, error) {
 	command, err := EngineCommand()
 	if err != nil {
-		return Engine{}, err
+		return Description{}, err
 	}
 	arguments := append(append([]string{}, command[1:]...), "attach", "--json", "--dir="+folder)
 	run := exec.Command(command[0], arguments...)
@@ -123,34 +130,7 @@ func Attach(folder string) (Engine, error) {
 	run.Stderr = &errorsSaid
 	printed, err := run.Output()
 	if err != nil {
-		return Engine{}, fmt.Errorf("the engine could not be attached : %v %s", err, strings.TrimSpace(errorsSaid.String()))
+		return Description{}, fmt.Errorf("the engine could not be attached : %v %s", err, strings.TrimSpace(errorsSaid.String()))
 	}
 	return Describe(string(printed))
-}
-
-// EngineURL is the URL a Supabase client of the app is given : the engine of the folder's address when the mode and
-// the URL say so (it is attached, started when it does not run), the URL as it is otherwise.
-func EngineURL(supabaseURL string, options Options) (string, error) {
-	mode := options.Engine
-	if mode == "" {
-		mode = "auto"
-	}
-	if os.Getenv("API_MAKER") == "off" {
-		mode = "off"
-	}
-	if mode == "off" || mode == "remote" {
-		return supabaseURL, nil
-	}
-	folder := ProjectFolder(options.Project, "")
-	if folder == "" || (mode == "auto" && !IsLocal(supabaseURL)) {
-		return supabaseURL, nil
-	}
-	engine, err := Attach(folder)
-	if err != nil {
-		return "", err
-	}
-	if engine.API == "" {
-		return supabaseURL, nil
-	}
-	return engine.API, nil
 }

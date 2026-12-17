@@ -79,11 +79,13 @@ async function bodyOf(answer) {
  * supabase-js's fetch for shadow mode : the request goes to Supabase as it is (its answer is the app's) ; a read goes to
  * the engine too, afterwards, and what differs is told to the engine.
  * @param {typeof fetch} primary the fetch of the app
- * @param {{ api: string, keys?: object }} engine the engine, as engine.json describes it
+ * @param {{ api: string, keys?: object } | Promise<{ api: string, keys?: object }>} engine the engine, as engine.json
+ *   describes it
  * @param {string} key the key the client was made with
  * @param {(promise: Promise<void>) => void} [track] given every comparison (the tests wait for them)
+ * @param {typeof fetch} [engineFetch] how the engine is reached : the engine of the folder in this process (no network)
  */
-export function shadowFetch(primary, engine, key, track = () => {}) {
+export function shadowFetch(primary, engine, key, track = () => {}, engineFetch = primary) {
     return async (input, init) => {
         const answer = await primary(input, init)
         try {
@@ -92,8 +94,7 @@ export function shadowFetch(primary, engine, key, track = () => {}) {
             const method = (request?.method ?? init?.method ?? 'GET').toUpperCase()
             if (isRead(method, url.pathname)) {
                 const theirs = answer.clone()
-                const headers = headersFor(init, request, key, engine)
-                track(compare(primary, engine, method, url, headers, theirs))
+                track(compare(engineFetch, engine, method, url, init, request, key, theirs))
             }
         } catch {
             // Shadow mode never touches what the app gets.
@@ -102,8 +103,10 @@ export function shadowFetch(primary, engine, key, track = () => {}) {
     }
 }
 
-async function compare(primary, engine, method, url, headers, theirs) {
+async function compare(primary, engine, method, url, init, request, key, theirs) {
     try {
+        engine = await engine
+        const headers = headersFor(init, request, key, engine)
         const ours = await primary(`${engine.api}${url.pathname}${url.search}`, { method, headers })
         const said = { supabase: theirs.status, engine: ours.status }
         let difference = null

@@ -41,8 +41,10 @@ pub(super) const WATCH: Duration = Duration::from_secs(5 * 60);
 pub(super) const KEPT: [&str; 8] =
     [WORK, ".env", "uploads", "logs", "node_modules", "config", ".amcr-install.json", "languages.env"];
 /// The entries a package of API Maker v4 is made of, besides its `package.json` : those of the running version which
-/// the new version does not have go with the running version.
-const OF_A_PACKAGE: [&str; 12] = [
+/// the new version does not have go with the running version. The agent libraries of the runners of the machine
+/// itself (Linux, macOS, Windows) and the engine as a library of an app (`libam_engine` with its addon of Node-API),
+/// which the release puts next to the server (`scripts/release/compile_linux.sh`, `build_macos.sh`).
+const OF_A_PACKAGE: [&str; 20] = [
     PROGRAM,
     "api_maker_be.exe",
     "am_tools",
@@ -50,6 +52,14 @@ const OF_A_PACKAGE: [&str; 12] = [
     "am_agent",
     "am_agent.node",
     "libam_agent.so",
+    "libam_napi.dylib",
+    "libam_ffi.dylib",
+    "am_napi.dll",
+    "am_ffi.dll",
+    "libam_engine.so",
+    "libam_engine.dylib",
+    "am_engine.dll",
+    "am_engine.node",
     "admin-panel",
     "VERSION",
     "README.md",

@@ -1,6 +1,6 @@
-// The decisions of every adapter (clients/spec/cases.json), against a fake engine program which says how it was called
-// and describes an engine. The cases change the environment and the current folder : they run one by one, and each
-// test gives both back as it found them.
+// The decisions of every client (clients/spec/cases.json) : the folder whose engine runs in this process, or the URL ; and
+// the program of the engine, against a fake one which says how it was called and describes an engine. The cases change
+// the environment and the current folder : they run one by one, and each test gives both back as it found them.
 using System.Text.Json;
 using ApiMaker;
 using Xunit;
@@ -11,7 +11,7 @@ public sealed class EnvironmentCollection { }
 [Collection("environment")]
 public sealed class EngineTests : IDisposable
 {
-    private static readonly string[] Variables = ["AM_ENGINE_PATH", "API_MAKER", "API_MAKER_PROJECT", "PATH"];
+    private static readonly string[] Variables = ["AM_ENGINE_PATH", "AM_ENGINE_LIBRARY", "API_MAKER", "API_MAKER_PROJECT", "PATH"];
 
     private readonly Dictionary<string, string?> _found = Variables.ToDictionary(name => name, Environment.GetEnvironmentVariable);
     private readonly string _folder = Directory.GetCurrentDirectory();
@@ -81,11 +81,8 @@ public sealed class EngineTests : IDisposable
     [Fact]
     public void EveryDecisionOfTheSpec()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "the fake engine is a shell script");
         var cases = Cases();
-        var printed = cases.GetProperty("description").GetProperty("printed").GetString()!;
-        var api = cases.GetProperty("description").GetProperty("api").GetString()!;
-        foreach (var one in cases.GetProperty("engineUrl").EnumerateArray())
+        foreach (var one in cases.GetProperty("localFolder").EnumerateArray())
         {
             var name = one.GetProperty("name").GetString();
             var root = Root();
@@ -101,27 +98,22 @@ public sealed class EngineTests : IDisposable
                 File.WriteAllText(Path.Combine(folder, "config.toml"), "[project]\nname = \"demo\"\n");
             }
             string Rooted(string value) => value.Replace("<root>", root);
-            Environment.SetEnvironmentVariable("AM_ENGINE_PATH", FakeEngine(root, printed));
             Environment.SetEnvironmentVariable("API_MAKER", null);
             Environment.SetEnvironmentVariable("API_MAKER_PROJECT", null);
             foreach (var variable in one.GetProperty("env").EnumerateObject()) Environment.SetEnvironmentVariable(variable.Name, Rooted(variable.Value.GetString()!));
             Directory.SetCurrentDirectory(root);
             var options = one.GetProperty("options");
             string? Text(string key) => options.TryGetProperty(key, out var value) ? Rooted(value.GetString()!) : null;
-            var got = ApiMakerEngine.EngineUrl(one.GetProperty("url").GetString()!, new ApiMakerOptions(Text("engine") ?? "auto", Text("project")));
-            var called = Called(root);
-            if (one.GetProperty("attaches").GetBoolean())
+            var got = ApiMakerEngine.LocalFolder(one.GetProperty("url").GetString()!, new ApiMakerOptions(Text("engine") ?? "auto", Text("project")));
+            if (one.GetProperty("inProcess").GetBoolean())
             {
-                Assert.True(api == got, $"{name} : the engine's address, not {got}");
                 // The temporary folder may be reached through a link (/var is /private/var on macOS) : its own part is compared.
-                Assert.StartsWith("project attach --json --dir=", called);
                 var own = folder!;
-                Assert.True(called.EndsWith(own[own.IndexOf("am-csharp-", StringComparison.Ordinal)..], StringComparison.Ordinal), $"{name} : called with {called}");
+                Assert.True(got != null && got.EndsWith(own[own.IndexOf("am-csharp-", StringComparison.Ordinal)..], StringComparison.Ordinal), $"{name} : the engine of the folder in the process, not {got}");
             }
             else
             {
-                Assert.True(one.GetProperty("url").GetString() == got, $"{name} : the URL as it is, not {got}");
-                Assert.True(called.Length == 0, $"{name} : nothing is started, it was called with {called}");
+                Assert.True(got == null, $"{name} : the URL as it is, not the engine of {got}");
             }
         }
     }
@@ -169,25 +161,25 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
-    public void TheClientOfSupabaseIsGivenTheEnginesAddress()
+    public void TheClientOfSupabaseOfALocalUrlRunsTheEngineOfTheFolderInThisProcess()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "the fake engine is a shell script");
+        Assert.SkipWhen(ApiMakerEngine.LibraryLoaded, "the library of the engine is loaded in this process already : it is loaded once");
         var root = Root();
-        var description = Cases().GetProperty("description");
         Directory.CreateDirectory(Path.Combine(root, "api_maker"));
         File.WriteAllText(Path.Combine(root, "api_maker", "config.toml"), "[project]\nname = \"demo\"\n");
-        Environment.SetEnvironmentVariable("AM_ENGINE_PATH", FakeEngine(root, description.GetProperty("printed").GetString()!));
+        Environment.SetEnvironmentVariable("AM_ENGINE_LIBRARY", Path.Combine(root, "nowhere", ApiMakerEngine.LibraryFile));
         Environment.SetEnvironmentVariable("API_MAKER", null);
         Environment.SetEnvironmentVariable("API_MAKER_PROJECT", null);
         Directory.SetCurrentDirectory(root);
 
-        var client = ApiMakerClient.Create("http://127.0.0.1:54321", "sb_publishable_x");
-        Assert.Equal($"{description.GetProperty("api").GetString()}/rest/v1", client.Postgrest.BaseUrl);
+        var refused = Assert.Throws<InvalidOperationException>(() => ApiMakerClient.Create("http://127.0.0.1:54321", "sb_publishable_x"));
+        Assert.Contains("AM_ENGINE_LIBRARY names", refused.Message);
 
         Environment.SetEnvironmentVariable("API_MAKER", "off");
-        File.Delete(Path.Combine(root, "called"));
         var plain = ApiMakerClient.Create("http://127.0.0.1:54321", "sb_publishable_x");
         Assert.Equal("http://127.0.0.1:54321/rest/v1", plain.Postgrest.BaseUrl);
-        Assert.Equal("", Called(root));
+        Environment.SetEnvironmentVariable("API_MAKER", null);
+        var remote = ApiMakerClient.Create("https://api.example.com", "sb_publishable_x");
+        Assert.Equal("https://api.example.com/rest/v1", remote.Postgrest.BaseUrl);
     }
 }

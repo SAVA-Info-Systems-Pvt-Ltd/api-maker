@@ -39,6 +39,12 @@ exit \${FAKE_EXIT:-0}
 
 /** The launcher of the sandboxes and the two agent libraries : the files of a sandbox package, and of a Linux one. */
 const SANDBOX_FILES = ['am_agent', 'am_agent.node', 'libam_agent.so'];
+/** The engine as a library of an app and its addon, next to the server of each system. */
+const ENGINE_FILES = {
+    linux: ['libam_engine.so', 'am_engine.node'],
+    darwin: ['libam_engine.dylib', 'am_engine.node'],
+    win32: ['am_engine.dll', 'am_engine.node'],
+};
 
 /**
  * node_modules with the main package and the packages of `platforms`, as npm lays them out : `sandbox-linux-<arch>` is
@@ -71,7 +77,7 @@ function install(
             : key.startsWith('darwin-')
               ? ['libam_napi.dylib', 'libam_ffi.dylib']
               : ['am_napi.dll', 'am_ffi.dll'];
-        for (const file of files) fs.writeFileSync(path.join(folder, file), 'x');
+        for (const file of [...files, ...ENGINE_FILES[key.split('-')[0]]]) fs.writeFileSync(path.join(folder, file), 'x');
     }
     const launcher = path.join(main, 'bin', 'api-maker.js');
     return { root, modules, launcher, load: () => require(launcher), folder: (key) => path.join(modules, `api-maker-${key}`) };
@@ -328,6 +334,11 @@ test('api-maker starts the server of this machine with its arguments, and ends a
     const information = run(['info']);
     assert.equal(information.status, 0, information.stderr);
     assert.match(information.stdout, new RegExp(`Runs here +yes : api_maker_be ${VERSION.replace(/\./g, '\\.')}`));
+    // The engine as a library of an app : what the clients of every language load, next to the server.
+    const [library, addon] = ENGINE_FILES[process.platform];
+    assert.match(information.stdout, new RegExp(`Engine library +✔ ${library.replace(/\./g, '\\.')} {2}✔ ${addon.replace(/\./g, '\\.')}`));
+    fs.rmSync(path.join(installed.folder(key), library));
+    assert.match(run(['info']).stdout, new RegExp(`Engine library +✘ ${library.replace(/\./g, '\\.')}`), 'a package without it says so');
 });
 
 test('a server that npm left without its executable mode is made executable', { skip: !runsHere }, () => {

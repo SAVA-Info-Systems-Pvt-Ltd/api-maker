@@ -5,20 +5,20 @@
     "printed": "Starting the engine of teamboard…\n{\"pid\": 7, \"api\": \"http://127.0.0.1:54999\", \"panel\": \"http://127.0.0.1:54998\", \"keys\": {\"anon\": \"eyJ\", \"publishable\": \"sb_publishable_x\"}}\n",
     "api": "http://127.0.0.1:54999"
   },
-  "engineUrl": [
-    { "name": "a local URL attaches the engine of the folder", "url": "http://127.0.0.1:54321", "env": {}, "options": {}, "folder": true, "attaches": true },
-    { "name": "localhost is local", "url": "http://localhost:54321", "env": {}, "options": {}, "folder": true, "attaches": true },
-    { "name": "API_MAKER=off is plain Supabase", "url": "http://127.0.0.1:54321", "env": { "API_MAKER": "off" }, "options": {}, "folder": true, "attaches": false },
-    { "name": "off mode is plain Supabase", "url": "http://127.0.0.1:54321", "env": {}, "options": { "engine": "off" }, "folder": true, "attaches": false },
-    { "name": "remote mode uses the URL", "url": "http://127.0.0.1:54321", "env": {}, "options": { "engine": "remote" }, "folder": true, "attaches": false },
-    { "name": "a URL of Supabase's cloud in auto mode", "url": "https://abcdefghijklmnop.supabase.co", "env": {}, "options": {}, "folder": true, "attaches": false },
-    { "name": "local mode attaches for any URL", "url": "https://abcdefghijklmnop.supabase.co", "env": {}, "options": { "engine": "local" }, "folder": true, "attaches": true },
-    { "name": "no api_maker folder", "url": "http://127.0.0.1:54321", "env": {}, "options": {}, "folder": false, "attaches": false },
-    { "name": "a folder named by the options", "url": "http://127.0.0.1:54321", "env": {}, "options": { "project": "backend/api_maker" }, "folder": "backend/api_maker", "attaches": true },
-    { "name": "a folder named by API_MAKER_PROJECT", "url": "http://127.0.0.1:54321", "env": { "API_MAKER_PROJECT": "server/api_maker" }, "options": {}, "folder": "server/api_maker", "attaches": true },
-    { "name": "an absolute folder named by the options", "url": "http://127.0.0.1:54321", "env": {}, "options": { "project": "<root>/shared/api_maker" }, "folder": "shared/api_maker", "attaches": true },
-    { "name": "an absolute folder named by API_MAKER_PROJECT", "url": "http://localhost:54321", "env": { "API_MAKER_PROJECT": "<root>/elsewhere/api_maker" }, "options": {}, "folder": "elsewhere/api_maker", "attaches": true },
-    { "name": "the options win over API_MAKER_PROJECT", "url": "http://127.0.0.1:54321", "env": { "API_MAKER_PROJECT": "nothing/here" }, "options": { "project": "backend/api_maker" }, "folder": "backend/api_maker", "attaches": true }
+  "localFolder": [
+    { "name": "a local URL runs the engine of the folder in the process", "url": "http://127.0.0.1:54321", "env": {}, "options": {}, "folder": true, "inProcess": true },
+    { "name": "localhost is local", "url": "http://localhost:54321", "env": {}, "options": {}, "folder": true, "inProcess": true },
+    { "name": "API_MAKER=off is plain Supabase", "url": "http://127.0.0.1:54321", "env": { "API_MAKER": "off" }, "options": {}, "folder": true, "inProcess": false },
+    { "name": "off mode is plain Supabase", "url": "http://127.0.0.1:54321", "env": {}, "options": { "engine": "off" }, "folder": true, "inProcess": false },
+    { "name": "remote mode uses the URL", "url": "http://127.0.0.1:54321", "env": {}, "options": { "engine": "remote" }, "folder": true, "inProcess": false },
+    { "name": "a URL of Supabase's cloud in auto mode", "url": "https://abcdefghijklmnop.supabase.co", "env": {}, "options": {}, "folder": true, "inProcess": false },
+    { "name": "local mode runs the engine of the folder for any URL", "url": "https://abcdefghijklmnop.supabase.co", "env": {}, "options": { "engine": "local" }, "folder": true, "inProcess": true },
+    { "name": "no api_maker folder", "url": "http://127.0.0.1:54321", "env": {}, "options": {}, "folder": false, "inProcess": false },
+    { "name": "a folder named by the options", "url": "http://127.0.0.1:54321", "env": {}, "options": { "project": "backend/api_maker" }, "folder": "backend/api_maker", "inProcess": true },
+    { "name": "a folder named by API_MAKER_PROJECT", "url": "http://127.0.0.1:54321", "env": { "API_MAKER_PROJECT": "server/api_maker" }, "options": {}, "folder": "server/api_maker", "inProcess": true },
+    { "name": "an absolute folder named by the options", "url": "http://127.0.0.1:54321", "env": {}, "options": { "project": "<root>/shared/api_maker" }, "folder": "shared/api_maker", "inProcess": true },
+    { "name": "an absolute folder named by API_MAKER_PROJECT", "url": "http://localhost:54321", "env": { "API_MAKER_PROJECT": "<root>/elsewhere/api_maker" }, "options": {}, "folder": "elsewhere/api_maker", "inProcess": true },
+    { "name": "the options win over API_MAKER_PROJECT", "url": "http://127.0.0.1:54321", "env": { "API_MAKER_PROJECT": "nothing/here" }, "options": { "project": "backend/api_maker" }, "folder": "backend/api_maker", "inProcess": true }
   ],
   "engineCommand": [
     { "name": "AM_ENGINE_PATH comes first", "named": true, "onPath": ["api_maker_be", "npx"], "command": ["<named>", "project"] },

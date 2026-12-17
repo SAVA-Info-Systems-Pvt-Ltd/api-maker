@@ -8,6 +8,7 @@
 
 pub mod build;
 pub mod error;
+pub mod location;
 pub mod parse;
 mod plan;
 pub mod schema;
@@ -344,7 +345,7 @@ impl Query {
     }
 }
 
-/// What `Prefer` asks for.
+/// What `Prefer` asks for. Of the preferences of one name, the first one is followed, as PostgREST reads them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Prefer {
     /// `return=` : minimal, headers-only or representation.
@@ -353,20 +354,95 @@ pub struct Prefer {
     pub count: Option<Count>,
     /// `resolution=` : merge-duplicates or ignore-duplicates.
     pub resolution: Option<Resolution>,
-    /// `missing=default`.
+    /// `missing=default` : a key a row leaves out takes the default of its column.
     pub missing_default: bool,
+    /// `missing=null` : what PostgREST does anyway, said.
+    pub missing_null: bool,
     /// `handling=strict` : a preference which can not be followed is an error.
     pub strict: bool,
+    /// `handling=lenient` : what PostgREST does anyway, said.
+    pub lenient: bool,
     /// `tx=rollback` : the changes go back once answered.
     pub rollback: bool,
-    /// `max-affected=n`.
+    /// `tx=commit` : what PostgREST does anyway, said.
+    pub commit: bool,
+    /// `timezone=` : the time zone of the transaction, as given (the database refuses one it does not know).
+    pub timezone: Option<String>,
+    /// `max-affected=n` : with `handling=strict` only, a write or a call of more rows is refused.
     pub max_affected: Option<u64>,
-    /// `params=single-object` : the body is the one argument of the function.
-    pub single_object: bool,
-    /// What was asked and is followed, as `Preference-Applied` says it.
-    pub applied: Vec<String>,
     /// What was asked and is not known : refused with `handling=strict`.
     pub unknown: Vec<String>,
+}
+
+/// What a request does : which of its preferences PostgREST says it followed ([`Prefer::applied`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    /// A read of a table or a view.
+    Read,
+    /// `POST` of rows.
+    Insert,
+    /// `PATCH`.
+    Update,
+    /// `PUT` of one row.
+    Put,
+    /// `DELETE`.
+    Delete,
+    /// A call of a function.
+    Call,
+}
+
+impl Prefer {
+    /// `Preference-Applied` : the preferences followed, as PostgREST 16.7 says them for what the request does, in its
+    /// order. `None` when none was.
+    #[must_use]
+    pub fn applied(&self, act: Act) -> Option<String> {
+        let writes = matches!(act, Act::Insert | Act::Update | Act::Put | Act::Delete);
+        let mut said: Vec<String> = Vec::new();
+        if act == Act::Insert
+            && let Some(resolution) = self.resolution
+        {
+            said.push(format!("resolution={}", resolution.word()));
+        }
+        if matches!(act, Act::Insert | Act::Update) {
+            if self.missing_default {
+                said.push("missing=default".to_owned());
+            } else if self.missing_null {
+                said.push("missing=null".to_owned());
+            }
+        }
+        if writes && let Some(answer) = self.return_ {
+            said.push(format!("return={}", answer.word()));
+        }
+        if let Some(count) = self.count {
+            said.push(format!("count={}", count.word()));
+        }
+        if self.rollback {
+            said.push("tx=rollback".to_owned());
+        } else if self.commit {
+            said.push("tx=commit".to_owned());
+        }
+        if self.strict {
+            said.push("handling=strict".to_owned());
+        } else if self.lenient {
+            said.push("handling=lenient".to_owned());
+        }
+        if let Some(zone) = &self.timezone {
+            said.push(format!("timezone={zone}"));
+        }
+        if self.strict
+            && matches!(act, Act::Update | Act::Delete | Act::Call)
+            && let Some(most) = self.max_affected
+        {
+            said.push(format!("max-affected={most}"));
+        }
+        (!said.is_empty()).then(|| said.join(", "))
+    }
+
+    /// The most rows a write or a call may change : `max-affected`, followed with `handling=strict` only.
+    #[must_use]
+    pub const fn most_affected(&self) -> Option<u64> {
+        if self.strict { self.max_affected } else { None }
+    }
 }
 
 /// `return=` of `Prefer`.
@@ -378,6 +454,18 @@ pub enum Return {
     HeadersOnly,
     /// The rows written.
     Representation,
+}
+
+impl Return {
+    /// The word of `Prefer`.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Minimal => "minimal",
+            Self::HeadersOnly => "headers-only",
+            Self::Representation => "representation",
+        }
+    }
 }
 
 /// `count=` of `Prefer`.
@@ -410,6 +498,17 @@ pub enum Resolution {
     MergeDuplicates,
     /// `ON CONFLICT … DO NOTHING`.
     IgnoreDuplicates,
+}
+
+impl Resolution {
+    /// The word of `Prefer`.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::MergeDuplicates => "merge-duplicates",
+            Self::IgnoreDuplicates => "ignore-duplicates",
+        }
+    }
 }
 
 /// What an answer is asked to be : `Accept`.

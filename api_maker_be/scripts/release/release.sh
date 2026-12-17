@@ -11,7 +11,10 @@
 #                                                                         command, which starts the build of its machine
 #      npm/sava-info-systems-api-maker-<platform>-<version>.tgz      one package per platform : linux-x64,
 #                                                                         linux-arm64, darwin-arm64, win32-x64 (no
-#                                                                         darwin-x64 : an Intel Mac is not built for)
+#                                                                         darwin-x64 : an Intel Mac is not built for),
+#                                                                         each with the engine as a library of an app
+#                                                                         (libam_engine, am_engine.node), which the
+#                                                                         clients load into the app's own process
 #      npm/sava-info-systems-api-maker-sandbox-linux-<arch>-<version>.tgz
 #                                                                         what the sandboxes of a Mac and of Windows run
 #                                                                         (Linux containers) : am_agent and the agent
@@ -74,18 +77,20 @@
 #  links. When it should end is learnt from the releases before on this machine (target/am-release/history.json).
 #  Elsewhere (a file, a pipe) it writes a line when each step ends.
 #
-#  The servers of Linux and their agent libraries are built with the profiles of their runs (profile-guided
-#  optimization : fewer cycles a request, scripts/release/pgo.sh) : before Linux compiles, each processor's are built so
-#  that they count what runs, trained on scratch databases in Docker, and what they counted is kept (the steps
-#  linux-<arch> pgo : about 40 minutes each the first time, nothing when the profiles of the same sources are there
-#  already). macOS and Windows have none. The servers of Linux are linked by a thin LTO (AM_RELEASE_PGO_LTO), the
-#  ones which count too : the linux-arm64 one which counts holds 8 GB. Its fat LTO holds 16.3 GB, more than a machine
-#  of Docker of 16 GB has left beside its databases : stop them, or give Docker more memory, for that one.
+#  The servers of Linux, their agent libraries and their libraries of the engine are built with the profiles of their
+#  runs (profile-guided optimization : fewer cycles a request, scripts/release/pgo.sh) : before Linux compiles, each
+#  processor's are built so that they count what runs, trained on scratch databases in Docker, and what they counted is
+#  kept (the steps linux-<arch> pgo : about 50 minutes each the first time, nothing when the profiles of the same
+#  sources are there already). macOS and Windows have none. The servers and the libraries of the engine of Linux are
+#  linked by a thin LTO (AM_RELEASE_PGO_LTO), the ones which count too : the linux-arm64 server which counts holds
+#  8 GB. Its fat LTO holds 16.3 GB, more than a machine of Docker of 16 GB has left beside its databases : stop them,
+#  or give Docker more memory, for that one.
 #
 #  With --sequential everything is built one after the other instead : the npm package, then the platforms in the
 #  order of --platforms, each packed before the next starts, and the builds of a platform one after
-#  the other too : its server, its libraries, its agent (Linux), am_tools, then its package. What each platform built
-#  stays in a folder of its own (target/am-release/sequential), and the release keeps there what it builds : its
+#  the other too : its server, its libraries, its agent (Linux), am_tools, its library of the engine, then its
+#  package. What each platform built stays in a folder of its own (target/am-release/sequential), and the release
+#  keeps there what it builds : its
 #  number, its platforms, the copy of the sources it builds and which platforms are built. A release which stopped (a
 #  failure, Ctrl-C, the machine restarted) is resumed with --resume : the platforms built are kept, the one which was
 #  building starts again from its beginning, then the ones after it. A resumed release builds the copy of the sources it
@@ -110,8 +115,8 @@
 #      --check                 then check the release : the tests of the api-maker command, the files of each package,
 #                              every program built from the same sources (not done by default)
 #      --sequential            one platform after the other, and one build of it after the other (the server, the
-#                              libraries, the agent, am_tools, the package), each platform kept once built, so that the
-#                              release can be resumed.
+#                              libraries, the agent, am_tools, the library of the engine, the package), each platform
+#                              kept once built, so that the release can be resumed.
 #                              When a sequential release stopped before, it asks first (on a terminal) whether to
 #                              resume it
 #      --resume                resumes the sequential release which stopped : its number, its platforms, its profile,
@@ -828,10 +833,11 @@ if [ "$check" = 1 ]; then
         folder="$check_folder/$platform"
         mkdir -p "$folder"
         tar -xzf "$built/npm/sava-info-systems-api-maker-$platform-$version.tgz" -C "$folder"
+        # The library of the engine (an app loads it) and its addon of Node-API, next to the server.
         case "$platform" in
-            linux-*) libraries="am_agent.node libam_agent.so"; required="api_maker_be am_tools am_agent $libraries" ;;
-            darwin-*) libraries="libam_napi.dylib libam_ffi.dylib"; required="api_maker_be am_tools $libraries" ;;
-            win32-*) libraries="am_napi.dll am_ffi.dll"; required="api_maker_be.exe am_tools.exe $libraries" ;;
+            linux-*) libraries="am_agent.node libam_agent.so"; engine="libam_engine.so am_engine.node"; required="api_maker_be am_tools am_agent $libraries $engine" ;;
+            darwin-*) libraries="libam_napi.dylib libam_ffi.dylib"; engine="libam_engine.dylib am_engine.node"; required="api_maker_be am_tools $libraries $engine" ;;
+            win32-*) libraries="am_napi.dll am_ffi.dll"; engine="am_engine.dll am_engine.node"; required="api_maker_be.exe am_tools.exe $libraries $engine" ;;
         esac
         for file in $required admin-panel/index.html VERSION README.md package.json; do
             [ -e "$folder/package/$file" ] || fail "$platform : the package has no $file"
@@ -879,14 +885,16 @@ if [ "$check" = 1 ]; then
     for platform in ${platforms//,/ }; do
         # The server keeps the name as a constant of 16 characters : in its data, or (x86-64) as two immediates of 8
         # bytes in its code. Both halves found is the same name : two given runs of 8 hexadecimal digits are not there
-        # by chance.
-        server="$check_folder/$platform/package/api_maker_be"
-        [ -f "$server" ] || server="$server.exe"
-        LC_ALL=C grep -aq "$sources" "$server" \
-            || { LC_ALL=C grep -aq "${sources:0:8}" "$server" && LC_ALL=C grep -aq "${sources:8:8}" "$server"; } \
-            || fail "$platform : api_maker_be is not built from the sources of its agents ($sources)"
+        # by chance. The library of the engine is the whole engine too : it starts the same agents and am_tools.
+        for program in api_maker_be api_maker_be.exe libam_engine.so libam_engine.dylib am_engine.dll; do
+            file="$check_folder/$platform/package/$program"
+            [ -f "$file" ] || continue
+            LC_ALL=C grep -aq "$sources" "$file" \
+                || { LC_ALL=C grep -aq "${sources:0:8}" "$file" && LC_ALL=C grep -aq "${sources:8:8}" "$file"; } \
+                || fail "$platform : $program is not built from the sources of its agents ($sources)"
+        done
     done
-    echo "✔ every server and every agent library is built from the sources $sources"
+    echo "✔ every server, every library of the engine and every agent library is built from the sources $sources"
     tar -xzf "$built/npm/sava-info-systems-api-maker-$version.tgz" -C "$check_folder"
     named_packages="$platforms$(for arch in ${sandboxes//,/ }; do printf ',sandbox-linux-%s' "$arch"; done)"
     node -e '
@@ -1119,6 +1127,11 @@ and processor (a Mac and Windows the sandbox package of their processor too, \`-
 launcher and the agent libraries their sandboxes run, nothing of the server of Linux). API Maker Launchpad unpacks
 the sandbox package into the \`sandbox\` folder of a release on a Mac and on Windows.
 
+Each package of a platform also holds the engine as a library of an app (\`libam_engine.so\`, \`libam_engine.dylib\`,
+\`am_engine.dll\`, with \`am_engine.node\`) : the clients of every language find it in the package of the app's machine
+(\`npm install @sava-info-systems/api-maker\` in the app's folder, which the client of JavaScript depends on) and
+run the engine of the app's \`api_maker/\` folder inside the app's own process.
+
 ## Give the archive instead
 
 The archives of \`tar/\` hold the same files as the Linux packages of npm, for a server without npm or internet :
@@ -1136,7 +1149,8 @@ if [ -n "$zips" ]; then
 ## Windows without npm
 
 The archives of \`zip/\` hold the same files as the Windows package of npm : the server (\`api_maker_be.exe\`), the
-agents of the code which runs on Windows itself (\`am_*.dll\`, found next to the server) and the admin panel. Run the
+agents of the code which runs on Windows itself (\`am_*.dll\`, found next to the server), the engine as a library of an
+app (\`am_engine.dll\`, \`am_engine.node\`) and the admin panel. Run the
 server in the folder of the installation (its \`.env\`), with
 \`--am.adminPanel.folder=<the unzipped folder>\\admin-panel\`. Its sandboxes are Linux containers of Docker Desktop :
 \`AM_SANDBOX_AGENT\` and \`AM_SANDBOX_CORE\` name the files of the sandbox package of its processor

@@ -10,9 +10,11 @@ pub mod auth;
 pub mod cli;
 pub mod config_file;
 pub mod functions;
+pub mod g_sys;
 pub mod graphql;
 pub mod importer;
 pub mod keys;
+pub mod machine;
 pub mod notices;
 pub mod pages;
 pub mod queues;
@@ -34,6 +36,8 @@ mod fresh_tests;
 mod plain_query_tests;
 #[cfg(test)]
 mod settings_tests;
+#[cfg(test)]
+mod stop_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -114,11 +118,16 @@ impl Reply {
         }
     }
 
-    /// The answer of an error of `/rest/v1`.
+    /// The answer of an error of `/rest/v1`, with PostgREST's headers : `Proxy-Status` names the code of the error, then
+    /// come the error's own (the challenge of a token or a right it refused, what a function's `RAISE SQLSTATE 'PGRST'`
+    /// gave). An error of the gateway (no code), which Realtime answers in this shape, has no `Proxy-Status`, and
+    /// `WWW-Authenticate: Bearer` when it is a 401.
     #[must_use]
     pub fn of_error(error: &ApiError) -> Self {
         let mut reply = Self::json(error.status, &error.body());
-        if error.status == 401 {
+        if !error.code.is_empty() {
+            reply.headers.push(("proxy-status".to_owned(), format!("PostgREST; error={}", error.code)));
+        } else if error.status == 401 {
             reply.headers.push(("www-authenticate".to_owned(), "Bearer".to_owned()));
         }
         reply.headers.extend(error.headers.iter().cloned());
@@ -214,6 +223,9 @@ pub struct Context {
     pub local: Local,
     /// The id of the project's account (`[project] admin_path`), once it was found or made.
     account: RwLock<Option<bson::oid::ObjectId>>,
+    /// The items of `src/` were read into the project's account (or the account could not be had) : what its code
+    /// reaches (its instances, its secrets) is there.
+    read: tokio::sync::watch::Sender<bool>,
     /// The items of `src/`, read into the project's account and written back ([`crate::project_files`]).
     pub files: Arc<crate::project_files::Files>,
     /// The database webhooks the engine delivers (`webhooks/*.json`).
@@ -223,6 +235,9 @@ pub struct Context {
     /// The secrets of the project's functions as last read, and when : read again after a few seconds, so that a
     /// changed `.env` file is seen without reading the files at every call.
     secrets: parking_lot::Mutex<Option<(std::time::Instant, Arc<Vec<crate::env_secrets::EnvSecret>>)>>,
+    /// How many answers of 503 PostgREST's endpoints gave in a row : the `Retry-After` of the next one
+    /// ([`rest::handle`]).
+    unavailable: std::sync::atomic::AtomicU64,
 }
 
 /// How long the secrets of a project are kept before they are read again.
@@ -285,10 +300,12 @@ impl Context {
             functions: Arc::default(),
             local: Local { socket: cli::socket_path(folder), token: uuid::Uuid::new_v4().simple().to_string() },
             account: RwLock::new(None),
+            read: tokio::sync::watch::channel(false).0,
             files: Arc::new(crate::project_files::Files::new(folder)),
             webhooks: webhooks::Webhooks::read(folder),
             storage,
             secrets: parking_lot::Mutex::new(None),
+            unavailable: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -319,6 +336,24 @@ impl Context {
     /// Notes the id of the project's account.
     pub fn set_account(&self, id: bson::oid::ObjectId) {
         *self.account.write() = Some(id);
+    }
+
+    /// Whether the items of `src/` were read into the project's account : the code's calls reach its instances.
+    #[must_use]
+    pub fn has_read_its_items(&self) -> bool {
+        *self.read.borrow()
+    }
+
+    /// Notes that the items of `src/` were read into the project's account, or that the account could not be had :
+    /// who waits for them goes on.
+    pub fn read_its_items(&self) {
+        self.read.send_replace(true);
+    }
+
+    /// Waits, at most `patience`, until the items of `src/` were read into the project's account : whether they were.
+    pub async fn wait_for_its_items(&self, patience: std::time::Duration) -> bool {
+        let mut read = self.read.subscribe();
+        tokio::time::timeout(patience, read.wait_for(|read| *read)).await.is_ok_and(|waited| waited.is_ok())
     }
 
     /// The secrets the project's functions read, and its account with `getSecret` ([`functions::secrets`]) : read
@@ -376,8 +411,9 @@ impl Context {
         let found = crate::engine::postgres::rows(&pool, am_supabase::rest::schema::CATALOG, &[Some(listed)], true)
             .await
             .map_err(|thrown| {
+                // As PostgREST 16.7 says it : no details. What the connection said goes to the log.
+                tracing::debug!(error = %said(&thrown), "the schema cache could not be read");
                 ApiError::new(503, "PGRST002", "Could not query the database for the schema cache. Retrying.")
-                    .details(said(&thrown))
             })?;
         let text = found.rows.first().and_then(|row| row.first().cloned().flatten()).unwrap_or_default();
         SchemaCache::from_catalog(&text, schemas)
@@ -636,10 +672,14 @@ impl Holder {
 /// Starts the endpoints of the project the settings name (`am__project`) : reads its settings and keys, and what its
 /// database holds. A database which does not answer yet is read again at the first request.
 ///
+/// `described` : the engine says what it is in `.run/engine.json` (its ports, its local socket), for `attach`,
+/// `status`, `stop` and the clients. An engine an app loaded which serves no port of the project describes nothing :
+/// the engine of the project another process runs keeps its description.
+///
 /// # Errors
 ///
 /// When the folder's settings or keys can not be read.
-pub async fn start(app: &Arc<App>) -> Result<(), String> {
+pub async fn start(app: &Arc<App>, described: bool) -> Result<(), String> {
     let folder = app.settings.am.project.trim();
     if folder.is_empty() {
         return Ok(());
@@ -694,13 +734,15 @@ pub async fn start(app: &Arc<App>) -> Result<(), String> {
     }
     // What a running engine says of itself, for `attach`, `status`, `stop` and the clients : the ports it really
     // listens on (the settings may say others than config.toml), its local socket and the token it takes there.
-    let token = context.local.token.clone();
-    let socket = cfg!(unix).then(|| context.local.socket.clone());
-    let mut described =
-        cli::engine_json(&context, std::process::id(), env!("CARGO_PKG_VERSION"), &token, socket.as_deref());
-    described["api"] = serde_json::Value::String(format!("http://127.0.0.1:{}", app.settings.am.port));
-    if let Err(error) = cli::write_engine_json(&folder, &described) {
-        tracing::warn!(%error, "the project's .run/engine.json could not be written : `attach` and `status` will not find this engine");
+    if described {
+        let token = context.local.token.clone();
+        let socket = cfg!(unix).then(|| context.local.socket.clone());
+        let mut described =
+            cli::engine_json(&context, std::process::id(), env!("CARGO_PKG_VERSION"), &token, socket.as_deref());
+        described["api"] = serde_json::Value::String(format!("http://127.0.0.1:{}", app.settings.am.port));
+        if let Err(error) = cli::write_engine_json(&folder, &described) {
+            tracing::warn!(%error, "the project's .run/engine.json could not be written : `attach` and `status` will not find this engine");
+        }
     }
     app.supabase.set(Arc::clone(&context));
     // Realtime across the processes of the installation, and the WebSocket events of the changes.
@@ -720,11 +762,25 @@ pub async fn start(app: &Arc<App>) -> Result<(), String> {
     Ok(())
 }
 
+/// How long a server which stops waits for the folder of its project to be read into the account ([`stop`]).
+const ITEMS_AT_STOP: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The server stops : what the project holds for the other processes of the installation is let go. The feed of the
 /// database first ([`realtime::Hub::leave`]) : another process, or the next engine of the project started at once, reads
 /// the changes now rather than once the lock of this one runs out.
+///
+/// A server which stops while the folder of its project is read into the account ([`attach_account`]) stops once that
+/// reading ended : cut in the middle, it would leave the store every process of the project shares with some of the
+/// changes of `src/` and not the others (the items it had not saved yet where they are, the deletions of the items
+/// which went), until one reads the folder again. An app which asks its engine once and exits stops it that way.
 pub async fn stop(app: &App) {
     if let Some(context) = app.supabase.get() {
+        if !context.has_read_its_items() && !context.wait_for_its_items(ITEMS_AT_STOP).await {
+            tracing::warn!(
+                "project : the folder was still being read into the account after {} s : the server stops all the same",
+                ITEMS_AT_STOP.as_secs()
+            );
+        }
         tokio::join!(context.realtime.leave(), context.functions.stop());
     }
 }
@@ -732,6 +788,14 @@ pub async fn stop(app: &App) {
 /// Finds or makes the project's account (`[project] admin_path`), reads `src/` into it and watches the folder
 /// ([`crate::project_files`]).
 async fn attach_account(app: &Arc<App>, context: &Arc<Context>) {
+    /// Who waits for the items goes on, whichever way this ends.
+    struct Read<'a>(&'a Context);
+    impl Drop for Read<'_> {
+        fn drop(&mut self) {
+            self.0.read_its_items();
+        }
+    }
+    let read = Read(context);
     let project = &context.project;
     let user = match crate::project_files::ensure_account(app, &project.admin_path, &project.name).await {
         Ok(user) => user,
@@ -747,6 +811,7 @@ async fn attach_account(app: &Arc<App>, context: &Arc<Context>) {
         _ => Arc::clone(&user),
     };
     let report = context.files.load(app, &user, &admin).await;
+    drop(read);
     let saved: usize = report.saved.values().sum();
     if report.errors.is_empty() {
         tracing::info!(items = saved, account = %project.admin_path, "✅ project : api_maker/src read into the account");
@@ -780,6 +845,7 @@ pub async fn handle_mail(app: &Arc<App>, asked: Asked) -> Option<Reply> {
 #[must_use]
 pub fn is_endpoint(path: &str) -> bool {
     path == shadow::PATH
+        || g_sys::is_path(path)
         || ["/rest/v1", "/auth/v1", "/storage/v1", "/functions/v1", "/realtime/v1", graphql::PATH]
             .iter()
             .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
@@ -821,6 +887,10 @@ pub async fn handle(app: &Arc<App>, asked: Asked) -> Option<Answer> {
     }
     if path == "/functions/v1" || path.starts_with("/functions/v1/") {
         return Some(Box::pin(functions::handle(&context, &asked, now)).await);
+    }
+    // `g.sys` for the app : the calls of the project's code, with the secret key.
+    if g_sys::is_path(&path) {
+        return Some(Box::pin(g_sys::handle(app, &context, &asked, now)).await);
     }
     Some(handle_whole(&context, &asked, &path, now).await.into())
 }

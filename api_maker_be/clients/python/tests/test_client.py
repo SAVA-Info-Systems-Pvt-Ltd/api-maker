@@ -1,5 +1,5 @@
-"""The client : supabase-py's, the engine attached for a local URL through the program AM_ENGINE_PATH names,
-API_MAKER=off and remote mode start nothing.
+"""The client : supabase-py's, the engine of the folder in this process for a local URL (its library found or named :
+tests/test_library.py runs it), API_MAKER=off and remote mode start nothing.
 
     python -m unittest discover -s tests
 """
@@ -45,18 +45,25 @@ class Client(unittest.TestCase):
         for name in ("Client", "AsyncClient", "ClientOptions"):
             self.assertIs(getattr(api_maker_client, name), getattr(supabase, name))
 
-    def test_a_local_url_attaches_the_engine_of_the_folder(self):
+    def test_a_local_url_runs_the_engine_of_the_folder_in_this_process_and_says_where_its_library_is_looked_for(self):
+        nowhere = self.root / "nowhere" / "libam_engine.so"
+        with mock.patch.dict(os.environ, {"AM_ENGINE_LIBRARY": str(nowhere)}):
+            with self.assertRaisesRegex(RuntimeError, "AM_ENGINE_LIBRARY names .*nowhere"):
+                api_maker_client.create_client("http://127.0.0.1:54321", KEY)
+            self.assertIsNone(api_maker_client.local_engine("https://api.example.com"), "a URL of another machine")
+            self.assertIsNone(api_maker_client.local_engine("http://127.0.0.1:54321", {"engine": "remote"}))
+
+    def test_attach_finds_or_starts_the_engine_program_of_a_folder_for_an_app_which_wants_it_apart(self):
         with mock.patch.dict(os.environ, {"AM_ENGINE_PATH": str(self.program)}):
-            client = api_maker_client.create_client("http://127.0.0.1:54321", KEY)
-            self.assertEqual(str(client.supabase_url).rstrip("/"), "http://127.0.0.1:54999")
+            self.assertEqual(attach(self.root.resolve() / "api_maker")["pid"], 7)
             self.assertEqual(self.called(), f"project attach --json --dir={self.root.resolve() / 'api_maker'}")
-            self.assertEqual(attach(self.root / "api_maker")["pid"], 7)
 
     def test_off_and_remote_start_nothing(self):
-        with mock.patch.dict(os.environ, {"AM_ENGINE_PATH": str(self.program), "API_MAKER": "off"}):
+        nowhere = str(self.root / "nowhere" / "libam_engine.so")
+        with mock.patch.dict(os.environ, {"AM_ENGINE_LIBRARY": nowhere, "API_MAKER": "off"}):
             client = api_maker_client.create_client("http://127.0.0.1:54321", KEY)
             self.assertEqual(str(client.supabase_url).rstrip("/"), "http://127.0.0.1:54321")
-        with mock.patch.dict(os.environ, {"AM_ENGINE_PATH": str(self.program)}):
+        with mock.patch.dict(os.environ, {"AM_ENGINE_LIBRARY": nowhere}):
             remote = api_maker_client.create_client("https://api.example.com", KEY, api_maker={"engine": "remote"})
             self.assertEqual(str(remote.supabase_url).rstrip("/"), "https://api.example.com")
             elsewhere = api_maker_client.create_client("https://api.example.com", KEY)
@@ -79,12 +86,6 @@ class Client(unittest.TestCase):
                 engine_command({})
         self.assertIn("AM_ENGINE_PATH", str(said.exception))
         self.assertIn(f"npm install {ENGINE_PACKAGE}", str(said.exception))
-
-    def test_an_engine_which_fails_says_why(self):
-        self.program.write_text("#!/bin/sh\necho 'no database' >&2\nexit 2\n")
-        with mock.patch.dict(os.environ, {"AM_ENGINE_PATH": str(self.program)}):
-            with self.assertRaisesRegex(RuntimeError, "no database"):
-                api_maker_client.create_client("http://127.0.0.1:54321", KEY)
 
 
 if __name__ == "__main__":

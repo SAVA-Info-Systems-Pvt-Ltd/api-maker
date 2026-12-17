@@ -1,0 +1,31 @@
+[package]
+name = "am-engine"
+description = "API Maker as a library of an app, as one file : libam_engine (.so, .dylib, am_engine.dll). The clients of every language load it, and reach the engine of the app's project folder in the app's own process (crate am-library), without the network."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+# Nothing but a `cdylib` : cargo gives no link-time optimization to a crate which is also an `rlib`. Its functions and
+# their tests are the crate am-library ; the ones of the JVM are here, as the JVM finds them in the library it loads.
+[lib]
+name = "am_engine"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+am-library = { workspace = true }
+# The functions the JVM calls (`dev.apimaker.EngineNative`).
+jni = { version = "0.22", default-features = false }
+# The library is loaded by an app while it runs (`dlopen`) : its allocator keeps what it holds per thread where a
+# library which is loaded that way may keep it.
+mimalloc = { workspace = true, features = ["local_dynamic_tls"] }
+
+[features]
+# The allocator of the system instead of mimalloc : for the tools which tell what holds the memory of a process.
+system-allocator = []
+
+[lints]
+workspace = true

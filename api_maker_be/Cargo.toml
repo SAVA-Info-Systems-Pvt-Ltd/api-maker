@@ -56,6 +56,8 @@ am-agent = { path = "crates/am-agent" }
 am-agent-c = { path = "crates/am-agent-c" }
 am-door = { path = "crates/am-door" }
 am-embed = { path = "crates/am-embed" }
+# API Maker as a library of an app : the engine of a project in the app's process (am-library), as one file (am-engine).
+am-library = { path = "crates/am-library" }
 am-build = { path = "crates/am-build" }
 am-tsc = { path = "crates/am-tsc" }
 am-parse = { path = "crates/am-parse" }

@@ -15,6 +15,11 @@
 #                   the core of API Maker as a library the runners of Node.js and Bun load : an addon of Node-API
 #                   (crate am-napi), the door to the core, a library of functions of C (am-ffi). Both are copied into
 #                   the images of the sandboxes, whose runners then answer a request where its code runs
+#   libam_engine.so, am_engine.node
+#                   API Maker as a library of an app : the whole engine of an app's api_maker/ folder, which the
+#                   clients of every language load into the app's own process (crate am-engine), and the addon of
+#                   Node-API the client of JavaScript reaches it through (am-engine-napi). The clients look for them
+#                   next to the server
 #   admin-panel/    the admin panel (--panel, built), served by the server itself (adminPanel.folder)
 #   VERSION, README.md
 #
@@ -32,6 +37,8 @@
 #   am_napi.dll, am_ffi.dll
 #                       the same two libraries for the runners of Windows itself (code marked runOnNativeProcess),
 #                       under the names cargo gives them : the server finds them next to itself
+#   am_engine.dll, am_engine.node
+#                       the engine as a library of an app, and its addon of Node-API
 #   admin-panel/, VERSION, README.md
 #
 #   scripts/release/build.sh [--arch=x64,arm64] [--sandboxes=x64,arm64] [--windows=x64]
@@ -40,11 +47,12 @@
 #                            [--no-pgo]
 #                            (--sequential : or AM_RELEASE_SEQUENTIAL=1 ; --no-pgo : or AM_RELEASE_PGO=0)
 #
-# The servers and the agent libraries of Linux are built with the profiles of their runs (profile-guided
-# optimization) : before they compile, scripts/release/pgo.sh builds each processor's so that they count what runs,
-# trains them on scratch databases and keeps what they counted (the jobs linux-<arch> pgo, about 40 minutes each the
-# first time, nothing when the profiles of these sources are there already). A Linux build without them fails rather
-# than ship slower programs. --no-pgo, or another --profile than dist : none made, none used. Windows has none.
+# The servers, the agent libraries and the libraries of the engine of Linux are built with the profiles of their runs
+# (profile-guided optimization) : before they compile, scripts/release/pgo.sh builds each processor's so that they
+# count what runs, trains them on scratch databases and keeps what they counted (the jobs linux-<arch> pgo, about 50
+# minutes each the first time, nothing when the profiles of these sources are there already). A Linux build without
+# them fails rather than ship slower programs. --no-pgo, or another --profile than dist : none made, none used. Windows
+# has none.
 #
 # Writes into <out> (default : target/release-<version>) :
 #   api-maker-<version>-linux-<arch>.tar.gz and its .sha256
@@ -63,8 +71,8 @@
 #
 # Everything is compiled in one Docker container (Dockerfile.builder, scripts/release/compile_linux.sh), for both
 # architectures from either kind of machine, all at once : for each architecture the server, the agent libraries,
-# am_agent and am_tools are four cargo builds side by side, and the server, am_tools and the libraries for Windows three
-# more. AM_RELEASE_JOBS
+# am_agent, am_tools and the library of the engine are five cargo builds side by side, and the server, am_tools, the
+# libraries and the library of the engine for Windows four more. AM_RELEASE_JOBS
 # (8) compilations at a time in all, AM_RELEASE_LTO_PLACES (2) LTO links or compilations of am-core at a time (each
 # takes gigabytes) and AM_RELEASE_LTO_MEMORY (GB : the memory of the container less 2) for all of them, as much as each
 # held the last time, AM_RELEASE_MEMORY (16g : the fat LTO of the linux-arm64 server held 11.9 GB, which 12g did
@@ -72,9 +80,9 @@
 # ../____release_cache, linux-<arch>/ and, for Windows, win32-<arch>/), outside Docker : a second build compiles what
 # changed, even after the volumes of Docker were removed. Each platform is packed as
 # soon as its files are built and checked, while the others still compile. With --sequential (release.sh --sequential)
-# one after the other instead : the server, the libraries, the agent, am_tools, then the package, of each platform in
-# turn. The admin panel is the one --panel names, built already. The version is the one of Cargo.toml
-# ([workspace.package] version).
+# one after the other instead : the server, the libraries, the agent, am_tools, the library of the engine, then the
+# package, of each platform in turn. The admin panel is the one --panel names, built already. The version is the one
+# of Cargo.toml ([workspace.package] version).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -164,12 +172,13 @@ make_builder() {
 }
 run_step builder-image "$logs/linux-builder.log" make_builder || exit 1
 
-# ---- The profiles of the runs of the Linux servers and of their agent libraries (scripts/release/pgo.sh) : made before
-# they compile, of these sources, one processor after the other (the LTO of a server which counts takes much of the
-# memory of Docker : on arm64 8 GB thin, 16.3 GB fat), unless they are made of these sources already.
+# ---- The profiles of the runs of the Linux servers, of their agent libraries and of their libraries of the engine
+# (scripts/release/pgo.sh) : made before they compile, of these sources, one processor after the other (the LTO of a
+# server which counts takes much of the memory of Docker : on arm64 8 GB thin, 16.3 GB fat), unless they are made of
+# these sources already.
 pgo_jobs=""
 if [ "$pgo" = 1 ]; then
-    trained="server,agents"
+    trained="server,agents,engine"
     for arch in ${arches//,/ }; do
         start_job ${pgo_jobs:+"--after=${pgo_jobs##*,}"} "linux-$arch pgo" "$logs/linux-$arch-pgo.log" \
             bash "$root/scripts/release/pgo.sh" --platforms="linux-$arch" --for="$trained" --sources="$root"
@@ -211,6 +220,8 @@ compile_in_docker() {
 # No comma in the name : jobs are named in a list (start_job --after=<job>,<job>).
 compile_job="compile (linux $(printf '%s' "${arches:-none}" | tr ',' ' ') ; windows $(printf '%s' "${windows:-none}" | tr ',' ' '))"
 cores="am_agent.node libam_agent.so"
+# API Maker as a library of an app, and the addon of Node-API to it (compile_linux.sh).
+engine_files="libam_engine.so am_engine.node"
 
 # tgz_of <name of an npm package> : the file `npm pack` makes of it at this version.
 tgz_of() {
@@ -251,12 +262,15 @@ Installed by the API Maker installer : \`curl -fsSL https://apimaker.dev/v4/inst
 - \`am_agent.node\`, \`libam_agent.so\` : API Maker itself as a library the runners of Node.js and Bun load, copied
   into the images of the sandboxes (the server finds them next to itself) : a request which runs code of an account is
   answered inside its sandbox.
+- \`libam_engine.so\`, \`am_engine.node\` : API Maker as a library of an app, which the clients of every language
+  load into the app's own process (they find it next to the server), and the addon of Node-API the client of
+  JavaScript reaches it through.
 - \`admin-panel/\` : the admin panel, served by the server on \`am__adminPanel__port\` when \`am__adminPanel__folder\`
   names this folder.
 EOF
     fi
     chmod 755 "$stage/api_maker_be" "$stage/am_tools" "$stage/am_agent"
-    for library in $cores; do chmod 755 "$stage/$library"; done
+    for library in $cores $engine_files; do chmod 755 "$stage/$library"; done
     # The npm package is packed from the stage itself while the archive is made, which leaves its package.json out :
     # `files` names what the package holds.
     if [ "$npm_packages" = 1 ]; then
@@ -269,13 +283,13 @@ EOF
 {
     "name": "@sava-info-systems/api-maker-linux-$arch",
     "version": "$version",
-    "description": "API Maker v4 for Linux ($arch) : the server, its tools, the programs of its sandboxes and the admin panel. Installed by https://apimaker.dev/v4/install.sh and by @sava-info-systems/api-maker.",
+    "description": "API Maker v4 for Linux ($arch) : the server, its tools, the programs of its sandboxes, the engine as a library of an app and the admin panel. Installed by https://apimaker.dev/v4/install.sh and by @sava-info-systems/api-maker.",
     "homepage": "https://apimaker.dev",
     "author": "SAVA INFO SYSTEMS PRIVATE LIMITED",
     "license": "Apache-2.0",
     "os": ["linux"],
     "cpu": ["$arch"],
-    "files": ["api_maker_be", "am_tools", "am_agent", "am_agent.node", "libam_agent.so", "admin-panel", "VERSION", "README.md"],
+    "files": ["api_maker_be", "am_tools", "am_agent", "am_agent.node", "libam_agent.so", "libam_engine.so", "am_engine.node", "admin-panel", "VERSION", "README.md"],
     "publishConfig": { "access": "public" }
 }
 EOF
@@ -352,13 +366,13 @@ package_windows() {
 {
     "name": "@sava-info-systems/api-maker-win32-$arch",
     "version": "$version",
-    "description": "API Maker v4 for Windows ($arch) : the server, its tools, the agents of the code which runs on Windows itself and the admin panel ; its sandboxes run in Docker Desktop with the agents of @sava-info-systems/api-maker-sandbox-linux-$arch. Installed by @sava-info-systems/api-maker.",
+    "description": "API Maker v4 for Windows ($arch) : the server, its tools, the agents of the code which runs on Windows itself, the engine as a library of an app and the admin panel ; its sandboxes run in Docker Desktop with the agents of @sava-info-systems/api-maker-sandbox-linux-$arch. Installed by @sava-info-systems/api-maker.",
     "homepage": "https://apimaker.dev",
     "author": "SAVA INFO SYSTEMS PRIVATE LIMITED",
     "license": "Apache-2.0",
     "os": ["win32"],
     "cpu": ["$arch"],
-    "files": ["api_maker_be.exe", "am_tools.exe", "am_napi.dll", "am_ffi.dll", "admin-panel", "VERSION", "README.md"],
+    "files": ["api_maker_be.exe", "am_tools.exe", "am_napi.dll", "am_ffi.dll", "am_engine.dll", "am_engine.node", "admin-panel", "VERSION", "README.md"],
     "publishConfig": { "access": "public" }
 }
 EOF

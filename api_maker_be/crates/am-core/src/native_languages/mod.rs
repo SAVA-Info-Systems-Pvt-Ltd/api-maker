@@ -94,7 +94,7 @@ pub fn folder_of(settings: &am_settings::Settings) -> PathBuf {
         return PathBuf::from(named);
     }
     let app_root = &settings.app_root;
-    let program = std::env::current_exe().ok().map(|program| std::fs::canonicalize(&program).unwrap_or(program));
+    let program = crate::program::path().map(|program| std::fs::canonicalize(&program).unwrap_or(program));
     let Some(program) = program else { return app_root.join(FOLDER) };
     if let Ok(crate::self_update::Installed::Releases(layout)) = crate::self_update::installed_of(&program) {
         return layout.app_root.join(FOLDER);

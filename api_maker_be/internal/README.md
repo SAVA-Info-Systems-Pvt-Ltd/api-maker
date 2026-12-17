@@ -59,6 +59,9 @@ panel asks for a library (`am_tools`), and what runs in the sandboxes (`am_agent
 | `am-agent-c` | The functions of `am-ffi` as a crate of Rust : their tests call them without loading anything. |
 | `am-napi` | The door of Node.js and Bun to the core : a thin addon of Node-API (`am_agent.node`). |
 | `am-door` | What the door does : it finds the library of the core, loads it and calls its functions. |
+| `am-library` | API Maker as a library of an app : the whole engine of an app's `api_maker/` folder (Supabase's endpoints, `g.sys`, Realtime, its schedulers and code) inside the app's own process, called by functions of C (`include/am_engine.h`) : the requests, the calls of `g.sys` and the sockets of Realtime of the clients of every language, without the network. Its ports and admin panel open only when the app asks (`listen`). |
+| `am-engine` | `libam_engine.so` (`.dylib`, `am_engine.dll`) : the functions of `am-library` as one `cdylib`, with the ones the JVM calls (JNI). The clients load it ; the release puts it next to `api_maker_be` in the package of each platform. |
+| `am-engine-napi` | `am_engine.node` : the addon of Node-API (NAPI-RS) through which the client of JavaScript reaches `libam_engine`, loaded next to it. |
 | `am-build` | The name of the sources a program was built from : a server starts only an agent built from its own sources. |
 
 Besides the crates : `local-client/` is the source of the local client (bundled into the server), `tools/` holds what
@@ -120,7 +123,9 @@ changes most of them in the admin panel (Settings), which wins where it says so.
 `scripts/release/release.sh --panel=<folder>` builds a release of the engine, with the admin panel built already
 (the folder of a build of it, its `index.html` at its top), into `../____publish_rust` : the npm
 package `@sava-info-systems/api-maker` with the package of each platform (`-linux-x64`, `-linux-arm64`,
-`-darwin-arm64`, `-win32-x64`) and the sandbox packages of a Mac and of Windows (`-sandbox-linux-<x64|arm64>`), the
+`-darwin-arm64`, `-win32-x64`, each with the engine as a library of an app next to the server : `libam_engine` and
+`am_engine.node`, which the clients load into the app's own process) and the sandbox packages of a Mac and of Windows
+(`-sandbox-linux-<x64|arm64>`), the
 archives of Linux and Windows, the Docker image `savainfosystems/api-maker` (linux/amd64 and linux/arm64), and the
 clients of every language (`clients/`, under the names of `clients/names.json` : `api-maker-client`, packed by
 `scripts/release/clients.sh` for npm, PyPI, crates.io, NuGet, Maven Central, Go modules and Packagist). It writes
@@ -130,8 +135,10 @@ nothing is published by the build. `scripts/release/projects.py bump` puts every
 
 The machine needs Docker, Node.js and npm, Python 3, and for the packages of macOS a Mac with the Xcode command line
 tools and rustup. The servers of Linux are built with the profiles of their runs (profile-guided optimization,
-`scripts/release/pgo.sh` : trained by `tools/bench` on the embedded store) ; `--no-pgo` builds a quicker trial without
-them. `release.sh --help` lists every option.
+`scripts/release/pgo.sh` : trained by `tools/bench` on the embedded store), and so are their libraries of the engine
+(`pgo.sh --for=engine` : Node.js loads the library as the client of JavaScript does, on a project of Supabase,
+`tools/bench/pgo_train_engine.mjs`) ; `--no-pgo` builds a quicker trial without them. `release.sh --help` lists every
+option.
 
 ## License
 

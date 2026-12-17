@@ -159,13 +159,14 @@ fn time_claim(claims: &Map<String, Value>, name: &str) -> Result<Option<f64>, ()
 
 // ───────────────────────────────────────────── PostgREST
 
-/// The answer of PostgREST to a token it refused : `PGRST301` for the token itself, `PGRST303` for its claims.
+/// The answer of PostgREST to a token it refused : `PGRST301` for the token itself, `PGRST303` for its claims, each with
+/// PostgREST's challenge (`WWW-Authenticate`).
 fn postgrest_refused(message: &str) -> ApiError {
-    ApiError::new(401, "PGRST301", message)
+    ApiError::jwt(message)
 }
 
 fn postgrest_claims(message: &str) -> ApiError {
-    ApiError::new(401, "PGRST303", message)
+    ApiError::jwt_claims(message)
 }
 
 /// The leeway of PostgREST on `exp`, `nbf` and `iat`, in seconds.

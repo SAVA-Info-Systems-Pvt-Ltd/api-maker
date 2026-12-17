@@ -18,14 +18,14 @@ type cases struct {
 		Printed string `json:"printed"`
 		API     string `json:"api"`
 	} `json:"description"`
-	EngineURL []struct {
-		Name     string            `json:"name"`
-		URL      string            `json:"url"`
-		Env      map[string]string `json:"env"`
-		Options  map[string]string `json:"options"`
-		Folder   any               `json:"folder"`
-		Attaches bool              `json:"attaches"`
-	} `json:"engineUrl"`
+	LocalFolder []struct {
+		Name      string            `json:"name"`
+		URL       string            `json:"url"`
+		Env       map[string]string `json:"env"`
+		Options   map[string]string `json:"options"`
+		Folder    any               `json:"folder"`
+		InProcess bool              `json:"inProcess"`
+	} `json:"localFolder"`
 	EngineCommand []struct {
 		Name    string   `json:"name"`
 		Named   bool     `json:"named"`
@@ -73,11 +73,8 @@ func TestADescriptionIsReadAfterWhatCameFirst(t *testing.T) {
 }
 
 func TestEveryDecisionOfTheSpec(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake engine is a shell script")
-	}
 	read := readCases(t)
-	for _, one := range read.EngineURL {
+	for _, one := range read.LocalFolder {
 		t.Run(one.Name, func(t *testing.T) {
 			root := t.TempDir()
 			folder := ""
@@ -97,12 +94,6 @@ func TestEveryDecisionOfTheSpec(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			program := filepath.Join(root, "api_maker_be")
-			script := "#!/bin/sh\necho \"$*\" > \"" + root + "/called\"\nprintf '%s' '" + strings.ReplaceAll(read.Description.Printed, "'", "'\\''") + "'\n"
-			if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("AM_ENGINE_PATH", program)
 			t.Setenv("API_MAKER", "")
 			t.Setenv("API_MAKER_PROJECT", "")
 			// <root> is the temporary folder of the case : a folder named by its full path.
@@ -115,27 +106,14 @@ func TestEveryDecisionOfTheSpec(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer os.Chdir(cwd)
-			got, err := EngineURL(one.URL, Options{Engine: rooted(one.Options["engine"]), Project: rooted(one.Options["project"])})
-			if err != nil {
-				t.Fatal(err)
-			}
-			called, _ := os.ReadFile(filepath.Join(root, "called"))
-			if one.Attaches {
-				if got != read.Description.API {
-					t.Fatalf("the engine's address, not %s", got)
-				}
+			got := LocalFolder(one.URL, Options{Engine: rooted(one.Options["engine"]), Project: rooted(one.Options["project"])})
+			if one.InProcess {
 				resolved, _ := filepath.EvalSymlinks(folder)
-				said := strings.TrimSpace(string(called))
-				if said != "project attach --json --dir="+folder && said != "project attach --json --dir="+resolved {
-					t.Fatalf("called with %q", said)
+				if got != folder && got != resolved {
+					t.Fatalf("the engine of %s in the process, not %q", folder, got)
 				}
-			} else {
-				if got != one.URL {
-					t.Fatalf("the URL as it is, not %s", got)
-				}
-				if len(called) != 0 {
-					t.Fatalf("nothing is started, it was called with %s", called)
-				}
+			} else if got != "" {
+				t.Fatalf("the URL as it is, not the engine of %s", got)
 			}
 		})
 	}

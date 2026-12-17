@@ -6,13 +6,16 @@
 //! user, a function runs with the rights it has. A read runs read-only, in one round trip ; a write is committed once
 //! its answer is known to be one (a single object asked for, and several rows written : nothing is kept).
 
+use std::sync::Arc;
+
 use bytes::Bytes;
 
 use am_supabase::ident::quote;
 use am_supabase::rest::build::{self, Session, Shape, Write, WriteAsked, answer};
 use am_supabase::rest::error::{ApiError, DatabaseError};
+use am_supabase::rest::location::{content_location, location, renamed_warning};
 use am_supabase::rest::schema::{Returns, SchemaCache};
-use am_supabase::rest::{Media, Query, Return, parse};
+use am_supabase::rest::{Act, Media, Query, Return, parse};
 
 use super::keys::Caller;
 use super::{Asked, Context, Reply};
@@ -23,25 +26,39 @@ const READ_ONLY: &str = "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY";
 /// The `BEGIN` of a write.
 const READ_WRITE: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
 
+/// `Vary` of every answer of PostgREST which is no error.
+const VARY: &str = "Accept, Prefer, Range";
+
 /// Answers a request of `/rest/v1`.
 pub async fn handle(context: &Context, asked: &Asked, now: i64) -> Reply {
-    // `OPTIONS` which is no preflight : what PostgREST allows on the target.
-    if asked.method == "OPTIONS" {
-        let allow = match target_of(&asked.path) {
-            Ok(Target::Root) => "OPTIONS,GET,HEAD",
-            Ok(Target::Function(_)) => "OPTIONS,GET,HEAD,POST",
-            Ok(Target::Table(_)) | Err(_) => "OPTIONS,GET,HEAD,POST,PUT,PATCH,DELETE",
-        };
-        return Reply { status: 200, headers: vec![("allow".to_owned(), allow.to_owned())], body: bytes::Bytes::new() };
-    }
     let caller = match context.keys.caller(asked.header("apikey"), asked.header("authorization"), now) {
         Ok(caller) => caller,
-        Err(error) => return Reply::of_gateway(&error),
+        // No key, or one which is not the project's : the gateway refuses it, PostgREST never sees it.
+        Err(error) if error.code.is_empty() => return Reply::of_gateway(&error),
+        Err(refused) => return answered(context, Reply::of_error(&refused)),
     };
-    match answer(context, asked, &caller).await {
-        Ok(reply) => reply,
+    let reply = match answer(context, asked, &caller).await {
+        Ok(mut reply) => {
+            reply.headers.push(("vary".to_owned(), VARY.to_owned()));
+            reply
+        }
         Err(error) => Reply::of_error(&error),
+    };
+    answered(context, reply)
+}
+
+/// PostgREST's answer as it goes out : one of 503 says when to ask again (`Retry-After`, before its other headers),
+/// the delay of PostgREST's reconnection. It doubles at each 503 in a row (1, 2, 4… up to 32 seconds) and starts again
+/// at 1 after any other answer of PostgREST, as PostgREST 16.7 answered (17 Dec 2026).
+fn answered(context: &Context, mut reply: Reply) -> Reply {
+    use std::sync::atomic::Ordering::Relaxed;
+    if reply.status == 503 {
+        let in_a_row = context.unavailable.fetch_add(1, Relaxed);
+        reply.headers.insert(0, ("retry-after".to_owned(), (1_u64 << in_a_row.min(5)).to_string()));
+    } else if context.unavailable.load(Relaxed) != 0 {
+        context.unavailable.store(0, Relaxed);
     }
+    reply
 }
 
 /// What a request is for.
@@ -69,19 +86,93 @@ fn target_of(path: &str) -> Result<Target<'_>, ApiError> {
     Ok(Target::Table(name))
 }
 
-/// The schema of a request : `Accept-Profile` for a read, `Content-Profile` for a write, else the first exposed one.
-fn schema_of(context: &Context, asked: &Asked) -> Result<String, ApiError> {
-    let profile = if matches!(asked.method.as_str(), "GET" | "HEAD" | "DELETE") {
-        asked.header("accept-profile")
-    } else {
+/// The profile a request names, as PostgREST reads it : `Content-Profile` for `POST`, `PATCH`, `PUT` and `DELETE`,
+/// `Accept-Profile` for the others.
+fn profile_of(asked: &Asked) -> Option<&str> {
+    if matches!(asked.method.as_str(), "POST" | "PATCH" | "PUT" | "DELETE") {
         asked.header("content-profile")
-    };
+    } else {
+        asked.header("accept-profile")
+    }
+    .map(str::trim)
+}
+
+/// The schema of a request : the one its profile names, else the first exposed one. A profile which names no exposed
+/// schema, an empty one too, is refused (`PGRST106`).
+fn schema_of(context: &Context, asked: &Asked) -> Result<String, ApiError> {
     let schemas = context.schemas();
-    match profile.map(str::trim).filter(|profile| !profile.is_empty()) {
+    match profile_of(asked) {
         None => Ok(schemas.first().cloned().unwrap_or_else(|| "public".to_owned())),
         Some(profile) if schemas.iter().any(|schema| schema == profile) => Ok(profile.to_owned()),
-        Some(_) => Err(ApiError::invalid_schema(&schemas)),
+        Some(profile) => Err(ApiError::invalid_schema(&schemas, profile)),
     }
+}
+
+/// `Content-Type` and `Content-Profile` of an answer which has a body : the profile when the request named one, or
+/// when several schemas are exposed, as PostgREST says it.
+fn content_headers(media: Media, schema: &str, context: &Context, asked: &Asked) -> Vec<(String, String)> {
+    let mut headers = vec![("content-type".to_owned(), media.content_type().to_owned())];
+    if profile_of(asked).is_some() || context.schemas().len() > 1 {
+        headers.push(("content-profile".to_owned(), schema.to_owned()));
+    }
+    headers
+}
+
+/// `Preference-Applied`, when a preference was followed.
+fn applied_header(prefer: &am_supabase::rest::Prefer, act: Act) -> Option<(String, String)> {
+    prefer.applied(act).map(|applied| ("preference-applied".to_owned(), applied))
+}
+
+/// What the database holds, read now when it was never read.
+async fn loaded_cache(context: &Context) -> Result<Arc<SchemaCache>, ApiError> {
+    let cache = context.schema_cache();
+    if cache.tables.is_empty() && cache.functions.is_empty() {
+        return context.reload_schema_cache().await;
+    }
+    Ok(cache)
+}
+
+/// `OPTIONS` which is no preflight : what PostgREST allows on the target, as PostgREST 16.7 answers it. It needs what
+/// the database holds ; the query string is read as filters ; the table or the function must be there (a function
+/// found as a call without arguments).
+async fn options(context: &Context, asked: &Asked, target: &Target<'_>, schema: &str) -> Result<Reply, ApiError> {
+    let mut cache = loaded_cache(context).await?;
+    let allow = match target {
+        Target::Root => "OPTIONS,GET,HEAD".to_owned(),
+        Target::Table(name) => {
+            parse::query(&asked.query)?;
+            let name = decoded(name);
+            if cache.table(schema, &name).is_none() {
+                cache = context.refresh_if_stale().await.unwrap_or(cache);
+            }
+            let table = cache.table_or_error(schema, &name)?;
+            let mut allow = "OPTIONS,GET,HEAD".to_owned();
+            if table.insertable {
+                allow.push_str(",POST");
+            }
+            if table.insertable && table.updatable && !table.primary_key.is_empty() {
+                allow.push_str(",PUT");
+            }
+            if table.updatable {
+                allow.push_str(",PATCH");
+            }
+            if table.deletable {
+                allow.push_str(",DELETE");
+            }
+            allow
+        }
+        Target::Function(name) => {
+            parse::query(&asked.query)?;
+            let name = decoded(name);
+            if cache.functions_named(schema, &name).next().is_none() {
+                cache = context.refresh_if_stale().await.unwrap_or(cache);
+            }
+            let function = build::function_by_get(&cache, schema, &name, &[])?;
+            if function.is_stable() { "OPTIONS,GET,HEAD,POST" } else { "OPTIONS,POST" }.to_owned()
+        }
+    };
+    let headers = vec![("access-control-allow-origin".to_owned(), "*".to_owned()), ("allow".to_owned(), allow)];
+    Ok(Reply { status: 200, headers, body: Bytes::new() })
 }
 
 /// The text of a name in a path, decoded.
@@ -92,6 +183,9 @@ fn decoded(name: &str) -> String {
 async fn answer(context: &Context, asked: &Asked, caller: &Caller) -> Result<Reply, ApiError> {
     let target = target_of(&asked.path)?;
     let schema = schema_of(context, asked)?;
+    if asked.method == "OPTIONS" {
+        return options(context, asked, &target, &schema).await;
+    }
     let media = Media::of_accept(asked.header("accept")).ok_or_else(|| {
         ApiError::new(
             406,
@@ -106,10 +200,7 @@ async fn answer(context: &Context, asked: &Asked, caller: &Caller) -> Result<Rep
     if prefer.strict && !prefer.unknown.is_empty() {
         return Err(ApiError::unknown_preferences(&prefer.unknown));
     }
-    let mut cache = context.schema_cache();
-    if cache.tables.is_empty() && cache.functions.is_empty() {
-        cache = context.reload_schema_cache().await?;
-    }
+    let cache = loaded_cache(context).await?;
     match target {
         Target::Root => Err(ApiError::new(404, "PGRST125", "Invalid path specified in request URL")),
         Target::Table(name) => {
@@ -186,6 +277,7 @@ fn session<'a>(
     headers: &'a str,
     search_path: &'a [String],
     limits: &'a [(&'a str, &'a str)],
+    timezone: Option<&'a str>,
 ) -> Session<'a> {
     Session {
         role: &caller.role,
@@ -196,6 +288,7 @@ fn session<'a>(
         cookies: "{}",
         search_path,
         limits,
+        timezone,
     }
 }
 
@@ -218,6 +311,8 @@ struct Found {
     headers: Option<String>,
     status: Option<String>,
     inserted: Option<i64>,
+    /// The keys of the rows an insert wrote, when it says where they are : a JSON list of lists of texts.
+    keys: Option<String>,
 }
 
 fn found_of(rows: &Rows) -> Found {
@@ -231,6 +326,7 @@ fn found_of(rows: &Rows) -> Found {
         headers: text(answer::HEADERS),
         status: text(answer::STATUS),
         inserted: number(answer::INSERTED),
+        keys: text(answer::LOCATION),
     }
 }
 
@@ -245,11 +341,9 @@ async fn run(
     authenticated: bool,
 ) -> Result<(Found, Option<Transaction>), ApiError> {
     let pool = context.pool()?;
-    let mut transaction =
-        Transaction::open(pool, if read_only { READ_ONLY } else { READ_WRITE }).await.map_err(|thrown| {
-            ApiError::new(503, "PGRST000", "Database connection error. Retrying the connection.")
-                .details(format!("{thrown:?}"))
-        })?;
+    let mut transaction = Transaction::open(pool, if read_only { READ_ONLY } else { READ_WRITE })
+        .await
+        .map_err(|thrown| connection_error(&thrown))?;
     let mut statements: Vec<(&str, &[Option<String>])> = vec![(settings.sql.as_str(), &settings.values)];
     statements.extend(pre_request.map(|sql| (sql, &[] as &[Option<String>])));
     statements.push((statement.sql.as_str(), &statement.values));
@@ -268,11 +362,14 @@ async fn run(
             Err(DatabaseError { code: error.code, message: error.message, detail: error.detail, hint: error.hint }
                 .to_api(authenticated))
         }
-        Err(Failed::Other(thrown)) => {
-            Err(ApiError::new(503, "PGRST000", "Database connection error. Retrying the connection.")
-                .details(format!("{thrown:?}")))
-        }
+        Err(Failed::Other(thrown)) => Err(connection_error(&thrown)),
     }
+}
+
+/// `PGRST000` : the database was not reached, or the connection failed, as PostgREST 16.7 says it. The details are what
+/// the engine's connection said (PostgREST gives libpq's words).
+fn connection_error(thrown: &crate::error::Thrown) -> ApiError {
+    ApiError::new(503, "PGRST000", "Database connection error.").details(super::said(thrown))
 }
 
 /// `Content-Range` : `0-5/*`, `1-2/6`, `*/0`.
@@ -299,16 +396,35 @@ fn read_status(offset: u64, page: i64, total: Option<i64>) -> u16 {
     }
 }
 
-/// The headers every answer of a request has.
-fn headers_of(media: Media, applied: &[String], schema: &str, context: &Context) -> Vec<(String, String)> {
-    let mut headers = vec![("content-type".to_owned(), media.content_type().to_owned())];
-    if !applied.is_empty() {
-        headers.push(("preference-applied".to_owned(), applied.join(", ")));
+/// The body of a read : its rows, or `PGRST103` for a range past them (`416`, which PostgREST answers with the headers of
+/// rows, its media type too), nothing for `HEAD`.
+fn read_body(asked: &Asked, status: u16, offset: u64, found: &Found) -> Bytes {
+    if asked.method == "HEAD" {
+        Bytes::new()
+    } else if status == 416 {
+        Bytes::from(ApiError::range_not_satisfiable(offset, found.total.unwrap_or(0)).body().to_string())
+    } else {
+        Bytes::from(found.body.clone())
     }
-    if context.schemas().first().is_none_or(|first| first != schema) {
-        headers.push(("content-profile".to_owned(), schema.to_owned()));
-    }
-    headers
+}
+
+/// `Location` of the one row an insert wrote with `return=headers-only` : its primary key. None for several rows, or
+/// none.
+fn located(name: &str, table: &am_supabase::rest::schema::Table, found: &Found) -> Option<String> {
+    let keys: Vec<Vec<Option<String>>> = serde_json::from_str(found.keys.as_deref()?).ok()?;
+    let [key] = keys.as_slice() else { return None };
+    let pairs: Vec<(String, String)> =
+        table.primary_key.iter().cloned().zip(key.iter().map(|value| value.clone().unwrap_or_default())).collect();
+    Some(location(name, &pairs))
+}
+
+/// `PGRST124` : a write or a call changed more rows than `max-affected` allows (`handling=strict`).
+fn too_many(prefer: &am_supabase::rest::Prefer, page: i64) -> Option<ApiError> {
+    let most = prefer.most_affected()?;
+    (u64::try_from(page).unwrap_or(0) > most).then(|| {
+        ApiError::new(400, "PGRST124", "Query result exceeds max-affected preference constraint")
+            .details(format!("The query affects {page} rows"))
+    })
 }
 
 /// What a function set with `response.headers` and `response.status`, over the answer.
@@ -362,9 +478,9 @@ async fn table(
     let headers_json = asked.headers_json();
     let path = search_path(context, schema);
     let limits = cache.settings_of(&caller.role);
-    let settings = build::settings(&session(asked, caller, &claims, &headers_json, &path, &limits));
+    let zone = prefer.timezone.as_deref();
+    let settings = build::settings(&session(asked, caller, &claims, &headers_json, &path, &limits, zone));
     let allowed = Allowed::of(context, cache);
-    let applied: Vec<String> = prefer.applied.clone();
     match asked.method.as_str() {
         "GET" | "HEAD" => {
             let shape = Shape {
@@ -380,10 +496,15 @@ async fn table(
             if media == Media::Object && found.page != 1 {
                 return Err(ApiError::singular(found.page));
             }
-            let mut headers = headers_of(media, &applied, schema, context);
-            headers.push(("content-range".to_owned(), content_range(offset, found.page, found.total)));
             let status = read_status(offset, found.page, found.total);
-            let body = if asked.method == "HEAD" { Bytes::new() } else { Bytes::from(found.body.clone()) };
+            let mut headers = vec![
+                ("content-range".to_owned(), content_range(offset, found.page, found.total)),
+                ("content-location".to_owned(), content_location(name, &asked.query)),
+            ];
+            headers.extend(content_headers(media, schema, context, asked));
+            headers.extend(applied_header(prefer, Act::Read));
+            headers.extend(renamed_warning(&statement.renamed).map(|warning| ("warning".to_owned(), warning)));
+            let body = read_body(asked, status, offset, &found);
             Ok(with_function_settings(Reply { status, headers, body }, &found))
         }
         "POST" | "PATCH" | "PUT" | "DELETE" => {
@@ -431,12 +552,9 @@ async fn table(
                 transaction.rollback().await;
                 return Err(ApiError::singular(found.page));
             }
-            if let Some(most) = prefer.max_affected
-                && u64::try_from(found.page).unwrap_or(0) > most
-            {
+            if let Some(refused) = too_many(prefer, found.page) {
                 transaction.rollback().await;
-                return Err(ApiError::new(400, "PGRST124", "Query result exceeds max-affected preference constraint")
-                    .details(format!("The query affects {} rows", found.page)));
+                return Err(refused);
             }
             if prefer.rollback {
                 transaction.rollback().await;
@@ -449,35 +567,48 @@ async fn table(
                         hint: error.hint,
                     }
                     .to_api(caller.authenticated()),
-                    Failed::Other(thrown) => {
-                        ApiError::new(503, "PGRST000", "Database connection error").details(format!("{thrown:?}"))
-                    }
+                    Failed::Other(thrown) => connection_error(&thrown),
                 });
             }
             let represented = matches!(prefer.return_, Some(Return::Representation)) || media == Media::Object;
             let status = match kind {
                 Write::Insert if found.inserted == Some(0) && found.page > 0 => 200,
                 Write::Insert => 201,
-                Write::Put if found.inserted == Some(1) => 201,
+                // A `PUT` which made its row says so with its representation only : minimal, it is a 204.
+                Write::Put if represented && found.inserted == Some(1) => 201,
                 Write::Put | Write::Update | Write::Delete if represented => 200,
                 Write::Put | Write::Update | Write::Delete => 204,
             };
-            let mut headers = headers_of(media, &applied, schema, context);
-            if kind != Write::Put {
-                headers.push(("content-range".to_owned(), content_range(0, found.page, found.total)));
+            // As PostgREST 16.7 orders them : the place of the row, the range, the preferences, the type of the body.
+            let mut headers = Vec::new();
+            if kind == Write::Insert
+                && let Some(place) = located(name, table, &found)
+            {
+                headers.push(("location".to_owned(), place));
             }
-            if matches!(kind, Write::Insert | Write::Delete) || (!represented && kind != Write::Put) {
-                // It answers `*/<total>` : no range of rows.
-                headers.retain(|(name, _)| name != "content-range");
-                headers.push((
-                    "content-range".to_owned(),
-                    format!("*/{}", found.total.map_or_else(|| "*".to_owned(), |total| total.to_string())),
-                ));
+            let total = found.total.map_or_else(|| "*".to_owned(), |total| total.to_string());
+            let range = match kind {
+                // An insert and a delete answer `*/<total>` : no range of rows. A `PUT` answers none.
+                Write::Insert | Write::Delete => Some(format!("*/{total}")),
+                Write::Update => Some(content_range(0, found.page, found.total)),
+                Write::Put => None,
+            };
+            let typed = if represented { content_headers(media, schema, context, asked) } else { Vec::new() };
+            let act = match kind {
+                Write::Insert => Act::Insert,
+                Write::Update => Act::Update,
+                Write::Put => Act::Put,
+                Write::Delete => Act::Delete,
+            };
+            if kind == Write::Put {
+                headers.extend(typed);
+                headers.extend(applied_header(prefer, act));
+            } else {
+                headers.extend(range.map(|range| ("content-range".to_owned(), range)));
+                headers.extend(applied_header(prefer, act));
+                headers.extend(typed);
             }
             let body = if represented { Bytes::from(found.body.clone()) } else { Bytes::new() };
-            if !represented {
-                headers.retain(|(name, _)| name != "content-type");
-            }
             Ok(with_function_settings(Reply { status, headers, body }, &found))
         }
         other => Err(ApiError::new(405, "PGRST117", format!("Unsupported HTTP method: {other}"))),
@@ -519,8 +650,8 @@ async fn function(
             let text = if text.trim().is_empty() { "{}".to_owned() } else { text };
             let body: serde_json::Value = serde_json::from_str(&text)
                 .map_err(|error| ApiError::invalid_body("Empty or invalid json").details(error.to_string()))?;
-            let given: Vec<String> = match (&body, prefer.single_object) {
-                (serde_json::Value::Object(object), false) => object.keys().cloned().collect(),
+            let given: Vec<String> = match &body {
+                serde_json::Value::Object(object) => object.keys().cloned().collect(),
                 _ => Vec::new(),
             };
             (false, text, given, parse::query_of(&pairs)?)
@@ -530,7 +661,7 @@ async fn function(
     let found_function = if read_only {
         build::function_by_get(cache, schema, name, &given)?
     } else {
-        build::function(cache, schema, name, &given, prefer.single_object)?
+        build::function(cache, schema, name, &given)?
     };
     let allowed = Allowed::of(context, cache);
     let shape =
@@ -540,7 +671,8 @@ async fn function(
     let headers_json = asked.headers_json();
     let path = search_path(context, schema);
     let limits = cache.settings_of(&caller.role);
-    let settings = build::settings(&session(asked, caller, &claims, &headers_json, &path, &limits));
+    let zone = prefer.timezone.as_deref();
+    let settings = build::settings(&session(asked, caller, &claims, &headers_json, &path, &limits, zone));
     let pre_request = allowed.pre_request.as_deref();
     let (found, transaction) =
         run(context, &settings, pre_request, &statement, read_only, caller.authenticated()).await?;
@@ -552,6 +684,12 @@ async fn function(
         }
         return Err(ApiError::singular(found.page));
     }
+    if let Some(refused) = too_many(prefer, found.page) {
+        if let Some(transaction) = transaction {
+            transaction.rollback().await;
+        }
+        return Err(refused);
+    }
     if let Some(transaction) = transaction {
         if prefer.rollback {
             transaction.rollback().await;
@@ -561,9 +699,7 @@ async fn function(
                     DatabaseError { code: error.code, message: error.message, detail: error.detail, hint: error.hint }
                         .to_api(caller.authenticated())
                 }
-                Failed::Other(thrown) => {
-                    ApiError::new(503, "PGRST000", "Database connection error").details(format!("{thrown:?}"))
-                }
+                Failed::Other(thrown) => connection_error(&thrown),
             });
         }
     }
@@ -574,14 +710,15 @@ async fn function(
         } else {
             media
         };
-    let mut headers = headers_of(media_of_answer, &prefer.applied, schema, context);
+    // As PostgREST 16.7 orders them : the range, the preferences, the type of the body (none for a void function).
+    let mut headers = vec![("content-range".to_owned(), content_range(offset, found.page, found.total))];
+    headers.extend(applied_header(prefer, Act::Call));
     if matches!(found_function.returns, Returns::Void) {
-        headers.retain(|(name, _)| name != "content-type");
         return Ok(with_function_settings(Reply { status: 204, headers, body: Bytes::new() }, &found));
     }
-    headers.push(("content-range".to_owned(), content_range(offset, found.page, found.total)));
+    headers.extend(content_headers(media_of_answer, schema, context, asked));
     let status = if returns_set { read_status(offset, found.page, found.total) } else { 200 };
-    let body = if asked.method == "HEAD" { Bytes::new() } else { Bytes::from(found.body.clone()) };
+    let body = read_body(asked, status, offset, &found);
     Ok(with_function_settings(Reply { status, headers, body }, &found))
 }
 

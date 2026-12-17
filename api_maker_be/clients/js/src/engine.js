@@ -1,5 +1,7 @@
-// The engine of a project, from Node.js : found (AM_ENGINE_PATH, else the package of this machine), attached (the
-// running one of the folder, else one started), described by its .run/engine.json.
+// The engine program of a project, from Node.js : found (AM_ENGINE_PATH, else the package of this machine), its verbs run
+// (`supabase migration up`…), attached (the running one of the folder, else one started, described by its
+// .run/engine.json) for an app which wants the engine as a process of its own. The clients do not attach it : they run
+// the engine of the folder inside the app's process (src/library.js).
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -50,6 +52,11 @@ export function attach(folder, env = process.env) {
         stdio: ['ignore', 'pipe', 'pipe'],
         maxBuffer: 1024 * 1024,
     })
+    return described(out)
+}
+
+/** What the engine printed of itself : the JSON object from the first `{` (lines may come before it). */
+function described(out) {
     const start = out.indexOf('{')
     if (start < 0) throw new Error(`The engine did not describe itself : ${out}`)
     return JSON.parse(out.slice(start))

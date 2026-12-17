@@ -10,6 +10,9 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$here"
 cargo test -p am-core --lib standalone::tests::write_the_types -- --ignored --exact >/dev/null
+# The client of JavaScript gives the app the same declarations and enums (clients/js/src/types.d.ts, types.js), and the
+# calls of g.sys of the runner (calls.js) : written again from them (clients/g_library.py).
+python3 clients/g_library.py >/dev/null
 # The declarations are built into the program : the tests check them as built.
 cargo test -p am-core --lib standalone:: >/dev/null
 cargo test -p am-sandbox --lib javascript:: >/dev/null

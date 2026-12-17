@@ -232,7 +232,9 @@ fn the_rows_written_are_read_back_without_what_is_the_engine_s() {
     let body = r#"[{"id":1,"name":"al"}]"#;
     let merged = write(Write::Insert, "people", "", Some(body), "resolution=merge-duplicates,return=representation")
         .expect("built");
-    assert!(merged.sql.contains("(xmax = 0) AS pgrst_inserted"), "{}", merged.sql);
+    // The rows inserted are counted as PostgREST counts them : a view has no `xmax`.
+    assert!(merged.sql.contains("set_config('pgrst.inserted'"), "{}", merged.sql);
+    assert!(!merged.sql.contains("xmax"), "{}", merged.sql);
     assert!(
         merged.sql.contains(
             "FROM ( SELECT \"people\".\"id\", \"people\".\"name\", \"people\".\"rate\" FROM pgrst_source AS \"people\" ) _postgrest_t"
@@ -290,6 +292,7 @@ fn a_request_runs_under_the_settings_of_its_role() {
         cookies: "{}",
         search_path: &path,
         limits: &limits,
+        timezone: None,
     });
     assert!(statement.sql.contains("set_config('statement_timeout', $8, true)"), "{}", statement.sql);
     assert_eq!(statement.values[7].as_deref(), Some("3s"));

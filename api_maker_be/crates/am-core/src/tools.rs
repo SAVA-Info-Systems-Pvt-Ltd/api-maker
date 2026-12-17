@@ -73,7 +73,8 @@ fn reach_of(settings: Option<&Settings>) -> Reach {
         .filter(|path| !path.is_empty())
         .or_else(|| said(settings, "AM_TOOLS_PROGRAM"))
         .map(std::path::PathBuf::from);
-    Reach::Program(am_tools_client::places(named, std::env::current_exe().ok().as_deref()))
+    // Next to the program, or next to the library of the engine when an app loaded it (`crate::program`).
+    Reach::Program(am_tools_client::places(named, crate::program::path().as_deref()))
 }
 
 #[cfg(any(test, feature = "tools-in-process"))]

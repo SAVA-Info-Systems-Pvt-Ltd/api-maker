@@ -86,6 +86,13 @@ pub enum Saves {
 pub struct InPlace {
     /// Who saves : the claims of the person, as a request of the panel carries them.
     pub person: Document,
+    /// Where the saves come from : a request of the panel, which reaches what the claims of the person reach
+    /// ([`Origin::Request`]), or the folder of a project, saved as a pull saves ([`Origin::GitPull`], [`for_project`]).
+    pub origin: Origin,
+    /// Whether the files are the truth (the folder of a project) : the guid they give an item stays when no other item
+    /// has it, a password of an API user which is another one is saved, and a key the YAML names no more takes the
+    /// default of its model. Else what the row has stays : the files were written by the server and changed since.
+    pub files_are_the_truth: bool,
     /// Whether the items are only checked : nothing is written.
     pub check: bool,
     /// The id of the row an item was written from, by the path of its folder (`/repo/src/custom_apis/orders`).
@@ -653,7 +660,8 @@ impl Reader<'_> {
         let Some(kind) = SyncType::of_name(folder) else { return };
         let at = |name: &String| join(&[REPO, SRC, kind.folder(), name]);
         let Saves::InPlace(place) = &self.saves else { return };
-        let (person, check) = (place.person.clone(), place.check);
+        let (person, check, origin, truth) =
+            (place.person.clone(), place.check, place.origin, place.files_are_the_truth);
         let named = names.iter().find_map(|name| place.rows.get(&at(name)).cloned());
         let given_id = names.iter().find_map(|name| place.ids.get(&at(name)).cloned());
         let keys: Vec<String> = names.iter().filter_map(|name| place.keys.get(&at(name))).flatten().cloned().collect();
@@ -688,16 +696,31 @@ impl Reader<'_> {
         }
         let made = row.is_none();
         let mut gone: Vec<String> = Vec::new();
+        // The guid the files give the item, when the files are the truth : one it does not keep is written back.
+        let given_guid = item.get_str("guid").ok().filter(|guid| truth && !guid.trim().is_empty()).map(str::to_owned);
+        let mut new_password = false;
         let mut call = match &row {
             Some(row) => {
                 // The password of an API user which is there is not in its files to change : the tokens it gave stay.
-                if model == Model::ApiUsers {
+                // When the files are the truth, one which is another one is saved.
+                new_password = model == Model::ApiUsers && truth && self.password_is_another(&item, row);
+                if model == Model::ApiUsers && !new_password {
                     item.remove("password");
                     item.remove("apiUserPasswordChangedAt");
                 }
-                // The guid is what tells the item apart in Git : it stays the one of the row.
-                if let Some(guid) = row.get("guid").filter(|guid| is_truthy(guid)) {
-                    item.insert("guid", guid.clone());
+                // The guid is what tells the item apart in Git : it stays the one of the row, or the one the files
+                // give, when they are the truth and no other item has it.
+                let of_row = row.get("guid").filter(|guid| is_truthy(guid)).cloned();
+                let keeps_given = match &given_guid {
+                    Some(given) if of_row.as_ref().and_then(Bson::as_str) == Some(given.as_str()) => true,
+                    Some(_) => self.guid_is_free(model, &item).await,
+                    None => false,
+                };
+                if !keeps_given && let Some(guid) = of_row {
+                    if let Some(before) = given_guid.clone() {
+                        self.guid_not_kept(folder, names, before, &guid);
+                    }
+                    item.insert("guid", guid);
                 }
                 gone = keys
                     .into_iter()
@@ -708,6 +731,9 @@ impl Reader<'_> {
                 if matches!(item.get("apiDocs"), Some(Bson::Undefined)) && row.get("apiDocs").is_some_and(is_truthy) {
                     gone.push("apiDocs".to_owned());
                 }
+                if truth {
+                    defaults_of_gone_keys(model, &mut item, &mut gone);
+                }
                 let mut call = Call::new(model, Operation::Change);
                 call.id = row.get("_id").map(|id| to_text(&super::write::lean(id.clone())));
                 call
@@ -717,13 +743,18 @@ impl Reader<'_> {
                     item.insert("_id", id);
                 }
                 if !self.guid_is_free(model, &item).await {
-                    item.insert("guid", crate::sites::new_guid());
+                    let guid = crate::sites::new_guid();
+                    if let Some(before) = given_guid.clone() {
+                        self.guid_not_kept(folder, names, before, &Bson::String(guid.clone()));
+                    }
+                    item.insert("guid", guid);
                 }
                 Call::new(model, Operation::Create)
             }
         };
         call.body = Bson::Document(item);
         call.person = Some(person);
+        call.origin = origin;
         call.checking = check;
         if check {
             match generic::check(self.app, &mut call).await {
@@ -750,7 +781,9 @@ impl Reader<'_> {
         {
             self.note_thrown(folder, names, thrown);
         }
-        if made && let Some(since) = password_since {
+        if (made || new_password)
+            && let Some(since) = password_since
+        {
             self.keep_password_moment(&answer, since).await;
         }
         self.renamed_by(model, &answer, row.as_ref());
@@ -758,6 +791,29 @@ impl Reader<'_> {
             self.saved.push((Some(model), super::write::lean(id.clone())));
         }
         self.item_done(kind, names, id, made);
+    }
+
+    /// Notes an item whose files gave a guid it does not keep (the one of another item, or of none when its row has its
+    /// own) : its files are written again with the one it has ([`Renewed`]).
+    fn guid_not_kept(&mut self, folder: &str, names: &[String], before: String, now: &Bson) {
+        let item = names.first().cloned().unwrap_or_default();
+        self.renewed.push(Renewed { part: folder.to_owned(), item, before, now: to_text(now) });
+    }
+
+    /// Whether an API user read from its files gives another password than the one its row keeps : the files give it
+    /// encrypted for the way ([`Reader::password_for_the_way`]), the row for the database. None given is no other one.
+    fn password_is_another(&self, item: &Document, row: &Document) -> bool {
+        let Some(given) = item.get("password").filter(|password| is_truthy(password)).map(to_text) else {
+            return false;
+        };
+        let settings = &self.app.settings.am;
+        let given =
+            am_crypto::passphrase::decrypt(am_crypto::passphrase::Cipher::Aes, &given, &settings.pass_communication);
+        let kept = row
+            .get("password")
+            .filter(|password| is_truthy(password))
+            .map(|kept| am_crypto::fixed_iv::decrypt(&to_text(kept), &settings.pass_db_encrypt_decrypt));
+        !matches!((given, kept), (Ok(given), Some(Ok(kept))) if given == kept)
     }
 
     /// Whether no item of the account has the guid of an item which is made, and it has one.
@@ -1176,6 +1232,7 @@ impl Reader<'_> {
                 return Ok(());
             }
             call.person = Some(place.person.clone());
+            call.origin = place.origin;
         } else if self.pulling {
             call.origin = Origin::GitPull;
         } else if self.from_local_client {
@@ -1211,6 +1268,23 @@ fn hooks_in_row(row: &Document, item: &Document) -> Document {
         merged.remove(key);
     }
     merged
+}
+
+/// The keys the YAML of an item names no more (`gone`), which its model gives a value of its own when an item is made
+/// without them (a default) : the item gets that value, as it would when made from these files, and the key stays out
+/// of `gone`. The others go out of the row. Nothing changes when the model refuses the item as it is.
+fn defaults_of_gone_keys(model: Model, item: &mut Document, gone: &mut Vec<String>) {
+    if gone.is_empty() {
+        return;
+    }
+    let Ok(made) = generic::new_document(model, &Bson::Document(item.clone())) else { return };
+    gone.retain(|key| match made.get(key) {
+        Some(value) => {
+            item.insert(key.clone(), value.clone());
+            false
+        }
+        None => true,
+    });
 }
 
 /// The reader of an account, for the folders the local client sent.
@@ -1287,5 +1361,20 @@ pub fn for_revert<'a>(app: &'a Arc<App>, fs: MemFs, user: &Document) -> Reader<'
 /// The reader of a save of items where they are ([`super::in_place`]).
 #[must_use]
 pub fn for_in_place<'a>(app: &'a Arc<App>, fs: MemFs, user: &Document, place: InPlace) -> Reader<'a> {
+    Reader { saves: Saves::InPlace(Box::new(place)), ..for_local_client(app, fs, user) }
+}
+
+/// The reader of the folder of a project ([`crate::project_files`]), whose files are the truth : each item is saved
+/// where it is, as a pull saves it (nothing is deleted to be made again) : the row `rows` names for its folder
+/// (`/repo/src/<part>/<item>`) is changed, with `keys` the keys its YAML had, else the item is made.
+#[must_use]
+pub fn for_project<'a>(
+    app: &'a Arc<App>,
+    fs: MemFs,
+    user: &Document,
+    rows: HashMap<String, Bson>,
+    keys: HashMap<String, Vec<String>>,
+) -> Reader<'a> {
+    let place = InPlace { origin: Origin::GitPull, files_are_the_truth: true, rows, keys, ..InPlace::default() };
     Reader { saves: Saves::InPlace(Box::new(place)), ..for_local_client(app, fs, user) }
 }

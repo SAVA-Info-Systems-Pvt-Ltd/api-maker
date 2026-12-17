@@ -11,6 +11,8 @@ export interface ApiMakerOptions {
     project?: string
     /** Shadow mode (or API_MAKER_SHADOW=1) : Supabase answers the app, each read is tried on the engine too. */
     shadow?: boolean
+    /** The engine of the folder runs inside this process ; `listen` opens the ports of the project too (its APIs for browsers, the admin panel). One process of a machine may. */
+    listen?: boolean
 }
 
 type Schemas<Database> = Omit<Database, '__InternalSupabase'>

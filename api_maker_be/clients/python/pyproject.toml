@@ -13,3 +13,8 @@ dependencies = ["supabase>=2.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# The types : `py.typed` (PEP 561), and the types of `g` in a function (`am/sync.pyi`).
+[tool.setuptools.package-data]
+"api_maker_client" = ["py.typed"]
+"api_maker_client.am" = ["*.pyi"]

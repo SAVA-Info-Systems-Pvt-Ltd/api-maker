@@ -67,6 +67,11 @@ if [ -z "${JAVA_HOME:-}" ] && [ -x /usr/libexec/java_home ]; then
     [ -z "${JAVA_HOME}" ] || export JAVA_HOME
 fi
 
+# The library of g in each client makes the calls of the runner of the engine (clients/g_library.py) : checked where the
+# runner is, in the repository of the engine.
+if [ -d "${root}/crates/am-sandbox/assets" ]; then
+    python3 "${root}/clients/g_library.py" check >&2 || { echo "the library of g of a client does not make the calls of the runner : nothing is packed" >&2; exit 1; }
+fi
 # The copy which is packed : the clients at the number of the release. What builds and tests leave there stays out.
 work="$(mktemp -d "${TMPDIR:-/tmp}/am-clients.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
