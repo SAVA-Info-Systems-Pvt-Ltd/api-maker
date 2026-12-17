@@ -2181,6 +2181,10 @@ async fn register(app: &Arc<App>, client: &Arc<Client>, on_events: Bson) -> Resu
     }
 
     let (registered, kept) = keep(app, client, &valid, opened_by).await;
+    // A client of the changes of the tables of a project (its `supabase/…` events) : the project reads them before the
+    // client is told that it is registered, so that what is written from then on reaches it.
+    let account = client.account().and_then(|user| user.get("_id")).map(to_text).unwrap_or_default();
+    crate::supabase::realtime::registered(app, &account, &valid).await;
     if !client.open.load(Ordering::Relaxed) {
         // The client went while its events were registered, and its cleanup did not know them yet.
         forget(app, &registered).await;
@@ -2193,7 +2197,6 @@ async fn register(app: &Arc<App>, client: &Arc<Client>, on_events: Bson) -> Resu
     );
     // Who syncs the account : its local clients and the tabs of its panel are told that one came ; a tab which came
     // is told at once.
-    let account = client.account().and_then(|user| user.get("_id")).map(to_text).unwrap_or_default();
     if a_local_client {
         super::local_client::presence_changed(app, &account);
     }

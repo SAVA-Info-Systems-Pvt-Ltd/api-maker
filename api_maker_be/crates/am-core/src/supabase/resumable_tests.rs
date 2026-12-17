@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::*;
 
@@ -188,8 +188,10 @@ async fn a_file_is_uploaded_in_pieces_as_tus_sends_it() {
         &[("upload-length", "65".to_owned()), ("upload-metadata", metadata("big.txt", "text/plain"))],
         b"",
     );
-    let refused: Value = serde_json::from_slice(&storage(large).await.body).unwrap();
-    assert_eq!(refused["statusCode"], "413");
+    // TUS answers an error with the status Storage names and its message as the body, as storage-api's TUS server.
+    let refused = storage(large).await;
+    assert_eq!(refused.status, 413, "{:?}", refused.body);
+    assert!(!refused.body.is_empty() && refused.body[0] != b'{', "{:?}", refused.body);
     let image = asked(
         &context,
         &service,
@@ -198,8 +200,7 @@ async fn a_file_is_uploaded_in_pieces_as_tus_sends_it() {
         &[("upload-length", "5".to_owned()), ("upload-metadata", metadata("a.png", "image/png"))],
         b"",
     );
-    let refused: Value = serde_json::from_slice(&storage(image).await.body).unwrap();
-    assert_eq!(refused["statusCode"], "415");
+    assert_eq!(storage(image).await.status, 415);
     // The policies decide who writes : anon has none on this bucket.
     let anon = context.keys.anon_key.clone();
     let not_allowed = asked(
@@ -210,8 +211,11 @@ async fn a_file_is_uploaded_in_pieces_as_tus_sends_it() {
         &[("upload-length", "5".to_owned()), ("upload-metadata", metadata("anon.txt", "text/plain"))],
         b"",
     );
-    let refused: Value = serde_json::from_slice(&storage(not_allowed).await.body).unwrap();
-    assert_eq!(refused["statusCode"], "403", "{refused}");
+    let refused = storage(not_allowed).await;
+    assert_eq!(
+        (refused.status, String::from_utf8_lossy(&refused.body).into_owned()),
+        (403, "new row violates row-level security policy".to_owned())
+    );
 
     // An upload is its maker's own ; it can be forgotten.
     let started = storage(asked(

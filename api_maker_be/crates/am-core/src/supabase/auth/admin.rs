@@ -373,7 +373,7 @@ pub(super) async fn invite(
         }
     };
     let user = users::raw_user(context, &id).await?.ok_or_else(not_found)?;
-    if let Err(error) = users::send_confirmation(context, settings, &user, MailKind::Invite, &redirect, now).await {
+    if let Err(error) = users::send_confirmation(context, settings, &user, MailKind::Invite, &redirect, now, None).await {
         if is_new {
             users::forget(context, &id).await;
         }

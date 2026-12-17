@@ -8,7 +8,7 @@
 // new at every run (ids, times, codes, tokens) is written as its kind (`<uuid>`, `<time>`, `<code>`…).
 
 import { execFileSync } from 'node:child_process'
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { createServer } from 'node:http'
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -276,7 +276,39 @@ const inside = [
   ]),
 ]
 
-const scenarios = [codes, changes, one, answers, decisions, ...inside]
+// Links of mails in a flow of PKCE (supabase-js with `flowType: 'pkce'`, the default of @supabase/ssr) : the link
+// leads back with a code (`?code=`), which the app exchanges with its verifier (`exchangeCodeForSession`).
+const VERIFIER = 'sample-pkce-code-verifier-not-real-0123456789-abcdefgh'
+const CHALLENGE = createHash('sha256').update(VERIFIER).digest('base64url')
+const flow = { code_challenge: CHALLENGE, code_challenge_method: 's256' }
+const LINK = { take: { link: 'send_email.email_data.token_hash' } }
+const BACK = (more = {}) => ({ as: 'nobody', take: { code: 'location.code' }, ...more })
+const exchange = (name, more) => post(name, '/token?grant_type=pkce', { auth_code: '{{code}}', code_verifier: VERIFIER }, more)
+const back = encodeURIComponent(PAGE)
+const pkce = scenario('links of a flow of PKCE', [overHttp('send_email')], [
+  post('sign up', `/signup?redirect_to=${back}`, { email: 'pk{{u}}@example.com', password: PASSWORD, ...flow }, LINK),
+  get('the link of the sign-up', `/verify?token={{link}}&type=signup&redirect_to=${PAGE}`, BACK()),
+  post('its code with another verifier', '/token?grant_type=pkce', { auth_code: '{{code}}', code_verifier: 'another-verifier-of-the-sample-not-real-0123456789' }),
+  exchange('its code', session('pk')),
+  exchange('its code again'),
+  post('a magic link', `/otp?redirect_to=${back}`, { email: 'pk{{u}}@example.com', create_user: false, ...flow }, LINK),
+  get('the link of the magic link', `/verify?token={{link}}&type=magiclink&redirect_to=${PAGE}`, BACK()),
+  exchange('the code of the magic link'),
+  post('a magic link, its code typed', '/otp', { email: 'pk{{u}}@example.com', create_user: false, ...flow }, MAIL),
+  post('the code typed', '/verify', { type: 'email', email: 'pk{{u}}@example.com', token: '{{code}}' }),
+  post('a password is forgotten', `/recover?redirect_to=${back}`, { email: 'pk{{u}}@example.com', ...flow }, LINK),
+  get('the link of the forgotten password', `/verify?token={{link}}&type=recovery&redirect_to=${PAGE}`, BACK()),
+  exchange('the code of the forgotten password'),
+  post('a code for somebody new', `/otp?redirect_to=${back}`, { email: 'pknew{{u}}@example.com', ...flow }, LINK),
+  get('the link of somebody new', `/verify?token={{link}}&type=signup&redirect_to=${PAGE}`, BACK()),
+  exchange('the code of somebody new'),
+  post('a challenge of no known method', '/otp', { email: 'pk{{u}}@example.com', code_challenge: CHALLENGE, code_challenge_method: 'md5' }),
+  post('a sign-up with a challenge of no known method', '/signup', { email: 'pkmd5{{u}}@example.com', password: PASSWORD, code_challenge: CHALLENGE, code_challenge_method: 'md5' }),
+  post('a forgotten password with a challenge of no known method', '/recover', { email: 'pk{{u}}@example.com', code_challenge: CHALLENGE, code_challenge_method: 'md5' }),
+  post('a challenge without its method', '/otp', { email: 'pk{{u}}@example.com', code_challenge: CHALLENGE }),
+  post('a method without a challenge', '/otp', { email: 'pk{{u}}@example.com', code_challenge_method: 's256' }),
+])
+const scenarios = [codes, changes, one, answers, decisions, ...inside, pkce]
 
 // The hooks : each call is kept, and answered as the step says.
 let heard = []
@@ -329,12 +361,13 @@ function kind(value, name, u) {
   if (name === 'access_token' || name === 'refresh_token') return `<${name}>`
   if (['ip_address', 'qr_code', 'secret', 'uri'].includes(name)) return `<${name}>`
   if (['token', 'token_new', 'otp', 'email_otp'].includes(name) && /^\d{6}$/.test(value)) return '<code>'
-  if (['token_hash', 'token_hash_new', 'hashed_token'].includes(name)) return '<hash>'
+  if (['token_hash', 'token_hash_new', 'hashed_token'].includes(name)) return value.startsWith('pkce_') ? 'pkce_<hash>' : '<hash>'
   if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) return '<uuid>'
   if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(value)) return value.startsWith('0001-') ? '<no time>' : '<time>'
   return value
     .replace(/(access_token|refresh_token|expires_at)=[^&]+/g, '$1=<$1>')
-    .replace(/token=[0-9a-f]{56}/, 'token=<hash>')
+    .replace(/token=(pkce_)?[0-9a-f]{56}/, 'token=$1<hash>')
+    .replace(/([?&]code=)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/, '$1<uuid>')
     .replace(/after \d+ seconds/, 'after <n> seconds')
     .replaceAll(`http://127.0.0.1:${HOOKS}/`, 'http://{{hooks}}/')
     .replaceAll(`http://host.docker.internal:${HOOKS}/`, 'http://{{hooks}}/')
@@ -378,8 +411,11 @@ for (const one of scenarios) {
     // A call GoTrue gave up on may still be on its way.
     if (step.hooks && Object.values(step.hooks).some((hook) => hook.delay)) await new Promise((done) => setTimeout(done, 2000))
     const seen = Object.fromEntries(heard.map((call) => [call.name, call.body]))
+    // The values of the address it sends the browser to (`location.code`).
+    const location = reply.headers.get('location')
+    const sentTo = location ? Object.fromEntries(new URL(location, 'http://x').searchParams) : {}
     for (const [name, where] of Object.entries(step.take ?? {})) {
-      kept[name] = at({ body: said, ...seen }, where)
+      kept[name] = at({ body: said, location: sentTo, ...seen }, where)
       if (!kept[name]) throw new Error(`${one.name}, ${step.name} : no ${where} in ${text} ${JSON.stringify(heard)}`)
     }
     const answer = { status: reply.status, code: reply.headers.get('x-sb-error-code'), location: kind(reply.headers.get('location'), '', u), body: kind(said, '', u) }

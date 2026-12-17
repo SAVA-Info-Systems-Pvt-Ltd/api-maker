@@ -99,3 +99,14 @@ async fn each_page_reads_what_the_project_has() {
     );
     context.sql(&delete, &[]).await.unwrap();
 }
+
+#[test]
+fn realtime_page_names_the_events_as_the_engine_sends_them() {
+    let tables = with_event_names(json!([
+        { "schema": "public", "table": "tasks" },
+        { "schema": "billing", "table": "a.b" },
+    ]));
+    assert_eq!(tables[0]["event"], json!("supabase/realtime/public/tasks"));
+    assert_eq!(tables[1]["event"], json!("supabase/realtime/billing/a_b"));
+    assert_eq!(with_event_names(json!([])), json!([]));
+}

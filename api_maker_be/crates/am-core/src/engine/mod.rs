@@ -32,6 +32,7 @@ pub mod columns;
 pub mod indexes;
 pub mod mongo;
 pub mod mysql;
+mod pg_statements;
 mod pg_tls;
 #[cfg(test)]
 mod pool_live_tests;

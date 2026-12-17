@@ -76,6 +76,63 @@ fn the_state_of_a_flow_is_signed_and_lives_five_minutes() {
     assert_eq!(read_state(&context, &foreign, 1100), None);
 }
 
+/// The way to each of the four providers of Midday's sign-in page, as GoTrue 2.199 sends it (recorded on Supabase by
+/// the Midday project of `api_maker_internal_work`) : what the client asked is passed on, but not to Apple, whose own
+/// address takes nothing else ; Google's address is the one of its discovery document.
+#[tokio::test]
+async fn each_provider_is_sent_what_gotrue_sends_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let own = folder.path().join("api_maker");
+    std::fs::create_dir_all(&own).unwrap();
+    let mut config = String::from("[project]\nname = \"p\"\n\n[db]\nurl = \"postgresql://u:p@127.0.0.1:1/p\"\n");
+    for name in ["google", "apple", "azure", "github"] {
+        config.push_str(&format!(
+            "\n[auth.external.{name}]\nenabled = true\nclient_id = \"{name}-id\"\nsecret = \"{name}-secret\"\n"
+        ));
+    }
+    std::fs::write(own.join("config.toml"), config).unwrap();
+    let context = Context::of_folder(&own, &|_| None).unwrap();
+    let settings = Settings::of(&context);
+    let way = |query: &str| {
+        let asked = Asked {
+            method: "GET".to_owned(),
+            path: "/auth/v1/authorize".to_owned(),
+            query: format!("{query}&redirect_to=http%3A%2F%2Flocalhost%3A3000%2Fcb&skip_http_redirect=true"),
+            headers: Vec::new(),
+            body: Bytes::new(),
+            remote: std::net::IpAddr::from([127, 0, 0, 1]),
+        };
+        let context = &context;
+        let settings = &settings;
+        async move {
+            let reply = authorize(context, settings, &asked, None, 1000).await.unwrap();
+            let url = json_of(&reply)["url"].as_str().unwrap().to_owned();
+            let (base, query) = url.split_once('?').unwrap();
+            let mut values = pairs_of(query);
+            values.remove("state");
+            (base.to_owned(), values)
+        }
+    };
+    let (base, google) = way("provider=google&prompt=select_account").await;
+    assert_eq!(base, "https://accounts.google.com/o/oauth2/v2/auth");
+    assert_eq!(google.get("prompt").map(String::as_str), Some("select_account"));
+    assert_eq!(google.get("redirect_to").map(String::as_str), Some("http://localhost:3000/cb"));
+    let (base, apple) = way("provider=apple&prompt=select_account").await;
+    assert_eq!(base, "https://appleid.apple.com/auth/authorize");
+    assert_eq!(
+        apple.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["client_id", "redirect_uri", "response_mode", "response_type", "scope"],
+        "Apple's address takes nothing of the client"
+    );
+    assert_eq!(apple.get("response_mode").map(String::as_str), Some("form_post"));
+    let (base, azure) = way("provider=azure&scopes=email+profile+openid").await;
+    assert_eq!(base, "https://login.microsoftonline.com/common/oauth2/v2.0/authorize");
+    assert_eq!(azure.get("redirect_to").map(String::as_str), Some("http://localhost:3000/cb"));
+    let (base, github) = way("provider=github").await;
+    assert_eq!(base, "https://github.com/login/oauth/authorize");
+    assert_eq!(github.get("scope").map(String::as_str), Some("user:email"));
+}
+
 /// The providers of the test : a GitHub Enterprise and a realm of Keycloak, what they say of their users set by
 /// the test.
 struct Providers {

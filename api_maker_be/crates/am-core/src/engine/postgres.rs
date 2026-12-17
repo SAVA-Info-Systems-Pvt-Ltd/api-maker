@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bson::{Bson, Document, doc};
@@ -34,6 +35,7 @@ use super::catalog::{self, Catalog, SqlField};
 use super::columns;
 use super::indexes::{self, Index, Wanted};
 use super::mongo::encode_password;
+use super::pg_statements::{Stale, Statements, Way};
 use super::pg_tls::{Refused, Stream, Tls};
 use super::script;
 use super::sql::{SqlDriver, Write, error_as_it_is};
@@ -985,6 +987,8 @@ impl Pools {
             permits,
             types: Mutex::default(),
             used: crate::engine::Used::now_used(),
+            generation: AtomicU64::new(0),
+            lost: AtomicBool::new(false),
         });
         Ok(Arc::clone(self.pools.write().entry(key).or_insert(pool)))
     }
@@ -1041,6 +1045,11 @@ pub struct Pool {
     types: Mutex<HashMap<u32, Named>>,
     /// When the pool was last asked for.
     used: crate::engine::Used,
+    /// Counts the times the pool forgot the statements its connections keep prepared ([`Pool::forget_prepared`]) : a
+    /// connection whose statements are of an older count forgets them at its next statement.
+    generation: AtomicU64,
+    /// The server was found without a statement a connection had prepared : said once in the log.
+    lost: AtomicBool,
 }
 
 impl Drop for Pool {
@@ -1120,6 +1129,18 @@ impl Pool {
                 return Some(connection);
             }
         }
+    }
+
+    /// Every connection of the pool forgets the statements it keeps prepared, at its next statement, and closes them on
+    /// the server : what the database holds changed, and they were parsed for what it held (the types of their values and
+    /// of their columns). PostgREST empties its pool then.
+    pub fn forget_prepared(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The count of [`Pool::forget_prepared`] the statements of a connection are checked against.
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
     }
 }
 
@@ -1232,6 +1253,8 @@ impl From<std::io::Error> for Failure {
 struct Connection {
     stream: Stream,
     read: BytesMut,
+    /// The statements it keeps prepared, for the transactions which ask for it ([`Transaction::prepare_statements`]).
+    statements: Statements,
 }
 
 impl Connection {
@@ -1248,7 +1271,7 @@ impl Connection {
                 Refused::Exception(exception) => Failure::Exception(exception),
             })?,
         };
-        let mut connection = Self { stream, read: BytesMut::with_capacity(8192) };
+        let mut connection = Self { stream, read: BytesMut::with_capacity(8192), statements: Statements::default() };
 
         let mut out = BytesMut::new();
         let parameters =
@@ -1907,6 +1930,8 @@ pub struct Transaction {
     begun: bool,
     /// The `BEGIN` of this transaction : `BEGIN`, `BEGIN READ ONLY`…
     begin: String,
+    /// Its statements are kept prepared on the connection ([`Transaction::prepare_statements`]).
+    prepared: bool,
 }
 
 impl Transaction {
@@ -1924,12 +1949,29 @@ impl Transaction {
             Some(connection) => connection,
             None => Connection::connect(&pool.target).await.map_err(exception)?,
         };
-        Ok(Self { pool, connection: Some(connection), _permit: permit, begun: false, begin: begin.to_owned() })
+        Ok(Self {
+            pool,
+            connection: Some(connection),
+            _permit: permit,
+            begun: false,
+            begin: begin.to_owned(),
+            prepared: false,
+        })
+    }
+
+    /// Keeps the statements of the transaction prepared on its connection, and binds the ones the connection kept before
+    /// instead of parsing them again ([`super::pg_statements`]) : PostgreSQL plans a statement once, as for PostgREST
+    /// (`db-prepared-statements`). Off unless asked : each statement is parsed and planned again, as `pg` sends it.
+    pub fn prepare_statements(&mut self, on: bool) {
+        self.prepared = on;
     }
 
     /// Runs statements, each with its values as texts of no declared type, in one round trip, and gives the rows of
     /// each. `then_commit` : `COMMIT` goes with them, and the transaction is over when they all ran. A statement which
     /// fails ends the transaction : what ran before it is rolled back.
+    ///
+    /// A statement the connection kept prepared which the server finds stale ([`Stale`]) is forgotten, and a transaction
+    /// which began with these statements runs once more, its statements parsed again.
     ///
     /// # Errors
     ///
@@ -1952,36 +1994,49 @@ impl Transaction {
         if then_commit {
             sent.push(("COMMIT", &[]));
         }
-        let Exchanged { mut found, failed, status } = match exchange(&mut connection, &sent).await {
-            Ok(exchanged) => exchanged,
-            Err(failure) => {
-                connection.close();
-                return Err(Failed::Other(exception(failure)));
+        let mut once_more = began_here;
+        loop {
+            let prepared = self.prepared.then(|| self.pool.generation());
+            let exchanged = exchange(&mut connection, &sent, prepared).await;
+            let Exchanged { mut found, failed, status, stale } = match exchanged {
+                Ok(exchanged) => exchanged,
+                Err(failure) => {
+                    connection.close();
+                    return Err(Failed::Other(exception(failure)));
+                }
+            };
+            self.begun = true;
+            if let Some((place, error)) = failed {
+                if let Some(stale) = stale {
+                    forget_stale(&self.pool, &mut connection, stale, &error);
+                }
+                // The server skipped what followed the failed statement : the transaction is aborted, and ends here.
+                let ready = status == b'I' || rollback_on(&mut connection).await;
+                if ready && stale.is_some() && once_more {
+                    once_more = false;
+                    continue;
+                }
+                if ready {
+                    self.pool.idle.lock().push((Instant::now(), connection));
+                } else {
+                    connection.close();
+                }
+                let place = if began_here { place.saturating_sub(1) } else { place };
+                return Err(Failed::Statement(place, error));
             }
-        };
-        self.begun = true;
-        if let Some((place, error)) = failed {
-            // The server skipped what followed the failed statement : the transaction is aborted, and ends here.
-            if status != b'I' && !rollback_on(&mut connection).await {
-                connection.close();
-            } else {
+            if then_commit {
                 self.pool.idle.lock().push((Instant::now(), connection));
+            } else {
+                self.connection = Some(connection);
             }
-            let place = if began_here { place.saturating_sub(1) } else { place };
-            return Err(Failed::Statement(place, error));
+            if began_here && !found.is_empty() {
+                found.remove(0);
+            }
+            if then_commit {
+                found.pop();
+            }
+            return Ok(found);
         }
-        if then_commit {
-            self.pool.idle.lock().push((Instant::now(), connection));
-        } else {
-            self.connection = Some(connection);
-        }
-        if began_here && !found.is_empty() {
-            found.remove(0);
-        }
-        if then_commit {
-            found.pop();
-        }
-        Ok(found)
     }
 
     /// The texts of values as the types the server gives the parameters of a statement take them, asked on the
@@ -2048,26 +2103,67 @@ impl Drop for Transaction {
 }
 
 /// What the server answered to statements sent in one round trip : the rows of each that ran, the first that failed
-/// (its place among them) and the state the connection was left in (`I` idle, `T` in a transaction, `E` failed in one).
+/// (its place among them), the state the connection was left in (`I` idle, `T` in a transaction, `E` failed in one), and
+/// whether that failure says the statements the connection kept prepared are stale.
 struct Exchanged {
     found: Vec<Rows>,
     failed: Option<(usize, ServerError)>,
     status: u8,
+    stale: Option<Stale>,
 }
 
-/// Sends statements in one round trip (one `Sync`) and reads what the server answers, until it is ready again.
-async fn exchange(connection: &mut Connection, sent: &[(&str, &[Option<String>])]) -> Result<Exchanged, Failure> {
+/// The connection forgets the statements it kept prepared, which the server found stale (every connection of the pool
+/// when what the database holds changed) : they are prepared again at the next statements.
+fn forget_stale(pool: &Pool, connection: &mut Connection, stale: Stale, error: &ServerError) {
+    connection.statements.forget();
+    match stale {
+        Stale::Pool => pool.forget_prepared(),
+        Stale::Connection => {
+            if !pool.lost.swap(true, Ordering::Relaxed) {
+                tracing::warn!(
+                    code = %error.code,
+                    message = %error.message,
+                    "PostgreSQL did not have a statement a connection had prepared : prepared again. Behind a pooler of \
+                     transactions, which hands each transaction to another session, turn the prepared statements off"
+                );
+            }
+        }
+    }
+}
+
+/// Sends statements in one round trip (one `Sync`) and reads what the server answers, until it is ready again. With
+/// `prepared` (the generation of the statements of the pool, [`Pool::forget_prepared`]), a statement the connection
+/// kept prepared is bound instead of parsed, and the others are kept ([`Statements`]).
+async fn exchange(
+    connection: &mut Connection,
+    sent: &[(&str, &[Option<String>])],
+    prepared: Option<u64>,
+) -> Result<Exchanged, Failure> {
     let mut out = BytesMut::new();
-    for (sql, values) in sent {
-        pipelined(&mut out, sql, values)?;
+    let mut ways: Vec<Way> = Vec::new();
+    if let Some(generation) = prepared {
+        let start = connection.statements.begin(generation);
+        ways = sent.iter().map(|(sql, _)| connection.statements.way(sql, start)).collect();
+        // Before the statements : an error of theirs makes the server skip what follows it.
+        for name in connection.statements.take_closing() {
+            frontend::close(b'S', &name, &mut out)?;
+        }
+    }
+    for (at, (sql, values)) in sent.iter().enumerate() {
+        pipelined(&mut out, sql, values, ways.get(at).unwrap_or(&Way::Unnamed))?;
     }
     frontend::sync(&mut out);
     connection.stream.write_all(&out).await.map_err(Failure::Io)?;
     let mut found: Vec<Rows> = Vec::with_capacity(sent.len());
     let mut current = Rows::default();
     let mut failed: Option<(usize, ServerError)> = None;
+    // The statements the server parsed, and the ones it bound : a failure before the bind of its statement is one of
+    // its parse or of its bind.
+    let (mut parsed, mut bound) = (0, 0);
     let status = loop {
         match connection.next_message().await? {
+            Message::ParseComplete => parsed += 1,
+            Message::BindComplete => bound += 1,
             Message::RowDescription(body) => {
                 let mut fields = body.fields();
                 current.columns.clear();
@@ -2116,7 +2212,14 @@ async fn exchange(connection: &mut Connection, sent: &[(&str, &[Option<String>])
             _ => {}
         }
     };
-    Ok(Exchanged { found, failed, status })
+    let mut stale = None;
+    if prepared.is_some() {
+        connection.statements.settle(sent.iter().map(|(sql, _)| *sql), &ways, parsed);
+        if let Some((place, error)) = &failed {
+            stale = ways.get(*place).and_then(|way| Stale::of(way, bound == *place, &error.code));
+        }
+    }
+    Ok(Exchanged { found, failed, status, stale })
 }
 
 /// A connection of its own, outside the permits of its pool, kept for as long as it is held : what a state of the
@@ -2166,7 +2269,7 @@ impl Dedicated {
         if in_transaction {
             sent.push(("COMMIT", &[]));
         }
-        let exchanged = match exchange(connection, &sent).await {
+        let exchanged = match exchange(connection, &sent, None).await {
             Ok(exchanged) => exchanged,
             Err(failure) => {
                 if let Some(connection) = self.connection.take() {
@@ -2175,7 +2278,7 @@ impl Dedicated {
                 return Err(Failed::Other(exception(failure)));
             }
         };
-        let Exchanged { mut found, failed, status } = exchanged;
+        let Exchanged { mut found, failed, status, .. } = exchanged;
         if let Some((place, error)) = failed {
             if status != b'I'
                 && !rollback_on(connection).await
@@ -2238,12 +2341,15 @@ async fn rollback_on(connection: &mut Connection) -> bool {
     connection.query("ROLLBACK", &[]).await.is_ok()
 }
 
-/// One statement of a pipeline : parsed, bound to its values as texts, described, executed (no `Sync`).
-fn pipelined(out: &mut BytesMut, sql: &str, values: &[Option<String>]) -> Result<(), Failure> {
-    frontend::parse("", sql, std::iter::empty(), out)?;
+/// One statement of a pipeline : parsed (unless it is bound to a statement the connection kept prepared, `way`), bound to
+/// its values as texts, described, executed (no `Sync`).
+fn pipelined(out: &mut BytesMut, sql: &str, values: &[Option<String>], way: &Way) -> Result<(), Failure> {
+    if way.parses() {
+        frontend::parse(way.name(), sql, std::iter::empty(), out)?;
+    }
     let bound = frontend::bind(
         "",
-        "",
+        way.name(),
         std::iter::empty::<i16>(),
         values.iter(),
         |value, buffer| {
@@ -2920,3 +3026,7 @@ mod caller_tests {
         rows(&pool, &format!("DROP TABLE public.{table}"), &[], false).await.expect("dropped");
     }
 }
+
+#[cfg(test)]
+#[path = "pg_statements_live_tests.rs"]
+mod statements_live_tests;

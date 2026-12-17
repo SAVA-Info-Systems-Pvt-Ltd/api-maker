@@ -60,7 +60,7 @@ fn pairs_of(text: &str) -> BTreeMap<String, String> {
 }
 
 /// An address with one more value in its query, its query written again as Go writes it.
-fn with_query(address: &str, name: &str, value: &str) -> String {
+pub(super) fn with_query(address: &str, name: &str, value: &str) -> String {
     let address = address.split('#').next().unwrap_or(address);
     let (base, query) = address.split_once('?').unwrap_or((address, ""));
     let mut values = pairs_of(query);
@@ -165,20 +165,22 @@ pub(super) async fn authorize(
     let state =
         State { provider: name.clone(), referrer, flow_state_id, linking_target_id: linking.map(str::to_owned) };
     let callback = provider.redirect_uri.clone().unwrap_or_else(|| format!("{}/callback", settings.issuer));
-    // What the client asked the provider for is passed on (`access_type`, `prompt`, `redirect_to`…).
+    // What the client asked the provider for is passed on (`access_type`, `prompt`, `redirect_to`…). Not to Apple :
+    // GoTrue's Apple writes its own address (`AuthCodeURL` takes no other value but `response_mode`).
     let mut parameters: BTreeMap<String, String> = query
         .iter()
         .filter(|(key, _)| {
-            !matches!(
-                key.as_str(),
-                "provider"
-                    | "scopes"
-                    | "code_challenge"
-                    | "code_challenge_method"
-                    | "invite_token"
-                    | "skip_http_redirect"
-                    | "flow_type"
-            )
+            name != "apple"
+                && !matches!(
+                    key.as_str(),
+                    "provider"
+                        | "scopes"
+                        | "code_challenge"
+                        | "code_challenge_method"
+                        | "invite_token"
+                        | "skip_http_redirect"
+                        | "flow_type"
+                )
         })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
@@ -631,7 +633,7 @@ pub(super) async fn account(
         } else {
             if field(&user, "email").is_some() {
                 let redirect = &settings.site_url;
-                users::send_confirmation(context, settings, &user, MailKind::Confirmation, redirect, now).await?;
+                users::send_confirmation(context, settings, &user, MailKind::Confirmation, redirect, now, None).await?;
                 return Err(AuthError::new(
                     422,
                     "provider_email_needs_verification",

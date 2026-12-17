@@ -181,6 +181,7 @@ async fn requests_are_answered_as_postgrest_answered_them() {
     assert!(cache.settings_of("anon").contains(&("statement_timeout", "3s")), "{:?}", cache.settings_of("anon"));
     assert!(cache.settings_of("anon").contains(&("lock_timeout", "8s")), "PostgREST's own connection has one");
     assert!(!Allowed::of(&closed, &cache).aggregates);
+    assert!(Allowed::of(&closed, &cache).prepared, "prepared statements unless said, as PostgREST's default");
     let mut set = |name: &str, value: &str| {
         cache.settings.push(am_supabase::rest::schema::RoleSetting {
             role: am_supabase::rest::schema::AUTHENTICATOR.to_owned(),
@@ -192,10 +193,63 @@ async fn requests_are_answered_as_postgrest_answered_them() {
     set("pgrst.db_aggregates_enabled", "true");
     set("pgrst.db_max_rows", "2");
     set("pgrst.db_pre_request", "shop.check_request");
+    set("pgrst.db_prepared_statements", "false");
     let allowed = Allowed::of(&closed, &cache);
     assert_eq!((allowed.aggregates, allowed.max_rows), (true, Some(2)));
     assert_eq!(allowed.pre_request.as_deref(), Some("SELECT \"shop\".\"check_request\"()"));
+    assert!(!allowed.prepared);
     closed.sql("DROP SCHEMA shop CASCADE", &[]).await.expect("the schema goes");
+}
+
+/// The statements of `/rest/v1` are kept prepared on the connections, as PostgREST keeps them : PostgreSQL parses and
+/// plans each once. `[api] prepared_statements = false` sends them unnamed (behind a pooler of transactions), and a new
+/// read of the schema cache prepares them again.
+#[tokio::test]
+async fn the_statements_of_the_requests_are_kept_prepared_unless_the_project_says_not_to() {
+    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let schema = format!("prepared_{}", std::process::id());
+    let now = chrono::Utc::now().timestamp();
+    for (api, kept) in [("", 1), ("prepared_statements = false", 0)] {
+        let (_app, context) = project(&url, api);
+        context.expose(&schema);
+        context
+            .sql_script(&format!(
+                "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}; \
+                 CREATE TABLE {schema}.notes (id int PRIMARY KEY, note text); \
+                 INSERT INTO {schema}.notes VALUES (1, 'one'), (2, 'two'); \
+                 GRANT USAGE ON SCHEMA {schema} TO anon; GRANT SELECT ON {schema}.notes TO anon"
+            ))
+            .await
+            .expect("made");
+        context.reload_schema_cache().await.expect("read");
+        let key = context.keys.publishable[0].clone();
+        let read = async |id: &str| {
+            let target = format!("/rest/v1/notes?select=note&id=eq.{id}");
+            let asked = request("GET", &target, &key, None, &[("accept-profile", schema.as_str())], "");
+            let reply = handle(&context, &asked, now).await;
+            (reply.status, String::from_utf8_lossy(&reply.body).into_owned())
+        };
+        // What the server keeps for the connection the requests ran on (the last one given back : the next taken).
+        let statements = async || {
+            let found = context
+                .sql("SELECT name FROM pg_prepared_statements WHERE NOT from_sql AND statement LIKE 'WITH pgrst_source%'", &[])
+                .await
+                .expect("the statements kept");
+            found.rows.into_iter().filter_map(|row| row.into_iter().next().flatten()).collect::<Vec<String>>()
+        };
+        for (id, note) in [("1", "one"), ("2", "two"), ("1", "one")] {
+            assert_eq!(read(id).await, (200, format!(r#"[{{"note":"{note}"}}]"#)), "{api}");
+        }
+        let first = statements().await;
+        assert_eq!(first.len(), kept, "{api} : {first:?}");
+        // What the database holds is read again : the statements are prepared again, the old ones closed.
+        context.reload_schema_cache().await.expect("read");
+        assert_eq!(read("2").await, (200, r#"[{"note":"two"}]"#.to_owned()));
+        let again = statements().await;
+        assert_eq!(again.len(), kept, "{api} : {again:?}");
+        assert!(again.iter().all(|name| !first.contains(name)), "{first:?} {again:?}");
+        context.sql(&format!("DROP SCHEMA {schema} CASCADE"), &[]).await.expect("the schema goes");
+    }
 }
 
 #[tokio::test]

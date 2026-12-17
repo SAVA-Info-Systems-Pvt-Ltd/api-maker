@@ -34,8 +34,10 @@ pub fn user_json_sql() -> String {
          'last_sign_in_at', {last_sign_in_at}, \
          'app_metadata', coalesce(u.raw_app_meta_data, '{{}}'::jsonb), 'user_metadata', coalesce(u.raw_user_meta_data, '{{}}'::jsonb), \
          'factors', (SELECT json_agg(json_build_object('id', f.id, 'created_at', {f_created}, 'updated_at', {f_updated}, \
-             'status', f.status, 'friendly_name', coalesce(f.friendly_name, ''), 'factor_type', f.factor_type, \
-             'phone', coalesce(f.phone, ''), 'last_challenged_at', {f_challenged}) ORDER BY f.created_at) \
+             'status', f.status, 'factor_type', f.factor_type, \
+             'phone', coalesce(f.phone, ''), 'last_challenged_at', {f_challenged})::jsonb \
+             || CASE WHEN coalesce(f.friendly_name, '') <> '' THEN jsonb_build_object('friendly_name', f.friendly_name) \
+                ELSE '{{}}'::jsonb END ORDER BY f.created_at) \
              FROM auth.mfa_factors f WHERE f.user_id = u.id), \
          'identities', (SELECT coalesce(json_agg(json_build_object('identity_id', i.id, 'id', i.provider_id, \
              'user_id', i.user_id, 'identity_data', i.identity_data, 'provider', i.provider, \
@@ -545,6 +547,7 @@ pub(super) async fn signup(
         if !settings.email {
             return Err(AuthError::new(422, "email_provider_disabled", "Email signups are disabled"));
         }
+        let flow = EmailFlow::of(body)?;
         let email =
             email_of(email).ok_or_else(|| AuthError::validation("Unable to validate email address: invalid format"))?;
         if let Some(existing) = raw_user_by_email(context, &email).await? {
@@ -552,7 +555,7 @@ pub(super) async fn signup(
                 return already_registered(settings, "email", &email, &data);
             }
             // Not confirmed yet : the confirmation is sent again.
-            send_confirmation(context, settings, &existing, MailKind::Confirmation, &redirect, now).await?;
+            send_confirmation(context, settings, &existing, MailKind::Confirmation, &redirect, now, flow.as_ref()).await?;
             let user = read_back(context, field(&existing, "id").unwrap_or_default()).await?;
             return Ok(ok(&present(&user, false)));
         }
@@ -566,7 +569,9 @@ pub(super) async fn signup(
             return super::sessions::issue(context, settings, asked, &id, "password", None, now).await;
         }
         let made = read_back(context, &id).await?;
-        if let Err(error) = send_confirmation(context, settings, &made, MailKind::Confirmation, &redirect, now).await {
+        if let Err(error) =
+            send_confirmation(context, settings, &made, MailKind::Confirmation, &redirect, now, flow.as_ref()).await
+        {
             forget(context, &id).await;
             return Err(error);
         }
@@ -681,8 +686,93 @@ const RECOVERY: (&str, &str, &str) = ("recovery_token", "recovery_sent_at", "rec
 const REAUTHENTICATION: (&str, &str, &str) =
     ("reauthentication_token", "reauthentication_sent_at", "reauthentication_token");
 
+/// GoTrue's mark of a link which ends a flow of PKCE : the hash of its token starts with it, and the link leads to a
+/// code for `POST /token?grant_type=pkce` instead of a session. The code of the mail stays the code.
+pub const PKCE_PREFIX: &str = "pkce_";
+
+/// A flow of PKCE an email starts : `code_challenge` and `code_challenge_method` of `/otp`, `/signup` or `/recover`, as
+/// supabase-js sends them with `flowType: 'pkce'` (the default of `@supabase/ssr`).
+pub(super) struct EmailFlow {
+    challenge: String,
+    method: String,
+}
+
+impl EmailFlow {
+    /// The flow a body asks for, if any : the challenge and its method come together, as GoTrue's `validatePKCEParams`
+    /// wants them. The method is read when the flow is kept (`keep`), as GoTrue reads it.
+    ///
+    /// # Errors
+    ///
+    /// A challenge without its method, or a method without a challenge.
+    pub(super) fn of(body: &Map<String, Value>) -> Result<Option<Self>> {
+        let challenge = text(body, "code_challenge").filter(|challenge| !challenge.is_empty());
+        let method = text(body, "code_challenge_method").filter(|method| !method.is_empty());
+        match (challenge, method) {
+            (None, None) => Ok(None),
+            (Some(challenge), Some(method)) => Ok(Some(Self { challenge: challenge.to_owned(), method: method.to_lowercase() })),
+            _ => Err(AuthError::validation("PKCE flow requires code_challenge_method and code_challenge")),
+        }
+    }
+
+    /// Keeps the flow of a user, as GoTrue's `generateFlowState` : the link of the mail which is sent next gives a code
+    /// of it. `provider` and `method` are GoTrue's (`email` and `email/signup`, `magiclink`, `recovery`).
+    ///
+    /// # Errors
+    ///
+    /// A method of no known kind : GoTrue fails there with no word of its own (500, no `x-sb-error-code`).
+    async fn keep(&self, context: &Context, user_id: &str, provider: &str, method: &str) -> Result<String> {
+        if self.method != "s256" && self.method != "plain" {
+            return Err(AuthError {
+                unnamed: true,
+                ..AuthError::unexpected("Unexpected failure, please check server logs for more information")
+            });
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        context
+            .sql(
+                "INSERT INTO auth.flow_state (id, user_id, code_challenge, code_challenge_method, provider_type, \
+                 authentication_method, created_at, updated_at) \
+                 VALUES ($1::uuid, $2::uuid, $3::text, $4::auth.code_challenge_method, $5::text, $6::text, now(), now())",
+                &[
+                    Some(id.clone()),
+                    Some(user_id.to_owned()),
+                    Some(self.challenge.clone()),
+                    Some(self.method.clone()),
+                    Some(provider.to_owned()),
+                    Some(method.to_owned()),
+                ],
+            )
+            .await
+            .map_err(|error| AuthError::unexpected(format!("Database error saving flow state: {error}")))?;
+        Ok(id)
+    }
+}
+
+/// A mail on its way : boxed, so that the futures of the callers which wait for it stay small.
+type Sending<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>>;
+
+/// The flow of a mail is kept before it goes, and taken back when it could not go.
+async fn in_flow(
+    context: &Context,
+    user: &Value,
+    flow: Option<&EmailFlow>,
+    (provider, method): (&str, &str),
+    send: Sending<'_>,
+) -> Result<()> {
+    let Some(flow) = flow else { return send.await };
+    let id = Box::pin(flow.keep(context, field(user, "id").unwrap_or_default(), provider, method)).await?;
+    let sent = send.await;
+    if sent.is_err()
+        && let Err(error) =
+            context.sql("DELETE FROM auth.flow_state WHERE id = $1::uuid", &[Some(id.clone())]).await
+    {
+        tracing::warn!(%error, "the flow of a mail which could not go stays");
+    }
+    sent
+}
+
 /// A code and a link to the email of a user, then their hash kept : what could not be sent is not kept, so it may be
-/// asked for again at once.
+/// asked for again at once. In a flow of PKCE the hash carries GoTrue's prefix (`pkce_`).
 async fn send_code(
     context: &Context,
     settings: &Settings,
@@ -690,17 +780,20 @@ async fn send_code(
     kind: MailKind,
     redirect: &str,
     columns: (&str, &str, &str),
+    pkce: bool,
 ) -> Result<()> {
     let email = field(user, "email").unwrap_or_default();
     let otp = code(settings.otp_length);
     let hash = token_hash(email, &otp);
+    let hash = if pkce { format!("{PKCE_PREFIX}{hash}") } else { hash };
     let shown = present(user, false);
     let letter = Letter { kind, user: &shown, code: (&otp, &hash), current: None, redirect };
     mail::send(context, settings, &letter).await?;
     keep_code(context, field(user, "id").unwrap_or_default(), columns, &hash, email).await
 }
 
-/// Sends the mail which confirms an email (a sign-up, an invite) : a code, and a link with its hash.
+/// Sends the mail which confirms an email (a sign-up, an invite) : a code, and a link with its hash. With a flow of
+/// PKCE (a sign-up, or a code asked by somebody new), its link gives a code of the flow (GoTrue's `email/signup`).
 pub(super) async fn send_confirmation(
     context: &Context,
     settings: &Settings,
@@ -708,9 +801,11 @@ pub(super) async fn send_confirmation(
     kind: MailKind,
     redirect: &str,
     now: i64,
+    flow: Option<&EmailFlow>,
 ) -> Result<()> {
     mail_allowed(settings, user, "_confirmation_sent_at_epoch", now)?;
-    send_code(context, settings, user, kind, redirect, CONFIRMATION).await
+    let send = Box::pin(send_code(context, settings, user, kind, redirect, CONFIRMATION, flow.is_some()));
+    Box::pin(in_flow(context, user, flow, ("email", "email/signup"), send)).await
 }
 
 /// Sends the codes of a change of email : one to the new address and, when the settings ask for both
@@ -981,7 +1076,8 @@ pub(super) async fn reauthenticate(context: &Context, settings: &Settings, calle
     let user = signed_in_user(context, caller).await?;
     if field(&user, "email").is_some() {
         mail_allowed(settings, &user, "_reauthentication_sent_at_epoch", now)?;
-        send_code(context, settings, &user, MailKind::Reauthentication, &settings.site_url, REAUTHENTICATION).await?;
+        send_code(context, settings, &user, MailKind::Reauthentication, &settings.site_url, REAUTHENTICATION, false)
+            .await?;
     } else if let Some(phone) = field(&user, "phone") {
         let message_id = send_phone_code(context, settings, &user, phone, PhoneCode::Reauthentication, now).await?;
         return Ok(sent_reply(message_id));
@@ -1007,6 +1103,7 @@ pub(super) async fn otp(
     if let Some(email) = text(body, "email") {
         let email =
             email_of(email).ok_or_else(|| AuthError::validation("Unable to validate email address: invalid format"))?;
+        let flow = EmailFlow::of(body)?;
         let existing = raw_user_by_email(context, &email).await?;
         let is_new = existing.is_none();
         let user = match existing {
@@ -1021,9 +1118,9 @@ pub(super) async fn otp(
         };
         let sent = if field(&user, "email_confirmed_at").is_none() {
             // A user who never confirmed gets the confirmation : its code signs in too.
-            send_confirmation(context, settings, &user, MailKind::Confirmation, &redirect, now).await
+            send_confirmation(context, settings, &user, MailKind::Confirmation, &redirect, now, flow.as_ref()).await
         } else {
-            send_recovery(context, settings, &user, MailKind::MagicLink, &redirect, now).await
+            send_recovery(context, settings, &user, MailKind::MagicLink, &redirect, now, flow.as_ref()).await
         };
         made_or_forgotten(context, settings, &user, is_new, sent).await?;
         return Ok(ok(&json!({})));
@@ -1071,6 +1168,7 @@ async fn made_or_forgotten<T>(
 }
 
 /// Sends a code and a link which sign in (a magic link) or let the password be reset : the recovery code of the user.
+/// With a flow of PKCE, its link gives a code of the flow (GoTrue's `magiclink` or `recovery`).
 async fn send_recovery(
     context: &Context,
     settings: &Settings,
@@ -1078,9 +1176,12 @@ async fn send_recovery(
     kind: MailKind,
     redirect: &str,
     now: i64,
+    flow: Option<&EmailFlow>,
 ) -> Result<()> {
     mail_allowed(settings, user, "_recovery_sent_at_epoch", now)?;
-    send_code(context, settings, user, kind, redirect, RECOVERY).await
+    let method = if matches!(kind, MailKind::MagicLink) { "magiclink" } else { "recovery" };
+    let send = Box::pin(send_code(context, settings, user, kind, redirect, RECOVERY, flow.is_some()));
+    Box::pin(in_flow(context, user, flow, (method, method), send)).await
 }
 
 /// The code and link of a magic link or of a recovery, without sending them (`/admin/generate_link`).
@@ -1184,8 +1285,9 @@ pub(super) async fn recover(
         .and_then(email_of)
         .ok_or_else(|| AuthError::validation("Password recovery requires an email"))?;
     let redirect = settings.redirect(query.get("redirect_to").map(String::as_str));
+    let flow = EmailFlow::of(body)?;
     if let Some(user) = raw_user_by_email(context, &email).await? {
-        send_recovery(context, settings, &user, MailKind::Recovery, &redirect, now).await?;
+        send_recovery(context, settings, &user, MailKind::Recovery, &redirect, now, flow.as_ref()).await?;
     }
     Ok(ok(&json!({})))
 }
@@ -1208,7 +1310,7 @@ pub(super) async fn resend(
             if let Some(user) = raw_user_by_email(context, &email).await? {
                 // What is confirmed, or not being changed, gets nothing : the answer does not say so.
                 if kind == "signup" && field(&user, "email_confirmed_at").is_none() {
-                    send_confirmation(context, settings, &user, MailKind::Confirmation, &redirect, now).await?;
+                    send_confirmation(context, settings, &user, MailKind::Confirmation, &redirect, now, None).await?;
                 } else if kind == "email_change"
                     && let Some(next) = field(&user, "new_email")
                 {

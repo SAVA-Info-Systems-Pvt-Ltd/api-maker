@@ -101,6 +101,14 @@ impl Webhooks {
     }
 }
 
+/// Whether the engine delivers the database webhooks of the project : it has some, and `[webhooks] mode` is `events`
+/// (with `database`, the triggers send, and the engine nothing). They need the changes of their tables, whether a
+/// client listens or not.
+#[must_use]
+pub fn delivered_by_engine(context: &Context) -> bool {
+    context.project.webhooks == am_supabase::config::WebhookMode::Events && !context.webhooks.list().is_empty()
+}
+
 /// The name of the WebSocket event of a webhook : `supabase/webhooks/<name>`, a letter the names of items do not take
 /// written `_`.
 #[must_use]

@@ -196,6 +196,13 @@ impl Hub {
         self.listeners.lock().len()
     }
 
+    /// Whether this process listens on a channel whose name begins with `prefix` : a client connected here registered
+    /// under it. Every channel is looked at : for a question asked now and then, not for each call.
+    #[must_use]
+    pub fn listens_under(&self, prefix: &str) -> bool {
+        self.listeners.lock().keys().any(|channel| channel.starts_with(prefix))
+    }
+
     /// Whether the connection which listens is there : what is published now reaches the clients of this process.
     pub async fn is_listening(&self) -> bool {
         self.sink.lock().await.is_some()

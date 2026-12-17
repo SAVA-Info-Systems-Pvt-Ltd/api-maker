@@ -1041,7 +1041,28 @@ async fn serve_file(
 async fn download(context: &Context, caller: &Caller, rest: &str, asked: &Asked) -> Result<Reply> {
     let (bucket, name) = bucket_and_name(rest).ok_or_else(StorageError::not_found)?;
     let served = find_object(context, Some(caller), &bucket, &name).await?;
-    serve_file(context, &bucket, &name, &served, asked.method == "HEAD", &[]).await
+    serve_file(context, &bucket, &name, &served, asked.method == "HEAD", &disposition(asked)).await
+}
+
+/// `?download` of a file's address (supabase-js : `createSignedUrl(…, { download: true })`, `download('a.pdf')`) : the
+/// browser saves the file instead of showing it, as storage-api's renderer says it. Empty : `attachment;` ; a name :
+/// that name, written as `encodeURIComponent` writes it.
+fn disposition(asked: &Asked) -> Vec<(&'static str, String)> {
+    let pairs = am_supabase::rest::parse::pairs(&asked.query);
+    let Some((_, name)) = pairs.iter().find(|(key, _)| key == "download") else { return Vec::new() };
+    if name.is_empty() {
+        return vec![("content-disposition", "attachment;".to_owned())];
+    }
+    let mut encoded = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                encoded.push(char::from(byte));
+            }
+            other => encoded.push_str(&format!("%{other:02X}")),
+        }
+    }
+    vec![("content-disposition", format!("attachment; filename={encoded}; filename*=UTF-8''{encoded};"))]
 }
 
 /// `GET /object/public/{bucket}/{name}` : any file of a public bucket.
@@ -1052,7 +1073,7 @@ async fn public_object(context: &Context, asked: &Asked, rest: &str) -> Result<R
         return Err(StorageError::not_found());
     }
     let served = find_object(context, None, &bucket, &name).await?;
-    serve_file(context, &bucket, &name, &served, asked.method == "HEAD", &[]).await
+    serve_file(context, &bucket, &name, &served, asked.method == "HEAD", &disposition(asked)).await
 }
 
 /// `GET /object/info/{bucket}/{name}`.
@@ -1380,7 +1401,9 @@ async fn signed_object(context: &Context, asked: &Asked, rest: &str, now: i64) -
         .and_then(|exp| chrono::DateTime::from_timestamp(exp, 0))
         .map(|time| time.format("%a, %d %b %Y %H:%M:%S GMT").to_string())
         .unwrap_or_default();
-    serve_file(context, &bucket, &name, &served, asked.method == "HEAD", &[("expires", expires)]).await
+    let mut extra = vec![("expires", expires)];
+    extra.extend(disposition(asked));
+    serve_file(context, &bucket, &name, &served, asked.method == "HEAD", &extra).await
 }
 
 /// `POST /object/upload/sign/{bucket}/{name}` : a link to upload one file, without a key, for two hours.
@@ -1607,6 +1630,38 @@ pub fn is_inside(root: &Path, path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `?download` of a file's address, as storage-api's renderer answers it : empty, the browser saves the file ; a
+    /// name, under that name, written as `encodeURIComponent` writes it ; none, nothing is said.
+    #[test]
+    fn a_file_asked_with_download_is_an_attachment() {
+        let asking = |query: &str| Asked {
+            method: "GET".to_owned(),
+            path: "/storage/v1/object/sign/vault/a.pdf".to_owned(),
+            query: query.to_owned(),
+            headers: Vec::new(),
+            body: Bytes::new(),
+            remote: std::net::IpAddr::from([127, 0, 0, 1]),
+        };
+        assert!(disposition(&asking("token=t")).is_empty());
+        assert_eq!(disposition(&asking("token=t&download=")), vec![("content-disposition", "attachment;".to_owned())]);
+        assert_eq!(disposition(&asking("download")), vec![("content-disposition", "attachment;".to_owned())]);
+        assert_eq!(
+            disposition(&asking("token=t&download=My%20invoice%20(1).pdf")),
+            vec![(
+                "content-disposition",
+                "attachment; filename=My%20invoice%20(1).pdf; filename*=UTF-8''My%20invoice%20(1).pdf;".to_owned()
+            )]
+        );
+        assert_eq!(
+            disposition(&asking("download=r%C3%A9sum%C3%A9%2Bnotes.pdf")),
+            vec![(
+                "content-disposition",
+                "attachment; filename=r%C3%A9sum%C3%A9%2Bnotes.pdf; filename*=UTF-8''r%C3%A9sum%C3%A9%2Bnotes.pdf;"
+                    .to_owned()
+            )]
+        );
+    }
 
     #[test]
     fn sizes_are_read_with_their_units() {

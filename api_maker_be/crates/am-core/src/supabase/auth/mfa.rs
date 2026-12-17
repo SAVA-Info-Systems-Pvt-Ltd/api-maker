@@ -160,11 +160,12 @@ pub(super) async fn enroll(
     });
     let account = field(&user, "email").or_else(|| field(&user, "phone")).unwrap_or_default().to_owned();
     let secret = new_secret();
+    // As GoTrue writes it (pquerna/otp : a `url.URL` of Go) : the label is a path, the issuer a value of the query.
     let uri = format!(
         "otpauth://totp/{}:{}?algorithm=SHA1&digits=6&issuer={}&period=30&secret={secret}",
-        url_part(&issuer),
-        url_part(&account),
-        url_part(&issuer)
+        go_path_escape(&issuer),
+        go_path_escape(&account),
+        super::external::go_escape(&issuer)
     );
     let factor = uuid::Uuid::new_v4().to_string();
     context
@@ -189,13 +190,18 @@ pub(super) async fn enroll(
     })))
 }
 
-/// A part of a URI, its reserved characters escaped.
-fn url_part(text: &str) -> String {
-    percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC)
-        .to_string()
-        .replace("%2E", ".")
-        .replace("%2D", "-")
-        .replace("%5F", "_")
+/// A part of the path of a URL as Go writes it (`URL.EscapedPath`) : what a path may hold stays (`@`, `:`, `+`…),
+/// the rest is escaped. The address of a person is `app.midday.ai:ana@acme.test`, not `…ana%40acme.test`.
+fn go_path_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(char::from(byte)),
+            b'$' | b'&' | b'+' | b',' | b'/' | b':' | b';' | b'=' | b'@' => out.push(char::from(byte)),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
 }
 
 /// The factor of the caller with an id.
@@ -619,6 +625,18 @@ mod tests {
         assert!(code_matches(&secret, "287082", 59));
         assert!(code_matches(&secret, "287082", 80));
         assert!(!code_matches(&secret, "000000", 59));
+    }
+
+    /// The address an authenticator app reads, as GoTrue (pquerna/otp, Go's `url.URL`) writes it : `@` and `:` stay in
+    /// the label, what a path may not hold is escaped ; the issuer of the query as a value of a query.
+    #[test]
+    fn the_label_of_a_factor_is_written_as_go_writes_a_path() {
+        assert_eq!(go_path_escape("app.midday.ai:cara@midday.test"), "app.midday.ai:cara@midday.test");
+        assert_eq!(go_path_escape("My App"), "My%20App");
+        assert_eq!(go_path_escape("a?b#c%d"), "a%3Fb%23c%25d");
+        assert_eq!(go_path_escape("x+y=z;$,&/"), "x+y=z;$,&/");
+        assert_eq!(go_path_escape("é"), "%C3%A9");
+        assert_eq!(super::super::external::go_escape("My App"), "My+App");
     }
 
     #[test]

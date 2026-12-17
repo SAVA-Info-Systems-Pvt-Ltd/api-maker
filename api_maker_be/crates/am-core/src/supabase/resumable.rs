@@ -156,11 +156,9 @@ pub async fn handle(context: &Context, caller: &Caller, asked: &Asked, id: &str)
         ("OPTIONS", _) => Ok(capabilities()),
         _ => Ok(tus(405, Vec::new(), "Method not allowed")),
     };
-    answered.unwrap_or_else(|error| {
-        let mut reply = error.reply();
-        reply.headers.push(("tus-resumable".to_owned(), VERSION.to_owned()));
-        reply
-    })
+    // As storage-api's TUS server answers an error (`onResponseError`) : the status Storage names (403 for a policy
+    // which says no), the message as the body.
+    answered.unwrap_or_else(|error| tus(error.status.parse().unwrap_or(error.http), Vec::new(), &error.message))
 }
 
 /// `POST` : an upload made, its first bytes added when they came with it.

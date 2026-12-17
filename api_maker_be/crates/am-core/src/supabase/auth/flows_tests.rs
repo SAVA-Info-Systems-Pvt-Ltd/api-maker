@@ -200,7 +200,9 @@ fn text_kind(text: &str, name: &str, places: &[(&str, &str)]) -> String {
     match name {
         "access_token" | "refresh_token" | "ip_address" | "qr_code" | "secret" | "uri" => return format!("<{name}>"),
         "token" | "token_new" | "otp" | "email_otp" if code => return "<code>".to_owned(),
-        "token_hash" | "token_hash_new" | "hashed_token" => return "<hash>".to_owned(),
+        "token_hash" | "token_hash_new" | "hashed_token" => {
+            return if text.starts_with("pkce_") { "pkce_<hash>" } else { "<hash>" }.to_owned();
+        }
         _ => {}
     }
     if text.len() == 36 && uuid::Uuid::parse_str(text).is_ok() {
@@ -213,8 +215,14 @@ fn text_kind(text: &str, name: &str, places: &[(&str, &str)]) -> String {
     for name in ["access_token", "refresh_token", "expires_at"] {
         text = with_part(&text, &format!("{name}="), |letter| letter != '&', &format!("<{name}>"));
     }
-    if text.contains("/verify?token=") {
+    if text.contains("/verify?token=pkce_") {
+        text = with_part(&text, "token=pkce_", |letter| letter.is_ascii_hexdigit(), "<hash>");
+    } else if text.contains("/verify?token=") {
         text = with_part(&text, "token=", |letter| letter.is_ascii_hexdigit(), "<hash>");
+    }
+    // The code of a flow of PKCE the browser comes back with.
+    for start in ["?code=", "&code="] {
+        text = with_part(&text, start, |letter| letter.is_ascii_hexdigit() || letter == '-', "<uuid>");
     }
     text = with_part(&text, "request this after ", |letter| letter.is_ascii_digit(), "<n>");
     places.iter().fold(text, |text, (place, name)| text.replace(place, name))
@@ -304,10 +312,17 @@ async fn play(scenario: &Scenario, url: &str) -> Vec<String> {
         let reply = handle(&context, &asked, chrono::Utc::now().timestamp()).await;
         let heard = server.heard.lock().clone();
         let body: Value = serde_json::from_slice(&reply.body).unwrap_or(Value::Null);
+        let header = |name: &str| reply.headers.iter().find(|(found, _)| found == name).map(|(_, value)| value.clone());
+        // The values of the address the browser is sent to (`location.code`).
+        let sent_to: Value = header("location")
+            .and_then(|location| location.split_once('?').map(|(_, query)| query.split('#').next().unwrap_or_default().to_owned()))
+            .map(|query| am_supabase::rest::parse::pairs(&query).into_iter().map(|(name, value)| (name, json!(value))).collect())
+            .unwrap_or_else(|| json!({}));
         for (name, place) in &step.take {
             let (from, rest) = place.split_once('.').unwrap_or((place, ""));
             let of = match from {
                 "body" => Some(&body),
+                "location" => Some(&sent_to),
                 hook => heard.iter().rev().find(|call| call.name == hook).map(|call| &call.body),
             };
             let found = of.and_then(|of| of.pointer(&format!("/{}", rest.replace('.', "/")))).and_then(Value::as_str);
@@ -317,7 +332,6 @@ async fn play(scenario: &Scenario, url: &str) -> Vec<String> {
             };
             kept.insert(name.clone(), found.to_owned());
         }
-        let header = |name: &str| reply.headers.iter().find(|(found, _)| found == name).map(|(_, value)| value.clone());
         let got = json!({
             "status": reply.status,
             "code": header("x-sb-error-code"),

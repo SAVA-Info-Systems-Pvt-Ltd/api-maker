@@ -261,8 +261,9 @@ pub fn endpoints(name: &str, provider: &Provider) -> Option<Endpoints> {
                 &["user:email"],
             )
         }
+        // The authorization endpoint of Google's discovery document, which GoTrue reads.
         "google" => made(
-            "https://accounts.google.com/o/oauth2/auth".to_owned(),
+            "https://accounts.google.com/o/oauth2/v2/auth".to_owned(),
             "https://oauth2.googleapis.com/token".to_owned(),
             "https://accounts.google.com".to_owned(),
             &["email", "profile"],

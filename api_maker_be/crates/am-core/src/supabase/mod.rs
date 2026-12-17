@@ -394,6 +394,12 @@ impl Context {
     ///
     /// When the database does not answer.
     pub async fn reload_schema_cache(&self) -> Result<Arc<SchemaCache>, ApiError> {
+        // The statements `/rest/v1` keeps prepared were parsed for what the database held : the types of their values
+        // and of their columns. They are prepared again from now on, as PostgREST empties its pool when it reads its
+        // schema cache again.
+        if let Ok(pool) = self.pool() {
+            pool.forget_prepared();
+        }
         let cache = Arc::new(self.read_schema_cache(&self.schemas()).await?);
         *self.cache.write() = Arc::clone(&cache);
         *self.cache_read.lock() = Some(std::time::Instant::now());
@@ -821,18 +827,10 @@ async fn attach_account(app: &Arc<App>, context: &Arc<Context>) {
         }
     }
     context.files.watch(app, user, admin);
-    // The account has WebSocket events of tables : the changes are read whether a client of Realtime is joined or not.
-    let events = app
-        .find(crate::app::collection::WEB_SOCKET_EVENTS, bson::doc! { "user": id, "active": true })
-        .await
-        .map(|events| {
-            events.iter().any(|event| event.get_str("name").is_ok_and(|name| name.starts_with("supabase/realtime/")))
-        })
-        .unwrap_or(false);
-    // The webhooks the engine delivers need the changes of their tables whether a client is joined or not.
-    if events || !context.webhooks.list().is_empty() {
-        context.realtime.set_always_on(context, true).await;
-    }
+    // The account is known : the feed of the database starts when something needs its changes now (the webhooks the
+    // engine delivers, API Maker clients which wait for the WebSocket events of the tables). The events themselves
+    // need nothing until a client registers for one ([`realtime::registered`]).
+    context.realtime.wake(context).await;
 }
 
 /// Answers a request of the mail catcher's port (Mailpit's HTTP API), when the server runs a project.

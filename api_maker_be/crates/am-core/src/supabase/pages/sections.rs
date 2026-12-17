@@ -177,8 +177,21 @@ pub async fn functions_page(app: &App, context: &Context) -> Value {
     json!({ "functions": listed, "folder": functions::FOLDER, "runtime": runtime, "lines": lines })
 }
 
+/// The tables of the publication, each with the name of its WebSocket event as the engine sends it
+/// (`supabase/realtime/public/tasks` : [`crate::supabase::realtime::event_name`]).
+fn with_event_names(mut tables: Value) -> Value {
+    for table in tables.as_array_mut().into_iter().flatten() {
+        let event = crate::supabase::realtime::event_name(
+            table["schema"].as_str().unwrap_or_default(),
+            table["table"].as_str().unwrap_or_default(),
+        );
+        table["event"] = json!(event);
+    }
+    tables
+}
+
 /// The page Realtime : the tables whose changes are sent, the channels clients are on, whether the changes are read
-/// for the WebSocket events and webhooks even without clients.
+/// for the webhooks even without clients.
 ///
 /// # Errors
 ///
@@ -186,14 +199,15 @@ pub async fn functions_page(app: &App, context: &Context) -> Value {
 pub async fn realtime_page(app: &App, context: &Context) -> Result<Value, Thrown> {
     let tables = context
         .sql_json(
-            "SELECT coalesce(json_agg(json_build_object('schema', schemaname, 'table', tablename, \
-             'event', 'supabase/realtime/' || schemaname || '.' || tablename) ORDER BY schemaname, tablename), '[]')::text \
+            "SELECT coalesce(json_agg(json_build_object('schema', schemaname, 'table', tablename) \
+             ORDER BY schemaname, tablename), '[]')::text \
              FROM pg_publication_tables WHERE pubname = 'supabase_realtime'",
             &[],
         )
         .await
         .map_err(database_error)?
         .unwrap_or_else(|| json!([]));
+    let tables = with_event_names(tables);
     let channels: Vec<Value> = context
         .realtime
         .topics()
@@ -205,7 +219,7 @@ pub async fn realtime_page(app: &App, context: &Context) -> Result<Value, Thrown
         "tables": tables,
         "channels": channels,
         "clients": context.realtime.joined(),
-        "alwaysOn": context.realtime.always_on(),
+        "alwaysOn": crate::supabase::webhooks::delivered_by_engine(context),
         "changes": match context.project.changes {
             am_supabase::config::Changes::LogicalReplication => "logical-replication",
             am_supabase::config::Changes::ApiOnly => "api-only",

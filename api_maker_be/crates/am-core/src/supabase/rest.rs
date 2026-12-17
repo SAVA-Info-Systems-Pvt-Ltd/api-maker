@@ -251,6 +251,10 @@ struct Allowed {
     aggregates: bool,
     /// The function every request runs first (`db_pre_request`), as SQL.
     pre_request: Option<String>,
+    /// The statements are kept prepared on the connections (`db_prepared_statements`, `[api] prepared_statements`) :
+    /// PostgreSQL parses and plans each once, not at every request. Off behind a pooler of transactions, which hands
+    /// each transaction to another session.
+    prepared: bool,
 }
 
 impl Allowed {
@@ -265,6 +269,8 @@ impl Allowed {
                 let parts: Vec<String> = name.split('.').map(|part| quote(part.trim().trim_matches('"'))).collect();
                 format!("SELECT {}()", parts.join("."))
             }),
+            prepared: in_database("db_prepared_statements")
+                .map_or_else(|| context.project.flag("api.prepared_statements").unwrap_or(true), said),
         }
     }
 }
@@ -331,11 +337,12 @@ fn found_of(rows: &Rows) -> Found {
 }
 
 /// Runs the statement of a request after its settings (and the function the project runs before every request) : a read in
-/// one round trip, committed ; a write left open, for the caller to commit or roll back.
+/// one round trip, committed ; a write left open, for the caller to commit or roll back. The statements are kept prepared
+/// unless the project says not to.
 async fn run(
     context: &Context,
     settings: &build::Statement,
-    pre_request: Option<&str>,
+    allowed: &Allowed,
     statement: &build::Statement,
     read_only: bool,
     authenticated: bool,
@@ -344,8 +351,9 @@ async fn run(
     let mut transaction = Transaction::open(pool, if read_only { READ_ONLY } else { READ_WRITE })
         .await
         .map_err(|thrown| connection_error(&thrown))?;
+    transaction.prepare_statements(allowed.prepared);
     let mut statements: Vec<(&str, &[Option<String>])> = vec![(settings.sql.as_str(), &settings.values)];
-    statements.extend(pre_request.map(|sql| (sql, &[] as &[Option<String>])));
+    statements.extend(allowed.pre_request.as_deref().map(|sql| (sql, &[] as &[Option<String>])));
     statements.push((statement.sql.as_str(), &statement.values));
     match transaction.run(&statements, read_only).await {
         Ok(rows) => {
@@ -490,8 +498,7 @@ async fn table(
                 aggregates: allowed.aggregates,
             };
             let statement = build::read(cache, schema, table, &query, shape)?;
-            let pre_request = allowed.pre_request.as_deref();
-            let (found, _) = run(context, &settings, pre_request, &statement, true, caller.authenticated()).await?;
+            let (found, _) = run(context, &settings, &allowed, &statement, true, caller.authenticated()).await?;
             let offset = query.level(&[]).and_then(|level| level.offset).unwrap_or(0);
             if media == Media::Object && found.page != 1 {
                 return Err(ApiError::singular(found.page));
@@ -542,9 +549,8 @@ async fn table(
                 aggregates: allowed.aggregates,
             };
             let statement = build::write(cache, schema, table, &query, &asked_write)?;
-            let pre_request = allowed.pre_request.as_deref();
             let (found, transaction) =
-                run(context, &settings, pre_request, &statement, false, caller.authenticated()).await?;
+                run(context, &settings, &allowed, &statement, false, caller.authenticated()).await?;
             let Some(transaction) = transaction else {
                 return Err(ApiError::new(500, "PGRST000", "The write was not left open"));
             };
@@ -673,9 +679,7 @@ async fn function(
     let limits = cache.settings_of(&caller.role);
     let zone = prefer.timezone.as_deref();
     let settings = build::settings(&session(asked, caller, &claims, &headers_json, &path, &limits, zone));
-    let pre_request = allowed.pre_request.as_deref();
-    let (found, transaction) =
-        run(context, &settings, pre_request, &statement, read_only, caller.authenticated()).await?;
+    let (found, transaction) = run(context, &settings, &allowed, &statement, read_only, caller.authenticated()).await?;
     let returns_set =
         matches!(found_function.returns, Returns::Rows { set: true, .. } | Returns::Scalar { set: true, .. });
     if media == Media::Object && returns_set && found.page != 1 {

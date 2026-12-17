@@ -530,7 +530,7 @@ async fn a_process_which_stops_lets_the_feed_go_at_once() {
     let (bus_a, bus_b) = (a.realtime.bus().unwrap(), b.realtime.bus().unwrap());
     // A holds the feed and has clients : B can not take the feed.
     assert!(bus_a.hold_feed().await);
-    bus_a.note_demand(true).await;
+    bus_a.note_demand(true, false).await;
     assert!(!bus_b.hold_feed().await);
     assert!(bus_b.others_have_clients().await);
     // A stops : B takes the feed at once, and A counts no more.
@@ -594,6 +594,7 @@ async fn listener() -> (u16, Arc<parking_lot::Mutex<Vec<String>>>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_change_of_a_table_reaches_its_webhooks() {
     let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let _slots = SLOTS.lock().await;
     let (port, bodies) = listener().await;
     let table = format!("am_hooked_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     let folder = tempfile::tempdir().unwrap();
@@ -609,7 +610,7 @@ async fn a_change_of_a_table_reaches_its_webhooks() {
     let context = Arc::new(Context::of_folder(&own, &|_| None).unwrap());
     context.sql(&format!("CREATE TABLE public.{table} (id int PRIMARY KEY, n int, label text)"), &[]).await.unwrap();
     super::super::webhooks::enforce(&context).await;
-    context.realtime.set_always_on(&context, true).await;
+    context.realtime.wake(&context).await;
     assert!(context.realtime.feed.runs_here().await, "the feed runs for the webhooks");
     context.sql(&format!("INSERT INTO public.{table} VALUES (1, 10, 'first')"), &[]).await.unwrap();
     context.sql(&format!("UPDATE public.{table} SET n = 11 WHERE id = 1"), &[]).await.unwrap();
@@ -642,7 +643,7 @@ async fn a_change_of_a_table_reaches_its_webhooks() {
     // The server stops : the feed ends with it (its connection, and the temporary slots with it), and stays ended.
     context.realtime.leave().await;
     assert!(!context.realtime.feed.runs_here().await);
-    context.realtime.set_always_on(&context, true).await;
+    context.realtime.wake(&context).await;
     assert!(!context.realtime.feed.runs_here().await, "nothing starts it again");
     context.sql(&format!("DROP TABLE public.{table}"), &[]).await.unwrap();
 }
@@ -673,14 +674,29 @@ async fn waiting(
     entry
 }
 
+/// Notes in the Redis of a project that another process (`process`) has API Maker clients which wait for the events
+/// of the changes, as its [`cluster::Bus::note_demand`] would : `false` takes the note out.
+async fn another_process_listens(app: &App, project: &str, process: &str, listens: bool) {
+    let mut connection = app.events.connection().await.unwrap();
+    let (hash, field) = (format!("AM:supabase:{project}:realtime:demand"), format!("{process}|listeners"));
+    let until = chrono::Utc::now().timestamp_millis() + 30_000;
+    let _: i64 = if listens {
+        redis::cmd("HSET").arg(&hash).arg(&field).arg(until).query_async(&mut connection).await.unwrap()
+    } else {
+        redis::cmd("HDEL").arg(&hash).arg(&field).query_async(&mut connection).await.unwrap()
+    };
+}
+
 /// A change of a table of the publication is told as the WebSocket event `supabase/realtime/<schema>/<table>` of the
 /// project's account, with the payload supabase-js gives : API Maker's clients which wait for it hear it, by their
-/// conditions on it. Needs `AM_TEST_REDIS`.
+/// conditions on it. The shapes of their conditions outlive them : a change is told while a client which waits is
+/// connected to a process of the project, this one or another. Needs `AM_TEST_REDIS`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_is_told_to_the_websocket_clients_of_its_table() {
     let Some((app, _root)) = crate::testing::installation("realtime_ws_events").await else { return };
     let (_folder, context) = context_named(&format!("events{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
     context.realtime.attach(&app, &context);
+    assert!(context.realtime.bus().is_some(), "the processes of the project share a Redis");
     let account = bson::oid::ObjectId::new();
     context.set_account(account);
     let user = account.to_hex();
@@ -692,7 +708,9 @@ async fn a_change_is_told_to_the_websocket_clients_of_its_table() {
         old_record: None,
         commit_timestamp: Some("2026-12-15T10:00:00.000Z".to_owned()),
     };
-    assert_eq!(context.realtime.tell_event(&context, &raw).await, 0, "nobody waits");
+    let wants = context.realtime.wants(&context).await;
+    assert!(!wants.tables && !wants.webhooks, "{wants:?}");
+    assert_eq!(context.realtime.tell_event(&context, &raw, &wants).await, 0, "nobody waits");
     let name = event_name("public", "tasks");
     assert_eq!(name, "supabase/realtime/public/tasks");
     assert_eq!(event_name("my.schema", "a table!"), "supabase/realtime/my_schema/a table_");
@@ -703,14 +721,31 @@ async fn a_change_is_told_to_the_websocket_clients_of_its_table() {
         waiting(&app, &user, &name, bson::doc! { "eventType": "DELETE" }, "g3:e3").await,
         waiting(&app, &user, "supabase/realtime/public/comments", bson::doc! {}, "g4:e4").await,
     ];
-    assert_eq!(context.realtime.tell_event(&context, &raw).await, 2, "every change, and the inserts");
+    // Their shapes are kept, but no process says that a client which waits is connected to it : nothing is told, and
+    // the changes of the tables are not read raw for them.
+    let wants = context.realtime.wants(&context).await;
+    assert!(!wants.tables, "{wants:?}");
+    assert_eq!(context.realtime.tell_event(&context, &raw, &wants).await, 0);
+    // Another process of the project says it has some.
+    let project = context.project.name.clone();
+    another_process_listens(&app, &project, "another-process", true).await;
+    let wants = context.realtime.wants(&context).await;
+    assert!(wants.tables, "{wants:?}");
+    assert!(wants.waits_for(&name) && wants.waits_for("supabase/realtime/public/comments"));
+    assert!(!wants.waits_for("supabase/realtime/public/users") && !wants.waits_for("supabase/webhooks/hook"));
+    assert_eq!(context.realtime.tell_event(&context, &raw, &wants).await, 2, "every change, and the inserts");
+    another_process_listens(&app, &project, "another-process", false).await;
+    assert!(!context.realtime.wants(&context).await.tables);
+    // One is connected to this process.
+    context.realtime.listening.lock().on = true;
+    let wants = context.realtime.wants(&context).await;
     let deleted = feed::Raw {
         kind: "DELETE".to_owned(),
         record: None,
         old_record: Some(r#"{"id": 7}"#.to_owned()),
         ..raw.clone()
     };
-    assert_eq!(context.realtime.tell_event(&context, &deleted).await, 2, "every change, and the deletes");
+    assert_eq!(context.realtime.tell_event(&context, &deleted, &wants).await, 2, "every change, and the deletes");
     // The payload is the one supabase-js gives its callbacks.
     let payload = raw.payload();
     assert_eq!(payload["eventType"], "INSERT");
@@ -719,4 +754,261 @@ async fn a_change_is_told_to_the_websocket_clients_of_its_table() {
     assert_eq!(deleted.payload()["new"], json!({}));
     assert_eq!(deleted.payload()["old"]["id"], 7);
     crate::ws::registry::forget(&app, &entries.iter().collect::<Vec<_>>()).await;
+}
+
+/// A subscription the database refuses is told as Supabase's Realtime tells it (CLI 3.6.0) : the parameters as its
+/// Elixir code prints them, the error as Postgrex prints it. Midday's notifications subscribe with
+/// `user_id=eq.undefined` before the person is known ; a table out of the publication is refused too. Needs a database
+/// with Supabase's schemas (`AM_TEST_SUPABASE_DB`) : else it does nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subscription_the_database_refuses_is_told_as_realtime_tells_it() {
+    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let _slots = SLOTS.lock().await;
+    let table = format!("am_refused_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let folder = tempfile::tempdir().unwrap();
+    let own = folder.path().join("api_maker");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("config.toml"), format!("[project]\nname = \"refused\"\n\n[db]\nurl = \"{url}\"\n")).unwrap();
+    let context = Arc::new(Context::of_folder(&own, &|_| None).unwrap());
+    context.sql(&format!("CREATE TABLE public.{table} (id uuid PRIMARY KEY, user_id uuid)"), &[]).await.unwrap();
+    context.sql(&format!("GRANT SELECT ON public.{table} TO anon"), &[]).await.unwrap();
+    let system = |said: &str| -> String {
+        let frame: Value = serde_json::from_str(said).unwrap();
+        assert_eq!(frame[3], "system", "{said}");
+        assert_eq!(frame[4]["status"], "error", "{said}");
+        frame[4]["message"].as_str().unwrap().to_owned()
+    };
+    let config = |filter: &str| {
+        format!(r#"{{"postgres_changes":[{{"event":"INSERT","schema":"public","table":"{table}","filter":"{filter}"}}],"private":false}}"#)
+    };
+
+    // Out of the publication : Realtime says it is not enabled for it.
+    let (mut first, mut first_box) = socket(&context, "2.0.0");
+    first.text(&join("realtime:refused-1", &config("id=eq.0a000000-0000-4000-8000-000000000001"))).await;
+    let said = texts(&mut first_box);
+    assert_eq!(
+        system(&said[1]),
+        format!(
+            r#"Unable to subscribe to changes with given parameters. Please check Realtime is enabled for the given connect parameters: [event: INSERT, schema: public, table: {table}, filters: [{{"id", "eq", "0a000000-0000-4000-8000-000000000001", false}}], select: nil]"#
+        )
+    );
+
+    // In the publication, a value PostgreSQL refuses for the column.
+    context.sql(&format!("ALTER PUBLICATION supabase_realtime ADD TABLE public.{table}"), &[]).await.unwrap();
+    let (mut second, mut second_box) = socket(&context, "2.0.0");
+    second.text(&join("realtime:refused-2", &config("user_id=eq.undefined"))).await;
+    let said = texts(&mut second_box);
+    assert_eq!(
+        system(&said[1]),
+        format!(
+            r#"Unable to subscribe to changes with given parameters. An exception happened so please check your connect parameters: [event: INSERT, schema: public, table: {table}, filters: [{{"user_id", "eq", "undefined", false}}], select: nil]. Exception: ERROR 22P02 (invalid_text_representation) invalid input syntax for type uuid: "undefined""#
+        )
+    );
+    context.realtime.leave().await;
+    context.sql(&format!("DROP TABLE public.{table}"), &[]).await.unwrap();
+}
+
+/// A project folder whose database is not there, with `more` in its `config.toml`, and a database webhook of
+/// `public.tasks` when `hooked`.
+fn context_with(more: &str, hooked: bool) -> (tempfile::TempDir, Arc<Context>) {
+    let folder = tempfile::tempdir().unwrap();
+    let own = folder.path().join("api_maker");
+    std::fs::create_dir_all(own.join("webhooks")).unwrap();
+    std::fs::write(
+        own.join("config.toml"),
+        format!(
+            "[project]\nname = \"needs\"\n\n[db]\nurl = \"postgresql://postgres:postgres@127.0.0.1:1/postgres\"\n{more}"
+        ),
+    )
+    .unwrap();
+    if hooked {
+        let webhook = json!({
+            "name": "hooked", "table": "public.tasks", "events": ["INSERT"], "url": "http://127.0.0.1:1/hook",
+            "method": "POST", "headers": {}, "params": {}, "timeoutMs": 1000,
+        });
+        std::fs::write(own.join("webhooks/hooked.json"), webhook.to_string()).unwrap();
+    }
+    (folder, Arc::new(Context::of_folder(&own, &|_| None).unwrap()))
+}
+
+/// What needs the feed of the database : a client of the channels, an API Maker client of the WebSocket events of the
+/// changes, the webhooks the engine delivers. The events of the tables need nothing by themselves, and the webhooks
+/// nothing when the database sends them (`[webhooks] mode = "database"`).
+#[tokio::test]
+async fn the_feed_is_needed_by_clients_listeners_and_webhooks() {
+    let (_folder, context) = context_with("", false);
+    let hub = &context.realtime;
+    assert!(!hub.needed_here(&context), "nothing needs it");
+    // A client joins a channel, then goes.
+    let (mut socket, mut outbox) = socket(&context, "2.0.0");
+    socket.text(&join("realtime:room", PLAIN)).await;
+    sent(&mut outbox);
+    assert!(hub.needed_here(&context));
+    socket.closed().await;
+    assert!(!hub.needed_here(&context));
+    // An API Maker client registers for an event of the changes : it counts until a look finds no such client
+    // connected to this process.
+    hub.listener_came(&context).await;
+    assert!(hub.listening() && hub.needed_here(&context));
+    hub.refresh_listening(&context);
+    assert!(!hub.listening() && !hub.needed_here(&context));
+    // The webhooks the engine delivers need it, whoever listens ; the ones the database sends, nothing.
+    let (_hooked_folder, hooked) = context_with("", true);
+    assert!(super::super::webhooks::delivered_by_engine(&hooked));
+    assert!(hooked.realtime.needed_here(&hooked));
+    assert!(hooked.realtime.wants(&hooked).await.webhooks);
+    let (_sent_folder, by_database) = context_with("\n[webhooks]\nmode = \"database\"\n", true);
+    assert_eq!(by_database.webhooks.list().len(), 1);
+    assert!(!super::super::webhooks::delivered_by_engine(&by_database));
+    assert!(!by_database.realtime.needed_here(&by_database));
+    let wants = by_database.realtime.wants(&by_database).await;
+    assert!(!wants.webhooks && !wants.tables, "{wants:?}");
+}
+
+/// An API Maker client which registers for WebSocket events counts for the feed when it waits for an event of the
+/// changes (`supabase/…`) of the project's account : not for another event, another kind of event, another account.
+#[tokio::test]
+async fn a_client_of_the_events_of_the_changes_of_the_account_counts() {
+    let (app, _root) = crate::testing::app().await;
+    let (_folder, context) = context();
+    app.supabase.set(Arc::clone(&context));
+    let account = bson::oid::ObjectId::new();
+    let user = account.to_hex();
+    let event = |kind: &str, name: &str| bson::doc! { "eventType": kind, "apiName": name };
+    let table = event("CUSTOM_WS_EVENTS", "supabase/realtime/public/tasks");
+    // Before the project's account is known, nobody is its client.
+    registered(&app, &user, std::slice::from_ref(&table)).await;
+    assert!(!context.realtime.listening());
+    context.set_account(account);
+    registered(
+        &app,
+        &user,
+        &[event("CUSTOM_WS_EVENTS", "orders"), event("CUSTOM_APIS", "supabase/realtime/public/tasks")],
+    )
+    .await;
+    registered(&app, &bson::oid::ObjectId::new().to_hex(), std::slice::from_ref(&table)).await;
+    assert!(!context.realtime.listening(), "another event, another kind, another account");
+    registered(
+        &app,
+        &user,
+        &[event("CUSTOM_WS_EVENTS", "orders"), event("CUSTOM_WS_EVENTS", "supabase/webhooks/hooked")],
+    )
+    .await;
+    assert!(context.realtime.listening(), "the event of a webhook");
+    context.realtime.refresh_listening(&context);
+    assert!(!context.realtime.listening(), "no such client is connected to this process");
+    registered(&app, &user, &[table]).await;
+    assert!(context.realtime.listening(), "the event of a table");
+}
+
+/// Each process says what it needs the feed for : its clients of the channels, its API Maker clients of the events of
+/// the changes. The others read it, not their own notes. A process which gets such a client says so before it asks for
+/// the feed : the one which holds it keeps it. Needs `AM_TEST_REDIS` : without it the test does nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_process_says_what_it_needs_the_feed_for() {
+    let Ok(redis) = std::env::var("AM_TEST_REDIS") else { return };
+    let Some((host, port)) = redis.split_once(':') else { return };
+    let nodes = format!(r#"{{nodes: [{{port: {port}, host: "{host}", pass: ""}}]}}"#);
+    let (app_a, _root_a) = crate::testing::app_with(&[("am__redisInternal", &nodes)]).await;
+    let (app_b, _root_b) = crate::testing::app_with(&[("am__redisInternal", &nodes)]).await;
+    let name = format!("demand{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
+    let (_folder_a, a) = context_named(&name);
+    let (_folder_b, b) = context_named(&name);
+    a.realtime.attach(&app_a, &a);
+    b.realtime.attach(&app_b, &b);
+    let (bus_a, bus_b) = (a.realtime.bus().unwrap(), b.realtime.bus().unwrap());
+    let none = cluster::Demand::default();
+    assert_eq!(bus_b.others_demand().await, none);
+    bus_a.note_demand(false, true).await;
+    assert_eq!(bus_b.others_demand().await, cluster::Demand { clients: false, listeners: true });
+    assert!(bus_b.others_have_clients().await);
+    assert_eq!(bus_a.others_demand().await, none, "its own notes are no other's");
+    bus_a.note_demand(true, false).await;
+    assert_eq!(bus_b.others_demand().await, cluster::Demand { clients: true, listeners: false });
+    bus_a.note_demand(false, false).await;
+    assert_eq!(bus_b.others_demand().await, none);
+    assert!(!bus_b.others_have_clients().await);
+    // B reads for the project ; an API Maker client of A registers for an event of the changes.
+    assert!(bus_b.hold_feed().await);
+    a.realtime.listener_came(&a).await;
+    assert_eq!(bus_b.others_demand().await, cluster::Demand { clients: false, listeners: true }, "said before");
+    assert!(!a.realtime.feed.runs_here().await, "B reads for both");
+    a.realtime.leave().await;
+    assert_eq!(bus_b.others_demand().await, none, "a process which stops needs nothing");
+    bus_b.release_feed().await;
+    b.realtime.leave().await;
+}
+
+/// The feed of the database runs only while something needs it, and does for the changes only what is needed (needs
+/// `AM_TEST_SUPABASE_DB` and `AM_TEST_REDIS`, else the test does nothing). The WebSocket event of a table, and the shape
+/// of the condition of a client which registered once, do not start it. An API Maker client connected to this process
+/// which registers for the event starts it before it is told that it is registered, and hears the next change. Once
+/// no such client is connected, the changes are not told, even while a client of the channels keeps the feed ; when
+/// that one goes too, the feed stops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_feed_runs_while_something_needs_the_changes() {
+    use futures_util::StreamExt as _;
+    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let _slots = SLOTS.lock().await;
+    let Some((app, _root)) = crate::testing::installation("realtime_feed_needs").await else { return };
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let table = format!("am_waited_{tag}");
+    let folder = tempfile::tempdir().unwrap();
+    let own = folder.path().join("api_maker");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("config.toml"), format!("[project]\nname = \"needs{tag}\"\n\n[db]\nurl = \"{url}\"\n"))
+        .unwrap();
+    let context = Arc::new(Context::of_folder(&own, &|_| None).unwrap());
+    context.sql(&format!("CREATE TABLE public.{table} (id int PRIMARY KEY, label text)"), &[]).await.unwrap();
+    context.sql(&format!("ALTER PUBLICATION supabase_realtime ADD TABLE public.{table}"), &[]).await.unwrap();
+    app.supabase.set(Arc::clone(&context));
+    context.realtime.attach(&app, &context);
+    let account = bson::oid::ObjectId::new();
+    context.set_account(account);
+    let user = account.to_hex();
+    let name = event_name("public", &table);
+
+    // A client registered once : its registration and the shape of its condition are kept in Redis, but it is
+    // connected to no process. Nothing needs the changes.
+    let entry = waiting(&app, &user, &name, bson::doc! {}, "g1:e1").await;
+    context.realtime.wake(&context).await;
+    assert!(!context.realtime.feed.runs_here().await, "nothing needs the changes");
+    let mut heard = app.events.subscribe(&[entry.key.as_str()]).await.unwrap();
+
+    // A client of the event connects to this process and registers : the feed reads before it is told it is
+    // registered, and the next change reaches the client.
+    let here: Arc<str> = Arc::from(format!("{}/here:client:event", events_key(crate::ws::keys::CLIENTS, &user, &name)));
+    let listener =
+        crate::ws::hub::Listener { client: std::sync::Weak::new(), event: bson::oid::ObjectId::new(), logged: false };
+    app.ws_hub.listen_all(&app, vec![(Arc::clone(&here), listener)]).await;
+    let event = bson::doc! { "eventType": "CUSTOM_WS_EVENTS", "apiName": &name };
+    registered(&app, &user, std::slice::from_ref(&event)).await;
+    assert!(context.realtime.feed.runs_here().await, "started before the client is answered");
+    context.sql(&format!("INSERT INTO public.{table} VALUES (1, 'first')"), &[]).await.unwrap();
+    let told = tokio::time::timeout(std::time::Duration::from_secs(10), heard.next()).await.unwrap().unwrap();
+    let told: String = told.get_payload().unwrap();
+    assert!(told.contains("NOTIFICATION") && told.contains("first"), "{told}");
+
+    // The client goes. A client of the channels keeps the feed : the changes are read, not told.
+    app.ws_hub.forget_all(&[&*here]).await;
+    context.realtime.refresh_listening(&context);
+    assert!(!context.realtime.listening());
+    let (mut socket, mut outbox) = socket(&context, "2.0.0");
+    socket.text(&join("realtime:room", PLAIN)).await;
+    sent(&mut outbox);
+    context.sql(&format!("INSERT INTO public.{table} VALUES (2, 'second')"), &[]).await.unwrap();
+    let nothing = tokio::time::timeout(std::time::Duration::from_secs(2), heard.next()).await;
+    assert!(nothing.is_err(), "told nobody : {nothing:?}");
+    assert!(context.realtime.feed.runs_here().await, "the client of the channels keeps it");
+
+    // That one goes too : the feed stops.
+    socket.closed().await;
+    let started = std::time::Instant::now();
+    while context.realtime.feed.runs_here().await {
+        assert!(started.elapsed() < std::time::Duration::from_secs(15), "the feed stops once nothing needs it");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    crate::ws::registry::forget(&app, &[&entry]).await;
+    context.realtime.leave().await;
+    context.sql(&format!("DROP TABLE public.{table}"), &[]).await.unwrap();
 }

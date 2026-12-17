@@ -421,12 +421,14 @@ async fn pkce_grant(
     let verifier = text(body, "code_verifier").ok_or_else(|| {
         AuthError::validation("invalid request: both auth code and code verifier should be non-empty")
     })?;
+    // As GoTrue : the flow is found, then checked ; it goes once its code gave a session. A wrong verifier leaves it,
+    // so the right one still works.
     let flow = context
         .sql_json(
-            "DELETE FROM auth.flow_state WHERE auth_code = $1::text RETURNING json_build_object('user_id', user_id, \
+            "SELECT json_build_object('user_id', user_id, \
              'challenge', code_challenge, 'method', code_challenge_method, 'authentication_method', authentication_method, \
              'provider_token', provider_access_token, 'provider_refresh_token', provider_refresh_token, \
-             'age', extract(epoch from now() - created_at))::text",
+             'age', extract(epoch from now() - created_at))::text FROM auth.flow_state WHERE auth_code = $1::text",
             &[Some(code.to_owned())],
         )
         .await
@@ -446,7 +448,7 @@ async fn pkce_grant(
     };
     if computed != challenge {
         return Err(AuthError::new(
-            403,
+            400,
             "bad_code_verifier",
             "code challenge does not match previously saved code verifier",
         ));
@@ -454,6 +456,14 @@ async fn pkce_grant(
     let user_id = flow.get("user_id").and_then(Value::as_str).unwrap_or_default().to_owned();
     if user_id.is_empty() {
         // A flow whose provider never sent the browser back : nobody signed in with it.
+        return Err(AuthError::new(404, "flow_state_not_found", "invalid flow state, no valid flow state found"));
+    }
+    // Its code is good once : of two requests at once, one takes it.
+    let taken = context
+        .sql("DELETE FROM auth.flow_state WHERE auth_code = $1::text RETURNING id::text", &[Some(code.to_owned())])
+        .await
+        .map_err(|error| AuthError::unexpected(format!("Database error deleting flow state: {error}")))?;
+    if taken.rows.is_empty() {
         return Err(AuthError::new(404, "flow_state_not_found", "invalid flow state, no valid flow state found"));
     }
     let method = flow.get("authentication_method").and_then(Value::as_str).unwrap_or("otp").to_owned();
@@ -540,10 +550,13 @@ fn matched(
     hash: &str,
     now: i64,
 ) -> Result<(Purpose, &'static str)> {
+    // The code of a mail of a flow of PKCE is kept with GoTrue's prefix : the code itself matches it too.
+    let in_flow = format!("{}{hash}", users::PKCE_PREFIX);
     for purpose in purposes {
         for column in purpose.columns() {
             let kept = field(user, &format!("_{column}")).unwrap_or_default();
-            if kept.is_empty() || !am_crypto::hash::same_secret(kept.as_bytes(), hash.as_bytes()) {
+            let same = |given: &str| am_crypto::hash::same_secret(kept.as_bytes(), given.as_bytes());
+            if kept.is_empty() || !(same(hash) || same(&in_flow)) {
                 continue;
             }
             let (sent, expiry) = match purpose {
@@ -743,6 +756,14 @@ pub(super) async fn verify_link(context: &Context, settings: &Settings, asked: &
         Applied::OneOfTwo => return Ok(sent_on(&format!("message={}&sb=", ONE_OF_TWO.replace(' ', "+")))),
     };
     let id = field(&user, "id").unwrap_or_default().to_owned();
+    if hash.starts_with(users::PKCE_PREFIX) {
+        // A flow of PKCE (`@supabase/ssr`) : the browser comes back with a code of the flow, which the app exchanges
+        // with its verifier (`exchangeCodeForSession`), as GoTrue's `prepPKCERedirectURL` writes it.
+        return match code_of_flow(context, &id, &kind).await? {
+            Some(code) => Ok(Reply { status: 303, ..super::redirect(&super::external::with_query(&redirect, "code", &code)) }),
+            None => failed("flow_state_not_found", "Flow state not found"),
+        };
+    }
     let signed = issue(context, settings, asked, &id, method, None, now).await?;
     let tokens: Value = serde_json::from_slice(&signed.body).unwrap_or(Value::Null);
     let fragment = format!(
@@ -753,6 +774,30 @@ pub(super) async fn verify_link(context: &Context, settings: &Settings, asked: &
         tokens["refresh_token"].as_str().unwrap_or_default()
     );
     Ok(sent_on(&fragment))
+}
+
+/// The code of the newest flow of PKCE of a user for the kind of a link (GoTrue's `issueAuthCode`) : what
+/// `POST /token?grant_type=pkce` exchanges. The kinds of links are GoTrue's authentication methods.
+async fn code_of_flow(context: &Context, user_id: &str, kind: &str) -> Result<Option<String>> {
+    let method = match kind {
+        "signup" => "email/signup",
+        "invite" => "invite",
+        "magiclink" => "magiclink",
+        "recovery" => "recovery",
+        "email_change" => "email_change",
+        _ => return Ok(None),
+    };
+    let code = uuid::Uuid::new_v4().to_string();
+    let issued = context
+        .sql(
+            "UPDATE auth.flow_state SET auth_code = $3::text, auth_code_issued_at = now(), updated_at = now() \
+             WHERE id = (SELECT id FROM auth.flow_state WHERE user_id = $1::uuid AND authentication_method = $2::text \
+             ORDER BY created_at DESC LIMIT 1) RETURNING id::text",
+            &[Some(user_id.to_owned()), Some(method.to_owned()), Some(code.clone())],
+        )
+        .await
+        .map_err(|error| AuthError::unexpected(format!("Database error issuing auth code: {error}")))?;
+    Ok((!issued.rows.is_empty()).then_some(code))
 }
 
 /// `POST /logout?scope=global|local|others` : the sessions of the caller go.

@@ -11,6 +11,9 @@
 //!   (`AM:supabase:<project>:realtime:feed`, renewed while it runs) reads the slots ; another one takes it when it
 //!   goes. The subscriptions of `postgres_changes` are rows of `realtime.subscription` : the holder sees the ones of
 //!   every process, and names them with each change.
+//! - **What each process needs the feed for** (`AM:supabase:<project>:realtime:demand`) : its clients of the channels,
+//!   and the API Maker clients connected to it which wait for the WebSocket events of the changes. The holder keeps
+//!   the feed while another process needs it.
 //!
 //! A server without Redis is alone : nothing is published, the presence and the feed are its own.
 
@@ -30,6 +33,18 @@ pub(super) const FEED_LOCK: Duration = Duration::from_secs(30);
 pub(super) const PRESENCE_LIFE: Duration = Duration::from_secs(60);
 /// How long a note that a process has clients joined is good.
 pub(super) const DEMAND_LIFE: Duration = Duration::from_secs(30);
+/// What the field of a process in the hash of the demand ends with when it says that API Maker clients connected to
+/// it wait for the WebSocket events of the changes. The field of its clients of the channels is the process alone.
+const LISTENERS: &str = "|listeners";
+
+/// What the other processes of a project need the feed for.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Demand {
+    /// Clients of the channels are joined to one of them.
+    pub clients: bool,
+    /// API Maker clients connected to one of them wait for the WebSocket events of the changes.
+    pub listeners: bool,
+}
 
 /// What a process tells the others of the project : what its clients, its REST broadcasts and its feed made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -319,32 +334,52 @@ impl Bus {
         format!("{}:realtime:demand", self.prefix)
     }
 
-    /// Notes that this process has clients joined (for [`DEMAND_LIFE`]), or that it has none.
-    pub async fn note_demand(&self, joined: bool) {
+    /// Notes what this process needs the feed for (for [`DEMAND_LIFE`]) : clients of the channels joined here, API
+    /// Maker clients connected here which wait for the WebSocket events of the changes. What it no longer needs it for
+    /// is taken out.
+    pub async fn note_demand(&self, clients: bool, listeners: bool) {
         let Some(app) = self.app.upgrade() else { return };
         let Some(mut connection) = app.events.connection().await else { return };
-        if joined {
-            let until = chrono::Utc::now().timestamp_millis() + DEMAND_LIFE.as_millis() as i64;
-            let _: redis::RedisResult<i64> = redis::cmd("HSET")
-                .arg(self.demand_hash())
-                .arg(&self.process)
-                .arg(until)
-                .query_async(&mut connection)
-                .await;
-        } else {
-            let _: redis::RedisResult<i64> =
-                redis::cmd("HDEL").arg(self.demand_hash()).arg(&self.process).query_async(&mut connection).await;
+        let until = chrono::Utc::now().timestamp_millis() + DEMAND_LIFE.as_millis() as i64;
+        let mut pipeline = redis::pipe();
+        for (field, needed) in [(self.process.clone(), clients), (format!("{}{LISTENERS}", self.process), listeners)] {
+            if needed {
+                pipeline.cmd("HSET").arg(self.demand_hash()).arg(field).arg(until).ignore();
+            } else {
+                pipeline.cmd("HDEL").arg(self.demand_hash()).arg(field).ignore();
+            }
         }
+        let _: redis::RedisResult<()> = pipeline.query_async(&mut connection).await;
     }
 
-    /// Whether another process has clients joined.
-    pub async fn others_have_clients(&self) -> bool {
-        let Some(app) = self.app.upgrade() else { return false };
-        let Some(mut connection) = app.events.connection().await else { return false };
+    /// What the other processes need the feed for, as their notes which are still good say.
+    pub async fn others_demand(&self) -> Demand {
+        let Some(app) = self.app.upgrade() else { return Demand::default() };
+        let Some(mut connection) = app.events.connection().await else { return Demand::default() };
         let found: redis::RedisResult<Vec<(String, i64)>> =
             redis::cmd("HGETALL").arg(self.demand_hash()).query_async(&mut connection).await;
         let now = chrono::Utc::now().timestamp_millis();
-        found.unwrap_or_default().into_iter().any(|(process, until)| process != self.process && until > now)
+        let mut demand = Demand::default();
+        for (field, until) in found.unwrap_or_default() {
+            let (process, listeners) =
+                field.strip_suffix(LISTENERS).map_or((field.as_str(), false), |process| (process, true));
+            if process == self.process || until <= now {
+                continue;
+            }
+            if listeners {
+                demand.listeners = true;
+            } else {
+                demand.clients = true;
+            }
+        }
+        demand
+    }
+
+    /// Whether another process needs the feed : clients of the channels are joined to it, or API Maker clients
+    /// connected to it wait for the WebSocket events of the changes.
+    pub async fn others_have_clients(&self) -> bool {
+        let demand = self.others_demand().await;
+        demand.clients || demand.listeners
     }
 }
 

@@ -257,7 +257,7 @@
                     <div class="card-body sb-facts">
                         <span class="kit-fact"><i class="fas fa-broadcast-tower fa-fw text-info"></i> <span class="kit-mono">{{ data.url }}</span></span>
                         <span class="kit-fact"><i class="fas fa-user-friends fa-fw text-info"></i> {{ data.clients }} client{{ data.clients === 1 ? '' : 's' }} now</span>
-                        <span class="kit-fact"><i class="fas fa-fw" [ngClass]="data.alwaysOn ? 'fa-check-circle text-success' : 'fa-pause-circle kit-muted'"></i> {{ data.alwaysOn ? 'Changes are read for events and webhooks' : 'Changes are read while clients listen' }}</span>
+                        <span class="kit-fact"><i class="fas fa-fw" [ngClass]="data.alwaysOn ? 'fa-check-circle text-success' : 'fa-pause-circle kit-muted'"></i> {{ data.alwaysOn ? 'Changes are read for the webhooks' : 'Changes are read while clients listen' }}</span>
                     </div>
                 </div>
                 <div class="card kit-card-wrap">

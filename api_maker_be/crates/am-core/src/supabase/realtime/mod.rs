@@ -14,10 +14,16 @@
 //! is told to the clients of the others, presence is kept in Redis, one process of the cluster reads the database.
 //! Each change of a table of the publication is told as the WebSocket event `supabase/realtime/<schema>/<table>` too,
 //! so that API Maker's own clients hear it ([`feed`]).
+//!
+//! The database is read only while something needs its changes : a client joined to a channel, an API Maker client
+//! which waits for the WebSocket events of the changes (`supabase/…`), the database webhooks the engine delivers. A
+//! client which joins, or registers for such an event, starts the feed before it is answered : nothing written from
+//! then on is missed. Each read does only the work its changes are needed for.
 
 pub mod cluster;
 mod feed;
 pub mod frames;
+mod refusals;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -96,10 +102,97 @@ pub struct Hub {
     bus: parking_lot::RwLock<Option<Arc<Bus>>>,
     /// The server, once the project started : what the WebSocket events of the changes are told through.
     app: parking_lot::RwLock<Option<Weak<App>>>,
-    /// The feed runs whether a client is joined or not : the account has WebSocket events of tables, or webhooks.
-    always_on: std::sync::atomic::AtomicBool,
+    /// Whether API Maker clients connected to this process wait for the WebSocket events of the changes.
+    listening: parking_lot::Mutex<Listening>,
     /// The process stops : the feed is not started again ([`Self::leave`]).
     leaving: std::sync::atomic::AtomicBool,
+}
+
+/// Whether API Maker clients connected to this process wait for the WebSocket events of the changes of the project's
+/// account (`supabase/…`) : looked at now and then ([`Hub::refresh_listening`]), and said by each client which
+/// registers ([`Hub::listener_came`]).
+#[derive(Debug, Default)]
+struct Listening {
+    /// They do, as last looked at, or one registered since.
+    on: bool,
+    /// How many registered : a look which began before one registered does not undo it.
+    came: u64,
+}
+
+/// What the names of the WebSocket events of the changes begin with : the tables' (`supabase/realtime/…`) and the
+/// webhooks' (`supabase/webhooks/…`).
+const EVENTS: &str = "supabase/";
+/// What the names of the WebSocket events of the tables begin with.
+const TABLE_EVENTS: &str = "supabase/realtime/";
+/// How often each process looks at what it needs the feed for, and starts it when nobody reads.
+const LOOK: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Held by the tests which read the changes of the test database, one after the other : each makes two slots, and the
+/// PostgreSQL of Supabase's image has five (`max_replication_slots`).
+#[cfg(test)]
+static SLOTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The key of Redis of what clients of the account's events register under `prefix` (the shapes of their conditions,
+/// their registrations), for the events whose names begin with `name` : as [`crate::ws::notify::trigger`] looks them up.
+fn events_key(prefix: &str, account: &str, name: &str) -> String {
+    let event = crate::ws::keys::Event {
+        kind: "CUSTOM_WS_EVENTS".to_owned(),
+        api_name: name.to_owned(),
+        ..crate::ws::keys::Event::default()
+    };
+    crate::ws::keys::key(prefix, account, &event, "", "", "", "")
+}
+
+/// Whether a client connected to this process waits for an event of the changes of the account : the shape of its
+/// condition is kept (every process keeps it while a client waits with it, and for hours after), and the process
+/// listens for its registration.
+fn listened_here(app: &App, account: &str) -> bool {
+    !app.ws_shapes.with_prefix(&events_key(crate::ws::keys::CONDITIONS, account, EVENTS)).is_empty()
+        && app.ws_hub.listens_under(&events_key(crate::ws::keys::CLIENTS, account, EVENTS))
+}
+
+/// What the changes of a read are needed for, besides the channels : looked at once a read, not for each change.
+#[derive(Debug, Default)]
+pub(super) struct Wants {
+    /// The id of the project's account, once it is known.
+    account: Option<String>,
+    /// The keys of the shapes of the conditions of the API Maker clients which wait for the WebSocket events of the
+    /// changes, in any process : none when no client waits.
+    shapes: Vec<String>,
+    /// The engine delivers the database webhooks : the changes of their tables are read raw.
+    pub webhooks: bool,
+    /// A client waits for the event of a table : the changes of the tables of the publication are read raw.
+    pub tables: bool,
+}
+
+impl Wants {
+    /// Whether a client may wait for the event `name` : the shape of a condition is kept for it.
+    fn waits_for(&self, name: &str) -> bool {
+        let Some(account) = &self.account else { return false };
+        if self.shapes.is_empty() {
+            return false;
+        }
+        let prefix = events_key(crate::ws::keys::CONDITIONS, account, name);
+        self.shapes.iter().any(|key| key.starts_with(&prefix))
+    }
+}
+
+/// API Maker clients registered for WebSocket events (`REGISTER`) : a client of the events of the changes of the
+/// project's account (`supabase/…`) starts the feed, before it is told that it is registered, so that what is written
+/// from then on reaches it.
+pub async fn registered(app: &App, account: &str, events: &[bson::Document]) {
+    let waits = events.iter().any(|event| {
+        event.get_str("eventType").ok() == Some("CUSTOM_WS_EVENTS")
+            && event.get_str("apiName").is_ok_and(|name| name.starts_with(EVENTS))
+    });
+    if !waits {
+        return;
+    }
+    let Some(context) = app.supabase.get() else { return };
+    if context.account().is_none_or(|id| id.to_hex() != account) {
+        return;
+    }
+    context.realtime.listener_came(&context).await;
 }
 
 impl std::fmt::Debug for Hub {
@@ -229,25 +322,35 @@ fn new_ref() -> String {
 
 impl Hub {
     /// Joins the hub to its server and to the other processes : what they publish reaches the clients of this one, and
-    /// this one renews its presence and says whether it has clients, while it runs.
+    /// this one renews its presence and says what it needs the feed for, while it runs. It looks every few seconds
+    /// whether API Maker clients connected to it wait for the events of the changes, and starts the feed when it needs
+    /// it and nobody reads (the process which read went, or the feed could not start).
     pub fn attach(&self, app: &Arc<App>, context: &Arc<Context>) {
         *self.app.write() = Some(Arc::downgrade(app));
-        let Some(bus) = Bus::start(app, context) else { return };
-        *self.bus.write() = Some(Arc::clone(&bus));
+        let bus = Bus::start(app, context);
+        if let Some(bus) = &bus {
+            *self.bus.write() = Some(Arc::clone(bus));
+        }
         let context = Arc::clone(context);
         tokio::spawn(async move {
-            let mut every = tokio::time::interval(std::time::Duration::from_secs(10));
+            // The first look once the project started : what needs the feed at its start starts it ([`Self::wake`]).
+            let mut every = tokio::time::interval_at(tokio::time::Instant::now() + LOOK, LOOK);
             let mut turn: u32 = 0;
             loop {
                 every.tick().await;
-                turn = turn.wrapping_add(1);
                 let hub = &context.realtime;
-                bus.note_demand(!hub.is_empty()).await;
-                // A process with clients, or a project whose events need the feed, takes it when nobody holds it (the
-                // process which held it went).
-                if (!hub.is_empty() || hub.always_on()) && !hub.feed.runs_here().await {
+                if hub.is_leaving() {
+                    return;
+                }
+                turn = turn.wrapping_add(1);
+                hub.refresh_listening(&context);
+                if let Some(bus) = &bus {
+                    hub.note_demand(bus).await;
+                }
+                if hub.needed_here(&context) && !hub.feed.runs_here().await {
                     let _ = hub.feed.ensure(&context).await;
                 }
+                let Some(bus) = &bus else { continue };
                 // The metas of this process are renewed well before they are no longer good.
                 if turn % 2 == 0 {
                     for (presence_key, entries) in hub.presence.lock().iter() {
@@ -314,10 +417,88 @@ impl Hub {
         self.members.lock().is_empty()
     }
 
-    /// Whether the feed runs whether a client is joined or not.
+    /// Whether API Maker clients connected to this process wait for the WebSocket events of the changes, as last looked
+    /// at.
     #[must_use]
-    pub fn always_on(&self) -> bool {
-        self.always_on.load(Ordering::Relaxed)
+    pub fn listening(&self) -> bool {
+        self.listening.lock().on
+    }
+
+    /// Whether this process needs the feed : a client of the channels is joined here, an API Maker client connected
+    /// here waits for the WebSocket events of the changes, or the engine delivers the database webhooks.
+    fn needed_here(&self, context: &Context) -> bool {
+        !self.is_empty() || self.listening() || super::webhooks::delivered_by_engine(context)
+    }
+
+    /// Looks again whether API Maker clients connected to this process wait for the WebSocket events of the changes of
+    /// the project's account. A client which registered meanwhile counts ([`Self::listener_came`]).
+    fn refresh_listening(&self, context: &Context) {
+        let came = self.listening.lock().came;
+        let found = match (self.app(), context.account()) {
+            (Some(app), Some(account)) => listened_here(&app, &account.to_hex()),
+            _ => false,
+        };
+        let mut listening = self.listening.lock();
+        listening.on = found || listening.came != came;
+    }
+
+    /// An API Maker client connected to this process registered for the WebSocket events of the changes : the feed runs
+    /// before it is told that it is registered, here or in the process which holds it (told first that this one needs
+    /// it).
+    pub async fn listener_came(&self, context: &Arc<Context>) {
+        {
+            let mut listening = self.listening.lock();
+            listening.on = true;
+            listening.came = listening.came.wrapping_add(1);
+        }
+        if let Err(why) = self.feed.ensure(context).await {
+            tracing::warn!(%why, "realtime : the changes of the database can not be read for the WebSocket events of the tables");
+        }
+    }
+
+    /// Starts the feed when this process needs it : once the project's account is known, for the webhooks the engine
+    /// delivers and the API Maker clients which wait for the events of the changes.
+    pub async fn wake(&self, context: &Arc<Context>) {
+        self.refresh_listening(context);
+        if self.needed_here(context)
+            && let Err(why) = self.feed.ensure(context).await
+        {
+            tracing::warn!(%why, "realtime : the changes of the database can not be read for the webhooks and the WebSocket events of the tables");
+        }
+    }
+
+    /// Tells the other processes what this one needs the feed for : the one which holds it keeps it meanwhile.
+    async fn note_demand(&self, bus: &Bus) {
+        bus.note_demand(!self.is_empty(), self.listening()).await;
+    }
+
+    /// What the changes of a read are needed for, besides the channels. The shapes of the conditions of the clients
+    /// of the events of the changes come to every process at once, but outlive their clients by hours : they count
+    /// while a client which waits is connected to this process or to another.
+    async fn wants(&self, context: &Context) -> Wants {
+        let webhooks = super::webhooks::delivered_by_engine(context);
+        let (Some(app), Some(account)) = (self.app(), context.account()) else {
+            return Wants { webhooks, ..Wants::default() };
+        };
+        let account = account.to_hex();
+        let mut shapes: Vec<String> = app
+            .ws_shapes
+            .with_prefix(&events_key(crate::ws::keys::CONDITIONS, &account, EVENTS))
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        if !shapes.is_empty() && !self.listening() {
+            let elsewhere = match self.bus() {
+                Some(bus) => bus.others_demand().await.listeners,
+                None => false,
+            };
+            if !elsewhere {
+                shapes.clear();
+            }
+        }
+        let tables_key = events_key(crate::ws::keys::CONDITIONS, &account, TABLE_EVENTS);
+        let tables = shapes.iter().any(|key| key.starts_with(&tables_key));
+        Wants { account: Some(account), shapes, webhooks, tables }
     }
 
     /// Whether the process stops ([`Self::leave`]).
@@ -328,46 +509,49 @@ impl Hub {
 
     /// The process stops : its feed of the database ends, and the lock of the feed is let go, so that another process
     /// of the installation (or the next engine of the project, started at once) reads the changes now, not once the
-    /// lock runs out ; this process no longer counts as one with clients. Nothing starts the feed here afterwards.
+    /// lock runs out ; this process no longer counts as one which needs the feed. Nothing starts the feed here
+    /// afterwards.
     pub async fn leave(&self) {
         self.leaving.store(true, Ordering::SeqCst);
         self.feed.halt().await;
         if let Some(bus) = self.bus() {
             bus.release_feed().await;
-            bus.note_demand(false).await;
+            bus.note_demand(false, false).await;
         }
     }
 
-    /// Says whether the feed runs whether a client is joined or not : the account has WebSocket events of tables, or
-    /// webhooks. Started at once when it has to.
-    pub async fn set_always_on(&self, context: &Arc<Context>, on: bool) {
-        self.always_on.store(on, Ordering::Relaxed);
-        if on && let Err(why) = self.feed.ensure(context).await {
-            tracing::warn!(%why, "realtime : the changes of the database can not be read for the WebSocket events of the tables");
-        }
-    }
-
-    /// A raw change of a table : told as the WebSocket event `supabase/realtime/<schema>/<table>` of the project's
-    /// account, with the payload supabase-js gives a callback of `postgres_changes`, to API Maker's own clients.
-    async fn tell_event(&self, context: &Arc<Context>, raw: &feed::Raw) -> usize {
+    /// A raw change of a table : delivered to the database webhooks of its table, and told as the WebSocket event
+    /// `supabase/realtime/<schema>/<table>` of the project's account, with the payload supabase-js gives a callback of
+    /// `postgres_changes`, to API Maker's own clients. Only what `wants` needs : an event no client waits for is not
+    /// told.
+    async fn tell_event(&self, context: &Arc<Context>, raw: &feed::Raw, wants: &Wants) -> usize {
         // The webhooks of its table : delivered once in the cluster, by the process which holds the feed.
-        super::webhooks::deliver(
-            context,
-            &raw.kind,
-            &raw.schema,
-            &raw.table,
-            raw.record.as_deref(),
-            raw.old_record.as_deref(),
-        );
-        let (Some(app), Some(account)) = (self.app(), context.account()) else { return 0 };
-        let user = account.to_hex();
+        if wants.webhooks {
+            super::webhooks::deliver(
+                context,
+                &raw.kind,
+                &raw.schema,
+                &raw.table,
+                raw.record.as_deref(),
+                raw.old_record.as_deref(),
+            );
+        }
+        if wants.shapes.is_empty() {
+            return 0;
+        }
+        let (Some(app), Some(user)) = (self.app(), wants.account.as_deref()) else { return 0 };
         let mut told = 0;
-        for webhook in context.webhooks.list().iter().filter(|webhook| {
+        let webhooks = if wants.webhooks { context.webhooks.list() } else { Arc::default() };
+        for webhook in webhooks.iter().filter(|webhook| {
             webhook.table == format!("{}.{}", raw.schema, raw.table) && webhook.events.contains(&raw.kind)
         }) {
+            let name = super::webhooks::event_name(&webhook.name);
+            if !wants.waits_for(&name) {
+                continue;
+            }
             let event = crate::ws::keys::Event {
                 kind: "CUSTOM_WS_EVENTS".to_owned(),
-                api_name: super::webhooks::event_name(&webhook.name),
+                api_name: name,
                 ..crate::ws::keys::Event::default()
             };
             let body = super::webhooks::payload(
@@ -378,15 +562,19 @@ impl Hub {
                 raw.old_record.as_deref(),
             );
             let data = serde_json::from_str::<Value>(&body).map(am_value::json5::from_json).unwrap_or(bson::Bson::Null);
-            told += crate::ws::tell_now(&app, &user, &event, &bson::doc! { "data": data }).await;
+            told += crate::ws::tell_now(&app, user, &event, &bson::doc! { "data": data }).await;
+        }
+        let name = event_name(&raw.schema, &raw.table);
+        if !wants.waits_for(&name) {
+            return told;
         }
         let event = crate::ws::keys::Event {
             kind: "CUSTOM_WS_EVENTS".to_owned(),
-            api_name: event_name(&raw.schema, &raw.table),
+            api_name: name,
             ..crate::ws::keys::Event::default()
         };
         let data = am_value::json5::from_json(raw.payload());
-        told + crate::ws::tell_now(&app, &user, &event, &bson::doc! { "data": data }).await
+        told + crate::ws::tell_now(&app, user, &event, &bson::doc! { "data": data }).await
     }
 
     /// The topics clients of this process are joined to, with how many clients each, by name.
@@ -990,13 +1178,15 @@ impl Socket {
                     break;
                 }
             };
-            let filters = match filters_of(binding.filter.as_deref()) {
-                Ok(filters) => Value::Array(filters).to_string(),
+            let (filters, listed) = match filters_of(binding.filter.as_deref()) {
+                Ok(filters) => (Value::Array(filters.clone()).to_string(), filters),
                 Err(why) => {
                     outcome = Err(why);
                     break;
                 }
             };
+            // The parameters as Realtime writes them when it refuses them
+            let parameters = || refusals::parameters_text(&binding.event, &binding.schema, &binding.table, &listed);
             let id = format!("{MARK}{}", &uuid::Uuid::new_v4().to_string()[MARK.len()..]);
             // The route first : a change which comes as the row is written finds its channel.
             hub.routes
@@ -1016,14 +1206,18 @@ impl Socket {
                 Ok(rows) if !rows.rows.is_empty() => {}
                 Ok(_) => {
                     outcome = Err(format!(
-                        "Unable to subscribe to changes with given parameters. Please check Realtime is enabled for the given connect parameters: [event: {}, schema: {}, table: {}, filters: {}]",
-                        binding.event, binding.schema, binding.table, filters
+                        "Unable to subscribe to changes with given parameters. Please check Realtime is enabled for the given connect parameters: {}",
+                        parameters()
                     ));
                     break;
                 }
                 Err(error) => {
                     outcome = Err(match &error {
-                        super::SqlError::Server(server) => server.message.clone(),
+                        super::SqlError::Server(server) => format!(
+                            "Unable to subscribe to changes with given parameters. An exception happened so please check your connect parameters: {}. Exception: {}",
+                            parameters(),
+                            refusals::error_text(&server.code, &server.message)
+                        ),
                         super::SqlError::Unreachable(said) => said.clone(),
                     });
                     break;

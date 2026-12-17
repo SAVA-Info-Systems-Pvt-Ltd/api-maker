@@ -2,15 +2,20 @@
 //! the broadcasts written in `realtime.messages` (`realtime.send`, `realtime.broadcast_changes`).
 //!
 //! Both are read from logical replication, as Supabase Realtime reads them : two temporary slots of `wal2json` on
-//! a connection of their own, read every 100 ms while a client is joined. The changes go through Realtime's own SQL
-//! (`realtime.apply_rls`), which checks each subscriber's row against the policies of the table with the subscriber's
-//! claims, and gives the subscriptions which see it. A temporary slot goes with its connection : nothing is kept in
-//! the database when the feed stops, or when the process goes.
+//! a connection of their own, read every 100 ms while something needs the changes (at once again while they come
+//! faster than a read takes them). The changes go through Realtime's own SQL (`realtime.apply_rls`), which checks
+//! each subscriber's row against the policies of the table with the subscriber's claims, and gives the subscriptions
+//! which see it : only the changes of the tables somebody subscribed to. A temporary slot goes with its connection :
+//! nothing is kept in the database when the feed stops, or when the process goes.
 //!
 //! One process of the cluster reads the slots : the one which holds the lock of the project ([`super::cluster`]). It
-//! tells the clients of the other processes through the bus. Each change of a table of the publication is read raw
-//! too (its record cast by Realtime's own `realtime.cast`), whoever subscribed : it is told as the WebSocket event
-//! `supabase/realtime/<schema>/<table>` of the project's account, and to the database webhooks of its table.
+//! tells the clients of the other processes through the bus. A change of a table is read raw too (its record cast by
+//! Realtime's own `realtime.cast`) when something needs it whoever subscribed : the database webhooks of its table,
+//! API Maker clients which wait for the WebSocket event `supabase/realtime/<schema>/<table>` of the project's account.
+//!
+//! The feed runs while something needs it ([`super::Hub`]) : a client of the channels is joined, in any process, an
+//! API Maker client waits for a WebSocket event of the changes, or the engine delivers the database webhooks. Then it
+//! stops, a minute after the last one went.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,16 +29,21 @@ use super::super::Context;
 
 /// How often the slots are read.
 const POLL: Duration = Duration::from_millis(100);
-/// How long the feed runs once no client is joined.
+/// How long the feed runs once nothing needs it.
+#[cfg(not(test))]
 const IDLE: Duration = Duration::from_secs(60);
+/// A few seconds in the tests : they see it stop.
+#[cfg(test)]
+const IDLE: Duration = Duration::from_secs(2);
 /// How long a feed which failed to start is not tried again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// How long making the slots may take : a slot waits for the transactions which run when it is made.
 const START_PATIENCE: Duration = Duration::from_secs(15);
 /// How often the subscriptions of this process are marked as alive, and the ones no process keeps are removed.
 const SWEEP: Duration = Duration::from_secs(60);
-/// The most changes read at a time (Realtime's `poll_max_changes` is 100, its `max_record_bytes` 1 MiB).
-const MOST_CHANGES: &str = "1000";
+/// The most changes read at a time (Realtime's `poll_max_changes` is 100, its `max_record_bytes` 1 MiB) : a slot which
+/// gave as many is read again at once.
+const MOST_CHANGES: usize = 1000;
 const MOST_RECORD_BYTES: &str = "1048576";
 
 /// Why the feed does not start : the process stops.
@@ -43,9 +53,12 @@ const STOPS: &str = "The server stops.";
 pub(super) const PUBLICATION: &str = "supabase_realtime";
 
 /// Realtime's `realtime.list_changes`, without the `SET log_min_messages` of the function, which only a superuser may
-/// run : `$1` the publication, `$2` the slot, `$3` the most changes, `$4` the most bytes of a record. One row a change
-/// someone sees : what `wal` holds, the subscriptions which see it, its errors. The slot is read also when the
-/// publication has no table or is missing (aggregates without `GROUP BY` give one row) : else it would keep the WAL.
+/// run : `$1` the publication, `$2` the slot, `$3` the most changes, `$4` the most bytes of a record, `$5` the tables of
+/// the webhooks (read raw, in the publication or not), `$6` whether the changes of the tables of the publication are
+/// read raw too. One row first with how many changes were read ; then one a change someone sees : what `wal` holds,
+/// the subscriptions which see it, its errors ; then one a change read raw. Only the changes of a table with
+/// subscriptions go through `apply_rls` : the others, nobody sees. The slot is read also when the publication has no
+/// table or is missing (aggregates without `GROUP BY` give one row) : else it would keep the WAL.
 const LIST_CHANGES: &str = "WITH published AS (
   SELECT coalesce(nullif(concat_ws(',',
       CASE WHEN bool_or(pubinsert) THEN 'insert' ELSE NULL END,
@@ -58,7 +71,8 @@ const LIST_CHANGES: &str = "WITH published AS (
   WHERE pp.pubname = $1::text
 ),
 extra AS (
-  SELECT coalesce(string_agg(realtime.quote_wal2json(to_regclass(t)), ',') FILTER (WHERE to_regclass(t) IS NOT NULL), '') AS tables
+  SELECT coalesce(string_agg(realtime.quote_wal2json(to_regclass(t)), ',') FILTER (WHERE to_regclass(t) IS NOT NULL), '') AS tables,
+    coalesce(array_agg(to_regclass(t)) FILTER (WHERE to_regclass(t) IS NOT NULL), '{}') AS classes
   FROM unnest($5::text[]) t
 ),
 pub AS (
@@ -73,14 +87,25 @@ w2j AS MATERIALIZED (
     'format-version', '2', 'actions', pub.w2j_actions,
     'add-tables', CASE pub.w2j_add_tables WHEN '' THEN 'am_realtime_none.am_realtime_none' ELSE pub.w2j_add_tables END) x
 ),
+changed AS MATERIALIZED (
+  SELECT parsed.wal, to_regclass(format('%I.%I', parsed.wal ->> 'schema', parsed.wal ->> 'table')) AS entity
+  FROM (SELECT w2j.data::jsonb AS wal FROM w2j WHERE w2j.w2j_add_tables <> '') parsed
+),
+subscribed AS MATERIALIZED (
+  SELECT changed.wal FROM changed
+  WHERE EXISTS (SELECT 1 FROM realtime.subscription s WHERE s.entity = changed.entity)
+),
 rls_filtered AS (
   SELECT xyz.wal, xyz.subscription_ids, xyz.errors
-  FROM w2j, realtime.apply_rls(wal := w2j.data::jsonb, max_record_bytes := $4::int) xyz(wal, is_rls_enabled, subscription_ids, errors)
-  WHERE w2j.w2j_add_tables <> '' AND xyz.subscription_ids[1] IS NOT NULL
+  FROM subscribed, realtime.apply_rls(wal := subscribed.wal, max_record_bytes := $4::int) xyz(wal, is_rls_enabled, subscription_ids, errors)
+  WHERE xyz.subscription_ids[1] IS NOT NULL
 ),
 raw AS (
-  SELECT w2j.data::jsonb AS wal FROM w2j WHERE w2j.w2j_add_tables <> ''
+  SELECT changed.wal FROM changed, extra WHERE $6::boolean OR changed.entity = ANY(extra.classes)
 )
+SELECT 'read', NULL, NULL, NULL, count(*)::text, NULL, NULL, NULL, NULL, NULL
+FROM w2j
+UNION ALL
 SELECT 'rls', wal ->> 'type', wal ->> 'table', wal ->> 'schema', (wal -> 'record')::text, (wal -> 'columns')::text,
   (wal -> 'old_record')::text, wal ->> 'commit_timestamp', array_to_json(subscription_ids)::text, array_to_json(errors)::text
 FROM rls_filtered
@@ -119,7 +144,8 @@ enum Status {
     Stopped,
 }
 
-/// The feed of a project : started by the first join, stopped a minute after the last client left.
+/// The feed of a project : started by what needs it first (a join, an API Maker client which registers for the events
+/// of the changes, the webhooks), stopped a minute after nothing needs it.
 #[derive(Default)]
 pub(super) struct Feed {
     state: tokio::sync::Mutex<Option<Running>>,
@@ -142,12 +168,15 @@ impl Feed {
         if context.realtime.is_leaving() {
             return Err(STOPS.to_owned());
         }
-        // Another process of the cluster holds the feed : it tells the clients of this one.
+        // Another process of the cluster holds the feed : it tells the clients of this one, and keeps the feed while
+        // this one needs it (said before the lock is asked for).
         if let Some(bus) = context.realtime.bus()
             && !self.runs_here().await
-            && !bus.hold_feed().await
         {
-            return Ok(());
+            context.realtime.note_demand(&bus).await;
+            if !bus.hold_feed().await {
+                return Ok(());
+            }
         }
         let mut status = {
             let mut state = self.state.lock().await;
@@ -209,16 +238,19 @@ impl Feed {
         })
     }
 
-    /// Whether the feed stops : no client is joined, here or in another process, and nothing else needs it (the
-    /// WebSocket events of the tables, webhooks). Decided under the lock [`Self::ensure`] takes, so that a client
-    /// which joins meanwhile starts it again rather than finding it ready as it goes.
+    /// Whether the feed stops : nothing needs it, here or in another process (no client of the channels is joined, no
+    /// API Maker client waits for the WebSocket events of the changes, the engine delivers no webhook). Decided under
+    /// the lock [`Self::ensure`] takes, so that a client which joins or registers meanwhile starts it again rather than
+    /// finding it ready as it goes.
     async fn stops(&self, context: &Context, told: &watch::Sender<Status>) -> bool {
+        // A fresh look at the API Maker clients of this process.
+        context.realtime.refresh_listening(context);
         let others = match context.realtime.bus() {
             Some(bus) => bus.others_have_clients().await,
             None => false,
         };
         let _state = self.state.lock().await;
-        if context.realtime.is_empty() && !others && !context.realtime.always_on() {
+        if !context.realtime.needed_here(context) && !others {
             told.send_replace(Status::Stopped);
             if let Some(bus) = context.realtime.bus() {
                 bus.release_feed().await;
@@ -260,16 +292,21 @@ impl Session {
     }
 
     /// Reads both slots in one round trip : the broadcasts first, for `apply_rls` changes the role of the transaction.
-    async fn poll(&mut self, context: &Arc<Context>) -> Result<(), String> {
-        let messages_values = [Some(self.messages.clone()), Some(MOST_CHANGES.to_owned())];
-        let extra =
-            am_supabase::ident::array_literal(context.webhooks.tables().iter().map(|table| Some(table.as_str())));
+    /// What the changes are needed for besides the channels is looked at once, before. Whether a slot gave as many
+    /// changes as are read at a time : more wait.
+    async fn poll(&mut self, context: &Arc<Context>) -> Result<bool, String> {
+        let wants = context.realtime.wants(context).await;
+        let most = MOST_CHANGES.to_string();
+        let messages_values = [Some(self.messages.clone()), Some(most.clone())];
+        let webhook_tables = if wants.webhooks { context.webhooks.tables() } else { Vec::new() };
+        let extra = am_supabase::ident::array_literal(webhook_tables.iter().map(|table| Some(table.as_str())));
         let changes_values = [
             Some(PUBLICATION.to_owned()),
             Some(self.changes.clone()),
-            Some(MOST_CHANGES.to_owned()),
+            Some(most),
             Some(MOST_RECORD_BYTES.to_owned()),
             Some(extra),
+            Some(wants.tables.to_string()),
         ];
         let found = self
             .connection
@@ -277,17 +314,19 @@ impl Session {
             .await
             .map_err(|failed| said(&failed))?;
         let mut found = found.into_iter();
+        let mut full = false;
         if let Some(messages) = found.next() {
+            full |= messages.rows.len() >= MOST_CHANGES;
             deliver_messages(context, &messages);
         }
         if let Some(changes) = found.next() {
-            deliver_changes(context, &changes).await;
+            full |= deliver_changes(context, &changes, &wants).await >= MOST_CHANGES;
         }
-        Ok(())
+        Ok(full)
     }
 }
 
-/// The feed itself : reads the slots until no client is joined for a while.
+/// The feed itself : reads the slots until nothing needs them for a while.
 async fn run(context: Arc<Context>, told: watch::Sender<Status>) {
     let mut session = match Session::open(&context).await {
         Ok(session) => session,
@@ -302,16 +341,26 @@ async fn run(context: Arc<Context>, told: watch::Sender<Status>) {
     let mut idle_since: Option<Instant> = None;
     let mut swept = Instant::now();
     let mut renewed = Instant::now();
+    // A read gave as many changes as are read at a time : the next one is made at once.
+    let mut more = false;
     loop {
-        tokio::time::sleep(POLL).await;
-        if context.realtime.is_empty() && !context.realtime.always_on() {
-            let since = *idle_since.get_or_insert_with(Instant::now);
-            if since.elapsed() >= IDLE && context.realtime.feed.stops(&context, &told).await {
-                tracing::debug!("realtime : no client is joined, the feed of the database stops");
-                return;
-            }
+        if more {
+            tokio::task::yield_now().await;
         } else {
+            tokio::time::sleep(POLL).await;
+        }
+        if context.realtime.needed_here(&context) {
             idle_since = None;
+        } else {
+            let since = *idle_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= IDLE {
+                if context.realtime.feed.stops(&context, &told).await {
+                    tracing::debug!("realtime : nothing needs the changes of the database, the feed stops");
+                    return;
+                }
+                // Another process needs it : looked at again in a while, not at every read.
+                idle_since = Some(Instant::now());
+            }
         }
         // The lock of the cluster is renewed while the feed runs : a process which lost it stops, another reads.
         if let Some(bus) = context.realtime.bus()
@@ -324,17 +373,21 @@ async fn run(context: Arc<Context>, told: watch::Sender<Status>) {
                 return;
             }
         }
-        if let Err(why) = session.poll(&context).await {
-            // A failed statement drops the temporary slots with it : the feed starts again, with new ones. What was
-            // written meanwhile is not sent, as with Supabase when its slot is made again.
-            tracing::warn!(%why, "realtime : reading the changes of the database failed ; the feed starts again");
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            match Session::open(&context).await {
-                Ok(again) => session = again,
-                Err(why) => {
-                    tracing::warn!(%why, "realtime : the feed of the database stopped");
-                    told.send_replace(Status::Failed(why));
-                    return;
+        match session.poll(&context).await {
+            Ok(full) => more = full,
+            Err(why) => {
+                more = false;
+                // A failed statement drops the temporary slots with it : the feed starts again, with new ones. What
+                // was written meanwhile is not sent, as with Supabase when its slot is made again.
+                tracing::warn!(%why, "realtime : reading the changes of the database failed ; the feed starts again");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                match Session::open(&context).await {
+                    Ok(again) => session = again,
+                    Err(why) => {
+                        tracing::warn!(%why, "realtime : the feed of the database stopped");
+                        told.send_replace(Status::Failed(why));
+                        return;
+                    }
                 }
             }
         }
@@ -368,16 +421,22 @@ fn said(failed: &Failed) -> String {
 }
 
 /// The changes read : each to the channels whose subscriptions see it, in Realtime's payload, in this process and the
-/// others ; each raw change of a table to its WebSocket event and its webhooks.
-async fn deliver_changes(context: &Arc<Context>, rows: &Rows) {
+/// others ; each raw change of a table to its webhooks and its WebSocket event, as `wants` needs them. How many changes
+/// the slot gave.
+async fn deliver_changes(context: &Arc<Context>, rows: &Rows, wants: &super::Wants) -> usize {
+    let mut read = 0;
     for row in &rows.rows {
         let field = |place: usize| row.get(place).cloned().flatten();
+        if field(0).as_deref() == Some("read") {
+            read = field(4).and_then(|count| count.parse().ok()).unwrap_or(0);
+            continue;
+        }
         let (Some(origin), Some(kind), Some(table), Some(schema)) = (field(0), field(1), field(2), field(3)) else {
             continue;
         };
         if origin == "raw" {
             let raw = Raw { kind, schema, table, record: field(4), old_record: field(6), commit_timestamp: field(7) };
-            context.realtime.tell_event(context, &raw).await;
+            context.realtime.tell_event(context, &raw, wants).await;
             continue;
         }
         let Some(ids) = field(8).and_then(|ids| serde_json::from_str::<Vec<String>>(&ids).ok()) else { continue };
@@ -395,6 +454,7 @@ async fn deliver_changes(context: &Arc<Context>, rows: &Rows) {
         context.realtime.deliver_change(&ids, &data);
         context.realtime.publish(super::cluster::Remote::Change { ids, data });
     }
+    read
 }
 
 /// A change of a table as `wal2json` gave it, its values cast by Realtime's `realtime.cast` : for the WebSocket event of
@@ -591,5 +651,124 @@ mod tests {
             .is_none()
         );
         assert!(message_of(&data.replace(r#""value":"broadcast""#, r#""value":"presence""#)).is_none());
+    }
+
+    /// One read of the changes of a session, made as the feed makes it : how many changes the slot gave, and the
+    /// origin and the table of each row (`rls`, `raw`), in order.
+    async fn read(session: &mut Session, raw_tables: bool, webhook_tables: &[&str]) -> (usize, Vec<(String, String)>) {
+        let values = [
+            Some(PUBLICATION.to_owned()),
+            Some(session.changes.clone()),
+            Some(MOST_CHANGES.to_string()),
+            Some(MOST_RECORD_BYTES.to_owned()),
+            Some(am_supabase::ident::array_literal(webhook_tables.iter().map(|table| Some(*table)))),
+            Some(raw_tables.to_string()),
+        ];
+        let found = session.connection.run(&[(LIST_CHANGES, &values)], true).await.unwrap();
+        let mut count = None;
+        let mut rows = Vec::new();
+        for row in &found[0].rows {
+            let field = |place: usize| row.get(place).cloned().flatten().unwrap_or_default();
+            if field(0) == "read" {
+                count = field(4).parse::<usize>().ok();
+            } else {
+                rows.push((field(0), field(2)));
+            }
+        }
+        (count.expect("the row of the count"), rows)
+    }
+
+    /// A read does only the work its changes are needed for (`AM_TEST_SUPABASE_DB`, a database with Supabase's schemas
+    /// and logical replication) : how many changes the slot gave, always ; `apply_rls` only for the changes of a table
+    /// somebody subscribed to ; a raw row for the tables of the webhooks, and for the tables of the publication only
+    /// when an API Maker client waits for their events. A slot which gave as many changes as are read at a time is read
+    /// again at once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_read_does_only_the_work_its_changes_are_needed_for() {
+        let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+        let _slots = super::super::SLOTS.lock().await;
+        let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let (published, hooked) = (format!("am_read_{tag}"), format!("am_read_hooked_{tag}"));
+        let folder = tempfile::tempdir().unwrap();
+        let own = folder.path().join("api_maker");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("config.toml"), format!("[project]\nname = \"reads\"\n\n[db]\nurl = \"{url}\"\n"))
+            .unwrap();
+        let context = Arc::new(Context::of_folder(&own, &|_| None).unwrap());
+        for statement in [
+            format!("CREATE TABLE public.{published} (id int PRIMARY KEY, label text)"),
+            format!("GRANT SELECT ON public.{published} TO anon"),
+            format!("ALTER PUBLICATION {PUBLICATION} ADD TABLE public.{published}"),
+            format!("CREATE TABLE public.{hooked} (id int PRIMARY KEY)"),
+        ] {
+            context.sql(&statement, &[]).await.unwrap();
+        }
+        let hooked_table = format!("public.{hooked}");
+        let mut session = Session::open(&context).await.unwrap();
+        let raw = |table: &str| ("raw".to_owned(), table.to_owned());
+        let rls = |table: &str| ("rls".to_owned(), table.to_owned());
+
+        // Nobody subscribed, no client waits for the events of the tables, no webhook : the changes are only read.
+        context.sql(&format!("INSERT INTO public.{published} VALUES (1, 'a'), (2, 'b')"), &[]).await.unwrap();
+        assert_eq!(read(&mut session, false, &[]).await, (2, Vec::new()));
+        // The tables of the webhooks are read, raw ; the tables of the publication are not read raw.
+        context.sql(&format!("INSERT INTO public.{published} VALUES (3, 'c')"), &[]).await.unwrap();
+        context.sql(&format!("INSERT INTO public.{hooked} VALUES (1)"), &[]).await.unwrap();
+        assert_eq!(read(&mut session, false, &[&hooked_table]).await, (2, vec![raw(&hooked)]));
+        // A client waits for the events of the tables : both are read raw.
+        context.sql(&format!("INSERT INTO public.{published} VALUES (4, 'd')"), &[]).await.unwrap();
+        context.sql(&format!("INSERT INTO public.{hooked} VALUES (2)"), &[]).await.unwrap();
+        let (count, mut rows) = read(&mut session, true, &[&hooked_table]).await;
+        let mut both = vec![raw(&hooked), raw(&published)];
+        rows.sort();
+        both.sort();
+        assert_eq!((count, rows), (2, both));
+
+        // A subscription of the table : its changes go through `apply_rls`, which says who sees them.
+        let id = format!("{}{}", super::super::MARK, &uuid::Uuid::new_v4().to_string()[super::super::MARK.len()..]);
+        let subscribed = context
+            .sql(
+                super::super::SUBSCRIBE,
+                &[
+                    Some(PUBLICATION.to_owned()),
+                    Some("public".to_owned()),
+                    Some(published.clone()),
+                    Some(id.clone()),
+                    Some("[]".to_owned()),
+                    Some(r#"{"role":"anon"}"#.to_owned()),
+                    Some("*".to_owned()),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(subscribed.rows.len(), 1);
+        context.sql(&format!("INSERT INTO public.{published} VALUES (5, 'e')"), &[]).await.unwrap();
+        assert_eq!(read(&mut session, false, &[]).await, (1, vec![rls(&published)]));
+        context.sql(&format!("UPDATE public.{published} SET label = 'f' WHERE id = 5"), &[]).await.unwrap();
+        assert_eq!(read(&mut session, true, &[]).await, (1, vec![rls(&published), raw(&published)]));
+        context.sql(super::super::UNSUBSCRIBE, &[Some(format!("{{{id}}}"))]).await.unwrap();
+
+        // Changes come faster than a read takes them : the slot gave as many as are read at a time, it is read again at
+        // once, until it gives fewer.
+        for part in 0..3 {
+            let first = 100 + part * 600;
+            context
+                .sql(
+                    &format!(
+                        "INSERT INTO public.{published} SELECT n, 'many' FROM generate_series({first}, {}) n",
+                        first + 599
+                    ),
+                    &[],
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(session.poll(&context).await, Ok(true), "more wait");
+        assert_eq!(session.poll(&context).await, Ok(false));
+        assert_eq!(read(&mut session, false, &[]).await, (0, Vec::new()));
+        drop(session);
+        for table in [&published, &hooked] {
+            context.sql(&format!("DROP TABLE public.{table}"), &[]).await.unwrap();
+        }
     }
 }
