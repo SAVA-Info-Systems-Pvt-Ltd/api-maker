@@ -212,6 +212,12 @@ compile_in_docker() {
 compile_job="compile (linux $(printf '%s' "${arches:-none}" | tr ',' ' ') ; windows $(printf '%s' "${windows:-none}" | tr ',' ' '))"
 cores="am_agent.node libam_agent.so"
 
+# tgz_of <name of an npm package> : the file `npm pack` makes of it at this version.
+tgz_of() {
+    local name="${1#@}"
+    printf '%s-%s.tgz' "${name//\//-}" "$version"
+}
+
 # ready_to_pack <stage> : in a package job : until compile_linux.sh checked the files of the stage folder
 # (<stage>.staged).
 ready_to_pack() {
@@ -288,7 +294,7 @@ EOF
     rm -f "$stage/package.json"
     (cd "$out" && shasum -a 256 "$name.tar.gz" >"$name.tar.gz.sha256")
     echo "✔ $out/$name.tar.gz ($(du -h "$out/$name.tar.gz" | cut -f1))"
-    if [ "$npm_packages" = 1 ]; then echo "✔ npm package : $(ls "$out"/npm/*"framework-linux-$arch-$version.tgz")"; fi
+    if [ "$npm_packages" = 1 ]; then echo "✔ npm package : $out/npm/$(tgz_of "@sava-info-systems/api-maker-linux-$arch")"; fi
 }
 
 # package_sandbox <arch> : the npm package of the sandboxes of a Mac and of Windows of this processor, which are Linux
@@ -320,7 +326,7 @@ package_sandbox() {
 EOF
     (cd "$out/npm" && npm pack "$sandbox" --pack-destination "$out/npm" >/dev/null)
     rm -rf "$sandbox"
-    echo "✔ npm package : $(ls "$out"/npm/*"framework-sandbox-linux-$arch-$version.tgz")"
+    echo "✔ npm package : $out/npm/$(tgz_of "@sava-info-systems/api-maker-sandbox-linux-$arch")"
 }
 
 # package_windows <arch> : the zip archive and the npm package of the files for Windows compile_linux.sh put into the
@@ -383,7 +389,7 @@ PYTHON
     rm -f "$stage/package.json"
     (cd "$out" && shasum -a 256 "$name.zip" >"$name.zip.sha256")
     echo "✔ $out/$name.zip ($(du -h "$out/$name.zip" | cut -f1))"
-    if [ "$npm_packages" = 1 ]; then echo "✔ npm package : $(ls "$out"/npm/*"win32-$arch-$version.tgz")"; fi
+    if [ "$npm_packages" = 1 ]; then echo "✔ npm package : $out/npm/$(tgz_of "@sava-info-systems/api-maker-win32-$arch")"; fi
 }
 
 # The compilation, and the packing of each platform as soon as compile_linux.sh made its files (<stage>.staged) ; with

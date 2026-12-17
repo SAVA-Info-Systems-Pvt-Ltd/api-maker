@@ -2529,7 +2529,11 @@ export interface ICommonApisGen {
         getFullResponse?: boolean,
     ): Promise<IAMPopulated<IAMRow<T, I, D, C>, P> | null | IAPIResponse<IAMPopulated<IAMRow<T, I, D, C>, P> | null>>;
 
-    /** saveSingleOrMultiple without schema : inserts `saveData` as it is, one object or an array. With `returnData: false` it returns `{ savedRowsCount }` only. */
+    /**
+     * saveSingleOrMultiple without schema : inserts `saveData` as it is, one object or an array, and answers what the
+     * database gives for it : on PostgreSQL the saved rows, a list even for one row. With `returnData: false` it
+     * returns `{ savedRowsCount }` only.
+     */
     saveSingleOrMultipleGen<T = never, I extends IAMInstanceName = IAMInstanceName, D extends IAMDatabaseName<I> = IAMDatabaseName<I>, C extends IAMTableName<I, D> = IAMTableName<I, D>, S extends IAMSaveData<IAMRow<T, I, D, C>> = IAMSaveData<IAMRow<T, I, D, C>>>(
         query: Omit<IApiParamsSave<I, D, C, S>, 'skipConcurrencyControl'> & { returnData: false },
         getFullResponse?: false,
@@ -2541,17 +2545,20 @@ export interface ICommonApisGen {
     saveSingleOrMultipleGen<T = never, I extends IAMInstanceName = IAMInstanceName, D extends IAMDatabaseName<I> = IAMDatabaseName<I>, C extends IAMTableName<I, D> = IAMTableName<I, D>, S extends IAMSaveData<IAMRow<T, I, D, C>> = IAMSaveData<IAMRow<T, I, D, C>>>(
         query: Omit<IApiParamsSave<I, D, C, S>, 'skipConcurrencyControl'>,
         getFullResponse?: false,
-    ): Promise<IAMSaved<IAMRow<T, I, D, C>, S>>;
+    ): Promise<IAMSavedGen<IAMRow<T, I, D, C>, S>>;
     saveSingleOrMultipleGen<T = never, I extends IAMInstanceName = IAMInstanceName, D extends IAMDatabaseName<I> = IAMDatabaseName<I>, C extends IAMTableName<I, D> = IAMTableName<I, D>, S extends IAMSaveData<IAMRow<T, I, D, C>> = IAMSaveData<IAMRow<T, I, D, C>>>(
         query: Omit<IApiParamsSave<I, D, C, S>, 'skipConcurrencyControl'>,
         getFullResponse?: true,
-    ): Promise<IAPIResponse<IAMSaved<IAMRow<T, I, D, C>, S>>>;
+    ): Promise<IAPIResponse<IAMSavedGen<IAMRow<T, I, D, C>, S>>>;
     saveSingleOrMultipleGen<T = never, I extends IAMInstanceName = IAMInstanceName, D extends IAMDatabaseName<I> = IAMDatabaseName<I>, C extends IAMTableName<I, D> = IAMTableName<I, D>, S extends IAMSaveData<IAMRow<T, I, D, C>> = IAMSaveData<IAMRow<T, I, D, C>>>(
         query: Omit<IApiParamsSave<I, D, C, S>, 'skipConcurrencyControl'>,
         getFullResponse?: boolean,
-    ): Promise<IAMSaved<IAMRow<T, I, D, C>, S> | IAPIResponse<IAMSaved<IAMRow<T, I, D, C>, S>>>;
+    ): Promise<IAMSavedGen<IAMRow<T, I, D, C>, S> | IAPIResponse<IAMSavedGen<IAMRow<T, I, D, C>, S>>>;
 
-    /** masterSave without schema. With `returnData: false` it returns `{ savedRowsCount }` only. */
+    /**
+     * masterSave without schema : the rows are inserted as saveSingleOrMultipleGen inserts them, with the same
+     * answer. With `returnData: false` it returns `{ savedRowsCount }` only.
+     */
     masterSaveGen<T = never, I extends IAMInstanceName = IAMInstanceName, D extends IAMDatabaseName<I> = IAMDatabaseName<I>, C extends IAMTableName<I, D> = IAMTableName<I, D>, S extends IAMSaveData<IAMRow<T, I, D, C>> = IAMSaveData<IAMRow<T, I, D, C>>>(
         query: Omit<IApiParamsSave<I, D, C, S>, 'skipConcurrencyControl'> & { returnData: false },
         getFullResponse?: false,
@@ -2563,15 +2570,15 @@ export interface ICommonApisGen {
     masterSaveGen<T = never, I extends IAMInstanceName = IAMInstanceName, D extends IAMDatabaseName<I> = IAMDatabaseName<I>, C extends IAMTableName<I, D> = IAMTableName<I, D>, S extends IAMSaveData<IAMRow<T, I, D, C>> = IAMSaveData<IAMRow<T, I, D, C>>>(
         query: Omit<IApiParamsSave<I, D, C, S>, 'skipConcurrencyControl'>,
         getFullResponse?: false,
-    ): Promise<IAMSaved<IAMRow<T, I, D, C>, S>>;
+    ): Promise<IAMSavedGen<IAMRow<T, I, D, C>, S>>;
     masterSaveGen<T = never, I extends IAMInstanceName = IAMInstanceName, D extends IAMDatabaseName<I> = IAMDatabaseName<I>, C extends IAMTableName<I, D> = IAMTableName<I, D>, S extends IAMSaveData<IAMRow<T, I, D, C>> = IAMSaveData<IAMRow<T, I, D, C>>>(
         query: Omit<IApiParamsSave<I, D, C, S>, 'skipConcurrencyControl'>,
         getFullResponse?: true,
-    ): Promise<IAPIResponse<IAMSaved<IAMRow<T, I, D, C>, S>>>;
+    ): Promise<IAPIResponse<IAMSavedGen<IAMRow<T, I, D, C>, S>>>;
     masterSaveGen<T = never, I extends IAMInstanceName = IAMInstanceName, D extends IAMDatabaseName<I> = IAMDatabaseName<I>, C extends IAMTableName<I, D> = IAMTableName<I, D>, S extends IAMSaveData<IAMRow<T, I, D, C>> = IAMSaveData<IAMRow<T, I, D, C>>>(
         query: Omit<IApiParamsSave<I, D, C, S>, 'skipConcurrencyControl'>,
         getFullResponse?: boolean,
-    ): Promise<IAMSaved<IAMRow<T, I, D, C>, S> | IAPIResponse<IAMSaved<IAMRow<T, I, D, C>, S>>>;
+    ): Promise<IAMSavedGen<IAMRow<T, I, D, C>, S> | IAPIResponse<IAMSavedGen<IAMRow<T, I, D, C>, S>>>;
 
     /** arrayOperations without schema (MongoDB) : one entry per operation, the matched rows with `_id` and the changed field. */
     arrayOperationsGen<T = never, I extends IAMInstanceName = IAMInstanceName, D extends IAMDatabaseName<I> = IAMDatabaseName<I>, C extends IAMTableName<I, D> = IAMTableName<I, D>>(
@@ -3310,6 +3317,17 @@ export type IAMSaveData<R> = 0 extends (1 & R) ? any : IAMSaveRow<R> | IAMSaveRo
 
 /** What a save returns : the saved row, or the saved rows when an array was saved. */
 export type IAMSaved<R, S> = 0 extends (1 & S) ? R | R[] : S extends readonly any[] ? R[] : R;
+
+/**
+ * What a save without schema returns (`saveSingleOrMultipleGen`, `masterSaveGen`) : what the database gives.
+ * - PostgreSQL : the saved rows, a list even for one row.
+ * - MongoDB : the saved row for one row, the saved rows for an array.
+ *
+ * For one row, check which it is : `const [row] = [saved].flat()`. MySQL and MariaDB answer the header of the statement
+ * (`insertId`, `affectedRows`), and SQL Server the number its server gave the last row (`[{ ID }]`), not the rows :
+ * read them again by their key.
+ */
+export type IAMSavedGen<R, S> = 0 extends (1 & S) ? R | R[] : S extends readonly any[] ? R[] : R | R[];
 
 /** The column names of "first_name, pincode". */
 export type IAMCsv<S extends string> = S extends `${infer A},${infer B}` ? IAMTrim<A> | IAMCsv<B> : IAMTrim<S>;
