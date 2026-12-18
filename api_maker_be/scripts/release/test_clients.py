@@ -79,6 +79,9 @@ class Release:
             folder.mkdir(parents=True)
         (self.repository / "scripts" / "release").mkdir(parents=True)
         shutil.copy2(HERE / "clients.sh", self.repository / "scripts" / "release" / "clients.sh")
+        shutil.copy2(HERE / "build_assets.sh", self.repository / "scripts" / "release" / "build_assets.sh")
+        # The build assets of the tests : never the ones of this machine.
+        self.assets = root / "assets"
         shutil.copytree(REPOSITORY / "clients", self.repository / "clients",
                         ignore=lambda folder, names: [name for name in names if name in SKIPPED and not
                                                       (name == "bin" and folder.endswith("js"))])
@@ -86,19 +89,35 @@ class Release:
             (self.repository / "LICENSE").write_text(license_text)
         self.stubs = {name: executable(self.tools / name, text) for name, text in STUBS.items()}
 
-    def pack(self, *arguments: str, **environment: str) -> subprocess.CompletedProcess:
+    def pack(self, *arguments: str, **environment: str | None) -> subprocess.CompletedProcess:
+        """clients.sh with the stand-ins of the tools ; a variable given None is left out (the tool of the build
+        assets is used then)."""
         env = {
             **os.environ,
             "AM_TEST_SEEN": str(self.seen),
+            "AM_BUILD_ASSETS": str(self.assets),
             "AM_CLIENTS_NPM": str(self.stubs["npm"]),
             "AM_CLIENTS_PYTHON": str(self.stubs["python"]),
             "AM_CLIENTS_CARGO": str(self.stubs["cargo"]),
             "AM_CLIENTS_DOTNET": str(self.stubs["dotnet"]),
             "AM_CLIENTS_GRADLE": str(self.stubs["gradle"]),
-            **environment,
         }
+        for key, value in environment.items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = value
         return subprocess.run(["bash", str(self.repository / "scripts" / "release" / "clients.sh"),
                                f"--out={self.out}", *arguments], capture_output=True, text=True, env=env)
+
+    def assets_said(self, *variables: str) -> list[str]:
+        """What build_assets.sh says of the build assets of the tests (where each tool is, its versions)."""
+        script = self.repository / "scripts" / "release" / "build_assets.sh"
+        lines = "".join(f'printf "%s\\n" "${{{variable}}}"\n' for variable in variables)
+        done = subprocess.run(["bash", "-c", f'root="$1"\nsource "$2"\n{lines}', "-", str(self.repository), str(script)],
+                              capture_output=True, text=True, env={**os.environ, "AM_BUILD_ASSETS": str(self.assets)},
+                              check=True)
+        return done.stdout.splitlines()
 
     def names(self, what: str) -> str:
         return subprocess.run(["python3", str(self.repository / "clients" / "names.py"), "get", what],
@@ -253,6 +272,155 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
         self.assertNotIn("PyPI", done.stdout)
         self.assertNotIn("crates.io", done.stdout)
+
+
+# The tools of the build assets, as build_assets.sh leaves them once downloaded : each records what it was run with.
+ASSET_STUBS = {
+    "python": r"""#!/bin/sh
+echo "$*" >> "$AM_TEST_SEEN/python-arguments"
+[ "$1" = "-c" ] && exit 0
+[ "$2" = "pip" ] && exit 0
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
+mkdir -p "$6" && touch "$6/client-$version.tar.gz" "$6/client-$version-py3-none-any.whl"
+""",
+    "dotnet": "#!/bin/sh\necho \"$DOTNET_ROOT\" > \"$AM_TEST_SEEN/dotnet-root\"\n" + STUBS["dotnet"].split("\n", 1)[1],
+    "gradle": "#!/bin/sh\necho \"$JAVA_HOME\" > \"$AM_TEST_SEEN/java-home\"\n" + STUBS["gradle"].split("\n", 1)[1],
+    "java": "#!/bin/sh\nexit 0\n",
+}
+WITHOUT_STUBS = {"AM_CLIENTS_PYTHON": None, "AM_CLIENTS_DOTNET": None, "AM_CLIENTS_GRADLE": None}
+
+
+class BuildAssetsTests(unittest.TestCase):
+    """The tools of the build assets (build_assets.sh) : used when no other is named, downloaded when missing."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.release = Release(Path(self.tmp.name))
+        # curl fails : nothing is downloaded by these tests.
+        self.path = Path(self.tmp.name) / "path"
+        self.path.mkdir()
+        executable(self.path / "curl", '#!/bin/sh\necho "curl $*" >> "$AM_TEST_SEEN/curl-calls"\nexit 7\n')
+        (self.python, self.python_folder, self.packages, self.java_home, self.jdk_folder, self.gradle,
+         self.gradle_folder, self.dotnet, self.dotnet_folder) = self.release.assets_said(
+            "assets_python_command", "assets_python_folder", "assets_python_packages", "assets_java_home",
+            "assets_jdk_folder", "assets_gradle_command", "assets_gradle_folder", "assets_dotnet_command",
+            "assets_dotnet_folder")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def downloaded(self):
+        """The tools as build_assets.sh leaves them : in their folders, each with its .ready."""
+        for path, text in ((self.python, ASSET_STUBS["python"]), (self.dotnet, ASSET_STUBS["dotnet"]),
+                           (self.gradle, ASSET_STUBS["gradle"]), (f"{self.java_home}/bin/java", ASSET_STUBS["java"])):
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            executable(Path(path), text)
+        Path(self.python_folder, ".ready").write_text(self.packages)
+        for folder in (self.jdk_folder, self.gradle_folder, self.dotnet_folder):
+            Path(folder, ".ready").touch()
+
+    def pack(self, *arguments: str, **environment: str) -> subprocess.CompletedProcess:
+        return self.release.pack(*arguments, PATH=f"{self.path}:{os.environ['PATH']}", **WITHOUT_STUBS, **environment)
+
+    def test_the_assets_live_where_release_sh_says_one_folder_a_tool(self):
+        self.assertTrue(self.python.startswith(f"{self.release.assets}/"), self.python)
+        self.assertRegex(self.python, r"/(darwin|linux)-(arm64|x64)/python-[0-9.]+/python/bin/python3$")
+        self.assertRegex(self.dotnet, r"/(darwin|linux)-(arm64|x64)/dotnet-[0-9.]+/dotnet$")
+        # Gradle is the version of the wrapper of the client of Kotlin.
+        wrapper = (self.release.repository / "clients" / "kotlin" / "gradle" / "wrapper" / "gradle-wrapper.properties").read_text()
+        version = re.search(r"gradle-([0-9.]+)-bin\.zip", wrapper).group(1)
+        self.assertEqual(self.gradle, f"{self.release.assets}/gradle-{version}/bin/gradle")
+        self.assertIn("setuptools==", self.packages)
+        self.assertIn("twine==", self.packages)
+
+    def test_the_tools_of_the_build_assets_pack_the_clients_when_none_is_named(self):
+        self.downloaded()
+        done = self.pack("--version=9.1.0", "--languages=python,csharp,kotlin", AM_TEST_SIGNED="1")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        clients = self.release.out / "clients"
+        self.assertTrue((clients / "pypi" / "client-9.1.0.tar.gz").is_file())
+        self.assertTrue(list((clients / "nuget").glob("*.9.1.0.nupkg")))
+        self.assertTrue(list((clients / "maven").glob("*-9.1.0-bundle.zip")))
+        # Python : the backend of the assets, no environment downloaded.
+        self.assertIn("-m build --sdist --wheel --outdir", (self.release.seen / "python-arguments").read_text())
+        self.assertIn("--no-isolation", (self.release.seen / "python-arguments").read_text())
+        # Gradle runs on the JDK of the assets, dotnet is the SDK of the assets alone.
+        self.assertEqual((self.release.seen / "java-home").read_text().strip(), self.java_home)
+        self.assertEqual((self.release.seen / "dotnet-root").read_text().strip(), self.dotnet_folder)
+        self.assertFalse((self.release.seen / "curl-calls").exists(), "nothing downloaded : the tools are there")
+        # publish-clients.sh runs twine and dotnet of the assets.
+        self.assertEqual(said(self.release.out / "publish-clients.sh", "python_command"), self.python)
+        self.assertEqual(said(self.release.out / "publish-clients.sh", "dotnet_command"), self.dotnet)
+
+    def test_a_tool_the_build_assets_can_not_download_is_said_and_the_others_are_packed(self):
+        done = self.pack("--version=9.1.0", "--languages=javascript,python,csharp,kotlin,go")
+        self.assertEqual(done.returncode, 1)
+        said_now = done.stdout + done.stderr
+        for tool, language in (("python", "python"), ("dotnet", "csharp"), ("jdk", "kotlin")):
+            self.assertIn(f"✖ {language} : the build assets have no {tool}", said_now)
+        self.assertIn("could not be downloaded", said_now)
+        self.assertIn("✔ javascript", said_now)
+        self.assertIn("✔ go", said_now)
+        self.assertIn("github.com/astral-sh/python-build-standalone", (self.release.seen / "curl-calls").read_text())
+        # Nothing half made is left in the assets.
+        self.assertFalse(Path(self.python_folder).exists())
+        self.assertEqual(said(self.release.out / "publish-clients.sh", "python_command"), "python3")
+
+    def test_a_python_of_the_assets_gets_its_packages_again_when_their_versions_changed(self):
+        self.downloaded()
+        Path(self.python_folder, ".ready").write_text("build==0.1")
+        done = self.pack("--version=9.1.0", "--languages=python")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        arguments = (self.release.seen / "python-arguments").read_text()
+        self.assertIn(f"-m pip install --quiet --disable-pip-version-check --no-warn-script-location --no-cache-dir {self.packages}", arguments)
+        self.assertEqual(Path(self.python_folder, ".ready").read_text(), self.packages)
+
+
+class DownloadTests(unittest.TestCase):
+    """assets_download and assets_unpack of build_assets.sh, with files of this machine (curl reads file://)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.assets = self.root / "assets"
+        self.archive = self.root / "tool-1.0.tar.gz"
+        source = self.root / "source" / "tool-1.0"
+        (source / "bin").mkdir(parents=True)
+        executable(source / "bin" / "tool", "#!/bin/sh\necho tool\n")
+        subprocess.run(["tar", "-czf", str(self.archive), "-C", str(source.parent), "tool-1.0"], check=True)
+        self.sum = subprocess.run(["shasum", "-a", "256", str(self.archive)], capture_output=True, text=True,
+                                  check=True).stdout.split()[0]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_assets(self, line: str) -> subprocess.CompletedProcess:
+        script = HERE / "build_assets.sh"
+        return subprocess.run(["bash", "-c", f'root="$1"\nsource "$2"\n{line}', "-", str(REPOSITORY), str(script)],
+                              capture_output=True, text=True, env={**os.environ, "AM_BUILD_ASSETS": str(self.assets)})
+
+    def test_an_archive_whose_checksum_matches_is_downloaded_and_unpacked_without_its_top_folder(self):
+        done = self.run_assets(f'file="$(assets_download "file://{self.archive}" 256 {self.sum})" && '
+                               f'assets_unpack "{self.assets}/tool" "$file" 1 && ls "{self.assets}/downloads"')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(os.access(self.assets / "tool" / "bin" / "tool", os.X_OK))
+        self.assertEqual(done.stdout.strip(), "", "the archive goes once unpacked")
+        self.assertFalse(list(self.assets.glob("tool.unpacking.*")))
+
+    def test_an_archive_whose_checksum_does_not_match_is_removed(self):
+        done = self.run_assets(f'assets_download "file://{self.archive}" 256 {"0" * 64}')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("is not the one expected", done.stderr)
+        self.assertEqual(list((self.assets / "downloads").iterdir()), [])
+
+    def test_a_folder_left_half_unpacked_is_replaced(self):
+        (self.assets / "tool").mkdir(parents=True)
+        (self.assets / "tool" / "left").write_text("from a stopped unpacking")
+        done = self.run_assets(f'file="$(assets_download "file://{self.archive}" 256 {self.sum})" && '
+                               f'assets_unpack "{self.assets}/tool" "$file" 1')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse((self.assets / "tool" / "left").exists())
+        self.assertTrue((self.assets / "tool" / "bin" / "tool").is_file())
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ node_modules/
 # What the release script of the engine writes next to it (api_maker_be/scripts/release/release.sh)
 /____publish_rust/
 /____release_cache/
+/____build_assets/
 
 # Logs
 *.log

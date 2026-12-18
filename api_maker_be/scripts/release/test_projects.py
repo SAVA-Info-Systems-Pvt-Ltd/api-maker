@@ -4,7 +4,9 @@ of the repository). The release refuses clients out of step with their names, an
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -62,6 +64,83 @@ class ClientsTests(unittest.TestCase):
     def test_a_number_the_clients_refuse_stops_the_release(self):
         with self.assertRaises(projects.Refused):
             projects.clients_at(str(self.root), "9.2")
+
+
+def run_git(folder: Path, *arguments: str) -> str:
+    return subprocess.run(["git", "-C", str(folder), *arguments], capture_output=True, text=True, check=True).stdout.strip()
+
+
+class RepositoryTests(unittest.TestCase):
+    """The engine in a folder of a larger repository (the engine and its admin panel in one repository), with an
+    origin of its own : the release checks, commits and branches that whole repository."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        top = Path(self.tmp.name)
+        self.origin = top / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "master", str(self.origin)], check=True)
+        self.repository = top / "repository"
+        self.engine = self.repository / "engine"
+        self.panel = self.repository / "panel"
+        for folder in (self.engine, self.panel):
+            folder.mkdir(parents=True)
+        (self.engine / "Cargo.toml").write_text('[workspace]\nmembers = []\n\n[workspace.package]\nversion = "8.0.0"\n')
+        (self.panel / "package.json").write_text('{"version": "8.0.0"}\n')
+        hooks = top / "hooks"
+        hooks.mkdir()
+        run_git(top, "init", "-q", "-b", "master", str(self.repository))
+        for key, value in (("user.name", "Release Test"), ("user.email", "release@example.com"),
+                           ("commit.gpgsign", "false"), ("tag.gpgsign", "false"), ("core.hooksPath", str(hooks))):
+            run_git(self.repository, "config", key, value)
+        run_git(self.repository, "remote", "add", "origin", str(self.origin))
+        run_git(self.repository, "add", "-A")
+        run_git(self.repository, "commit", "-q", "-m", "first")
+        run_git(self.repository, "push", "-q", "origin", "master")
+        self.saved = projects.ROOT, projects.COMMITS
+        projects.ROOT = str(self.engine)
+        projects.COMMITS = str(top / "release-commits.json")
+
+    def tearDown(self):
+        projects.ROOT, projects.COMMITS = self.saved
+        self.tmp.cleanup()
+
+    def test_an_engine_in_a_folder_of_its_repository_can_take_the_release(self):
+        self.assertEqual(projects.check_project(str(self.engine), "9.0.0"), [])
+        self.assertEqual(projects.engine_repository(), ("repository", os.path.realpath(self.repository)))
+
+    def test_an_engine_no_repository_tracks_is_refused(self):
+        alone = Path(self.tmp.name) / "alone"
+        alone.mkdir()
+        (alone / "Cargo.toml").write_text("")
+        problems = projects.check_project(str(alone), "9.0.0")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("is in no git repository which tracks it", problems[0])
+        # A repository far above the engine, which does not track it, is never the one the release commits.
+        untracked = self.repository / "elsewhere"
+        untracked.mkdir()
+        (untracked / "Cargo.toml").write_text("")
+        self.assertIn("is in no git repository which tracks it", projects.check_project(str(untracked), "9.0.0")[0])
+
+    def test_the_release_commits_and_branches_the_whole_repository(self):
+        (self.engine / "Cargo.toml").write_text('[workspace]\nmembers = []\n\n[workspace.package]\nversion = "9.0.0"\n')
+        (self.panel / "package.json").write_text('{"version": "9.0.0"}\n')
+        projects.commit("9.0.0")
+        committed = run_git(self.repository, "show", "--name-only", "--format=%s", "HEAD").splitlines()
+        self.assertEqual(committed[0], "Release 9.0.0")
+        self.assertIn("engine/Cargo.toml", committed)
+        self.assertIn("panel/package.json", committed, "the admin panel of the repository is committed with the engine")
+        head = run_git(self.repository, "rev-parse", "HEAD")
+        self.assertEqual(run_git(self.origin, "rev-parse", "master"), head, "master pushed to origin")
+        self.assertEqual(json.loads(Path(projects.COMMITS).read_text())["commits"], {"repository": head})
+        projects.branch("9.0.0")
+        self.assertEqual(run_git(self.origin, "rev-parse", "refs/heads/9.0.0"), head)
+        self.assertEqual(run_git(self.repository, "rev-parse", "--abbrev-ref", "HEAD"), "master")
+
+    def test_a_commit_kept_under_the_name_of_the_engine_is_branched(self):
+        head = run_git(self.repository, "rev-parse", "HEAD")
+        Path(projects.COMMITS).write_text(json.dumps({"version": "9.0.0", "commits": {"engine": head}}))
+        projects.branch("9.0.0")
+        self.assertEqual(run_git(self.origin, "rev-parse", "refs/heads/9.0.0"), head)
 
 
 if __name__ == "__main__":

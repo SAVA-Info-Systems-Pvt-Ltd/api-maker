@@ -25,11 +25,13 @@
 #  The sources are never changed : a copy of clients/ is put at the number (clients/names.py version) and packed. The
 #  license of the repository (LICENSE at its root) goes into each package ; without one, the packages carry none.
 #  A language which can not be packed (a tool missing) is said, and the others are packed all the same : the exit is 1
-#  then. Needs Node.js and npm, Python 3 with build (python3 -m pip install build), cargo, the .NET SDK 8 or later
-#  (dotnet, or ~/.dotnet/dotnet), a JDK 17 or later (JAVA_HOME, else the one /usr/libexec/java_home finds on a Mac).
+#  then. Python, the .NET SDK, the JDK and Gradle are the ones of the build assets (scripts/release/build_assets.sh :
+#  ../____build_assets, or AM_BUILD_ASSETS), downloaded there the first time at the versions that script names, whatever
+#  this machine has installed. Needs Node.js and npm, and cargo, as the release does.
 #
 #  Environment (the tests give their own) : AM_CLIENTS_NPM, AM_CLIENTS_PYTHON, AM_CLIENTS_CARGO, AM_CLIENTS_DOTNET,
-#  AM_CLIENTS_GRADLE (the command of each, run in the folder of its client).
+#  AM_CLIENTS_GRADLE (the command of each, run in the folder of its client, instead of the one of the build assets ;
+#  Gradle runs on JAVA_HOME then, else on the JDK /usr/libexec/java_home finds on a Mac).
 # ======================================================================================================================
 set -uo pipefail
 
@@ -54,18 +56,24 @@ version="${version#v}"
 mkdir -p "${out}"
 out="$(cd "${out}" && pwd)"
 
+# The tools of the build assets (Python, the JDK, Gradle, the .NET SDK) : each is downloaded the first time a client
+# needs it (pack_python, pack_kotlin, pack_csharp), into the folder release.sh names (AM_BUILD_ASSETS : this script runs
+# from the copy of the sources then).
+source "${here}/build_assets.sh"
 npm_command="${AM_CLIENTS_NPM:-npm}"
-python_command="${AM_CLIENTS_PYTHON:-python3}"
 cargo_command="${AM_CLIENTS_CARGO:-cargo}"
+# Empty : the one of the build assets.
+python_command="${AM_CLIENTS_PYTHON:-}"
 dotnet_command="${AM_CLIENTS_DOTNET:-}"
-if [ -z "${dotnet_command}" ]; then
-    if command -v dotnet >/dev/null 2>&1; then dotnet_command=dotnet; elif [ -x "${HOME}/.dotnet/dotnet" ]; then dotnet_command="${HOME}/.dotnet/dotnet"; else dotnet_command=dotnet; fi
-fi
-gradle_command="${AM_CLIENTS_GRADLE:-./gradlew}"
-if [ -z "${JAVA_HOME:-}" ] && [ -x /usr/libexec/java_home ]; then
+gradle_command="${AM_CLIENTS_GRADLE:-}"
+if [ -n "${gradle_command}" ] && [ -z "${JAVA_HOME:-}" ] && [ -x /usr/libexec/java_home ]; then
     JAVA_HOME="$(/usr/libexec/java_home -v 17+ 2>/dev/null || true)"
     [ -z "${JAVA_HOME}" ] || export JAVA_HOME
 fi
+# what_assets <tool> : why a tool of the build assets is not there (the log of its language says more).
+what_assets() {
+    echo "the build assets have no $1 (the log says why) : AM_BUILD_ASSETS=\"${build_assets}\" bash ${here}/build_assets.sh --tools=$1"
+}
 
 # The library of g in each client makes the calls of the runner of the engine (clients/g_library.py) : checked where the
 # runner is, in the repository of the engine.
@@ -113,9 +121,16 @@ pack_javascript() {
 }
 
 pack_python() {
+    local options=()
+    if [ -z "${python_command}" ]; then
+        assets_python || { what_assets python; return 1; }
+        python_command="${assets_python_command}"
+        # The backend (setuptools) is the one of the build assets : no environment downloaded at each pack.
+        options=(--no-isolation)
+    fi
     "${python_command}" -c 'import build' 2>/dev/null || { echo "Python's build is missing : python3 -m pip install build"; return 1; }
     mkdir -p "${dest}/pypi"
-    (cd "${clients}/python" && "${python_command}" -m build --sdist --wheel --outdir "${dest}/pypi" >/dev/null) || return 1
+    (cd "${clients}/python" && "${python_command}" -m build --sdist --wheel --outdir "${dest}/pypi" ${options[@]+"${options[@]}"} >/dev/null) || return 1
     ls "${dest}"/pypi/* >/dev/null 2>&1 || return 1
     echo "$(name_of python), $(cd "${dest}/pypi" && ls | tr '\n' ' ')"
 }
@@ -132,6 +147,10 @@ pack_rust() {
 }
 
 pack_csharp() {
+    if [ -z "${dotnet_command}" ]; then
+        assets_dotnet || { what_assets dotnet; return 1; }
+        dotnet_command="${assets_dotnet_command}"
+    fi
     command -v "${dotnet_command}" >/dev/null 2>&1 || [ -x "${dotnet_command}" ] || { echo "the .NET SDK is missing (dotnet)"; return 1; }
     "${dotnet_command}" pack "${clients}/csharp/ApiMaker/ApiMaker.csproj" -c Release -o "${dest}/nuget" --nologo >/dev/null || return 1
     ls "${dest}"/nuget/*.nupkg >/dev/null 2>&1 || return 1
@@ -141,7 +160,14 @@ pack_csharp() {
 pack_kotlin() {
     local artifact zip
     artifact="$(name_of mavenArtifact)"
-    (cd "${clients}/kotlin" && ${gradle_command} publishAllPublicationsToBundleRepository --no-daemon -q >/dev/null) || return 1
+    if [ -z "${gradle_command}" ]; then
+        # Gradle of the build assets (the version of the wrapper of the client), on the JDK of the build assets.
+        assets_jdk || { what_assets jdk; return 1; }
+        assets_gradle || { what_assets gradle; return 1; }
+        gradle_command="${assets_gradle_command}"
+        export JAVA_HOME="${assets_java_home}"
+    fi
+    (cd "${clients}/kotlin" && "${gradle_command}" publishAllPublicationsToBundleRepository --no-daemon -q >/dev/null) || return 1
     [ -d "${clients}/kotlin/build/bundle" ] || return 1
     mkdir -p "${dest}/maven"
     zip="${dest}/maven/${artifact}-${version}-bundle.zip"
@@ -193,6 +219,12 @@ go_module="$(name_of go)"
 go_repository="$(name_of goRepository)"
 php_package="$(name_of php)"
 php_repository="$(name_of phpRepository)"
+# What publish-clients.sh runs : twine of the Python of the build assets, the .NET SDK of the build assets, when they are
+# there (else the ones of the machine).
+publish_python=python3
+[ ! -x "${assets_python_command}" ] || publish_python="${assets_python_command}"
+publish_dotnet=""
+[ ! -x "${assets_dotnet_command}" ] || publish_dotnet="${assets_dotnet_command}"
 {
     echo '#!/usr/bin/env bash'
     echo "# Publishes the clients of API Maker ${version}, each to the registry of its language (clients/README.md says what"
@@ -209,6 +241,7 @@ php_repository="$(name_of phpRepository)"
     printf 'version=%q\njs=%q\npy=%q\ncrate=%q\nnuget=%q\ngroup=%q\nartifact=%q\ngo_module=%q\ngo_repository=%q\nphp_package=%q\nphp_repository=%q\npacked=%q\n' \
         "${version}" "${js}" "${py}" "${crate}" "${nuget}" "${group}" "${artifact}" "${go_module}" "${go_repository}" \
         "${php_package}" "${php_repository}" "${packed}"
+    printf 'python_command=%q\ndotnet_command=%q\n' "${publish_python}" "${publish_dotnet}"
     cat <<'SCRIPT'
 only=""
 otp=""
@@ -276,13 +309,15 @@ fi
 
 if wanted pypi python; then
     echo "──── PyPI : ${py} ${version}"
-    if ! python3 -m twine --version >/dev/null 2>&1; then
+    # The Python of the build assets has twine ; gone since, the one of this machine.
+    [ -x "${python_command}" ] || python_command=python3
+    if ! "${python_command}" -m twine --version >/dev/null 2>&1; then
         fail pypi "twine is missing : python3 -m pip install twine"
     elif [ "${dry}" = 1 ]; then
-        python3 -m twine check "${clients}"/pypi/* || fail pypi "twine check failed"
+        "${python_command}" -m twine check "${clients}"/pypi/* || fail pypi "twine check failed"
     else
         # TWINE_USERNAME=__token__ and TWINE_PASSWORD=<an API token of PyPI>, or ~/.pypirc.
-        python3 -m twine upload --skip-existing "${clients}"/pypi/* || fail pypi "twine upload failed"
+        "${python_command}" -m twine upload --skip-existing "${clients}"/pypi/* || fail pypi "twine upload failed"
     fi
 fi
 
@@ -303,8 +338,11 @@ if wanted nuget csharp; then
     elif [ -z "${NUGET_API_KEY:-}" ]; then
         fail nuget "NUGET_API_KEY : an API key of nuget.org which may push ${nuget}"
     else
-        dotnet_command=dotnet
-        command -v dotnet >/dev/null 2>&1 || dotnet_command="${HOME}/.dotnet/dotnet"
+        # The .NET SDK of the build assets ; gone since, the one of this machine.
+        if [ -z "${dotnet_command}" ] || [ ! -x "${dotnet_command}" ]; then
+            dotnet_command=dotnet
+            command -v dotnet >/dev/null 2>&1 || dotnet_command="${HOME}/.dotnet/dotnet"
+        fi
         "${dotnet_command}" nuget push "${clients}"/nuget/*.nupkg --api-key "${NUGET_API_KEY}" \
             --source https://api.nuget.org/v3/index.json --skip-duplicate || fail nuget "dotnet nuget push failed"
     fi
@@ -361,7 +399,7 @@ Packed by \`scripts/release/clients.sh\`, with the names of \`names.json\`. Publ
 | Registry | Package | What it needs |
 |---|---|---|
 | npm | \`${js}\` | \`npm login\`, as a user who may publish it |
-| PyPI | \`${py}\` | \`python3 -m pip install twine\` ; \`TWINE_USERNAME=__token__\`, \`TWINE_PASSWORD=<an API token of PyPI>\` |
+| PyPI | \`${py}\` | twine (the Python of the build assets has it, else \`python3 -m pip install twine\`) ; \`TWINE_USERNAME=__token__\`, \`TWINE_PASSWORD=<an API token of PyPI>\` |
 | crates.io | \`${crate}\` | \`cargo login <a token of crates.io>\` |
 | NuGet | \`${nuget}\` | \`NUGET_API_KEY=<an API key of nuget.org>\` |
 | Maven Central | \`${group}:${artifact}\` | the namespace \`${group}\` verified on central.sonatype.com ; \`MAVEN_CENTRAL_USERNAME\`, \`MAVEN_CENTRAL_PASSWORD\` (a user token) ; the bundle signed by the release (\`ORG_GRADLE_PROJECT_signingKey\`, \`ORG_GRADLE_PROJECT_signingPassword\`) |

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keeps this repository at one release number : scripts/release/release.sh asks for the number, then
+"""Keeps the repository of this engine at one release number : scripts/release/release.sh asks for the number, then
 
     python3 scripts/release/projects.py check  <version>   the repository can take the release (nothing changes yet)
     python3 scripts/release/projects.py bump   <version>   the files which name the version of the release say <version>
@@ -7,8 +7,12 @@
     python3 scripts/release/projects.py branch <version>   the branch <version> at the commit of the release, pushed to
                                                            origin with master
     python3 scripts/release/projects.py bump-copy <version> <folder>
-                                                           the crates of <folder>, a copy of this repository, say
+                                                           the crates of <folder>, a copy of this engine, say
                                                            <version> (its Cargo.toml and Cargo.lock), nothing else
+
+The repository is the git repository which holds this engine : the engine alone, or a folder above it which holds the
+engine and its admin panel (api_maker_be/ and api_maker_fe/ of one repository). The release commits every change of the
+whole repository, and its branch <version> holds both.
 
 The main line is master (main where there is no master) : the release is committed there and pushed to origin at once,
 and it stays the branch checked out. `commit` keeps the commit of the release (COMMITS) : the branch <version> is made
@@ -29,8 +33,8 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The engine : the folder of Cargo.toml (the repository itself, or a folder of it).
 ROOT = os.path.dirname(os.path.dirname(HERE))
-NAME = os.path.basename(ROOT)
 COMMITS = os.path.join(ROOT, "target", "am-release", "release-commits.json")
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$")
 # Every npm package a release publishes (release.sh, publish-to-npm.sh) : the main one, the platforms, the sandboxes.
@@ -51,6 +55,26 @@ def git(repository, *arguments, check=True):
     if check and done.returncode != 0:
         raise Refused(f"{os.path.basename(repository)} : git {' '.join(arguments)} : {done.stderr.strip() or done.stdout.strip()}")
     return done
+
+
+def repository_of(folder):
+    """The root of the git repository which holds `folder` and tracks it (its Cargo.toml) : the folder itself, or a
+    folder above it. None when there is none : no repository, or one which does not track the engine (a repository of
+    a folder far above it, which the release must never commit)."""
+    top = git(folder, "rev-parse", "--show-toplevel", check=False)
+    if top.returncode != 0 or not top.stdout.strip():
+        return None
+    if git(folder, "ls-files", "--error-unmatch", "--", "Cargo.toml", check=False).returncode != 0:
+        return None
+    return os.path.realpath(top.stdout.strip())
+
+
+def engine_repository():
+    """(name, root) of the repository of this engine ; refused when there is none."""
+    found = repository_of(ROOT)
+    if found is None:
+        raise Refused(f"{os.path.basename(ROOT)} : {ROOT} is in no git repository which tracks it")
+    return os.path.basename(found), found
 
 
 def main_branch(repository):
@@ -106,7 +130,7 @@ def check_version(version):
 def check(version):
     check_version(version)
     try:
-        problems = check_project(NAME, ROOT, version)
+        problems = check_project(ROOT, version)
     except Refused as refused:
         problems = [str(refused)]
     problems += check_clients(ROOT)
@@ -144,12 +168,14 @@ def clients_at(root, version):
     return [line.split()[1] for line in done.stdout.splitlines() if line.strip().startswith("wrote ")]
 
 
-def check_project(name, repository, version):
-    if not os.path.isdir(repository):
-        return [f"{name} : no folder {repository}"]
-    top = git(repository, "rev-parse", "--show-toplevel", check=False)
-    if top.returncode != 0 or os.path.realpath(top.stdout.strip()) != os.path.realpath(repository):
-        return [f"{name} : {repository} is no git repository"]
+def check_project(engine, version):
+    """What keeps the repository of `engine` (the folder of its Cargo.toml) from taking the release."""
+    if not os.path.isdir(engine):
+        return [f"{os.path.basename(engine)} : no folder {engine}"]
+    repository = repository_of(engine)
+    if repository is None:
+        return [f"{os.path.basename(engine)} : {engine} is in no git repository which tracks it"]
+    name = os.path.basename(repository)
     problems = []
     main = main_branch(repository)
     if not main:
@@ -376,7 +402,7 @@ def commit(version):
     check_version(version)
     commits = {}
     failed = []
-    for name, repository in [(NAME, ROOT)]:
+    for name, repository in [engine_repository()]:
         main = main_branch(repository)
         if current_branch(repository) != main:
             if uncommitted(repository):
@@ -420,10 +446,11 @@ def branch(version):
     if kept.get("version") != version:
         raise Refused(f"{COMMITS} keeps no commits of {version} : `commit {version}` first")
     failed = []
-    for name, repository in [(NAME, ROOT)]:
+    for name, repository in [engine_repository()]:
         try:
             main = main_branch(repository)
-            at = kept["commits"][name]
+            # A commit kept before the repository held the admin panel too : under the name of the engine.
+            at = kept["commits"].get(name) or kept["commits"][os.path.basename(ROOT)]
             there = git(repository, "rev-parse", "--verify", "--quiet", f"refs/heads/{version}", check=False).stdout.strip()
             origin = has_origin(repository)
             on_origin = ""

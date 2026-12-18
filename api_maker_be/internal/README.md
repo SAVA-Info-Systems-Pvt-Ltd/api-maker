@@ -131,7 +131,11 @@ clients of every language (`clients/`, under the names of `clients/names.json` :
 `scripts/release/clients.sh` for npm, PyPI, crates.io, NuGet, Maven Central, Go modules and Packagist). It writes
 `publish-to-npm.sh`, `publish-to-docker.sh`, `publish-clients.sh`, `publish.sh` and `PUBLISH.md` next to them :
 nothing is published by the build. `scripts/release/projects.py bump` puts every client at the number of the release
-(`python3 clients/names.py version <number>`), and refuses clients out of step with their names.
+(`python3 clients/names.py version <number>`), and refuses clients out of step with their names. The repository the
+release commits and branches is the one which holds this engine : `api_maker_be/` and `api_maker_fe/` of one
+repository, both committed. Python (with build and twine), the JDK, Gradle and the .NET SDK the clients are packed with
+are the build assets of `scripts/release/build_assets.sh`, in `../____build_assets` (or `AM_BUILD_ASSETS`) : downloaded
+there once at the versions the script names, their checksums checked, whatever the machine has installed.
 
 The machine needs Docker, Node.js and npm, Python 3, and for the packages of macOS a Mac with the Xcode command line
 tools and rustup. The servers of Linux are built with the profiles of their runs (profile-guided optimization,

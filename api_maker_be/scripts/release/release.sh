@@ -64,12 +64,16 @@
 #  of that processor (npm installs it next to theirs). What each build prints goes into target/am-release/logs
 #  (`tail -f target/am-release/logs/*.log` to follow it), with the timings of each cargo (*-timings.html).
 #
-#  What cargo compiled stays from one release to the next in the release cache, ../____release_cache
-#  (API_Maker_Full/____release_cache, or AM_RELEASE_CACHE ; scripts/release/cache.sh) : the target folders of Linux,
+#  What cargo compiled stays from one release to the next in the release cache, ../____release_cache (next to this
+#  engine, or AM_RELEASE_CACHE ; scripts/release/cache.sh) : the target folders of Linux,
 #  Windows and macOS, the profiles of the runs of Linux, the packages of crates.io and the builder image. It is on the
 #  disk of this Mac, not in Docker : a removal of the containers, volumes or images of Docker loses none of it, and the
 #  next release compiles only what changed. The first release with it copies what the Docker volumes of the scripts
 #  before held (am-release-target-*, am-release-registry) ; the volumes stay until removed by hand.
+#
+#  The clients are packed with the tools of the build assets, ../____build_assets (next to this engine, or
+#  AM_BUILD_ASSETS ; scripts/release/build_assets.sh) : Python, a JDK, Gradle and the .NET SDK, downloaded there once,
+#  whatever this machine has installed.
 #
 #  On a terminal, a board (scripts/release/board.py) shows the release while it builds : how much of it is done, when
 #  it started and when it should end, every step (○ waits for its turn, the circle fills while it runs, ✔ done, ✖
@@ -227,6 +231,9 @@ source "$root/scripts/release/jobs.sh"
 # of crates.io and the builder, outside Docker. Exported : build.sh, build_macos.sh and pgo.sh run from the copy of the
 # sources, whose `..` is not next to this repository.
 source "$root/scripts/release/cache.sh"
+# The tools the clients are packed with (scripts/release/build_assets.sh : ../____build_assets) : Python, a JDK, Gradle,
+# the .NET SDK, downloaded there once. Exported : clients.sh runs from the copy of the sources.
+export AM_BUILD_ASSETS="${AM_BUILD_ASSETS:-$(cd "$root/.." && pwd)/____build_assets}"
 
 # board_start : the board of the release (scripts/release/board.py), on the terminal of this script, which itself writes
 # into the log release.log meanwhile. Each step tells it what it does (`progress` of jobs.sh) through the folder
@@ -620,7 +627,9 @@ else
             git -C "$repository" status --porcelain | head -40 | while IFS= read -r line; do note "    $line"; done
         fi
     }
-    describe "$root" "$(basename "$root")"
+    # The repository of the engine : the engine alone, or a folder above it which holds its admin panel too.
+    describe "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null || echo "$root")" \
+        "$(basename "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null || echo "$root")")"
     # The files patched below keep the time they had when their text is the one the release before left : a build script
     # runs again when a file it watches gets another time (am-build watches Cargo.toml and Cargo.lock), and every crate
     # after it is then compiled and linked again (minutes of fat LTO per program, for every platform), the same sources
@@ -1242,10 +1251,10 @@ esac
 case "$clients_result" in
     packed) echo "  Publish the clients :     cd \"$out\" && ./publish-clients.sh   (clients/README.md : what each registry needs)" ;;
     failed)
-        printf '  \033[33mNot every client is packed\033[0m (logs/clients.log). Again :  bash %s --version=%s --out="%s"\n' \
+        printf '  \033[33mNot every client is packed\033[0m (logs/clients.log). Again :  AM_BUILD_ASSETS="%s" bash %s --version=%s --out="%s"\n' "$AM_BUILD_ASSETS" \
             "$root/scripts/release/clients.sh" "$version" "$out"
         ;;
-    *) echo "  No clients (--no-clients) :  bash $root/scripts/release/clients.sh --version=$version --out=\"$out\"" ;;
+    *) echo "  No clients (--no-clients) :  AM_BUILD_ASSETS=\"$AM_BUILD_ASSETS\" bash $root/scripts/release/clients.sh --version=$version --out=\"$out\"" ;;
 esac
 echo
 exit
