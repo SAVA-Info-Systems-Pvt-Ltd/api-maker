@@ -235,7 +235,8 @@ publish_dotnet=""
     echo '#     ./publish-clients.sh --dry-run            what each would publish : nothing is sent'
     echo '#     ./publish-clients.sh --otp=123456         the one-time password of npm'
     echo '#'
-    echo '# A version a registry has already is skipped : a publish which stopped half way is finished by running this again.'
+    echo '# A version a registry has already is skipped, with a message : a publish which stopped half way is finished by running'
+    echo '# this again. An unsigned Maven bundle is signed with gpg (ORG_GRADLE_PROJECT_signingKey, else the key of this machine).'
     echo 'set -uo pipefail'
     echo 'here="$(cd "$(dirname "$0")" && pwd)"'
     printf 'version=%q\njs=%q\npy=%q\ncrate=%q\nnuget=%q\ngroup=%q\nartifact=%q\ngo_module=%q\ngo_repository=%q\nphp_package=%q\nphp_repository=%q\npacked=%q\n' \
@@ -251,7 +252,7 @@ for argument in "$@"; do
         --only=*) only="${argument#*=}" ;;
         --otp=*) otp="${argument#*=}" ;;
         --dry-run) dry=1 ;;
-        -h | --help) sed -n '2,10p' "$0"; exit 0 ;;
+        -h | --help) sed -n '2,11p' "$0"; exit 0 ;;
         *) echo "unknown argument : ${argument} (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -265,6 +266,9 @@ wanted() {
     return 1
 }
 fail() { failed="${failed:+${failed}, }$1"; echo "✖ $1 : $2" >&2; }
+# already <registry> <what> : the registry has this version ; nothing is sent, in a dry run too.
+already() { echo "✔ $1 : $2 is published already : nothing to send"; }
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 # A prerelease goes on the tag of its word (4.8.0-beta.1 : beta), never on latest.
 prerelease="${version#*-}"
 if [ "${prerelease}" = "${version}" ]; then npm_tag=latest; else npm_tag="${prerelease%%.*}"; case "${npm_tag}" in *[!0-9]*) ;; *) npm_tag=next ;; esac; fi
@@ -272,7 +276,7 @@ if [ "${prerelease}" = "${version}" ]; then npm_tag=latest; else npm_tag="${prer
 git_publish() {
     local what=$1 repository=$2 folder=$3 checkout
     if git ls-remote --exit-code --tags "${repository}" "refs/tags/v${version}" >/dev/null 2>&1; then
-        echo "✔ ${what} : v${version} is in ${repository} already"
+        already "${what}" "v${version} (tag in ${repository})"
         return 0
     fi
     if [ "${dry}" = 1 ]; then
@@ -292,13 +296,71 @@ git_publish() {
     rm -rf "${checkout}"
     echo "✔ ${what} : v${version} pushed to ${repository}"
 }
+# Maven Central : the token of the Central Portal, and what it says of this version.
+maven_token() { printf '%s:%s' "${MAVEN_CENTRAL_USERNAME}" "${MAVEN_CENTRAL_PASSWORD}" | base64 | tr -d '\n'; }
+maven_has_token() { [ -n "${MAVEN_CENTRAL_USERNAME:-}" ] && [ -n "${MAVEN_CENTRAL_PASSWORD:-}" ]; }
+# maven_published : 0 when Maven Central has the version (repo1 is some minutes behind the Central Portal).
+maven_published() {
+    curl -fsS -o /dev/null "https://repo1.maven.org/maven2/${group//.//}/${artifact}/${version}/${artifact}-${version}.pom" 2>/dev/null && return 0
+    maven_has_token || return 1
+    curl -fsS -H "Authorization: Bearer $(maven_token)" \
+        "https://central.sonatype.com/api/v1/publisher/published?namespace=${group}&name=${artifact}&version=${version}" 2>/dev/null |
+        grep '"published"[[:space:]]*:[[:space:]]*true' >/dev/null
+}
+# maven_state <deployment> : the state of an upload (PENDING, VALIDATING, VALIDATED, PUBLISHING, PUBLISHED, FAILED).
+maven_state() {
+    curl -fsS -X POST -H "Authorization: Bearer $(maven_token)" "https://central.sonatype.com/api/v1/publisher/status?id=$1" 2>/dev/null |
+        sed -n 's/.*"deploymentState"[[:space:]]*:[[:space:]]*"\([A-Z_]*\)".*/\1/p'
+}
+# maven_signed <bundle> : 0 when the bundle has the signatures (.asc) Maven Central wants.
+maven_signed() { unzip -l "$1" 2>/dev/null | grep '\.asc$' >/dev/null; }
+# signer <gpg arguments> : gpg, in the gpg home of the key of ORG_GRADLE_PROJECT_signingKey when there is one.
+signer() { if [ -n "${home}" ]; then GNUPGHOME="${home}" gpg "$@"; else gpg "$@"; fi; }
+# tidy : the gpg agent of that gpg home stops, the work folder goes.
+tidy() { [ -z "${home}" ] || GNUPGHOME="${home}" gpgconf --kill gpg-agent >/dev/null 2>&1; rm -rf "${work}"; }
+# maven_sign <bundle> : signs every file of the version in the bundle with gpg, as Gradle does with
+# ORG_GRADLE_PROJECT_signingKey : that key (in a gpg home of its own), else the key of this machine.
+maven_sign() {
+    local bundle=$1 work unpacked file signed=0 home="" password="${ORG_GRADLE_PROJECT_signingPassword:-}"
+    command -v gpg >/dev/null 2>&1 || { echo "gpg is missing (brew install gnupg, or apt install gnupg)"; return 1; }
+    work="$(mktemp -d "${TMPDIR:-/tmp}/am-maven-sign.XXXXXX")"
+    unpacked="${work}/bundle"
+    mkdir -p "${unpacked}"
+    unzip -q "${bundle}" -d "${unpacked}" || { echo "${bundle} can not be read"; tidy; return 1; }
+    if [ -n "${ORG_GRADLE_PROJECT_signingKey:-}" ]; then
+        home="${work}/gnupg"
+        mkdir -m 700 "${home}"
+        printf '%s\n' "${ORG_GRADLE_PROJECT_signingKey}" |
+            GNUPGHOME="${home}" gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --import 3< <(printf '%s' "${password}") 2>/dev/null ||
+            { echo "ORG_GRADLE_PROJECT_signingKey is not a private key gpg can import"; tidy; return 1; }
+    elif [ -z "$(gpg --list-secret-keys --with-colons 2>/dev/null | grep '^sec')" ]; then
+        echo "no key to sign with : ORG_GRADLE_PROJECT_signingKey and ORG_GRADLE_PROJECT_signingPassword (source ~/.am_publish.env), or a private key in gpg"
+        tidy
+        return 1
+    fi
+    while IFS= read -r file <&4; do
+        case "${file}" in *.asc | *.md5 | *.sha1 | *.sha256 | *.sha512) continue ;; esac
+        if [ -n "${password}" ]; then
+            signer --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 3 \
+                --armor --detach-sign -o "${file}.asc" "${file}" 3< <(printf '%s' "${password}")
+        else
+            signer --yes --quiet --armor --detach-sign -o "${file}.asc" "${file}"
+        fi || { echo "gpg could not sign ${file#"${unpacked}/"} (ORG_GRADLE_PROJECT_signingPassword : the passphrase of the key)"; tidy; return 1; }
+        signed=$((signed + 1))
+    done 4< <(find "${unpacked}" -type f -path "*/${version}/*")
+    [ "${signed}" -gt 0 ] || { echo "no file of ${version} in ${bundle}"; tidy; return 1; }
+    (cd "${unpacked}" && zip -qr "${work}/signed.zip" .) && mv "${work}/signed.zip" "${bundle}" ||
+        { echo "the signed bundle can not be written to ${bundle}"; tidy; return 1; }
+    tidy
+    echo "✔ Maven Central : ${signed} files signed with gpg in $(basename "${bundle}")"
+}
 
 echo "The clients of API Maker ${version}$([ "${dry}" = 0 ] || printf ' (dry run : nothing is sent)')"
 
 if wanted npm javascript; then
     echo "──── npm : ${js}@${version}"
-    if [ "${dry}" = 0 ] && [ "$(npm view "${js}@${version}" version 2>/dev/null)" = "${version}" ]; then
-        echo "✔ npm : ${js}@${version} is published already"
+    if [ "$(npm view "${js}@${version}" version 2>/dev/null)" = "${version}" ]; then
+        already npm "${js}@${version}"
     else
         arguments=(publish "${clients}"/npm/*.tgz --access public --tag "${npm_tag}")
         [ -z "${otp}" ] || arguments+=(--otp "${otp}")
@@ -311,7 +373,9 @@ if wanted pypi python; then
     echo "──── PyPI : ${py} ${version}"
     # The Python of the build assets has twine ; gone since, the one of this machine.
     [ -x "${python_command}" ] || python_command=python3
-    if ! "${python_command}" -m twine --version >/dev/null 2>&1; then
+    if curl -fsS -o /dev/null "https://pypi.org/pypi/${py}/${version}/json" 2>/dev/null; then
+        already PyPI "${py} ${version}"
+    elif ! "${python_command}" -m twine --version >/dev/null 2>&1; then
         fail pypi "twine is missing : python3 -m pip install twine"
     elif [ "${dry}" = 1 ]; then
         "${python_command}" -m twine check "${clients}"/pypi/* || fail pypi "twine check failed"
@@ -323,8 +387,8 @@ fi
 
 if wanted crates rust; then
     echo "──── crates.io : ${crate} ${version}"
-    if [ "${dry}" = 0 ] && curl -fsS -o /dev/null -A "api-maker-release" "https://crates.io/api/v1/crates/${crate}/${version}" 2>/dev/null; then
-        echo "✔ crates.io : ${crate} ${version} is published already"
+    if curl -fsS -o /dev/null -A "api-maker-release" "https://crates.io/api/v1/crates/${crate}/${version}" 2>/dev/null; then
+        already crates.io "${crate} ${version}"
     else
         # cargo login <a token of crates.io>, once.
         (cd "${clients}/crates/${crate}" && cargo publish --allow-dirty $([ "${dry}" = 0 ] || echo --dry-run)) || fail crates "cargo publish failed"
@@ -333,7 +397,9 @@ fi
 
 if wanted nuget csharp; then
     echo "──── NuGet : ${nuget} ${version}"
-    if [ "${dry}" = 1 ]; then
+    if curl -fsS "https://api.nuget.org/v3-flatcontainer/$(lower "${nuget}")/index.json" 2>/dev/null | grep "\"$(lower "${version}")\"" >/dev/null; then
+        already NuGet "${nuget} ${version}"
+    elif [ "${dry}" = 1 ]; then
         ls "${clients}"/nuget/*.nupkg
     elif [ -z "${NUGET_API_KEY:-}" ]; then
         fail nuget "NUGET_API_KEY : an API key of nuget.org which may push ${nuget}"
@@ -351,23 +417,35 @@ fi
 if wanted maven kotlin; then
     echo "──── Maven Central : ${group}:${artifact}:${version}"
     bundle="$(ls "${clients}"/maven/*-bundle.zip 2>/dev/null | head -1)"
-    pom="https://repo1.maven.org/maven2/${group//.//}/${artifact}/${version}/${artifact}-${version}.pom"
-    if [ -z "${bundle}" ]; then
+    # The deployment of the last upload : a run again while the Central Portal still validates it does not upload twice.
+    deployment_file="${clients}/maven/deployment-id"
+    deployment="$(cat "${deployment_file}" 2>/dev/null)"
+    state=""
+    signing=""
+    [ -z "${deployment}" ] || ! maven_has_token || state="$(maven_state "${deployment}")"
+    if maven_published || [ "${state}" = PUBLISHED ]; then
+        already "Maven Central" "${group}:${artifact}:${version}"
+    elif [ -n "${state}" ] && [ "${state}" != FAILED ]; then
+        echo "✔ Maven Central : uploaded already, deployment ${deployment} is ${state} (central.sonatype.com, Deployments) : nothing to send"
+    elif [ -z "${bundle}" ]; then
         fail maven "no bundle in ${clients}/maven"
-    elif [ "${dry}" = 0 ] && curl -fsS -o /dev/null "${pom}" 2>/dev/null; then
-        echo "✔ Maven Central : ${group}:${artifact}:${version} is published already"
-    elif ! unzip -l "${bundle}" | grep '\.asc$' >/dev/null; then
-        fail maven "the bundle is not signed : Maven Central refuses it (ORG_GRADLE_PROJECT_signingKey and ORG_GRADLE_PROJECT_signingPassword, then pack the clients again)"
     elif [ "${dry}" = 1 ]; then
+        maven_signed "${bundle}" || echo "── Maven Central : the bundle is not signed : it would be signed with gpg before the upload"
         unzip -l "${bundle}" | tail -n +4 | sed '$d' | sed '$d'
-    elif [ -z "${MAVEN_CENTRAL_USERNAME:-}" ] || [ -z "${MAVEN_CENTRAL_PASSWORD:-}" ]; then
-        fail maven "MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD : a user token of central.sonatype.com, for the namespace ${group}"
+    elif ! maven_has_token; then
+        fail maven "MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD : a user token of central.sonatype.com, for the namespace ${group} (source ~/.am_publish.env)"
+    elif ! maven_signed "${bundle}" && ! signing="$(maven_sign "${bundle}")"; then
+        fail maven "the bundle is not signed, and could not be signed : ${signing}"
     else
-        token="$(printf '%s:%s' "${MAVEN_CENTRAL_USERNAME}" "${MAVEN_CENTRAL_PASSWORD}" | base64 | tr -d '\n')"
-        deployment="$(curl -fsS -X POST -H "Authorization: Bearer ${token}" -F "bundle=@${bundle}" \
-            "https://central.sonatype.com/api/v1/publisher/upload?name=${artifact}-${version}&publishingType=AUTOMATIC")" \
-            && echo "✔ Maven Central : uploaded, deployment ${deployment} (central.sonatype.com, Deployments, says when it is published)" \
-            || fail maven "the upload to the Central Portal failed"
+        [ -z "${signing}" ] || echo "${signing}"
+        [ "${state}" != FAILED ] || echo "── Maven Central : deployment ${deployment} failed (central.sonatype.com, Deployments, says why) : uploading again"
+        if deployment="$(curl -fsS -X POST -H "Authorization: Bearer $(maven_token)" -F "bundle=@${bundle}" \
+            "https://central.sonatype.com/api/v1/publisher/upload?name=${artifact}-${version}&publishingType=AUTOMATIC")"; then
+            printf '%s\n' "${deployment}" >"${deployment_file}"
+            echo "✔ Maven Central : uploaded, deployment ${deployment} (central.sonatype.com, Deployments, says when it is published)"
+        else
+            fail maven "the upload to the Central Portal failed"
+        fi
     fi
 fi
 
@@ -402,7 +480,7 @@ Packed by \`scripts/release/clients.sh\`, with the names of \`names.json\`. Publ
 | PyPI | \`${py}\` | twine (the Python of the build assets has it, else \`python3 -m pip install twine\`) ; \`TWINE_USERNAME=__token__\`, \`TWINE_PASSWORD=<an API token of PyPI>\` |
 | crates.io | \`${crate}\` | \`cargo login <a token of crates.io>\` |
 | NuGet | \`${nuget}\` | \`NUGET_API_KEY=<an API key of nuget.org>\` |
-| Maven Central | \`${group}:${artifact}\` | the namespace \`${group}\` verified on central.sonatype.com ; \`MAVEN_CENTRAL_USERNAME\`, \`MAVEN_CENTRAL_PASSWORD\` (a user token) ; the bundle signed by the release (\`ORG_GRADLE_PROJECT_signingKey\`, \`ORG_GRADLE_PROJECT_signingPassword\`) |
+| Maven Central | \`${group}:${artifact}\` | the namespace \`${group}\` verified on central.sonatype.com ; \`MAVEN_CENTRAL_USERNAME\`, \`MAVEN_CENTRAL_PASSWORD\` (a user token) ; the bundle signed, by the release or else by \`publish-clients.sh\` with gpg (\`ORG_GRADLE_PROJECT_signingKey\`, \`ORG_GRADLE_PROJECT_signingPassword\`) |
 | Go modules | \`${go_module}\` | push rights on ${go_repository} : the module is its root, the tag \`v${version}\` publishes it |
 | Packagist | \`${php_package}\` | push rights on ${php_repository}, and the package added once on packagist.org from it : the tag \`v${version}\` publishes it |
 
