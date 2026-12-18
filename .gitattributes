@@ -1,0 +1,15 @@
+# GitHub language statistics (the bar under "About", and the language filter of search).
+#
+# API Maker is a Rust program : its engine is a Cargo workspace of Rust crates. This repository also holds the Angular
+# admin panel (TypeScript, HTML, SCSS), the client libraries of seven languages, test sheets, scripts and generators.
+# They are part of the project, but they are not what the program is written in, so they stay out of the statistics :
+# GitHub then shows what the repository is, a Rust project.
+#
+# `linguist-detectable=false` takes a file out of the statistics, and `=true` puts it back. The first rule covers every
+# file, and the second one gives the Rust files back. A new folder of another language therefore never changes the bar.
+# The files are not hidden or collapsed anywhere : search, blame and diffs show them as for any file.
+* linguist-detectable=false
+*.rs linguist-detectable=true
+
+# Rust that is not ours (GitHub skips a vendor folder already, this says it in the open)
+api_maker_be/vendor/** linguist-vendored

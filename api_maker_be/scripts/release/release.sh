@@ -704,8 +704,15 @@ main_package() {
 {
     "name": "@sava-info-systems/api-maker",
     "version": "$version",
-    "description": "🚀 API Maker® v4 — the backend engine for the AI era. Connect a database, get every API, add your logic : API Maker locks every API and checks your code for data leaks. One program written in Rust : npm installs the build of your system and processor.",
+    "description": "Open source Supabase alternative, written in Rust. A self-hosted, drop-in replacement for Supabase (keep supabase-js), plus instant REST APIs for PostgreSQL, MySQL, MariaDB and MongoDB.",
     "homepage": "https://apimaker.dev",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker.git"
+    },
+    "bugs": {
+        "url": "https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker/issues"
+    },
     "author": "SAVA INFO SYSTEMS PRIVATE LIMITED",
     "contributors": [
         "SAVA Info Systems Pvt. Ltd. <savainfosystems4@gmail.com> (https://savainfosystems.com)"
@@ -713,6 +720,20 @@ main_package() {
     "license": "Apache-2.0",
     "keywords": [
         "api maker",
+        "supabase",
+        "supabase alternative",
+        "supabase-js",
+        "drop-in replacement",
+        "self-hosted supabase",
+        "backend as a service",
+        "baas",
+        "postgrest",
+        "open source",
+        "rust backend",
+        "realtime",
+        "edge functions",
+        "row level security",
+        "authentication",
         "backend solution",
         "backend engine for the ai era",
         "self-hosted backend",
@@ -722,7 +743,6 @@ main_package() {
         "websocket notifications",
         "schedulers",
         "graphql alternative",
-        "supabase alternative",
         "firebase alternative",
         "xano alternative",
         "automatic caching",

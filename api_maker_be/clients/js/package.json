@@ -2,6 +2,29 @@
     "name": "@sava-info-systems/api-maker-client",
     "version": "4.8.0",
     "description": "supabase-js, with API Maker as the engine : the same client, started next to the app or reached by its URL.",
+    "homepage": "https://apimaker.dev/supabase-alternative",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker.git",
+        "directory": "api_maker_be/clients/js"
+    },
+    "bugs": {
+        "url": "https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker/issues"
+    },
+    "keywords": [
+        "supabase",
+        "supabase-js",
+        "supabase alternative",
+        "drop-in replacement",
+        "self-hosted",
+        "backend as a service",
+        "postgrest",
+        "realtime",
+        "authentication",
+        "open source",
+        "rust",
+        "api maker"
+    ],
     "license": "Apache-2.0",
     "type": "module",
     "exports": {

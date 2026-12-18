@@ -7,19 +7,22 @@
   </a>
 </div>
 
-<h1 align="center">API Maker® : the open source, drop-in replacement for Supabase</h1>
+<h1 align="center">API Maker® : the open source Supabase alternative, written in Rust</h1>
 
 <p align="center">
-  <strong>Keep <code>supabase-js</code>. Change one import. Run your Supabase app on your own server.</strong><br/>
+  <strong>A drop-in replacement for Supabase. Keep <code>supabase-js</code>, change one import, run your app on your own server.</strong><br/>
   REST, Auth, Storage, Realtime, Edge Functions and GraphQL, answered by one self-hosted program written in Rust.<br/>
-  Plus instant REST APIs for MySQL, MariaDB, PostgreSQL and MongoDB.
+  Plus instant REST APIs for PostgreSQL, MySQL, MariaDB and MongoDB.
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0C53A4?style=flat-square" alt="License: Apache 2.0"/></a>
   <a href="#move-a-supabase-project-in-three-commands"><img src="https://img.shields.io/badge/Supabase-drop--in%20replacement-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Drop-in replacement for Supabase"/></a>
   <img src="https://img.shields.io/badge/self--hosted-your%20server-555555?style=flat-square" alt="Self-hosted"/>
-  <img src="https://img.shields.io/badge/engine-Rust-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Engine written in Rust"/>
+  <a href="#written-in-rust"><img src="https://img.shields.io/badge/written%20in-Rust-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Written in Rust"/></a>
+  <a href="https://www.npmjs.com/package/@sava-info-systems/api-maker"><img src="https://img.shields.io/npm/v/@sava-info-systems/api-maker?style=flat-square&label=npm&color=CB3837&logo=npm&logoColor=white" alt="npm version"/></a>
+  <a href="https://hub.docker.com/r/savainfosystems/api-maker"><img src="https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker image for amd64 and arm64"/></a>
+  <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker/stargazers"><img src="https://img.shields.io/github/stars/SAVA-Info-Systems-Pvt-Ltd/api-maker?style=flat-square&logo=github&color=555555" alt="GitHub stars"/></a>
   <img src="https://img.shields.io/badge/admin%20panel-Angular-DD0031?style=flat-square&logo=angular&logoColor=white" alt="Admin panel in Angular"/>
   <img src="https://img.shields.io/badge/code-TypeScript%20%7C%20JavaScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="Custom APIs in TypeScript and JavaScript"/>
   <img src="https://img.shields.io/badge/databases-PostgreSQL%20%7C%20MySQL%20%7C%20MariaDB%20%7C%20MongoDB-2FB36A?style=flat-square" alt="PostgreSQL, MySQL, MariaDB and MongoDB"/>
@@ -36,8 +39,8 @@
 
 ---
 
-**API Maker** is a free, open source and self-hosted **backend engine**, and a **drop-in replacement for Supabase**.
-It answers Supabase's APIs on your own computer or server: `/rest/v1`, `/auth/v1`, `/storage/v1`, `/realtime/v1`,
+**API Maker** is a free, open source and self-hosted **backend engine written in Rust**, and a **drop-in replacement
+for Supabase**. It answers Supabase's APIs on your own computer or server: `/rest/v1`, `/auth/v1`, `/storage/v1`, `/realtime/v1`,
 `/functions/v1` and `/graphql/v1`. Your app keeps `supabase-js`. Your data stays in PostgreSQL. Your Row Level Security
 policies still decide who reads what. Your users sign in with the passwords they already have.
 
@@ -83,6 +86,7 @@ Build, test, secure and deploy it all from the **admin panel**.
 
 - [Why teams leave hosted and self-hosted Supabase](#why-teams-leave-hosted-and-self-hosted-supabase)
 - [How it works](#how-it-works)
+- [Written in Rust](#written-in-rust)
 - [Move a Supabase project in three commands](#move-a-supabase-project-in-three-commands)
 - [Supabase, part by part](#supabase-part-by-part)
 - [How the compatibility is proven](#how-the-compatibility-is-proven)
@@ -148,6 +152,30 @@ flowchart LR
 
 Each request runs in PostgreSQL as the role of its caller, so your Row Level Security policies apply exactly as on
 Supabase. The engine answers on the URL, the ports and the keys your `.env` already has.
+
+## Written in Rust
+
+API Maker is a Rust program. The engine in [`api_maker_be/`](api_maker_be) is a Cargo workspace of 36 crates and more
+than 410,000 lines of Rust (edition 2024). It runs on Tokio, answers HTTP with hyper and speaks TLS with rustls. One
+process serves every API. Rust has no garbage collector, and its compiler checks the memory safety of the code.
+
+| | Supabase, self-hosted | API Maker |
+|---|---|---|
+| **What runs** | About a dozen containers behind a gateway | One program, beside PostgreSQL and Redis |
+| **Languages** | PostgREST in Haskell, Auth in Go, Realtime in Elixir, the Storage API in TypeScript | Rust |
+
+The languages are those GitHub shows for each repository of Supabase, read on 18 December 2026. Products change: check
+[github.com/supabase](https://github.com/supabase) before you decide.
+
+What is not Rust, said plainly:
+
+- **Your code.** Custom APIs, hooks, events and schedulers are TypeScript or JavaScript, in sandboxes on Node.js or Bun.
+  Edge Functions run in Deno.
+- **The admin panel** in [`api_maker_fe/`](api_maker_fe) is Angular.
+- **The client libraries** in [`api_maker_be/clients`](api_maker_be/clients) are written in the language each one serves.
+
+GitHub's language bar counts the Rust of the engine only. [`.gitattributes`](.gitattributes) says so, and takes nothing
+else out of search, blame or diffs.
 
 ## Move a Supabase project in three commands
 
@@ -392,7 +420,7 @@ am__redisInternal='{"nodes": [{"host": "10.0.0.6", "port": 6379, "pass": "…"}]
 
 This repository holds the whole of API Maker. Both parts are released together, as one version.
 
-```
+```text
 api_maker_be/            The engine, in Rust (a Cargo workspace)
 ├── crates/              The server, the APIs, the Supabase APIs, the sandboxes, the stores, the SSR engine…
 ├── clients/             The client libraries of every language
@@ -452,6 +480,15 @@ them. The variables that turn them on are in [api_maker_be/internal/README.md](a
 
 Yes. API Maker is free and open source under the Apache License 2.0. It answers Supabase's REST, Auth, Storage,
 Realtime, Edge Functions and GraphQL APIs on your own computer or server.
+
+</details>
+
+<details>
+<summary><strong>Is there a Supabase alternative written in Rust?</strong></summary>
+
+Yes. API Maker is an open source backend in Rust that answers Supabase's REST, Auth, Storage, Realtime, Edge Functions
+and GraphQL APIs from one program. Your app keeps `supabase-js`. [Written in Rust](#written-in-rust) says what is Rust and
+what is not.
 
 </details>
 
