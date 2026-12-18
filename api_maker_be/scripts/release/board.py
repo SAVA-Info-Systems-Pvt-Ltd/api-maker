@@ -466,6 +466,9 @@ class Board:
         self.progress = arguments.progress
         self.logs_folder = arguments.logs
         self.version = arguments.version
+        # The edition the release builds, shown after the name (release.sh --edition) : none, nothing shown.
+        self.edition = arguments.edition.strip()
+        self.name = "API Maker v4" + (" " + self.edition if self.edition else "")
         self.platforms = [platform for platform in arguments.platforms.split(",") if platform]
         self.started = arguments.started or time.time()
         self.parent = arguments.parent
@@ -859,7 +862,7 @@ class Board:
         total = len(self.tasks)
         done = sum(1 for task in self.tasks if self.states[task.id][0] in ("done", "kept"))
         separator = ("  ·  ", "dim")
-        title = [("◆ ", "accent"), ("API Maker v4", "bold"), separator, ("release ", "dim"), (self.version, "bold"),
+        title = [("◆ ", "accent"), (self.name, "bold"), separator, ("release ", "dim"), (self.version, "bold"),
                  separator, ("  ".join(self.platforms), "dim")]
         if final and self.code == 0:
             fraction, style = 1.0, "ok"
@@ -1007,8 +1010,8 @@ class Board:
         if final:
             failed = any(state[0] == "failed" for state in self.states.values())
             ended = "built" if self.code == 0 else "failed" if failed or self.code not in (129, 130, 143, -1) else "stopped"
-            return "API Maker %s : %s" % (self.version, ended)
-        return "API Maker %s : %d %% · ETA %s" % (self.version, int(self.fraction * 100), hour(self.eta or now))
+            return "%s %s : %s" % (self.name, self.version, ended)
+        return "%s %s : %d %% · ETA %s" % (self.name, self.version, int(self.fraction * 100), hour(self.eta or now))
 
     def print_plain(self, now, final=False):
         for line in self.events:
@@ -1037,7 +1040,7 @@ class Board:
             self.write("\x1b[?25l\x1b[22;2t")
         else:
             self.write(self.painter.paint([
-                ("API Maker v4 release %s" % self.version, "bold"),
+                ("%s release %s" % (self.name, self.version), "bold"),
                 ("  ·  %s  ·  started %s" % (", ".join(self.platforms), hour(self.started, True)), "dim"),
             ]) + "\n")
 
@@ -1136,6 +1139,7 @@ def main():
     parser.add_argument("--logs", required=True)
     parser.add_argument("--history", default="")
     parser.add_argument("--version", required=True)
+    parser.add_argument("--edition", default="")
     parser.add_argument("--platforms", required=True)
     parser.add_argument("--check", choices=("0", "1"), default="0")
     parser.add_argument("--started", type=float, default=0)

@@ -1,6 +1,6 @@
 {
     "name": "api-maker-tools",
-    "version": "4.7.0",
+    "version": "4.8.0",
     "private": true,
     "description": "The npm packages the tools of this folder run : the libraries bundled into the program am_tools (crates/am-tools) with their bundler, the declarations of Node.js for the code editors, and the packages of the loads a release is trained on. Nothing of this is needed to build or run API Maker.",
     "engines": {

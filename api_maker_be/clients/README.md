@@ -14,7 +14,7 @@ network). Every client is published under one name, from
 | [Go](go) | Go modules | `github.com/sava-info-systems/api-maker-client/v4` | `go get github.com/sava-info-systems/api-maker-client/v4` |
 | [Rust](rust) | crates.io | `api-maker-client` | `cargo add api-maker-client` |
 | [C# and .NET](csharp) | NuGet | `api-maker-client` | `dotnet add package api-maker-client` |
-| [Kotlin and Java](kotlin) | Maven Central | `dev.apimaker:api-maker-client` | `implementation("dev.apimaker:api-maker-client:4.7.0")` |
+| [Kotlin and Java](kotlin) | Maven Central | `dev.apimaker:api-maker-client` | `implementation("dev.apimaker:api-maker-client:4.8.0")` |
 | [PHP](php) | Packagist | `sava-info-systems/api-maker-client` | `composer require sava-info-systems/api-maker-client` |
 
 The engine of the machine : `@sava-info-systems/api-maker` (npm).

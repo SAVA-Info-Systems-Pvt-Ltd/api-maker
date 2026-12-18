@@ -142,7 +142,8 @@
 #  2 Dec 2026, 36 to 58 minutes a server where thin takes 2) ;
 #  the Mac AM_RELEASE_MAC_JOBS (8) and AM_RELEASE_MAC_LTO_PLACES (2) ; AM_RELEASE_BOARD :
 #  live (the board, on a terminal), plain (a line for each step which ends), off (what the script itself says, as
-#  before the board) ; AM_DOCKER_REPOSITORY (savainfosystems/api-maker : the repository of the image on Docker Hub).
+#  before the board) ; AM_DOCKER_REPOSITORY (savainfosystems/api-maker : the repository of the image on Docker Hub) ;
+#  AM_RELEASE_EDITION (none : the name of the edition built, shown after « API Maker v4 » and on the board).
 #  Needs Docker (with buildx, and the emulation of amd64 on an arm64 machine : the image of each processor runs its
 #  steps there), Node.js and npm, Python 3, the Xcode command line tools and rustup.
 # ======================================================================================================================
@@ -196,6 +197,8 @@ for argument in "$@"; do
 done
 
 started=$(date +%s)
+# The name of the edition built, shown after « API Maker v4 » (AM_RELEASE_EDITION : none, nothing shown).
+edition="${AM_RELEASE_EDITION:-}"
 board_pid=""
 current_step=""
 # 1 once a sequential release keeps what it builds : one which stops then says how to resume it.
@@ -250,7 +253,7 @@ board_start() {
     python3 "$root/scripts/release/board.py" --mode="$mode" --progress="$AM_RELEASE_PROGRESS" --logs="$log_folder" \
         --history="$work/history.json" --version="$version" --platforms="$platforms" \
         --check="$check" --started="$started" --parent=$$ --sequential="$sequential" --kept="$kept" --pgo="$pgo" \
-        --docker="$docker_image" --clients="$clients" \
+        --docker="$docker_image" --clients="$clients" --edition="$edition" \
         --context-linux="${AM_RELEASE_JOBS:-8}/${AM_RELEASE_LTO_PLACES:-2}${AM_RELEASE_MEMORY:+/$AM_RELEASE_MEMORY}$one_by_one" \
         --context-mac="${AM_RELEASE_MAC_JOBS:-8}/${AM_RELEASE_MAC_LTO_PLACES:-2}$one_by_one" &
     board_pid=$!
@@ -580,7 +583,7 @@ board_start
 
 printf '\033[1m'
 echo "════════════════════════════════════════════════════════════════════════════════"
-echo "  API Maker v4 release $version"
+echo "  API Maker v4${edition:+ $edition} release $version"
 echo "  platforms : ${platforms//,/, }"
 [ "$sequential" = 0 ] || echo "              one after the other$([ "$resume" = 0 ] || printf ', resumed : %s' "$(sequential_status "$platforms")")"
 if [ "$pgo" = 1 ]; then

@@ -5,7 +5,7 @@
 #
 # Then open the admin panel : http://<the address of the server>:4626
 #
-# Upgrade : docker compose pull && docker compose up -d   (the tag 4 follows every 4.x release ; name one, 4.7.0, to
+# Upgrade : docker compose pull && docker compose up -d   (the tag 4 follows every 4.x release ; name one, 4.8.0, to
 # stay on it). Your data stays in /var/lib/api-maker : the settings (.env, its secrets made at the first start), the
 # uploads and the data of SQLite, which is copied into backups/ before another version opens it.
 #

@@ -1,6 +1,6 @@
 {
     "name": "@sava-info-systems/api-maker-client",
-    "version": "4.7.0",
+    "version": "4.8.0",
     "description": "supabase-js, with API Maker as the engine : the same client, started next to the app or reached by its URL.",
     "license": "Apache-2.0",
     "type": "module",
@@ -42,6 +42,6 @@
         "@supabase/supabase-js": "^2.120.0"
     },
     "optionalDependencies": {
-        "@sava-info-systems/api-maker": "^4.7.0"
+        "@sava-info-systems/api-maker": "^4.8.0"
     }
 }
