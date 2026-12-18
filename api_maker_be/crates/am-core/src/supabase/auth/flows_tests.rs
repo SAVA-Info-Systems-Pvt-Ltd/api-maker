@@ -315,8 +315,12 @@ async fn play(scenario: &Scenario, url: &str) -> Vec<String> {
         let header = |name: &str| reply.headers.iter().find(|(found, _)| found == name).map(|(_, value)| value.clone());
         // The values of the address the browser is sent to (`location.code`).
         let sent_to: Value = header("location")
-            .and_then(|location| location.split_once('?').map(|(_, query)| query.split('#').next().unwrap_or_default().to_owned()))
-            .map(|query| am_supabase::rest::parse::pairs(&query).into_iter().map(|(name, value)| (name, json!(value))).collect())
+            .and_then(|location| {
+                location.split_once('?').map(|(_, query)| query.split('#').next().unwrap_or_default().to_owned())
+            })
+            .map(|query| {
+                am_supabase::rest::parse::pairs(&query).into_iter().map(|(name, value)| (name, json!(value))).collect()
+            })
             .unwrap_or_else(|| json!({}));
         for (name, place) in &step.take {
             let (from, rest) = place.split_once('.').unwrap_or((place, ""));

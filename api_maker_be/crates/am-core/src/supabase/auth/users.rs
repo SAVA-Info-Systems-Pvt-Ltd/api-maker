@@ -555,7 +555,8 @@ pub(super) async fn signup(
                 return already_registered(settings, "email", &email, &data);
             }
             // Not confirmed yet : the confirmation is sent again.
-            send_confirmation(context, settings, &existing, MailKind::Confirmation, &redirect, now, flow.as_ref()).await?;
+            send_confirmation(context, settings, &existing, MailKind::Confirmation, &redirect, now, flow.as_ref())
+                .await?;
             let user = read_back(context, field(&existing, "id").unwrap_or_default()).await?;
             return Ok(ok(&present(&user, false)));
         }
@@ -709,7 +710,9 @@ impl EmailFlow {
         let method = text(body, "code_challenge_method").filter(|method| !method.is_empty());
         match (challenge, method) {
             (None, None) => Ok(None),
-            (Some(challenge), Some(method)) => Ok(Some(Self { challenge: challenge.to_owned(), method: method.to_lowercase() })),
+            (Some(challenge), Some(method)) => {
+                Ok(Some(Self { challenge: challenge.to_owned(), method: method.to_lowercase() }))
+            }
             _ => Err(AuthError::validation("PKCE flow requires code_challenge_method and code_challenge")),
         }
     }
@@ -763,8 +766,7 @@ async fn in_flow(
     let id = Box::pin(flow.keep(context, field(user, "id").unwrap_or_default(), provider, method)).await?;
     let sent = send.await;
     if sent.is_err()
-        && let Err(error) =
-            context.sql("DELETE FROM auth.flow_state WHERE id = $1::uuid", &[Some(id.clone())]).await
+        && let Err(error) = context.sql("DELETE FROM auth.flow_state WHERE id = $1::uuid", &[Some(id.clone())]).await
     {
         tracing::warn!(%error, "the flow of a mail which could not go stays");
     }

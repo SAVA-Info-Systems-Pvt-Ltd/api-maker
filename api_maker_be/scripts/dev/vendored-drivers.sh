@@ -25,20 +25,23 @@ behind=0
 # The difference between a crate as published and its copy : one text, the same whoever makes it and whenever.
 difference_of() {
     local name="$1" version="$2" published="$work/$1-$2"
+    # Cargo.lock of a crate is left out : the .gitignore of the crate keeps it out of a clone, and the workspace's
+    # own Cargo.lock is the one a build reads.
+    local skip=(-x Cargo.lock)
     {
         echo "# $name $version : what vendor/$name changes of the crate as it was published."
         echo "# Made by scripts/dev/vendored-drivers.sh write ; applied to the published sources with"
         echo "#   patch -p1 -d $name-$version < vendor/patches/$name.patch"
         echo "#"
         echo "# Left out of the copy :"
-        (diff -rq "$published" "vendor/$name" || true) | sed -n "s|^Only in $published\(.*\): \(.*\)$|#   \1/\2|p" | sed 's|^#   /|#   |' | LC_ALL=C sort
+        (diff -rq "${skip[@]}" "$published" "vendor/$name" || true) | sed -n "s|^Only in $published\(.*\): \(.*\)$|#   \1/\2|p" | sed 's|^#   /|#   |' | LC_ALL=C sort
         echo "# Added to the copy :"
-        (diff -rq "$published" "vendor/$name" || true) | sed -n "s|^Only in vendor/$name\(.*\): \(.*\)$|#   \1/\2|p" | sed 's|^#   /|#   |' | LC_ALL=C sort
+        (diff -rq "${skip[@]}" "$published" "vendor/$name" || true) | sed -n "s|^Only in vendor/$name\(.*\): \(.*\)$|#   \1/\2|p" | sed 's|^#   /|#   |' | LC_ALL=C sort
         echo
         # The files which are in both, each with a head which names it once, without the day it was read.
-        (diff -ru "$published" "vendor/$name" || true) \
+        (diff -ru "${skip[@]}" "$published" "vendor/$name" || true) \
             | grep -v '^Only in ' \
-            | sed -E "s|^diff -ru $published/(.*) vendor/$name/(.*)$|diff -ru a/\1 b/\2|" \
+            | sed -E "s|^diff -ru (-x [^ ]+ )*$published/(.*) vendor/$name/(.*)$|diff -ru a/\2 b/\3|" \
             | sed -E "s|^--- $published/([^	]*)	.*$|--- a/\1|" \
             | sed -E "s|^\+\+\+ vendor/$name/([^	]*)	.*$|+++ b/\1|"
     }

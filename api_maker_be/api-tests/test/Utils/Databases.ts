@@ -19,11 +19,22 @@ function multipleStatements(connectionString: string): string {
     return url.toString();
 }
 
+/**
+ * A connection string of PostgreSQL without the database it names : API Maker then connects each call to the database of
+ * the call (`inventory`), as the sheets expect. A database named in the string is the one of every call
+ * (`AM_TEST_POSTGRESQL` of the test kit names `/postgres`).
+ */
+function withoutDatabase(connectionString: string): string {
+    const url = new URL(connectionString);
+    url.pathname = '';
+    return url.toString();
+}
+
 const DATABASES = {
     mongodb: env('AM_TEST_MONGODB', 'mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true'),
     mysql_8: multipleStatements(env('AM_TEST_MYSQL', 'mysql://root:root@127.0.0.1:3307/mysql')),
     mariadb: multipleStatements(env('AM_TEST_MARIADB', 'mariadb://root:root@127.0.0.1:3308/mysql')),
-    postgresql: env('AM_TEST_POSTGRESQL', 'postgresql://postgres:postgres@127.0.0.1:5432'),
+    postgresql: withoutDatabase(env('AM_TEST_POSTGRESQL', 'postgresql://postgres:postgres@127.0.0.1:5432')),
 };
 
 export default DATABASES;

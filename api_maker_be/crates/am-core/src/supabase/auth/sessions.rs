@@ -760,7 +760,9 @@ pub(super) async fn verify_link(context: &Context, settings: &Settings, asked: &
         // A flow of PKCE (`@supabase/ssr`) : the browser comes back with a code of the flow, which the app exchanges
         // with its verifier (`exchangeCodeForSession`), as GoTrue's `prepPKCERedirectURL` writes it.
         return match code_of_flow(context, &id, &kind).await? {
-            Some(code) => Ok(Reply { status: 303, ..super::redirect(&super::external::with_query(&redirect, "code", &code)) }),
+            Some(code) => {
+                Ok(Reply { status: 303, ..super::redirect(&super::external::with_query(&redirect, "code", &code)) })
+            }
             None => failed("flow_state_not_found", "Flow state not found"),
         };
     }

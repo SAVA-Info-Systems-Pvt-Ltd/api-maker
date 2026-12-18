@@ -768,7 +768,8 @@ async fn a_subscription_the_database_refuses_is_told_as_realtime_tells_it() {
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");
     std::fs::create_dir_all(&own).unwrap();
-    std::fs::write(own.join("config.toml"), format!("[project]\nname = \"refused\"\n\n[db]\nurl = \"{url}\"\n")).unwrap();
+    std::fs::write(own.join("config.toml"), format!("[project]\nname = \"refused\"\n\n[db]\nurl = \"{url}\"\n"))
+        .unwrap();
     let context = Arc::new(Context::of_folder(&own, &|_| None).unwrap());
     context.sql(&format!("CREATE TABLE public.{table} (id uuid PRIMARY KEY, user_id uuid)"), &[]).await.unwrap();
     context.sql(&format!("GRANT SELECT ON public.{table} TO anon"), &[]).await.unwrap();
@@ -779,7 +780,9 @@ async fn a_subscription_the_database_refuses_is_told_as_realtime_tells_it() {
         frame[4]["message"].as_str().unwrap().to_owned()
     };
     let config = |filter: &str| {
-        format!(r#"{{"postgres_changes":[{{"event":"INSERT","schema":"public","table":"{table}","filter":"{filter}"}}],"private":false}}"#)
+        format!(
+            r#"{{"postgres_changes":[{{"event":"INSERT","schema":"public","table":"{table}","filter":"{filter}"}}],"private":false}}"#
+        )
     };
 
     // Out of the publication : Realtime says it is not enabled for it.

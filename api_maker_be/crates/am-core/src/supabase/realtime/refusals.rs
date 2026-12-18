@@ -333,7 +333,10 @@ mod tests {
             error_text("22P02", "invalid input syntax for type uuid: \"undefined\""),
             "ERROR 22P02 (invalid_text_representation) invalid input syntax for type uuid: \"undefined\""
         );
-        assert_eq!(error_text("42703", "column \"x\" does not exist"), "ERROR 42703 (undefined_column) column \"x\" does not exist");
+        assert_eq!(
+            error_text("42703", "column \"x\" does not exist"),
+            "ERROR 42703 (undefined_column) column \"x\" does not exist"
+        );
         assert_eq!(error_text("ZZ999", "unknown"), "ERROR ZZ999 unknown");
         // A code PostgreSQL lists twice keeps the name it gives a condition.
         assert_eq!(sqlstate_name("2202E"), Some("array_subscript_error"));
@@ -346,7 +349,10 @@ mod tests {
             parameters_text("INSERT", "public", "activities", &[json!(["user_id", "eq", "undefined", false])]),
             "[event: INSERT, schema: public, table: activities, filters: [{\"user_id\", \"eq\", \"undefined\", false}], select: nil]"
         );
-        assert_eq!(parameters_text("*", "public", "notes", &[]), "[event: *, schema: public, table: notes, filters: [], select: nil]");
+        assert_eq!(
+            parameters_text("*", "public", "notes", &[]),
+            "[event: *, schema: public, table: notes, filters: [], select: nil]"
+        );
         assert_eq!(
             parameters_text("UPDATE", "public", "t", &[json!(["id", "in", "{1,2}", true])]),
             "[event: UPDATE, schema: public, table: t, filters: [{\"id\", \"in\", \"{1,2}\", true}], select: nil]"
