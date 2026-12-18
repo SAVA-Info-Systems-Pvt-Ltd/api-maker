@@ -11,6 +11,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -260,6 +261,19 @@ class PublishTests(unittest.TestCase):
         self.assertIn("✔ go : v9.1.0-beta.2 is in", done.stdout)
         self.assertIn("── php : would push", done.stdout)
         self.assertNotIn("clone", (self.release.seen / "git-calls").read_text())
+
+    def test_a_signed_bundle_is_seen_as_signed(self):
+        done = self.release.pack("--version=9.1.0", "--languages=kotlin", AM_TEST_SIGNED="1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        # A signature first, then a list too long for a pipe : the check must not stop reading at its first match.
+        bundle = next((self.release.out / "clients" / "maven").glob("*-bundle.zip"))
+        with zipfile.ZipFile(bundle, "w") as zipped:
+            zipped.writestr("a.jar.asc", "")
+            for number in range(5000):
+                zipped.writestr(f"filler/{number:05}.txt", "")
+        done = self.publish("--dry-run", "--only=maven")
+        self.assertNotIn("not signed", done.stderr)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_only_the_registries_asked_for(self):
         done = self.publish("--dry-run", "--only=go")

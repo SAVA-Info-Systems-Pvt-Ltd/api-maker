@@ -172,7 +172,7 @@ pack_kotlin() {
     mkdir -p "${dest}/maven"
     zip="${dest}/maven/${artifact}-${version}-bundle.zip"
     (cd "${clients}/kotlin/build/bundle" && zip -qr "${zip}" .) || return 1
-    if ! (cd "${clients}/kotlin/build/bundle" && find . -name '*.asc' | grep -q .); then
+    if ! (cd "${clients}/kotlin/build/bundle" && find . -name '*.asc' | grep . >/dev/null); then
         echo "$(name_of kotlin), unsigned : Maven Central refuses it (ORG_GRADLE_PROJECT_signingKey, then pack again)"
         return 0
     fi
@@ -356,7 +356,7 @@ if wanted maven kotlin; then
         fail maven "no bundle in ${clients}/maven"
     elif [ "${dry}" = 0 ] && curl -fsS -o /dev/null "${pom}" 2>/dev/null; then
         echo "✔ Maven Central : ${group}:${artifact}:${version} is published already"
-    elif ! unzip -l "${bundle}" | grep -q '\.asc$'; then
+    elif ! unzip -l "${bundle}" | grep '\.asc$' >/dev/null; then
         fail maven "the bundle is not signed : Maven Central refuses it (ORG_GRADLE_PROJECT_signingKey and ORG_GRADLE_PROJECT_signingPassword, then pack the clients again)"
     elif [ "${dry}" = 1 ]; then
         unzip -l "${bundle}" | tail -n +4 | sed '$d' | sed '$d'
