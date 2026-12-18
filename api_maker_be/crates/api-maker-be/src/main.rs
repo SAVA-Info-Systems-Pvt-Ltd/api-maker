@@ -254,6 +254,9 @@ fn start_again(listeners: &[(u16, std::net::TcpListener)]) {
             become_program(&previous);
         }
     }
+    // Elsewhere the service manager starts the program again : the sockets close with this process.
+    #[cfg(not(unix))]
+    let _ = listeners;
     std::process::exit(1);
 }
 

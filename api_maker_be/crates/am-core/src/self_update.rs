@@ -1622,12 +1622,20 @@ fn version_said(version: &str, success: bool, stdout: &str, stderr: &str, code: 
 fn switch_current(current: &Path, target: &Path) -> Result<(), String> {
     let next = current.with_file_name("current.next");
     let _ = std::fs::remove_file(&next);
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(target, &next)
-        .map_err(|error| format!("{} could not be made : {error}", next.display()))?;
-    #[cfg(not(unix))]
-    return Err(format!("{} can not point at {} here", current.display(), target.display()));
+    link(current, target, &next)?;
     std::fs::rename(&next, current).map_err(|error| format!("{} could not be moved : {error}", current.display()))
+}
+
+/// `next` made a link to `target`, which [`switch_current`] renames into `current`.
+#[cfg(unix)]
+fn link(_current: &Path, target: &Path, next: &Path) -> Result<(), String> {
+    std::os::unix::fs::symlink(target, next).map_err(|error| format!("{} could not be made : {error}", next.display()))
+}
+
+/// No link is made here : `current` can not point at another folder.
+#[cfg(not(unix))]
+fn link(current: &Path, target: &Path, _next: &Path) -> Result<(), String> {
+    Err(format!("{} can not point at {} here", current.display(), target.display()))
 }
 
 /// Removes the oldest versions : the newest [`KEEP_RELEASES`] stay, and so do `keep`. How many went.
@@ -1718,7 +1726,8 @@ mod tar {
     pub(super) struct Entry {
         /// Its path in the archive.
         pub(super) path: String,
-        /// Its mode (`0o755`).
+        /// Its mode (`0o755`) : what a file unpacked keeps (Unix alone).
+        #[cfg_attr(not(unix), allow(dead_code))]
         pub(super) mode: u32,
         /// What it is.
         pub(super) kind: Kind,

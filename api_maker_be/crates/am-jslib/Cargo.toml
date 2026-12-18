@@ -20,8 +20,10 @@ hex = { workspace = true }
 # What the engine of lean code knows by a number (the forms of requests, the pieces of a run) is found by a hash.
 foldhash = { workspace = true }
 parking_lot = { workspace = true }
+
 # How long the thread of a run of lean code ran : a run which waited for a processor is not taken for code which does
-# not end.
+# not end. Unix alone : elsewhere the system does not say it (lean.rs thread_ran_micros).
+[target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["time"] }
 
 [lints]

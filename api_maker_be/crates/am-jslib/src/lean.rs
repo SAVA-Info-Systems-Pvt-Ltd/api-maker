@@ -395,6 +395,7 @@ pub fn thread_ran_micros() -> Option<u64> {
     Some(seconds.saturating_mul(1_000_000).saturating_add(nanos / 1_000))
 }
 
+/// How long this thread ran so far : `None`, the system does not say it here.
 #[cfg(not(unix))]
 pub fn thread_ran_micros() -> Option<u64> {
     None
