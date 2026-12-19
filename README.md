@@ -63,7 +63,7 @@ Build, test, secure and deploy it all from the **admin panel**.
     </td>
     <td width="33%" valign="top">
       <h3>Proven, not promised</h3>
-      A Supabase app with 143 tests gives the same answers on API Maker as on Supabase, on macOS and Linux.
+      A Supabase app with 191 tests gives the same answers on API Maker as on Supabase, on macOS, Linux and Windows.
     </td>
   </tr>
   <tr>
@@ -242,16 +242,19 @@ The full table, with every state: [Compatibility](https://docs.apimaker.dev/v4/d
 
 ## How the compatibility is proven
 
-**TeamBoard** is a Supabase app made for this test. It uses most of Supabase: 12 tables, 26 SQL functions, 40
+**TeamBoard** is a Supabase app made for this test. It uses most of Supabase: 14 tables, 26 SQL functions, 44
 policies, 4 triggers, 2 views, a second schema, 6 Edge Functions, 2 cron jobs, a database webhook, Vault secrets and
-two buckets.
+three buckets.
 
-1. Its **143 tests** ran against Supabase itself, and each answer was kept.
+1. Its **191 tests** ran against Supabase itself, and the answers were kept.
 2. Supabase was stopped. The same tests ran on API Maker, with the same code.
-3. The answers are the same, on macOS and on Linux (Ubuntu 24.04, ARM64).
+3. The answers are the same on a Mac, on a Linux server (Ubuntu 24.04, x64) and on Windows 11.
 
-The import of the same app names **166 of 166 objects** as working as on Supabase. On your own project, **shadow
+The import of the same app names **178 of 178 objects** as working as on Supabase. On your own project, **shadow
 mode** sends each read to both backends and lists every answer that differs.
+
+A real project, too: **[Midday](https://apimaker.dev/supabase-compatible-projects/midday)**, the open source finance app
+built on Supabase, runs on API Maker with one line changed, and its 1,389 tests pass.
 
 ## What is not there yet
 
@@ -496,7 +499,7 @@ what is not.
 <summary><strong>Is it a drop-in replacement for Supabase?</strong></summary>
 
 For an app that uses Supabase's APIs, yes. The app keeps `supabase-js`, changes one import (or none) and keeps its
-`.env`. A Supabase app that uses most of Supabase passes its 143 tests on API Maker with the answers Supabase gave.
+`.env`. A Supabase app that uses most of Supabase passes its 191 tests on API Maker with the answers Supabase gave.
 
 </details>
 

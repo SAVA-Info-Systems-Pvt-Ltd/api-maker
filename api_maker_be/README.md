@@ -6,10 +6,10 @@
     </picture>
   </a>
 
-  <h1>API Maker® Engine</h1>
+  <h1>API Maker® Engine: the open source Supabase alternative, written in Rust</h1>
 
   <p>
-    <strong>The backend engine for the AI era: free and open source.</strong><br/>
+    <strong>The backend engine for the AI era: free, open source and self-hosted.</strong><br/>
     REST APIs for every table of your databases, your own APIs in TypeScript or JavaScript, and the Supabase APIs, in one self-contained program written in Rust.
   </p>
 
@@ -35,8 +35,8 @@
 
 ---
 
-This folder is the **engine of [API Maker®](https://apimaker.dev)**: the server that answers every API, runs your code
-and serves the admin panel. Point it at a database and every table gets secure REST APIs at once: find, insert,
+This folder is the **engine of [API Maker®](https://apimaker.dev)**, an open source backend written in Rust and a drop-in
+replacement for Supabase: the server that answers every API, runs your code and serves the admin panel. Point it at a database and every table gets secure REST APIs at once: find, insert,
 update, delete, bulk writes, streams and deep populate. Write the logic the generated APIs do not cover as custom APIs,
 hooks, events and schedulers, in TypeScript or JavaScript.
 

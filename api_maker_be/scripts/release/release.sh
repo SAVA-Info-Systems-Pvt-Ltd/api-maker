@@ -708,7 +708,8 @@ main_package() {
     "homepage": "https://apimaker.dev",
     "repository": {
         "type": "git",
-        "url": "git+https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker.git"
+        "url": "git+https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker.git",
+        "directory": "api_maker_be"
     },
     "bugs": {
         "url": "https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker/issues"
