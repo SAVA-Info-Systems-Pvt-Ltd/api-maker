@@ -22,6 +22,7 @@ image.
 
 - Website : <https://apimaker.dev>
 - Docs : <https://docs.apimaker.dev>
+- Source code : <https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker>
 
 ## Quick start
 
@@ -132,5 +133,4 @@ docker logs -f api-maker                    # what API Maker says
 
 ## License
 
-API Maker is licensed under the Apache License, Version 2.0. API Maker® is a trademark of SAVA INFO
-SYSTEMS PRIVATE LIMITED.
+API Maker is licensed under the Apache License, Version 2.0. API Maker® is a trademark of SAVA INFO SYSTEMS PRIVATE LIMITED.
