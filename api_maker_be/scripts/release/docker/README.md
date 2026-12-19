@@ -1,9 +1,12 @@
 # API Maker
 
-**The backend engine for the AI era : free and open source (Apache License 2.0).**
+**The open source Supabase alternative, written in Rust : a self-hosted backend, free under the Apache License 2.0.**
 
-Connect your database and API Maker makes every API for it. You, or your AI, write only the business logic, in
-JavaScript or TypeScript. API Maker builds, guards and runs the rest.
+API Maker answers the APIs of Supabase (`/rest/v1`, `/auth/v1`, `/storage/v1`, `/realtime/v1`, `/functions/v1` and
+`/graphql/v1`) on your own server, so an app keeps `supabase-js` and changes one import.
+
+It is also a backend engine of its own. Connect your database and API Maker makes every API for it. You, or your AI,
+write only the business logic, in JavaScript or TypeScript. API Maker builds, guards and runs the rest.
 
 It is one program, written in Rust. The APIs, the web sockets, the schedulers and the admin panel all run in this one
 image.

@@ -188,7 +188,7 @@ else
     # The image of each processor is the one release.sh built (its layers from docker/cache) ; the SBOM and the
     # provenance are made now, next to them in the index.
     "${build[@]}" "${tag_options[@]}" --sbom=true --provenance=mode=max \
-        --annotation "index:org.opencontainers.image.description=API Maker v4 : the backend engine for the AI era." \
+        --annotation "index:org.opencontainers.image.description=API Maker : the open source Supabase alternative, written in Rust." \
         --metadata-file "$work/push.json" --output "type=image,push=true,rewrite-timestamp=true" "$here"
     echo "✔ pushed : $(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("containerimage.digest", ""))' "$work/push.json")"
 fi
@@ -199,7 +199,7 @@ if [ "$readme" = 1 ]; then
     [ -n "${DOCKERHUB_TOKEN:-}" ] || fail "--readme : DOCKERHUB_TOKEN (and DOCKERHUB_USERNAME) are needed for the API of Docker Hub"
     # shellcheck disable=SC2154 # (hub_status : set by hub_call of docker/hub.sh)
     hub_login "${DOCKERHUB_USERNAME:-$namespace}" "$DOCKERHUB_TOKEN" || fail "Docker Hub refused the token (HTTP $hub_status)"
-    short="API Maker v4 : the backend engine for the AI era. Connect a database, get every API, add your logic."
+    short="Open source Supabase alternative in Rust : self-hosted backend, plus REST APIs for your databases"
     full="$(cat "$here/docker/README.md")"
     hub_call PATCH "/v2/repositories/$namespace/$name/" \
         "{\"description\": $(hub_text "${short:0:100}"), \"full_description\": $(hub_text "$full")}"

@@ -72,13 +72,13 @@ ENV PATH="${PATH}:/opt/api-maker" \
     AM_DOCKER_IMAGE="${REPOSITORY}:${VERSION}"
 
 LABEL org.opencontainers.image.title="API Maker" \
-      org.opencontainers.image.description="API Maker : the backend engine for the AI era. Connect a database, get every API, add your logic." \
+      org.opencontainers.image.description="API Maker : the open source Supabase alternative, written in Rust. A self-hosted backend, plus REST APIs for your databases." \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.created="${CREATED}" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.url="https://apimaker.dev" \
       org.opencontainers.image.documentation="https://docs.apimaker.dev/v4/docs/getting-started/install-with-docker.html" \
-      org.opencontainers.image.source="https://hub.docker.com/r/savainfosystems/api-maker" \
+      org.opencontainers.image.source="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker" \
       org.opencontainers.image.vendor="SAVA INFO SYSTEMS PRIVATE LIMITED" \
       org.opencontainers.image.authors="SAVA Info Systems Pvt. Ltd. <savainfosystems4@gmail.com>" \
       org.opencontainers.image.licenses="Apache-2.0" \
