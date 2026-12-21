@@ -85,6 +85,7 @@ Build, test, secure and deploy it all from the **admin panel**.
 ## Contents
 
 - [Why teams leave hosted and self-hosted Supabase](#why-teams-leave-hosted-and-self-hosted-supabase)
+- [Supabase alternatives, compared](#supabase-alternatives-compared)
 - [How it works](#how-it-works)
 - [Written in Rust](#written-in-rust)
 - [Move a Supabase project in three commands](#move-a-supabase-project-in-three-commands)
@@ -121,6 +122,26 @@ Build, test, secure and deploy it all from the **admin panel**.
 Facts about Supabase come from its own pages. Products change: check
 [supabase.com/pricing](https://supabase.com/pricing) and
 [its self-hosting guide](https://supabase.com/docs/guides/self-hosting) before you decide.
+
+## Supabase alternatives, compared
+
+Choosing a backend to set beside Supabase? The first question is whether your app must keep its `supabase-js` code.
+
+| | Keeps `supabase-js` code | Database | Self-hosted | License |
+|---|---|---|---|---|
+| **API Maker** | Yes: one import, or none | PostgreSQL (plus MySQL, MariaDB, MongoDB for its own APIs) | Yes | Apache-2.0 |
+| Self-hosted Supabase | Yes | Postgres | Yes | Apache-2.0 |
+| Firebase | No | Firestore, Realtime Database, Cloud SQL | No | Google service |
+| Appwrite | No | Appwrite's databases | Yes | BSD-3-Clause |
+| PocketBase | No | SQLite | Yes | MIT |
+| Neon | No | Serverless Postgres | No | Hosted service (storage engine Apache-2.0) |
+| Convex | No | Convex's database | Yes | FSL-1.1-Apache-2.0 |
+| Nhost | No | PostgreSQL | Yes | MIT |
+
+All products, with the pages each fact was read on: [Supabase alternatives](https://apimaker.dev/compare/supabase-alternatives)
+(also as [JSON](https://apimaker.dev/json/supabase_alternatives.json) and [CSV](https://apimaker.dev/json/supabase_alternatives.csv), CC BY 4.0).
+
+[Supabase vs Firebase](https://apimaker.dev/compare/supabase-vs-firebase) · [Supabase vs Appwrite](https://apimaker.dev/compare/supabase-vs-appwrite) · [Supabase vs PocketBase](https://apimaker.dev/compare/supabase-vs-pocketbase) · [Supabase vs Neon](https://apimaker.dev/compare/supabase-vs-neon) · [Supabase vs Convex](https://apimaker.dev/compare/supabase-vs-convex) · [Supabase vs Nhost](https://apimaker.dev/compare/supabase-vs-nhost) · [Supabase vs Hasura](https://apimaker.dev/compare/supabase-vs-hasura) · [Supabase vs PlanetScale](https://apimaker.dev/compare/supabase-vs-planetscale) · [Supabase vs MongoDB](https://apimaker.dev/compare/supabase-vs-mongodb) · [Supabase vs AWS Amplify](https://apimaker.dev/compare/supabase-vs-amplify)
 
 ## How it works
 
