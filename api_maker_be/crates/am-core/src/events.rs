@@ -437,6 +437,7 @@ mod tests {
         let answer: String = redis::cmd("PING").query_async(&mut again).await.expect("Redis answers");
         assert_eq!(answer, "PONG");
     }
+
     /// What the processes of an installation hear of one publisher.
     struct Heard {
         messages: redis::aio::PubSubStream,

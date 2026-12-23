@@ -8,6 +8,7 @@ use bson::{Document, doc};
 use super::races_tests::{Caller, made, unseen};
 use super::tests::{ASHA, Shop};
 use super::*;
+use crate::cache::gate::Gate;
 use crate::instance::kept_sources_tests::Sources;
 use crate::request::Internals;
 
@@ -37,19 +38,25 @@ impl<'a> Asking<'a> {
         answers
     }
 
+    /// Changes every row behind the back of API Maker. (Another value each time : what was there before, or what a change writes,
+    /// can be one of these.)
+    async fn change_unseen(&self) {
+        let name = uuid::Uuid::new_v4().simple();
+        let changes: Vec<String> =
+            self.tables.iter().map(|table| format!("UPDATE {table} SET name = 'unseen {name}'")).collect();
+        unseen(self.shop, &changes.join(";\n")).await;
+    }
+
     async fn forget(&self) {
         self.shop.app.answers.remove(&format!("AM:temp:user:{}:*", self.shop.account.to_hex())).await;
     }
 
     /// The answers a change took, which are what the database holds then. The others are the ones which were kept before.
     async fn gone(&self, says: &str, change: impl Future<Output = ()>) -> Vec<String> {
+        self.change_unseen().await;
         self.forget().await;
         let first = self.all().await;
-        // (Another value each time : what was there before can be one of these.)
-        let unseen_so = format!("unseen {}", uuid::Uuid::new_v4().simple());
-        let changes: Vec<String> =
-            self.tables.iter().map(|table| format!("UPDATE {table} SET name = '{unseen_so}'")).collect();
-        unseen(self.shop, &changes.join(";\n")).await;
+        self.change_unseen().await;
         assert_eq!(self.all().await, first, "{says} : every answer is kept");
         change.await;
         let next = self.all().await;
@@ -235,6 +242,8 @@ async fn the_users_of_tokens_are_read_again_once_an_endpoint_reaches_their_table
             let settings = app.meta.database().collection::<Document>(collection::INSTANCE_API_SETTINGS);
             settings.delete_many(doc! { "user": shop.account }).await.expect("removed");
             app.meta.cache().invalidate(collection::INSTANCE_API_SETTINGS);
+            // (It is known that nobody asks for any table : what is read from one is told all the same.)
+            app.answers.go_by_what_is_known_for(Duration::from_secs(3));
         }
         let write = async || drop(shop.rest("PATCH", "notes?id=eq.1", None, r#"{"body":"new"}"#).await);
         for (method, target, body, wanted) in writes {
@@ -367,7 +376,7 @@ async fn a_mutation_of_graphql_drops_what_it_wrote_and_a_query_nothing() {
     shop.is_known().await;
     let query = async |text: &str| {
         // (The catalog of a table another test drops at that moment fails a query of pg_graphql.)
-        for _ in 0..5 {
+        for _ in 0..20 {
             let asked = super::super::graphql::as_rpc(&super::super::Asked {
                 method: "POST".to_owned(),
                 path: super::super::graphql::PATH.to_owned(),
@@ -408,8 +417,14 @@ async fn a_mutation_of_graphql_drops_what_it_wrote_and_a_query_nothing() {
     }
     assert_eq!(gone, wanted);
     assert_eq!(counted.1, counted.0, "PostgreSQL is asked what was written");
-    let query = async { counted = Box::pin(shop.counted_by(query(&read))).await };
-    let gone = Box::pin(asking.gone("a query", query)).await;
+    for _ in 0..10 {
+        let query = async { counted = Box::pin(shop.counted_by(query(&read))).await };
+        gone = Box::pin(asking.gone("a query", query)).await;
+        if gone.is_empty() {
+            break;
+        }
+        shop.is_known().await;
+    }
     assert!(gone.is_empty(), "{gone:?}");
     assert_eq!(counted.1, 0, "nobody asks what a query wrote");
     // (The tables stay : one which goes fails the queries of the tests beside this one.)
@@ -485,18 +500,11 @@ async fn what_is_kept_once_a_transaction_began_goes_with_it_too() {
     let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
     let Some(shop) = Shop::open("kept_meanwhile").await else { return };
     let notes = shop.table("notes");
-    // Nothing is kept of anything.
-    let stored = shop.app.meta.database().collection::<Document>(collection::INSTANCE_API_SETTINGS);
-    let of_account = doc! { "user": shop.account };
-    stored.delete_many(of_account.clone()).await.expect("removed");
-    let apis = shop.app.meta.database().collection::<Document>(collection::CUSTOM_APIS);
-    apis.delete_many(of_account).await.expect("removed");
-    for name in [collection::INSTANCE_API_SETTINGS, collection::CUSTOM_APIS] {
-        shop.app.meta.cache().invalidate(name);
-    }
+    shop.keep_nothing().await;
     let update = format!("UPDATE {notes} SET body = 'new'");
+    assert_eq!(shop.are_worked_out().await, (true, false));
     let watch = watch(&shop.context, vec![&update]).await.expect("a server");
-    assert!(watch.foreseen.iter().all(Option::is_none), "nothing is kept");
+    assert!(watch.at_places.is_none(), "nothing is kept");
     shop.keep_everything().await;
     let secret = Caller::secret(&shop);
     let first = secret.rows(&notes).await;
@@ -505,6 +513,304 @@ async fn what_is_kept_once_a_transaction_began_goes_with_it_too() {
     watch.tell(true).await;
     assert_ne!(secret.rows(&notes).await, first, "what the transaction wrote");
     shop.close().await;
+}
+
+/// As long as the account of a project keeps nothing, a transaction of an endpoint asks whether that is still so, and no more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_is_worked_out_for_an_account_which_keeps_nothing() {
+    let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
+    let Some(shop) = Shop::open("kept_nothing").await else { return };
+    let cache = shop.app.meta.cache();
+    let notes = shop.table("notes");
+    let update = format!("UPDATE {notes} SET body = 'new'");
+    let writes = async |body: &str| {
+        let body = format!(r#"{{"body":"{body}"}}"#);
+        assert_eq!(shop.rest("PATCH", "notes?id=eq.1", None, &body).await.status, 204);
+    };
+    assert_eq!(shop.are_worked_out().await, (true, true), "the answers of the tables are kept");
+    shop.keep_nothing().await;
+    assert_eq!(shop.are_worked_out().await, (true, false), "nobody knew that, now it is known");
+    writes("one").await;
+    assert_eq!(shop.are_worked_out().await, (false, false), "a write changes nothing of it");
+    // Whatever it follows from can say another thing once it changed.
+    for collection in written::READ_FROM {
+        cache.invalidate(collection);
+        assert_eq!(shop.are_worked_out().await, (true, false), "{collection}");
+    }
+    shop.context.kept_answers.clear();
+    assert_eq!(shop.are_worked_out().await, (true, false), "where the database is");
+    cache.invalidate(collection::DEPLOYMENT_HOOKS);
+    assert_eq!(shop.are_worked_out().await, (false, false), "it does not follow from these");
+    // The changes of the other processes can not be heard : what was found may be old.
+    cache.set_enabled(false);
+    assert_eq!(shop.are_worked_out().await, (true, true));
+    cache.set_enabled(true);
+    assert_eq!(shop.are_worked_out().await, (true, false));
+    // Something is kept from a moment on : it goes with the next write.
+    shop.keep_everything().await;
+    let secret = Caller::secret(&shop);
+    let first = secret.rows(&notes).await;
+    unseen(&shop, &update).await;
+    assert_eq!(secret.rows(&notes).await, first, "kept");
+    writes("two").await;
+    assert_ne!(secret.rows(&notes).await, first);
+    assert_eq!(shop.are_worked_out().await, (true, true));
+    shop.close().await;
+}
+
+/// The endpoints send the same statements again and again : what they make old is worked out once in a while, and anew when
+/// anything it follows from is another.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_was_found_for_a_statement_is_good_for_a_moment() {
+    let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
+    let Some(shop) = Shop::open("kept_remembered").await else { return };
+    let cache = shop.app.meta.cache();
+    let update = format!("UPDATE {} SET body = 'new'", shop.table("notes"));
+    // (How the tables hang together is read beside the requests, and again once something changed : nothing of a statement is
+    // remembered before that is known.)
+    let is_remembered = async || {
+        let begins = Instant::now();
+        while shop.is_worked_out(&update).await {
+            assert!(begins.elapsed() < Duration::from_secs(30), "it is remembered");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    is_remembered().await;
+    assert_eq!(shop.are_worked_out().await, (true, true), "other statements");
+    for collection in written::READ_FROM {
+        cache.invalidate(collection);
+        assert!(shop.is_worked_out(&update).await, "{collection}");
+        is_remembered().await;
+    }
+    shop.context.kept_answers.clear();
+    assert!(shop.is_worked_out(&update).await, "where the database is");
+    is_remembered().await;
+    // Nobody knows how the tables hang together : it is asked each time until it is known.
+    shop.app.links.start_anew();
+    assert_eq!((shop.is_worked_out(&update).await, shop.is_worked_out(&update).await), (true, true));
+    is_remembered().await;
+    // What is due by the time alone.
+    tokio::time::sleep(SOON).await;
+    assert!(shop.is_worked_out(&update).await, "a second later");
+    is_remembered().await;
+    // The changes of the other processes can not be heard : what was found may be old.
+    cache.set_enabled(false);
+    assert_eq!((shop.is_worked_out(&update).await, shop.is_worked_out(&update).await), (true, true));
+    cache.set_enabled(true);
+    is_remembered().await;
+    shop.close().await;
+}
+
+/// A write of an endpoint goes to Redis once when somebody can have an answer which is old by it, and else not at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_of_an_endpoint_goes_to_redis_only_for_what_can_be_old() {
+    let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
+    let Ok(redis) = std::env::var("AM_TEST_REDIS") else { return };
+    let gate = Gate::to(&redis, "AM:temp:user:nobody").await;
+    let nodes = gate.as_a_variable();
+    let more = [("am__redisExternal", nodes.as_str())];
+    let Some(shop) = Shop::open_with("kept_rest_trips", &more).await else { return };
+    let s = shop.schema.as_str();
+    let script = format!(
+        "CREATE TABLE {s}.apart (id int PRIMARY KEY, body text);
+         INSERT INTO {s}.apart VALUES (1, 'one');
+         GRANT ALL ON {s}.apart TO service_role"
+    );
+    made(&shop, &script).await;
+    let mut of_apart = shop.settings(&shop.table("apart"));
+    of_apart.insert("enableCaching", false);
+    shop.store(collection::INSTANCE_API_SETTINGS, vec![of_apart]).await;
+    shop.is_known().await;
+    shop.app.answers.go_by_what_is_known_for(Duration::from_secs(3));
+    let secret = Caller::secret(&shop);
+    let (notes, apart) = (shop.table("notes"), shop.table("apart"));
+    let ask = async |what: &str| {
+        let (method, target, body) = match what {
+            "the answers of the notes" => return drop(secret.rows(&notes).await),
+            "the answers of what is not kept" => return drop(secret.rows(&apart).await),
+            "a note is written" => ("PATCH", "notes?id=eq.1", r#"{"body":"new"}"#),
+            "no note is written" => ("PATCH", "notes?id=eq.99", r#"{"body":"new"}"#),
+            "the notes are read" => ("GET", "notes", ""),
+            "a function reads the notes" => ("POST", "rpc/count_notes", "{}"),
+            "what is not kept is written" => ("PATCH", "apart?id=eq.1", r#"{"body":"new"}"#),
+            other => panic!("{other}"),
+        };
+        let reply = shop.rest(method, target, None, body).await;
+        assert!(reply.status < 300, "{what} : {} : {}", reply.status, String::from_utf8_lossy(&reply.body));
+        shop.app.background.wait_for_all().await;
+    };
+    // (Which tables somebody asks for is read again now and then, beside a write.)
+    let trips_of = async |what: &str| {
+        let (mut trips, ()) = gate.trips_of(ask(what)).await;
+        trips.retain(|commands| commands.iter().any(|command| command != "HGET"));
+        trips
+    };
+    let begins = Instant::now();
+    while !trips_of("what is not kept is written").await.is_empty() {
+        assert!(begins.elapsed() < Duration::from_secs(30), "it is known who asks for which tables");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let requests: [(&str, usize); 13] = [
+        ("the answers of the notes", 2),
+        ("the answers of the notes", 1),
+        ("the notes are read", 0),
+        ("no note is written", 0),
+        ("a function reads the notes", 0),
+        ("what is not kept is written", 0),
+        ("the answers of the notes", 1),
+        ("a note is written", 1),
+        ("the answers of the notes", 2),
+        ("a note is written", 1),
+        ("the answers of what is not kept", 0),
+        ("what is not kept is written", 0),
+        ("what is not kept is written", 0),
+    ];
+    let mut wrong = Vec::new();
+    // (Everything goes when anybody makes a table in the database meanwhile, and the tests beside this one do.)
+    for _ in 0..10 {
+        wrong.clear();
+        shop.is_known().await;
+        ask("a note is written").await;
+        for (n, (what, wanted)) in requests.into_iter().enumerate() {
+            let trips = trips_of(what).await;
+            if trips.len() != wanted {
+                wrong.push(format!("{n} : {what} : {trips:?}, not {wanted}"));
+            }
+        }
+        if wrong.is_empty() {
+            break;
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    shop.close().await;
+}
+
+/// Without a Redis no answer is kept : nothing is looked for, and PostgreSQL is not asked which rows a function wrote.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn where_no_answer_can_be_kept_nothing_is_looked_for() {
+    let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
+    for (name, nodes, can_keep) in [("kept_no_redis", Some("{ nodes: [] }"), false), ("kept_with_redis", None, true)] {
+        let more: Vec<(&str, &str)> = nodes.map(|nodes| ("am__redisExternal", nodes)).into_iter().collect();
+        let Some(shop) = Shop::open_with(name, &more).await else { return };
+        shop.keep_everything().await;
+        let s = shop.schema.as_str();
+        let script = format!(
+            "CREATE FUNCTION {s}.empties(what text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS
+               $$ BEGIN EXECUTE format('TRUNCATE {s}.%I', what); END $$;
+             GRANT EXECUTE ON FUNCTION {s}.empties TO service_role"
+        );
+        made(&shop, &script).await;
+        shop.is_known().await;
+        assert_eq!(State::of(&shop.app, &shop.context).can_keep, can_keep, "{name}");
+        let update = format!("UPDATE {} SET body = 'new'", shop.table("notes"));
+        let watch = watch(&shop.context, vec![&update]).await.expect("a server");
+        assert_eq!(watch.at_places.is_some(), can_keep, "{name}");
+        // (How the tables hang together is read again when a test beside this one makes one.)
+        let mut counted = (0, 0);
+        for _ in 0..10 {
+            shop.is_known().await;
+            let call = shop.rest("POST", "rpc/empties", None, r#"{"what":"log"}"#);
+            counted = Box::pin(shop.counted_by(async { assert_eq!(call.await.status, 204, "{name}") })).await;
+            if counted == (1, usize::from(can_keep)) {
+                break;
+            }
+        }
+        assert_eq!(counted, (1, usize::from(can_keep)), "{name}");
+        shop.close().await;
+    }
+}
+
+/// The account gets an instance which reaches the database of the project while somebody looks where that is : what was found
+/// before it says nothing of what is there from then on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_instance_which_is_made_while_one_looks_is_found() {
+    let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
+    let Some(shop) = Shop::open("kept_instance_meanwhile").await else { return };
+    shop.keep_everything().await;
+    let notes = shop.table("notes");
+    let update = format!("UPDATE {notes} SET body = 'new'");
+    let (app, account) = (Arc::clone(&shop.app), shop.account);
+    let is_there = move |active: bool| {
+        let app = Arc::clone(&app);
+        async move {
+            let stored = app.meta.database().collection::<Document>(collection::INSTANCES);
+            let changed = doc! { "$set": { "active": active } };
+            stored.update_many(doc! { "user": account }, changed).await.expect("changed");
+            app.meta.cache().invalidate(collection::INSTANCES);
+        }
+    };
+    is_there(false).await;
+    assert_eq!(shop.are_worked_out().await, (true, false), "no API of the account reaches the database");
+    shop.app.meta.cache().invalidate(collection::INSTANCES);
+    shop.once_the_places_were_read(is_there(true));
+    assert_eq!((shop.is_worked_out(&update).await, shop.is_worked_out(&update).await), (true, true));
+    let secret = Caller::secret(&shop);
+    let first = secret.rows(&notes).await;
+    let reply = shop.rest("PATCH", "notes?id=eq.1", None, r#"{"body":"seen"}"#).await;
+    assert_eq!(reply.status, 204);
+    assert_ne!(secret.rows(&notes).await, first);
+    shop.close().await;
+}
+
+/// What PostgreSQL counted for a transaction is what it wrote, also when the settings changed since it began and its statement is
+/// looked at once more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_was_counted_counts_when_the_statement_is_looked_at_again() {
+    let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
+    let Some(shop) = Shop::open("kept_counted").await else { return };
+    let s = shop.schema.as_str();
+    let script = format!(
+        "CREATE TABLE {s}.first (id int PRIMARY KEY, name text);
+         CREATE TABLE {s}.second (id int PRIMARY KEY, name text);
+         CREATE FUNCTION {s}.renames(what text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS
+           $$ BEGIN EXECUTE format('UPDATE {s}.%I SET name = ''new''', what); END $$;
+         INSERT INTO {s}.first VALUES (1, 'one');
+         INSERT INTO {s}.second VALUES (1, 'one');
+         GRANT ALL ON ALL TABLES IN SCHEMA {s} TO authenticated, service_role"
+    );
+    made(&shop, &script).await;
+    shop.keep_everything().await;
+    let asking = Asking::new(&shop, &["first", "second"], &["first", "second"]);
+    asking.all().await;
+    let call = format!("SELECT {s}.renames('first')");
+    let mut gone = Vec::new();
+    // (Everything goes when anybody makes a table in the database meanwhile, and the tests beside this one do.)
+    for _ in 0..10 {
+        shop.is_known().await;
+        let change = async {
+            let mut watch = watch(&shop.context, vec![&call]).await.expect("a server");
+            let mut statements: Vec<(&str, &[Option<String>])> = vec![(call.as_str(), &[])];
+            watch.around(&mut statements);
+            assert_eq!(statements.len(), 3, "it is counted");
+            let pool = shop.context.pool().expect("the pool of the project");
+            let opened = crate::engine::postgres::Transaction::open(pool, "BEGIN").await;
+            let mut transaction = opened.unwrap_or_else(|thrown| panic!("{thrown:?}"));
+            let mut found = transaction.run(&statements, true).await.unwrap_or_else(|failed| panic!("{failed:?}"));
+            watch.count(&mut found);
+            assert_eq!(found.len(), 1, "what the statement gave");
+            shop.app.meta.cache().invalidate(collection::INSTANCE_API_SETTINGS);
+            watch.tell(true).await;
+        };
+        gone = Box::pin(asking.gone("a function", change)).await;
+        if gone == ["first"] {
+            break;
+        }
+    }
+    assert_eq!(gone, ["first"]);
+    shop.close().await;
+}
+
+/// The future of a request is moved with all it can ever hold : what looks at statements is no part of it.
+#[test]
+fn what_looks_at_statements_makes_no_request_larger() {
+    fn size_of<A, F: Future>(_: impl Fn(A) -> F) -> usize {
+        std::mem::size_of::<F>()
+    }
+    let watching = size_of(|(context, texts): (&'static Context, Vec<&'static str>)| watch(context, texts));
+    let telling = size_of(|(watch, wrote): (Watch<'static>, bool)| watch.tell(wrote));
+    assert!(watching <= 200 && telling <= 400, "{watching} and {telling} bytes");
+    assert!(std::mem::size_of::<Watch<'_>>() <= 120, "{} bytes", std::mem::size_of::<Watch<'_>>());
 }
 
 /// Where the project's database is for the account of the project, whatever its instances call it.

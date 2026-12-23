@@ -495,6 +495,40 @@ async fn an_answer_is_none_once_settings_or_an_instance_are_saved() {
     assert!(wrong.is_empty(), "{} : {wrong:#?}", wrong.len());
 }
 
+/// What nobody is given any more leaves Redis with the save it ended by : the answers of a table, of every table of a database,
+/// of an instance. The other ones stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn answers_nobody_is_given_any_more_leave_redis_with_the_save() {
+    const TABLES: [&str; 2] = ["orders", "notes"];
+    let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
+    let Some(shop) = Shop::open_with("kept_swept", Keeping::TheDatabase, &[]).await else { return };
+    let account = shop.account.to_hex();
+    let in_redis = async || {
+        let keys = shop.app.answers.listed(&format!("AM:temp:user:{account}:*")).await.expect("Redis");
+        TABLES.map(|table| keys.iter().any(|key| key.contains(&format!(":{table}:"))))
+    };
+    let of = |database: &str| doc! { "instanceName": "mongo", "databaseName": database };
+    let real = shop.rows.name();
+    let saves = [
+        ("a table", real, Model::CollectionHooks, shop.of_table("notes"), [true, false]),
+        ("a database", real, Model::DatabaseHooks, of(real), [false, false]),
+        ("an instance", real, Model::InstanceHooks, doc! { "instanceName": "mongo" }, [false, false]),
+        ("another database", real, Model::DatabaseHooks, of("another"), [true, true]),
+    ];
+    for (what, database, model, place, stays) in saves {
+        for table in TABLES {
+            let names = ("mongo", database, table);
+            shop.call_of(names, plain(K::Query), Document::new(), bson!({ "find": {} }), Document::new()).await;
+        }
+        assert_eq!(in_redis().await, [true, true], "{what} : kept");
+        let mut hooks = place;
+        hooks.extend(doc! { "active": true, "preHooks": [], "postHooks": [] });
+        shop.save(model, Operation::Create, None, hooks).await;
+        assert_eq!(in_redis().await, stays, "{what} : what stays");
+    }
+    shop.close().await;
+}
+
 /// The rights a group gives an API user of the columns of a table, and whom its groups are.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_answer_is_made_anew_once_the_rights_of_who_asks_change() {

@@ -260,6 +260,11 @@ impl Plan {
     fn is_of_sources(&self) -> bool {
         !self.tokens.is_empty()
     }
+
+    /// Whether it is the plan of statements which were foreseen also when they found rows to write, or none (`wrote`).
+    fn is_of(&self, wrote: bool) -> bool {
+        wrote || !self.goes_by_rows
+    }
 }
 
 /// What statements make old which run next ([`foresee`]).
@@ -281,6 +286,11 @@ pub(crate) async fn keeps_anything(app: &App, am: &AmData) -> bool {
 /// Whether answers of the account of a request are kept, as far as this process knows.
 pub(super) fn keeps_answers(app: &App, am: &AmData) -> bool {
     app.written.keeps(&am.common).is_some_and(|keeps| keeps.answers())
+}
+
+/// Whether nothing is kept of the account of a request which goes by the rows of tables, as far as this process knows.
+pub(crate) fn keeps_nothing(app: &App, am: &AmData) -> bool {
+    app.written.keeps(&am.common).is_some_and(|keeps| !keeps.anything())
 }
 
 /// What the account of a request keeps. `None` when nobody can say.
@@ -650,6 +660,7 @@ async fn tell_of_new_statements(app: &App, am: &AmData, homes: &[String], known:
 /// done ([`tell_of_foreseen`]). `None` : nothing which is kept.
 ///
 /// The same statements are sent again and again, with other values : what they do is worked out once.
+#[am_boxed::boxed]
 pub(crate) async fn foresee(app: &App, am: &AmData, texts: &[&str]) -> Option<Foreseen> {
     let kind = Kind::of(am.engine.name())?;
     let read = || Known::of(sql::read_any(kind, &texts.join(";\n")));
@@ -706,18 +717,27 @@ pub(crate) async fn prepare(app: &App, am: &AmData) {
     app.links.renew(app, am, &database, &keeps.named);
 }
 
+/// Whether statements which were foreseen made something old ([`tell_of_foreseen`]), as far as this process can say without asking
+/// anybody. (When it can not, they did.) The account keeps what it kept when they were foreseen.
+pub(crate) fn can_be_old_by(app: &App, foreseen: &Foreseen, wrote: bool) -> bool {
+    match foreseen {
+        Foreseen::Plan(plan) => plan.is_of(wrote) && (plan.is_of_sources() || is_asked_for(app, plan)),
+        Foreseen::Counted(_) | Foreseen::Later(_) => true,
+    }
+}
+
 /// Statements which were foreseen are done : what they made old goes. `wrote` : they changed rows, as far as somebody can say.
 pub(crate) async fn tell_of_foreseen(app: &App, am: &AmData, foreseen: &Foreseen, wrote: bool) {
-    let database = app.links.database(app, am, am.common.base_param("dbUser"));
+    let database = || app.links.database(app, am, am.common.base_param("dbUser"));
     match foreseen {
-        Foreseen::Plan(plan) if plan.goes_by_rows && !wrote => {}
+        Foreseen::Plan(plan) if !plan.is_of(wrote) => {}
         Foreseen::Plan(plan) => match keeps(app, &am.common).await {
             Some(keeps) => carry_out(app, am, &keeps, plan).await,
-            None => tell_everything(app, am, Some(&database)).await,
+            None => tell_everything(app, am, Some(&database())).await,
         },
-        Foreseen::Counted(_) => tell_everything(app, am, Some(&database)).await,
+        Foreseen::Counted(_) => tell_everything(app, am, Some(&database())).await,
         Foreseen::Later(known) => {
-            tell_of_statements(app, am, std::slice::from_ref(&database), known).await;
+            tell_of_statements(app, am, std::slice::from_ref(&database()), known).await;
         }
     }
 }
@@ -848,10 +868,20 @@ pub(crate) async fn tell_of_made(app: &App, am: &AmData, database: &str) {
 
 /// Tells what is old.
 async fn carry_out(app: &App, am: &AmData, keeps: &Keeps, plan: &Plan) {
-    let is_told = |plan: &Plan| plan.is_told || !app.answers.nobody_asks(&plan.stale);
-    if plan.is_of_sources() || (keeps.answers() && !plan.stale.is_empty() && is_told(plan)) {
+    if is_said(app, keeps, plan) {
         say(app, am, keeps, plan).await;
     }
+}
+
+/// Whether anybody has to know what a write makes old : what is read for tokens and the like goes by it, or somebody can have an
+/// answer which is old now, as far as this process knows.
+fn is_said(app: &App, keeps: &Keeps, plan: &Plan) -> bool {
+    plan.is_of_sources() || (keeps.answers() && !plan.stale.is_empty() && is_asked_for(app, plan))
+}
+
+/// Whether somebody can have an answer a write makes old, as far as this process knows.
+fn is_asked_for(app: &App, plan: &Plan) -> bool {
+    plan.is_told || !app.answers.nobody_asks(&plan.stale)
 }
 
 #[am_boxed::boxed]

@@ -36,6 +36,51 @@ fn the_connections_to_the_database_follow_the_machine_or_the_settings() {
 }
 
 #[test]
+fn a_statement_reads_the_headers_of_its_request_as_json() {
+    let headers = [
+        ("host", "example.com"),
+        ("x-text", "a \"b\" \\ / \u{1}\t\n ü 😀 </script>"),
+        ("accept", "application/json"),
+        ("accept", "text/csv"),
+        ("", ""),
+        ("x-\"name\"", "1"),
+        ("host", "other.com"),
+    ];
+    let of = |headers: &[(&str, &str)]| Asked {
+        method: "GET".to_owned(),
+        path: "/rest/v1/tasks".to_owned(),
+        query: String::new(),
+        headers: headers.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect(),
+        body: Bytes::new(),
+        remote: std::net::Ipv4Addr::LOCALHOST.into(),
+    };
+    // The first of a name counts, and they stay in their order.
+    let mut wanted = serde_json::Map::new();
+    for (name, value) in headers {
+        wanted.entry(name).or_insert_with(|| value.into());
+    }
+    assert_eq!(wanted.len(), 5);
+    assert_eq!(of(&headers).headers_json(), serde_json::Value::Object(wanted).to_string());
+    assert_eq!(of(&[]).headers_json(), "{}");
+}
+
+#[test]
+fn a_project_has_one_pool_of_connections() {
+    let of = |url: &str| {
+        let settings = format!("[project]\nname = \"p\"\n\n[db]\nurl = \"{url}\"\nmax_connections = 3\n");
+        let (app, folder) = app(&[("api_maker/config.toml", &settings)]);
+        (app, context(&folder))
+    };
+    let (_app, context) = of("postgresql://postgres@127.0.0.1:1/shop");
+    let first = context.pool().unwrap();
+    assert!(Arc::ptr_eq(&first, &context.pool().unwrap()));
+    assert_eq!(context.most_connections, 3);
+    let (_app, context) = of("postgresql://postgres@127.0.0.1:port/shop");
+    let refused = context.pool().unwrap_err();
+    assert_eq!((refused.status, refused.code.as_str()), (503, "PGRST000"));
+}
+
+#[test]
 fn the_settings_file_is_the_one_the_supabase_cli_takes() {
     let (toml, jsonc, json) =
         (("supabase/config.toml", "toml"), ("supabase/config.jsonc", "jsonc"), ("supabase/config.json", "json"));

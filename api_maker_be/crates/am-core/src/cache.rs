@@ -817,7 +817,7 @@ impl Answers {
     /// Why answers can not be kept by this backend yet, when they can not.
     #[must_use]
     pub fn unavailable(&self) -> Option<&'static str> {
-        match &self.reached.current().settings {
+        match &self.reached.current.read().settings {
             None => Some("cache settings of the root user"),
             Some(settings) if settings.nodes.len() > 1 => Some("cached answers on a Redis cluster"),
             Some(settings) if settings.nodes.is_empty() => Some("cache settings of the root user"),

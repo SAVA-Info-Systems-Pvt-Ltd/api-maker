@@ -96,11 +96,15 @@ impl Asked {
     /// The headers as a JSON object of their names in small letters (`request.headers`).
     #[must_use]
     pub fn headers_json(&self) -> String {
-        let mut object = serde_json::Map::new();
-        for (name, value) in &self.headers {
-            object.entry(name.clone()).or_insert_with(|| serde_json::Value::String(value.clone()));
+        struct First<'a>(&'a [(String, String)]);
+        impl serde::Serialize for First<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let is_first = |at: usize, name: &String| self.0[..at].iter().all(|(before, _)| before != name);
+                let all = self.0.iter().enumerate().filter(|(at, (name, _))| is_first(*at, name));
+                serializer.collect_map(all.map(|(_, (name, value))| (name, value)))
+            }
         }
-        serde_json::Value::Object(object).to_string()
+        serde_json::to_string(&First(&self.headers)).unwrap_or_default()
     }
 }
 
@@ -212,7 +216,11 @@ pub struct Context {
     pub keys: keys::ProjectKeys,
     /// The connection string of its database.
     pub db_url: String,
-    pools: Pools,
+    /// The pool of its connections, once it was asked for.
+    pool: std::sync::OnceLock<Arc<Pool>>,
+    /// The most connections the endpoints open to it ([`most_connections`]). (Each request needs the pool, and how many
+    /// processors there are is a question to the operating system : Linux opens files for it.)
+    most_connections: usize,
     /// The schemas `/rest/v1` exposes : `[api] schemas`, and the ones the panel exposed since (the queues'
     /// `pgmq_public`), written into `config.toml` too.
     exposed: RwLock<Arc<Vec<String>>>,
@@ -223,6 +231,10 @@ pub struct Context {
     cache_read: parking_lot::Mutex<Option<std::time::Instant>>,
     /// Where the APIs of the project's account find its database, whose answers a write makes old ([`kept_answers`]).
     pub(crate) kept_answers: crate::app::Derived<kept_answers::Watched>,
+    /// Whether that account keeps nothing.
+    keeps_nothing: kept_answers::Quiet,
+    /// What the statements of the endpoints make old of what it keeps.
+    remembered: kept_answers::Remembered,
     /// The mails Auth would have sent (the mail catcher, development).
     pub mailbox: auth::mail::Mailbox,
     /// The channels of Realtime.
@@ -296,16 +308,21 @@ impl Context {
             })?;
         let storage = storage_backend::Backend::of(&project, &storage::root_of_settings(&project, folder))?;
         let exposed = RwLock::new(Arc::new(project.schemas.clone()));
+        let processors = std::thread::available_parallelism().map_or(2, std::num::NonZero::get);
+        let most_connections = most_connections(project.number("db.max_connections"), processors);
         Ok(Self {
             folder: folder.to_path_buf(),
             project,
             keys,
             db_url,
-            pools: Pools::default(),
+            pool: std::sync::OnceLock::new(),
+            most_connections,
             exposed,
             cache: RwLock::new(Arc::new(SchemaCache::default())),
             cache_read: parking_lot::Mutex::new(None),
             kept_answers: crate::app::Derived::default(),
+            keeps_nothing: kept_answers::Quiet::default(),
+            remembered: kept_answers::Remembered::default(),
             mailbox: auth::mail::Mailbox::default(),
             realtime: realtime::Hub::default(),
             functions: Arc::default(),
@@ -388,11 +405,13 @@ impl Context {
     ///
     /// When the connection string is not one.
     pub fn pool(&self) -> Result<Arc<Pool>, ApiError> {
-        let processors = std::thread::available_parallelism().map_or(2, std::num::NonZero::get);
-        let most = most_connections(self.project.number("db.max_connections"), processors);
-        self.pools.get(&self.db_url, "postgres", most).map_err(|thrown| {
+        if let Some(pool) = self.pool.get() {
+            return Ok(Arc::clone(pool));
+        }
+        let made = Pools::default().get(&self.db_url, "postgres", self.most_connections).map_err(|thrown| {
             ApiError::new(503, "PGRST000", format!("The database can not be reached : {}", said(&thrown)))
-        })
+        })?;
+        Ok(Arc::clone(self.pool.get_or_init(|| made)))
     }
 
     /// What the database holds, as last read.

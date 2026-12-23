@@ -12,12 +12,16 @@
 //! PostgreSQL says it : it counts the rows a connection writes in each table ([`COUNTS`]). Only such a transaction asks for the
 //! counts, before and after its statements, in their round trip.
 //!
-//! As long as the account of the project keeps nothing, there is nothing to work out.
+//! As long as the account of the project keeps nothing, there is nothing to work out : a transaction asks whether that is still
+//! so ([`Quiet`]), and no more. Else it asks what was found for the same statements a moment ago ([`Remembered`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use bson::doc;
+use parking_lot::RwLock;
 
 use super::Context;
 use crate::app::{App, collection};
@@ -25,8 +29,8 @@ use crate::cache::Change;
 use crate::engine::postgres::{Rows, database_named_by};
 use crate::error::Outcome;
 use crate::instance::written::{self, Counted, Foreseen};
-use crate::links;
 use crate::request::AmData;
+use crate::{FastMap, links, number_of};
 
 /// The collections [`Watched`] is read from : what was read is read again once one of them changed.
 pub(crate) const READ_FROM: [&str; 3] = [collection::USERS, collection::INSTANCES, collection::SECRETS];
@@ -65,8 +69,6 @@ impl Watched {
     /// An instance whose connection string names another address can still reach the project's database (the one of a pooler) :
     /// it counts as one which does, and at worst something of it is dropped for nothing.
     async fn read(app: &App, context: &Context) -> Outcome<Self> {
-        #[cfg(test)]
-        tests::read(context)?;
         let Some(account) = context.account() else { return Ok(Self { is_unknown: true, ..Self::default() }) };
         let mut watched = Self::default();
         let Some(user) = app.find_one(collection::USERS, doc! { "_id": account }).await? else { return Ok(watched) };
@@ -117,7 +119,10 @@ impl Watched {
             return watched;
         }
         let generation = context.kept_answers.generation();
-        match Self::read(app, context).await {
+        let read = crate::boxed(Self::read(app, context)).await;
+        #[cfg(test)]
+        let read = tests::were_read(context, read).await;
+        match read {
             Ok(watched) if watched.is_unknown => Arc::new(watched),
             Ok(watched) => {
                 let watched = Arc::new(watched);
@@ -132,41 +137,170 @@ impl Watched {
     }
 }
 
+/// Whether it is known that the project's account keeps nothing : then no transaction makes anything old, whatever it writes.
+#[derive(Debug, Default)]
+pub(crate) struct Quiet {
+    /// The state of what that follows from when it was found so ([`State::kept`]).
+    since: AtomicU64,
+}
+
+/// What it follows from what statements make old. Once it is another, it is worked out again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct State {
+    /// What the account keeps, and where its database is. (Both numbers only rise : the same sum is the same state.)
+    kept: u64,
+    /// How the tables hang together.
+    links: u64,
+    /// The account keeps nothing ([`Quiet`]).
+    is_quiet: bool,
+    /// There is a Redis to keep answers in.
+    can_keep: bool,
+}
+
+impl State {
+    fn of(app: &App, context: &Context) -> Self {
+        let (keeps, links) = written::seen(app);
+        let kept = 1 + keeps + context.kept_answers.generation();
+        // (While the changes of the other processes can not be heard, what was found may be old.)
+        let is_quiet = context.keeps_nothing.since.load(Ordering::Acquire) == kept && app.meta.cache().is_enabled();
+        let can_keep = !is_quiet && app.answers.unavailable().is_none();
+        Self { kept, links, is_quiet, can_keep }
+    }
+}
+
+/// How long what was found for statements is good for the same ones, as long as its state is the same. What is due by the time
+/// alone is looked after when it is worked out : how the tables hang together, and what is asked for ([`written::foresee`]).
+const SOON: Duration = Duration::from_secs(1);
+
+/// For how many texts it is known at most.
+const MOST_TEXTS: usize = 1_000;
+
+/// What the statements make old which came a moment ago, by their number. (The endpoints send the same texts again and again, with
+/// other values.)
+#[derive(Debug, Default)]
+pub(crate) struct Remembered(RwLock<FastMap<u128, Found>>);
+
+#[derive(Debug)]
+struct Found {
+    state: State,
+    at: Instant,
+    at_places: Option<Arc<AtPlaces>>,
+}
+
+impl Remembered {
+    fn get(&self, number: u128, state: State) -> Option<Option<Arc<AtPlaces>>> {
+        let all = self.0.read();
+        let found = all.get(&number).filter(|found| found.state == state && found.at.elapsed() < SOON)?;
+        Some(found.at_places.clone())
+    }
+
+    fn put(&self, number: u128, found: Found) {
+        let mut all = self.0.write();
+        if all.len() >= MOST_TEXTS {
+            all.clear();
+        }
+        all.insert(number, found);
+    }
+}
+
 /// Looks at the statements of a transaction before they run (`texts`). `None` where nothing keeps answers (a command of the
 /// project's own).
 ///
 /// To be asked before the transaction takes its connection : a connection can be needed here, and when every one waited for
 /// another one, none would come back.
+///
+/// What looks at the statements is on the heap, and only where nobody did a moment ago : the future of a request is moved with
+/// all it can ever hold.
 pub(super) async fn watch<'a>(context: &'a Context, texts: Vec<&'a str>) -> Option<Watch<'a>> {
     let app = context.realtime.app()?;
-    let seen = written::seen(&app);
-    let watched = Watched::of(&app, context).await;
-    let mut foreseen = Vec::with_capacity(watched.places.len());
-    for place in &watched.places {
-        foreseen.push(written::foresee(&app, place, &texts).await);
-    }
-    Some(Watch { context, app, watched, texts, foreseen, seen, is_counting: false, counted: None })
+    let state = State::of(&app, context);
+    let at_places = if state.is_quiet {
+        None
+    } else {
+        let number = number_of(&texts);
+        let known = context.remembered.get(number, state).filter(|_| app.meta.cache().is_enabled());
+        match known {
+            Some(at_places) => at_places,
+            None => crate::boxed(AtPlaces::at(&app, context, &texts, number, state)).await,
+        }
+    };
+    Some(Watch { context, app, texts, state, at_places, is_counting: false, counted: None })
 }
 
 /// What the statements of a transaction make old ([`watch`]).
 pub(super) struct Watch<'a> {
     context: &'a Context,
     app: Arc<App>,
-    watched: Arc<Watched>,
     texts: Vec<&'a str>,
-    /// At each place.
-    foreseen: Vec<Option<Foreseen>>,
-    /// What that follows from ([`written::seen`]).
-    seen: (u64, u64),
+    /// What that follows from.
+    state: State,
+    /// `None` : nothing.
+    at_places: Option<Arc<AtPlaces>>,
     is_counting: bool,
-    counted: Option<Counted>,
+    counted: Option<Box<Counted>>,
+}
+
+/// What statements make old at each place.
+#[derive(Debug)]
+struct AtPlaces {
+    watched: Arc<Watched>,
+    foreseen: Vec<Option<Foreseen>>,
+}
+
+impl AtPlaces {
+    /// Works it out, for whoever sends the same statements next too. `None` : nothing.
+    async fn at(app: &App, context: &Context, texts: &[&str], number: u128, state: State) -> Option<Arc<Self>> {
+        #[cfg(test)]
+        tests::note_work(context);
+        let at = Instant::now();
+        let watched = Watched::of(app, context).await;
+        let mut foreseen = Vec::with_capacity(watched.places.len());
+        for place in &watched.places {
+            foreseen.push(written::foresee(app, place, texts).await);
+        }
+        let is_unknown = watched.is_unknown;
+        if !is_unknown && watched.places.iter().all(|place| written::keeps_nothing(app, place)) {
+            context.keeps_nothing.since.store(state.kept, Ordering::Release);
+        }
+        let is_later = foreseen.iter().flatten().any(|foreseen| matches!(foreseen, Foreseen::Later(_)));
+        let is_something = is_unknown || foreseen.iter().any(Option::is_some);
+        let at_places = is_something.then(|| Arc::new(Self { watched, foreseen }));
+        if !is_unknown && !is_later {
+            context.remembered.put(number, Found { state, at, at_places: at_places.clone() });
+        }
+        at_places
+    }
+
+    fn places(&self) -> impl Iterator<Item = (&AmData, &Foreseen)> {
+        let places = self.watched.places.iter().zip(&self.foreseen);
+        places.filter_map(|(place, foreseen)| Some((place, foreseen.as_ref()?)))
+    }
+
+    /// Whether the statements made something old, as far as this process can say without asking anybody.
+    fn can_be_old(&self, app: &App, wrote: bool) -> bool {
+        self.watched.is_unknown
+            || self.foreseen.iter().flatten().any(|foreseen| written::can_be_old_by(app, foreseen, wrote))
+    }
+
+    async fn tell(&self, app: &App, context: &Context, counted: Option<&Counted>, wrote: bool) {
+        self.watched.tell_of_unknown(app, context).await;
+        for (place, foreseen) in self.places() {
+            match (foreseen, counted) {
+                (Foreseen::Counted(graph), Some(counted)) => {
+                    written::tell_of_counted(app, place, graph, counted).await;
+                }
+                _ => written::tell_of_foreseen(app, place, foreseen, wrote).await,
+            }
+        }
+    }
 }
 
 impl Watch<'_> {
     /// The statements of a transaction : when nobody can tell which tables they write, the counts are asked before the first one
     /// and after the last one.
     pub(super) fn around(&mut self, statements: &mut Vec<(&str, &[Option<String>])>) {
-        self.is_counting = self.foreseen.iter().flatten().any(|foreseen| matches!(foreseen, Foreseen::Counted(_)));
+        let is_counted = |(_, foreseen): (&AmData, &Foreseen)| matches!(foreseen, Foreseen::Counted(_));
+        self.is_counting = self.at_places.as_ref().is_some_and(|at_places| at_places.places().any(is_counted));
         #[cfg(test)]
         tests::note_transaction(self.context, self.is_counting);
         if self.is_counting {
@@ -180,7 +314,7 @@ impl Watch<'_> {
         if self.is_counting {
             let after = found.pop().unwrap_or_default();
             let before = if found.is_empty() { Rows::default() } else { found.remove(0) };
-            self.counted = Some(counted(&before, &after));
+            self.counted = Some(Box::new(counted(&before, &after)));
         }
     }
 
@@ -189,20 +323,13 @@ impl Watch<'_> {
     /// can say.
     pub(super) async fn tell(mut self, wrote: bool) {
         // (Something else can be kept since the statements began, or the tables hang together in another way.)
-        if written::seen(&self.app) != self.seen
+        if State::of(&self.app, self.context) != self.state
             && let Some(now) = watch(self.context, std::mem::take(&mut self.texts)).await
         {
-            (self.watched, self.foreseen) = (now.watched, now.foreseen);
+            self.at_places = now.at_places;
         }
-        self.watched.tell_of_unknown(&self.app, self.context).await;
-        for (place, foreseen) in self.watched.places.iter().zip(&self.foreseen) {
-            match (foreseen, &self.counted) {
-                (None, _) => {}
-                (Some(Foreseen::Counted(graph)), Some(counted)) => {
-                    written::tell_of_counted(&self.app, place, graph, counted).await;
-                }
-                (Some(foreseen), _) => written::tell_of_foreseen(&self.app, place, foreseen, wrote).await,
-            }
+        if let Some(at_places) = self.at_places.filter(|at_places| at_places.can_be_old(&self.app, wrote)) {
+            crate::boxed(at_places.tell(&self.app, self.context, self.counted.as_deref(), wrote)).await;
         }
     }
 }

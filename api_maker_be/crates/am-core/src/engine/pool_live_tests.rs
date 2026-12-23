@@ -709,11 +709,18 @@ async fn check_two_servers(test: &str, name: &str) {
     let others_wait = crate::testing::INTERNAL_KEYS.write().await;
     let old_url = (live.kind.connection)(&live.kind, old.port);
     let new_url = (live.kind.connection)(&live.kind, new.port);
-    for app in [&live.app, &other] {
-        assert_eq!(ids(&live.rows_on(app).await.unwrap_or_else(|errors| panic!("{kind} : {errors:?}"))), all_ids());
-        assert_eq!(live.secret_on(app, "db.url").await, Ok(Bson::String(old_url.clone())), "{kind}");
+    let started = Instant::now();
+    loop {
+        for app in [&live.app, &other] {
+            assert_eq!(ids(&live.rows_on(app).await.unwrap_or_else(|errors| panic!("{kind} : {errors:?}"))), all_ids());
+            assert_eq!(live.secret_on(app, "db.url").await, Ok(Bson::String(old_url.clone())), "{kind}");
+        }
+        // (The save of another test can be heard only now, though it is done.)
+        if old.open() >= 2 {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(5), "{kind} : both servers connected through the old address");
     }
-    assert!(old.open() >= 2, "{kind} : both servers connected through the old address");
     drop(others_wait);
 
     live.save_secret(new.port).await;

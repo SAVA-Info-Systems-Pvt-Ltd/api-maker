@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use bson::oid::ObjectId;
 use bson::{Bson, Document};
 use bytes::Bytes;
+use futures_util::future::BoxFuture;
 
 use super::super::{Asked, Reply, rest, storage};
 use super::*;
@@ -44,6 +45,25 @@ fn a_table_was_written_when_its_rows_were_counted_or_nobody_counts_them() {
 }
 
 #[test]
+fn what_was_found_for_statements_goes_with_its_state_and_its_time() {
+    let state = State { kept: 7, links: 3, is_quiet: false, can_keep: true };
+    let found = |at: Instant| Found { state, at, at_places: None };
+    let (now, remembered) = (Instant::now(), Remembered::default());
+    remembered.put(1, found(now));
+    assert!(remembered.get(1, state).is_some_and(|at_places| at_places.is_none()));
+    assert!(remembered.get(2, state).is_none(), "other statements");
+    for other in [State { kept: 8, ..state }, State { links: 4, ..state }, State { can_keep: false, ..state }] {
+        assert!(remembered.get(1, other).is_none(), "{other:?}");
+    }
+    remembered.put(1, found(now.checked_sub(SOON).expect("a machine which runs for a while")));
+    assert!(remembered.get(1, state).is_none(), "it is due again");
+    let last = MOST_TEXTS as u128 + 1;
+    (1..=last).for_each(|number| remembered.put(number, found(now)));
+    assert!(remembered.get(last, state).is_some());
+    assert!(remembered.0.read().len() <= MOST_TEXTS);
+}
+
+#[test]
 fn only_a_query_of_graphql_is_known_to_write_nothing() {
     let asked = |query: &str| serde_json::json!({ "query": query }).to_string();
     for (schema, function, arguments, can) in [
@@ -67,14 +87,30 @@ pub(super) fn note_transaction(context: &Context, is_counting: bool) {
     *counted += usize::from(is_counting);
 }
 
+/// How often it was worked out for each project what statements make old.
+static WORKED_OUT: parking_lot::Mutex<BTreeMap<usize, usize>> = parking_lot::Mutex::new(BTreeMap::new());
+
+pub(super) fn note_work(context: &Context) {
+    *WORKED_OUT.lock().entry(std::ptr::from_ref(context).addr()).or_default() += 1;
+}
+
 /// The projects whose settings can not be read.
 static UNREADABLE: parking_lot::Mutex<BTreeSet<usize>> = parking_lot::Mutex::new(BTreeSet::new());
 
-pub(super) fn read(context: &Context) -> Outcome<()> {
-    if UNREADABLE.lock().contains(&std::ptr::from_ref(context).addr()) {
+/// What happens once the places of a project were read, before anybody goes by them.
+static MEANWHILE: parking_lot::Mutex<BTreeMap<usize, BoxFuture<'static, ()>>> =
+    parking_lot::Mutex::new(BTreeMap::new());
+
+pub(super) async fn were_read(context: &Context, places: Outcome<Watched>) -> Outcome<Watched> {
+    let at = std::ptr::from_ref(context).addr();
+    let meanwhile = MEANWHILE.lock().remove(&at);
+    if let Some(meanwhile) = meanwhile {
+        meanwhile.await;
+    }
+    if UNREADABLE.lock().contains(&at) {
         return Err(crate::error::Thrown::exception("The store is not there."));
     }
-    Ok(())
+    places
 }
 
 /// The tables, the views and the custom API of [`Shop`] whose answers are kept.
@@ -282,10 +318,38 @@ impl Shop {
         self.store(collection::INSTANCE_API_SETTINGS, vec![self.settings(text::DATABASE_SETTINGS)]).await;
     }
 
+    /// Keeps nothing.
+    pub(super) async fn keep_nothing(&self) {
+        for name in [collection::INSTANCE_API_SETTINGS, collection::CUSTOM_APIS] {
+            let stored = self.app.meta.database().collection::<Document>(name);
+            stored.delete_many(doc! { "user": self.account }).await.expect("removed");
+            self.app.meta.cache().invalidate(name);
+        }
+    }
+
+    /// Something which happens once the places of the project are read the next time, before anybody goes by them.
+    pub(super) fn once_the_places_were_read(&self, meanwhile: impl Future<Output = ()> + Send + 'static) {
+        MEANWHILE.lock().insert(Arc::as_ptr(&self.context).addr(), Box::pin(meanwhile));
+    }
+
+    /// Whether it is worked out what a statement of an endpoint makes old, when it is sent now.
+    pub(super) async fn is_worked_out(&self, statement: &str) -> bool {
+        let times = || WORKED_OUT.lock().get(&Arc::as_ptr(&self.context).addr()).copied().unwrap_or_default();
+        let before = times();
+        watch(&self.context, vec![statement]).await.expect("a server");
+        times() > before
+    }
+
+    /// Whether it is for a statement which never came before, and then for another one.
+    pub(super) async fn are_worked_out(&self) -> (bool, bool) {
+        let next = || format!("UPDATE {} SET body = '{}'", self.table("notes"), uuid::Uuid::new_v4());
+        (self.is_worked_out(&next()).await, self.is_worked_out(&next()).await)
+    }
+
     /// Whether a statement of an endpoint makes something old, as far as somebody knows before it runs.
     async fn makes_old(&self, statement: &str) -> bool {
         let watch = watch(&self.context, vec![statement]).await.expect("a server");
-        watch.foreseen.iter().any(Option::is_some)
+        watch.at_places.is_some()
     }
 
     /// Waits until it is known how the tables hang together : what a statement makes old is said once it ran, until then.
