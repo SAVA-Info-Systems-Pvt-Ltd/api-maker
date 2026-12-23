@@ -1,0 +1,13 @@
+[package]
+name = "am-version"
+description = "The number of API Maker, for the crates which say it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

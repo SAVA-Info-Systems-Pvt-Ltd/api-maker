@@ -1,0 +1,19 @@
+[package]
+name = "am-boxed"
+description = "#[boxed] : an async function whose future is made on the heap, compiled once"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true
+
+[lints]
+workspace = true
