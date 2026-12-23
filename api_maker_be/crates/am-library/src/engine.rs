@@ -541,7 +541,7 @@ impl Engine {
         let state = self.ready().await?;
         let context = state.core.supabase.get().ok_or("the engine runs no project")?;
         let mut described =
-            am_core::supabase::cli::engine_json(&context, std::process::id(), env!("CARGO_PKG_VERSION"), "", None);
+            am_core::supabase::cli::engine_json(&context, std::process::id(), am_version::VERSION, "", None);
         if let Some(described) = described.as_object_mut() {
             described.remove("token");
             described.remove("socket");

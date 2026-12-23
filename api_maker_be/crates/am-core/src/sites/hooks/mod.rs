@@ -28,10 +28,12 @@ use std::sync::Arc;
 
 use crate::app::App;
 use crate::response::Envelope;
+use crate::sites::definitions::Changed;
 use crate::sites::generic::{Call, Hooked, Operation};
 use crate::sites::models::Model;
 
 /// The steps before a route : an answer ends the request with it.
+#[am_boxed::boxed]
 pub(crate) async fn pre(app: &Arc<App>, call: &mut Call) -> Hooked {
     // A delete by query without a query is refused before anything else (`deleteAll`).
     if call.operation == Operation::RemoveMany && crate::sites::generic::is_empty_body(&call.body) {
@@ -83,8 +85,17 @@ pub(crate) async fn failed(app: &Arc<App>, call: &mut Call) {
     }
 }
 
-/// The steps after a route : an answer takes the place of the one of the route.
+/// The steps after a route : an answer takes the place of the one of the route. What was kept of the answers of the account
+/// goes with what the route changed of its definitions, also when one of the steps fails : it is written.
 pub(crate) async fn post(app: &Arc<App>, call: &mut Call, answer: &mut Envelope) -> Hooked {
+    let changed = Changed::by(call, answer);
+    let hooked = after_model(app, call, answer).await;
+    changed.tell(app).await;
+    hooked
+}
+
+/// The steps of the model of a call, after its route.
+async fn after_model(app: &Arc<App>, call: &mut Call, answer: &mut Envelope) -> Hooked {
     match call.model {
         Model::InstanceHooks
         | Model::DatabaseHooks

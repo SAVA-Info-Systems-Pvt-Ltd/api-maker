@@ -14,7 +14,7 @@
 #     steps running again ;
 #  3. loads the image of this machine's processor into Docker as savainfosystems/api-maker:<version> and checks that
 #     its program answers its version : API Maker Launchpad, Docker Compose or `docker run` of this machine use it
-#     before it is published (nothing is pulled while Docker has it) ;
+#     before it is published (nothing is pulled while Docker has it). The one which had this name before goes ;
 #  4. writes docker/image.json : the repository, the version, the processors, the digest, what it was built with.
 #
 #  Options : --out=<publish folder> (required), --repository=<namespace>/<name> (AM_DOCKER_REPOSITORY, else
@@ -100,6 +100,24 @@ build_args=(
     --build-arg "SOURCE_DATE_EPOCH=$epoch"
 )
 image="docker.io/$repository:$version"
+# The image of this machine's processor goes into Docker too (step 3) : built beside the one of both, whose steps it shares
+# in the builder, so that it takes no time of its own.
+native=""
+case "$(docker info --format '{{.Architecture}}' 2>/dev/null)" in
+    x86_64 | amd64) native=linux/amd64 ;;
+    aarch64 | arm64) native=linux/arm64 ;;
+esac
+loading=""
+before=""
+trap '[ -z "$loading" ] || kill "$loading" 2>/dev/null || true' EXIT
+if [ "$load" = 1 ] && [ -n "$native" ] && [[ ",$platforms," == *",$native,"* ]]; then
+    before="$(docker image inspect "$repository:$version" --format '{{.Id}}' 2>/dev/null || true)"
+    docker buildx build --builder "$builder" --progress=quiet --provenance=false --sbom=false \
+        --file "$out/docker/Dockerfile" --platform "$native" "${build_args[@]}" \
+        --output "type=docker,name=$repository:$version,rewrite-timestamp=true" \
+        "$out" >/dev/null &
+    loading=$!
+fi
 # (braces : bash of macOS, in a UTF-8 locale, reads the first byte of … as a letter of the name)
 echo "Building $repository:$version for ${platforms}…"
 rm -rf "$out/docker/cache.new"
@@ -119,24 +137,21 @@ rm -f "$out/docker/build.json"
 echo "✔ $repository:$version ($platforms) : $digest, $((SECONDS - started)) s"
 
 # ---- 3. The image of this processor in Docker, and its program answering
-native=""
-case "$(docker info --format '{{.Architecture}}' 2>/dev/null)" in
-    x86_64 | amd64) native=linux/amd64 ;;
-    aarch64 | arm64) native=linux/arm64 ;;
-esac
 loaded=""
-if [ "$load" = 1 ] && [ -n "$native" ] && [[ ",$platforms," == *",$native,"* ]]; then
-    docker buildx build --builder "$builder" --progress=quiet --provenance=false --sbom=false \
-        --file "$out/docker/Dockerfile" --platform "$native" "${build_args[@]}" \
-        --cache-from "type=local,src=$out/docker/cache" \
-        --output "type=docker,name=$repository:$version,rewrite-timestamp=true" \
-        "$out" >/dev/null
+if [ -n "$loading" ]; then
+    wait "$loading" || fail "the image of $native did not go into Docker (see above)"
+    loading=""
     said="$(docker run --rm "$repository:$version" --version 2>&1 | head -n 1)"
     case "$said" in
         *"$version"*) echo "✔ $repository:$version ($native) is in Docker : $said" ;;
         *) fail "the image of $native does not run API Maker $version : $said" ;;
     esac
     loaded="$repository:$version"
+    # The image which had this name before, of an earlier build of the same version, has none now : it goes, unless a
+    # container still uses it (docker refuses then).
+    if [ -n "$before" ] && [ "$(docker image inspect "$before" --format '{{len .RepoTags}}' 2>/dev/null)" = 0 ]; then
+        docker rmi "$before" >/dev/null 2>&1 || true
+    fi
 fi
 
 # ---- 4. What was built

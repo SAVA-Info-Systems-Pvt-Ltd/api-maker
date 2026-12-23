@@ -112,10 +112,14 @@ const STOP_PATIENCE: Duration = Duration::from_secs(30);
 
 /// Runs a verb ; what is said goes to the standard output, errors to the standard error.
 pub(crate) fn command(args: &[String]) -> ExitCode {
+    if asks_for_help(args) {
+        out(HELP);
+        return ExitCode::SUCCESS;
+    }
     let options = Options::parse(args);
     let verbs: Vec<&str> = options.verbs.iter().map(String::as_str).collect();
     let done = match verbs.as_slice() {
-        [] | ["help" | "--help" | "-h"] | ["supabase", "help" | "--help" | "-h"] | ["supabase"] => {
+        [] | ["help"] | ["supabase", "help"] | ["supabase"] => {
             out(HELP);
             Ok(())
         }
@@ -168,6 +172,11 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `--help` after any verb is a question : `supabase restore --help` says what `restore` does, and restores nothing.
+fn asks_for_help(args: &[String]) -> bool {
+    args.iter().any(|argument| matches!(argument.as_str(), "--help" | "-h"))
 }
 
 /// Writes to the standard output : what a person or a script asked for.
@@ -1231,6 +1240,17 @@ mod tests {
 
     fn parsed(line: &str) -> Options {
         Options::parse(&line.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn help_after_a_verb_runs_nothing() {
+        let asks = |line: &str| asks_for_help(&line.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+        for line in ["--help", "-h", "supabase --help", "supabase restore --help", "supabase import --db=fresh -h"] {
+            assert!(asks(line), "{line}");
+        }
+        for line in ["", "help", "supabase restore --id=1", "supabase secrets set HELP=--help"] {
+            assert!(!asks(line), "{line}");
+        }
     }
 
     /// `npx api-maker <verb>` passes the verbs of a project on (the launcher of the engine's package, the command of the

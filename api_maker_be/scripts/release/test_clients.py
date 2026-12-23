@@ -258,7 +258,7 @@ class PublishTests(unittest.TestCase):
         # A prerelease goes on the tag of its word, never on latest.
         self.assertIn("--tag beta", calls)
         self.assertIn("--dry-run", calls)
-        self.assertIn("✔ go : v9.1.0-beta.2 is in", done.stdout)
+        self.assertIn("is published already : nothing to send", done.stdout)
         self.assertIn("── php : would push", done.stdout)
         self.assertNotIn("clone", (self.release.seen / "git-calls").read_text())
 

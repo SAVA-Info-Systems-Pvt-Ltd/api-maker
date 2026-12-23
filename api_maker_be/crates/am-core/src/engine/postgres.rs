@@ -122,7 +122,7 @@ impl Engine for PostgreSql {
         self
     }
 
-    fn plain<'a>(
+    fn run_plain<'a>(
         &'a self,
         app: &'a App,
         am: &'a AmData,
@@ -305,7 +305,7 @@ impl Catalog for PostgreSql {
     /// mode builds indexes on the big tables of production by itself. A partitioned table takes no concurrent build :
     /// its index is built the plain way. A concurrent build which ends half way leaves an invalid index of its name,
     /// which is removed at once, and before a build when an earlier one left it.
-    fn create_index<'a>(&'a self, app: &'a App, am: &'a AmData, request: &'a Document) -> BoxFuture<'a, Outcome<Bson>> {
+    fn make_index<'a>(&'a self, app: &'a App, am: &'a AmData, request: &'a Document) -> BoxFuture<'a, Outcome<Bson>> {
         Box::pin(async move {
             let database = request.get_str("databaseNameEnv").unwrap_or_default();
             let pool = self.pools.get(&connection_string(app, am).await?, database, max_connections(am))?;
@@ -342,7 +342,7 @@ impl Catalog for PostgreSql {
         })
     }
 
-    fn drop_index<'a>(
+    fn remove_index<'a>(
         &'a self,
         app: &'a App,
         am: &'a AmData,
@@ -446,7 +446,7 @@ impl Catalog for PostgreSql {
         })
     }
 
-    fn drop_database<'a>(&'a self, app: &'a App, am: &'a AmData, database: &'a str) -> BoxFuture<'a, Outcome<Bson>> {
+    fn remove_database<'a>(&'a self, app: &'a App, am: &'a AmData, database: &'a str) -> BoxFuture<'a, Outcome<Bson>> {
         Box::pin(async move {
             let pool = self.pools.get(&connection_string(app, am).await?, "", max_connections(am))?;
             rows(&pool, &format!("drop database if exists {}", catalog::plain_or(database, quoted)), &[], false)
@@ -455,13 +455,14 @@ impl Catalog for PostgreSql {
         })
     }
 
-    fn run_script<'a>(
+    fn run_statements<'a>(
         &'a self,
         app: &'a App,
         am: &'a AmData,
         database: &'a str,
         statements: &'a [script::Statement],
         options: script::RunOptions,
+        listener: &'a dyn script::Listener,
     ) -> BoxFuture<'a, Outcome<script::Report>> {
         Box::pin(async move {
             // A connection is one to a database : the one the script works in.
@@ -472,7 +473,7 @@ impl Catalog for PostgreSql {
             // A connection of its own, closed after the script : what the script set on it goes with it.
             let connection = Connection::connect(&pool.target).await.map_err(exception)?;
             let mut session = Script { connection, pool: Arc::clone(&pool) };
-            let report = script::run_all(&mut session, statements, options).await;
+            let report = script::run_statements(&mut session, statements, options, listener).await;
             session.connection.close();
             // A script changes tables : their columns are asked again.
             self.columns.forget();
@@ -1142,6 +1143,11 @@ impl Pool {
     fn generation(&self) -> u64 {
         self.generation.load(Ordering::Relaxed)
     }
+}
+
+/// The database a connection string names : its connections are to that one, whatever database is asked for.
+pub(crate) fn database_named_by(connection_string: &str) -> Option<String> {
+    Target::parse(connection_string).ok().map(|target| target.database).filter(|database| !database.is_empty())
 }
 
 /// What a connection string names.

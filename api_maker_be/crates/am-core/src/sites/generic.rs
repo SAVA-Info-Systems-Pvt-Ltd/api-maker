@@ -199,6 +199,7 @@ impl Call {
 pub type Hooked = Result<Option<Envelope>, Thrown>;
 
 /// Runs a route of a model : its steps before, the work, its steps after. Never fails : the errors are the answer.
+#[am_boxed::boxed]
 pub async fn run(app: &Arc<App>, call: &mut Call) -> Envelope {
     // A change can not set the id, and a replacement keeps no time of a change of its own : both are taken out of
     // the body before the steps see it (`put`, `putReplace`).
@@ -319,6 +320,7 @@ pub fn has_data(envelope: &Envelope) -> bool {
 }
 
 /// The collection of a model, in the database it is kept in.
+#[am_boxed::boxed]
 pub(crate) async fn documents(app: &App, model: Model) -> am_internal_db::Collection<Document> {
     let spec = model.spec();
     if spec.in_logs_database

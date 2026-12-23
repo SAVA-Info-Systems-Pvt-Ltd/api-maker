@@ -17,10 +17,11 @@
 # The places count them, not their memory, and the same one does not take the same memory everywhere : on arm64 the
 # fat LTO of am_pyo3 held 8.6 GB where it holds 4.1 GB on x64, and two of them at once were more than the 12 GB of the
 # container (2026-10-21). With AM_RELEASE_LTO_MEMORY (GB, compile_linux.sh : the memory of the container less 2 GB),
-# each one also takes as many GB of it as it held the last time and a tenth more, which AM_RELEASE_LTO_PEAKS (a
-# folder) keeps for each of them : <kind>.<crate>.<target>. The first time, the most another one of that folder held,
-# else half of them. One which is killed all the same (SIGKILL : the memory of the container, or of the machine, was
-# not enough) runs once more, alone : all the places and all the memory, as soon as the ones which run ended.
+# each one also takes as many GB of it as it held the last time and a tenth more (2 GB more for a crate of which only
+# what changed is compiled), which AM_RELEASE_LTO_PEAKS (a folder) keeps for each of them : <kind>.<crate>.<target>. The
+# first time, the most another one of that folder held, else half of them. One which is killed all the same (SIGKILL :
+# the memory of the container, or of the machine, was not enough) runs once more, alone : all the places and all the
+# memory, as soon as the ones which run ended.
 #
 # The board of release.sh (scripts/release/board.py) reads each of them from a file of AM_RELEASE_PROGRESS named after
 # the build (AM_RELEASE_JOB) and the crate (<job>.lto.<crate> for a link, <job>.heavy.<crate> for a compilation), which
@@ -33,16 +34,32 @@
 use strict;
 use warnings;
 use Fcntl qw(:flock);
+use File::Path qw(remove_tree);
 use POSIX qw(O_RDWR WNOHANG);
 use Time::HiRes qw(sleep time);
 
 my @rustc = @ARGV;
 die "the rustc of the release builds : RUSTC_WRAPPER=$0 cargo build …\n" unless @rustc;
+# The number of the release (AM_RELEASE_VERSION) for the crates of the workspace. Their version is a placeholder in the
+# copy of the sources (COPY_VERSION of scripts/release/snapshot.py) : cargo names every compiled crate after its version,
+# so another number would compile all of them again. What says the number (`env!("CARGO_PKG_VERSION")`) gets it here.
+if (($ENV{AM_RELEASE_VERSION} // '') ne '' && ($ENV{CARGO_PKG_VERSION} // '') eq '0.0.0-release') {
+    my ($number, $prerelease) = $ENV{AM_RELEASE_VERSION} =~ /^(\d+\.\d+\.\d+)(?:-(.+))?$/
+        or die "AM_RELEASE_VERSION : $ENV{AM_RELEASE_VERSION} is no number of a release\n";
+    $ENV{CARGO_PKG_VERSION} = $ENV{AM_RELEASE_VERSION};
+    @ENV{qw(CARGO_PKG_VERSION_MAJOR CARGO_PKG_VERSION_MINOR CARGO_PKG_VERSION_PATCH)} = split /\./, $number;
+    $ENV{CARGO_PKG_VERSION_PRE} = $prerelease // '';
+}
 # What a build adds for the crates of its target (AM_RELEASE_RUSTC_FLAGS : the profile of the server, scripts/release/pgo.sh).
 # Here and not in RUSTFLAGS : the crate `cc` reads those in the build scripts and hands them to clang, which writes and
 # reads other profiles than rustc, and the C code of mimalloc then stops the program when it starts.
 if (($ENV{AM_RELEASE_RUSTC_FLAGS} // '') ne '' && grep { $_ eq '--target' } @rustc) {
     push @rustc, split ' ', $ENV{AM_RELEASE_RUSTC_FLAGS};
+}
+# The same for the programs alone, not the libraries (AM_RELEASE_PROGRAM_FLAGS : what build_macos.sh tells the linker).
+if (($ENV{AM_RELEASE_PROGRAM_FLAGS} // '') ne '' && grep({ $_ eq '--target' } @rustc)
+    && grep { $rustc[$_] eq '--crate-type' && ($rustc[$_ + 1] // '') eq 'bin' } 1 .. $#rustc) {
+    push @rustc, split ' ', $ENV{AM_RELEASE_PROGRAM_FLAGS};
 }
 # The LTO a build asks for its link (AM_RELEASE_LTO : thin or fat), in place of the one of its cargo profile : the
 # crate cargo links (`-C lto=…`) gets it, the others are compiled as before. Invisible to cargo, as the flags above : a
@@ -62,6 +79,20 @@ if ($lto ne '' && grep { $_ eq '--target' } @rustc) {
             $rustc[$index] = "-Clto=$lto";
         }
     }
+}
+# The folder where rustc keeps the state of a crate it compiles incrementally (`-C incremental=<folder>` : the crates of
+# API Maker with the profile quick) ; '' for every other one.
+my ($state) = map { /^(?:-C)?incremental=(.+)$/ ? $1 : () } @rustc;
+$state //= '';
+# The symbols of such a crate have short names (`hashed`) : the long ones, with every type of a generic function in them,
+# were a third of the objects of am_core (47 of 130 MB), to write, to copy and to link, and the programs are stripped of
+# them. rustc does not promise that option yet, so it wants RUSTC_BOOTSTRAP for it.
+# Never -Zincremental-ignore-spans here, which leaves what only moved in its file alone : rustc 1.100 falls with it when a
+# structure with a derive of serde changes, or when a file got shorter, and the whole crate is compiled anew.
+my @incrementally = qw(-Zunstable-options -Csymbol-mangling-version=hashed);
+if ($state ne '') {
+    push @rustc, @incrementally;
+    $ENV{RUSTC_BOOTSTRAP} = 1;
 }
 my $folder = $ENV{AM_RELEASE_LTO_LOCKS} // '';
 my $places = $ENV{AM_RELEASE_LTO_PLACES} // 0;
@@ -88,7 +119,8 @@ my $program = grep { $rustc[$_] eq '--crate-type' && ($rustc[$_ + 1] // '') eq '
 my %heavy = map { $_ => 1 } split /[\s,]+/, $ENV{AM_RELEASE_HEAVY_CRATES} // 'am_core';
 # lto (an LTO link, fat or thin), heavy (the compilation of a crate of AM_RELEASE_HEAVY_CRATES), else rustc itself.
 my $kind = runs_lto() ? 'lto' : $heavy{$argument{'--crate-name'} // ''} ? 'heavy' : '';
-exec { $rustc[0] } @rustc or die "$rustc[0] : $!\n" unless $folder ne '' && $places > 0 && $kind ne '';
+$kind = '' unless $folder ne '' && $places > 0;
+exec { $rustc[0] } @rustc or die "$rustc[0] : $!\n" if $kind eq '' && $state eq '';
 
 my $name = ($argument{'--crate-name'} // '?') . (defined $argument{'--target'} ? " ($argument{'--target'})" : '');
 my $linked = $kind eq 'lto' ? lto_of() : '';
@@ -99,11 +131,28 @@ my $needs = $kind eq 'lto' && $whole ? 2 : 1;
 $needs = $places if $needs > $places;
 my $board = ($ENV{AM_RELEASE_PROGRESS} // '') ne '' && ($ENV{AM_RELEASE_JOB} // '') ne ''
     ? "$ENV{AM_RELEASE_PROGRESS}/$ENV{AM_RELEASE_JOB}.$kind." . ($argument{'--crate-name'} // 'crate') : undef;
+# kept_state : the folders of what rustc kept of this crate when it compiled it incrementally (<crate>-<hash>).
+sub kept_state {
+    my $crate = $argument{'--crate-name'} // '';
+    opendir(my $folder, $state) or return ();
+    return map { "$state/$_" } grep { /^\Q$crate\E-[^-]+$/ } readdir($folder);
+}
+# Such a folder serves one form of the crate : the hash cargo gives it (`-C metadata=` : its dependencies, its features,
+# its profile), with the options above. The file `form` in it says which (rustc leaves a file it does not know alone).
+my ($form) = map { /^(?:-C)?metadata=(.+)$/ ? "$1 @incrementally\n" : () } @rustc;
+$form //= '';
+sub form_of {
+    open(my $file, '<', "$_[0]/form") or return '';
+    return <$file> // '';
+}
+# What was kept of this form : none, and all of the crate is compiled.
+my @kept = $state ne '' ? grep { form_of($_) eq $form } kept_state() : ();
+
 # A thin LTO holds far less than the fat one of the same crate : its peak is kept apart (lto-thin.<crate>.<target>), and
-# the fat ones still book what they held.
-my $peak = $peaks ne ''
-    ? "$peaks/$kind" . ($linked eq 'thin' ? '-thin' : '') . '.' . ($argument{'--crate-name'} // 'crate') . '.'
-        . ($argument{'--target'} // 'host') : undef;
+# the fat ones still book what they held. So is the one of a crate of which only what changed is compiled
+# (heavy-warm.<crate>.<target>) : am_core held 4.8 GB then, and 6.5 GB when all of it was.
+my $peak_of = '.' . ($argument{'--crate-name'} // 'crate') . '.' . ($argument{'--target'} // 'host');
+my $peak = $peaks ne '' ? "$peaks/$kind" . ($linked eq 'thin' ? '-thin' : @kept ? '-warm' : '') . $peak_of : undef;
 
 # read_peak <file> : the GB it keeps (0 : none).
 sub read_peak {
@@ -112,11 +161,12 @@ sub read_peak {
     return $line =~ /^(\d+(?:\.\d+)?)/ ? $1 : 0;
 }
 
-# last_peak : the most memory it held the last time, in GB. Never measured : the most another one of the folder held
-# (the same volume : the same processor), else 0.
+# last_peak : the most memory it held the last time, in GB. Never measured : three quarters of what it held when all of
+# it was compiled, if only what changed is now ; else the most another one of the folder held (the same volume : the
+# same processor), else 0.
 sub last_peak {
     return 0 unless defined $peak;
-    my $most = read_peak($peak);
+    my $most = read_peak($peak) || (@kept ? 0.75 * read_peak("$peaks/$kind$peak_of") : 0);
     return $most if $most > 0 || !opendir(my $folder, $peaks);
     for my $entry (grep { /^(?:lto|heavy)\./ && !/\.\d+$/ } readdir($folder)) {
         my $gb = read_peak("$peaks/$entry");
@@ -125,9 +175,13 @@ sub last_peak {
     return $most;
 }
 
-# The GB of AM_RELEASE_LTO_MEMORY it takes : never more than there are.
+# The GB of AM_RELEASE_LTO_MEMORY it takes : what it held and a tenth more, never more than there are. Where only what
+# changed is compiled, 2 GB more : rustc reads all it kept of the crate and writes it anew (1.3 GB of am_core), and the
+# builds of every platform come to that at once. Without room for those files too, each of them waits for the disk and
+# the whole machine compresses its memory : with other work on it, three of am_core at once took twice as long as two and
+# then one.
 my $last = last_peak();
-my $gigabytes = $memory == 0 ? 0 : $last > 0 ? POSIX::ceil($last * 1.1) : int($memory / 2) || 1;
+my $gigabytes = $memory == 0 ? 0 : $last > 0 ? POSIX::ceil(@kept ? $last + 2 : $last * 1.1) : int($memory / 2) || 1;
 $gigabytes = $memory if $gigabytes > $memory;
 
 # tell_board <word>… : the state of the link, for the board, written whole (a file of its own, then renamed).
@@ -233,12 +287,15 @@ sub wait_for_places {
     return $waited;
 }
 
-# The most memory it held, in kilobytes : its peak on Linux (VmHWM), what it holds now elsewhere (ps).
+# The memory it holds, in kilobytes. On Linux, an LTO : its peak (VmHWM) ; the compilation of a crate : what is its own now
+# (RssAnon), without the files it maps (rustc, LLVM, the crates it reads : 0.8 GB for am_core), which the kernel takes
+# back when it needs the memory and the ones which run at once share. Elsewhere what it holds now (ps).
 sub memory {
     my ($pid) = @_;
     if (open(my $status, '<', "/proc/$pid/status")) {
+        my $wanted = $kind eq 'lto' ? 'VmHWM' : 'RssAnon';
         while (<$status>) {
-            return $1 if /^VmHWM:\s+(\d+)/;
+            return $1 if /^$wanted:\s+(\d+)/;
         }
         return 0;
     }
@@ -255,28 +312,90 @@ sub oom_kills {
     return undef;
 }
 
+# The lines of rustc which tell cargo a file is written (`{"$message_type":"artifact",…}` : the .rmeta, then the
+# .rlib), printed so far. Cargo takes each one once : the .rmeta of a crate another one waits for (pipelining) starts
+# that one, and the same line again, from the run once more after a kill, stopped cargo itself (`called
+# Option::unwrap() on a None value`, dependency_queue.rs, 4.8.0 linux-x64 : am_core killed after it wrote its .rmeta).
+my %artifacts;
+my $pending = '';
+# say_lines <bytes> : what rustc printed, given to cargo line by line, without the artifact lines given already.
+sub say_lines {
+    $pending .= $_[0];
+    while ($pending =~ s/^([^\n]*\n)//) {
+        my $line = $1;
+        next if $line =~ /^\{"\$message_type":"artifact"/ && $artifacts{$line}++;
+        syswrite(STDERR, $line);
+    }
+}
+
 # run : rustc in a process of its own, so that its memory can be read while it runs and its time said when it ends ;
-# the way it ended ($?), the seconds it ran, the most memory it held (kilobytes).
+# the way it ended ($?), the seconds it ran, the most memory it held (kilobytes). Its stderr comes through here (say_lines).
 sub run {
-    print STDERR "release : $what starts\n";
+    print STDERR "release : $what starts\n" if $kind ne '';
     my $started = time;
     tell_board('runs', int($started), 0);
+    pipe(my $from_rustc, my $to_us) or die "pipe : $!\n";
     my $child = fork() // die "fork : $!\n";
-    exec { $rustc[0] } @rustc or die "$rustc[0] : $!\n" if $child == 0;
+    if ($child == 0) {
+        close($from_rustc);
+        open(STDERR, '>&', $to_us) or die "stderr : $!\n";
+        close($to_us);
+        exec { $rustc[0] } @rustc or die "$rustc[0] : $!\n";
+    }
+    close($to_us);
     my $most = 0;
-    my $ticks = 0;
-    while (waitpid($child, WNOHANG) == 0) {
+    my $told = time;
+    my $open = 1;
+    my $status;
+    while (1) {
+        if ($open) {
+            my $bits = '';
+            vec($bits, fileno($from_rustc), 1) = 1;
+            if (select(my $ready = $bits, undef, undef, 1) > 0) {
+                my $read = sysread($from_rustc, my $bytes, 65536);
+                if ($read) { say_lines($bytes) } else { $open = 0 }
+            }
+        }
+        # The end of its stderr is its end : wait for it, not for the next second.
+        if (waitpid($child, $open ? WNOHANG : 0) != 0) {
+            $status = $?;
+            last;
+        }
+        next if $kind eq '';
         my $now = memory($child);
         $most = $now if $now > $most;
-        tell_board('runs', int($started), sprintf('%.1f', $most / 1048576)) if ++$ticks % 5 == 0;
-        sleep 1;
+        if (time - $told >= 5) {
+            $told = time;
+            tell_board('runs', int($started), sprintf('%.1f', $most / 1048576));
+        }
     }
-    my $status = $?;
+    # What it printed last : until the end of the pipe, or 5 s without a byte (a process it started which still holds it).
+    while ($open) {
+        my $bits = '';
+        vec($bits, fileno($from_rustc), 1) = 1;
+        last unless select(my $ready = $bits, undef, undef, 5) > 0;
+        my $read = sysread($from_rustc, my $bytes, 65536);
+        last unless $read;
+        say_lines($bytes);
+    }
+    close($from_rustc);
+    say_lines("\n") if $pending ne '';
+    $? = $status;
     exit 1 if $status == -1;
+    return ($status) if $kind eq '';
     my $signal = $status & 127;
     tell_board($signal ? 'killed' : 'ended', int($started), int(time - $started + 0.5), sprintf('%.1f', $most / 1048576),
         int($waited + 0.5));
     return ($status, time - $started, $most);
+}
+
+# keep_form : what rustc kept last is of this form (form_of).
+sub keep_form {
+    my ($last) = sort { (stat($b))[9] <=> (stat($a))[9] } kept_state();
+    return if $form eq '' || !defined $last || form_of($last) eq $form;
+    open(my $file, '>', "$last/form") or return;
+    print $file $form;
+    close($file);
 }
 
 # report <seconds> <kilobytes at most> : what it says when rustc ended.
@@ -288,10 +407,33 @@ sub report {
     return $report;
 }
 
+# fell <status> : the compiler itself fell, not the crate it compiled : an internal compiler error ends with 101, or with
+# a signal of its own when it meets another one meanwhile (it aborts). Killed (9) is the memory, below.
+sub fell {
+    my $signal = $_[0] & 127;
+    return $signal ? scalar(grep { $signal == $_ } 4, 6, 7, 10, 11) : ($_[0] >> 8) == 101;
+}
+
+# run_anew : run ; when rustc itself fell on a crate it compiles incrementally, once more without the state it kept of it,
+# which is what such an error is mostly about.
+sub run_anew {
+    my @ended = run();
+    return @ended unless $state ne '' && fell($ended[0]);
+    print STDERR "release : rustc fell while it compiled $name : once more, without what it kept of it\n";
+    remove_tree(kept_state());
+    return run();
+}
+
+if ($kind eq '') {
+    my ($status) = run_anew();
+    my $signal = $status & 127;
+    kill($signal, $$) if $signal;
+    exit($signal ? 128 + $signal : $status >> 8);
+}
 mkdir $folder unless -d $folder;
 $waited = wait_for_places();
 my $kills = oom_kills();
-my ($status, $seconds, $most) = run();
+my ($status, $seconds, $most) = run_anew();
 my $signal = $status & 127;
 # Killed for the memory (or by something which can not be told from it) : once more, alone, with the most it held
 # kept, so that the next release gives it at least that.
@@ -306,6 +448,7 @@ if ($signal == 9 && (!defined $kills || (oom_kills() // 0) > $kills)) {
     $signal = $status & 127;
 }
 keep_peak(sprintf('%.1f', $most / 1048576)) if $status == 0 && $most;
+keep_form() if $status == 0 && $state ne '';
 my $report = report($seconds, $most);
 $report .= " : killed by signal $signal (out of memory ?)" if $signal;
 print STDERR "$report\n";

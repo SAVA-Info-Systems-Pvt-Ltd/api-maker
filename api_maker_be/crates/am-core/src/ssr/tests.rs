@@ -19,7 +19,7 @@ async fn panel(app: &Arc<App>, name: Name, api_path: &str, body: Document) -> Re
     handle(app, &request, name, api_path, None).await
 }
 
-async fn panel_ok(app: &Arc<App>, name: Name, api_path: &str, body: Document) -> Document {
+pub(super) async fn panel_ok(app: &Arc<App>, name: Name, api_path: &str, body: Document) -> Document {
     match panel(app, name, api_path, body).await {
         Ok(Bson::Document(answer)) => answer,
         Ok(other) => doc! { "value": other },
@@ -28,25 +28,28 @@ async fn panel_ok(app: &Arc<App>, name: Name, api_path: &str, body: Document) ->
 }
 
 /// A browser of the websites : it keeps the cookies the answers set, and sends them back.
-struct Browser<'a> {
+pub(super) struct Browser<'a> {
     app: &'a Arc<App>,
     cookies: BTreeMap<String, String>,
 }
 
 impl<'a> Browser<'a> {
-    fn new(app: &'a Arc<App>) -> Self {
+    pub(super) fn new(app: &'a Arc<App>) -> Self {
         Self { app, cookies: BTreeMap::new() }
     }
 
-    async fn send(&mut self, method: &str, address: &str, body: Bson, headers: &[(&str, &str)]) -> Response {
+    /// The cookies it sends.
+    pub(super) fn cookies(&self) -> String {
+        self.cookies.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("; ")
+    }
+
+    pub(super) async fn send(&mut self, method: &str, address: &str, body: Bson, headers: &[(&str, &str)]) -> Response {
         let (path, query) = address.split_once('?').unwrap_or((address, ""));
         let address = route(path).unwrap_or_else(|| panic!("{path} is no address of a website"));
         let mut sent =
             vec![("host".to_owned(), "localhost:48246".to_owned()), ("accept".to_owned(), "text/html".to_owned())];
         if !self.cookies.is_empty() {
-            let cookie =
-                self.cookies.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("; ");
-            sent.push(("cookie".to_owned(), cookie));
+            sent.push(("cookie".to_owned(), self.cookies()));
         }
         for (name, value) in headers {
             sent.retain(|(known, _)| known != name);
@@ -80,7 +83,7 @@ impl<'a> Browser<'a> {
         response
     }
 
-    async fn get(&mut self, address: &str) -> Response {
+    pub(super) async fn get(&mut self, address: &str) -> Response {
         self.send("GET", address, Bson::Undefined, &[]).await
     }
 
@@ -89,11 +92,11 @@ impl<'a> Browser<'a> {
     }
 }
 
-fn text(response: &Response) -> String {
+pub(super) fn text(response: &Response) -> String {
     String::from_utf8_lossy(&response.body).into_owned()
 }
 
-fn header<'r>(response: &'r Response, name: &str) -> Option<&'r str> {
+pub(super) fn header<'r>(response: &'r Response, name: &str) -> Option<&'r str> {
     response.headers.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
 }
 

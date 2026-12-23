@@ -12,6 +12,7 @@ use super::common::{self, list_of};
 use crate::app::App;
 use crate::error::Thrown;
 use crate::response::Envelope;
+use crate::sites::definitions::Changed;
 use crate::sites::generic::{self, Call, Hooked, Operation, Origin};
 use crate::sites::models::Model;
 
@@ -190,8 +191,23 @@ async fn replace_group_names(
     if wrote {
         generic::written(app, Model::ApiUsers).await;
     }
+    // What was kept of the answers these hooks are part of goes, also when one of them could not be saved : a hook for the
+    // callers of a group which is there no more is one for everybody.
+    let mut changed = Changed::default();
+    let done = replace_group_names_of_hooks(app, &filter, &mut change, &mut changed).await;
+    changed.tell(app).await;
+    done
+}
+
+/// [`replace_group_names`] of the hooks a filter finds. The ones which are saved are noted.
+async fn replace_group_names_of_hooks(
+    app: &App,
+    filter: &Document,
+    change: &mut impl FnMut(&mut Vec<Bson>) -> bool,
+    noted: &mut Changed,
+) -> Result<(), Thrown> {
     for model in HOOK_MODELS {
-        let documents = generic::find(app, model, &filter, None, None, None, None).await?;
+        let documents = generic::find(app, model, filter, None, None, None, None).await?;
         let mut wrote = false;
         for document in documents {
             let mut changed = false;
@@ -207,6 +223,7 @@ async fn replace_group_names(
             }
             if changed {
                 set(app, model, &document, lists).await?;
+                noted.note(model, &document, None);
                 wrote = true;
             }
         }

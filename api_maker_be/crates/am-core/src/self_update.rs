@@ -44,6 +44,8 @@ use bson::{Bson, Document, doc};
 use sha2::Digest as _;
 
 use am_value::js::value::{is_truthy, to_number, to_text};
+// The version of this program.
+use am_version::VERSION as THIS_VERSION;
 
 use crate::app::App;
 use crate::error::Thrown;
@@ -53,8 +55,6 @@ use crate::request::ApiRequest;
 pub const OPERATION: &str = "DEPLOY_API_MAKER";
 /// The program of a package : the server.
 const PROGRAM: &str = "api_maker_be";
-/// The version of this program.
-const THIS_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The event of the page.
 const EVENT: &str = "BROWSER_DEPLOY_API_MAKER_PROGRESS";
 /// How many versions stay in `releases/`.
@@ -166,6 +166,7 @@ impl Reporter {
 /// # Errors
 ///
 /// An unknown account, nothing to deploy, a package of the Node.js edition.
+#[am_boxed::boxed]
 pub async fn handle(app: &Arc<App>, request: &ApiRequest, api_path: &str) -> Result<Bson, Thrown> {
     let body = request.body.as_document().cloned().unwrap_or_default();
     let query = request.query.as_document().cloned().unwrap_or_default();

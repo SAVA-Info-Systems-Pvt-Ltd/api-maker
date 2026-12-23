@@ -142,6 +142,7 @@ impl Name {
 /// # Errors
 ///
 /// What is wrong with the request (400), a website of another account or none (404), what MongoDB throws.
+#[am_boxed::boxed]
 pub async fn handle(
     app: &Arc<App>,
     request: &ApiRequest,

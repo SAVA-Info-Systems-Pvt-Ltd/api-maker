@@ -104,6 +104,7 @@ const DEFAULT_TOKEN_SECONDS: i32 = 259_200;
 ///
 /// What the page answers as errors, or throws; `403` for a person who is not the root user on a page of the root
 /// user.
+#[am_boxed::boxed]
 pub async fn handle(
     app: &Arc<App>,
     request: &ApiRequest,
@@ -463,6 +464,7 @@ const ROOT_SETTINGS_LOCK_HOLD: Duration = Duration::from_secs(10);
 /// # Errors
 ///
 /// When the database refuses.
+#[am_boxed::boxed]
 pub async fn ensure(app: &App) -> Result<(), Thrown> {
     let settings = app.meta.database().collection::<Document>(collection::ROOT_USER_SETTINGS);
     let found =

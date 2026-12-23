@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
+use crate::code::Exchange;
 
 fn at(server: &str, port: u16, since: i64) -> Registered {
     Registered { server: server.to_owned(), port, since }
@@ -109,6 +110,8 @@ async fn a_server_alone_runs_the_oldest_sandboxes_here() {
         res: &doc! {},
         as_is: false,
         quiet: false,
+        for_answers: None,
+        made_of: None,
         timeout_ms: 1_000,
     };
     assert!(relay(&app, &Server::default(), 1, &handing).await.is_none());
@@ -116,21 +119,38 @@ async fn a_server_alone_runs_the_oldest_sandboxes_here() {
 
 // ─────────────────────────────── two servers, one Redis (`AM_TEST_REDIS`), sandboxes of this machine ───────────────
 
-/// Whether Node.js is installed on this machine.
-fn has_node() -> bool {
-    std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success())
-}
-
 /// The code of the test : the process of the runner which ran it.
 const PID: &str = "module.exports = async () => process.pid;";
 
 /// Runs the code of the test on a server, for a request which asks for one of the `asked` oldest sandboxes (any
 /// sandbox without), with the meta data : the process which ran it, and what `runBy` says (server, port, handed on).
 async fn ran(app: &Arc<App>, user: &Document, asked: Option<&str>) -> (i64, Vec<(String, Option<i32>, bool)>) {
+    ran_for(app, user, asked, PID, None).await
+}
+
+/// [`ran`] with code of its own, which runs for answers which are kept once they are made ([`Exchange::for_answers`]).
+async fn ran_for(
+    app: &Arc<App>,
+    user: &Document,
+    asked: Option<&str>,
+    code: &str,
+    for_answers: Option<&str>,
+) -> (i64, Vec<(String, Option<i32>, bool)>) {
+    ran_with(app, user, asked, code, (for_answers, None)).await
+}
+
+/// [`ran_for`] with the place where the tables are noted whose rows the code reads ([`Exchange::made_of`]).
+async fn ran_with(
+    app: &Arc<App>,
+    user: &Document,
+    asked: Option<&str>,
+    code: &str,
+    (for_answers, made_of): (Option<&str>, Option<&Arc<MadeOf>>),
+) -> (i64, Vec<(String, Option<i32>, bool)>) {
     let code = CodeToRun {
         code: am_sandbox::Code {
             api_category: "CUSTOM_APIS".to_owned(),
-            code: PID.to_owned(),
+            code: code.to_owned(),
             ..am_sandbox::Code::default()
         },
         native: Bson::Boolean(false),
@@ -144,6 +164,8 @@ async fn ran(app: &Arc<App>, user: &Document, asked: Option<&str>) -> (i64, Vec<
     let mut exchange = Exchange {
         req: doc! { "body": {}, "params": {}, "query": {}, "headers": headers },
         res: doc! { "errors": [] },
+        for_answers: for_answers.map(Arc::from),
+        made_of: made_of.cloned(),
         ..Exchange::default()
     };
     crate::code::run(app, "CUSTOM_APIS", user, std::slice::from_ref(&code), &mut exchange, 60_000)
@@ -200,7 +222,7 @@ async fn until_seen(app: &App, others_there: &[&Arc<App>]) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_run_which_asks_for_the_oldest_sandbox_meets_it_on_whichever_server_it_arrives() {
     let Ok(redis) = std::env::var("AM_TEST_REDIS") else { return };
-    if !has_node() {
+    if !crate::testing::has_node() {
         return;
     }
     let (host, port) = redis.split_once(':').expect("host:port");
@@ -211,6 +233,7 @@ async fn every_run_which_asks_for_the_oldest_sandbox_meets_it_on_whichever_serve
         "oldest_sandboxes",
         &[
             ("am__redisInternal", nodes.as_str()),
+            ("am__redisExternal", nodes.as_str()),
             ("uniqueServerId", ids[0].as_str()),
             ("AM_SANDBOX_HOST", "local"),
             ("am__port", "47961"),
@@ -222,8 +245,7 @@ async fn every_run_which_asks_for_the_oldest_sandbox_meets_it_on_whichever_serve
         crate::testing::another_server(&first, &[("uniqueServerId", ids[1].as_str()), ("am__port", "47962")]).await;
     let user_id = bson::oid::ObjectId::new();
     let user = doc! {
-        "_id": user_id,
-        "apiPath": "oldest",
+        "_id": user_id, "name": "oldest", "apiPath": "oldest", "userType": "ADMIN", "active": true,
         "settings": { "sandbox": { "sandboxCount": 1 } },
     };
     first.meta.database().collection::<Document>(collection::USERS).insert_one(&user).await.expect("the account");
@@ -256,6 +278,46 @@ async fn every_run_which_asks_for_the_oldest_sandbox_meets_it_on_whichever_serve
     for _ in 0..5 {
         let (process, said) = ran(&second, &user, Some("1")).await;
         assert_eq!((process, &said[..]), (oldest, &handed[..]));
+    }
+    // Handed on, code runs for the answers it ran for where it arrived : what it drops is dropped by them.
+    let report = bson::oid::ObjectId::new();
+    let custom_api = doc! { "_id": report, "user": user_id, "active": true, "name": "report", "enableCaching": true };
+    first.meta.database().collection::<Document>(collection::CUSTOM_APIS).insert_one(custom_api).await.expect("stored");
+    first.meta.cache().invalidate(collection::CUSTOM_APIS);
+    let drops =
+        "module.exports = async (g) => { await g.sys.cache.resetCacheCustomApis('report'); return process.pid; };";
+    let of_report = format!("AM:temp:user:{}:custom-api:{}", user_id.to_hex(), report.to_hex());
+    for (ids, wanted) in [(Some("mine"), true), (Some("other"), false), (None, false)] {
+        let key = format!("{of_report}:mine");
+        let crate::cache::Looked::Nothing(making) = second.answers.look_up(key.clone(), false).await else {
+            panic!("nothing is kept yet");
+        };
+        // (As who runs code for an answer says : `cache::for_answers`.)
+        if ids == Some("mine") {
+            making.has_code();
+        }
+        assert_eq!(ran_for(&second, &user, Some("1"), drops, ids).await.0, oldest);
+        let answer = crate::cache::Kept { body: "[]".to_owned(), status: Some(200), ..crate::cache::Kept::default() };
+        second.answers.put(&making, &answer).await;
+        let found = second.answers.look_up(key, false).await;
+        assert_eq!(matches!(found, crate::cache::Looked::Kept(_)), wanted, "{ids:?}");
+        first.answers.remove(&format!("{of_report}:*")).await;
+    }
+    // The tables it reads for them there are noted here. (The database is not there : the table was noted before it was asked.)
+    first.answers.every_write_tells();
+    let away = doc! {
+        "user": user_id, "active": true, "name": "away", "type": "MONGO_DB",
+        "connectionStringForTesting": "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50",
+    };
+    first.meta.database().collection::<Document>(collection::INSTANCES).insert_one(away).await.expect("stored");
+    first.meta.cache().invalidate(collection::INSTANCES);
+    let reads = "module.exports = async (g) => { try { await g.sys.db.gen.getAllGen({ instance: 'away', database: 'far', collection: 'notes' }); } catch { } return process.pid; };";
+    for (code, fields) in [(PID, 0), (reads, 1)] {
+        let made_of = MadeOf::for_another(Some(&bson::bson!([]))).expect("a list");
+        assert_eq!(ran_with(&second, &user, Some("1"), code, (None, Some(&made_of))).await.0, oldest);
+        let noted = made_of.noted();
+        assert_eq!(noted.as_array().map(Vec::len), Some(fields), "{noted}");
+        assert_eq!(noted.to_string().contains("far:notes"), fields == 1, "{noted}");
     }
     assert!(second.sandboxes.taking_runs().is_empty(), "the second server started no sandbox");
     // On the first server they run where they arrive, in the same runner.

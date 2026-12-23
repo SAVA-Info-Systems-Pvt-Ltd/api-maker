@@ -123,6 +123,7 @@ pub(crate) async fn person_of(app: &App, person: Option<&Document>, api_path: &s
 /// # Errors
 ///
 /// What a save refuses, in words, and what the database says.
+#[am_boxed::boxed]
 pub async fn handle(
     app: &Arc<App>,
     request: &ApiRequest,
@@ -138,8 +139,8 @@ pub async fn handle(
         Route::SampleData => Ok(Bson::Document(sample::listed(app, &user).await?)),
         Route::CleanStart => Ok(Bson::Document(sample::clean_start(app, &user).await?)),
         Route::TourData => Ok(Bson::Document(tour_data::listed(app, &user, &body).await?)),
-        Route::AddTourData => Ok(Bson::Document(Box::pin(tour_data::add(app, &user, &body)).await?)),
-        Route::RemoveTourData => Ok(Bson::Document(Box::pin(tour_data::remove(app, &user, &body)).await?)),
+        Route::AddTourData => Ok(Bson::Document(crate::boxed(tour_data::add(app, &user, &body)).await?)),
+        Route::RemoveTourData => Ok(Bson::Document(crate::boxed(tour_data::remove(app, &user, &body)).await?)),
     }
 }
 

@@ -19,6 +19,7 @@ am-core = { workspace = true }
 am-internal-db = { workspace = true, features = ["sqlite"] }
 am-server = { workspace = true }
 am-settings = { workspace = true }
+am-version = { workspace = true }
 bytes = { workspace = true }
 futures-util = { workspace = true }
 http = { workspace = true }

@@ -34,6 +34,8 @@ mod admin_user_tests;
 #[cfg(test)]
 mod hooks_tests;
 #[cfg(test)]
+mod kept_answers_tests;
+#[cfg(test)]
 mod language_files_tests;
 #[cfg(test)]
 mod native_languages_tests;
@@ -164,6 +166,7 @@ fn remove_previous(writer: &mut Writer<'_>, items: &BTreeSet<SyncType>) {
 }
 
 /// The writers of the parts, in the order of the Node.js backend.
+#[am_boxed::boxed]
 pub(crate) async fn write_parts(writer: &mut Writer<'_>, items: &BTreeSet<SyncType>) -> Result<(), Thrown> {
     let has = |kind: SyncType| items.contains(&kind);
     for kind in [SyncType::CustomApis, SyncType::AuthProviders, SyncType::Instances, SyncType::UtilityClasses] {

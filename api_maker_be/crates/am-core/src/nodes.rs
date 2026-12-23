@@ -98,7 +98,7 @@ fn described(app: &App, user: &str, runtimes: &[(String, String)]) -> Document {
         "threads": server.threads,
         "startedAt": server.started_at,
         "processUpTime": machine::format_up_time(u64::try_from(process_seconds).unwrap_or(0)),
-        "runtime": format!("Rust : server {}", env!("CARGO_PKG_VERSION")),
+        "runtime": format!("Rust : server {}", am_version::VERSION),
         "sandboxRuntimes": runtimes,
         "cpuModel": facts.cpu_model,
         "version": am.version,

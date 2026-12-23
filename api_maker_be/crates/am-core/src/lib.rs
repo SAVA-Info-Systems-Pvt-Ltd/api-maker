@@ -24,6 +24,30 @@ pub(crate) type FastMap<K, V> = std::collections::HashMap<K, V, foldhash::fast::
 /// A hash set for the same : [`FastMap`] without values.
 pub(crate) type FastSet<T> = std::collections::HashSet<T, foldhash::fast::RandomState>;
 
+/// The number of something which is looked for again and again, instead of its texts. (Two things are never taken for one : it has
+/// 128 bits, and nobody outside of this process can work it out.)
+pub(crate) fn number_of<T: std::hash::Hash + ?Sized>(what: &T) -> u128 {
+    use std::hash::BuildHasher;
+    static HASHERS: std::sync::LazyLock<[foldhash::quality::RandomState; 2]> =
+        std::sync::LazyLock::new(Default::default);
+    let [high, low] = HASHERS.each_ref().map(|hasher| u128::from(hasher.hash_one(what)));
+    high << 64 | low
+}
+
+/// A large future on the heap, behind `dyn Future` : `boxed(one(…)).await` in place of `Box::pin(one(…)).await`.
+///
+/// The compiler compiles the body of an `async fn` where its future is polled, and the polls of every `Pin<Box<…>>` of a
+/// crate in one unit : a change of any function awaited that way compiled the bodies of all of them again. Behind
+/// `dyn Future` a body is compiled with the function which awaits it. (Not for a function which awaits itself : whether
+/// its own future is `Send` can not be asked in its body.)
+// Inlined : else the bodies are compiled with this function, all of them in one unit again.
+#[inline]
+pub(crate) fn boxed<'a, T>(
+    future: impl Future<Output = T> + Send + 'a,
+) -> std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>> {
+    Box::pin(future)
+}
+
 pub mod agent;
 pub mod app;
 /// The appearance of the admin panel for each person : light or dark, the palette, flat colours, the font and its size.
@@ -59,6 +83,7 @@ pub mod jobs;
 pub mod kept;
 pub mod kv;
 pub(crate) mod lean;
+pub(crate) mod links;
 pub mod listeners;
 pub mod local_run;
 pub mod locks;

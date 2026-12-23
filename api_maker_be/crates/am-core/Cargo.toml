@@ -13,6 +13,8 @@ am-git = { workspace = true }
 indexmap = { workspace = true }
 foldhash = { workspace = true }
 am-ajv = { workspace = true }
+am-boxed = { workspace = true }
+am-shared = { workspace = true }
 am-crypto = { workspace = true }
 am-meta = { workspace = true }
 # API Maker's own data, behind one door : the embedded store (SQLite, the feature `sqlite`, which only the server
@@ -22,6 +24,7 @@ am-models = { workspace = true }
 am-sandbox = { workspace = true }
 am-settings = { workspace = true }
 am-sql = { workspace = true }
+am-version = { workspace = true }
 # The tables and databases people design in the panel, as statements; the scripts they write, split.
 am-ddl = { workspace = true }
 # What the server is told of code without reading it : whether code is lean (sealed into the code a save compiles),
@@ -66,7 +69,8 @@ regex = { workspace = true }
 serde_json = { workspace = true }
 brotli = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true }
+# tokio itself, but for `spawn`, which boxes the future it is given.
+tokio = { package = "am-tokio", path = "../am-tokio" }
 postgres-protocol = { workspace = true }
 fallible-iterator = { workspace = true }
 bytes = { workspace = true }

@@ -542,7 +542,7 @@ fn restore_points_are_kept_by_the_path_of_the_app_newest_first() {
     assert_eq!(read.git, first.git);
     assert_eq!(read.database.archive, first.database.archive);
     assert_eq!(read.state, "migrated");
-    assert_eq!(read.engine, env!("CARGO_PKG_VERSION"));
+    assert_eq!(read.engine, am_version::VERSION);
     // Written with the names of JSON (camelCase), which Launchpad reads.
     let text = std::fs::read_to_string(Path::new(&first.path).join(RESTORE_POINT_FILE)).expect("written");
     for name in ["\"apiMakerExisted\"", "\"stoppedContainers\"", "\"madeCopy\"", "\"savedBranches\""] {

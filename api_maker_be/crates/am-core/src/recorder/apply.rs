@@ -137,7 +137,7 @@ pub async fn apply(
     let user_id = user.get_object_id("_id").map_err(|_| Thrown::exception("The account has no id."))?;
     let ids: Vec<String> = asked.changes.iter().map(|change| text_of(change, "id")).collect();
     let runs = record::runs_of(app, user_id, &ids).await?;
-    let planned = Box::pin(plans_of(app, user_id, &asked.changes)).await;
+    let planned = crate::boxed(plans_of(app, user_id, &asked.changes)).await;
     // Every act of the list in its order : what comes after an act says what becomes of what it makes.
     let mut starts = Vec::with_capacity(planned.len());
     let mut acts: Vec<&Act> = Vec::new();
@@ -163,7 +163,7 @@ pub async fn apply(
             .map_or(0, |ran| usize::try_from(am_value::js::value::to_number(ran) as i64).unwrap_or(0));
         let started = std::time::Instant::now();
         let turn = Turn { change, plan, noted, from, dry_run: asked.dry_run, first: starts[at], acts: &acts };
-        let settled = Box::pin(settle(app, user, &turn, &mut live, &mut remade)).await;
+        let settled = crate::boxed(settle(app, user, &turn, &mut live, &mut remade)).await;
         let millis = (started.elapsed().as_secs_f64() * 100_000.0).round() / 100.0;
         let at = bson::DateTime::now();
         let summary = text_of(change, "summary");
@@ -431,11 +431,11 @@ async fn settle(
     }
     let made = match operation_of(turn.change) {
         Some(operation) if operation.has_statements() => {
-            Box::pin(make_statements(app, user, turn, placed, &decided)).await
+            crate::boxed(make_statements(app, user, turn, placed, &decided)).await
         }
         Some(Operation::CreateIndex) => make_index(app, user, turn.change).await.map(|made| (made, true)),
         Some(Operation::DropIndex) => drop_index(app, user, turn.change).await.map(|made| (made, true)),
-        Some(_) => Box::pin(make_database(app, user, turn.change, placed)).await.map(|made| (made, false)),
+        Some(_) => crate::boxed(make_database(app, user, turn.change, placed)).await.map(|made| (made, false)),
         None => Err(Failure::said("The change says no operation the recorder knows.")),
     };
     // What ran is read again by the changes after this one.

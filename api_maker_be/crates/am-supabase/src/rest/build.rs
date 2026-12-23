@@ -138,14 +138,13 @@ pub struct Shape {
     pub aggregates: bool,
 }
 
-/// A reference as SQL : a qualified name is written already, an alias is quoted.
-fn reference_sql(reference: &str) -> String {
-    if reference.starts_with('"') { reference.to_owned() } else { quote(reference) }
-}
-
-/// A field as SQL : the column of a reference, with its path into JSON.
-pub(super) fn field_sql(reference: &str, field: &Field) -> String {
-    let mut sql = format!("{}.{}", reference_sql(reference), quote(&field.name));
+/// A field as SQL : the column of a source, with its path into JSON. A path into a column which holds no JSON (an array,
+/// a row of another table) goes into it written as JSON.
+pub(super) fn field_sql(source: &Source, field: &Field) -> String {
+    let mut sql = format!("{}.{}", source.reference, quote(&field.name));
+    if !field.json_path.is_empty() && !source.json.contains(&field.name) {
+        sql = format!("to_jsonb({sql})");
+    }
     for step in &field.json_path {
         let (arrow, key) = match step {
             JsonStep::Arrow(key) => ("->", key),
@@ -177,8 +176,8 @@ pub(super) fn direction_sql(term: &OrderTerm) -> String {
 }
 
 /// A condition as SQL, its values among the values of the statement.
-pub(super) fn condition_sql(statement: &mut Statement, reference: &str, condition: &Condition) -> String {
-    let field = field_sql(reference, &condition.field);
+pub(super) fn condition_sql(statement: &mut Statement, source: &Source, condition: &Condition) -> String {
+    let field = field_sql(source, &condition.field);
     let one = |value: &Value| match value {
         Value::One(text) => text.clone(),
         Value::List(items) => array_literal(items.iter().map(|item| Some(item.as_str()))),
@@ -560,7 +559,7 @@ pub fn write(
                 // Nothing to set : no row changes, as PostgREST answers it.
                 format!("SELECT {returning} FROM {target} WHERE FALSE")
             } else {
-                let conditions = planner.filters(&target);
+                let conditions = planner.filters(table);
                 if conditions.is_empty() {
                     return Err(ApiError::needs_a_filter("UPDATE"));
                 }
@@ -578,7 +577,7 @@ pub fn write(
             }
         }
         Write::Delete => {
-            let conditions = planner.filters(&target);
+            let conditions = planner.filters(table);
             if conditions.is_empty() {
                 return Err(ApiError::needs_a_filter("DELETE"));
             }
@@ -593,7 +592,7 @@ pub fn write(
     if represented {
         // The rows written, read as a read of the table reads them : the select, its embedded tables, the order. The
         // filters are the ones of the write : the rows read back are all the written ones.
-        let root = planner.root(table, Source::named("pgrst_source", &table.name), &query.select, true)?;
+        let root = planner.root(table, Source::named("pgrst_source", &table.name, table), &query.select, true)?;
         let projection = planner.render(&root.of_every_row(), None);
         finish(&mut sql, total, body_sql(asked.media), inserted, &projection, None);
     } else {
@@ -761,25 +760,25 @@ pub fn call(
     let from_args = if args_cte.is_empty() { String::new() } else { "pgrst_args, ".to_owned() };
     let alias = quote(&function.name);
     let (rows_sql, scalar) = match &function.returns {
-        Returns::Rows { .. } => (format!("SELECT {alias}.* FROM {from_args}{callee}({call_arguments}) {alias}"), false),
-        Returns::Void => (
+        Returns::Rows { .. } | Returns::Columns { .. } => {
+            (format!("SELECT {alias}.* FROM {from_args}{callee}({call_arguments}) {alias}"), false)
+        }
+        // A record without columns is a value : as a relation, PostgreSQL asks for a list of its columns.
+        Returns::Void | Returns::Other { .. } => (
             format!(
                 "SELECT {callee}({call_arguments}) AS pgrst_scalar FROM (SELECT 1) pgrst_one{}",
                 if from_args.is_empty() { String::new() } else { ", pgrst_args".to_owned() }
             ),
             true,
         ),
-        Returns::Scalar { .. } | Returns::Other(_) => (
+        Returns::Scalar { .. } => (
             format!(
                 "SELECT pgrst_call.pgrst_scalar FROM {from_args}{callee}({call_arguments}) pgrst_call(pgrst_scalar)"
             ),
             true,
         ),
     };
-    let set = match &function.returns {
-        Returns::Rows { set, .. } | Returns::Scalar { set, .. } => *set,
-        Returns::Void | Returns::Other(_) => false,
-    };
+    let set = function.returns.is_set();
     let mut sql = format!("WITH {args_cte}pgrst_rows AS MATERIALIZED ( {rows_sql} ), ");
     if scalar {
         let body = if set {
@@ -791,20 +790,26 @@ pub fn call(
         let total = if shape.count { "(SELECT pg_catalog.count(*) FROM pgrst_rows)" } else { "null::bigint" };
         finish(&mut sql, total, body, "null::bigint", "SELECT * FROM pgrst_source", None);
     } else {
-        let Returns::Rows { relation, type_oid, .. } = &function.returns else {
-            return Err(ApiError::not_implemented("function result"));
-        };
-        // A composite type which is no table of an exposed schema : its attributes are the columns.
-        let table = match cache.table(&relation.0, &relation.1) {
-            Some(table) => table,
-            None => {
-                made = cache
-                    .composite_table(*type_oid)
-                    .ok_or_else(|| ApiError::unknown_table(&relation.0, &relation.1))?;
+        let table = match &function.returns {
+            Returns::Rows { relation, type_oid, .. } => match cache.table(&relation.0, &relation.1) {
+                Some(table) => table,
+                // A composite type which is no table of an exposed schema : its attributes are the columns.
+                None => {
+                    made = cache
+                        .composite_table(*type_oid)
+                        .ok_or_else(|| ApiError::unknown_table(&relation.0, &relation.1))?;
+                    &made
+                }
+            },
+            Returns::Columns { columns, .. } => {
+                made = cache.table_of_columns(&function.schema, &function.name, columns);
                 &made
             }
+            _ => return Err(ApiError::not_implemented("function result")),
         };
-        let root = planner.root(table, Source::named("pgrst_rows", &function.name), &query.select, false)?;
+        // PostgreSQL names it when a request asks for a column there is not, as under PostgREST.
+        let name = if matches!(function.returns, Returns::Columns { .. }) { "pgrst_call" } else { &function.name };
+        let root = planner.root(table, Source::named("pgrst_rows", name, table), &query.select, false)?;
         let source = planner.render(&root, shape.max_rows);
         let total = if shape.count {
             let counted = planner.count(&root);

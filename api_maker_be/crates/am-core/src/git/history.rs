@@ -872,7 +872,7 @@ pub async fn revert_to(
     }
     let folder = folder_of(app, user, config, &item, hook_id).await?;
     if super::hooks::is_model(config.model) {
-        return Box::pin(revert_hooks_to(app, user, kind, config, &item, &folder, oid, depth, hook_id)).await;
+        return crate::boxed(revert_hooks_to(app, user, kind, config, &item, &folder, oid, depth, hook_id)).await;
     }
     let yaml_name = folder.yaml.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| folder.name.clone());
     let yaml_path = join(&[&folder.path, &format!("{yaml_name}{}", super::kinds::YAML)]);
@@ -940,6 +940,7 @@ pub async fn revert_to(
 /// commit are put into the tree, and the hook (or the hooks of the place of the row) are made what they were there
 /// ([`super::revert::restore_hook_of`], [`super::revert::restore_place`]).
 #[expect(clippy::too_many_arguments, reason = "the arguments of revert_to, and what it found")]
+#[am_boxed::boxed]
 async fn revert_hooks_to(
     app: &Arc<App>,
     user: &Document,

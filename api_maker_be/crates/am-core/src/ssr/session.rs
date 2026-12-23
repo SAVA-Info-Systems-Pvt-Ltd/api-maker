@@ -78,6 +78,13 @@ impl Place {
         format!("am_f_{}", self.site)
     }
 
+    /// The name of the cookie which changes when the code of the website dropped kept pages for its visitor : a browser
+    /// keeps the page of a visitor for the cookies it was asked with (`vary: cookie`), so it asks again.
+    #[must_use]
+    pub fn dropped_name(&self) -> String {
+        format!("am_d_{}", self.site)
+    }
+
     /// The name of the cookie of the pass of the preview.
     #[must_use]
     pub fn preview_name(&self) -> String {

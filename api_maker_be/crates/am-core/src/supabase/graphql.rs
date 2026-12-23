@@ -89,6 +89,16 @@ mod tests {
         assert!(!is_path("/graphql/v10"));
         assert!(!is_path("/graphql"));
         assert!(super::super::is_endpoint("/graphql/v1"), "the engine answers it");
+        for path in
+            ["/rest/v1", "/rest/v1/", "/rest/v1/orders", "/auth/v1/token", "/storage/v1/object/a", "/graphql/v1/"]
+        {
+            assert!(super::super::is_endpoint(path), "{path}");
+        }
+        for path in
+            ["", "/", "/rest", "/rest/v", "/rest/v10", "/rest/v1x/orders", "/api/rest/v1/orders", "rest/v1", "/Rest/v1"]
+        {
+            assert!(!super::super::is_endpoint(path), "{path}");
+        }
     }
 
     #[test]

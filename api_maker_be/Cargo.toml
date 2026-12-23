@@ -59,6 +59,8 @@ am-embed = { path = "crates/am-embed" }
 # API Maker as a library of an app : the engine of a project in the app's process (am-library), as one file (am-engine).
 am-library = { path = "crates/am-library" }
 am-build = { path = "crates/am-build" }
+# The number of API Maker, for the crates which say it : another number compiles nothing of theirs.
+am-version = { path = "crates/am-version" }
 am-tsc = { path = "crates/am-tsc" }
 am-parse = { path = "crates/am-parse" }
 am-code = { path = "crates/am-code" }
@@ -74,6 +76,10 @@ am-edge = { path = "crates/am-edge" }
 # Memory the processes hold and do not use, given back to the system (the allocators of C and Rust, the pages of code).
 am-memory = { path = "crates/am-memory" }
 am-ssr = { path = "crates/am-ssr" }
+# `#[boxed]` : a large async function of am-core compiled once, not again where each other one awaits it.
+am-boxed = { path = "crates/am-boxed" }
+# What `App` of am-core keeps its parts in : a value every thread may read, which the compiler is told once.
+am-shared = { path = "crates/am-shared" }
 # What Supabase's clients speak (PostgREST, GoTrue, Storage, Realtime), read and written without I/O : the protocol layer of
 # the Supabase-compatible endpoints of am-core (`/rest/v1`, `/auth/v1`, `/storage/v1`, `/realtime/v1`, `/functions/v1`).
 am-supabase = { path = "crates/am-supabase" }
@@ -157,6 +163,10 @@ iana-time-zone = "0.1.65"
 # The URLs of git repositories checked as `new URL` checks them (WHATWG), and paths decoded as fastify decodes them.
 url = "2.5"
 percent-encoding = "2.3"
+# The sources a macro reads and writes (am-boxed) : the versions and features other macros of the build have already.
+proc-macro2 = "1.0"
+quote = "1.0"
+syn = { version = "3.0", features = ["full", "visit-mut"] }
 uuid = { version = "1.28", features = ["v4", "fast-rng"] } # fast-rng : ids from a generator in the process, not a call to the system each
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter", "chrono"] }
@@ -367,6 +377,36 @@ am-jslib = { opt-level = 3 }
 am-embed = { opt-level = 3 }
 am-agent-c = { opt-level = 3 }
 am-door = { opt-level = 3 }
+
+# What a release without the profiles of the runs delivers (`scripts/release/release.sh --no-pgo`) : the profile `dist`,
+# each crate compiled by itself. A fat LTO compiles the whole program again for one changed line, five minutes and up to
+# 17 GB for each program of each platform ; here a crate which did not change is taken as it is, and am-core is compiled
+# incrementally : what changed, nothing else. The price : the small functions of one unit are not inlined into another,
+# and a request takes about a sixth more of the processor than with `dist` ; the programs are larger too.
+[profile.quick]
+inherits = "dist"
+lto = "off"
+incremental = true
+# More than am-core has modules : each is a unit of its own. The small ones of 256 would be merged, and compiled together.
+codegen-units = 10000
+
+[profile.quick.package]
+# The crates of crates.io and the drivers of vendor/ do not change : compiled once, for as good a code as one unit gives.
+"*" = { codegen-units = 1, incremental = false }
+# So are the small crates every request runs through : seconds when one of them changes.
+am-ajv = { codegen-units = 1, incremental = false }
+am-crypto = { codegen-units = 1, incremental = false }
+am-ddl = { codegen-units = 1, incremental = false }
+am-docdb = { codegen-units = 1, incremental = false }
+am-memory = { codegen-units = 1, incremental = false }
+am-models = { codegen-units = 1, incremental = false }
+am-sql = { codegen-units = 1, incremental = false }
+am-tokio = { codegen-units = 1, incremental = false }
+am-value = { codegen-units = 1, incremental = false }
+# These stand on the number of the release (am-version) : rustc goes over them in each release, before am-core.
+am-internal-db = { codegen-units = 16 }
+am-meta = { codegen-units = 16 }
+am-settings = { codegen-units = 16 }
 
 # Release speed without the minutes of fat LTO : for test runs against the real databases while developing.
 [profile.fast]

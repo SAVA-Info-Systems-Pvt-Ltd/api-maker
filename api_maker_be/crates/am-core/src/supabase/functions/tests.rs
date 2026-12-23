@@ -221,6 +221,30 @@ fn functions_read_supabase_names_and_their_secrets_only() {
     assert!(value("HOME").is_none());
 }
 
+#[test]
+fn a_function_is_told_where_the_caller_found_it() {
+    let told = |headers: &[(&str, &str)]| {
+        let headers: std::collections::BTreeMap<&str, String> =
+            forwarded(&asked("GET", "/functions/v1/mcp/a", headers)).into_iter().collect();
+        ["x-forwarded-proto", "x-forwarded-host", "x-forwarded-port"]
+            .map(|name| headers.get(name).cloned().unwrap_or_default())
+    };
+    // As Supabase's gateway says it on a developer's machine.
+    assert_eq!(told(&[("host", "127.0.0.1:54321")]), ["http", "127.0.0.1", "54321"]);
+    assert_eq!(told(&[("host", "[::1]:54321")]), ["http", "[::1]", "54321"]);
+    assert_eq!(told(&[("host", "[::1]")]), ["http", "[::1]", "80"]);
+    // Behind TLS, of the engine or of a proxy which keeps the host.
+    assert_eq!(told(&[("host", "crm.example.test"), ("x-forwarded-proto", "https")]), ["", "crm.example.test", "443"]);
+    // A proxy which says the host itself : its port is not the one of the engine.
+    assert_eq!(
+        told(&[("host", "127.0.0.1:38246"), ("x-forwarded-host", "crm.example.test"), ("x-forwarded-proto", "https"),]),
+        ["", "", "443"]
+    );
+    let all = forwarded(&asked("GET", "/functions/v1/mcp/a", &[]));
+    assert!(all.contains(&("x-forwarded-path", "/functions/v1/mcp/a".to_owned())));
+    assert!(all.contains(&("x-forwarded-prefix", "/functions/v1/".to_owned())));
+}
+
 /// The shared values, and the `.env` file of the function `pay` : a name of its own, one over a shared one, one of
 /// Supabase's which is not taken.
 const SHARED: &str = "[edge_runtime.secrets]\nFROM_CONFIG = \"shared\"\n";
@@ -237,6 +261,8 @@ fn a_function_reads_its_own_env_file_over_the_shared_values() {
     assert_eq!(of("pay", "STRIPE_KEY").as_deref(), Some("sk_test_1"));
     assert_eq!(of("pay", "FROM_CONFIG").as_deref(), Some("its own"), "its own over the shared one");
     assert_eq!(of("hello", "STRIPE_KEY"), None, "another function does not read it");
+    assert_eq!(of("pay", "SUPABASE_FUNCTION_SLUG").as_deref(), Some("pay"));
+    assert_eq!(of("pay", "SB_JWT_ISSUER"), Some(format!("{}/auth/v1", project.context.project.external_url)));
     assert_eq!(of("hello", "FROM_CONFIG").as_deref(), Some("shared"));
     // A name of Supabase's stays the engine's, as the CLI skips it.
     assert_eq!(of("pay", "SUPABASE_URL"), of("hello", "SUPABASE_URL"));
@@ -619,6 +645,8 @@ async fn a_function_sees_its_own_secrets_and_files_alone() {
     assert_eq!(status, 200, "{seen}");
     let seen: Value = serde_json::from_str(&seen).unwrap();
     let mut names: Vec<String> = environment(&project.context).into_iter().map(|(name, _)| name).collect();
+    // What the runtime of Supabase says of itself.
+    names.extend(["SB_EXECUTION_ID", "SUPABASE_FUNCTION_SLUG"].map(str::to_owned));
     names.sort();
     let proxies = |name: &str| name.to_ascii_lowercase().ends_with("_proxy");
     let visible: Vec<&str> =

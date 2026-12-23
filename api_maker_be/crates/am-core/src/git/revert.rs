@@ -115,6 +115,7 @@ pub async fn revert(
         }
     };
     let mut reader = read::for_revert(app, fs, user);
+    let kind_of = |status: &Document| status.get("gitSyncTypeMain").and_then(Bson::as_str).and_then(SyncType::of_name);
     let mut done = Ok(());
     for status in &statuses {
         if !status.get("isRevertSupported").is_some_and(is_truthy) {
@@ -124,9 +125,7 @@ pub async fn revert(
             ]));
             break;
         }
-        let Some(kind) = status.get("gitSyncTypeMain").and_then(Bson::as_str).and_then(SyncType::of_name) else {
-            continue;
-        };
+        let Some(kind) = kind_of(status) else { continue };
         if kind == SyncType::SsrWebsites {
             if let Err(thrown) = crate::ssr::git::revert(&mut reader, status).await {
                 done = Err(thrown);
@@ -140,6 +139,8 @@ pub async fn revert(
             break;
         }
     }
+    // What was kept of the answers which are made with these items goes, whatever became of the others.
+    crate::sites::definitions::parts_saved(app, user, statuses.iter().filter_map(kind_of)).await;
     if reader.renamed {
         // `dataModifiedByLocalClientPostHook` : an item whose name changed, the local client gets everything again.
         let user = Arc::new(user.clone());

@@ -44,8 +44,9 @@
 #  then publishing is one more command :   cd ../____publish_rust && ./publish.sh   (or publish-to-npm.sh,
 #  publish-to-docker.sh and publish-clients.sh, one after the other, or in terminals of their own)
 #
-#  Every program is built from one copy of the sources taken when the release starts (target/am-release/src) : a
-#  server takes only the agent libraries built from its own sources, and the working tree may change meanwhile.
+#  Every program is built from one copy of the sources taken when the release starts (work/src of the release cache,
+#  below) : a server takes only the agent libraries built from its own sources, and the working tree may change
+#  meanwhile.
 #
 #  The script first asks for the release number (4.0.1, 4.1.0-beta.1) and keeps this repository at it
 #  (scripts/release/projects.py) : it writes the number into the files which name it (Cargo.toml and Cargo.lock, the
@@ -57,19 +58,32 @@
 #  from origin and from here, then made again at the commit of the new release. Once npm has the number, the release is
 #  refused.
 #
-#  Everything is built at once : Linux (both processors) and Windows (x64) in one Docker container,
+#  Everything is built at once : the clients, Linux (both processors) and Windows (x64) in one Docker container,
 #  macOS (Apple silicon, arm64) on this Mac, and for each platform the server and the agent libraries side by side ; each
-#  platform is packed as soon as its own builds end. A Mac and Windows run their sandboxes as Linux containers : their
+#  platform is packed as soon as its own builds end, and the Docker image is made as soon as the archives of Linux are
+#  there, while the others go on. A Mac and Windows run their sandboxes as Linux containers : their
 #  packages need the Linux build of their processor, whose launcher and agent libraries alone make the sandbox package
-#  of that processor (npm installs it next to theirs). What each build prints goes into target/am-release/logs
-#  (`tail -f target/am-release/logs/*.log` to follow it), with the timings of each cargo (*-timings.html).
+#  of that processor (npm installs it next to theirs). What each build prints goes into work/logs of the release cache
+#  (`tail -f ../____release_cache/work/logs/*.log` to follow it), with the timings of each cargo (*-timings.html).
 #
-#  What cargo compiled stays from one release to the next in the release cache, ../____release_cache (next to this
-#  engine, or AM_RELEASE_CACHE ; scripts/release/cache.sh) : the target folders of Linux,
-#  Windows and macOS, the profiles of the runs of Linux, the packages of crates.io and the builder image. It is on the
-#  disk of this Mac, not in Docker : a removal of the containers, volumes or images of Docker loses none of it, and the
-#  next release compiles only what changed. The first release with it copies what the Docker volumes of the scripts
-#  before held (am-release-target-*, am-release-registry) ; the volumes stay until removed by hand.
+#  What a release compiled stays for the next one in the release cache, ../____release_cache (next to this
+#  engine, or AM_RELEASE_CACHE ; scripts/release/cache.sh) : the copy of the sources, the target folders of Linux,
+#  Windows and macOS, the profiles of the runs of Linux, the packages of crates.io and the builder (the Docker image
+#  api-maker-release-builder:rust-<version>-<Dockerfile.builder>, saved there too). It is on the disk of this Mac, not in
+#  Docker nor in target/ : a removal of everything in either loses none of it. The next release compiles only what
+#  changed :
+#      - the crates of crates.io once, until Cargo.lock names another version of one ;
+#      - the crates of this repository when their sources changed, not for another number of the release (snapshot.py :
+#        the copy has a placeholder for it, which lto_places.pl turns into the number) ;
+#      - everything once more for another Rust, which is why it is pinned (scripts/release/rust-version), and never the
+#        stable of the day.
+#
+#  With --no-pgo the programs are built with the cargo profile quick, and a release of a few changed lines takes minutes :
+#  the server and every library of a platform are one cargo build, each crate is compiled by itself, incrementally (the
+#  functions which changed, not the crate), and nothing is linked with an LTO, which compiles the whole program again for one
+#  changed line (5 minutes and up to 17 GB, twice for each platform). The price : the programs are larger, and each
+#  request takes about 17 % more of the processor than with --no-pgo --profile=dist, which has the LTO (that one 10 to 18 %
+#  more than with the profiles below).
 #
 #  The clients are packed with the tools of the build assets, ../____build_assets (next to this engine, or
 #  AM_BUILD_ASSETS ; scripts/release/build_assets.sh) : Python, a JDK, Gradle and the .NET SDK, downloaded there once,
@@ -78,7 +92,7 @@
 #  On a terminal, a board (scripts/release/board.py) shows the release while it builds : how much of it is done, when
 #  it started and when it should end, every step (○ waits for its turn, the circle fills while it runs, ✔ done, ✖
 #  failed), the builds which run at once side by side, and what each does now : the crates cargo compiles, its LTO
-#  links. When it should end is learnt from the releases before on this machine (target/am-release/history.json).
+#  links. When it should end is learnt from the releases before on this machine (work/history.json of the release cache).
 #  Elsewhere (a file, a pipe) it writes a line when each step ends.
 #
 #  The servers of Linux, their agent libraries and their libraries of the engine are built with the profiles of their
@@ -90,15 +104,14 @@
 #  8 GB. Its fat LTO holds 16.3 GB, more than a machine of Docker of 16 GB has left beside its databases : stop them,
 #  or give Docker more memory, for that one.
 #
+#  A release which stopped (a failure, Ctrl-C, the machine restarted) is resumed with --resume : the platforms which were
+#  packed are kept (`built` of its folder work/run.<date> of the release cache, which work/state names), the others build again,
+#  from what they had compiled. A resumed release builds the copy of the sources it started with : a change of the
+#  working tree since needs a new release. With the profile quick that new release starts by itself : it takes minutes.
+#
 #  With --sequential everything is built one after the other instead : the npm package, then the platforms in the
-#  order of --platforms, each packed before the next starts, and the builds of a platform one after
-#  the other too : its server, its libraries, its agent (Linux), am_tools, its library of the engine, then its
-#  package. What each platform built stays in a folder of its own (target/am-release/sequential), and the release
-#  keeps there what it builds : its
-#  number, its platforms, the copy of the sources it builds and which platforms are built. A release which stopped (a
-#  failure, Ctrl-C, the machine restarted) is resumed with --resume : the platforms built are kept, the one which was
-#  building starts again from its beginning, then the ones after it. A resumed release builds the copy of the sources it
-#  started with : a change of the working tree since needs a new release.
+#  order of --platforms, each packed before the next starts, and the builds of a platform one after the other too : its
+#  server, its libraries, its agent (Linux), am_tools, its library of the engine, then its package.
 #
 #  Options :
 #      --version=<number>      the release number, instead of asking for it (then nothing is asked)
@@ -115,20 +128,38 @@
 #                              containers. Not with --sequential
 #      --panel=<folder>        the admin panel, built (its folder holds index.html) : needed
 #      --out=<folder>          another folder than ../____publish_rust (it is emptied first)
-#      --profile=dist          the cargo profile (dist : what is delivered, see Cargo.toml)
+#      --profile=dist|quick    the cargo profile (see Cargo.toml) : dist, the smallest and fastest programs, by default ;
+#                              quick, compiled in minutes after a small change, by default with --no-pgo
 #      --check                 then check the release : the tests of the api-maker command, the files of each package,
 #                              every program built from the same sources (not done by default)
 #      --sequential            one platform after the other, and one build of it after the other (the server, the
-#                              libraries, the agent, am_tools, the library of the engine, the package), each platform
-#                              kept once built, so that the release can be resumed.
-#                              When a sequential release stopped before, it asks first (on a terminal) whether to
-#                              resume it
-#      --resume                resumes the sequential release which stopped : its number, its platforms, its profile,
-#                              its admin panel and its copy of the sources. When there is none, or it can not be
-#                              resumed (an option given which says otherwise, its copy of the sources changed since),
-#                              a new sequential release starts instead
-#      --no-pgo                Linux without the profiles of its runs : none made, none used (a quicker trial ; a
-#                              release to publish has them)
+#                              libraries, the agent, am_tools, the library of the engine, the package).
+#                              When a release stopped before, it asks first (on a terminal) whether to resume it
+#      --balanced[=<percent>]  steady instead of all at once : the builds take <percent> (80 by default) of the
+#                              processors of this machine and of its memory, no more, all the way through. Linux and
+#                              Windows (in Docker) and macOS (on this Mac) still build side by side, each with its
+#                              share of those processors (as much as its builds are of all of them), but each machine
+#                              runs only a few cargo builds at once (lanes : about one for two processors in Docker,
+#                              one for two on the Mac ; with the profile quick one for each platform and one more), the
+#                              next starting as soon as one ends, platform by platform,
+#                              so that every processor of the share stays busy without more compilations than
+#                              processors, and the memory holds a few builds, not every build at once (fewer
+#                              out-of-memory kills, each of which redoes a compilation). The Docker container gets
+#                              that share of the memory less what
+#                              the Mac builds keep (8 GB a lane). With --sequential (one cargo build at a time
+#                              already, one platform after the other) : each platform alone takes the whole
+#                              share, its compilations at once that share of the processors and the Docker container
+#                              that share of the memory (no lanes). A resumed release takes the --balanced of its new
+#                              command, not of the command it started with. A variable of the environment below
+#                              still wins
+#      --resume                resumes the release which stopped : its number, its platforms, its profile, its admin
+#                              panel and its copy of the sources. When there is none, or it can not be resumed (an
+#                              option given which says otherwise, its copy of the sources changed since, and with the
+#                              profile quick the working tree too), a new release starts instead : it can be given
+#                              every time
+#      --no-pgo                Linux without the profiles of its runs : none made, none used, and every platform built
+#                              with the cargo profile quick unless --profile says (above) : a release in minutes, whose
+#                              servers take more of the processor for each request
 #      --no-docker             no Docker image (scripts/release/docker/image.sh makes it later from the publish folder).
 #      --no-clients            no clients (scripts/release/clients.sh packs them later : --version=<number>
 #                              --out=<publish folder>)
@@ -140,7 +171,8 @@
 #  AM_RELEASE_MEMORY (16g) ; with --platforms : the processors of Docker, as many, and the memory of Docker less 1 GB ;
 #  AM_RELEASE_PGO_LTO (thin : the LTO of the Linux servers built with the profiles of their runs ; fat : as before
 #  2 Dec 2026, 36 to 58 minutes a server where thin takes 2) ;
-#  the Mac AM_RELEASE_MAC_JOBS (8) and AM_RELEASE_MAC_LTO_PLACES (2) ; AM_RELEASE_BOARD :
+#  the Mac AM_RELEASE_MAC_JOBS (8) and AM_RELEASE_MAC_LTO_PLACES (2) ; with --balanced AM_RELEASE_LANES and
+#  AM_RELEASE_MAC_LANES (the cargo builds at once in Docker, on the Mac) ; AM_RELEASE_BOARD :
 #  live (the board, on a terminal), plain (a line for each step which ends), off (what the script itself says, as
 #  before the board) ; AM_DOCKER_REPOSITORY (savainfosystems/api-maker : the repository of the image on Docker Hub) ;
 #  AM_RELEASE_EDITION (none : the name of the edition built, shown after « API Maker v4 » and on the board).
@@ -155,12 +187,14 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 # ../____publish_rust (once the options are known).
 out=""
-# What a release builds when --platforms names nothing. A sequential release which started with a platform no longer in
+# What a release builds when --platforms names nothing. A stopped release which started with a platform no longer in
 # this list (darwin-x64, before 12 Nov 2026) drops it when it is resumed, unless it was named (--platforms).
 default_platforms="linux-x64,linux-arm64,darwin-arm64,win32-x64"
 platforms="$default_platforms"
 panel=""
-profile="dist"
+# The cargo profile : dist, what a release delivers, or quick without the profiles of the runs (--no-pgo), unless
+# --profile says.
+profile=""
 check=0
 release=""
 git_mode=1
@@ -173,6 +207,8 @@ pgo=1
 docker_image=1
 # The clients of the release (scripts/release/clients.sh) : packed (1), or not (0 : --no-clients).
 clients=1
+# --balanced : the share of this machine the builds take, in percent ('' : not balanced).
+balanced=""
 # 1 when --platforms names what to build : the build in Docker then takes the whole of Docker (full_speed below).
 named_platforms=0
 # The options a resumed release takes from the release it resumes, when given too.
@@ -190,18 +226,31 @@ for argument in "$@"; do
         --no-docker) docker_image=0 ;;
         --no-clients) clients=0 ;;
         --sequential) sequential=1 ;;
-        --resume) sequential=1; resume=1 ;;
+        --resume) resume=1 ;;
+        --balanced) balanced=80 ;;
+        --balanced=*) balanced="${argument#*=}" ;;
         -h | --help) sed -n '2,/^# ====/p' "$0"; exit 0 ;;
         *) echo "unknown argument : $argument (see --help)" >&2; exit 2 ;;
     esac
 done
+
+if [ -z "$profile" ]; then
+    profile=dist
+    [ "$pgo" = 1 ] || profile=quick
+fi
+
+case "$balanced" in
+    '') ;;
+    *[!0-9]* | 0*) echo "--balanced=<percent> : a whole number from 10 to 100, not $balanced" >&2; exit 2 ;;
+    *) [ "$balanced" -ge 10 ] && [ "$balanced" -le 100 ] || { echo "--balanced=<percent> : from 10 to 100, not $balanced" >&2; exit 2; } ;;
+esac
 
 started=$(date +%s)
 # The name of the edition built, shown after « API Maker v4 » (AM_RELEASE_EDITION : none, nothing shown).
 edition="${AM_RELEASE_EDITION:-}"
 board_pid=""
 current_step=""
-# 1 once a sequential release keeps what it builds : one which stops then says how to resume it.
+# 1 once the release keeps what it builds : one which stops then says how to resume it.
 resumable=0
 # step <id> <title> : the steps of this script itself, one after the other : the one before ends well, this one starts
 # (the board knows it by <id>).
@@ -230,9 +279,9 @@ fail() {
     exit 1
 }
 source "$root/scripts/release/jobs.sh"
-# The release cache (scripts/release/cache.sh : ../____release_cache) : the target folders of every platform, the packages
-# of crates.io and the builder, outside Docker. Exported : build.sh, build_macos.sh and pgo.sh run from the copy of the
-# sources, whose `..` is not next to this repository.
+# The release cache (scripts/release/cache.sh : ../____release_cache) : the copy of the sources, the target folders of
+# every platform, the packages of crates.io and the builder, outside Docker. Exported : build.sh, build_macos.sh and
+# pgo.sh run from the copy of the sources, whose `..` is not next to this repository.
 source "$root/scripts/release/cache.sh"
 # The tools the clients are packed with (scripts/release/build_assets.sh : ../____build_assets) : Python, a JDK, Gradle,
 # the .NET SDK, downloaded there once. Exported : clients.sh runs from the copy of the sources.
@@ -242,20 +291,27 @@ export AM_BUILD_ASSETS="${AM_BUILD_ASSETS:-$(cd "$root/.." && pwd)/____build_ass
 # into the log release.log meanwhile. Each step tells it what it does (`progress` of jobs.sh) through the folder
 # AM_RELEASE_PROGRESS, which the builds in Docker see too.
 board_start() {
-    local mode="${AM_RELEASE_BOARD:-auto}" waited=0 one_by_one=""
+    local mode="${AM_RELEASE_BOARD:-auto}" waited=0 one_by_one="" linux_lanes="" mac_lanes=""
     case "$mode" in auto | live | plain) ;; off) return 0 ;; *) fail "AM_RELEASE_BOARD : live, plain or off, not $mode" ;; esac
     # A build alone takes another time than beside the others : the times of sequential releases are learnt apart
     # (one-by-one : since each build of a platform runs alone too, not beside the other builds of its platform).
     [ "$sequential" = 0 ] || one_by_one=/one-by-one
-    export AM_RELEASE_PROGRESS="$work/progress"
-    rm -rf "$AM_RELEASE_PROGRESS"
-    mkdir -p "$AM_RELEASE_PROGRESS"
+    # The profile quick too : what it compiles takes a part of the time.
+    [ "$profile" != quick ] || one_by_one="$one_by_one/quick"
+    # A balanced release (--balanced) too : its builds run a few at a time (lanes). A sequential one has no lanes.
+    if [ -n "$balanced" ] && [ "$sequential" = 0 ]; then
+        linux_lanes="/lanes-${AM_RELEASE_LANES:-0}"
+        mac_lanes="/lanes-${AM_RELEASE_MAC_LANES:-0}"
+    fi
+    # A folder of its own each time, for a resumed release too.
+    AM_RELEASE_PROGRESS="$(mktemp -d "$run/progress.XXXXXX")"
+    export AM_RELEASE_PROGRESS
     python3 "$root/scripts/release/board.py" --mode="$mode" --progress="$AM_RELEASE_PROGRESS" --logs="$log_folder" \
         --history="$work/history.json" --version="$version" --platforms="$platforms" \
         --check="$check" --started="$started" --parent=$$ --sequential="$sequential" --kept="$kept" --pgo="$pgo" \
-        --docker="$docker_image" --clients="$clients" --edition="$edition" \
-        --context-linux="${AM_RELEASE_JOBS:-8}/${AM_RELEASE_LTO_PLACES:-2}${AM_RELEASE_MEMORY:+/$AM_RELEASE_MEMORY}$one_by_one" \
-        --context-mac="${AM_RELEASE_MAC_JOBS:-8}/${AM_RELEASE_MAC_LTO_PLACES:-2}$one_by_one" &
+        --docker="$docker_image" --clients="$clients" --profile="$profile" --edition="$edition" \
+        --context-linux="${AM_RELEASE_JOBS:-8}/${AM_RELEASE_LTO_PLACES:-2}${AM_RELEASE_MEMORY:+/$AM_RELEASE_MEMORY}$one_by_one$linux_lanes" \
+        --context-mac="${AM_RELEASE_MAC_JOBS:-8}/${AM_RELEASE_MAC_LTO_PLACES:-2}$one_by_one$mac_lanes" &
     board_pid=$!
     # A board which could not start (another Python, …) : the script says what it does itself, as without one.
     while [ ! -e "$AM_RELEASE_PROGRESS/ready" ] && [ $waited -lt 100 ]; do
@@ -308,7 +364,7 @@ release_end() {
     fi
     if [ "$1" != 0 ] && [ "$resumable" = 1 ]; then
         printf '\n\033[33m⏸  The release %s is kept (%s). Resume it :  bash %s --resume\033[0m\n' "$version" \
-            "$(sequential_status "$platforms")" "$0" >&2
+            "$(built_status "$platforms")" "$0" >&2
     fi
 }
 trap 'release_end $?' EXIT
@@ -316,22 +372,29 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' "$root/Cargo.toml")"
+version="$(release_number)"
 [ -n "$version" ] || fail "no version in Cargo.toml"
-work="$root/target/am-release"
-# The target folders of macOS were in target/am-release/cargo-darwin before the release cache : moved there once.
-if [ -d "$work/cargo-darwin" ] && [ ! -e "$release_cache/darwin" ]; then
-    echo "moving $work/cargo-darwin into $release_cache/darwin (once : the release cache is kept there now)"
-    mv "$work/cargo-darwin" "$release_cache/darwin"
-fi
+# In the release cache, not in target/ : the copy of the sources keeps its times from one release to the next, whatever
+# happens to target/ (a copy made anew would compile every crate of the workspace again).
+work="$release_cache/work"
 source_copy="$work/src/$(basename "$root")"
 
-# ---- A sequential release (--sequential) : each platform builds into a folder of its own there, <platform>.done once
-# it is built ; `state` says what the release builds (saved_version, saved_platforms, saved_profile, saved_git,
-# saved_panel : the admin panel given) and from which sources
-# (saved_sources : sources_print of the copy, saved_copied : when it was copied).
-sequential_folder="$work/sequential"
-sequential_state="$sequential_folder/state"
+# tree_print <working tree> : one SHA-256 of the files git knows there, uncommitted changes included.
+tree_print() {
+    python3 "$root/scripts/release/snapshot.py" --print "$1"
+}
+
+toolchain="$(rust_toolchain)" || fail "no Rust to compile the release with (above)"
+
+# ---- What a release keeps until it is in its publish folder is in a folder of its own, $run : `logs`, and `built`, what
+# each platform made, <platform>.done once it is whole (build.sh, build_macos.sh). A name no release had before, never the
+# folder of the one before made anew : on a Mac a container can not make the files this machine removed (cache.sh).
+# `state` says where it is (saved_run), what the release builds (saved_version, saved_platforms, saved_profile, saved_git,
+# saved_panel : the admin panel given) and from which sources (saved_sources : sources_print of the copy, saved_trees :
+# trees_print of what was copied, saved_copied : when).
+run="$work/run.$(date +%Y%m%d-%H%M%S)-$$"
+built="$run/built"
+state="$work/state"
 
 # platforms_within <platforms> <saved platforms> : every one of the first is one of the second, in the same order.
 platforms_within() {
@@ -341,17 +404,23 @@ platforms_within() {
     done
 }
 
-# sequential_status <platforms> : "built : linux-x64 ; left : linux-arm64, darwin-arm64"
-sequential_status() {
-    local platform built="" left=""
+# built_status <platforms> : "built : linux-x64 ; left : linux-arm64, darwin-arm64"
+built_status() {
+    local platform made="" left=""
     for platform in ${1//,/ }; do
-        if [ -e "$sequential_folder/$platform.done" ]; then
-            built="${built:+$built, }$platform"
+        if [ -e "$built/$platform.done" ]; then
+            made="${made:+$made, }$platform"
         else
             left="${left:+$left, }$platform"
         fi
     done
-    printf 'built : %s ; left : %s' "${built:-none}" "${left:-none}"
+    printf 'built : %s ; left : %s' "${made:-none}" "${left:-none}"
+}
+
+# trees_print : one print of what this release is made of : this working tree, and the files of the admin panel given.
+trees_print() {
+    tree_print "$root"
+    (cd "$panel" && find . -type f | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256 | shasum -a 256)
 }
 
 # sources_print : one SHA-256 of the paths and the bytes of every file of the copy of the sources. Another release.sh
@@ -382,12 +451,13 @@ print(digest.hexdigest())
 PYTHON
 }
 
-# A sequential release which stopped : resumed when it can be (--resume, or yes on a terminal to --sequential) ; else,
-# or when there is none, a new sequential release starts (and replaces it).
-if [ "$sequential" = 1 ] && [ -f "$sequential_state" ]; then
-    . "$sequential_state"
+# A release which stopped : resumed when it can be (--resume, or yes on a terminal to --sequential) ; else, or when there
+# is none, a new release starts (and replaces it).
+if [ "$resume$sequential" != 00 ] && [ -f "$state" ]; then
+    . "$state"
+    built="$saved_run/built"
     if [ "$resume" = 0 ] && [ -t 0 ]; then
-        printf '\n\033[1mThe sequential release %s stopped\033[0m (%s).\n' "$saved_version" "$(sequential_status "$saved_platforms")"
+        printf '\n\033[1mThe release %s stopped\033[0m (%s).\n' "$saved_version" "$(built_status "$saved_platforms")"
         printf 'Resume it? No starts a new release, and what that one built goes. [Y/n] '
         read -r answer || true
         case "$answer" in n | N | no | NO) ;; *) resume=1 ;; esac
@@ -409,16 +479,22 @@ if [ "$sequential" = 1 ] && [ -f "$sequential_state" ]; then
         done
         [ -n "$why" ] || [ "$(sources_print)" = "$saved_sources" ] \
             || why="its copy of the sources changed since (another release.sh copied the working tree into $source_copy)"
+        # The profile quick compiles a change in minutes : a release of the sources as they are now is worth more than
+        # what the one of before built (the same command run again once an error was corrected is that release).
+        [ -n "$why" ] || [ "$saved_profile" != quick ] || [ "$(panel="${panel:-$saved_panel}" && trees_print)" = "$saved_trees" ] \
+            || why="the working tree changed since"
         if [ -n "$why" ]; then
-            printf '\n\033[33mThe sequential release %s can not be resumed : %s. A new sequential release starts.\033[0m\n' \
+            printf '\n\033[33mThe release %s which stopped is not resumed : %s. A new release starts.\033[0m\n' \
                 "$saved_version" "$why"
             resume=0
         fi
     fi
 elif [ "$resume" = 1 ]; then
-    printf '\n\033[33mNo sequential release to resume : a new sequential release starts.\033[0m\n'
+    printf '\nNo release to resume : a new release starts.\n'
     resume=0
 fi
+[ "$resume" = 0 ] || run="$saved_run"
+built="$run/built"
 if [ "$resume" = 1 ]; then
     version="$saved_version"
     platforms="$saved_platforms"
@@ -444,8 +520,8 @@ if [ "$resume" = 1 ]; then
     if [ "$platforms" != "$saved_platforms" ]; then
         [ -z "${dropped:-}" ] || printf '\n\033[33mResumed without %s : no release builds it by default any more.\033[0m\n' "$dropped"
         # Kept for the next resume.
-        sed "s|^saved_platforms=.*|saved_platforms=$(printf '%q' "$platforms" | sed 's/[|&\\]/\\&/g')|" "$sequential_state" \
-            >"$sequential_state.tmp" && mv -f "$sequential_state.tmp" "$sequential_state"
+        sed "s|^saved_platforms=.*|saved_platforms=$(printf '%q' "$platforms" | sed 's/[|&\\]/\\&/g')|" "$state" \
+            >"$state.tmp" && mv -f "$state.tmp" "$state"
         saved_platforms="$platforms"
     fi
 fi
@@ -542,18 +618,20 @@ elif [ -n "$release" ] && [ "$git_mode" = 0 ]; then
 fi
 
 mkdir -p "$work"
-log_folder="$work/logs"
-# A resumed release keeps the logs of the platforms it built before.
-[ "$resume" = 1 ] || rm -rf "$log_folder"
+# (A resumed release has the logs of the platforms it built before there.)
+log_folder="$run/logs"
 mkdir -p "$log_folder"
+# Where a person looks for them : the ones of the last release.
+rm -rf "$work/logs"
+ln -s "${log_folder#"$work"/}" "$work/logs"
+command -v python3 >/dev/null || fail "Python 3 is needed."
 # What a resumed release has already : the platforms it built (for the board : kept).
 kept=""
 if [ "$resume" = 1 ]; then
     for platform in ${platforms//,/ }; do
-        [ ! -e "$sequential_folder/$platform.done" ] || kept="${kept:+$kept,}$platform"
+        [ ! -e "$built/$platform.done" ] || kept="${kept:+$kept,}$platform"
     done
 fi
-command -v python3 >/dev/null || fail "Python 3 is needed."
 # ---- The platforms named (--platforms) : built as fast as this machine builds them. The container of Linux and Windows
 # then takes the memory of Docker less 1 GB, never less than 16g (the 16g of a release by default leaves the rest of
 # Docker to the other containers of the machine),
@@ -562,7 +640,7 @@ command -v python3 >/dev/null || fail "Python 3 is needed."
 # server runs beside the link of a library instead of alone. A variable of the environment still wins. Not with
 # --sequential, which builds one thing at a time anyway.
 full_speed=""
-if [ "$named_platforms" = 1 ] && [ "$sequential" = 0 ] && [ -n "$linux$windows" ]; then
+if [ "$named_platforms" = 1 ] && [ "$sequential" = 0 ] && [ -z "$balanced" ] && [ -n "$linux$windows" ]; then
     docker_cpus=""
     docker_bytes=""
     read -r docker_cpus docker_bytes <<<"$(docker info --format '{{.NCPU}} {{.MemTotal}}' 2>/dev/null || true)" || true
@@ -579,19 +657,105 @@ if [ "$named_platforms" = 1 ] && [ "$sequential" = 0 ] && [ -n "$linux$windows" 
             ;;
     esac
 fi
+# ---- --balanced : <percent> of the processors and of the memory of this machine, all the way through (see the options).
+# Docker (Linux and Windows) and the Mac build side by side : each gets the share of those processors its builds are of
+# all of them (a build of Linux 5 cargo builds, of Windows and of a Mac 4), the Mac never less than 2. Each machine
+# runs its builds a few at a time (lanes, jobs.sh in_lane) : as many in Docker as half its processors, rounded up, on
+# the Mac half of its own, at least 1 ; as many LTO links or compilations of am-core at once as lanes, and no more
+# memory than the share : the Docker container gets the share of the memory less 8 GB for each lane of the Mac, never
+# less than 16g (what pgo.sh and the LTO of the linux-arm64 server need).
+# With the profile quick a platform is one long build : one lane for each platform and one more for the short builds, and
+# 6 GB for each platform of the Mac.
+# A sequential release (--sequential) builds one platform at a time, one cargo build at a time : the platform which
+# builds takes the whole share (its compilations at once, the memory of the container), no lanes.
+balanced_line=""
+if [ -n "$balanced" ]; then
+    host_cpus="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)"
+    host_bytes="$(sysctl -n hw.memsize 2>/dev/null || awk '/^MemTotal:/ { print $2 * 1024 }' /proc/meminfo 2>/dev/null || echo 17179869184)"
+    cpu_share=$((host_cpus * balanced / 100))
+    [ "$cpu_share" -ge 2 ] || cpu_share=2
+    memory_share=$((host_bytes / 1073741824 * balanced / 100))
+    docker_builds=$(($(echo ${linux//,/ } | wc -w) * 5 + $(echo ${windows//,/ } | wc -w) * 4))
+    mac_builds=$(($(echo ${mac//,/ } | wc -w) * 4))
+    docker_jobs=0
+    mac_jobs=0
+    if [ "$sequential" = 1 ]; then
+        [ "$mac_builds" = 0 ] || mac_jobs=$cpu_share
+        [ "$docker_builds" = 0 ] || docker_jobs=$cpu_share
+    elif [ "$mac_builds" -gt 0 ] && [ "$docker_builds" -gt 0 ]; then
+        mac_jobs=$(((cpu_share * mac_builds + (docker_builds + mac_builds) / 2) / (docker_builds + mac_builds)))
+        [ "$mac_jobs" -ge 2 ] || mac_jobs=2
+        docker_jobs=$((cpu_share - mac_jobs))
+        [ "$docker_jobs" -ge 2 ] || docker_jobs=2
+    elif [ "$mac_builds" -gt 0 ]; then
+        mac_jobs=$cpu_share
+    else
+        docker_jobs=$cpu_share
+    fi
+    mac_lanes=0
+    mac_memory=0
+    # The profile quick has one long build for each platform, which compiles on one processor for much of its time : all of
+    # them at once, and a lane for the short ones (the agent, am_tools). One on the Mac holds 6 GB.
+    quick_lanes=0
+    if [ "$profile" = quick ]; then quick_lanes=1; fi
+    if [ "$mac_jobs" -gt 0 ] && [ "$sequential" = 1 ]; then
+        export AM_RELEASE_MAC_JOBS="${AM_RELEASE_MAC_JOBS:-$mac_jobs}"
+        balanced_line="Mac $AM_RELEASE_MAC_JOBS compilations, one cargo build at a time"
+    elif [ "$mac_jobs" -gt 0 ]; then
+        mac_lanes=$((mac_jobs / 2))
+        [ "$mac_lanes" -ge 1 ] || mac_lanes=1
+        mac_memory=$((mac_lanes * 8))
+        if [ "$quick_lanes" = 1 ]; then
+            mac_lanes=$(($(echo ${mac//,/ } | wc -w) + 1))
+            mac_memory=$(((mac_lanes - 1) * 6))
+        fi
+        export AM_RELEASE_MAC_JOBS="${AM_RELEASE_MAC_JOBS:-$mac_jobs}"
+        export AM_RELEASE_MAC_LANES="${AM_RELEASE_MAC_LANES:-$mac_lanes}"
+        export AM_RELEASE_MAC_LTO_PLACES="${AM_RELEASE_MAC_LTO_PLACES:-$AM_RELEASE_MAC_LANES}"
+        balanced_line="Mac $AM_RELEASE_MAC_JOBS compilations, cargo builds at once : $AM_RELEASE_MAC_LANES"
+    fi
+    if [ "$docker_jobs" -gt 0 ]; then
+        docker_cpus=""
+        docker_bytes=""
+        read -r docker_cpus docker_bytes <<<"$(docker info --format '{{.NCPU}} {{.MemTotal}}' 2>/dev/null || true)" || true
+        case "$docker_cpus:$docker_bytes" in
+            *[!0-9:]* | :* | *:) docker_cpus=$docker_jobs; docker_bytes=$((memory_share * 1073741824 + 1073741824)) ;;
+        esac
+        [ "$docker_jobs" -le "$docker_cpus" ] || docker_jobs=$docker_cpus
+        docker_lanes=$(((docker_jobs + 1) / 2))
+        [ "$quick_lanes" = 0 ] || docker_lanes=$(($(echo ${linux//,/ } ${windows//,/ } | wc -w) + 1))
+        docker_gb=$((memory_share - mac_memory))
+        [ "$docker_gb" -le $((docker_bytes / 1073741824 - 1)) ] || docker_gb=$((docker_bytes / 1073741824 - 1))
+        [ "$docker_gb" -ge 16 ] || docker_gb=16
+        export AM_RELEASE_JOBS="${AM_RELEASE_JOBS:-$docker_jobs}"
+        export AM_RELEASE_MEMORY="${AM_RELEASE_MEMORY:-${docker_gb}g}"
+        if [ "$sequential" = 1 ]; then
+            balanced_line="Docker $AM_RELEASE_JOBS compilations, one cargo build at a time, $AM_RELEASE_MEMORY${balanced_line:+ ; $balanced_line}"
+        else
+            export AM_RELEASE_LANES="${AM_RELEASE_LANES:-$docker_lanes}"
+            export AM_RELEASE_LTO_PLACES="${AM_RELEASE_LTO_PLACES:-$AM_RELEASE_LANES}"
+            balanced_line="Docker $AM_RELEASE_JOBS compilations, cargo builds at once : $AM_RELEASE_LANES, $AM_RELEASE_MEMORY${balanced_line:+ ; $balanced_line}"
+        fi
+    fi
+    balanced_line="$balanced % of $host_cpus processors : $balanced_line"
+fi
 board_start
 
 printf '\033[1m'
 echo "════════════════════════════════════════════════════════════════════════════════"
 echo "  API Maker v4${edition:+ $edition} release $version"
 echo "  platforms : ${platforms//,/, }"
-[ "$sequential" = 0 ] || echo "              one after the other$([ "$resume" = 0 ] || printf ', resumed : %s' "$(sequential_status "$platforms")")"
+[ "$sequential" = 0 ] || echo "              one after the other"
+[ "$resume" = 0 ] || echo "  resumed   : $(built_status "$platforms")"
 if [ "$pgo" = 1 ]; then
     echo "  pgo       : linux-${linux//,/, linux-} with the profiles of their runs, servers linked by a $pgo_lto LTO"
 else
-    echo "  pgo       : none$([ "$profile" = dist ] && printf ' (--no-pgo)' || printf ' (the profile %s)' "$profile")"
+    echo "  pgo       : none (the cargo profile $profile)"
+    [ "$profile" != quick ] \
+        || echo "              built in minutes ; a request takes about 17 % more of the processor than with --profile=dist"
 fi
 [ -z "$full_speed" ] || echo "  speed     : $full_speed"
+[ -z "$balanced_line" ] || echo "  balanced  : $balanced_line"
 if [ "$docker_image" = 1 ]; then
     docker_platforms=""
     for arch in ${linux//,/ }; do docker_platforms="${docker_platforms:+$docker_platforms, }linux/${arch/x64/amd64}"; done
@@ -618,8 +782,8 @@ if [ "$resume" = 1 ]; then
     # The copy the release started with, as it was : a change of the working tree since is not in this release.
     step sources "The sources the release started with (copied $saved_copied)"
     note "${source_copy#$root/} : the copy of $saved_copied, unchanged (the working tree is not copied again)"
-    note "$(sequential_status "$platforms")"
-    note "Rust : $(cd "$source_copy" && rustc --version 2>/dev/null || echo "stable (rustup is not on this machine : the Linux builder installs it)")"
+    note "$(built_status "$platforms")"
+    note "Rust : $(cd "$source_copy" && rustc --version 2>/dev/null || echo "$(rust_version) (rustup is not on this machine : the Linux builder has it)")"
 else
     step sources "Copying the sources (the working tree, uncommitted changes included)"
     describe() {
@@ -633,58 +797,36 @@ else
     # The repository of the engine : the engine alone, or a folder above it which holds its admin panel too.
     describe "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null || echo "$root")" \
         "$(basename "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null || echo "$root")")"
-    # The files patched below keep the time they had when their text is the one the release before left : a build script
-    # runs again when a file it watches gets another time (am-build watches Cargo.toml and Cargo.lock), and every crate
-    # after it is then compiled and linked again (minutes of fat LTO per program, for every platform), the same sources
-    # or not.
-    patched="Cargo.toml Cargo.lock .cargo/config.toml rust-toolchain.toml"
-    before="$work/patched-before"
-    rm -rf "$before"
-    for file in $patched; do
-        [ ! -f "$source_copy/$file" ] || { mkdir -p "$(dirname "$before/$file")" && cp -p "$source_copy/$file" "$before/$file"; }
-    done
-    copied="$(python3 "$root/scripts/release/snapshot.py" "$root" "$source_copy")"
+    # What the release before kept goes : its state first, a release which stops here is not resumed.
+    rm -rf "$state"
+    for folder in "$work"/run.*; do [ "$folder" = "$run" ] || rm -rf "$folder"; done
+    trees="$(trees_print)"
+    # What a release compiles : stable Rust, a placeholder for the version of its crates (snapshot.py says why). A file
+    # which did not change keeps its time : cargo compiles what depends on the ones which did.
+    stay=()
+    # The lines which did not change stay where the last build has them, for what is compiled incrementally (lines.py).
+    [ "$profile" != quick ] || stay=(--lines-stay="$(rust_version)")
+    copied="$(python3 "$root/scripts/release/snapshot.py" "$root" "$source_copy" --release="$version" --toolchain="$toolchain" \
+        ${stay[@]+"${stay[@]}"})" \
+        || fail "the sources are not copied (see above)"
     note "${copied//$root\//}"
-    # The release is built with stable Rust, not the nightly of rust-toolchain.toml : the copy drops what only nightly
-    # knows (the cranelift code generator of the profiles dev and fast, the threads of the front end in .cargo/config.toml)
-    # and names stable as its toolchain. The working tree keeps nightly.
-    perl -i -ne 'print unless /^\s*(cargo-features|codegen-backend)\s*=/' "$source_copy/Cargo.toml"
-    [ ! -f "$source_copy/.cargo/config.toml" ] || perl -i -ne 'print unless /^\s*rustflags\s*=.*"-Z"/' "$source_copy/.cargo/config.toml"
-    printf '[toolchain]\nchannel = "stable"\ncomponents = ["rustfmt", "clippy"]\n' >"$source_copy/rust-toolchain.toml"
-    # A number the copy does not have yet : it goes into the copy alone, where cargo reads it (the crates of Cargo.toml
-    # and Cargo.lock) ; the working tree keeps its own.
-    if [ "$version" != "$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' "$source_copy/Cargo.toml")" ]; then
-        said="$(python3 "$projects" bump-copy "$version" "$source_copy")" \
-            || fail "the number $version is not written into the copy of the sources (see above)"
-        note "$said"
-    fi
-    for file in $patched; do
-        if [ -f "$before/$file" ] && cmp -s "$before/$file" "$source_copy/$file"; then mv -f "$before/$file" "$source_copy/$file"; fi
-    done
-    rm -rf "$before"
-    note "Rust : $(cd "$source_copy" && rustc --version 2>/dev/null || echo "stable (rustup is not on this machine : the Linux builder installs it)")"
-    if [ "$sequential" = 1 ]; then
-        # A new sequential release : what another one kept goes.
-        rm -rf "$sequential_folder"
-        mkdir -p "$sequential_folder"
-        {
-            printf 'saved_version=%q\n' "$version"
-            printf 'saved_platforms=%q\n' "$platforms"
-            printf 'saved_named=%q\n' "$named_platforms"
-            printf 'saved_profile=%q\n' "$profile"
-            printf 'saved_git=%q\n' "$git_mode"
-            printf 'saved_pgo=%q\n' "$pgo"
-            printf 'saved_panel=%q\n' "${panel:+$(cd "$panel" 2>/dev/null && pwd || echo "$panel")}"
-            printf 'saved_sources=%q\n' "$(sources_print)"
-            printf 'saved_copied=%q\n' "$(date '+%Y-%m-%d %H:%M')"
-        } >"$sequential_state.tmp"
-        mv -f "$sequential_state.tmp" "$sequential_state"
-    fi
+    note "Rust : $(cd "$source_copy" && rustc --version 2>/dev/null || echo "$(rust_version) (rustup is not on this machine : the Linux builder has it)")"
+    {
+        printf 'saved_run=%q\n' "$run"
+        printf 'saved_version=%q\n' "$version"
+        printf 'saved_platforms=%q\n' "$platforms"
+        printf 'saved_named=%q\n' "$named_platforms"
+        printf 'saved_profile=%q\n' "$profile"
+        printf 'saved_git=%q\n' "$git_mode"
+        printf 'saved_pgo=%q\n' "$pgo"
+        printf 'saved_panel=%q\n' "${panel:+$(cd "$panel" 2>/dev/null && pwd || echo "$panel")}"
+        printf 'saved_sources=%q\n' "$(sources_print)"
+        printf 'saved_trees=%q\n' "$trees"
+        printf 'saved_copied=%q\n' "$(date '+%Y-%m-%d %H:%M')"
+    } >"$state.tmp"
+    mv -f "$state.tmp" "$state"
 fi
-[ "$sequential" = 0 ] || resumable=1
-
-built="$work/built"
-rm -rf "$built"
+resumable=1
 mkdir -p "$built/npm"
 step_end
 
@@ -776,8 +918,65 @@ EOF
     echo "✔ npm package : $(ls "$built"/npm/sava-info-systems-api-maker-"$version".tgz)"
 }
 
-# ---- Everything at once : the package above, Linux and Windows, macOS ; with --sequential, one after the other : the
-# package, then each platform
+# pack_clients : the clients of every language (scripts/release/clients.sh), packed from the copy of the sources at the
+# number of the release, into a folder of their own until the release is in its publish folder.
+clients_folder="$work/clients"
+pack_clients() {
+    rm -rf "$clients_folder"
+    # What cargo compiles to check the client of Rust is kept : of this Rust alone, as every other target folder.
+    clear_other_toolchains "$release_cache/rust-client" "$(rust_version)"
+    AM_CLIENTS_RUST_TARGET="$release_cache/rust-client/$(rust_version)" \
+        bash "$source_copy/scripts/release/clients.sh" --version="$version" --out="$clients_folder"
+}
+
+# left <processors> <system> : the ones of them which are not built yet (a resumed release keeps those it built).
+left() {
+    local arch list=""
+    for arch in ${1//,/ }; do
+        [ -e "$built/$2-$arch.done" ] || list="${list:+$list,}$arch"
+    done
+    printf '%s' "$list"
+}
+
+# within <processors> <processors> : the first ones which are one of the second.
+within() {
+    local arch list=""
+    for arch in ${1//,/ }; do
+        case ",$2," in *",$arch,"*) list="${list:+$list,}$arch" ;; esac
+    done
+    printf '%s' "$list"
+}
+
+# publish_file <file> <folder> : linked, not copied, on one disk : what was built stays until the release is whole, one which
+# stops before is resumed.
+publish_file() {
+    ln -f "$1" "$2/" 2>/dev/null || cp -p "$1" "$2/"
+}
+
+# When the release was built, for its manifest and for its Docker image, and the commit it was built from.
+built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+revision="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
+# make_docker_image : in a job : the Docker image (scripts/release/docker/image.sh), as soon as the archives of Linux are
+# whole. image.sh works in a folder which holds what it reads of a publish folder ; what it makes there goes into the publish
+# folder once that is written.
+image_folder="$run/docker-image"
+# The job which makes the archives of Linux (none when they were built before).
+linux_job=""
+make_docker_image() {
+    local arch
+    for arch in ${linux//,/ }; do
+        [ -e "$built/linux-$arch.done" ] || await_file "$built/linux-$arch.done" "$linux_job"
+    done
+    job_begins
+    rm -rf "$image_folder"
+    mkdir -p "$image_folder/tar"
+    for arch in ${linux//,/ }; do publish_file "$built/api-maker-$version-linux-$arch.tar.gz" "$image_folder/tar"; done
+    printf '{ "version": "%s", "built": "%s" }\n' "$version" "$built_at" >"$image_folder/manifest.json"
+    bash "$source_copy/scripts/release/docker/image.sh" --out="$image_folder" --revision="$revision"
+}
+
+# ---- Everything at once : the package above, the clients, Linux and Windows, macOS, the Docker image ; with --sequential,
+# one after the other : the package, then each platform, then the clients and the Docker image
 if [ "$sequential" = 0 ]; then
     printf '\n\033[36m━━━━ %s\033[0m\n' "Building the npm package, ${platforms//,/, } at once (logs : $log_folder)"
     start_job "npm main" "$log_folder/npm-main.log" main_package
@@ -790,65 +989,56 @@ panel="$(cd "$panel" && pwd)"
 if [ "$sequential" = 1 ]; then
     start_job "npm main" "$log_folder/npm-main.log" main_package
     wait_jobs || fail "the npm package did not build : its log is $log_folder/npm-main.log"
-    # build_platform <platform> : that platform alone, into its folder of the sequential release, one build after the
-    # other (AM_RELEASE_SEQUENTIAL : build.sh and build_macos.sh --sequential. In the environment, not as an argument :
-    # the scripts of the copy a resumed release started with may be older, and stop on an argument they do not know).
+    # build_platform <platform> : that platform alone, one build after the other (AM_RELEASE_SEQUENTIAL : build.sh and
+    # build_macos.sh --sequential).
     build_platform() {
-        local arch=${1#*-} folder="$sequential_folder/$1" sandbox=""
+        local arch=${1#*-}
         export AM_RELEASE_SEQUENTIAL=1
-        case ",$sandboxes," in *",$arch,"*) sandbox=$arch ;; esac
         case "$1" in
-            linux-*)
-                bash "$source_copy/scripts/release/build.sh" --arch="$arch" --sandboxes="$sandbox" --windows= \
-                    --panel="$panel" --out="$folder" --logs="$log_folder" --profile="$profile" --no-manifest
-                ;;
-            win32-*)
-                bash "$source_copy/scripts/release/build.sh" --arch= --sandboxes= --windows="$arch" \
-                    --panel="$panel" --out="$folder" --logs="$log_folder" --profile="$profile" --no-manifest
-                ;;
-            darwin-*)
-                env AM_RELEASE_MAC_TARGET_DIR="$release_cache/darwin" bash "$source_copy/scripts/release/build_macos.sh" \
-                    --arch="$arch" --panel="$panel" --out="$folder" --logs="$log_folder" --profile="$profile"
-                ;;
+            linux-*) build_docker "$arch" "" ;;
+            win32-*) build_docker "" "$arch" ;;
+            darwin-*) build_mac "$arch" ;;
         esac
     }
+fi
+# build_docker <processors of Linux> <of Windows> : Windows is cross-compiled in the container of Linux, one jobserver
+# and one memory for both.
+build_docker() {
+    bash "$source_copy/scripts/release/build.sh" --arch="$1" --sandboxes="$(within "$sandboxes" "$1")" --windows="$2" \
+        --panel="$panel" --out="$built" --logs="$log_folder" --profile="$profile" --no-manifest
+}
+build_mac() {
+    env AM_RELEASE_MAC_TARGET_DIR="$release_cache/darwin" bash "$source_copy/scripts/release/build_macos.sh" --arch="$1" \
+        --panel="$panel" --out="$built" --logs="$log_folder" --profile="$profile"
+}
+for platform in ${kept//,/ }; do note "✔ $platform : built before, kept"; done
+if [ "$sequential" = 1 ]; then
     for platform in ${platforms//,/ }; do
-        if [ -e "$sequential_folder/$platform.done" ]; then
-            note "✔ $platform : built before, kept"
-            continue
-        fi
-        # From its beginning : what it made before the release stopped goes.
-        rm -rf "${sequential_folder:?}/$platform"
+        [ ! -e "$built/$platform.done" ] || continue
         start_job "$platform" "$log_folder/$platform.log" build_platform "$platform"
         wait_jobs || fail "$platform did not build : every log is in $log_folder"
-        touch "$sequential_folder/$platform.done"
     done
-    # What each platform made, where the checks and the publish folder read it : linked, so that the platforms keep
-    # theirs until the release is in the publish folder.
-    for platform in ${platforms//,/ }; do
-        for file in "$sequential_folder/$platform"/npm/*.tgz "$sequential_folder/$platform"/api-maker-*.tar.gz* \
-            "$sequential_folder/$platform"/api-maker-*.zip*; do
-            [ -f "$file" ] || continue
-            case "$file" in */npm/*) into="$built/npm" ;; *) into="$built" ;; esac
-            ln -f "$file" "$into/" 2>/dev/null || cp -p "$file" "$into/"
-        done
-    done
+    if [ "$clients" = 1 ]; then start_job --optional "clients" "$log_folder/clients.log" pack_clients; fi
+    if [ "$docker_image" = 1 ]; then
+        start_job --waits --optional "docker image" "$log_folder/docker-image.log" make_docker_image
+    fi
 else
-    if [ -n "$linux" ]; then
-        # Windows is cross-compiled in the container of Linux : one jobserver and one memory for both.
-        in_docker="Linux ($linux)"
-        [ -z "$windows" ] || in_docker="$in_docker and Windows ($windows)"
-        start_job "$in_docker, in Docker" "$log_folder/linux.log" bash "$source_copy/scripts/release/build.sh" \
-            --arch="$linux" --sandboxes="$sandboxes" --windows="$windows" --panel="$panel" --out="$built" \
-            --logs="$log_folder" --profile="$profile" --no-manifest
+    linux_left="$(left "$linux" linux)"
+    windows_left="$(left "$windows" win32)"
+    mac_left="$(left "$mac" darwin)"
+    if [ -n "$linux_left$windows_left" ]; then
+        linux_job="Linux (${linux_left:-none}) and Windows (${windows_left:-none}), in Docker"
+        start_job "$linux_job" "$log_folder/linux.log" build_docker "$linux_left" "$windows_left"
     fi
-    if [ -n "$mac" ]; then
-        start_job "macOS ($mac, on this Mac)" "$log_folder/macos.log" env AM_RELEASE_MAC_TARGET_DIR="$release_cache/darwin" \
-            bash "$source_copy/scripts/release/build_macos.sh" --arch="$mac" --panel="$panel" \
-            --out="$built" --logs="$log_folder" --profile="$profile"
+    if [ -n "$mac_left" ]; then
+        start_job "macOS ($mac_left, on this Mac)" "$log_folder/macos.log" build_mac "$mac_left"
     fi
-    wait_jobs || fail "the release did not build : every log is in $log_folder"
+    if [ "$clients" = 1 ]; then start_job --optional "clients" "$log_folder/clients.log" pack_clients; fi
+    if [ "$docker_image" = 1 ]; then
+        start_job --waits --optional "docker image" "$log_folder/docker-image.log" make_docker_image
+    fi
 fi
+wait_jobs || fail "the release did not build : every log is in $log_folder"
 
 # ---- The checks : only with --check
 if [ "$check" = 1 ]; then
@@ -947,18 +1137,27 @@ check_out
 find "$out" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 mkdir -p "$out/npm" "$out/tar"
 [ -z "$windows" ] || mkdir -p "$out/zip"
-# Moved, not copied : the build folder and the publish folder are on one disk, and the build folder goes anyway.
-mv "$built"/npm/*.tgz "$out/npm/"
+for file in "$built"/npm/*.tgz; do
+    [ ! -f "$file" ] || publish_file "$file" "$out/npm"
+done
 for file in "$built"/api-maker-*-linux-*.tar.gz "$built"/api-maker-*-linux-*.tar.gz.sha256; do
-    [ ! -f "$file" ] || mv "$file" "$out/tar/"
+    [ ! -f "$file" ] || publish_file "$file" "$out/tar"
 done
 for file in "$built"/api-maker-*-win32-*.zip "$built"/api-maker-*-win32-*.zip.sha256; do
-    [ ! -f "$file" ] || mv "$file" "$out/zip/"
+    [ ! -f "$file" ] || publish_file "$file" "$out/zip"
 done
 cp "$source_copy/README.md" "$out/README.md"
+# The clients, with the script which publishes them. The release is built without them : when some could not be packed,
+# npm is published all the same, and clients.sh packs them later.
+clients_result=""
+if [ "$clients" = 1 ]; then
+    clients_result=packed
+    case ",$optional_failed," in *,clients,*) clients_result=failed ;; esac
+    for file in clients publish-clients.sh; do
+        [ ! -e "$clients_folder/$file" ] || mv "$clients_folder/$file" "$out/"
+    done
+fi
 cp -R "$log_folder" "$out/logs"
-# What was built is in the publish folder now : the copy of the build goes (it is made again by the next release).
-rm -rf "$built"
 # Each file is read once, all at once : SHA256SUMS (in the order of their names), then manifest.json from it.
 (
     cd "$out"
@@ -968,7 +1167,7 @@ rm -rf "$built"
 (
     cd "$out"
     printf '{\n    "version": "%s",\n    "built": "%s",\n    "platforms": ["%s"],\n    "licenseChecks": %s,\n    "files": [\n' \
-        "$version" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${platforms//,/\", \"}" false
+        "$version" "$built_at" "${platforms//,/\", \"}" false
     first=1
     while read -r sum file; do
         file="${file#\*}"
@@ -1194,49 +1393,23 @@ $zips
 EOF
 fi
 
-# A sequential release is built : nothing is left to resume.
-if [ "$sequential" = 1 ]; then
-    rm -rf "$sequential_folder"
-    resumable=0
-fi
-
-step_end
-
-# ---- The clients of every language (scripts/release/clients.sh), packed from the copy of the sources at the number
-# of the release. The release is built without them : when they fail, npm is published all the same, and clients.sh
-# packs them later.
-clients_result=""
-if [ "$clients" = 1 ]; then
-    printf '\n\033[36m━━━━ %s\033[0m\n' "The clients of $version"
-    start_job "clients" "$log_folder/clients.log" bash "$source_copy/scripts/release/clients.sh" \
-        --version="$version" --out="$out"
-    if wait_jobs; then
-        clients_result=packed
-    else
-        clients_result=failed
-        # (said above with the end of its log : the release itself is built)
-        failed_job=""
-    fi
-    cp "$log_folder/clients.log" "$out/logs/" 2>/dev/null || true
-fi
-
-# ---- The Docker image, made of the archives of Linux of the publish folder (scripts/release/docker/image.sh). The
-# release is built without it : when it fails, npm is published all the same, and image.sh (or publish-to-docker.sh)
-# makes it later.
+# The Docker image, made meanwhile (make_docker_image), with the script which publishes it. The release is whole without it :
+# when it failed, npm is published all the same, and image.sh makes it later from the publish folder.
 docker_result=""
 if [ "$docker_image" = 1 ]; then
-    printf '\n\033[36m━━━━ %s\033[0m\n' "The Docker image ${AM_DOCKER_REPOSITORY:-savainfosystems/api-maker}:$version"
-    start_job "docker image" "$log_folder/docker-image.log" bash "$source_copy/scripts/release/docker/image.sh" \
-        --out="$out" --revision="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
-    if wait_jobs; then
-        docker_result=built
-    else
-        docker_result=failed
-        # (said above with the end of its log : the release itself is built)
-        failed_job=""
-    fi
-    cp "$log_folder/docker-image.log" "$out/logs/" 2>/dev/null || true
+    docker_result=built
+    case ",$optional_failed," in *",docker image,"*) docker_result=failed ;; esac
+    for file in docker publish-to-docker.sh; do
+        [ ! -e "$image_folder/$file" ] || mv "$image_folder/$file" "$out/"
+    done
 fi
+
+# The release is in its publish folder : nothing is left to resume. (The copy of the sources and what cargo compiled stay :
+# the next release starts from them.)
+rm -rf "$state" "$built" "$clients_folder" "$image_folder"
+resumable=0
+
+step_end
 board_stop 0
 
 # ---- The branch of the release in every project, at the commit it was built from, pushed with master

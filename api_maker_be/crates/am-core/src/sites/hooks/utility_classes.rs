@@ -146,9 +146,8 @@ pub(crate) async fn post(app: &Arc<App>, call: &mut Call, answer: &mut Envelope)
         };
         common::delete_many(app, Model::AmTestCases, filter).await?;
     }
-    // `postProcessData` : the processes of the Node.js backend refresh the classes in their sandboxes, and the kept
-    // answers of the custom APIs and of the APIs of third parties go. Read again after a removal, the class is not
-    // there any more : nothing happens then.
+    // `postProcessData` : the processes of the Node.js backend refresh the classes in their sandboxes. Read again after a
+    // removal, the class is not there any more : nothing happens then.
     if matches!(call.operation, Operation::Create | Operation::Change | Operation::Replace | Operation::Remove)
         && succeeded
     {
@@ -170,7 +169,6 @@ pub(crate) async fn post(app: &Arc<App>, call: &mut Call, answer: &mut Envelope)
             && !from_git
         {
             app.events.cluster_event("REFRESH_UTILITY_CLASSES", serde_json::json!({ "adminId": user })).await;
-            app.answers.remove(&format!("AM:temp:user:{user}:custom-api:*")).await;
         }
     }
     if matches!(

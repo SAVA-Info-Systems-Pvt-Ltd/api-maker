@@ -61,7 +61,7 @@ impl Engine for MongoDb {
         self
     }
 
-    fn plain<'a>(
+    fn run_plain<'a>(
         &'a self,
         app: &'a App,
         am: &'a AmData,
@@ -200,7 +200,7 @@ impl Catalog for MongoDb {
         })
     }
 
-    fn create_index<'a>(&'a self, app: &'a App, am: &'a AmData, request: &'a Document) -> BoxFuture<'a, Outcome<Bson>> {
+    fn make_index<'a>(&'a self, app: &'a App, am: &'a AmData, request: &'a Document) -> BoxFuture<'a, Outcome<Bson>> {
         Box::pin(async move {
             let client = self.clients.get(&connection_string(app, am).await?).await?;
             let database = request.get_str("databaseNameEnv").unwrap_or_default();
@@ -209,7 +209,7 @@ impl Catalog for MongoDb {
         })
     }
 
-    fn drop_index<'a>(
+    fn remove_index<'a>(
         &'a self,
         app: &'a App,
         am: &'a AmData,
@@ -225,7 +225,7 @@ impl Catalog for MongoDb {
         })
     }
 
-    fn drop_indexes<'a>(
+    fn remove_indexes<'a>(
         &'a self,
         app: &'a App,
         am: &'a AmData,
@@ -328,7 +328,7 @@ impl Catalog for MongoDb {
         })
     }
 
-    fn drop_database<'a>(&'a self, app: &'a App, am: &'a AmData, database: &'a str) -> BoxFuture<'a, Outcome<Bson>> {
+    fn remove_database<'a>(&'a self, app: &'a App, am: &'a AmData, database: &'a str) -> BoxFuture<'a, Outcome<Bson>> {
         Box::pin(async move {
             let client = self.clients.get(&connection_string(app, am).await?).await?;
             Ok(match client.database(database).drop().await {
@@ -338,13 +338,14 @@ impl Catalog for MongoDb {
         })
     }
 
-    fn run_script<'a>(
+    fn run_statements<'a>(
         &'a self,
         app: &'a App,
         am: &'a AmData,
         database: &'a str,
         statements: &'a [script::Statement],
         options: script::RunOptions,
+        listener: &'a dyn script::Listener,
     ) -> BoxFuture<'a, Outcome<script::Report>> {
         Box::pin(async move {
             let client = self.clients.get(&connection_string(app, am).await?).await?;
@@ -354,7 +355,7 @@ impl Catalog for MongoDb {
                 named => client.database(named),
             };
             let mut session = Script { database, admin: client.database("admin") };
-            script::run_all(&mut session, statements, options).await
+            script::run_statements(&mut session, statements, options, listener).await
         })
     }
 
@@ -1016,6 +1017,12 @@ fn undefined_as_null(value: &mut bson::Bson) {
         bson::Bson::Array(items) => items.iter_mut().for_each(undefined_as_null),
         _ => {}
     }
+}
+
+/// The database a connection string names : a command which names none is sent there.
+pub(crate) async fn database_named_by(connection_string: &str) -> Option<String> {
+    let options = ClientOptions::parse(encode_password(connection_string)).await.ok()?;
+    Some(options.default_database.unwrap_or_else(|| "test".to_owned()))
 }
 
 /// The connection string with its password written the way a URL takes it (`EncodePassInConnectionString`) : the

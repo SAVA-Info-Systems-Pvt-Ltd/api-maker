@@ -31,7 +31,13 @@ use crate::sys::Sys;
 struct Counted {
     sys: Sys,
     answered: AtomicUsize,
+    /// The answers the code runs for, which are kept once they are made ([`Calls::for_answers`]).
+    for_answers: Option<&'static str>,
 }
+
+/// What a run of the test is for : the category of its code, the answers it runs for, and where the tables are noted whose
+/// rows it reads for them.
+type Runs<'a> = (&'a str, Option<&'static str>, Option<&'a Arc<crate::cache::MadeOf>>);
 
 impl Calls for Counted {
     fn call<'a>(&'a self, api: &'a str, args: Vec<Bson>, there: Arc<dyn There>) -> BoxFuture<'a, Called> {
@@ -41,6 +47,18 @@ impl Calls for Counted {
 
     fn category(&self) -> Option<&str> {
         self.sys.category()
+    }
+
+    fn for_answers(&self) -> Option<&str> {
+        self.for_answers
+    }
+
+    fn made_of(&self) -> Option<Bson> {
+        Calls::made_of(&self.sys)
+    }
+
+    fn read_there(&self, noted: &Bson) {
+        self.sys.read_there(noted);
     }
 
     fn keeps_logs(&self) -> bool {
@@ -128,17 +146,17 @@ async fn run_native_with(
     keeps_output: bool,
     packages: Vec<am_sandbox::Package>,
 ) -> (am_sandbox::Ran, usize) {
-    run_native_of(app, sandboxes, runtime, user, "CUSTOM_API", code, keeps_output, packages).await
+    run_native_of(app, sandboxes, runtime, user, ("CUSTOM_API", None, None), code, keeps_output, packages).await
 }
 
-/// [`run_native_with`] for code of the category `category`.
+/// [`run_native_with`] for code which runs for something.
 #[expect(clippy::too_many_arguments, reason = "what a run of the test is made of")]
 async fn run_native_of(
     app: &Arc<App>,
     sandboxes: &am_sandbox::Sandboxes,
     runtime: &Arc<dyn am_sandbox::Runtime>,
     user: &Document,
-    category: &str,
+    (category, for_answers, made_of): Runs<'_>,
     code: String,
     keeps_output: bool,
     packages: Vec<am_sandbox::Package>,
@@ -147,8 +165,9 @@ async fn run_native_of(
     let admin = user.get_object_id("_id").expect("an id").to_hex();
     let req = doc! { "headers": {}, "params": {}, "query": {}, "body": {} };
     let calls = Arc::new(Counted {
-        sys: Sys::new(Arc::clone(app), category, &admin_path, &req),
+        sys: Sys::new(Arc::clone(app), category, &admin_path, &req).made_of(made_of.cloned()),
         answered: AtomicUsize::new(0),
+        for_answers,
     });
     let job = Job {
         admin: admin.clone(),
@@ -261,6 +280,239 @@ async fn the_agent_of_a_runner_of_the_machine_answers_the_code_of_every_account_
         let _ = crate::testing::mongodb_of_instances().await.database(&account.database).drop().await;
     }
     crate::testing::drop_database(&app).await;
+}
+
+/// The code of a runtime which drops the kept answers of the custom API `report` of its account.
+fn dropping_code_of(runtime: &str) -> Option<&'static str> {
+    Some(match runtime {
+        "node" | "bun" => {
+            "module.exports = async g => { await g.sys.cache.resetCacheCustomApis('report'); return 1; };"
+        }
+        _ => return None,
+    })
+}
+
+/// What the code of an answer drops is dropped by that answer, which is kept though it was being made : the agent of the
+/// runner of the code answers its calls, and is told with the run which answers it is for. A run without them is anybody's.
+#[tokio::test]
+async fn the_agent_of_a_runner_drops_answers_for_the_ones_its_code_runs_for() {
+    use crate::cache::{Kept, Looked};
+
+    let Some(core) = std::env::var_os("AM_TEST_NATIVE_CORE").map(PathBuf::from) else { return };
+    let Some(redis) = std::env::var("AM_TEST_REDIS").ok() else { return };
+    let Some((host, port)) = redis.split_once(':') else { return };
+    let core = std::fs::canonicalize(&core).expect("the folder of the libraries");
+    let nodes = format!(r#"{{nodes: [{{port: {port}, host: "{host}", pass: ""}}]}}"#);
+    let named = core.to_string_lossy().into_owned();
+    let settings = [("am__redisExternal", nodes.as_str()), ("AM_NATIVE_CORE", named.as_str()), ("am__port", "48781")];
+    let Some((app, _root)) = crate::testing::installation_with("native_agent_answers", &settings).await else { return };
+    crate::agent::enable(&app);
+    let person = crate::testing::person(&app, "ADMIN", "answers@example.com", "the password of answers").await;
+    let id = bson::oid::ObjectId::parse_str(person.get_str("_id").expect("an id")).expect("an id");
+    let user = doc! { "_id": id, "apiPath": person.get_str("name").expect("a name") };
+    let report = bson::oid::ObjectId::new();
+    let custom_api = doc! { "_id": report, "user": id, "active": true, "name": "report", "enableCaching": true };
+    let stored = app.meta.database().collection::<Document>(crate::app::collection::CUSTOM_APIS);
+    stored.insert_one(custom_api).await.expect("the custom API");
+    app.meta.cache().invalidate(crate::app::collection::CUSTOM_APIS);
+
+    let answers = format!("AM:temp:user:{}:custom-api:{}", id.to_hex(), report.to_hex());
+    let answer = Kept { body: "[]".to_owned(), status: Some(200), ..Kept::default() };
+    let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
+    let mut ran = Vec::new();
+    for name in ["node", "bun"] {
+        let runtime = am_sandbox::Runtimes::built_in().get(name).cloned().expect("a runtime");
+        if !installed(runtime.as_ref()) {
+            continue;
+        }
+        for (ids, wanted) in [(Some("mine"), true), (Some("outer mine"), true), (Some("other"), false), (None, false)] {
+            let key = format!("{answers}:mine");
+            let Looked::Nothing(making) = app.answers.look_up(key.clone(), false).await else {
+                panic!("nothing is kept yet");
+            };
+            // (Whoever hands on the ids of an answer notes that code works for it.)
+            if ids.is_some() {
+                making.has_code();
+            }
+            let code = dropping_code_of(name).expect("code of the runtime").to_owned();
+            let (left, answered) = run_native_of(
+                &app,
+                &app.sandboxes,
+                &runtime,
+                &user,
+                ("CUSTOM_API", ids, None),
+                code,
+                false,
+                Vec::new(),
+            )
+            .await;
+            assert_eq!(errors(&left.res), Vec::<Bson>::new(), "{name} : {}", left.res);
+            assert_eq!(answered, 0, "{name} : the agent of the runner answers every call, the server none");
+            app.answers.put(&making, &answer).await;
+            let kept = matches!(app.answers.look_up(key, false).await, Looked::Kept(_));
+            assert_eq!(kept, wanted, "{name} : {ids:?}");
+            app.answers.remove(&format!("{answers}:*")).await;
+        }
+        ran.push(name);
+    }
+    eprintln!("the agents of the runners of {ran:?} dropped answers for the ones their code runs for");
+    crate::testing::drop_database(&app).await;
+}
+
+/// The code of a runtime which reads the first of the orders with its customer, and the one which gives that customer
+/// another name through an API without a schema.
+fn deep_codes_of(runtime: &str, database: &str) -> Option<[String; 2]> {
+    Some(match runtime {
+        "node" | "bun" => [
+            format!(
+                "module.exports = async g => (await g.sys.db.getAll({{ instance: 'mongo', database: '{database}', collection: 'orders', queryParams: {{ deep: ['customer_id'], sort: {{ _id: 1 }} }} }}))[0].customer_id.name;"
+            ),
+            format!(
+                "module.exports = async g => {{ await g.sys.db.gen.updateByIdGen({{ instance: 'mongo', database: '{database}', collection: 'customers', id: 1, updateData: {{ name: 'new' }} }}); return 'written'; }};"
+            ),
+        ],
+        _ => return None,
+    })
+}
+
+/// The agent of a runner keeps the answers of its code in the same Redis as the server : an answer which holds a row of
+/// another table goes once that table is written, whoever of the two kept the answer and whoever wrote.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_agent_of_a_runner_and_the_server_know_of_what_the_other_one_wrote() {
+    use crate::cache::Place;
+    use crate::consts::InstanceApiKind as K;
+    use crate::instance::kept_deep_tests::{Keeping, Shop, plain, schema};
+
+    let Some(core) = std::env::var_os("AM_TEST_NATIVE_CORE").map(PathBuf::from) else { return };
+    let core = std::fs::canonicalize(&core).expect("the folder of the libraries").to_string_lossy().into_owned();
+    let settings = [("AM_NATIVE_CORE", core.as_str()), ("am__port", "48783")];
+    let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
+    let kept_alone = Keeping::OnlyThe("orders");
+    let Some(shop) = Shop::open_with("native_agent_deep", kept_alone, &settings).await else { return };
+    let app = &shop.app;
+    crate::agent::enable(app);
+    let user = doc! { "_id": shop.account, "apiPath": "shop" };
+    let database = shop.rows.name();
+    let by_server = async || {
+        let deep = doc! { "deep": "customer_id", "sort": "_id" };
+        let rows = shop.call("orders", schema(K::GetAll), deep, Bson::Undefined).await;
+        let rows = am_value::json::parse(&rows).expect("rows");
+        let first = rows.as_array().and_then(|rows| rows.first()).and_then(Bson::as_document).expect("an order");
+        first.get_document("customer_id").expect("its customer").get_str("name").expect("a name").to_owned()
+    };
+    let mut ran = Vec::new();
+    for name in ["node", "bun"] {
+        let runtime = am_sandbox::Runtimes::built_in().get(name).cloned().expect("a runtime");
+        if !installed(runtime.as_ref()) {
+            continue;
+        }
+        let codes = deep_codes_of(name, database).expect("code of the runtime");
+        let by_agent = async |code: &str| {
+            let (left, answered) = run_native(app, &app.sandboxes, &runtime, &user, code.to_owned(), false).await;
+            assert_eq!(errors(&left.res), Vec::<Bson>::new(), "{name} : {}", left.res);
+            assert_eq!(answered, 0, "{name} : the agent of the runner answers every call, the server none");
+            left.res.get_str("output").unwrap_or_else(|_| panic!("{name} : {}", left.res)).to_owned()
+        };
+        for agent_writes in [false, true] {
+            let what = format!("{name}, the agent writes : {agent_writes}");
+            shop.fill("customers").await;
+            shop.forget().await;
+            let place = Place::new(&shop.account.to_hex(), "mongo");
+            app.answers.are_asked_for_since_a_minute(&place, database, &["orders", "customers"]).await;
+            let ask = async || [by_server().await, by_agent(&codes[0]).await];
+            assert_eq!(ask().await, ["first", "first"], "{what}");
+            // Both answers are kept : a change nobody tells of is not seen.
+            shop.rename_unseen("customers", 1, "unseen").await;
+            assert_eq!(ask().await, ["first", "first"], "{what} : kept");
+            if agent_writes {
+                assert_eq!(by_agent(&codes[1]).await, "written");
+            } else {
+                let new = bson::bson!({ "name": "new" });
+                shop.call("customers", plain(K::UpdateById), Document::new(), new).await;
+            }
+            assert_eq!(ask().await, ["new", "new"], "{what}");
+        }
+        ran.push(name);
+    }
+    eprintln!("the agents of the runners of {ran:?} and the server know of each other's writes");
+    app.sandboxes.shutdown().await;
+    shop.close().await;
+}
+
+/// The agent of a runner says which tables it read for an answer that is to be kept, and nothing of the ones its code only
+/// wrote : the answer goes with them, as it does when the server itself reads them. A hook which runs there is such code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_agent_of_a_runner_says_what_it_read_for_an_answer() {
+    use crate::cache::{MadeOf, Place};
+    use crate::consts::InstanceApiKind as K;
+    use crate::instance::kept_deep_tests::{Keeping, Shop, plain};
+
+    let Some(core) = std::env::var_os("AM_TEST_NATIVE_CORE").map(PathBuf::from) else { return };
+    let core = std::fs::canonicalize(&core).expect("the folder of the libraries").to_string_lossy().into_owned();
+    let settings = [("AM_NATIVE_CORE", core.as_str()), ("am__port", "48785")];
+    let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
+    let kept_alone = Keeping::OnlyThe("orders");
+    let Some(shop) = Shop::open_with("native_agent_reads", kept_alone, &settings).await else { return };
+    let app = &shop.app;
+    crate::agent::enable(app);
+    let user = doc! { "_id": shop.account, "apiPath": "shop" };
+    let database = shop.rows.name();
+    let place = Place::new(&shop.account.to_hex(), "mongo");
+    app.answers.are_asked_for_since_a_minute(&place, database, &["orders", "customers"]).await;
+    let mut ran = Vec::new();
+    for name in ["node", "bun"] {
+        let runtime = am_sandbox::Runtimes::built_in().get(name).cloned().expect("a runtime");
+        if !installed(runtime.as_ref()) {
+            continue;
+        }
+        let [reads, writes] = deep_codes_of(name, database).expect("code of the runtime");
+        let none = "module.exports = async g => 'nothing';";
+        let whole = |tables: &[&str]| tables.iter().map(|table| format!("{database}:{table}")).collect::<Vec<_>>();
+        for (code, tables) in
+            [(reads, whole(&["customers", "orders"])), (writes, Vec::new()), (none.to_owned(), Vec::new())]
+        {
+            let made_of = MadeOf::for_another(Some(&bson::bson!([]))).expect("a list");
+            let runs = ("INSTANCES", None, Some(&made_of));
+            let (left, answered) =
+                run_native_of(app, &app.sandboxes, &runtime, &user, runs, code.clone(), false, Vec::new()).await;
+            assert_eq!(errors(&left.res), Vec::<Bson>::new(), "{name} : {}", left.res);
+            assert_eq!(answered, 0, "{name} : the agent of the runner answers every call, the server none");
+            let noted = made_of.noted();
+            let of_hash = noted.as_array().expect("known").first().and_then(Bson::as_array);
+            let fields: Vec<&str> = of_hash.into_iter().flatten().skip(1).step_by(2).filter_map(Bson::as_str).collect();
+            for table in &tables {
+                assert!(fields.contains(&table.as_str()), "{name}, {code} : {fields:?}");
+            }
+            assert_eq!(fields.is_empty(), tables.is_empty(), "{name}, {code} : {fields:?}");
+        }
+        ran.push(name);
+    }
+    if ran.contains(&"node") {
+        let reads = format!(
+            "module.exports = async g => {{ const customers = await g.sys.db.gen.getAllGen({{ instance: 'mongo', database: '{database}', collection: 'customers' }}); for (const row of g.res.output) row.found = customers[0].name; }};"
+        );
+        let hook = doc! { "name": "reads", "isActive": true, "hookCodeJS": reads, "runOnNativeProcess": true };
+        let hooks = doc! {
+            "user": shop.account, "active": true, "instanceName": "mongo", "databaseName": database,
+            "collectionName": "orders", "preHooks": [], "postHooks": [hook],
+        };
+        shop.store(crate::app::collection::COLLECTION_HOOKS, vec![hooks]).await;
+        // (The code above gave the first customer another name.)
+        shop.fill("customers").await;
+        shop.forget().await;
+        app.answers.are_asked_for_since_a_minute(&place, database, &["orders", "customers"]).await;
+        let ask = async || shop.call("orders", plain(K::Query), Document::new(), bson::bson!({})).await;
+        let first = ask().await;
+        assert!(first.contains(r#""found":"first""#), "{first}");
+        shop.rename_unseen("customers", 1, "unseen").await;
+        assert_eq!(ask().await, first, "kept");
+        shop.call("customers", plain(K::UpdateById), Document::new(), bson::bson!({ "name": "new" })).await;
+        let next = ask().await;
+        assert!(next.contains(r#""found":"new""#), "{next}");
+    }
+    eprintln!("the agents of the runners of {ran:?} said what they read");
+    app.sandboxes.shutdown().await;
+    shop.close().await;
 }
 
 /// The code of an account whose settings name packages runs on a runner of the machine of the server which works where
@@ -379,7 +631,8 @@ async fn check_runtime(
         let mark = format!("NOPE-é-✓-{name}");
         let code = handed_code_of(name, &mark).expect("code of the runtime");
         let (ran, answered) =
-            run_native_of(app, sandboxes, runtime, user, "MIGRATION_SCRIPT", code, false, Vec::new()).await;
+            run_native_of(app, sandboxes, runtime, user, ("MIGRATION_SCRIPT", None, None), code, false, Vec::new())
+                .await;
         let res = ran.res;
         assert_eq!(errors(&res), Vec::<Bson>::new(), "{name} : {res}");
         let said = res.get_str("output").unwrap_or_else(|_| panic!("{name} : the words of the server : {res}"));

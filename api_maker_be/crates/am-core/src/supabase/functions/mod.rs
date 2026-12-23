@@ -291,6 +291,7 @@ pub fn secrets(context: &Context) -> Vec<crate::env_secrets::EnvSecret> {
         engine("SUPABASE_SERVICE_ROLE_KEY", keys.service_role_key.clone()),
         engine("SUPABASE_DB_URL", context.db_url.clone()),
         engine("SUPABASE_JWKS", keys.jwks().to_string()),
+        engine("SB_JWT_ISSUER", format!("{}/auth/v1", context.project.external_url)),
     ];
     if let Some(publishable) = keys.publishable.first() {
         values.push(engine("SUPABASE_PUBLISHABLE_KEY", publishable.clone()));
@@ -349,6 +350,7 @@ pub fn environment(context: &Context) -> Vec<(String, String)> {
 /// What one function reads from its environment : what every function reads ([`environment`]), and over it the
 /// `.env` file of its own folder (`supabase/functions/<name>/.env`, then `api_maker/edge_functions/<name>/.env`), as
 /// `supabase functions serve` reads it. A name which begins with `SUPABASE_` is not taken from there, as by the CLI.
+/// `SUPABASE_FUNCTION_SLUG` is its own name.
 #[must_use]
 pub fn environment_for(context: &Context, name: &str) -> Vec<(String, String)> {
     let mut values = environment(context);
@@ -370,6 +372,7 @@ pub fn environment_for(context: &Context, name: &str) -> Vec<(String, String)> {
             }
         }
     }
+    values.push(("SUPABASE_FUNCTION_SLUG".to_owned(), name.to_owned()));
     values
 }
 
@@ -389,6 +392,32 @@ fn is_of_connection(name: &str) -> bool {
     matches!(name, "host" | "connection" | "keep-alive" | "transfer-encoding" | "content-length" | "upgrade")
 }
 
+/// Where the caller found the gateway, in the headers Supabase's gateway gives a function (`x-forwarded-…`) : the
+/// packages which name the address of the function read them (`@supabase/server`, for the sign-in of an MCP server).
+/// What a proxy in front of the engine said stays.
+fn forwarded(asked: &Asked) -> Vec<(&'static str, String)> {
+    let scheme = asked.header("x-forwarded-proto").unwrap_or("http");
+    let host = asked.header("x-forwarded-host").or_else(|| asked.header("host")).unwrap_or("127.0.0.1");
+    // The port after the last colon, but for the colons of an IPv6 address.
+    let (name, port) = match host.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) => (name, port),
+        _ => (host, if scheme == "https" { "443" } else { "80" }),
+    };
+    let caller = asked.remote.to_string();
+    [
+        ("x-forwarded-for", caller.clone()),
+        ("x-real-ip", caller),
+        ("x-forwarded-host", name.to_owned()),
+        ("x-forwarded-port", port.to_owned()),
+        ("x-forwarded-proto", scheme.to_owned()),
+        ("x-forwarded-path", asked.path.clone()),
+        ("x-forwarded-prefix", "/functions/v1/".to_owned()),
+    ]
+    .into_iter()
+    .filter(|(header, _)| asked.header(header).is_none())
+    .collect()
+}
+
 /// A request of the gateway, as a function is sent it.
 fn sent(at: &Place, asked: &Asked) -> Result<hyper::Request<Full<Bytes>>, Failed> {
     let rest = asked.path.strip_prefix("/functions/v1").unwrap_or(&asked.path);
@@ -399,6 +428,9 @@ fn sent(at: &Place, asked: &Asked) -> Result<hyper::Request<Full<Bytes>>, Failed
         if !is_of_connection(header) && !header.starts_with("x-am-") {
             request = request.header(header.as_str(), value.as_str());
         }
+    }
+    for (header, value) in forwarded(asked) {
+        request = request.header(header, value);
     }
     request
         .header("x-am-function-token", &at.token)

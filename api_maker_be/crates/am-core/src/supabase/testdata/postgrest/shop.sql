@@ -39,3 +39,17 @@ create or replace function shop.recent(shop.projects) returns setof shop.tasks l
 create or replace function shop.slow() returns int language sql volatile as $$ select 1 from pg_sleep(5) $$;
 grant all on shop.votes to anon, authenticated, service_role;
 grant execute on all functions in schema shop to anon, authenticated, service_role;
+-- Functions which name the columns of their rows themselves.
+create function shop.found(word text, most int default 10) returns table (kind text, id int, "Name" text, score numeric, at date) language plpgsql stable as $$ begin return query select 'project', p.id, p.name, 1.5, date '2026-01-02' from shop.projects p where p.name ilike '%' || word || '%' union all select 'task', t.id, t.title, t.estimate, null from shop.tasks t where t.title ilike '%' || word || '%' order by 1, 2 limit most; end $$;
+create function shop.ids_of(project int) returns table (id int) language sql stable as $$ select t.id from shop.tasks t where t.project_id = project order by t.id $$;
+create function shop.first_of(project int, out id int, out title text) language sql stable as $$ select t.id, t.title from shop.tasks t where t.project_id = project order by t.id limit 1 $$;
+create function shop.how_many(out total int) language sql stable as $$ select count(*)::int from shop.tasks $$;
+create function shop.squared(inout n int, out square int) language sql immutable as $$ select n, n * n $$;
+create function shop.pairs(inout n int, out twice int) returns setof record language sql immutable as $$ select g, g * 2 from generate_series(1, n) g $$;
+create function shop.whole(project int) returns table (task shop.tasks, place bigint) language sql stable as $$ select t, row_number() over (order by t.id) from shop.tasks t where t.project_id = project order by t.id $$;
+create function shop.loose() returns record language sql immutable as $$ select 1, 'one'::text $$;
+-- Columns which hold no JSON, and are read as JSON : an array, a row of another table.
+create table shop.boxes (id int primary key, sizes int[], owner shop.clients, words text[]);
+insert into shop.boxes values (1,'{3,5}',row(1,'Acme','IN'),'{red,"dark blue"}'),(2,'{7}',row(2,'Globex','US'),null),(3,null,null,'{}');
+grant all on shop.boxes to anon, authenticated, service_role;
+grant execute on all functions in schema shop to anon, authenticated, service_role;

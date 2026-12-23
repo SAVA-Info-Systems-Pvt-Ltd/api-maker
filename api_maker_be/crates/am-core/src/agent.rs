@@ -42,6 +42,7 @@ use bson::{Bson, Document, doc};
 use futures_util::future::BoxFuture;
 
 use crate::app::{App, collection};
+use crate::cache::MadeOf;
 use crate::code::{CodeToRun, Exchange};
 use crate::error::{Exception, Outcome, Thrown};
 
@@ -63,6 +64,10 @@ pub const ACROSS_ELSEWHERE: &str = "agent.across";
 /// Whether the person of a token of the admin panel is the one the token was made for, as it is now : an agent is given
 /// no password of a person, so its server checks the person for it (`crate::sites::person_for_an_agent`).
 pub const PERSON_ELSEWHERE: &str = "agent.person";
+/// The part of what an agent and its server tell each other (and the servers of an installation : [`crate::oldest`]) which
+/// says what an answer that is to be kept is made of : what is known of it, with what is asked ([`MadeOf::told`]), and what
+/// was read for it, with what is answered ([`MadeOf::noted`]).
+pub(crate) const MADE_OF: &str = "madeOf";
 /// What an agent says of a call for a database its sandbox does not reach.
 pub const NOT_REACHED: &str = "a database the sandbox does not reach";
 /// How long a database an agent did not reach is left to the server before the agent looks again.
@@ -242,13 +247,13 @@ impl Agent {
         user: &Document,
         codes: &[CodeToRun],
         exchange: (&mut Document, &mut Document, &mut u64, &mut Vec<(String, Bson)>),
-        as_is: bool,
+        (as_is, for_answers, made_of): (bool, Option<&str>, Option<&MadeOf>),
         timeout_ms: u64,
     ) -> Outcome<()> {
         let (req, res, waited_ms, was) = exchange;
         // The request and what was made of it stay here as they are until the server said what the code left : a
         // server which does not answer leaves them what they were.
-        let asked = doc! {
+        let mut asked = doc! {
             "category": category,
             "user": user.get_object_id("_id").map(|id| id.to_hex()).unwrap_or_default(),
             "codes": codes.iter().map(|code| Bson::Document(written_code(code))).collect::<Vec<Bson>>(),
@@ -257,7 +262,17 @@ impl Agent {
             "asIs": as_is,
             "timeoutMs": i64::try_from(timeout_ms).unwrap_or(i64::MAX),
         };
+        if let Some(ids) = for_answers {
+            asked.insert("forAnswers", ids);
+        }
+        if let Some(made_of) = made_of {
+            asked.insert(MADE_OF, made_of.told());
+        }
         let called = self.backend.ask(RUN_ELSEWHERE, vec![Bson::Document(asked)]).await;
+        if let Some(made_of) = made_of {
+            let answered = called.outcome.as_ref().ok().and_then(Bson::as_document);
+            made_of.note_elsewhere(answered.and_then(|answered| answered.get(MADE_OF)).unwrap_or(&Bson::Null));
+        }
         let mut answered = match called.outcome {
             Ok(Bson::Document(answered)) => answered,
             Ok(_) => return Err(Thrown::exception("The server did not say what the code left.")),
@@ -648,9 +663,16 @@ impl Calls for Asked {
                     if let Err(why) = checked {
                         return of_another(why);
                     }
+                    let made_of = MadeOf::for_another(asked.get(MADE_OF));
                     let sys = crate::sys::Sys::new(Arc::clone(&app), category, admin_path, &req)
-                        .quiet(asked.get_bool("quiet").unwrap_or(false));
-                    sys.call(&call, of_call, there).await
+                        .quiet(asked.get_bool("quiet").unwrap_or(false))
+                        .for_answers(asked.get_str("forAnswers").ok().map(Arc::from))
+                        .made_of(made_of.clone());
+                    let called = sys.call(&call, of_call, there).await;
+                    match made_of {
+                        Some(made_of) => together(called, &made_of.noted()),
+                        None => called,
+                    }
                 }
                 // API Maker's own data : run on the store of this server, for what the server started the agent of
                 // the runner for (the account of its sandbox), and only what an agent may ask.
@@ -735,18 +757,67 @@ async fn paths_of_sandbox(
     Ok(())
 }
 
-/// Runs the pieces of code an agent could not run in its own runner, and says what they left.
-async fn ran_elsewhere(app: &Arc<App>, mut asked: Document) -> Document {
-    let part = |asked: &mut Document, name: &str| match asked.remove(name) {
+/// What pieces of code which were handed over run on, as an agent tells its server (and a server another one :
+/// [`crate::oldest`]).
+pub(crate) fn exchange_of(asked: &mut Document) -> Exchange {
+    let mut part = |name: &str| match asked.remove(name) {
         Some(Bson::Document(part)) => part,
         _ => Document::new(),
     };
-    let mut exchange = Exchange {
-        req: part(&mut asked, "req"),
-        res: part(&mut asked, "res"),
+    Exchange {
+        req: part("req"),
+        res: part("res"),
         as_is: asked.get_bool("asIs").unwrap_or(false),
+        quiet: asked.get_bool("quiet").unwrap_or(false),
+        for_answers: asked.get_str("forAnswers").ok().map(Arc::from),
+        made_of: MadeOf::for_another(asked.get(MADE_OF)),
         ..Exchange::default()
+    }
+}
+
+/// What a call was answered and what was read for it, as a server hands both to the agent which asked ([`apart`]).
+fn together(called: Called, read: &Bson) -> Called {
+    let Called { outcome, logs, written } = called;
+    let mut whole = doc! { MADE_OF: read.clone() };
+    match (outcome, written) {
+        // Rows which are written already go as they are.
+        (Ok(_), Some(written)) => {
+            let mut json = format!("{{\"{MADE_OF}\":").into_bytes();
+            am_value::json::write_bson(&mut json, read);
+            json.extend_from_slice(b",\"value\":");
+            json.extend_from_slice(&written.json);
+            json.push(b'}');
+            let written = am_sandbox::Written { json, plain: written.plain };
+            return Called { outcome: Ok(Bson::Null), logs, written: Some(written) };
+        }
+        (Ok(value), None) => whole.insert("value", value),
+        (Err(errors), _) => whole.insert("errors", errors),
     };
+    Called { outcome: Ok(Bson::Document(whole)), logs, written: None }
+}
+
+/// What a call was answered by the server of an agent, which noted what it read for it ([`together`]) : that is noted here
+/// too. A server which did not answer the call says nothing of it : nobody knows then.
+pub(crate) fn apart(called: Called, made_of: &MadeOf) -> Called {
+    let Called { outcome, logs, written } = called;
+    let mut whole = match outcome {
+        Ok(Bson::Document(whole)) if whole.contains_key(MADE_OF) => whole,
+        outcome => {
+            made_of.note_unknown();
+            return Called { outcome, logs, written };
+        }
+    };
+    made_of.note_elsewhere(&whole.remove(MADE_OF).unwrap_or(Bson::Null));
+    let outcome = match whole.remove("errors") {
+        Some(Bson::Array(errors)) => Err(errors),
+        _ => Ok(whole.remove("value").unwrap_or(Bson::Undefined)),
+    };
+    Called { outcome, logs, written: None }
+}
+
+/// Runs the pieces of code an agent could not run in its own runner, and says what they left.
+async fn ran_elsewhere(app: &Arc<App>, mut asked: Document) -> Document {
+    let mut exchange = exchange_of(&mut asked);
     let ran = async {
         let user = bson::oid::ObjectId::parse_str(asked.get_str("user").unwrap_or_default())
             .map_err(|_| Thrown::exception("The account of the code is not named."))?;
@@ -765,6 +836,9 @@ async fn ran_elsewhere(app: &Arc<App>, mut asked: Document) -> Document {
     let mut answered = doc! { "req": exchange.req, "res": exchange.res, "waitedMs": i64::try_from(exchange.waited_ms).unwrap_or(i64::MAX) };
     if let Some(thrown) = thrown {
         answered.insert("thrown", written_thrown(thrown));
+    }
+    if let Some(made_of) = &exchange.made_of {
+        answered.insert(MADE_OF, made_of.noted());
     }
     answered
 }
@@ -1337,20 +1411,152 @@ mod tests {
         }
     }
 
+    /// The agent of a sandbox, whose server keeps what it is asked.
+    async fn agent_of(keeping: &Arc<Keeping>) -> (Arc<App>, tempfile::TempDir) {
+        let (server, root) = crate::testing::app().await;
+        let meta = am_meta::MetaStore::connect("sqlite::memory:", &am_internal_db::StoreOptions::default())
+            .await
+            .expect("a store");
+        let sandbox = serde_json::json!({ "account": "a", "environment": "node", "runtime": "node", "port": 4400 });
+        let backend = Arc::clone(keeping) as Arc<dyn Backend>;
+        let agent = Agent::told(&sandbox, crate::servers::Server::default(), backend, None);
+        (App::for_agent(Arc::clone(&server.settings), Arc::new(meta), Arc::new(agent)), root)
+    }
+
+    /// What the code of an agent writes is written for the answers it runs for : its server is told them with a call and
+    /// with a piece of code it takes over, and reads them back.
+    #[tokio::test]
+    async fn what_an_agent_hands_its_server_is_done_for_the_same_answers() {
+        let keeping = Arc::new(Keeping::default());
+        let (app, _root) = agent_of(&keeping).await;
+        let there: Arc<dyn There> = Arc::new(Nowhere);
+        let handed = || match keeping.asked.lock().pop().expect("the server was asked").1.swap_remove(0) {
+            Bson::Document(asked) => asked,
+            other => panic!("{other}"),
+        };
+        for ids in [None, Some("0a1b 2c3d")] {
+            let sys = crate::sys::Sys::new(Arc::clone(&app), "MIGRATION_SCRIPT", "for-answers", &Document::new())
+                .for_answers(ids.map(Arc::from));
+            assert_eq!(Calls::for_answers(&sys), ids);
+            am_sandbox::call(&sys, crate::sys::RECORDED_CHANGES, Vec::new(), Arc::clone(&there)).await;
+            // (Without answers nothing is said : what a server is told is what it was told before.)
+            assert_eq!(handed().get("forAnswers"), ids.map(|ids| Bson::String(ids.to_owned())).as_ref());
+
+            let agent = app.agent.as_ref().expect("an agent");
+            let (mut req, mut res, mut waited_ms) = (doc! { "body": { "a": 1 } }, doc! { "logs": [] }, 0);
+            let mut was = Vec::new();
+            let exchange = (&mut req, &mut res, &mut waited_ms, &mut was);
+            // (The server of the test answers with a text, which is nothing code can leave.)
+            let made_for = (true, ids, None);
+            let ran = agent.run_elsewhere("CUSTOM_APIS", &Document::new(), &[], exchange, made_for, 1_000).await;
+            assert!(ran.is_err());
+            let mut asked = handed();
+            assert_eq!(asked.get("forAnswers"), ids.map(|ids| Bson::String(ids.to_owned())).as_ref());
+            assert!(!asked.contains_key(MADE_OF), "nobody asks what the code reads : {asked}");
+            let read = exchange_of(&mut asked);
+            assert!(read.made_of.is_none());
+            assert_eq!((read.for_answers.as_deref(), read.as_is, read.quiet), (ids, true, false));
+            assert_eq!((read.req, read.res), (doc! { "body": { "a": 1 } }, doc! { "logs": [] }));
+        }
+    }
+
+    /// The counter of a table, as one process says it to another ([`MadeOf::noted`]).
+    fn counted(table: &str, count: &str) -> Bson {
+        bson::bson!([["AM:temp:user:a:instance-api:i:__changes", table, count]])
+    }
+
+    /// A server which answers what it is asked with one thing, whatever that is, and says what it read for it.
+    #[derive(Debug)]
+    struct Reading {
+        asked: parking_lot::Mutex<Vec<Bson>>,
+        answers: Called,
+    }
+
+    impl Backend for Reading {
+        fn ask<'a>(&'a self, _api: &'a str, mut args: Vec<Bson>) -> BoxFuture<'a, Called> {
+            self.asked.lock().push(args.swap_remove(0));
+            Box::pin(async { self.answers.clone() })
+        }
+    }
+
+    /// What a server reads for an answer an agent makes, which is to be kept : the agent says what it knows of the tables,
+    /// the server says what it read with what it answers (a value, rows it wrote already, errors, what a piece of code
+    /// left). The code is given what it asked for, and nothing else. A server which says nothing of it leaves nobody knowing
+    /// what the answer is made of.
+    #[tokio::test]
+    async fn what_a_server_reads_for_an_answer_comes_back_with_what_it_answers() {
+        let value = |value: Bson| Called { outcome: Ok(value), logs: vec!["a line".to_owned()], written: None };
+        let errors = vec![bson::bson!({ "message": "no", "code": 400 })];
+        let rows = am_sandbox::Written { json: br#"[{"_id":1}]"#.to_vec(), plain: true };
+        let read = counted("db:notes", "10.a 1");
+        let told = counted("db:orders", "9.b 0");
+        let whole = |called: Called| {
+            // (Rows which are written go over the pipe as they are, and are read there.)
+            let Called { outcome, logs, written } = together(called, &read);
+            let outcome = match written {
+                Some(written) => Ok(am_value::json::parse(std::str::from_utf8(&written.json).unwrap()).unwrap()),
+                None => outcome,
+            };
+            Called { outcome, logs, written: None }
+        };
+        let answers = [
+            (value(Bson::from("found")), Ok(Bson::from("found"))),
+            (value(Bson::Undefined), Ok(Bson::Undefined)),
+            (value(bson::bson!({ "errors": ["of a row"] })), Ok(bson::bson!({ "errors": ["of a row"] }))),
+            (Called { written: Some(rows), ..value(Bson::Null) }, Ok(bson::bson!([{ "_id": 1 }]))),
+            (Called { outcome: Err(errors.clone()), ..value(Bson::Null) }, Err(errors)),
+        ];
+        for (answered, wanted) in answers {
+            for says_what_it_read in [true, false] {
+                let answers = if says_what_it_read { whole(answered.clone()) } else { answered.clone() };
+                let server = Arc::new(Reading { asked: parking_lot::Mutex::default(), answers });
+                let agent = Agent::of_a_sandbox("a", Arc::clone(&server) as Arc<dyn Backend>);
+                let made_of = MadeOf::for_another(Some(&told)).expect("a list");
+                let asked = doc! { MADE_OF: made_of.told() };
+                let called = apart(agent.sys_elsewhere(asked, "db.any", Vec::new()).await, &made_of);
+                if says_what_it_read {
+                    assert_eq!((called.outcome, called.logs), (wanted.clone(), vec!["a line".to_owned()]));
+                    assert_eq!(made_of.noted(), read);
+                } else {
+                    assert_eq!(made_of.noted(), Bson::Null, "nobody knows");
+                }
+                let asked = server.asked.lock().pop();
+                assert_eq!(asked, Some(Bson::Document(doc! { MADE_OF: told.clone() })));
+            }
+        }
+        // A piece of code the server runs in the place of the agent.
+        for says_what_it_read in [true, false] {
+            let mut left = doc! { "req": {}, "res": { "output": 1 } };
+            if says_what_it_read {
+                left.insert(MADE_OF, read.clone());
+            }
+            let server =
+                Arc::new(Reading { asked: parking_lot::Mutex::default(), answers: value(Bson::Document(left)) });
+            let agent = Agent::of_a_sandbox("a", Arc::clone(&server) as Arc<dyn Backend>);
+            let made_of = MadeOf::for_another(Some(&told)).expect("a list");
+            let (mut req, mut res, mut waited_ms, mut was) = (doc! {}, doc! {}, 0, Vec::new());
+            let exchange = (&mut req, &mut res, &mut waited_ms, &mut was);
+            let made_for = (true, None, Some(&*made_of));
+            let ran = agent.run_elsewhere("CUSTOM_APIS", &Document::new(), &[], exchange, made_for, 1_000).await;
+            assert!(ran.is_ok(), "{ran:?}");
+            assert_eq!(res, doc! { "output": 1 });
+            assert_eq!(made_of.noted(), if says_what_it_read { read.clone() } else { Bson::Null });
+            let Some(Bson::Document(mut asked)) = server.asked.lock().pop() else { panic!("the server was asked") };
+            assert_eq!(asked.get(MADE_OF), Some(&told));
+            // The server notes there what its code reads.
+            let exchange = exchange_of(&mut asked);
+            let there = exchange.made_of.expect("a server which notes");
+            assert_eq!((there.told(), there.noted()), (told.clone(), bson::bson!([])));
+        }
+    }
+
     /// What an agent can not answer where it is goes to its server as it was made : the arguments as the text the
     /// runner wrote them in, untouched, and nothing of them copied for it. A call which came without that text (none
     /// came from a runner) is copied before it is made, and goes as its values.
     #[tokio::test]
     async fn a_call_the_agent_hands_its_server_goes_as_the_text_its_arguments_came_as() {
-        let (server, _root) = crate::testing::app().await;
-        let meta = am_meta::MetaStore::connect("sqlite::memory:", &am_internal_db::StoreOptions::default())
-            .await
-            .expect("a store");
         let keeping = Arc::new(Keeping::default());
-        let sandbox = serde_json::json!({ "account": "a", "environment": "node", "runtime": "node", "port": 4400 });
-        let agent =
-            Agent::told(&sandbox, crate::servers::Server::default(), Arc::clone(&keeping) as Arc<dyn Backend>, None);
-        let app = App::for_agent(Arc::clone(&server.settings), Arc::new(meta), Arc::new(agent));
+        let (app, _root) = agent_of(&keeping).await;
         let req = doc! { "params": { "apiPath": "elsewhere" }, "headers": {}, "requestId": "a-request" };
         // The changes a migration script made in the panel are made by the server : the agent hands the call over.
         let sys = crate::sys::Sys::new(Arc::clone(&app), "MIGRATION_SCRIPT", "elsewhere", &req);

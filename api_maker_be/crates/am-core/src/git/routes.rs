@@ -181,6 +181,7 @@ async fn sync(app: &Arc<App>, request: &ApiRequest, api_path: &str) -> Result<Bs
 /// # Errors
 ///
 /// What the route throws.
+#[am_boxed::boxed]
 pub async fn handle(app: &Arc<App>, request: &ApiRequest, name: Name, api_path: &str) -> Result<Bson, Thrown> {
     match name {
         Name::BranchList => {

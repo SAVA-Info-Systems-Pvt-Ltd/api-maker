@@ -12,7 +12,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 fn main() {
     if std::env::args().nth(1).is_some_and(|argument| argument == "--version") {
         use std::io::Write as _;
-        let _ = writeln!(std::io::stdout(), "am_tools {}", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(std::io::stdout(), "am_tools {}", am_version::VERSION);
         return;
     }
     let filter = tracing_subscriber::EnvFilter::try_from_env("AM_LOG")

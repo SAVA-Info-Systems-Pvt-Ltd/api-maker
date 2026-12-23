@@ -382,7 +382,7 @@ pub(super) async fn delete_redis_keys(app: &App, request: &ApiRequest) -> Result
         _ => return Err(js_error("TypeError", "keys is not iterable")),
     };
     for start in starts {
-        app.answers.remove(&format!("{start}*")).await;
+        app.answers.remove_starting(&start).await;
     }
     Ok(Bson::Boolean(true))
 }
@@ -588,6 +588,49 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// The keys a person deletes on the page of the Redis : the answers which are being made under them are not kept either,
+    /// else the person finds the old ones there again.
+    #[tokio::test]
+    async fn the_answers_which_are_made_under_a_deleted_key_are_not_kept() {
+        use crate::cache::{Kept, Looked};
+
+        let Some(redis) = std::env::var("AM_TEST_REDIS").ok().filter(|redis| !redis.is_empty()) else { return };
+        let (host, port) = redis.split_once(':').expect("host:port");
+        let nodes = format!(r#"{{nodes: [{{port: {port}, host: "{host}", pass: ""}}]}}"#);
+        let (app, _root) = crate::testing::app_with(&[("am__redisExternal", nodes.as_str())]).await;
+        let of_account = format!("AM:temp:user:{}", uuid::Uuid::new_v4().simple());
+        let table = format!("{of_account}:instance-api:shop:main:orders");
+        let of_code = format!("{of_account}:key-of-code");
+        let keys = [format!("{table}:h1"), format!("{of_account}:instance-api:shop:main:visits:h1")];
+        let kept = async |key: &String| matches!(app.answers.look_up(key.clone(), false).await, Looked::Kept(_));
+        let answer = Kept { body: "[]".to_owned(), status: Some(200), ..Kept::default() };
+        for (deleted, wanted) in [
+            (vec![], [true, true]),
+            (vec![&keys[0]], [false, true]),
+            (vec![&table], [false, true]),
+            (vec![&of_account], [false, false]),
+            (vec![&of_code], [true, true]),
+        ] {
+            app.answers.set(&of_code, "1", None).await.expect("written");
+            let mut made = Vec::new();
+            for key in &keys {
+                let Looked::Nothing(making) = app.answers.look_up(key.clone(), false).await else {
+                    panic!("nothing is kept under {key} yet");
+                };
+                made.push(making);
+            }
+            let request = ApiRequest { body: bson::bson!({ "data": deleted.clone() }), ..ApiRequest::default() };
+            assert!(delete_redis_keys(&app, &request).await.is_ok());
+            for (making, (key, wanted)) in made.iter().zip(keys.iter().zip(wanted)) {
+                app.answers.put(making, &answer).await;
+                assert_eq!(kept(key).await, wanted, "{key} after {deleted:?}");
+            }
+            let is_there = app.answers.listed(&of_code).await.is_some_and(|keys| !keys.is_empty());
+            assert_eq!(is_there, !deleted.iter().any(|start| of_code.starts_with(start.as_str())), "{deleted:?}");
+            app.answers.remove(&format!("{of_account}:*")).await;
+        }
     }
 
     #[test]

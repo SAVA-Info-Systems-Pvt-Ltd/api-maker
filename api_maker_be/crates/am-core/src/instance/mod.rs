@@ -19,20 +19,41 @@ pub mod fills;
 pub mod flat;
 pub mod hooks;
 pub mod join;
+#[cfg(test)]
+mod kept_callers_tests;
+#[cfg(test)]
+pub(crate) mod kept_deep_tests;
+#[cfg(test)]
+mod kept_definitions_tests;
+#[cfg(test)]
+pub(crate) mod kept_follow_tests;
+#[cfg(test)]
+mod kept_hooks_tests;
+#[cfg(test)]
+mod kept_question_tests;
+#[cfg(test)]
+pub(crate) mod kept_sources_tests;
+#[cfg(test)]
+mod kept_statements_tests;
+#[cfg(test)]
+mod kept_trips_tests;
 mod nested;
 pub(crate) mod outside_tokens;
 pub mod path;
+pub(crate) mod pipeline;
 pub(crate) mod providers;
 pub mod read;
 pub mod schema;
 pub mod shape;
 pub mod sql;
+pub(crate) mod statements;
 pub mod stream;
 #[cfg(test)]
 mod stream_live_tests;
 pub mod to_row;
 pub mod to_schema;
 pub mod write;
+pub(crate) mod written;
 
 use std::sync::Arc;
 
@@ -77,8 +98,8 @@ pub struct Done {
     pub code_exec_id: Option<String>,
     /// The answer which was kept for the request : it is the answer, the envelope is not used.
     pub kept: Option<Kept>,
-    /// The key the answer is kept under once it is written.
-    pub cache_key: Option<String>,
+    /// What the answer is kept with once it is written.
+    pub making: Option<Box<crate::cache::Making>>,
     /// The call wrote : the request is answered whatever happens from here on.
     pub wrote: bool,
     /// What the code of the account decided about the answer itself (`g.res`).
@@ -107,7 +128,7 @@ impl Done {
             request_id: None,
             code_exec_id: None,
             kept: None,
-            cache_key: None,
+            making: None,
             wrote: false,
             by_code: ByCode::default(),
             log: None,
@@ -257,7 +278,7 @@ impl Done {
                 headers.push(("content-type", "text/plain; charset=utf-8".to_owned()));
             }
         }
-        let answer = Answer { status: kept.status.unwrap_or(200), headers, more: Vec::new(), body, kept_as: None };
+        let answer = Answer { status: kept.status.unwrap_or(200), headers, more: kept.more, body, kept_as: None };
         // An answer which was kept is a text for the logs, whatever it says.
         if let Some(text) = kept_text {
             // The events and the clients of the web socket event follow a call which worked only : a call which
@@ -397,7 +418,7 @@ impl Done {
         // The answer is kept for the next one who asks (`setResponseInRedisWithMeta`) : as JSON, under the
         // kind of content the request names. A call which failed is not kept, unless code is in charge of
         // its answer.
-        if let Some(key) = self.cache_key.take() {
+        if let Some(making) = self.making.take() {
             let in_charge = self.by_code.is_in_charge();
             if in_charge || self.envelope.get("success").is_some_and(am_value::js::value::is_truthy) {
                 let kind = self.by_code.content_type.clone();
@@ -407,10 +428,11 @@ impl Done {
                     body: json.unwrap_or_else(|| am_value::json::document_to_string(&self.envelope)),
                     status: status.and_then(response::http_status_of),
                     content_type: Some(kind.unwrap_or_else(|| "application/json".to_owned())),
+                    more: crate::cache::for_everybody(&self.by_code.headers),
                 };
                 // Kept before the caller goes on : what it does next (a write of the table, which drops
                 // what is kept for it) comes after it.
-                app.answers.put(&key, &kept).await;
+                app.answers.put(&making, &kept).await;
             }
         }
         Ok(self.envelope)
@@ -520,7 +542,7 @@ impl Done {
         // Rows written already for the runner go to the code as they are, unless something else has to see them :
         // they are read back into values then.
         if let Some(rendered) = self.rendered.take() {
-            let alone = self.log.is_none() && self.events.is_none() && self.ws.is_none() && self.cache_key.is_none();
+            let alone = self.log.is_none() && self.events.is_none() && self.ws.is_none() && self.making.is_none();
             if alone && matches!(inside, response::Inside::Envelope) {
                 return Given::Rendered { envelope: self.envelope, rows: rendered.json };
             }
@@ -558,7 +580,7 @@ impl Done {
             ws.start(app, crate::ws::Told::Envelope(self.envelope.clone()));
         }
         // The answer is kept for the next one who asks, whoever asked.
-        if let Some(key) = self.cache_key.take() {
+        if let Some(making) = self.making.take() {
             let (body, kind) = match &inside {
                 response::Inside::Envelope => (
                     json.take().unwrap_or_else(|| am_value::json::document_to_string(&self.envelope)),
@@ -568,7 +590,8 @@ impl Done {
             };
             let status = self.envelope.get("statusCode").and_then(response::http_status_of);
             // Kept before the code goes on : a write it makes next drops what is kept, this answer too.
-            app.answers.put(&key, &Kept { body, status, content_type: Some(kind) }).await;
+            let more = crate::cache::for_everybody(&self.by_code.headers);
+            app.answers.put(&making, &Kept { body, status, content_type: Some(kind), more }).await;
         }
         match inside {
             response::Inside::Envelope => Given::Envelope(self.envelope),
@@ -585,7 +608,7 @@ fn is_json(answer: &Answer) -> bool {
 
 /// Keeps an answer which is on its way under the key of its request (`setResponseInRedisWithMeta`), whatever
 /// it says.
-pub(crate) fn keep(app: &Arc<App>, key: String, answer: &Answer) {
+pub(crate) fn keep(app: &Arc<App>, making: Box<crate::cache::Making>, answer: &Answer) {
     // An answer which is bytes is kept as the text they were read from, under the kind of content as it was
     // named.
     let (kind, body) = match answer.kept_as.clone() {
@@ -599,10 +622,11 @@ pub(crate) fn keep(app: &Arc<App>, key: String, answer: &Answer) {
         body,
         status: Some(answer.status),
         content_type: Some(kind.unwrap_or_else(|| "application/json".to_owned())),
+        more: crate::cache::for_everybody(&answer.more),
     };
     // The answer is not held up, and what is asked of Redis after it comes after it.
     let keeper = Arc::clone(app);
-    app.background.start(async move { keeper.answers.put(&key, &kept).await });
+    app.background.start(async move { keeper.answers.put(&making, &kept).await });
 }
 
 /// What a call of an API gave.
@@ -653,13 +677,13 @@ pub async fn handle(app: &Arc<App>, request: ApiRequest, kind: InstanceApi) -> H
             Ran::NotDone(what) => return Handled::NotDone(what),
         },
     };
-    let keep_under = done.cache_key.clone();
+    let making = done.making.take();
     done.admitted(app).await;
     match done.into_answer_as(app, wanted.as_deref()) {
         Ok(answer) => {
             // The answer is kept once it is on its way.
-            if let Some(key) = keep_under {
-                keep(app, key, &answer);
+            if let Some(making) = making {
+                keep(app, making, &answer);
             }
             Handled::Answer(answer)
         }
@@ -926,7 +950,7 @@ async fn end(app: &Arc<App>, am: &mut AmData, result: Api<Envelope>) -> Done {
         request_id: Some(am.common.request_id.clone()),
         code_exec_id: am.common.internals.code_exec_id.clone(),
         kept: None,
-        cache_key: am.common.cache_key.clone(),
+        making: am.common.making.take(),
         wrote: am.common.wrote || am.common.code.ran_code,
         by_code,
         log: None,
@@ -1002,7 +1026,8 @@ mod tests {
     }
 
     fn kept(body: &str, status: Option<u16>, content_type: Option<&str>) -> Done {
-        let kept = Kept { body: body.to_owned(), status, content_type: content_type.map(str::to_owned) };
+        let content_type = content_type.map(str::to_owned);
+        let kept = Kept { body: body.to_owned(), status, content_type, ..Kept::default() };
         Done::kept(kept, "r1".to_owned())
     }
 
@@ -1076,7 +1101,7 @@ mod tests {
         }
         // They are kept with the answer : read back, the envelope holds them.
         let mut done = written();
-        done.cache_key = Some("AM:temp:user:x:instance-api:shop:main:orders:hash".to_owned());
+        done.making = Some(Box::new(crate::cache::Making::of("AM:temp:user:x:instance-api:shop:main:orders:hash")));
         match done.into_given(&app, None).await {
             Given::Envelope(envelope) => {
                 assert_eq!(envelope.get("data"), Some(&am_value::json::parse(r#"[{"a":1}]"#).expect("JSON")));
@@ -1132,7 +1157,7 @@ mod tests {
         // An answer which was kept : one of a call which failed can be kept too.
         let kept_one = |body: &str, status: u16| {
             let mut done = telling(&user, Document::new());
-            done.kept = Some(Kept { body: body.to_owned(), status: Some(status), content_type: None });
+            done.kept = Some(Kept { body: body.to_owned(), status: Some(status), ..Kept::default() });
             done
         };
         let kept_failure = r#"{"success":false,"statusCode":500,"errors":[]}"#;

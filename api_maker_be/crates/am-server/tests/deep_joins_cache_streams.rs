@@ -96,9 +96,10 @@ impl Caller {
     }
 
     /// A call answered from the cache. An answer is kept behind the one who asked : the call is made again until it
-    /// is.
+    /// is. (One which shows rows of a table whose own answers are not kept : from about 7 seconds after somebody first
+    /// asked for that table, when every process knows that its writes are to be told.)
     async fn cached(&self, method: Method, path: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Got {
-        for _ in 0..100 {
+        for _ in 0..300 {
             let got = self.send(method.clone(), path, headers, body).await;
             if got.source == "cache" {
                 return got;
@@ -882,13 +883,15 @@ async fn cached_answers(caller: &Caller, panel: &common::Panel, user: &str, redi
     assert_eq!(caller.send(Method::POST, &customers, &[], Some(&asked)).await.source, "api", "a failed insert");
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
-    // An answer is one while the index of its table names it : one which is not named (kept by another server) is
-    // made anew.
+    // An answer is one while the changes of its table are counted as they were when it was made : once Redis has lost its
+    // counters, nobody knows, and it is made anew.
     caller.cached(Method::POST, &customers, &[], Some(&asked)).await;
     let index = format!("AM:temp:user:{user}:instance-api:mongodb:{}:customers:__kept", caller.database);
     let named: Vec<String> = redis_command(redis, redis::cmd("SMEMBERS").arg(&index)).await;
     assert!(!named.is_empty(), "the index names the answers of the table");
-    let _: i64 = redis_command(redis, redis::cmd("DEL").arg(&index)).await;
+    let counters = format!("AM:temp:user:{user}:instance-api:mongodb:__changes");
+    let counted: i64 = redis_command(redis, redis::cmd("DEL").arg(&counters)).await;
+    assert_eq!(counted, 1, "the changes of the tables of an instance are counted");
     assert_eq!(caller.send(Method::POST, &customers, &[], Some(&asked)).await.source, "api");
     caller.cached(Method::POST, &customers, &[], Some(&asked)).await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -902,7 +905,8 @@ async fn cached_answers(caller: &Caller, panel: &common::Panel, user: &str, redi
             let mut connection = client.get_multiplexed_async_connection().await.expect("a connection to Redis");
             let keys: Vec<String> =
                 redis::cmd("KEYS").arg(&pattern).query_async(&mut connection).await.expect("the keys");
-            keys.len()
+            // (What the cache notes of the changes of a table is no answer.)
+            keys.iter().filter(|key| !key.ends_with(":__changes") && !key.ends_with(":__reset")).count()
         }
     };
     let before = keys_of("customers").await;
@@ -924,6 +928,56 @@ async fn cached_answers(caller: &Caller, panel: &common::Panel, user: &str, redi
     let got = caller.send(Method::POST, &customers, &[], Some(&asked)).await;
     assert_eq!((got.source.as_str(), got.json()["data"][1]["name"].clone()), ("api", json!("Ravi K")));
     caller.data(Method::PUT, &caller.schema("customers", "/update-by-id/101"), Some(&json!({ "name": "Ravi" }))).await;
+
+    // The rows of a table which is three references away, and whose own answers are not kept : `deep` brings them, by the
+    // schemas or by the tables its items name, a search goes by one of its columns, or MongoDB itself looks its rows up. The
+    // answer goes with a change of that table, by the APIs with a schema and without one.
+    let far = json!({ "find": { "_id": 1002 }, "deep": [{ "s_key": "customer_id", "deep": [{ "s_key": "city_id", "deep": ["state_id"] }] }] });
+    let named = json!({ "find": { "_id": 1002 }, "deep": [{ "s_key": "customer_id", "t_col": "customers", "deep": [
+        { "s_key": "city_id", "t_col": "cities", "deep": [{ "s_key": "state_id", "t_col": "states" }] }] }] });
+    let by_state = json!({ "find": { "customer_id.city_id.state_id.name": "Delhi NCT" } });
+    let lookup = |table: &str, column: &str, stages: Value| json!({ "$lookup": { "from": table, "localField": column, "foreignField": "_id", "as": column, "pipeline": stages } });
+    let states = lookup("states", "state_id", json!([]));
+    let looked_up = json!([{ "$match": { "_id": 1002 } }, lookup("customers", "customer_id", json!([lookup("cities", "city_id", json!([states]))]))]);
+    let (plain, aggregate) = (caller.api("gen", "orders", "/query"), caller.schema("orders", "/aggregate"));
+    let of_the_state = "/data/0/customer_id/city_id/state_id/name";
+    for (address, asked, place) in [
+        (&orders, &far, of_the_state),
+        (&plain, &named, of_the_state),
+        (&orders, &by_state, "/data/0/_id"),
+        (&aggregate, &looked_up, "/data/0/customer_id/0/city_id/0/state_id/0/name"),
+    ] {
+        for family in ["gen", "schema"] {
+            let shows = |got: &Got, state: &str| {
+                assert_eq!(got.status, 200, "{}", got.text());
+                let shown = got.json().pointer(place).cloned();
+                if asked == &by_state {
+                    assert_eq!(shown, (state == "Delhi NCT").then(|| json!(1002)), "{asked}");
+                } else {
+                    assert_eq!(shown, Some(json!(state)), "{asked}");
+                }
+            };
+            caller.send(Method::POST, address, &[], Some(asked)).await;
+            let kept = caller.cached(Method::POST, address, &[], Some(asked)).await;
+            shows(&kept, "Delhi NCT");
+            let state = caller.api(family, "states", "/update-by-id/11");
+            for name in ["Delhi", "Delhi NCT"] {
+                caller.data(Method::PUT, &state, Some(&json!({ "name": name }))).await;
+                let got = caller.send(Method::POST, address, &[], Some(asked)).await;
+                assert_eq!(got.source, "api", "{family}, {name} : {asked}");
+                shows(&got, name);
+            }
+            caller.cached(Method::POST, address, &[], Some(asked)).await;
+            // A change of a table it shows nothing of leaves it.
+            let category = caller.api(family, "categories", "/update-by-id/900");
+            caller.data(Method::PUT, &category, Some(&json!({ "name": "Stationery" }))).await;
+            assert_eq!(
+                caller.send(Method::POST, address, &[], Some(asked)).await.source,
+                "cache",
+                "{family} : {asked}"
+            );
+        }
+    }
 
     // A custom API keeps its answers until a table it names is changed.
     let name = "kept_report";
@@ -953,4 +1007,42 @@ async fn cached_answers(caller: &Caller, panel: &common::Panel, user: &str, redi
     let after = caller.send(Method::POST, &report, &[], Some(&json!({ "a": 1 }))).await;
     assert_eq!(after.source, "api", "a change of the customers dropped the kept answers of the custom API");
     assert_ne!(after.json()["data"]["at"], first.json()["data"]["at"]);
+
+    // Code which writes what its own answer depends on, in a sandbox : its answer is kept, the write of somebody else
+    // drops it. One which was asked before that write and is answered after it is not kept.
+    let name = "kept_visits";
+    let settings = settings.replace("kept_report", name);
+    let code = format!(
+        "async function main(g) {{\n    const at = String(process.hrtime.bigint());\n    await g.sys.db.updateById({{ instance: 'mongodb', database: '{}', collection: 'customers', id: 103, updateData: {{ name: at }} }});\n    await new Promise(done => setTimeout(done, g.req.body.lasts));\n    return {{ at }};\n}}\nmodule.exports = main;\n",
+        caller.database
+    );
+    panel
+        .data(
+            Method::POST,
+            "/api/sites/functions",
+            Some(&json!({ "user": user, "apiDocs": "", "functionBasicInfo": settings, "functionCode": code })),
+        )
+        .await;
+    let visits = format!("/api/custom-api/{}/{name}", caller.api_path);
+    let somebody = caller.schema("customers", "/update-by-id/102");
+    // (The answers of an API which was saved go once more 5 seconds later : a server may have heard of it only then.)
+    tokio::time::sleep(std::time::Duration::from_millis(5500)).await;
+    for (lasts, meanwhile) in [(0, false), (1500, true)] {
+        let asked = json!({ "lasts": lasts });
+        let written = async {
+            if meanwhile {
+                tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                caller.data(Method::PUT, &somebody, Some(&json!({ "name": "Meera" }))).await;
+            }
+        };
+        let (first, ()) = tokio::join!(caller.send(Method::POST, &visits, &[], Some(&asked)), written);
+        assert_eq!((first.status, first.source.as_str()), (200, "api"), "{}", first.text());
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let again = caller.send(Method::POST, &visits, &[], Some(&asked)).await;
+        assert_eq!(again.source, if meanwhile { "api" } else { "cache" }, "{}", again.text());
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(caller.send(Method::POST, &visits, &[], Some(&asked)).await.source, "cache");
+        caller.data(Method::PUT, &somebody, Some(&json!({ "name": "Meera" }))).await;
+        assert_eq!(caller.send(Method::POST, &visits, &[], Some(&asked)).await.source, "api", "somebody else wrote");
+    }
 }

@@ -13,7 +13,7 @@ use crate::consts::status;
 use crate::error::Thrown;
 use crate::sites::generic::{self, Call, Operation};
 use crate::sites::models::Model;
-use crate::sites::{id_of, new_guid};
+use crate::sites::new_guid;
 
 /// An error of a step for the caller : its message and the status of a bad request.
 pub(crate) fn bad_request(message: impl Into<String>) -> Thrown {
@@ -423,95 +423,6 @@ pub(crate) async fn instance_must_exist(app: &App, body: &Document) -> Result<()
     Ok(())
 }
 
-/// The ids a save touched : the documents a `POST` made, else the id of the URL.
-fn ids_of_save(call: &Call, answer: &Document) -> Vec<Bson> {
-    if call.operation == Operation::Create {
-        return match answer.get("data") {
-            Some(Bson::Array(items)) => {
-                items.iter().filter_map(|item| item.as_document().and_then(|item| item.get("_id")).cloned()).collect()
-            }
-            Some(Bson::Document(item)) => item.get("_id").cloned().into_iter().collect(),
-            _ => Vec::new(),
-        };
-    }
-    call.id.clone().map(Bson::String).into_iter().collect()
-}
-
-/// What kind of API a document of settings or hooks is about (`EAPICategory` of `resetRedisCacheOnSettingsCrud`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Category {
-    /// An instance, one of its databases, or one of its tables.
-    Instances,
-    /// A system API.
-    SystemApis,
-    /// A custom API.
-    CustomApis,
-}
-
-/// Drops the answers kept for the APIs a saved or removed document of settings or hooks is about
-/// (`resetRedisCacheOnSettingsCrud`) : after `POST`, `PUT`, `PUT /replace` and `DELETE`.
-pub(crate) async fn forget_answers(
-    app: &App,
-    call: &Call,
-    answer: &Document,
-    category: Category,
-) -> Result<(), Thrown> {
-    let documents: Vec<Document> = match call.operation {
-        Operation::Create | Operation::Change | Operation::Replace => {
-            let ids = ids_of_save(call, answer);
-            if ids.is_empty() {
-                return Ok(());
-            }
-            generic::find(app, call.model, &doc! { "_id": { "$in": ids } }, None, None, None, None).await?
-        }
-        Operation::Remove => answer.get("data").and_then(Bson::as_document).cloned().into_iter().collect(),
-        _ => return Ok(()),
-    };
-    for document in &documents {
-        let Some(user_id) = id_of(document.get("user")) else { continue };
-        let user = user_id.to_hex();
-        let key = match category {
-            Category::Instances => {
-                let owner = app.find_one(collection::USERS, doc! { "_id": user_id, "active": true }).await?;
-                match owner {
-                    Some(owner) => {
-                        crate::sites::forget_answers_of_table(app, document, &owner).await;
-                    }
-                    None => {
-                        let parts = [
-                            "AM:temp:user",
-                            &user,
-                            "instance-api",
-                            document.get_str("instanceName").unwrap_or_default(),
-                        ];
-                        let key = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(":");
-                        app.answers.remove(&format!("{key}:*")).await;
-                    }
-                }
-                continue;
-            }
-            Category::SystemApis => {
-                let api = document.get("apiId").map(to_text).unwrap_or_default();
-                ["AM:temp:user", &user, "system-api", &api]
-                    .into_iter()
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(":")
-            }
-            Category::CustomApis => {
-                let api = document.get("_id").map(to_text).unwrap_or_default();
-                ["AM:temp:user", &user, "custom-api", &api]
-                    .into_iter()
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(":")
-            }
-        };
-        app.answers.remove(&format!("{key}:*")).await;
-    }
-    Ok(())
-}
-
 /// What was found of the account of a document (`getUserFromData`).
 #[derive(Debug, Clone)]
 pub(crate) enum Account {
@@ -592,7 +503,7 @@ pub(crate) async fn account_of_save(app: &App, call: &Call) -> Result<Account, T
 
 /// Runs a route of a model for API Maker itself and gives its data, or its errors as what is thrown.
 pub(crate) async fn internal(app: &Arc<App>, mut call: Call) -> Result<Bson, Thrown> {
-    let answer = Box::pin(generic::run(app, &mut call)).await;
+    let answer = crate::boxed(generic::run(app, &mut call)).await;
     if answer.get_bool("success").unwrap_or(false) {
         return Ok(answer.get("data").cloned().unwrap_or(Bson::Null));
     }

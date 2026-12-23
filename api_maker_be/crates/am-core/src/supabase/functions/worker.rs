@@ -167,7 +167,7 @@ impl Functions {
                 tokio::spawn(retire(old));
             }
         }
-        match Box::pin(self.start(context, name, code)).await {
+        match crate::boxed(self.start(context, name, code)).await {
             Ok(started) => {
                 *slot.problem.lock() = None;
                 let at = started.at.clone();
@@ -260,7 +260,9 @@ impl Functions {
         let program = deno::program(&context.folder).await?;
         let version = Version::of(context, code);
         let files = Files::written(context, name, code)?;
-        let secrets = super::environment_for(context, name);
+        let mut secrets = super::environment_for(context, name);
+        // As Supabase's runtime names each of its workers.
+        secrets.push(("SB_EXECUTION_ID".to_owned(), uuid::Uuid::new_v4().to_string()));
         let mut command = files.command(&program, "run");
         command
             .args(["--no-prompt", "--allow-net", "--allow-env", "--allow-sys", "--unstable-no-legacy-abort"])

@@ -31,7 +31,9 @@
 #
 #  Environment (the tests give their own) : AM_CLIENTS_NPM, AM_CLIENTS_PYTHON, AM_CLIENTS_CARGO, AM_CLIENTS_DOTNET,
 #  AM_CLIENTS_GRADLE (the command of each, run in the folder of its client, instead of the one of the build assets ;
-#  Gradle runs on JAVA_HOME then, else on the JDK /usr/libexec/java_home finds on a Mac).
+#  Gradle runs on JAVA_HOME then, else on the JDK /usr/libexec/java_home finds on a Mac) ; AM_CLIENTS_RUST_TARGET (the
+#  folder cargo compiles the client of Rust in, to check it, kept from one release to the next : release.sh gives one of
+#  the release cache, and the crates it depends on are compiled once).
 # ======================================================================================================================
 set -uo pipefail
 
@@ -136,11 +138,13 @@ pack_python() {
 }
 
 pack_rust() {
-    local crate
+    local crate target="${AM_CLIENTS_RUST_TARGET:-${work}/target}"
     crate="$(name_of rust)"
-    (cd "${clients}/rust" && CARGO_TARGET_DIR="${work}/target" "${cargo_command}" package --allow-dirty >/dev/null) || return 1
+    # What cargo packed for the releases before.
+    rm -rf "${target}/package"
+    (cd "${clients}/rust" && CARGO_TARGET_DIR="${target}" "${cargo_command}" package --allow-dirty >/dev/null) || return 1
     mkdir -p "${dest}/crates"
-    cp "${work}/target/package/${crate}-${version}.crate" "${dest}/crates/" || return 1
+    cp "${target}/package/${crate}-${version}.crate" "${dest}/crates/" || return 1
     # cargo publishes from a folder : the crate as it was packed.
     rsync -a --exclude target "${clients}/rust/" "${dest}/crates/${crate}/"
     echo "${crate}, ${crate}-${version}.crate"

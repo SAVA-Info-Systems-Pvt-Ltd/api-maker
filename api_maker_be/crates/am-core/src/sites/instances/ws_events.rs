@@ -50,6 +50,7 @@ async fn events_found(app: &App, filter: Document, select: Option<Document>) -> 
 
 /// `generateFieldsForWebSocketEvent` : the names an event is shown by (`nameUI` with `/`, `id` with `:`, `text`,
 /// `categoryUI`, the names of its API), and for the event of a custom API what the tree keeps of it.
+#[am_boxed::boxed]
 pub(crate) async fn with_names(app: &App, events: &mut [Document], user: &Bson) -> Result<(), Thrown> {
     for event in events.iter_mut() {
         // Names which were found already stay.

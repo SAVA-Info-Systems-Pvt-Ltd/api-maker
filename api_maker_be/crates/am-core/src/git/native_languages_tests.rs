@@ -130,6 +130,7 @@ impl Told {
 /// servers would read what the database held before it.
 async fn pull(app: &Arc<App>, user: &Document, fs: MemFs, told: &mut Told) -> Result<(), Thrown> {
     let id = told.admin.clone();
+    let _alone = crate::testing::PULLS.lock().await;
     let pulling = super::Pulling::of(&id);
     let transaction = app.meta.database().start_transaction().await.expect("a transaction");
     let mut reader = read::for_pull(app, fs, user, true);

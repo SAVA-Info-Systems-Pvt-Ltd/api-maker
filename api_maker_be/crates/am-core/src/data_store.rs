@@ -22,7 +22,7 @@ pub const OF_AN_AGENT: &str = "agent:server";
 
 /// Who makes a new embedded store : kept in it (`store info`).
 fn made_by(settings: &Settings) -> String {
-    let version = if settings.am.version.is_empty() { env!("CARGO_PKG_VERSION") } else { settings.am.version.as_str() };
+    let version = if settings.am.version.is_empty() { am_version::VERSION } else { settings.am.version.as_str() };
     format!("api_maker_be {version}")
 }
 

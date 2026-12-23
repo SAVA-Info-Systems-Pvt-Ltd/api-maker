@@ -74,6 +74,7 @@ impl Name {
 /// # Errors
 ///
 /// What went wrong, as the errors of the answer.
+#[am_boxed::boxed]
 pub async fn handle(
     app: &Arc<App>,
     request: &ApiRequest,

@@ -243,3 +243,65 @@ async fn a_file_is_uploaded_in_pieces_as_tus_sends_it() {
     options.headers.clear();
     assert_eq!(storage(options).await.status, 204);
 }
+
+/// Policies which let everybody read and add files of a bucket, and nobody change one : a file which is there is not
+/// replaced, by a plain upload or by one in pieces, and Storage says that a policy refused it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_is_replaced_by_whom_a_policy_lets_update_it() {
+    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let folder = tempfile::tempdir().unwrap();
+    let own = folder.path().join("api_maker");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("config.toml"), format!("[project]\nname = \"add\"\n\n[db]\nurl = \"{url}\"\n")).unwrap();
+    let context = Arc::new(Context::of_folder(&own, &|_| None).unwrap());
+    let (service, anon) = (context.keys.service_role_key.clone(), context.keys.anon_key.clone());
+    let bucket = format!("add{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let storage = |asked: Asked| {
+        let context = Arc::clone(&context);
+        async move {
+            let reply = super::super::storage::handle(&context, &asked, chrono::Utc::now().timestamp()).await;
+            (reply.status, String::from_utf8_lossy(&reply.body).into_owned())
+        }
+    };
+    let json = ("content-type", "application/json".to_owned());
+    let made = json!({ "id": bucket }).to_string();
+    let made = storage(asked(&context, &service, "POST", "/storage/v1/bucket", &[json], made.as_bytes())).await;
+    assert_eq!(made.0, 200, "{}", made.1);
+    let policy = |name: &str, rule: &str| format!("CREATE POLICY {bucket}_{name} ON storage.objects {rule};");
+    let of_bucket = format!("(bucket_id = '{bucket}')");
+    context
+        .sql_script(&format!(
+            "{}{}",
+            policy("reads", &format!("FOR SELECT TO anon USING {of_bucket}")),
+            policy("adds", &format!("FOR INSERT TO anon WITH CHECK {of_bucket}")),
+        ))
+        .await
+        .unwrap();
+    let path = format!("/storage/v1/object/{bucket}/one.txt");
+    let text = ("content-type", "text/plain".to_owned());
+    let upsert = ("x-upsert", "true".to_owned());
+    let upload = |method: &str, headers: &[(&str, String)]| asked(&context, &anon, method, &path, headers, b"hello");
+    let encode = |text: &str| base64::engine::general_purpose::STANDARD.encode(text);
+    let metadata = format!("bucketName {},objectName {}", encode(&bucket), encode("one.txt"));
+    let pieces = [("upload-length", "5".to_owned()), ("upload-metadata", metadata), ("x-upsert", "true".to_owned())];
+    let in_pieces = || asked(&context, &anon, "POST", "/storage/v1/upload/resumable", &pieces, b"");
+
+    assert_eq!(storage(upload("POST", &[text.clone(), upsert.clone()])).await.0, 200);
+    let refused = json!({ "statusCode": "403", "error": "Unauthorized",
+        "message": "new row violates row-level security policy", "code": "AccessDenied" });
+    for asked in [upload("PUT", std::slice::from_ref(&text)), upload("POST", &[text.clone(), upsert])] {
+        let (status, said) = storage(asked).await;
+        assert_eq!((status, serde_json::from_str(&said).ok()), (400, Some(refused.clone())));
+    }
+    let (_, said) = storage(upload("POST", std::slice::from_ref(&text))).await;
+    assert!(said.contains("KeyAlreadyExists"), "without an upsert the name is taken : {said}");
+    let by_policy = "new row violates row-level security policy".to_owned();
+    assert_eq!(storage(in_pieces()).await, (403, by_policy));
+
+    // With a policy for it, both replace the file.
+    context.sql_script(&policy("changes", &format!("FOR UPDATE TO anon USING {of_bucket}"))).await.unwrap();
+    assert_eq!(storage(upload("PUT", &[text])).await.0, 200);
+    assert_eq!(storage(in_pieces()).await.0, 201);
+    let gone = ["reads", "adds", "changes"].map(|name| format!("DROP POLICY {bucket}_{name} ON storage.objects;"));
+    context.sql_script(&gone.concat()).await.unwrap();
+}

@@ -534,19 +534,19 @@ async fn mysql_family(server: &str) {
         lengths: &[("c_char", 3), ("c_varchar", 40), ("c_tinytext", 255), ("c_text", 65_535)],
         not_counted: &["c_binary", "c_varbinary", "c_tinyblob", "c_blob", "c_mediumblob", "c_longblob"],
     };
-    round_trip(&app, &template, &cases, &meta, made, &format!("DROP DATABASE `{database}`")).await;
+    Box::pin(round_trip(&app, &template, &cases, &meta, made, &format!("DROP DATABASE `{database}`"))).await;
 }
 
 #[tokio::test]
 async fn on_a_server_every_type_of_mysql_is_written_and_read_back() {
     let Ok(server) = std::env::var("AM_TEST_MYSQL") else { return };
-    Box::pin(mysql_family(&server)).await;
+    crate::boxed(mysql_family(&server)).await;
 }
 
 #[tokio::test]
 async fn on_a_server_every_type_of_mariadb_is_written_and_read_back() {
     let Ok(server) = std::env::var("AM_TEST_MARIADB") else { return };
-    Box::pin(mysql_family(&server)).await;
+    crate::boxed(mysql_family(&server)).await;
 }
 
 #[tokio::test]
@@ -767,5 +767,5 @@ async fn on_a_server_every_type_of_postgresql_is_written_and_read_back() {
         lengths: &[("c_char", 3), ("c_varchar", 40)],
         not_counted: &["c_bytea", "c_text", "c_json", "c_jsonb", "c_interval"],
     };
-    round_trip(&app, &template, &cases, &meta, made, &format!("DROP SCHEMA {schema} CASCADE")).await;
+    Box::pin(round_trip(&app, &template, &cases, &meta, made, &format!("DROP SCHEMA {schema} CASCADE"))).await;
 }

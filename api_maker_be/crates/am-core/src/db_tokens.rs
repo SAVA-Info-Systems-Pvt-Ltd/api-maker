@@ -144,7 +144,7 @@ impl DbTokens {
     {
         // `read` makes the read when it is needed : the future of a read is some thousands of bytes, and nearly every
         // request finds its user kept. It stands on the heap then, not in the future of who asks.
-        let Some(key) = key.filter(|_| !self.ttl.is_zero()) else { return Box::pin(read()).await.map(Arc::new) };
+        let Some(key) = key.filter(|_| !self.ttl.is_zero()) else { return crate::boxed(read()).await.map(Arc::new) };
         let shared = {
             let mut state = self.state.lock();
             if let Some(rows) = state.fresh(&key.lookup) {

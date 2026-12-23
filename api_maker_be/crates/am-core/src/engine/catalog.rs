@@ -20,12 +20,18 @@ use bson::{Bson, Document, doc};
 use futures_util::future::BoxFuture;
 
 use super::indexes::{Column, Index, Wanted};
+use super::script::{Listener, Report, RunOptions, Statement};
 use crate::app::App;
 use crate::error::{Outcome, Thrown};
+use crate::links;
 use crate::request::AmData;
 
 /// What a kind of database knows about its tables, and how their indexes are made. The instance is the one of
 /// `am`; `database` and `table` are the names the database has for them.
+///
+/// What an engine does to a database (`make_index`, `remove_index`, `remove_indexes`, `remove_database`,
+/// `run_statements`) is asked for by the names `create_index`, `drop_index`, `drop_indexes`, `drop_database` and
+/// `run_script` : these tell what was changed.
 pub trait Catalog: Send + Sync {
     /// A field for each column of a table, as this module describes them (`getTableMeta`). A table the database
     /// does not know has no fields.
@@ -48,11 +54,11 @@ pub trait Catalog: Send + Sync {
 
     /// Makes the index a request asks for ([`super::indexes::request`], `createIndexes`). Gives what the driver
     /// of the Node.js backend answers the statement with (the admin panel shows it).
-    fn create_index<'a>(&'a self, app: &'a App, am: &'a AmData, request: &'a Document) -> BoxFuture<'a, Outcome<Bson>>;
+    fn make_index<'a>(&'a self, app: &'a App, am: &'a AmData, request: &'a Document) -> BoxFuture<'a, Outcome<Bson>>;
 
     /// Removes the index of a table with this name (`dropIndexes`). Gives what the driver of the Node.js backend
     /// answers the statement with.
-    fn drop_index<'a>(
+    fn remove_index<'a>(
         &'a self,
         app: &'a App,
         am: &'a AmData,
@@ -63,7 +69,7 @@ pub trait Catalog: Send + Sync {
 
     /// Removes indexes of a table, one after the other (`dropIndexes` of the admin panel) : the answers of the
     /// driver, one per index. The first which can not be removed ends it.
-    fn drop_indexes<'a>(
+    fn remove_indexes<'a>(
         &'a self,
         app: &'a App,
         am: &'a AmData,
@@ -74,7 +80,7 @@ pub trait Catalog: Send + Sync {
         Box::pin(async move {
             let mut answers = Vec::with_capacity(names.len());
             for name in names {
-                answers.push(self.drop_index(app, am, database, table, name).await?);
+                answers.push(self.remove_index(app, am, database, table, name).await?);
             }
             Ok(Bson::Array(answers))
         })
@@ -165,23 +171,24 @@ pub trait Catalog: Send + Sync {
     }
 
     /// Removes a database (`dropDatabase`) : what the Node.js backend answers with, `true` when it is gone.
-    fn drop_database<'a>(&'a self, app: &'a App, am: &'a AmData, database: &'a str) -> BoxFuture<'a, Outcome<Bson>>;
+    fn remove_database<'a>(&'a self, app: &'a App, am: &'a AmData, database: &'a str) -> BoxFuture<'a, Outcome<Bson>>;
 
     /// Runs the statements of a script a person wrote, one after the other, on a connection of their own which
     /// works in `database` (the one the connection string names, when it is empty), and says what became of each
-    /// ([`super::script`]).
+    /// ([`super::script`]). `listener` is told of each which ran.
     ///
     /// # Errors
     ///
     /// When no connection can be made, or the database can not be used : nothing ran then.
-    fn run_script<'a>(
+    fn run_statements<'a>(
         &'a self,
         app: &'a App,
         am: &'a AmData,
         database: &'a str,
-        statements: &'a [super::script::Statement],
-        options: super::script::RunOptions,
-    ) -> BoxFuture<'a, Outcome<super::script::Report>>;
+        statements: &'a [Statement],
+        options: RunOptions,
+        listener: &'a dyn Listener,
+    ) -> BoxFuture<'a, Outcome<Report>>;
 
     /// The cheap numbers of a table (`getTableStats`) : what the catalog of the database keeps, never a scan.
     fn stats<'a>(
@@ -202,6 +209,76 @@ pub trait Catalog: Send + Sync {
         table: &'a str,
         limit: u64,
     ) -> BoxFuture<'a, Outcome<f64>>;
+}
+
+impl dyn Catalog + '_ {
+    /// [`Catalog::make_index`].
+    ///
+    /// # Errors
+    ///
+    /// What the driver of the Node.js backend throws for the statement.
+    pub async fn create_index(&self, app: &App, am: &AmData, request: &Document) -> Outcome<Bson> {
+        let made = self.make_index(app, am, request).await;
+        links::indexes_changed(app, am, request.get_str("databaseNameEnv").unwrap_or_default()).await;
+        made
+    }
+
+    /// [`Catalog::remove_index`].
+    ///
+    /// # Errors
+    ///
+    /// What the driver of the Node.js backend throws for the statement.
+    pub async fn drop_index(&self, app: &App, am: &AmData, database: &str, table: &str, name: &str) -> Outcome<Bson> {
+        let removed = self.remove_index(app, am, database, table, name).await;
+        links::indexes_changed(app, am, database).await;
+        removed
+    }
+
+    /// [`Catalog::remove_indexes`].
+    ///
+    /// # Errors
+    ///
+    /// What the driver of the Node.js backend throws for the first which can not be removed.
+    pub async fn drop_indexes(
+        &self,
+        app: &App,
+        am: &AmData,
+        database: &str,
+        table: &str,
+        names: &[String],
+    ) -> Outcome<Bson> {
+        let removed = self.remove_indexes(app, am, database, table, names).await;
+        links::indexes_changed(app, am, database).await;
+        removed
+    }
+
+    /// [`Catalog::remove_database`]. What was kept of its tables is no answer any more.
+    ///
+    /// # Errors
+    ///
+    /// When the server can not be reached.
+    pub async fn drop_database(&self, app: &App, am: &AmData, database: &str) -> Outcome<Bson> {
+        let removed = self.remove_database(app, am, database).await;
+        links::changed(app, am, Some(database)).await;
+        removed
+    }
+
+    /// [`Catalog::run_statements`]. What was kept of the rows a statement changed is no answer any more once it ran.
+    ///
+    /// # Errors
+    ///
+    /// When no connection can be made, or the database can not be used : nothing ran then.
+    pub async fn run_script(
+        &self,
+        app: &App,
+        am: &AmData,
+        database: &str,
+        statements: &[Statement],
+        options: RunOptions,
+    ) -> Outcome<Report> {
+        let listener = crate::instance::statements::Script::begins(app, am, database).await;
+        self.run_statements(app, am, database, statements, options, &listener).await
+    }
 }
 
 /// The keys of an object of JavaScript in the order `for … in` gives them : the keys which are indexes of an

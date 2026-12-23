@@ -160,7 +160,7 @@ pub(super) async fn authorize(
                 ],
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error saving flow state: {error}")))?;
+            .map_err(|error| AuthError::database("Database error saving flow state", &error))?;
     }
     let state =
         State { provider: name.clone(), referrer, flow_state_id, linking_target_id: linking.map(str::to_owned) };
@@ -328,7 +328,7 @@ async fn finish(
         let found = context
             .sql("SELECT id::text FROM auth.flow_state WHERE id = $1::uuid", &[Some(state.flow_state_id.clone())])
             .await
-            .map_err(|error| AuthError::unexpected(format!("Failed to find flow state: {error}")))?;
+            .map_err(|error| AuthError::database("Failed to find flow state", &error))?;
         if found.rows.is_empty() {
             return Err(AuthError::new(422, "flow_state_not_found", "Flow state not found"));
         }
@@ -410,7 +410,7 @@ pub(super) async fn update_providers(context: &Context, user_id: &str) -> Result
         )
         .await
         .map(|_| ())
-        .map_err(|error| AuthError::unexpected(format!("Database error updating user providers: {error}")))
+        .map_err(|error| AuthError::database("Database error updating user providers", &error))
 }
 
 /// Adds the identity data of a provider to the user's metadata (`UpdateUserMetaData`).
@@ -423,11 +423,11 @@ async fn merge_metadata(context: &Context, user_id: &str, data: &Map<String, Val
         )
         .await
         .map(|_| ())
-        .map_err(|error| AuthError::unexpected(format!("Database error updating user: {error}")))
+        .map_err(|error| AuthError::database("Database error updating user", &error))
 }
 
 /// A new identity of a user.
-async fn add_identity(
+pub(super) async fn add_identity(
     context: &Context,
     user_id: &str,
     provider: &str,
@@ -450,7 +450,7 @@ async fn add_identity(
             if error.code() == Some("23505") {
                 AuthError::new(422, "identity_already_exists", "Identity is already linked to another user")
             } else {
-                AuthError::unexpected(format!("Database error creating identity: {error}"))
+                AuthError::database("Database error creating identity", &error)
             }
         })?;
     Ok(column(&made).into_iter().next().unwrap_or_default())
@@ -500,7 +500,7 @@ pub(super) async fn account(
             &[Some(subject.clone()), Some(provider.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding identity: {error}")))?;
+        .map_err(|error| AuthError::database("Database error finding identity", &error))?;
     let decision = if let Some(user_id) = column(&found).into_iter().next() {
         Decision::Exists(user_id)
     } else if verified.is_empty() {
@@ -512,7 +512,7 @@ pub(super) async fn account(
                     &[Some(candidate.email.clone())],
                 )
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error finding user: {error}")))?;
+                .map_err(|error| AuthError::database("Database error finding user", &error))?;
             if !taken.rows.is_empty() {
                 candidate.email.clear();
             }
@@ -526,7 +526,7 @@ pub(super) async fn account(
                 std::slice::from_ref(&emails),
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error finding identities: {error}")))?;
+            .map_err(|error| AuthError::database("Database error finding identities", &error))?;
         let domain = linking_domain(provider);
         let linking: Vec<String> = identities
             .rows
@@ -544,7 +544,7 @@ pub(super) async fn account(
                         std::slice::from_ref(&emails),
                     )
                     .await
-                    .map_err(|error| AuthError::unexpected(format!("Database error finding users: {error}")))?;
+                    .map_err(|error| AuthError::database("Database error finding users", &error))?;
                 column(&answer)
             };
             match users_found.as_slice() {
@@ -577,7 +577,7 @@ pub(super) async fn account(
                     ],
                 )
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error updating identity: {error}")))?;
+                .map_err(|error| AuthError::database("Database error updating identity", &error))?;
             merge_metadata(context, &user_id, &identity_data).await?;
             update_providers(context, &user_id).await?;
             let user = users::raw_user(context, &user_id)
@@ -667,7 +667,7 @@ async fn keep_only_identity(context: &Context, user_id: &str, provider: &str, su
             &[Some(user_id.to_owned()), Some(provider.to_owned()), Some(subject.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Error updating user: {error}")))?;
+        .map_err(|error| AuthError::database("Error updating user", &error))?;
     update_providers(context, user_id).await
 }
 
@@ -686,7 +686,7 @@ pub(super) async fn link(context: &Context, target: &str, provider: &str, data: 
             &[Some(subject.clone()), Some(provider.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding identity for linking: {error}")))?;
+        .map_err(|error| AuthError::database("Database error finding identity for linking", &error))?;
     if let Some(owner) = column(&found).into_iter().next() {
         return Err(AuthError::new(
             422,
@@ -707,7 +707,7 @@ pub(super) async fn link(context: &Context, target: &str, provider: &str, data: 
             if error.code() == Some("23505") {
                 AuthError::new(400, "email_exists", "A user with this email address has already been registered")
             } else {
-                AuthError::unexpected(format!("Database error updating user email: {error}"))
+                AuthError::database("Database error updating user email", &error)
             }
         })?;
     update_providers(context, target).await?;
@@ -751,7 +751,7 @@ pub(super) async fn unlink(context: &Context, settings: &Settings, caller: &Call
     context
         .sql("DELETE FROM auth.identities WHERE id = $1::uuid", &[Some(identity.to_owned())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error deleting identity: {error}")))?;
+        .map_err(|error| AuthError::database("Database error deleting identity", &error))?;
     if gone.get("provider").and_then(Value::as_str) == Some("phone") {
         context
             .sql(
@@ -759,7 +759,7 @@ pub(super) async fn unlink(context: &Context, settings: &Settings, caller: &Call
                 &[Some(user_id.clone())],
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error updating user phone: {error}")))?;
+            .map_err(|error| AuthError::database("Database error updating user phone", &error))?;
     } else {
         // An email no identity has any more gives way to the email of another identity.
         context
@@ -779,7 +779,7 @@ pub(super) async fn unlink(context: &Context, settings: &Settings, caller: &Call
                         "Unable to unlink identity due to email conflict",
                     )
                 } else {
-                    AuthError::unexpected(format!("Database error updating user email: {error}"))
+                    AuthError::database("Database error updating user email", &error)
                 }
             })?;
     }

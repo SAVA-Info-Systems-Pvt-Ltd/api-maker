@@ -110,7 +110,7 @@ fn go_time(text: &str) -> String {
 }
 
 /// Every time of a value written as Go writes it.
-fn go_times(value: &mut Value) {
+pub(super) fn go_times(value: &mut Value) {
     match value {
         Value::String(text) => {
             let bytes = text.as_bytes();
@@ -167,7 +167,7 @@ pub async fn raw_user(context: &Context, id: &str) -> Result<Option<Value>> {
     context
         .sql_json(&sql, &[Some(id.to_owned())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding user: {error}")))
+        .map_err(|error| AuthError::database("Database error finding user", &error))
 }
 
 /// The user of an email (in small letters), not one of single sign-on.
@@ -183,7 +183,7 @@ pub async fn raw_user_by_email(context: &Context, email: &str) -> Result<Option<
     context
         .sql_json(&sql, &[Some(email.to_owned())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding user: {error}")))
+        .map_err(|error| AuthError::database("Database error finding user", &error))
 }
 
 /// The user of a phone number (digits only).
@@ -199,7 +199,7 @@ pub async fn raw_user_by_phone(context: &Context, phone: &str) -> Result<Option<
     context
         .sql_json(&sql, &[Some(phone.to_owned())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding user: {error}")))
+        .map_err(|error| AuthError::database("Database error finding user", &error))
 }
 
 /// A field of a raw user.
@@ -234,7 +234,7 @@ pub async fn raw_user_by_phone_change(context: &Context, phone: &str) -> Result<
     context
         .sql_json(&sql, &[Some(phone.to_owned())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding user: {error}")))
+        .map_err(|error| AuthError::database("Database error finding user", &error))
 }
 
 /// A phone number as GoTrue keeps it : its `+` and its spaces gone, then 2 to 15 digits which do not start with 0 (E.164).
@@ -296,7 +296,7 @@ pub async fn set_password(context: &Context, id: &str, password: &str, session: 
         .sql(sql, &[Some(id.to_owned()), Some(hashed), session.map(str::to_owned)])
         .await
         .map(|_| ())
-        .map_err(|error| AuthError::unexpected(format!("Database error updating user: {error}")))
+        .map_err(|error| AuthError::database("Error updating user", &error))
 }
 
 /// Checks a new password against the settings.
@@ -354,8 +354,8 @@ pub struct NewUser {
 ///
 /// # Errors
 ///
-/// `email_exists` or `phone_exists` for one which is taken, else what the database refused.
-pub async fn insert(context: &Context, user: &NewUser) -> Result<String> {
+/// `email_exists` or `phone_exists` for one which is taken, `refused` when the database refused it.
+pub async fn insert(context: &Context, user: &NewUser, refused: &str) -> Result<String> {
     let id = user.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let password = match &user.password {
         Some(password) => Some(hash_password(password)?),
@@ -399,14 +399,24 @@ pub async fn insert(context: &Context, user: &NewUser) -> Result<String> {
     ];
     match context.sql(sql, &values).await {
         Ok(_) => Ok(id),
-        Err(error) if error.code() == Some("23505") => {
-            if user.phone.is_some() && user.email.is_none() {
-                Err(AuthError::new(422, "phone_exists", "A user with this phone number has already been registered"))
-            } else {
-                Err(AuthError::new(422, "email_exists", "A user with this email address has already been registered"))
+        Err(error) => {
+            // Somebody else took the address meanwhile. A trigger may raise the same code for reasons of its own.
+            if error.code() == Some("23505") {
+                if let Some(email) = user.email.as_deref()
+                    && raw_user_by_email(context, email).await?.is_some()
+                {
+                    let said = "A user with this email address has already been registered";
+                    return Err(AuthError::new(422, "email_exists", said));
+                }
+                if let Some(phone) = user.phone.as_deref()
+                    && raw_user_by_phone(context, phone).await?.is_some()
+                {
+                    let said = "A user with this phone number has already been registered";
+                    return Err(AuthError::new(422, "phone_exists", said));
+                }
             }
+            Err(AuthError::database(refused, &error))
         }
-        Err(error) => Err(AuthError::unexpected(format!("Database error saving new user: {error}"))),
     }
 }
 
@@ -433,7 +443,7 @@ pub async fn keep_one_time_token(
         )
         .await
         .map(|_| ())
-        .map_err(|error| AuthError::unexpected(format!("Database error saving one time token: {error}")))
+        .map_err(|error| AuthError::database("Database error saving one time token", &error))
 }
 
 /// The seconds until a code may be sent to a user again, when the last one is not older than the frequency the settings
@@ -493,7 +503,7 @@ pub fn signing_up(provider: &str, address: &str, data: Map<String, Value>) -> Ne
 pub async fn create(context: &Context, settings: &Settings, new: NewUser) -> Result<String> {
     let new = NewUser { id: Some(new.id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string())), ..new };
     hooks::before_user(context, settings, &new).await?;
-    insert(context, &new).await
+    insert(context, &new, "Database error saving new user").await
 }
 
 /// Tells the hook `after_user_created` of a user who signed up.
@@ -561,13 +571,16 @@ pub(super) async fn signup(
             return Ok(ok(&present(&user, false)));
         }
         let autoconfirm = !settings.email_confirmations;
-        let new = signing_up("email", &email, data);
+        let mut new = signing_up("email", &email, data);
+        if autoconfirm {
+            // GoTrue notes it in the metadata of the user alone ; their identity says it once a mail proved it.
+            new.user_metadata.insert("email_verified".to_owned(), json!(true));
+        }
         let new = NewUser { password: Some(password.to_owned()), confirmed: autoconfirm, ..new };
         let id = create(context, settings, new).await?;
         if autoconfirm {
-            confirm_email(context, &id).await?;
             created(context, settings, &id).await?;
-            return super::sessions::issue(context, settings, asked, &id, "password", None, now).await;
+            return super::sessions::issue_to_new(context, settings, asked, &id, now).await;
         }
         let made = read_back(context, &id).await?;
         if let Err(error) =
@@ -601,7 +614,7 @@ pub(super) async fn signup(
     let id = create(context, settings, new).await?;
     if confirmed {
         created(context, settings, &id).await?;
-        return super::sessions::issue(context, settings, asked, &id, "password", None, now).await;
+        return super::sessions::issue_to_new(context, settings, asked, &id, now).await;
     }
     let made = read_back(context, &id).await?;
     if let Err(error) = send_phone_code(context, settings, &made, &phone, PhoneCode::Confirmation, now).await {
@@ -659,7 +672,7 @@ pub async fn confirm_email(context: &Context, id: &str) -> Result<()> {
         .sql(sql, &[Some(id.to_owned())])
         .await
         .map(|_| ())
-        .map_err(|error| AuthError::unexpected(format!("Database error confirming user: {error}")))
+        .map_err(|error| AuthError::database("Database error confirming user", &error))
 }
 
 /// Notes a code which was sent to a user : its hash and when, in the columns of the user and in `auth.one_time_tokens`.
@@ -675,7 +688,7 @@ async fn keep_code(
     context
         .sql(&sql, &[Some(id.to_owned()), Some(hash.to_owned())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error updating user: {error}")))?;
+        .map_err(|error| AuthError::database("Database error updating user", &error))?;
     keep_one_time_token(context, id, kind, hash, relates_to).await
 }
 
@@ -746,7 +759,7 @@ impl EmailFlow {
                 ],
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error saving flow state: {error}")))?;
+            .map_err(|error| AuthError::database("Database error saving flow state", &error))?;
         Ok(id)
     }
 }
@@ -763,7 +776,7 @@ async fn in_flow(
     send: Sending<'_>,
 ) -> Result<()> {
     let Some(flow) = flow else { return send.await };
-    let id = Box::pin(flow.keep(context, field(user, "id").unwrap_or_default(), provider, method)).await?;
+    let id = crate::boxed(flow.keep(context, field(user, "id").unwrap_or_default(), provider, method)).await?;
     let sent = send.await;
     if sent.is_err()
         && let Err(error) = context.sql("DELETE FROM auth.flow_state WHERE id = $1::uuid", &[Some(id.clone())]).await
@@ -807,7 +820,7 @@ pub(super) async fn send_confirmation(
 ) -> Result<()> {
     mail_allowed(settings, user, "_confirmation_sent_at_epoch", now)?;
     let send = Box::pin(send_code(context, settings, user, kind, redirect, CONFIRMATION, flow.is_some()));
-    Box::pin(in_flow(context, user, flow, ("email", "email/signup"), send)).await
+    crate::boxed(in_flow(context, user, flow, ("email", "email/signup"), send)).await
 }
 
 /// Sends the codes of a change of email : one to the new address and, when the settings ask for both
@@ -847,7 +860,7 @@ async fn send_email_change(
             &[Some(id.to_owned()), Some(email.to_owned()), Some(hash.clone()), Some(current_hash)],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error updating user: {error}")))?;
+        .map_err(|error| AuthError::database("Database error updating user", &error))?;
     keep_one_time_token(context, id, "email_change_token_new", &hash, email).await?;
     if let Some((old, _, hash)) = &current {
         keep_one_time_token(context, id, "email_change_token_current", hash, old).await?;
@@ -913,7 +926,7 @@ async fn send_phone_code(
                 &[Some(id.to_owned()), Some(phone.to_owned())],
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error updating user: {error}")))?;
+            .map_err(|error| AuthError::database("Database error updating user", &error))?;
     }
     keep_code(context, id, columns, &token_hash(phone, &otp), phone).await?;
     Ok(message_id)
@@ -944,7 +957,7 @@ pub(super) async fn prove_identity(context: &Context, id: &str, provider: &str, 
             &[Some(id.to_owned()), Some(provider.to_owned()), Some(proved.to_string()), Some(whole.to_string())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error updating identity: {error}")))?;
+        .map_err(|error| AuthError::database("Database error updating identity", &error))?;
     super::external::update_providers(context, id).await
 }
 
@@ -960,46 +973,88 @@ pub(super) async fn take_phone(context: &Context, id: &str, phone: &str) -> Resu
         )
         .await
         .map(|_| ())
-        .map_err(|error| AuthError::unexpected(format!("Database error updating user: {error}")))
+        .map_err(|error| AuthError::database("Database error updating user", &error))
 }
 
-/// `GET /user` : the user of the token, while its session lives.
+/// `GET /user` : the user of the token, while its session lives. A program the user signed in to reads it too.
 pub(super) async fn get_user(context: &Context, caller: &Caller) -> Result<Reply> {
-    let user = signed_in_user(context, caller).await?;
+    let (user, _) = signed_in(context, caller).await?;
     Ok(ok(&present(&user, false)))
 }
 
-/// The user of the caller's token : its session must still be there.
+/// The session of a token : the program it was given to, when it was, and what the user let it do.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Session {
+    /// The program (`oauth_client_id`).
+    pub client: Option<String>,
+    /// Its scopes, a space between two.
+    pub scopes: String,
+}
+
+/// The user of the caller's token, on the paths which are the user's own : the token of a program is refused there.
 ///
 /// # Errors
 ///
-/// `no_authorization` without a user token, `session_not_found` when its session went, `user_not_found`.
+/// As [`signed_in`], and `no_authorization` for the token of a program.
 pub async fn signed_in_user(context: &Context, caller: &Caller) -> Result<Value> {
-    if caller.user_token.is_none() {
-        return Err(AuthError::new(401, "no_authorization", "This endpoint requires a valid Bearer token"));
+    let (user, session) = signed_in(context, caller).await?;
+    if session.is_some_and(|session| session.client.is_some()) {
+        return Err(super::oauth_server::not_for_programs());
     }
-    let Some(user_id) = caller.user_id().map(str::to_owned) else {
-        return Err(AuthError::new(403, "bad_jwt", "invalid claim: missing sub claim"));
-    };
-    if let Some(session) = caller.claims.get("session_id").and_then(Value::as_str) {
-        let alive = context
-            .sql(
-                "SELECT 1 FROM auth.sessions WHERE id = $1::uuid AND user_id = $2::uuid",
-                &[Some(session.to_owned()), Some(user_id.clone())],
+    Ok(user)
+}
+
+/// The id of the user of the caller's token.
+///
+/// # Errors
+///
+/// `bad_jwt` for a key of the project, which is nobody's token.
+pub(super) fn user_id_of(caller: &Caller) -> Result<String> {
+    caller
+        .user_id()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| AuthError::new(403, "bad_jwt", "invalid claim: missing sub claim"))
+}
+
+/// The user of the caller's token, and its session, which must still be there.
+///
+/// # Errors
+///
+/// `bad_jwt` for a key of the project, which is nobody's token, `session_not_found` when its session went,
+/// `user_not_found`, `user_banned`.
+pub(super) async fn signed_in(context: &Context, caller: &Caller) -> Result<(Value, Option<Session>)> {
+    let user_id = user_id_of(caller)?;
+    let mut session = None;
+    if let Some(id) = caller.claims.get("session_id").and_then(Value::as_str) {
+        let found = context
+            .sql_json(
+                "SELECT json_build_object('client', to_jsonb(s) ->> 'oauth_client_id', 'scopes', to_jsonb(s) ->> 'scopes')::text \
+                 FROM auth.sessions s WHERE s.id = $1::uuid AND s.user_id = $2::uuid",
+                &[Some(id.to_owned()), Some(user_id.clone())],
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error finding session: {error}")))?;
-        if alive.rows.is_empty() {
+            .map_err(|error| AuthError::database("Database error finding session", &error))?;
+        let Some(found) = found else {
             return Err(AuthError::new(
                 403,
                 "session_not_found",
                 "Session from session_id claim in JWT does not exist",
             ));
-        }
+        };
+        session = Some(Session {
+            client: field(&found, "client").map(str::to_owned),
+            scopes: field(&found, "scopes").unwrap_or_default().to_owned(),
+        });
     }
-    raw_user(context, &user_id)
+    let user = raw_user(context, &user_id)
         .await?
-        .ok_or_else(|| AuthError::new(403, "user_not_found", "User from sub claim in JWT does not exist"))
+        .ok_or_else(|| AuthError::new(403, "user_not_found", "User from sub claim in JWT does not exist"))?;
+    // Somebody banned meanwhile still holds an access token.
+    if user.get("_banned").and_then(Value::as_bool).unwrap_or(false) {
+        return Err(AuthError::new(403, "user_banned", "User is banned"));
+    }
+    Ok((user, session))
 }
 
 /// `PUT /user` : the metadata, the password, the email or the phone of the caller.
@@ -1022,7 +1077,7 @@ pub(super) async fn update_user(
                 &[Some(id.clone()), Some(Value::Object(data.clone()).to_string())],
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error updating user: {error}")))?;
+            .map_err(|error| AuthError::database("Error updating user", &error))?;
     }
     if let Some(password) = body.get("password").and_then(Value::as_str) {
         check_password(settings, password)?;
@@ -1183,7 +1238,7 @@ async fn send_recovery(
     mail_allowed(settings, user, "_recovery_sent_at_epoch", now)?;
     let method = if matches!(kind, MailKind::MagicLink) { "magiclink" } else { "recovery" };
     let send = Box::pin(send_code(context, settings, user, kind, redirect, RECOVERY, flow.is_some()));
-    Box::pin(in_flow(context, user, flow, (method, method), send)).await
+    crate::boxed(in_flow(context, user, flow, (method, method), send)).await
 }
 
 /// The code and link of a magic link or of a recovery, without sending them (`/admin/generate_link`).
@@ -1205,7 +1260,7 @@ pub async fn make_recovery(
             &[Some(user_id.to_owned()), Some(hash.clone())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error updating user for recovery: {error}")))?;
+        .map_err(|error| AuthError::database("Database error updating user for recovery", &error))?;
     keep_one_time_token(context, user_id, "recovery_token", &hash, email).await?;
     Ok((otp, hash))
 }
@@ -1229,7 +1284,7 @@ pub async fn make_confirmation(
             &[Some(user_id.to_owned()), Some(hash.clone())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error updating user for confirmation: {error}")))?;
+        .map_err(|error| AuthError::database("Database error updating user for confirmation", &error))?;
     keep_one_time_token(context, user_id, "confirmation_token", &hash, email).await?;
     Ok((otp, hash))
 }
@@ -1270,7 +1325,7 @@ pub async fn make_email_change(
     context
         .sql(&sql, &[Some(id.to_owned()), Some(new.to_owned()), Some(hash.clone())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error updating user: {error}")))?;
+        .map_err(|error| AuthError::database("Database error updating user", &error))?;
     keep_one_time_token(context, id, column, &hash, address).await?;
     Ok((otp, hash))
 }

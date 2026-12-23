@@ -346,6 +346,7 @@ async fn reported(
 
 /// The stages inside the lock, up to the end of the transaction : whether it was committed, the errors of the
 /// items, the errors of the pull.
+#[am_boxed::boxed]
 async fn inside_lock(
     app: &Arc<App>,
     user: &Document,
@@ -490,6 +491,7 @@ async fn inside_lock(
 }
 
 /// The stages of the writes, in the transaction.
+#[am_boxed::boxed]
 async fn stages(
     app: &Arc<App>,
     user: &Document,
@@ -731,6 +733,10 @@ pub(super) async fn end_of_pull(app: &App, user_id: &str) {
     super::set_pulling(user_id, false);
     let queue = std::mem::take(&mut *QUEUE.lock());
     crate::sites::hooks::common::flush_internal_caches(app).await;
+    // The answers which were kept were made with what the account defined before.
+    if let Ok(account) = bson::oid::ObjectId::parse_str(user_id) {
+        crate::sites::definitions::everything_changed(app, account).await;
+    }
     let mut admins: BTreeSet<String> = BTreeSet::new();
     let mut languages: BTreeSet<String> = BTreeSet::new();
     for (kind, data) in queue {

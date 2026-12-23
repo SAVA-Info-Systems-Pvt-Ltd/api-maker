@@ -144,6 +144,7 @@ async fn connected_admins(app: &Arc<App>) -> Vec<Document> {
 
 /// One cycle for one account (`runCycle`) : is a scan wanted, did its inputs change, the scan. Never fails : what
 /// happened is the outcome (`ISecurityAutoScanRunResponse`).
+#[am_boxed::boxed]
 pub async fn run_cycle(app: &Arc<App>, given: &Document, trigger: Trigger) -> Document {
     let id = given.get("_id").map(to_text).unwrap_or_default();
     // Looked at and noted in one step : two cycles of an account never start side by side.

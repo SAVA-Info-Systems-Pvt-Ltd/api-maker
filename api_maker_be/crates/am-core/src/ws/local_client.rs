@@ -40,6 +40,7 @@ static PRESENCE: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(|| Mutex:
 
 /// What a local client asked, and what it is answered. `Err` is a message which failed : the client is told
 /// `Please provide JSON object.`, as the Node.js backend tells it of any error.
+#[am_boxed::boxed]
 pub(crate) async fn received(app: &Arc<App>, client: &Arc<Client>, received: &Document) -> Result<(), ()> {
     let asked = received.get_document("localClientWSReqRes").cloned().unwrap_or_default();
     match asked.get_str("eventType").unwrap_or_default() {

@@ -42,6 +42,9 @@ async fn redis_overview(app: &App) -> Option<Document> {
     let external = app.answers.connection().await;
     let (internal_keys, external_keys, internal_info, external_info) =
         tokio::join!(count_keys(internal.clone()), count_keys(external.clone()), info_of(internal), info_of(external),);
+    if external_info.is_none() {
+        app.answers.doubt();
+    }
     // What the Node.js backend reads of them : a Redis which gave no answer leaves the whole part out.
     let (internal_info, external_info) = (internal_info?, external_info?);
     let memory = |info: &Document, name: &str| -> Option<Bson> {

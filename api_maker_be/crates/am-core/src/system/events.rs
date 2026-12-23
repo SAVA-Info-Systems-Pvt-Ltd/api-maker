@@ -34,6 +34,11 @@ struct Emitter<'a> {
     info: Option<&'a Document>,
     /// The listeners see the values as they are, see [`Exchange::as_is`].
     as_is: bool,
+    /// The answers the code which emits the event runs for ([`Exchange::for_answers`]) : it waits for the listeners, what
+    /// they write is written for it. None for an event an API triggers : its answer was made before.
+    for_answers: Option<Arc<str>>,
+    /// Where the tables are noted whose rows that code reads ([`Exchange::made_of`]) : it gets what the listeners return.
+    made_of: Option<Arc<crate::cache::MadeOf>>,
 }
 
 /// What the listeners of the events of one request leave behind.
@@ -73,6 +78,8 @@ pub(super) async fn emit(app: &Arc<App>, request: &ApiRequest, am: &mut Common) 
         auth: &auth,
         info: None,
         as_is: am.internals.is_api_request_from_user == Some(false),
+        for_answers: crate::cache::for_answers(am),
+        made_of: crate::cache::noted_by_code(am),
     };
     am.code.ran_code = true;
     let mut left = Left { res: &mut am.code.res, waited_ms: &mut am.code.waited_ms, event: &mut am.code.event };
@@ -257,6 +264,8 @@ async fn listen(
         waited_ms: 0,
         as_is: emitter.as_is,
         quiet: false,
+        for_answers: emitter.for_answers.clone(),
+        made_of: emitter.made_of.clone(),
         ..Exchange::default()
     };
     let ran = code::run(app, CATEGORY, emitter.user, &[run], &mut exchange, timeout.max(1)).await;
@@ -338,6 +347,8 @@ impl Trigger {
             auth: &self.auth,
             info: self.info.as_ref(),
             as_is: false,
+            for_answers: None,
+            made_of: None,
         };
         let mut body = Document::new();
         body.insert("name", event.get("name").cloned().unwrap_or(Bson::Undefined));

@@ -20,11 +20,29 @@ fn refresh_token() -> String {
     bytes.iter().map(|byte| char::from(LETTERS[usize::from(*byte) % LETTERS.len()])).collect()
 }
 
-/// What a session is : its level and how it was made.
+/// What a session is : its level, how it was made, and the program it was given to (`[auth.oauth_server]`).
 #[derive(Debug, Clone)]
 struct SessionState {
     aal: String,
     amr: Vec<(String, i64)>,
+    client: Option<String>,
+    scopes: Option<String>,
+}
+
+/// A sign-in : whose, and how it was made.
+#[derive(Debug, Clone, Copy)]
+struct SignIn<'a> {
+    user_id: &'a str,
+    /// GoTrue's name of the method.
+    method: &'a str,
+    /// The factor it was made with.
+    factor: Option<&'a str>,
+    /// Whether the answer names `weak_password`.
+    weak_password: bool,
+    /// The program it is for, and the scopes the user gave it.
+    program: Option<(&'a str, &'a str)>,
+    /// Whether the user signed up with it.
+    new: bool,
 }
 
 /// The level and the methods of a session.
@@ -33,11 +51,13 @@ async fn state_of(context: &Context, session_id: &str) -> Result<SessionState> {
         .sql_json(
             "SELECT json_build_object('aal', coalesce(s.aal::text, 'aal1'), 'amr', (SELECT coalesce(json_agg(json_build_array(c.authentication_method, \
              floor(extract(epoch from c.updated_at))::bigint) ORDER BY c.created_at, c.updated_at), '[]') \
-             FROM auth.mfa_amr_claims c WHERE c.session_id = s.id))::text FROM auth.sessions s WHERE s.id = $1::uuid",
+             FROM auth.mfa_amr_claims c WHERE c.session_id = s.id), \
+             'client', to_jsonb(s) ->> 'oauth_client_id', 'scopes', to_jsonb(s) ->> 'scopes')::text \
+             FROM auth.sessions s WHERE s.id = $1::uuid",
             &[Some(session_id.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding session: {error}")))?
+        .map_err(|error| AuthError::database("Database error finding session", &error))?
         .ok_or_else(|| AuthError::new(403, "session_not_found", "Session from session_id claim in JWT does not exist"))?;
     let amr = found
         .get("amr")
@@ -49,7 +69,12 @@ async fn state_of(context: &Context, session_id: &str) -> Result<SessionState> {
                 .collect()
         })
         .unwrap_or_default();
-    Ok(SessionState { aal: found.get("aal").and_then(Value::as_str).unwrap_or("aal1").to_owned(), amr })
+    Ok(SessionState {
+        aal: found.get("aal").and_then(Value::as_str).unwrap_or("aal1").to_owned(),
+        amr,
+        client: field(&found, "client").map(str::to_owned),
+        scopes: field(&found, "scopes").map(str::to_owned),
+    })
 }
 
 /// The access token of a user in a session : GoTrue's claims, through the custom access token hook.
@@ -83,6 +108,11 @@ async fn access_token(
     claims.insert("amr".to_owned(), Value::Array(amr));
     claims.insert("session_id".to_owned(), json!(session_id));
     claims.insert("is_anonymous".to_owned(), json!(user.get("is_anonymous").and_then(Value::as_bool).unwrap_or(false)));
+    for (name, value) in [("client_id", &state.client), ("scope", &state.scopes)] {
+        if let Some(value) = value {
+            claims.insert(name.to_owned(), json!(value));
+        }
+    }
     let claims = hooks::claims(context, settings, field(user, "id").unwrap_or_default(), claims, method).await?;
     let token = am_crypto::jws::sign_es256(&claims, &context.keys.signing)
         .map_err(|error| AuthError::unexpected(error.to_string()))?;
@@ -135,34 +165,91 @@ pub async fn issue(
     factor: Option<&str>,
     now: i64,
 ) -> Result<Reply> {
-    issue_with(context, settings, asked, user_id, method, factor, now, false).await
+    let sign_in = SignIn { user_id, method, factor, weak_password: false, program: None, new: false };
+    issue_with(context, settings, asked, sign_in, now).await
 }
 
+/// [`issue`] for a user who signed up a moment ago with a password, where nobody confirms an address.
+///
+/// # Errors
+///
+/// As [`issue`].
+pub(super) async fn issue_to_new(
+    context: &Context,
+    settings: &Settings,
+    asked: &Asked,
+    user_id: &str,
+    now: i64,
+) -> Result<Reply> {
+    let sign_in = SignIn { user_id, method: "password", factor: None, weak_password: false, program: None, new: true };
+    issue_with(context, settings, asked, sign_in, now).await
+}
+
+/// [`issue`] for a program a user signs in to (`[auth.oauth_server]`) : the session is its own, with its scopes.
+///
+/// # Errors
+///
+/// As [`issue`].
 #[expect(clippy::too_many_arguments, reason = "the parts of a sign-in")]
-async fn issue_with(
+pub(super) async fn issue_to_program(
     context: &Context,
     settings: &Settings,
     asked: &Asked,
     user_id: &str,
     method: &str,
-    factor: Option<&str>,
+    client_id: &str,
+    scopes: &str,
     now: i64,
-    weak_password: bool,
+) -> Result<Reply> {
+    let program = Some((client_id, scopes));
+    issue_with(
+        context,
+        settings,
+        asked,
+        SignIn { user_id, method, factor: None, weak_password: false, program, new: false },
+        now,
+    )
+    .await
+}
+
+/// The answer of a sign-up is the user as GoTrue wrote it : without `confirmed_at` (a column the database makes), and
+/// with the metadata of the user as the data of their identity, which are one and the same until they are read again.
+fn as_signed_up(user: &mut Value) {
+    let metadata = user["user_metadata"].clone();
+    if let Some(identity) = user["identities"].get_mut(0) {
+        identity["identity_data"] = metadata;
+    }
+    if let Some(user) = user.as_object_mut() {
+        user.remove("confirmed_at");
+    }
+}
+
+async fn issue_with(
+    context: &Context,
+    settings: &Settings,
+    asked: &Asked,
+    SignIn { user_id, method, factor, weak_password, program, new }: SignIn<'_>,
+    now: i64,
 ) -> Result<Reply> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let refresh = refresh_token();
     let user_agent = asked.header("user-agent").unwrap_or_default().to_owned();
     let ip = asked.remote.to_string();
-    let sql = "WITH session AS (\
-        INSERT INTO auth.sessions (id, user_id, created_at, updated_at, factor_id, aal, user_agent, ip) \
-        VALUES ($1::uuid, $2::uuid, now(), now(), $3::uuid, 'aal1', $4::text, $5::inet) RETURNING id), \
+    // The columns of the program are named for a program only : a database of an older Supabase has none.
+    let (columns, places) =
+        if program.is_some() { (", oauth_client_id, scopes", ", $9::uuid, $10::text") } else { ("", "") };
+    let sql = format!(
+        "WITH session AS (\
+        INSERT INTO auth.sessions (id, user_id, created_at, updated_at, factor_id, aal, user_agent, ip{columns}) \
+        VALUES ($1::uuid, $2::uuid, now(), now(), $3::uuid, 'aal1', $4::text, $5::inet{places}) RETURNING id), \
       claim AS (INSERT INTO auth.mfa_amr_claims (id, session_id, created_at, updated_at, authentication_method) \
         SELECT gen_random_uuid(), id, now(), now(), $6::text FROM session RETURNING id), \
       token AS (INSERT INTO auth.refresh_tokens (instance_id, token, user_id, revoked, created_at, updated_at, parent, session_id) \
         SELECT $7::uuid, $8::text, $2::text, false, now(), now(), NULL, id FROM session RETURNING id), \
       signed AS (UPDATE auth.users SET last_sign_in_at = now(), updated_at = now() WHERE id = $2::uuid RETURNING id) \
-      SELECT (SELECT count(*) FROM signed)";
-    let values = [
+      SELECT (SELECT count(*) FROM signed)"
+    );
+    let mut values = vec![
         Some(session_id.clone()),
         Some(user_id.to_owned()),
         factor.map(str::to_owned),
@@ -172,13 +259,16 @@ async fn issue_with(
         Some(users::INSTANCE.to_owned()),
         Some(refresh.clone()),
     ];
-    context
-        .sql(sql, &values)
-        .await
-        .map_err(|error| AuthError::unexpected(format!("Database error granting user: {error}")))?;
-    let user = users::raw_user(context, user_id)
+    if let Some((client_id, scopes)) = program {
+        values.extend([Some(client_id.to_owned()), Some(scopes.to_owned())]);
+    }
+    context.sql(&sql, &values).await.map_err(|error| AuthError::database("Database error granting user", &error))?;
+    let mut user = users::raw_user(context, user_id)
         .await?
         .ok_or_else(|| AuthError::new(404, "user_not_found", "User not found"))?;
+    if new {
+        as_signed_up(&mut user);
+    }
     let state = state_of(context, &session_id).await?;
     match access_token(context, settings, &user, &session_id, &state, method, now).await {
         Ok((access, expires_at)) => {
@@ -235,7 +325,7 @@ pub(super) async fn token(
 ) -> Result<Reply> {
     match query.get("grant_type").map(String::as_str) {
         Some("password") => password_grant(context, settings, asked, body, now).await,
-        Some("refresh_token") => refresh_grant(context, settings, body, now).await,
+        Some("refresh_token") => refresh_grant(context, settings, body, None, now).await,
         Some("pkce") => pkce_grant(context, settings, asked, body, now).await,
         _ => Err(AuthError::new(400, "unsupported_grant_type", "unsupported_grant_type")),
     }
@@ -290,7 +380,9 @@ async fn password_grant(
     if !by_email && field(&user, "phone_confirmed_at").is_none() && !settings.sms_autoconfirm {
         return Err(AuthError::new(400, "phone_not_confirmed", "Phone not confirmed"));
     }
-    issue_with(context, settings, asked, &id, "password", None, now, true).await
+    let sign_in =
+        SignIn { user_id: &id, method: "password", factor: None, weak_password: true, program: None, new: false };
+    issue_with(context, settings, asked, sign_in, now).await
 }
 
 /// Every session of a user ends.
@@ -303,7 +395,7 @@ pub(super) async fn end_sessions(context: &Context, user_id: &str) -> Result<()>
         .sql("DELETE FROM auth.sessions WHERE user_id = $1::uuid", &[Some(user_id.to_owned())])
         .await
         .map(|_| ())
-        .map_err(|error| AuthError::unexpected(format!("Database error logging out: {error}")))
+        .map_err(|error| AuthError::database("Database error logging out", &error))
 }
 
 /// A refresh token as the database holds it.
@@ -316,6 +408,8 @@ struct Held {
     updated: f64,
     /// The token which took its place, when nothing took the place of that one.
     next: Option<String>,
+    /// The program its session was given to.
+    client: Option<String>,
 }
 
 async fn held(context: &Context, token: &str) -> Result<Option<Held>> {
@@ -324,12 +418,12 @@ async fn held(context: &Context, token: &str) -> Result<Option<Held>> {
             "SELECT json_build_object('revoked', coalesce(rt.revoked, false), 'user_id', rt.user_id, \
              'updated', extract(epoch from rt.updated_at), \
              'next', (SELECT c.token FROM auth.refresh_tokens c WHERE c.parent = rt.token AND NOT coalesce(c.revoked, false) ORDER BY c.id DESC LIMIT 1), \
-             'session', (SELECT s.id FROM auth.sessions s WHERE s.id = rt.session_id))::text \
-             FROM auth.refresh_tokens rt WHERE rt.token = $1::text",
+             'session', s.id, 'client', to_jsonb(s) ->> 'oauth_client_id')::text \
+             FROM auth.refresh_tokens rt LEFT JOIN auth.sessions s ON s.id = rt.session_id WHERE rt.token = $1::text",
             &[Some(token.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding refresh token: {error}")))?;
+        .map_err(|error| AuthError::database("Database error finding refresh token", &error))?;
     let text = |found: &Value, name: &str| found.get(name).and_then(Value::as_str).map(str::to_owned);
     // A token whose session ended is none.
     Ok(found.and_then(|found| {
@@ -339,6 +433,7 @@ async fn held(context: &Context, token: &str) -> Result<Option<Held>> {
             revoked: found.get("revoked").and_then(Value::as_bool).unwrap_or(false),
             updated: found.get("updated").and_then(Value::as_f64).unwrap_or(0.0),
             next: text(&found, "next"),
+            client: text(&found, "client"),
         })
     }))
 }
@@ -355,14 +450,31 @@ async fn used_again(context: &Context, settings: &Settings, held: &Held, now: i6
     Err(AuthError::new(400, "refresh_token_already_used", "Invalid Refresh Token: Already Used"))
 }
 
-async fn refresh_grant(context: &Context, settings: &Settings, body: &Map<String, Value>, now: i64) -> Result<Reply> {
+/// `program` : the one which asks, at `/oauth/token`.
+pub(super) async fn refresh_grant(
+    context: &Context,
+    settings: &Settings,
+    body: &Map<String, Value>,
+    program: Option<&str>,
+    now: i64,
+) -> Result<Reply> {
     let not_found = || AuthError::new(400, "refresh_token_not_found", "Invalid Refresh Token: Refresh Token Not Found");
     let token = text(body, "refresh_token").ok_or_else(not_found)?;
     let found = held(context, token).await?.ok_or_else(not_found)?;
+    // The tokens of a program are renewed by it alone, and it renews no others.
+    let refused = match (&found.client, program) {
+        (Some(_), None) => Some("Client authentication required for OAuth session"),
+        (Some(of), Some(program)) if of != program => Some("Client does not match the session's OAuth client"),
+        (None, Some(_)) => Some("Client authentication not allowed for non-OAuth session"),
+        _ => None,
+    };
+    if let Some(why) = refused {
+        return Err(AuthError::oauth("invalid_client", why));
+    }
     let given_again = if found.revoked { Some(used_again(context, settings, &found, now).await?) } else { None };
     let user = users::raw_user(context, &found.user_id).await?.ok_or_else(not_found)?;
     if user.get("_banned").and_then(Value::as_bool).unwrap_or(false) {
-        return Err(AuthError::new(400, "user_banned", "User is banned"));
+        return Err(AuthError::new(400, "user_banned", "Invalid Refresh Token: User Banned"));
     }
     // The access token first : while the hook of the claims refuses or does not answer, the refresh token of the
     // person stays the one they have, and their session goes on once it answers.
@@ -404,7 +516,7 @@ async fn rotated(context: &Context, token: &str, held: &Held) -> Result<Option<S
             ],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error granting user: {error}")))?;
+        .map_err(|error| AuthError::database("Database error granting user", &error))?;
     Ok((made.and_then(|made| made.as_i64()) == Some(1)).then_some(next))
 }
 
@@ -432,7 +544,7 @@ async fn pkce_grant(
             &[Some(code.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding flow state: {error}")))?
+        .map_err(|error| AuthError::database("Database error finding flow state", &error))?
         .ok_or_else(|| AuthError::new(404, "flow_state_not_found", "invalid flow state, no valid flow state found"))?;
     if flow.get("age").and_then(Value::as_f64).unwrap_or(f64::MAX) > 300.0 {
         return Err(AuthError::new(400, "flow_state_expired", "invalid flow state, flow state has expired"));
@@ -462,7 +574,7 @@ async fn pkce_grant(
     let taken = context
         .sql("DELETE FROM auth.flow_state WHERE auth_code = $1::text RETURNING id::text", &[Some(code.to_owned())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error deleting flow state: {error}")))?;
+        .map_err(|error| AuthError::database("Database error deleting flow state", &error))?;
     if taken.rows.is_empty() {
         return Err(AuthError::new(404, "flow_state_not_found", "invalid flow state, no valid flow state found"));
     }
@@ -596,8 +708,7 @@ async fn apply(
     by_link: bool,
 ) -> Result<Applied> {
     let id = field(user, "id").unwrap_or_default().to_owned();
-    let sql_error =
-        |error: crate::supabase::SqlError| AuthError::unexpected(format!("Database error updating user: {error}"));
+    let sql_error = |error: crate::supabase::SqlError| AuthError::database("Database error updating user", &error);
     match purpose {
         Purpose::Confirmation => {
             // Somebody who was invited has no password yet : one nobody knows, until they choose theirs.
@@ -724,7 +835,7 @@ async fn user_of_hash(context: &Context, purposes: &[Purpose], hash: &str) -> Re
     context
         .sql_json(&sql, &[Some(hash.to_owned())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding user: {error}")))
+        .map_err(|error| AuthError::database("Database error finding user", &error))
 }
 
 /// `GET /verify?token=&type=&redirect_to=` : the link of a mail. Signs in and sends the browser to `redirect_to` with the
@@ -798,16 +909,16 @@ async fn code_of_flow(context: &Context, user_id: &str, kind: &str) -> Result<Op
             &[Some(user_id.to_owned()), Some(method.to_owned()), Some(code.clone())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error issuing auth code: {error}")))?;
+        .map_err(|error| AuthError::database("Database error issuing auth code", &error))?;
     Ok((!issued.rows.is_empty()).then_some(code))
 }
 
 /// `POST /logout?scope=global|local|others` : the sessions of the caller go.
 pub(super) async fn logout(context: &Context, caller: &Caller, query: &BTreeMap<String, String>) -> Result<Reply> {
-    if caller.user_token.is_none() {
-        return Err(AuthError::new(401, "no_authorization", "This endpoint requires a valid Bearer token"));
+    let user_id = users::user_id_of(caller)?;
+    if super::oauth_server::is_of_a_program(caller) {
+        return Err(super::oauth_server::not_for_programs());
     }
-    let user_id = caller.user_id().unwrap_or_default().to_owned();
     let session = caller.claims.get("session_id").and_then(Value::as_str).unwrap_or_default().to_owned();
     let sql = match query.get("scope").map(String::as_str).unwrap_or("global") {
         "local" => "DELETE FROM auth.sessions WHERE id = $2::uuid AND user_id = $1::uuid",
@@ -820,7 +931,7 @@ pub(super) async fn logout(context: &Context, caller: &Caller, query: &BTreeMap<
         context
             .sql(sql, &[Some(user_id), session_value.or_else(|| Some(String::new()))])
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error logging out: {error}")))?;
+            .map_err(|error| AuthError::database("Database error logging out", &error))?;
     }
     Ok(Reply { status: 204, headers: Vec::new(), body: bytes::Bytes::new() })
 }

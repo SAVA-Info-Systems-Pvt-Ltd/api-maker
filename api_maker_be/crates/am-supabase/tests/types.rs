@@ -16,12 +16,10 @@ fn cache() -> SchemaCache {
     SchemaCache::from_catalog(CATALOG, &schemas).expect("the catalog")
 }
 
-#[test]
-fn the_types_are_the_ones_supabase_wrote() {
-    let written = database_types(&cache(), &["public".to_owned(), "reporting".to_owned()]);
-    if written != GOLDEN {
-        // The first line which differs, with a little around it.
-        let wanted: Vec<&str> = GOLDEN.split('\n').collect();
+/// Panics with the first line which differs, and a little around it.
+fn same_text(written: &str, golden: &str) {
+    if written != golden {
+        let wanted: Vec<&str> = golden.split('\n').collect();
         let made: Vec<&str> = written.split('\n').collect();
         let at = wanted.iter().zip(made.iter()).position(|(a, b)| a != b).unwrap_or(wanted.len().min(made.len()));
         let from = at.saturating_sub(3);
@@ -32,6 +30,23 @@ fn the_types_are_the_ones_supabase_wrote() {
             made[from..(at + 4).min(made.len())].join("\n")
         );
     }
+}
+
+#[test]
+fn the_types_are_the_ones_supabase_wrote() {
+    same_text(&database_types(&cache(), &["public".to_owned(), "reporting".to_owned()]), GOLDEN);
+}
+
+/// Views of every shape (joins of every kind, nested, grouped, through subqueries, `WITH`, `LATERAL`, `USING` and other
+/// views, over a schema which is not exposed), names which JavaScript orders otherwise than bytes, functions whose
+/// arguments are not in the order of their names : `data/shapes.sql`, on PostgreSQL 17, with Supabase CLI 2.122.0
+/// (22 Dec 2026).
+#[test]
+#[allow(clippy::expect_used, reason = "a test : the catalog is its own data")]
+fn views_of_every_shape_say_what_may_be_null_as_supabase() {
+    let schemas = ["shapes".to_owned()];
+    let cache = SchemaCache::from_catalog(include_str!("data/shapes_catalog.json"), &schemas).expect("the catalog");
+    same_text(&database_types(&cache, &schemas), include_str!("data/shapes_types.ts"));
 }
 
 #[test]

@@ -3,12 +3,19 @@
 //! Processes keep things in memory which depend on the rows of a table (the users behind the tokens of a
 //! database token generator). A process which writes such a table says so on the Redis channel of the cache
 //! events, in the words of the Node.js backend, and every process drops what it kept.
+//!
+//! A process which does not hear that goes on with what it kept, for as long as it runs. So what the others can not be told
+//! now (the connection broke, Redis is away) they are told as soon as they can be. (One which could not hear for a while
+//! drops everything once it can : [`am_meta::events::listen`].)
 
-use std::sync::OnceLock;
+use std::collections::BTreeSet;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use am_meta::events::{self, CacheEvent, ClusterEvent};
 use am_settings::Settings;
+use parking_lot::Mutex;
+use redis::AsyncCommands as _;
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 
 /// A call to Redis never takes longer : an answer is not held up by an event.
@@ -24,6 +31,13 @@ const ANSWER_PATIENCE: Duration = Duration::from_secs(10);
 /// there is no connection.
 const AGAIN_AFTER: Duration = Duration::from_secs(1);
 
+/// How many messages wait to be told. Were there more, one is told in their place : that everything can be another.
+const MOST_UNTOLD: usize = 1_000;
+
+/// The events of the cluster which are right whenever they are heard : something is to be made anew. (Not one which asks for
+/// something now, as a restart.)
+const RIGHT_LATER: [&str; 2] = ["REMOVE_SANDBOX_OF_ADMIN_USER", "ROOT_SETTINGS_UPDATED"];
+
 /// The connection events are published on (`redisInternal`), made on first use.
 pub struct Publisher {
     node: Option<(String, u16, String)>,
@@ -33,7 +47,37 @@ pub struct Publisher {
     /// Held by who tries to make the connection : one try at a time.
     making: tokio::sync::Mutex<()>,
     /// When the last try failed, while the connection is not made.
-    failed: parking_lot::Mutex<Option<Instant>>,
+    failed: Mutex<Option<Instant>>,
+    /// What the other processes could not be told yet.
+    untold: Arc<Mutex<Untold>>,
+}
+
+/// What waits to be told.
+#[derive(Debug, Default)]
+struct Untold {
+    messages: BTreeSet<Message>,
+    /// Somebody tells them, and comes back until all are told.
+    is_being_told: bool,
+}
+
+/// Something the other processes are told.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Message {
+    channel: &'static str,
+    text: String,
+    /// It is about something which goes when every cache is dropped.
+    is_of_cache: bool,
+}
+
+impl Untold {
+    /// `all` : the message which says that every cache is to be dropped.
+    fn add(&mut self, messages: impl IntoIterator<Item = Message>, all: impl FnOnce() -> Message) {
+        self.messages.extend(messages);
+        if self.messages.iter().filter(|message| message.is_of_cache).count() > MOST_UNTOLD {
+            self.messages.retain(|message| !message.is_of_cache);
+            self.messages.insert(all());
+        }
+    }
 }
 
 impl std::fmt::Debug for Publisher {
@@ -52,7 +96,8 @@ impl Publisher {
             process: settings.identity.unique_process_id.clone(),
             connection: OnceLock::new(),
             making: tokio::sync::Mutex::new(()),
-            failed: parking_lot::Mutex::new(None),
+            failed: Mutex::default(),
+            untold: Arc::default(),
         }
     }
 
@@ -64,7 +109,8 @@ impl Publisher {
             process: process.to_owned(),
             connection: OnceLock::new(),
             making: tokio::sync::Mutex::new(()),
-            failed: parking_lot::Mutex::new(None),
+            failed: Mutex::default(),
+            untold: Arc::default(),
         }
     }
 
@@ -76,7 +122,8 @@ impl Publisher {
             process: process.to_owned(),
             connection: OnceLock::new(),
             making: tokio::sync::Mutex::new(()),
-            failed: parking_lot::Mutex::new(None),
+            failed: Mutex::default(),
+            untold: Arc::default(),
         }
     }
 
@@ -93,6 +140,7 @@ impl Publisher {
     /// and nothing it was asked to tell reached anybody. That is what happened to the process which started in the
     /// place of one which held more than a million clients : Redis was taking back the channels that one had listened
     /// on, one for each registration, and answered nobody for seconds.
+    #[am_boxed::boxed]
     pub(crate) async fn connection(&self) -> Option<ConnectionManager> {
         if let Some(connection) = self.connection.get() {
             return Some(connection.clone());
@@ -143,36 +191,87 @@ impl Publisher {
     }
 
     /// Tells every process that this one wrote one of API Maker's own collections, so that what they keep of
-    /// it is read again (what the model of the Node.js backend does after every write). A process which does
-    /// not hear it keeps what it read until something else drops it.
+    /// it is read again (what the model of the Node.js backend does after every write).
     pub async fn collection_written(&self, collection: &str) {
-        let Some(mut connection) = self.connection().await else { return };
-        let event = CacheEvent::collection_written(collection, &self.process);
-        match tokio::time::timeout(PATIENCE, events::publish(&mut connection, &event)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!(%error, collection, "the event of a written collection was not published"),
-            Err(_) => tracing::warn!(collection, "the event of a written collection was not published in time"),
+        self.tell_of_cache(&CacheEvent::collection_written(collection, &self.process)).await;
+    }
+
+    /// Tells the other processes that something they keep is old.
+    async fn tell_of_cache(&self, event: &CacheEvent) {
+        self.tell(Message { channel: events::CHANNEL, text: event.to_message(), is_of_cache: true }).await;
+    }
+
+    /// Tells the other processes something which is right whenever they hear it. When they can not be told now, they are told
+    /// later.
+    async fn tell(&self, message: Message) {
+        // (Who still waits to be told something is told this with it : nobody waits here to find out that it can not be told.)
+        if self.has_node() && (self.untold.lock().is_being_told || !self.says(&message).await) {
+            self.tell_later(message);
         }
+    }
+
+    /// Whether the other processes were told now.
+    async fn says(&self, message: &Message) -> bool {
+        // A connection which ended while nobody used it is noticed by who uses it next. It makes itself again then.
+        for _ in 0..2 {
+            let Some(mut connection) = self.connection().await else { return false };
+            let said = connection.publish::<_, _, ()>(message.channel, &message.text);
+            match tokio::time::timeout(PATIENCE, said).await {
+                Ok(Ok(())) => return true,
+                Ok(Err(error)) => tracing::debug!(%error, message.text, "an event was not published"),
+                Err(_) => break,
+            }
+        }
+        false
+    }
+
+    fn tell_later(&self, message: Message) {
+        let Some((host, port, password)) = self.node.clone() else { return };
+        let process = self.process.clone();
+        let everything = move || {
+            let text = CacheEvent::flush_all(&process).to_message();
+            Message { channel: events::CHANNEL, text, is_of_cache: true }
+        };
+        {
+            let mut untold = self.untold.lock();
+            untold.add([message], &everything);
+            if std::mem::replace(&mut untold.is_being_told, true) {
+                return;
+            }
+        }
+        tracing::warn!("the other processes can not be told what changed here : they are told as soon as they can be");
+        let untold = Arc::clone(&self.untold);
+        tokio::spawn(async move {
+            loop {
+                let messages = {
+                    let mut untold = untold.lock();
+                    untold.is_being_told = !untold.messages.is_empty();
+                    std::mem::take(&mut untold.messages)
+                };
+                if messages.is_empty() {
+                    tracing::info!("the other processes were told what changed here");
+                    return;
+                }
+                let left = tell_all((&host, port, &password), messages).await;
+                if !left.is_empty() {
+                    untold.lock().add(left, &everything);
+                    tokio::time::sleep(AGAIN_AFTER).await;
+                }
+            }
+        });
     }
 
     /// Tells every process to drop what it keeps under the keys a pattern names, for a collection
     /// (`RedisShadowUtils.removeKeysAsync`) : the answers of the API of a table whose schema changed.
     pub async fn keys_removed(&self, pattern: &str, collection: &str) {
-        let Some(mut connection) = self.connection().await else { return };
         let mut event = CacheEvent::collection_written(collection, &self.process);
         event.pattern = Some(pattern.to_owned());
-        if let Ok(Err(error)) = tokio::time::timeout(PATIENCE, events::publish(&mut connection, &event)).await {
-            tracing::warn!(%error, pattern, "the event of removed keys was not published");
-        }
+        self.tell_of_cache(&event).await;
     }
 
     /// Tells every process to drop everything it keeps of API Maker's collections (`FLUSH_ALL`).
     pub async fn flush_all(&self) {
-        let Some(mut connection) = self.connection().await else { return };
-        let event = CacheEvent::flush_all(&self.process);
-        if let Ok(Err(error)) = tokio::time::timeout(PATIENCE, events::publish(&mut connection, &event)).await {
-            tracing::warn!(%error, "the event to drop every cache was not published");
-        }
+        self.tell_of_cache(&CacheEvent::flush_all(&self.process)).await;
     }
 
     /// Tells every process, this one too, something of the cluster (`publishClusterEvent`) :
@@ -182,12 +281,37 @@ impl Publisher {
         if crate::git::pull::queued(kind, &data) {
             return;
         }
-        let Some(mut connection) = self.connection().await else { return };
         let event = ClusterEvent::of_kind(kind, data, &self.process);
+        if RIGHT_LATER.contains(&kind) {
+            let message = Message { channel: events::CLUSTER_CHANNEL, text: event.to_message(), is_of_cache: false };
+            return self.tell(message).await;
+        }
+        let Some(mut connection) = self.connection().await else { return };
         match tokio::time::timeout(PATIENCE, events::publish_to_cluster(&mut connection, &event)).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!(%error, kind, "an event of the cluster was not published"),
             Err(_) => tracing::warn!(kind, "an event of the cluster was not published in time"),
+        }
+    }
+
+    /// Tells the other processes to drop their kept pages of an SSR website with one of these tags (`ctx.revalidate`), or
+    /// every kept page. `false` when they could not be told. (It does not wait for the end of a pull of git which runs
+    /// here, as other events of the cluster do : what the code of a page wrote is there now.)
+    pub async fn pages_dropped(&self, website: Option<&str>, tags: &[String]) -> bool {
+        let Some(mut connection) = self.connection().await else { return false };
+        let event = ClusterEvent::pages_dropped(website, tags, &self.process);
+        match tokio::time::timeout(PATIENCE, events::publish_to_cluster(&mut connection, &event)).await {
+            Ok(Ok(())) => true,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "the other servers were not told which kept pages to drop : they are told again");
+                false
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "the other servers were not told in time which kept pages to drop : they are told again"
+                );
+                false
+            }
         }
     }
 
@@ -227,32 +351,39 @@ impl Publisher {
     /// Tells every process that the database server of an instance is another one now : the connections to it are
     /// made anew (`DESTROY_POOL_OF_INSTANCE`).
     pub async fn pool_destroyed(&self, instance: &str) {
-        let Some(mut connection) = self.connection().await else { return };
         let event = ClusterEvent::pool_destroyed(instance, &self.process);
-        match tokio::time::timeout(PATIENCE, events::publish_to_cluster(&mut connection, &event)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!(%error, instance, "the event of a moved server was not published"),
-            Err(_) => tracing::warn!(instance, "the event of a moved server was not published in time"),
-        }
+        self.tell(Message { channel: events::CLUSTER_CHANNEL, text: event.to_message(), is_of_cache: true }).await;
     }
 
     /// Tells every process that the rows of a table changed, so that the users kept for the tokens of a
-    /// database token generator which reads that table are read again (`publishTableRemoval`). A process which
-    /// does not hear it still reads them again when they expire.
+    /// database token generator which reads that table are read again (`publishTableRemoval`).
     pub async fn db_tokens_of_table_dropped(&self, table_key: &str) {
-        let Some(mut connection) = self.connection().await else { return };
-        let event = CacheEvent::db_tokens_of_table_dropped(table_key, &self.process);
-        match tokio::time::timeout(PATIENCE, events::publish(&mut connection, &event)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!(%error, table_key, "the event of a changed table was not published"),
-            Err(_) => tracing::warn!(table_key, "the event of a changed table was not published in time"),
+        self.tell_of_cache(&CacheEvent::db_tokens_of_table_dropped(table_key, &self.process)).await;
+    }
+}
+
+/// Tells the other processes each of these, on a connection of its own : the one of the process can be a dead one which nobody
+/// noticed yet. Gives the ones which could not be told.
+async fn tell_all((host, port, password): (&str, u16, &str), mut messages: BTreeSet<Message>) -> BTreeSet<Message> {
+    let Ok(client) = events::client(host, port, password) else { return messages };
+    let connects = client.get_multiplexed_async_connection();
+    let Ok(Ok(mut connection)) = tokio::time::timeout(PATIENCE, connects).await else { return messages };
+    while let Some(message) = messages.pop_first() {
+        let said = connection.publish::<_, _, ()>(message.channel, &message.text);
+        if !matches!(tokio::time::timeout(PATIENCE, said).await, Ok(Ok(()))) {
+            messages.insert(message);
+            break;
         }
     }
+    messages
 }
 
 #[cfg(test)]
 mod tests {
+    use futures_util::StreamExt as _;
+
     use super::*;
+    use crate::cache::gate::Gate;
 
     /// A Redis which answers nobody until it is let go (`true` is sent) : the connections made to it meanwhile wait,
     /// unread, as they do while Redis takes back the channels of a process which listened on a million of them. Then
@@ -305,5 +436,120 @@ mod tests {
         let mut again = publisher.connection().await.expect("the connection which was made");
         let answer: String = redis::cmd("PING").query_async(&mut again).await.expect("Redis answers");
         assert_eq!(answer, "PONG");
+    }
+    /// What the processes of an installation hear of one publisher.
+    struct Heard {
+        messages: redis::aio::PubSubStream,
+        process: String,
+    }
+
+    impl Heard {
+        async fn of(redis: &str, process: &str) -> Self {
+            let (host, port) = redis.split_once(':').expect("host:port");
+            let client = events::client(host, port.parse().expect("a port"), "").expect("a client");
+            let mut pubsub = client.get_async_pubsub().await.expect("a connection");
+            pubsub.subscribe(&[events::CHANNEL, events::CLUSTER_CHANNEL]).await.expect("subscribed");
+            Self { messages: pubsub.into_on_message(), process: process.to_owned() }
+        }
+
+        /// What was said until nobody said anything for so long : what each event is about.
+        async fn until_quiet(&mut self, quiet: Duration) -> Vec<String> {
+            let mut heard = Vec::new();
+            while let Ok(Some(message)) = tokio::time::timeout(quiet, self.messages.next()).await {
+                let event: serde_json::Value = serde_json::from_slice(message.get_payload_bytes()).expect("JSON");
+                // (The tests share one Redis.)
+                if event["uniqueProcessId"].as_str() == Some(self.process.as_str()) {
+                    let kind = event["type"].as_str().expect("a kind");
+                    let about = [&event["collectionName"], &event["data"]["key"], &event["data"]["adminId"]];
+                    let about = about.into_iter().chain([&event["data"]["instanceId"]]).find_map(|name| name.as_str());
+                    heard.push(format!("{kind} {}", about.unwrap_or_default()));
+                }
+            }
+            heard.sort_unstable();
+            heard
+        }
+    }
+
+    /// A publisher which goes to Redis through a gate, and who hears it without one.
+    async fn through_a_gate() -> Option<(Gate, Publisher, Heard)> {
+        let redis = std::env::var("AM_TEST_REDIS").ok().filter(|redis| !redis.is_empty())?;
+        let process = format!("of-a-test-{}", uuid::Uuid::new_v4());
+        let gate = Gate::to(&redis, "nobody").await;
+        let publisher = Publisher::of_node("127.0.0.1", gate.settings().nodes[0].port, "", &process);
+        let mut heard = Heard::of(&redis, &process).await;
+        publisher.collection_written("am_users").await;
+        assert_eq!(heard.until_quiet(QUIET).await, ["REMOVE_COLLECTION_CACHE am_users"]);
+        Some((gate, publisher, heard))
+    }
+
+    const QUIET: Duration = Duration::from_millis(300);
+
+    /// A firewall ends a connection nobody used for a while, or Redis is started again : who says something next is heard all the
+    /// same.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_is_said_on_a_connection_which_ended_is_heard() {
+        let Some((gate, publisher, mut heard)) = through_a_gate().await else { return };
+        for collection in ["am_secrets", "am_instances"] {
+            gate.start_again().await;
+            publisher.collection_written(collection).await;
+            assert!(!publisher.untold.lock().is_being_told, "{collection} : it was told before anybody went on");
+            assert_eq!(heard.until_quiet(QUIET).await, [format!("REMOVE_COLLECTION_CACHE {collection}")]);
+        }
+    }
+
+    /// The other processes can not be told for a while that something changed : they are told once they can be, so none goes on
+    /// with what it knew. Only what is still right then : nobody restarts because of what somebody asked for a while ago.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_the_others_could_not_be_told_they_are_told_later() {
+        let Some((gate, publisher, mut heard)) = through_a_gate().await else { return };
+        gate.shut();
+        let account = || serde_json::json!({ "adminId": "acme" });
+        tokio::join!(
+            publisher.collection_written("am_secrets"),
+            publisher.collection_written("am_secrets"),
+            publisher.keys_removed("AM:temp:internal:am_schemas*", "am_schemas"),
+            publisher.db_tokens_of_table_dropped("acme|shop|users"),
+            publisher.pool_destroyed("shop"),
+            publisher.flush_all(),
+            publisher.cluster_event("REMOVE_SANDBOX_OF_ADMIN_USER", account()),
+            publisher.cluster_event("RESTART_ALL_PROCESSES", account()),
+        );
+        // It is known by now that nobody can be told : nobody waits to find that out.
+        let started = Instant::now();
+        publisher.collection_written("am_instances").await;
+        assert!(started.elapsed() < AGAIN_AFTER / 2, "{:?}", started.elapsed());
+        assert_eq!(heard.until_quiet(QUIET).await, Vec::<String>::new());
+        gate.open();
+        let told = heard.until_quiet(AGAIN_AFTER * 3).await;
+        assert_eq!(
+            told,
+            [
+                "DESTROY_POOL_OF_INSTANCE shop",
+                "FLUSH_ALL *",
+                "REMOVE_COLLECTION_CACHE am_instances",
+                "REMOVE_COLLECTION_CACHE am_schemas",
+                "REMOVE_COLLECTION_CACHE am_secrets",
+                "REMOVE_DB_TOKEN_CACHE_OF_TABLE acme|shop|users",
+                "REMOVE_SANDBOX_OF_ADMIN_USER acme",
+            ]
+        );
+        // From now on they are told at once.
+        publisher.collection_written("am_users").await;
+        assert_eq!(heard.until_quiet(QUIET).await, ["REMOVE_COLLECTION_CACHE am_users"]);
+    }
+
+    /// There is an end to what waits to be told : then one message says that everything can be another.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_waits_to_be_told_has_an_end() {
+        let Some((gate, publisher, mut heard)) = through_a_gate().await else { return };
+        gate.shut();
+        publisher.cluster_event("REMOVE_SANDBOX_OF_ADMIN_USER", serde_json::json!({ "adminId": "acme" })).await;
+        for table in 0..=MOST_UNTOLD {
+            publisher.db_tokens_of_table_dropped(&format!("acme|shop|t{table}")).await;
+        }
+        publisher.collection_written("am_secrets").await;
+        gate.open();
+        let told = heard.until_quiet(AGAIN_AFTER * 3).await;
+        assert_eq!(told, ["FLUSH_ALL *", "REMOVE_COLLECTION_CACHE am_secrets", "REMOVE_SANDBOX_OF_ADMIN_USER acme"]);
     }
 }

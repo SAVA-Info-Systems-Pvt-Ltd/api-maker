@@ -322,8 +322,15 @@ async fn by_code(
         separate: None,
     };
     let req = doc! { "body": body.clone(), "params": {}, "query": {} };
-    let mut exchange =
-        Exchange { req, res: Document::new(), waited_ms: 0, as_is: false, quiet: false, ..Exchange::default() };
+    let mut exchange = Exchange {
+        req,
+        res: Document::new(),
+        waited_ms: 0,
+        as_is: false,
+        quiet: false,
+        made_of: crate::cache::noted_by_code(am),
+        ..Exchange::default()
+    };
     code::run(app, category, &am.user, &[run], &mut exchange, CODE_TIMEOUT_MS).await?;
     Ok(Some(exchange.res.get("output").cloned().unwrap_or(Bson::Undefined)))
 }

@@ -274,6 +274,7 @@ async fn make_default_users(app: &Arc<App>) -> Result<(), String> {
 /// # Errors
 ///
 /// A migration which failed : the process can not go on with data in between two versions.
+#[am_boxed::boxed]
 pub async fn migrate(app: &Arc<App>) -> Result<(), String> {
     let Some(held) = crate::locks::try_take(&app.events, MIGRATION_LOCK, MIGRATION_LOCK_HOLD, 2).await else {
         // Another process runs them.

@@ -21,7 +21,7 @@
 # They are compiled inside Docker, in the image the releases are built in (scripts/release/Dockerfile.builder), with
 # volumes of its own for what was compiled and for the packages of crates.io : a second build is quick.
 #
-# That image has the stable Rust of this machine (the one release.sh builds with), not the nightly of
+# That image has the stable Rust of the releases (scripts/release/rust-version), not the nightly of
 # rust-toolchain.toml, and Cargo.toml asks for what only nightly knows : the cargo-features line, the cranelift code
 # generator of the profiles dev and fast (with no optimisation in fast), the -Z flags of .cargo/config.toml.
 # release.sh builds from a copy of the sources which drops those lines. Not this script : Cargo.toml is one of the
@@ -56,14 +56,12 @@ if [ "${1:-build}" = "path" ]; then
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
 profile="${AMRS_CORE_PROFILE:-fast}"
-# The stable Rust release.sh builds with (rust-toolchain.toml of its copy), and the builder named the way
-# scripts/release/build.sh names it : the two share it. A version of nightly or beta is no name rustup installs.
-rust_version="$(RUSTUP_TOOLCHAIN=stable rustc --version 2>/dev/null | awk '{print $2}' || true)"
-case "$rust_version" in "" | *-*) rust_version=stable ;; esac
-image="am-release-builder:$rust_version-$(shasum -a 256 "$root/scripts/release/Dockerfile.builder" | cut -c1-12)"
+# The builder of the releases, named the way scripts/release/build.sh names it : the two share it.
+source "$root/scripts/release/cache.sh"
+image="$(builder_name "$root/scripts/release")"
 if ! docker image inspect "$image" >/dev/null 2>&1; then
     echo "making the builder $image" >&2
-    docker build -t "$image" --build-arg "RUST_VERSION=$rust_version" -f "$root/scripts/release/Dockerfile.builder" "$root/scripts/release" >&2
+    docker build -t "$image" --build-arg "RUST_VERSION=$(rust_version)" -f "$root/scripts/release/Dockerfile.builder" "$root/scripts/release" >&2
 fi
 # The volume of what was compiled is this working tree's own : cargo names what it compiled of a crate of the
 # workspace after its path in the workspace (crates/am-ssr), not after the folder of the working tree. Two working trees

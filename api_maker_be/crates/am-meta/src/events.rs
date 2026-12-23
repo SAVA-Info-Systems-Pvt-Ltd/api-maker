@@ -18,8 +18,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::cache::MetaCache;
 
-/// Wait between two attempts to subscribe.
-const RETRY_AFTER: Duration = Duration::from_secs(2);
+/// Wait between two attempts to subscribe. Until one succeeds, everything this process remembers is said to be old this often :
+/// less than half the time after which a change is told once more (`ONCE_MORE_AFTER` of am-core), so nothing remembered before a
+/// change is left when that comes.
+pub const RETRY_AFTER: Duration = Duration::from_secs(2);
+/// After so long without a word the connection is asked whether it is still there.
+const LOOK_AFTER: Duration = Duration::from_secs(10);
+/// How long an answer may take. (A Redis which has a lot to do can say nothing for seconds.)
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// A client for one Redis server.
 ///
@@ -41,23 +47,83 @@ pub fn client(host: &str, port: u16, password: &str) -> redis::RedisResult<redis
 /// The cache is on only while the channel is subscribed : events published while this process could not hear
 /// them would leave stale data behind, so it reads from the database until it hears again.
 pub async fn listen(client: redis::Client, cache: Arc<MetaCache>, own_process_id: String) {
+    let patience = Patience { again: RETRY_AFTER, quiet: LOOK_AFTER, answer: PATIENCE };
+    listen_with(&client, &cache, &own_process_id, patience).await;
+}
+
+/// How long who listens waits for what : [`RETRY_AFTER`], [`LOOK_AFTER`] and [`PATIENCE`].
+#[derive(Debug, Clone, Copy)]
+struct Patience {
+    again: Duration,
+    quiet: Duration,
+    answer: Duration,
+}
+
+async fn listen_with(client: &redis::Client, cache: &MetaCache, own_process_id: &str, patience: Patience) {
+    cache.set_enabled(false);
+    let mut pause = Duration::ZERO;
+    // Whether this Redis says something when a connection which is subscribed asks it.
+    let mut answers = false;
     loop {
-        match subscribe(&client).await {
-            Ok(mut messages) => {
-                cache.set_enabled(true);
-                tracing::info!("listening to the cache events of the other processes");
-                while let Some(message) = messages.next().await {
-                    heard(&cache, &own_process_id, message.get_channel_name(), message.get_payload_bytes());
-                }
-                cache.set_enabled(false);
-                tracing::warn!("the connection for cache events was lost : reading without the cache until it is back");
-            }
-            Err(error) => {
-                cache.set_enabled(false);
-                tracing::warn!(%error, "cache events can not be subscribed : reading without the cache");
-            }
+        let subscribed = async {
+            tokio::time::sleep(pause).await;
+            subscribed(client, patience).await
+        };
+        let (mut asks, mut messages) = while_deaf(cache, patience.again, subscribed).await;
+        cache.set_enabled(true);
+        tracing::info!("listening to the cache events of the other processes");
+        hear(cache, own_process_id, patience, (&mut asks, &mut messages), &mut answers).await;
+        cache.set_enabled(false);
+        tracing::warn!("the connection for cache events was lost : reading without the cache until it is back");
+        pause = patience.again;
+    }
+}
+
+/// Waits for something while nobody can be heard. Not only the cache follows from the collections : whoever remembers something
+/// else is told again and again that it can be old.
+async fn while_deaf<T>(cache: &MetaCache, again: Duration, what: impl Future<Output = T>) -> T {
+    let mut what = std::pin::pin!(what);
+    loop {
+        match tokio::time::timeout(again, &mut what).await {
+            Ok(done) => return done,
+            Err(_) => cache.set_enabled(false),
         }
-        tokio::time::sleep(RETRY_AFTER).await;
+    }
+}
+
+/// Does what the others say, until the connection ends.
+///
+/// One can end without a word : a firewall forgets it, or the machine of Redis is gone. Nothing would ever be heard again then,
+/// and this process would go on with what it knew. So a connection which was quiet for a while is asked whether it is still
+/// there. (An error is an answer too : not every user of Redis may ask that. A Redis which never answered it, `answers`, is not
+/// taken for one which is gone.)
+async fn hear(
+    cache: &MetaCache,
+    own_process_id: &str,
+    patience: Patience,
+    (asks, messages): (&mut redis::aio::PubSubSink, &mut redis::aio::PubSubStream),
+    answers: &mut bool,
+) {
+    // (Asked at once the first time : it is known then whether it answers.)
+    let mut quiet = Duration::ZERO;
+    loop {
+        let message = match tokio::time::timeout(quiet, messages.next()).await {
+            Ok(message) => message,
+            Err(_) => tokio::select! {
+                message = messages.next() => message,
+                answer = tokio::time::timeout(patience.answer, asks.ping::<redis::Value>()) => {
+                    if answer.is_err() && *answers {
+                        return;
+                    }
+                    *answers |= answer.is_ok();
+                    quiet = patience.quiet;
+                    continue;
+                }
+            },
+        };
+        let Some(message) = message else { return };
+        heard(cache, own_process_id, message.get_channel_name(), message.get_payload_bytes());
+        quiet = patience.quiet;
     }
 }
 
@@ -70,7 +136,10 @@ pub async fn listen(client: redis::Client, cache: Arc<MetaCache>, own_process_id
 fn heard(cache: &MetaCache, own_process_id: &str, channel: &str, payload: &[u8]) {
     let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if channel == CLUSTER_CHANNEL {
-            if let Some(event) = ClusterEvent::from_message(payload) {
+            // (The pages this process dropped are made anew since : they are not dropped twice.)
+            if let Some(event) = ClusterEvent::from_message(payload)
+                && (event.kind != PAGES_DROPPED || event.unique_process_id.as_deref() != Some(own_process_id))
+            {
                 event.apply(cache);
             }
         } else if let Some(event) = CacheEvent::from_message(payload) {
@@ -87,11 +156,25 @@ fn heard(cache: &MetaCache, own_process_id: &str, channel: &str, payload: &[u8])
     }
 }
 
-async fn subscribe(client: &redis::Client) -> redis::RedisResult<redis::aio::PubSubStream> {
+/// A connection which is subscribed, however many attempts it takes.
+async fn subscribed(client: &redis::Client, patience: Patience) -> (redis::aio::PubSubSink, redis::aio::PubSubStream) {
+    loop {
+        match tokio::time::timeout(patience.answer, subscribe(client)).await {
+            Ok(Ok(subscribed)) => return subscribed,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "cache events can not be subscribed : reading without the cache");
+            }
+            Err(_) => tracing::warn!("the Redis of the cache events does not answer : reading without the cache"),
+        }
+        tokio::time::sleep(patience.again).await;
+    }
+}
+
+async fn subscribe(client: &redis::Client) -> redis::RedisResult<(redis::aio::PubSubSink, redis::aio::PubSubStream)> {
     let mut pubsub = client.get_async_pubsub().await?;
     pubsub.subscribe(CHANNEL).await?;
     pubsub.subscribe(CLUSTER_CHANNEL).await?;
-    Ok(pubsub.into_on_message())
+    Ok(pubsub.split())
 }
 
 /// Tells the other processes that this one wrote `collection`.
@@ -118,6 +201,10 @@ const POOL_DESTROYED: &str = "DESTROY_POOL_OF_INSTANCE";
 /// The kind of [`ClusterEvent`] which says that the sandboxes of an account are to be made anew
 /// (`REMOVE_SANDBOX_OF_ADMIN_USER`) : its packages, its settings or its process initializers changed.
 const SANDBOXES_REMOVED: &str = "REMOVE_SANDBOX_OF_ADMIN_USER";
+/// The kind of [`ClusterEvent`] which says that the kept pages of an SSR website with some tags are to be dropped
+/// (`ctx.revalidate`). Its data names the website and the tags ; without a website every kept page is meant. The process
+/// which says it dropped its own already.
+pub const PAGES_DROPPED: &str = "SSR_PAGES_DROPPED";
 
 /// One message of the channel of the cluster (`IClusterEvent`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -166,6 +253,23 @@ impl ClusterEvent {
         }
     }
 
+    /// The event which says that the kept pages of a website with one of these tags are to be dropped, or every kept
+    /// page of every website.
+    #[must_use]
+    pub fn pages_dropped(website: Option<&str>, tags: &[String], unique_process_id: &str) -> Self {
+        let data =
+            website.map_or_else(|| serde_json::json!({}), |id| serde_json::json!({ "website": id, "tags": tags }));
+        Self::of_kind(PAGES_DROPPED, data, unique_process_id)
+    }
+
+    /// The texts of a list of its data.
+    fn texts(&self, name: &str) -> Vec<String> {
+        let listed = self.data.get(name).and_then(serde_json::Value::as_array);
+        listed.map_or_else(Vec::new, |texts| {
+            texts.iter().filter_map(serde_json::Value::as_str).map(str::to_owned).collect()
+        })
+    }
+
     /// Does what the event says, as far as this process keeps something it is about. Returns whether it did.
     /// The events of this process itself count too, as they do for a process of the Node.js backend.
     pub fn apply(&self, cache: &MetaCache) -> bool {
@@ -177,6 +281,10 @@ impl ClusterEvent {
                 None => return false,
             };
             cache.sandboxes_removed(&account);
+            return true;
+        }
+        if self.be_type == "AM" && self.kind == PAGES_DROPPED {
+            cache.pages_dropped(self.data.get("website").and_then(serde_json::Value::as_str), &self.texts("tags"));
             return true;
         }
         if self.be_type != "AM" || self.kind != POOL_DESTROYED {
@@ -408,6 +516,31 @@ mod tests {
     }
 
     #[test]
+    fn the_kept_pages_of_a_website_are_dropped_by_the_other_processes() {
+        let cache = filled();
+        let dropped = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let notes = Arc::clone(&dropped);
+        cache.on_pages_dropped(move |website, tags| notes.lock().push((website.map(str::to_owned), tags.join("+"))));
+        let event = ClusterEvent::pages_dropped(Some("shop"), &["products".to_owned(), "prices".to_owned()], "ME");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&event.to_message()).expect("JSON"),
+            serde_json::json!({
+                "_id": "ME", "beType": "AM", "type": "SSR_PAGES_DROPPED", "uniqueProcessId": "ME",
+                "data": { "website": "shop", "tags": ["products", "prices"] },
+            })
+        );
+        heard(&cache, "OTHER", CLUSTER_CHANNEL, event.to_message().as_bytes());
+        assert_eq!(*dropped.lock(), [(Some("shop".to_owned()), "products+prices".to_owned())]);
+        // Who said it dropped its own before it said so.
+        heard(&cache, "ME", CLUSTER_CHANNEL, event.to_message().as_bytes());
+        assert_eq!(dropped.lock().len(), 1);
+        let all = ClusterEvent::pages_dropped(None, &[], "ME").to_message();
+        heard(&cache, "OTHER", CLUSTER_CHANNEL, all.as_bytes());
+        assert_eq!(dropped.lock().last(), Some(&(None, String::new())));
+        assert_eq!(cache.len(), 2, "nothing else goes");
+    }
+
+    #[test]
     fn reads_the_messages_of_the_node_backend() {
         let event = CacheEvent::from_message(NODE_MESSAGE.as_bytes()).expect("an event");
         assert_eq!(event.kind, CacheEventKind::RemoveCollectionCache);
@@ -518,5 +651,259 @@ mod tests {
         other.kind = CacheEventKind::Other;
         assert!(!other.apply(&cache, "OWN"));
         assert_eq!(cache.len(), 2);
+    }
+}
+
+/// Whether who listens still hears.
+#[cfg(test)]
+mod heard_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    use bson::doc;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::broadcast;
+
+    use super::*;
+    use crate::cache::Cached;
+
+    /// What a Redis says when it is asked whether it is there, on a connection which is subscribed.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Pong {
+        Said,
+        /// The user of the connection may not ask that.
+        Refused,
+        Never,
+    }
+
+    /// A Redis which has channels and nothing else.
+    struct Fake {
+        port: u16,
+        /// How many of the connections, the first ones, are dead : they stay, and nothing goes through them any more.
+        dead: Arc<AtomicUsize>,
+        made: Arc<AtomicUsize>,
+        says: broadcast::Sender<(&'static str, String)>,
+    }
+
+    impl Fake {
+        /// `dead` : how many of the connections are dead from the start.
+        async fn new(pong: Pong, dead: usize) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+            let port = listener.local_addr().expect("an address").port();
+            let (says, _) = broadcast::channel(64);
+            let fake = Self { port, dead: Arc::new(AtomicUsize::new(dead)), made: Arc::default(), says: says.clone() };
+            let (dead, made) = (Arc::clone(&fake.dead), Arc::clone(&fake.made));
+            tokio::spawn(async move {
+                while let Ok((connection, _)) = listener.accept().await {
+                    let number = made.fetch_add(1, Ordering::AcqRel) + 1;
+                    let dead = Arc::clone(&dead);
+                    let is_dead = move || dead.load(Ordering::Acquire) >= number;
+                    tokio::spawn(Self::serve(connection, says.subscribe(), is_dead, pong));
+                }
+            });
+            fake
+        }
+
+        async fn serve(
+            mut connection: TcpStream,
+            mut says: broadcast::Receiver<(&'static str, String)>,
+            is_dead: impl Fn() -> bool,
+            pong: Pong,
+        ) {
+            let mut asked = [0_u8; 4096];
+            loop {
+                let answer = tokio::select! {
+                    read = connection.read(&mut asked) => match read {
+                        Ok(length) if length > 0 => Self::answers(&asked[..length], pong),
+                        _ => return,
+                    },
+                    Ok((channel, text)) = says.recv() => {
+                        format!("*3\r\n$7\r\nmessage\r\n${}\r\n{channel}\r\n${}\r\n{text}\r\n", channel.len(), text.len())
+                    }
+                };
+                if !is_dead() && connection.write_all(answer.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        }
+
+        /// (A client sends one question at a time, or all of what it says about itself.)
+        fn answers(asked: &[u8], pong: Pong) -> String {
+            let asked = String::from_utf8_lossy(asked);
+            let mut words = asked.split("\r\n").filter(|line| !line.starts_with(['*', '$']));
+            let mut answer = String::new();
+            while let Some(word) = words.next() {
+                match (word, pong) {
+                    ("CLIENT", _) => answer += "+OK\r\n",
+                    ("SUBSCRIBE", _) => {
+                        let channel = words.next().expect("a channel");
+                        answer += &format!("*3\r\n$9\r\nsubscribe\r\n${}\r\n{channel}\r\n:1\r\n", channel.len());
+                    }
+                    ("PING", Pong::Said) => answer += "*2\r\n$4\r\npong\r\n$0\r\n\r\n",
+                    ("PING", Pong::Refused) => answer += "-NOPERM this user has no permissions to run 'ping'\r\n",
+                    _ => {}
+                }
+            }
+            answer
+        }
+
+        fn say(&self, event: &CacheEvent) {
+            let _ = self.says.send((CHANNEL, event.to_message()));
+        }
+
+        fn client(&self) -> redis::Client {
+            client("127.0.0.1", self.port, "").expect("a client")
+        }
+    }
+
+    /// A process which listens, and how often it was said that everything it remembers is old.
+    struct Process {
+        cache: Arc<MetaCache>,
+        forgot: Arc<parking_lot::Mutex<Vec<Instant>>>,
+        listens: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for Process {
+        fn drop(&mut self) {
+            self.listens.abort();
+        }
+    }
+
+    impl Process {
+        fn new(client: redis::Client, patience: Patience) -> Self {
+            let (cache, forgot) = (Arc::new(MetaCache::new()), Arc::<parking_lot::Mutex<Vec<Instant>>>::default());
+            let notes = Arc::clone(&forgot);
+            cache.on_invalidate(move |changed| {
+                if changed.is_none() {
+                    notes.lock().push(Instant::now());
+                }
+            });
+            // (As a process starts.)
+            cache.set_enabled(false);
+            forgot.lock().clear();
+            let heard = Arc::clone(&cache);
+            let listens = tokio::spawn(async move { listen_with(&client, &heard, "OWN", patience).await });
+            Self { cache, forgot, listens }
+        }
+
+        async fn hears(&self) -> bool {
+            self.soon(MetaCache::is_enabled).await
+        }
+
+        async fn soon(&self, is_so: impl Fn(&MetaCache) -> bool) -> bool {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !is_so(&self.cache) && Instant::now() < until {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            is_so(&self.cache)
+        }
+
+        fn remember(&self) {
+            let secret = Cached::One(Some(Arc::new(doc! { "x": 1 })));
+            let generation = self.cache.generation("am_secrets");
+            assert!(self.cache.insert("am_secrets", "k".to_owned(), secret, generation));
+        }
+
+        fn forgot(&self) -> usize {
+            self.forgot.lock().len()
+        }
+    }
+
+    const SOON: Duration = Duration::from_millis(40);
+    const LONG: Duration = Duration::from_secs(5);
+
+    /// The Redis a test is about, and the one of the tests when there is one.
+    async fn each_redis(pong: Pong) -> Vec<(redis::Client, Option<Fake>)> {
+        let fake = Fake::new(pong, 0).await;
+        let mut all = vec![(fake.client(), Some(fake))];
+        if let Some((host, port)) = std::env::var("AM_TEST_REDIS").ok().as_deref().and_then(|at| at.split_once(':'))
+            && pong == Pong::Said
+        {
+            all.push((client(host, port.parse().expect("a port"), "").expect("a client"), None));
+        }
+        all
+    }
+
+    /// Redis takes the connection and never says anything : nobody waits for that without an end, and what this process remembers
+    /// meanwhile gets old after a moment, whoever remembers it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn while_nobody_can_be_heard_nothing_is_remembered_for_long() {
+        let redis = Fake::new(Pong::Said, 2).await;
+        let process = Process::new(redis.client(), Patience { again: SOON, quiet: LONG, answer: 20 * SOON });
+        tokio::time::sleep(15 * SOON).await;
+        assert_eq!(redis.made.load(Ordering::Acquire), 1, "it still waits for the first connection");
+        let times = process.forgot.lock().clone();
+        assert!(times.len() >= 6, "it was said {} times that everything is old", times.len());
+        assert!(!process.cache.is_enabled());
+        // The third connection is answered.
+        assert!(process.hears().await, "it is tried again");
+        assert_eq!(redis.made.load(Ordering::Acquire), 3);
+        process.remember();
+        redis.say(&CacheEvent::collection_written("am_secrets", "OTHER"));
+        assert!(process.soon(|cache| cache.get("am_secrets", "k").is_none()).await, "it hears");
+    }
+
+    /// A connection which is there and through which nothing comes any more : what was remembered before goes, and there is
+    /// another one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_connection_which_ended_without_a_word_is_noticed() {
+        let redis = Fake::new(Pong::Said, 0).await;
+        let process = Process::new(redis.client(), Patience { again: SOON, quiet: SOON, answer: 5 * SOON });
+        assert!(process.hears().await);
+        // (Several times : it is known then that this Redis answers.)
+        tokio::time::sleep(5 * SOON).await;
+        process.remember();
+        redis.dead.store(redis.made.load(Ordering::Acquire), Ordering::Release);
+        redis.say(&CacheEvent::collection_written("am_secrets", "OTHER"));
+        assert!(process.soon(|cache| cache.get("am_secrets", "k").is_none()).await, "nobody told it, and it found out");
+        assert!(process.hears().await, "it listens again");
+        process.remember();
+        redis.say(&CacheEvent::collection_written("am_secrets", "OTHER"));
+        assert!(process.soon(|cache| cache.get("am_secrets", "k").is_none()).await, "it hears again");
+    }
+
+    /// Nobody says anything for a long time : what is remembered stays, and so does the connection.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_connection_which_is_only_quiet_stays() {
+        for pong in [Pong::Said, Pong::Refused, Pong::Never] {
+            for (client, fake) in each_redis(pong).await {
+                let what = format!("{pong:?}, a real Redis : {}", fake.is_none());
+                let answer = if pong == Pong::Never { SOON } else { LONG };
+                let process = Process::new(client.clone(), Patience { again: SOON, quiet: SOON, answer });
+                assert!(process.hears().await, "{what}");
+                process.remember();
+                let forgot = process.forgot();
+                tokio::time::sleep(15 * SOON).await;
+                assert_eq!((process.forgot(), process.cache.len()), (forgot, 1), "{what}");
+                let event = CacheEvent::collection_written("am_secrets", "OTHER");
+                if let Some(fake) = &fake {
+                    assert_eq!(fake.made.load(Ordering::Acquire), 1, "{what}");
+                    fake.say(&event);
+                } else {
+                    let mut publisher = client.get_multiplexed_async_connection().await.expect("a connection");
+                    publish(&mut publisher, &event).await.expect("published");
+                }
+                assert!(process.soon(|cache| cache.is_empty()).await, "{what} : it still hears");
+                assert_eq!(process.forgot(), forgot, "{what}");
+            }
+        }
+    }
+
+    /// Who is told something all the time does not have to ask, and is not held up by it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_is_said_while_an_answer_is_waited_for_is_heard_at_once() {
+        let redis = Fake::new(Pong::Never, 0).await;
+        let process = Process::new(redis.client(), Patience { again: SOON, quiet: SOON, answer: 100 * LONG });
+        assert!(process.hears().await);
+        for _ in 0..5 {
+            process.remember();
+            // (Longer than it is quiet : it asks, and is never answered.)
+            tokio::time::sleep(2 * SOON).await;
+            redis.say(&CacheEvent::collection_written("am_secrets", "OTHER"));
+            assert!(process.soon(|cache| cache.is_empty()).await);
+        }
+        assert_eq!(redis.made.load(Ordering::Acquire), 1);
     }
 }

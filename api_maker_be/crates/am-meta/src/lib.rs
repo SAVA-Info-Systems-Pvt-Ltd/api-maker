@@ -10,4 +10,4 @@ pub mod single_flight;
 pub mod store;
 
 pub use cache::{Cached, MetaCache};
-pub use store::{Documents, Error, MetaStore};
+pub use store::{Documents, Error, Is, MetaStore};

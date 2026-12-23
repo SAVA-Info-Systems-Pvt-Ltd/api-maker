@@ -240,7 +240,10 @@ async fn save_with(app: &Arc<App>, user: &Document, asked: &Document, reader: &m
         applied.everything = true;
     }
     if let Some(kind) = kind.filter(|kind| SAVED.contains(kind)) {
-        match reader.read_kind(kind).await {
+        let read = reader.read_kind(kind).await;
+        // What was kept of the answers which are made with these items goes, also when some of them could not be saved.
+        crate::sites::definitions::parts_saved(app, user, [kind]).await;
+        match read {
             Ok(()) => {
                 if kind == SyncType::UtilityClasses {
                     let id = reader.user.get("_id").cloned().unwrap_or(Bson::Null);

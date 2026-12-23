@@ -15,7 +15,7 @@ use crate::engine::Family;
 use crate::error::{Outcome, Thrown};
 use crate::instance::to_row::{self, Mode};
 use crate::instance::to_schema::Table;
-use crate::instance::{context, write};
+use crate::instance::{context, statements, write};
 use crate::messages::message_with;
 use crate::request::{ApiRequest, Common};
 use crate::validation;
@@ -29,6 +29,7 @@ const KEYS_OF_CODE: &str = "system-api:CUSTOM_USER_CACHING";
 ///
 /// An API which did a part of what it was asked leaves what it made as the output of the request, and throws
 /// the errors of the rest : both are answered.
+#[am_boxed::boxed]
 pub(super) async fn run(app: &Arc<App>, request: &ApiRequest, am: &mut Common, api: SystemApi) -> Outcome<Bson> {
     match api {
         SystemApi::ResetRedisCacheDb => reset(app, am, &request.body, KeptFor::Tables).await,
@@ -115,6 +116,8 @@ async fn valid_for_table(app: &Arc<App>, request: &ApiRequest, am: &mut Common) 
         let kind = InstanceApi { kind: InstanceApiKind::BulkInsert, schema: true };
         let of_table = request_of_table(am, names, instance, engine, kind, Some(schema));
         reached(app, &of_table).await?;
+        // (A value which has to be unique is looked for in the table.)
+        statements::reads_rows(app, am, &of_table).await;
         let data = item.as_document().and_then(|item| item.get("data")).cloned().unwrap_or(Bson::Undefined);
         let checked = match data {
             Bson::Array(rows) => {
@@ -219,6 +222,15 @@ enum KeptFor {
     SystemApis,
 }
 
+/// The name of a table as the keys of its answers have it : with the schema a name which gives none is in, for an instance
+/// whose database puts its tables in schemas. No name, a pattern and what is no name of a table stay as they are.
+fn whole_name(app: &App, instance: &Document, table: &str) -> String {
+    let default_schema = app.engines.kind_of(instance).and_then(|kind| kind.default_schema);
+    let is_name = !table.is_empty() && !table.contains(['*', '?', '[', '\\']);
+    let whole = default_schema.filter(|_| is_name).and_then(|schema| context::with_schema(table, schema).ok());
+    whole.unwrap_or_else(|| table.to_owned())
+}
+
 /// Drops the answers which were kept for what the body names, one or several. The output is the number of keys
 /// which were removed for each. What is not there is `-1`, and an error : both are answered.
 async fn reset(app: &App, am: &mut Common, body: &Bson, kept_for: KeptFor) -> Outcome<Bson> {
@@ -237,15 +249,31 @@ async fn reset(app: &App, am: &mut Common, body: &Bson, kept_for: KeptFor) -> Ou
         let not_there = |id: &str, place: &str, value: &str| {
             doc! { "code": status::NOT_FOUND, "message": message_with(id, &[(place, value)]) }
         };
-        let keys = match kept_for {
+        let answers = match kept_for {
             KeptFor::Tables => {
                 let instance_name = named("instance");
                 match context::instance_by_name(app, &instance_name, user).await? {
-                    Some(_) => {
+                    Some(instance) => {
+                        // The keys have the table with its schema. What the names say as they are given is dropped too.
+                        // A connection string of PostgreSQL can name the database itself : the changes are counted for
+                        // that one.
                         let (database, table) = (named("database"), named("collection"));
-                        let parts =
-                            [KEY_OF_ACCOUNTS, &user.to_hex(), "instance-api", &instance_name, &database, &table];
-                        Ok(parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(":"))
+                        let whole = whole_name(app, &instance, &table);
+                        let served = if app.answers.is_configured() {
+                            crate::instance::written::real_database(app, &am.user, &instance_name, &database).await
+                        } else {
+                            database.clone()
+                        };
+                        let mut answers = std::collections::BTreeSet::new();
+                        for (database, table) in
+                            [&database, &served].into_iter().flat_map(|of| [(of, &table), (of, &whole)])
+                        {
+                            let parts =
+                                [KEY_OF_ACCOUNTS, &user.to_hex(), "instance-api", &instance_name, database, table];
+                            let key = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(":");
+                            answers.insert(format!("{key}:*"));
+                        }
+                        Ok(answers.into_iter().collect::<Vec<String>>())
                     }
                     None => Err(not_there("AM_00031", "instanceName", &instance_name)),
                 }
@@ -262,7 +290,7 @@ async fn reset(app: &App, am: &mut Common, body: &Bson, kept_for: KeptFor) -> Ou
                             key.push(':');
                             key.push_str(&id);
                         }
-                        Ok(key)
+                        Ok(vec![format!("{key}:*")])
                     }
                     None => Err(not_there("AM_00073", "name", &name)),
                 }
@@ -272,15 +300,18 @@ async fn reset(app: &App, am: &mut Common, body: &Bson, kept_for: KeptFor) -> Ou
                 match SystemApi::of_name(&name) {
                     Some(api) => {
                         let parts = [KEY_OF_ACCOUNTS, &user.to_hex(), "system-api", api.id()];
-                        Ok(parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(":"))
+                        let key = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(":");
+                        Ok(vec![format!("{key}:*")])
                     }
                     None => Err(not_there("AM_00096", "name", &name)),
                 }
             }
         };
-        match keys {
-            Ok(keys) => {
-                let removed = app.answers.remove(&format!("{keys}:*")).await;
+        match answers {
+            Ok(answers) => {
+                let made_for = crate::cache::for_answers(am);
+                let change = crate::cache::Change::Written(made_for.as_deref());
+                let removed = app.answers.drop_kept(&answers, change).await;
                 // A count is a whole number : the one of JavaScript when it is beyond 32 bits.
                 counts.push(i32::try_from(removed).map_or(Bson::Double(removed as f64), Bson::Int32));
             }
@@ -839,6 +870,28 @@ mod tests {
         assert_eq!(at(bson!([["list", "0", "name"]]), None), bson!(["first"]));
         assert_eq!(at(bson!([[]]), None), bson!([Bson::Document(keys.clone())]));
         assert_eq!(at(bson!([["nothing"]]), None), bson!([Bson::Undefined]));
+    }
+
+    /// The keys of the answers of a table have the schema it is in : who names it without one means the same table. What is
+    /// no name of one table (nothing : the whole database, a pattern) stays what it was.
+    #[tokio::test]
+    async fn a_table_which_is_named_without_its_schema_is_the_one_of_the_default_schema() {
+        let (app, _root) = crate::testing::app().await;
+        let names = |kind: &str, table: &str| whole_name(&app, &doc! { "type": kind }, table);
+        for (kind, table, whole) in [
+            ("POSTGRE_SQL_DB", "tasks", "public.tasks"),
+            ("POSTGRE_SQL_DB", "public.tasks", "public.tasks"),
+            ("POSTGRE_SQL_DB", "crm.tasks", "crm.tasks"),
+            ("MYSQL_DB", "tasks", "tasks"),
+            ("MONGO_DB", "tasks", "tasks"),
+            ("MONGO_DB", "system.views", "system.views"),
+            ("NO_SUCH_KIND", "tasks", "tasks"),
+        ] {
+            assert_eq!(names(kind, table), whole, "{kind} {table}");
+        }
+        for as_given in ["", "*", "task*", "public.*", "ta?ks", "[ab]", "a.b.c", "task\\*"] {
+            assert_eq!(names("POSTGRE_SQL_DB", as_given), as_given);
+        }
     }
 
     #[test]

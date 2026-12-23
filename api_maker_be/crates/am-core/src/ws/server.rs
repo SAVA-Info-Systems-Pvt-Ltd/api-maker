@@ -1045,7 +1045,7 @@ pub async fn received(app: &Arc<App>, client: &Arc<Client>, text: String) {
     // waits keeps no room for it.
     let turns = match app.ws_clients.handling.now(client) {
         Some(turns) => turns,
-        None => match Box::pin(app.ws_clients.handling.wait(client)).await {
+        None => match crate::boxed(app.ws_clients.handling.wait(client)).await {
             Some(turns) => turns,
             None => return,
         },

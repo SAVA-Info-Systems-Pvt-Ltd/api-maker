@@ -221,17 +221,8 @@ async fn after_lock(
     sql: &str,
     values: &[Option<String>],
 ) -> Result<Option<String>, SqlError> {
-    use crate::engine::postgres::{Failed, Transaction};
-    let pool = context.pool().map_err(|error| SqlError::Unreachable(error.message))?;
-    let mut transaction =
-        Transaction::open(pool, "BEGIN").await.map_err(|thrown| SqlError::Unreachable(format!("{thrown:?}")))?;
-    let statements: [(&str, &[Option<String>]); 2] = [(lock, &[]), (sql, values)];
-    let rows = match transaction.run(&statements, true).await {
-        Ok(rows) => rows,
-        Err(Failed::Statement(_, error)) => return Err(SqlError::Server(error)),
-        Err(Failed::Other(thrown)) => return Err(SqlError::Unreachable(format!("{thrown:?}"))),
-    };
-    Ok(rows.get(1).and_then(|found| found.rows.first()).and_then(|row| row.first().cloned().flatten()))
+    let found = context.sql_steps(&[(lock, &[]), (sql, values)]).await?;
+    Ok(found.rows.first().and_then(|row| row.first().cloned().flatten()))
 }
 
 /// Runs a statement whose first column of its first row is a JSON text after [`LIST_LOCK`], in one transaction : that

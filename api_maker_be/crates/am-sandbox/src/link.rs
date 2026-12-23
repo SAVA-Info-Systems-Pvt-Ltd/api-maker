@@ -667,8 +667,10 @@ impl Link {
             let forget = Forget { runs: &self.runs, id };
 
             // The agent of the runner answers the calls of the code itself, when it may.
-            let said =
-                Said { category: if self.is_native() { calls.category() } else { None }, quiet: !calls.keeps_logs() };
+            let category = if self.is_native() { calls.category() } else { None };
+            let for_answers = category.and_then(|_| calls.for_answers());
+            let made_of = category.and_then(|_| calls.made_of());
+            let said = Said { category, for_answers, made_of: made_of.as_ref(), quiet: !calls.keeps_logs() };
             let form = Form { in_parts: self.in_parts() };
             self.post_run(id, job, form, said, whole)?;
             let arrived = match patience {
@@ -922,6 +924,13 @@ impl Ears {
                     })
                 };
                 let _ = told.send(answer);
+            }
+            // What the agent of the runner read for the answers a run is for : it comes before the answer of the run.
+            "noted" => {
+                let calls = runs.lock().get(&id).map(|pending| Arc::clone(&pending.calls));
+                if let Some(calls) = calls {
+                    calls.read_there(message.get("madeOf").unwrap_or(&Bson::Null));
+                }
             }
             // What the code printed : it comes in the order it was printed, before the answer of its run.
             "out" => {
@@ -1713,6 +1722,10 @@ fn write_req(out: &mut Vec<u8>, job: &Job, plain: bool) {
 struct Said<'a> {
     /// The agent of the runner answers the calls of the code itself, for code of this category.
     category: Option<&'a str>,
+    /// The answers the code runs for ([`Calls::for_answers`]), for that agent : no runner reads it.
+    for_answers: Option<&'a str>,
+    /// What is known of the tables these answers are made of ([`Calls::made_of`]), for that agent too.
+    made_of: Option<&'a Bson>,
     /// Nobody keeps what the code logs : the runner keeps none of it.
     quiet: bool,
 }
@@ -1731,6 +1744,13 @@ fn run_message_with(
     field(&mut out, "adminPath", &job.admin_path);
     if let Some(category) = said.category {
         field(&mut out, "category", category);
+    }
+    if let Some(ids) = said.for_answers {
+        field(&mut out, "forAnswers", ids);
+    }
+    if let Some(made_of) = said.made_of {
+        out.extend_from_slice(br#","madeOf":"#);
+        am_value::json::write_bson(&mut out, made_of);
     }
     if said.quiet {
         out.extend_from_slice(br#","quiet":true"#);
@@ -1944,6 +1964,92 @@ mod tests {
         );
     }
 
+    /// The agent of a runner is told which answers the code runs for, beside the category it answers the calls of the code
+    /// for : near the start of the frame, where it looks ([`Calls::for_answers`]).
+    #[test]
+    fn a_run_says_which_answers_it_is_for() {
+        let job = Job { admin: "a".to_owned(), admin_path: "p".to_owned(), plain: true, ..Job::default() };
+        let written = |form: Form, for_answers: Option<&str>| {
+            let said = Said { category: Some("CUSTOM_APIS"), for_answers, made_of: None, quiet: true };
+            String::from_utf8(run_message_with(1, &job, form, said, &mut |_| None)).expect("text")
+        };
+        for in_parts in [false, true] {
+            let form = Form { in_parts };
+            let told = written(form, Some("0a1b 2c3d"));
+            assert!(told.contains(r#","category":"CUSTOM_APIS","forAnswers":"0a1b 2c3d","quiet":true"#), "{told}");
+            assert!(told.find("forAnswers").is_some_and(|at| at < 256), "{told}");
+            // Without answers a frame is what it was before.
+            let untold = written(form, None);
+            assert!(untold.contains(r#","category":"CUSTOM_APIS","quiet":true"#), "{untold}");
+        }
+    }
+
+    /// Calls of code which runs for an answer that is to be kept.
+    #[derive(Default)]
+    struct ForAnAnswer {
+        known: Option<Bson>,
+        read: Mutex<Vec<Bson>>,
+    }
+
+    impl Calls for ForAnAnswer {
+        fn call<'a>(
+            &'a self,
+            _api: &'a str,
+            _args: Vec<Bson>,
+            _there: Arc<dyn There>,
+        ) -> futures_util::future::BoxFuture<'a, Called> {
+            Box::pin(async { Called::refused("nothing is asked") })
+        }
+
+        fn category(&self) -> Option<&str> {
+            Some("CUSTOM_APIS")
+        }
+
+        fn made_of(&self) -> Option<Bson> {
+            self.known.clone()
+        }
+
+        fn read_there(&self, noted: &Bson) {
+            self.read.lock().push(noted.clone());
+        }
+    }
+
+    /// The agent of a runner is told what is known of the tables an answer is made of, and says which ones it read for it
+    /// before the run is over : who started the run hears it before the run ends for it.
+    #[tokio::test]
+    async fn what_the_agent_of_a_runner_reads_for_an_answer_is_heard_before_its_run_ends() {
+        let read = bson::bson!([["hash", "db:notes", "10.a 1", "db:orders", "9.b 0"]]);
+        let job = Job { admin: "a".to_owned(), res: doc! { "errors": [] }, plain: true, ..Job::default() };
+        let done = |run: u64| format!(r#"{{"t":"done","id":{run},"req":{{}},"res":{{"errors":[]}},"plain":true}}"#);
+        for known in [None, Some(bson::bson!([])), Some(bson::bson!([["hash", "db:orders", "9.b 0"]]))] {
+            let (link, (mut reads, mut writes)) = link_to(WITH_PARTS).await;
+            link.native.store(true, Ordering::Release);
+            let calls = Arc::new(ForAnAnswer { known: known.clone(), ..ForAnAnswer::default() });
+            let given = Arc::clone(&calls) as Arc<dyn Calls>;
+            let answers = async {
+                let frame = said(&mut reads).await;
+                let run = run_of(&frame);
+                let noted = format!(r#"{{"t":"noted","id":{run},"madeOf":{}}}"#, am_value::json::to_string(&read));
+                // (What a runner says of a run nobody waits for goes nowhere.)
+                let of_none = noted.replacen(&format!(r#""id":{run}"#), r#""id":999"#, 1);
+                for said in [of_none, noted, done(run)] {
+                    writes.write_all(&framed(said.as_bytes())).await.expect("written");
+                }
+                String::from_utf8(frame).expect("text")
+            };
+            let (ran, frame) = tokio::join!(link.run(&job, given, Some(Duration::from_secs(5))), answers);
+            assert!(ran.is_ok(), "{ran:?}");
+            assert_eq!(*calls.read.lock(), [read.clone()], "heard once, before the run ended");
+            match &known {
+                Some(known) => {
+                    let told = format!(r#","category":"CUSTOM_APIS","madeOf":{}"#, am_value::json::to_string(known));
+                    assert!(frame.contains(&told), "{frame}");
+                }
+                None => assert!(!frame.contains("madeOf"), "{frame}"),
+            }
+        }
+    }
+
     #[test]
     fn a_piece_of_code_goes_once_and_is_its_number_from_then_on() {
         let code = |text: &str, map: Option<&str>| Code {
@@ -1957,7 +2063,7 @@ mod tests {
         let mut sent = Sent::default();
         let mut frame = |job: &Job, category: Option<&str>| {
             let admin = job.admin.clone();
-            let said = Said { category, quiet: category.is_some() };
+            let said = Said { category, for_answers: None, made_of: None, quiet: category.is_some() };
             String::from_utf8(run_message_with(1, job, Form::default(), said, &mut |code| {
                 Some(sent.number(Sent::hash(&admin, code), &admin, code))
             }))
@@ -2028,7 +2134,7 @@ mod tests {
     /// The head and the texts of a run in parts.
     fn in_parts(job: &Job) -> (Document, String) {
         let frame =
-            run_message_with(7, job, Form { in_parts: true }, Said { category: None, quiet: true }, &mut |_| None);
+            run_message_with(7, job, Form { in_parts: true }, Said { quiet: true, ..Said::default() }, &mut |_| None);
         let text = String::from_utf8(frame).expect("text");
         assert_eq!(text.as_bytes()[0], IN_PARTS);
         let head_length = usize::from_str_radix(&text[1..PARTS_HEAD], 16).expect("the length of the head");

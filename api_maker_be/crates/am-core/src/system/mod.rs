@@ -20,6 +20,7 @@ mod ws;
 
 use std::sync::Arc;
 
+use am_meta::Is;
 use am_value::js::value::{is_nullish, is_truthy};
 use bson::{Bson, Document, doc};
 use futures_util::future::BoxFuture;
@@ -220,6 +221,12 @@ impl SystemApi {
         Some(self.row().4).filter(|name| !name.is_empty())
     }
 
+    /// Every one of them.
+    #[cfg(test)]
+    pub(crate) fn all() -> Vec<Self> {
+        TABLE.iter().map(|row| row.0).collect()
+    }
+
     /// The API of an id (`EAPIId`) : `ENCRYPT_DATA`.
     #[must_use]
     pub fn of_id(id: &str) -> Option<Self> {
@@ -236,6 +243,38 @@ impl SystemApi {
     #[must_use]
     pub fn of_call(name: &str) -> Option<Self> {
         TABLE.iter().find(|row| row.5 == name).map(|row| row.0)
+    }
+
+    /// Whether an answer of the API can be given again (`enableCaching`) : the one of an API which does something can not, it
+    /// would not be done again. Nor can a token, which ends one day, and the value of a key, which is read from where the
+    /// answer would be kept.
+    #[must_use]
+    pub fn can_be_kept(self) -> bool {
+        match self {
+            Self::EncryptData
+            | Self::DecryptData
+            | Self::HashData
+            | Self::CallExternalApi
+            | Self::GetSecret
+            | Self::GetTableMeta
+            | Self::GetIndexes
+            | Self::IsValidDataForTable
+            | Self::IsValidDataForCustomApi
+            | Self::IsValidConnectionString => true,
+            // (What a statement does says its text : [`crate::instance::statements::begins`].)
+            Self::ExecutePlainQuery => true,
+            Self::GetToken
+            | Self::GetRedisKey
+            | Self::SetRedisKey
+            | Self::RemoveRedisKey
+            | Self::ResetRedisCacheDb
+            | Self::ResetRedisCacheCustomApis
+            | Self::ResetRedisCacheSystemApis
+            | Self::CreateIndexes
+            | Self::DropIndexes
+            | Self::EmitEvent
+            | Self::EmitEventWs => false,
+        }
     }
 
     /// The API the admin panel shows under this name (`getSystemAPIMapByName`) : `Hash data`.
@@ -283,13 +322,13 @@ pub async fn handle(app: &Arc<App>, request: ApiRequest, api: SystemApi) -> Hand
     match run(app, request, api, For::Caller).await {
         Ran::File(sending) => Handled::File(sending),
         Ran::Done(mut done) => {
-            let keep_under = done.cache_key.clone();
+            let making = done.making.take();
             done.admitted(app).await;
             match done.into_answer_as(app, wanted.as_deref()) {
                 Ok(answer) => {
                     // The answer is kept once it is on its way.
-                    if let Some(key) = keep_under {
-                        crate::instance::keep(app, key, &answer);
+                    if let Some(making) = making {
+                        crate::instance::keep(app, making, &answer);
                     }
                     Handled::Answer(answer)
                 }
@@ -429,13 +468,17 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, api: SystemApi) -> Fil
 
     // The settings and the hooks of the API. The description of the API takes the settings whatever their
     // state, the request only the ones which are in use.
-    let of_api = doc! { "user": user_id, "apiId": api.id() };
-    let mut in_use = of_api.clone();
-    in_use.insert("active", true);
+    let in_use = [("active", Is::Flag(true)), ("apiId", Is::Text(api.id())), ("user", Is::Id(user_id))];
     let read = async {
-        let described = app.find_one(collection::SYSTEM_API_SETTINGS, of_api).await?;
-        let settings = app.find_one(collection::SYSTEM_API_SETTINGS, in_use.clone()).await?;
-        let hooks = app.find_one(collection::SYSTEM_API_HOOKS, in_use).await?;
+        let described = app.find_one_by(collection::SYSTEM_API_SETTINGS, &in_use[1..]).await?;
+        // (There are none, nearly always, or they are in use : then these are the ones of the request, too.)
+        let settings = match &described {
+            Some(settings) if settings.get("active") != Some(&Bson::Boolean(true)) => {
+                app.find_one_by(collection::SYSTEM_API_SETTINGS, &in_use).await?
+            }
+            same => same.clone(),
+        };
+        let hooks = app.find_one_by(collection::SYSTEM_API_HOOKS, &in_use).await?;
         Outcome::Ok((described, settings, hooks))
     };
     let (described, settings, api_hooks) = match read.await {
@@ -459,14 +502,14 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, api: SystemApi) -> Fil
     };
     let truthy = |name: &str| settings.as_ref().and_then(|settings| settings.get(name)).is_some_and(is_truthy);
     // The answers of the API are kept for a while.
-    let keeps_answers = truthy("enableCaching");
+    let keeps_answers = truthy("enableCaching") && api.can_be_kept();
     if keeps_answers && let Some(what) = app.answers.unavailable() {
         return Filled::NotDone(what);
     }
     // An API which only takes what was sent encrypted. A call API Maker makes itself sends nothing that way.
     let only_encrypted = truthy("acceptOnlyEncryptedData") && !request.internals.is_internal_api_call;
     let hooks = Hooks { api: api_hooks, ..Hooks::default() };
-    let triggers = match fill::needs_more_of(app, &user, triggers_of(api)).await {
+    let triggers = match fill::needs_more_of(app, &user, &triggers_of(api)).await {
         Ok(fill::Needed::Ready { events }) => events,
         Ok(fill::Needed::NotDone(what)) => return Filled::NotDone(what),
         Err(thrown) => return early(thrown),
@@ -522,12 +565,14 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, api: SystemApi) -> Fil
         api_settings: settings.clone().unwrap_or_default(),
         api_access_type: access_type,
         is_caching_enabled: keeps_answers,
-        cache_key: None,
+        making: None,
         request_time: request.request_time,
         request_id,
         auth: Document::new(),
         db_query_execution_time_ms: 0,
         wrote: false,
+        rows: crate::instance::written::Rows::default(),
+        is_told: false,
         hooks,
         code: Coded::default(),
         functions: crate::functions::Place::of(request.there.clone()),
@@ -550,19 +595,18 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, api: SystemApi) -> Fil
                 return Filled::Ready(am);
             }
             // What was kept for this request is the answer, unless the caller wants it made anew.
-            let kept_under = cache::system_key(&am, request, api.id());
-            if cache::resets(request, false) {
-                app.answers.remove(&kept_under).await;
+            let (kept_under, anew) = (cache::system_key(&am, request, api.id()), cache::resets(request, false));
+            match app.answers.look_up_for(kept_under, anew, true, am.internals.made_of.as_ref()).await {
+                cache::Looked::Kept(kept) => {
+                    leave(app, &am);
+                    let mut done = Done::kept(kept, am.request_id.clone());
+                    done.events = events::Trigger::of(&am, || None);
+                    done.ws = crate::ws::Tell::of(&am);
+                    done.log = crate::logs::begin(app, request, &am, None, false).await;
+                    return Filled::Answered(Box::new(done));
+                }
+                cache::Looked::Nothing(making) => am.making = Some(making),
             }
-            if let Some(kept) = app.answers.get(&kept_under).await {
-                leave(app, &am);
-                let mut done = Done::kept(kept, am.request_id.clone());
-                done.events = events::Trigger::of(&am, || None);
-                done.ws = crate::ws::Tell::of(&am);
-                done.log = crate::logs::begin(app, request, &am, None, false).await;
-                return Filled::Answered(Box::new(done));
-            }
-            am.cache_key = Some(kept_under);
             Filled::Ready(am)
         }
         Ok(access::Checked::NotDone(what)) => {
@@ -581,7 +625,7 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, api: SystemApi) -> Fil
                 request_id: Some(am.request_id.clone()),
                 code_exec_id: None,
                 kept: None,
-                cache_key: None,
+                making: None,
                 wrote: false,
                 by_code: ByCode::default(),
                 log,
@@ -595,15 +639,16 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, api: SystemApi) -> Fil
 }
 
 /// A system API in the words of the events which are triggered by the APIs they name (`triggerOnApis`).
-fn triggers_of(api: SystemApi) -> Document {
-    doc! { "triggerOnApis.apiCategory": "SYSTEM_APIS", "triggerOnApis.systemApiName": api.id() }
+fn triggers_of(api: SystemApi) -> [(&'static str, Is<'static>); 2] {
+    [("triggerOnApis.apiCategory", Is::Text("SYSTEM_APIS")), ("triggerOnApis.systemApiName", Is::Text(api.id()))]
 }
 
 /// The web socket event of a system API of an account, when it has one : its clients are told of every answer of the
 /// API.
 async fn ws_event_of(app: &App, user: bson::oid::ObjectId, api: SystemApi) -> Outcome<Option<Arc<Document>>> {
-    let of_api = doc! { "apiCategory": "SYSTEM_APIS", "systemApiName": api.id(), "user": user };
-    app.find_one(collection::WEB_SOCKET_EVENTS, of_api).await
+    let of_api =
+        [("apiCategory", Is::Text("SYSTEM_APIS")), ("systemApiName", Is::Text(api.id())), ("user", Is::Id(user))];
+    app.find_one_by(collection::WEB_SOCKET_EVENTS, &of_api).await
 }
 
 /// Runs the API between its hooks, and makes the envelope of what it gave (`genericSystemApiCall`,
@@ -747,7 +792,7 @@ async fn end(app: &Arc<App>, am: &mut Common, api: SystemApi, result: Result<Env
         request_id: Some(am.request_id.clone()),
         code_exec_id: am.internals.code_exec_id.clone(),
         kept: None,
-        cache_key: am.cache_key.clone(),
+        making: am.making.take(),
         wrote: am.wrote || am.code.ran_code,
         by_code,
         log: None,
@@ -793,5 +838,55 @@ mod tests {
         assert_eq!(SystemApi::of_call("system.nothing"), None);
         assert_eq!(SystemApi::EncryptData.validation(), None);
         assert_eq!(cycle_key("test", "Hash data"), "SYSTEM_APIS -> test -> Hash data");
+    }
+
+    /// The settings of a request are the ones which are in use, wherever they are among the others.
+    #[tokio::test]
+    async fn settings_which_are_not_in_use_are_not_the_ones_of_a_request() {
+        let Some((app, _root)) = crate::testing::app_on_store_with("system_settings", &[]).await else { return };
+        let user = bson::oid::ObjectId::new();
+        let store = async |collection: &str, documents: Vec<Document>| {
+            let into = app.meta.database().collection::<Document>(collection);
+            into.delete_many(doc! {}).await.expect("emptied");
+            into.insert_many(documents).await.expect("stored");
+            app.meta.cache().invalidate(collection);
+        };
+        let secret = doc! { "user": user, "name": "main", "isDefault": true, "active": true, "secret": {} };
+        store(collection::USERS, vec![doc! { "_id": user, "apiPath": "shop", "active": true }]).await;
+        store(collection::SECRETS, vec![secret]).await;
+        let status = async || {
+            let request = ApiRequest {
+                method: "POST".to_owned(),
+                url: "/api/system-api/shop/is-valid-connection-string".to_owned(),
+                params: doc! { "apiPath": "shop" },
+                body: Bson::Document(Document::new()),
+                request_id: uuid::Uuid::new_v4().to_string(),
+                ..ApiRequest::default()
+            };
+            match Box::pin(handle(&app, request, SystemApi::IsValidConnectionString)).await {
+                Handled::Answer(answer) => answer.status,
+                other => panic!("{other:?}"),
+            }
+        };
+        let settings = |active: Bson| {
+            let id = SystemApi::IsValidConnectionString.id();
+            doc! { "user": user, "apiId": id, "active": active, "apiAccessType": "IS_PUBLIC" }
+        };
+        // (What an open API answers for an empty body is no matter here : it lets the caller in.)
+        let refused = status().await;
+        assert!([401, 403].contains(&refused), "nobody said who may call it : {refused}");
+        for active in [Bson::Boolean(false), Bson::Null, Bson::Int32(1), Bson::String("true".to_owned())] {
+            store(collection::SYSTEM_API_SETTINGS, vec![settings(active.clone())]).await;
+            assert_eq!(status().await, refused, "active : {active}");
+        }
+        store(collection::SYSTEM_API_SETTINGS, vec![settings(Bson::Boolean(true))]).await;
+        let let_in = status().await;
+        assert!(![401, 403].contains(&let_in), "{let_in}");
+        store(
+            collection::SYSTEM_API_SETTINGS,
+            vec![settings(Bson::Boolean(false)), settings(Bson::Null), settings(Bson::Boolean(true))],
+        )
+        .await;
+        assert_eq!(status().await, let_in, "the third ones are in use");
     }
 }

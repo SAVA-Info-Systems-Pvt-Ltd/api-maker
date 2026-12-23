@@ -361,7 +361,7 @@ impl Writer<'_> {
             let dir =
                 if name_of_folder.is_empty() { join(&[SRC, folder]) } else { join(&[SRC, folder, &name_of_folder]) };
             self.fs.mkdir_all(&join(&[REPO, &dir]));
-            Box::pin(self.process_item(kind, model, &dir, &mut row, &name_of_folder, &clone)).await?;
+            crate::boxed(self.process_item(kind, model, &dir, &mut row, &name_of_folder, &clone)).await?;
             common_data_processing(&mut row);
             let sorted = crate::sorting::sorted(&Bson::Document(row), None);
             let file = format!("{}{}", yaml_name.unwrap_or(name_of_folder), kinds::YAML);

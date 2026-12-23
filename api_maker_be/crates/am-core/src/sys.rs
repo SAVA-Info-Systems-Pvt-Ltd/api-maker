@@ -13,6 +13,7 @@ use bson::{Bson, Document, doc};
 use futures_util::future::BoxFuture;
 
 use crate::app::{App, collection};
+use crate::cache::MadeOf;
 use crate::consts::{InstanceApi, InstanceApiKind, header, path as api_path, status};
 use crate::error::{Outcome, Thrown};
 use crate::instance::Given;
@@ -56,6 +57,11 @@ pub struct Sys {
     /// The calls are made as the visitor of a page of an SSR website (`ctx.api`) : the APIs ask who calls (the tokens
     /// among the headers of the request), and their hooks run, as for a request of the visitor's browser.
     visitor: bool,
+    /// The answers the code runs for, which are kept once they are made ([`crate::cache::for_answers`]) : the calls are
+    /// made for them, wherever they are answered.
+    for_answers: Option<Arc<str>>,
+    /// Where the tables are noted whose rows the calls read ([`crate::cache::noted_by_code`]).
+    made_of: Option<Arc<MadeOf>>,
 }
 
 /// What went wrong where code runs, as what a call throws : a list of errors as it is, an error of the language as
@@ -211,7 +217,31 @@ impl Sys {
             quiet: false,
             answered: crate::lean::AnsweredBefore::default(),
             visitor: false,
+            for_answers: None,
+            made_of: None,
         }
+    }
+
+    /// `g.sys` whose calls are made for answers which are kept once they are made ([`crate::cache::for_answers`]).
+    #[must_use]
+    pub fn for_answers(mut self, for_answers: Option<Arc<str>>) -> Self {
+        self.for_answers = for_answers;
+        self
+    }
+
+    /// `g.sys` which notes the tables its calls read, for an answer which is given only while they do not change
+    /// ([`crate::cache::noted_by_code`]). What the calls write is not noted : the code wrote it itself.
+    #[must_use]
+    pub fn made_of(mut self, made_of: Option<Arc<MadeOf>>) -> Self {
+        self.made_of = made_of;
+        self
+    }
+
+    /// What the calls read so far, for who started the run of the code in another process ([`MadeOf::noted`]). `None` when
+    /// nobody asks for it.
+    #[must_use]
+    pub fn noted(&self) -> Option<Bson> {
+        self.made_of.as_ref().map(|made_of| made_of.noted())
     }
 
     /// `g.sys` whose calls are made as a visitor of an SSR website : the APIs check the tokens of the headers of the
@@ -643,6 +673,7 @@ impl Sys {
 
         let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         headers.insert(header::REQUEST_ID, request_id.clone());
+        let api = InstanceApi { kind: call.kind, schema };
         let request = ApiRequest {
             method: call.method.to_owned(),
             url,
@@ -659,6 +690,8 @@ impl Sys {
                 plain_code: plain,
                 // The rows of a stream go to the runner of the code written once, in its form, when it takes them so.
                 code_rows: rows.and_then(|rows| rows.form()),
+                for_answers: self.for_answers.clone(),
+                made_of: if api.modifies_data() { None } else { self.made_of.clone() },
                 ..Internals::default()
             },
             request_id: request_id.clone(),
@@ -668,7 +701,6 @@ impl Sys {
             files: None,
             secure: false,
         };
-        let api = InstanceApi { kind: call.kind, schema };
         if let Some(rows) = rows {
             crate::instance::stream_from_code(&self.app, request, api, rows).await?;
             return Ok(Tabled::Streamed);
@@ -859,6 +891,8 @@ impl Sys {
                 is_api_request_from_user: if self.visitor { None } else { Some(false) },
                 skip_hook_execution: skip_hooks,
                 caller_keeps_logs: !self.quiet,
+                for_answers: self.for_answers.clone(),
+                made_of: self.made_of.clone(),
                 ..Internals::default()
             },
             request_id: request_id.clone(),
@@ -971,7 +1005,7 @@ pub fn calls_answered() -> u64 {
 impl Sys {
     /// What the server needs to answer a call the agent of a runner does not answer itself.
     fn of_call(&self) -> Document {
-        doc! {
+        let mut of_call = doc! {
             "category": &self.category,
             "adminPath": &self.admin_path,
             "quiet": self.quiet,
@@ -981,7 +1015,14 @@ impl Sys {
                 "executedEvents": self.executed_events.clone(),
                 "requestId": self.request_id.clone().map_or(Bson::Null, Bson::String),
             },
+        };
+        if let Some(ids) = self.for_answers.as_deref() {
+            of_call.insert("forAnswers", ids);
         }
+        if let Some(made_of) = &self.made_of {
+            of_call.insert(crate::agent::MADE_OF, made_of.told());
+        }
+        of_call
     }
 }
 
@@ -994,6 +1035,18 @@ enum Again<'a> {
 }
 
 impl Sys {
+    /// Has the server of an agent answer a call as it was made.
+    async fn elsewhere(&self, agent: &crate::agent::Agent, api: &str, again: Again<'_>) -> Called {
+        let called = match again {
+            Again::Written(written) => agent.sys_elsewhere_written(self.of_call(), api, written).await,
+            Again::Kept(args) => agent.sys_elsewhere(self.of_call(), api, args).await,
+        };
+        match &self.made_of {
+            Some(made_of) => crate::agent::apart(called, made_of),
+            None => called,
+        }
+    }
+
     /// Answers a call of the code ([`Calls::call`]) : `written` is the text the arguments came as, when they came as one.
     async fn answer_call(&self, api: &str, args: Vec<Bson>, written: Option<&str>, there: Arc<dyn There>) -> Called {
         if let Some(called) = self.answered.next(api, &args) {
@@ -1017,10 +1070,7 @@ impl Sys {
         };
         let dispatched = self.dispatch(api, args, there, &mut logs).await;
         if let (Err(Thrown::NotDone(_)), Some(agent), Some(again)) = (&dispatched, &self.app.agent, again) {
-            return match again {
-                Again::Written(written) => agent.sys_elsewhere_written(self.of_call(), api, written).await,
-                Again::Kept(args) => agent.sys_elsewhere(self.of_call(), api, args).await,
-            };
+            return self.elsewhere(agent, api, again).await;
         }
         if tracing::enabled!(tracing::Level::DEBUG) {
             let said = match &dispatched {
@@ -1085,6 +1135,20 @@ impl Calls for Sys {
     fn category(&self) -> Option<&str> {
         let here = !self.covered && self.category != "AM_TEST_CASE";
         here.then_some(self.category.as_str())
+    }
+
+    fn for_answers(&self) -> Option<&str> {
+        self.for_answers.as_deref()
+    }
+
+    fn made_of(&self) -> Option<Bson> {
+        self.made_of.as_ref().map(|made_of| made_of.told())
+    }
+
+    fn read_there(&self, noted: &Bson) {
+        if let Some(made_of) = &self.made_of {
+            made_of.note_elsewhere(noted);
+        }
     }
 }
 

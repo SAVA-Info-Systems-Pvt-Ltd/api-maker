@@ -996,7 +996,7 @@ fn prepare(connection: &mut Connection, path: &Path, options: &StoreOptions, tem
     };
     let tables = count("SELECT count(*) FROM sqlite_schema WHERE type = 'table'")?;
     let ours = count("SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'am_store_info'")?;
-    let made_by = options.made_by.clone().unwrap_or_else(|| format!("am-internal-db {}", env!("CARGO_PKG_VERSION")));
+    let made_by = options.made_by.clone().unwrap_or_else(|| format!("am-internal-db {}", am_version::VERSION));
     if ours == 0 {
         if tables > 0 {
             return Err(Error::url(format!(

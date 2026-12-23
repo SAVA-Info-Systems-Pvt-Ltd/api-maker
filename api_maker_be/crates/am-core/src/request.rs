@@ -136,6 +136,16 @@ pub struct Internals {
     /// reads it as `g.req.rawBody` ; let go for any other. The bytes the request was read into, never a copy. A call
     /// made for the request never gets it.
     pub raw_body: Option<bytes::Bytes>,
+    /// The answers this call is made for, which are kept once they are made : their ids, apart from each other by a space
+    /// ([`crate::cache::for_answers`]). What the call writes, their own code wrote : it does not keep them from being kept
+    /// ([`crate::cache::Change::Written`]). Only API Maker says so, for the calls of code it runs : no request which
+    /// arrives can.
+    pub for_answers: Option<std::sync::Arc<str>>,
+    /// Where this call notes the table it reads, when it reads rows of another table for an answer which is to be kept
+    /// ([`crate::cache::rows_for`], [`crate::cache::noted_by_code`]) : the rows `deep` brings, the ones a search by a column of
+    /// that table goes by, and the ones code reads which has a say in the answer. The answer is given only while that table
+    /// did not change.
+    pub made_of: Option<std::sync::Arc<crate::cache::MadeOf>>,
 }
 
 impl Internals {
@@ -173,9 +183,10 @@ impl Internals {
     #[must_use]
     pub fn within(self, request: &Self) -> Self {
         let caller_keeps_logs = self.caller_keeps_logs || request.caller_keeps_logs || request.is_fe_request;
+        let for_answers = self.for_answers.clone().or_else(|| request.for_answers.clone());
         if request.is_api_request_from_user != Some(false) {
             let for_caller = self.for_caller || request.serves_a_caller();
-            return Self { caller_keeps_logs, for_caller, ..self };
+            return Self { caller_keeps_logs, for_caller, for_answers, ..self };
         }
         Self {
             is_internal_api_call: false,
@@ -183,6 +194,7 @@ impl Internals {
             is_api_request_from_user: Some(false),
             skip_hook_execution: request.skip_hook_execution,
             caller_keeps_logs,
+            for_answers,
             ..self
         }
     }
@@ -254,8 +266,9 @@ pub struct Common {
     pub api_access_type: AccessType,
     /// Answers are kept in the cache.
     pub is_caching_enabled: bool,
-    /// The key the answer of the request is kept under, when answers of the API are kept.
-    pub cache_key: Option<String>,
+    /// The answer the request is making, when answers of the API are kept : the key it goes under, and what it can not be
+    /// older than ([`crate::cache::Answers::look_up`]).
+    pub making: Option<Box<crate::cache::Making>>,
     /// When the request arrived, in milliseconds since 1970.
     pub request_time: i64,
     /// The id of the request.
@@ -267,6 +280,10 @@ pub struct Common {
     /// A statement which writes was sent to the database of the request. From then on the request is answered
     /// by this backend, whatever happens : another one would write once more.
     pub wrote: bool,
+    /// What it did to the rows of its table.
+    pub rows: crate::instance::written::Rows,
+    /// Whatever was kept and is old by that was dropped ([`crate::instance::written::tell`]).
+    pub(crate) is_told: bool,
     /// The hooks of the API.
     pub hooks: Hooks,
     /// What the code of the account left behind while the request was answered.
@@ -307,12 +324,14 @@ impl Common {
             api_settings: Arc::default(),
             api_access_type: AccessType::NoAccess,
             is_caching_enabled: false,
-            cache_key: None,
+            making: None,
             request_time: crate::instance::now_millis(),
             request_id: uuid::Uuid::new_v4().to_string(),
             auth: Document::new(),
             db_query_execution_time_ms: 0,
             wrote: false,
+            rows: crate::instance::written::Rows::default(),
+            is_told: false,
             hooks: Hooks::default(),
             code: Coded::default(),
             functions: crate::functions::Place::of(None),
@@ -446,6 +465,37 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_call_is_made_for_the_answers_its_request_is_made_for() {
+        let made_for = |ids: &str| Internals { for_answers: Some(std::sync::Arc::from(ids)), ..Internals::default() };
+        let of_code = |internals: Internals| Internals { is_api_request_from_user: Some(false), ..internals };
+        for request in [made_for("above"), of_code(made_for("above"))] {
+            let internal = Internals { is_internal_api_call: true, ..Internals::default() };
+            assert_eq!(internal.within(&request).for_answers.as_deref(), Some("above"));
+            assert_eq!(made_for("own above").within(&request).for_answers.as_deref(), Some("own above"));
+        }
+        assert_eq!(Internals::default().within(&Internals::default()).for_answers, None);
+        // A request which arrives is made for none.
+        assert_eq!(ApiRequest::default().internals.for_answers, None);
+    }
+
+    #[test]
+    fn only_a_call_which_reads_rows_for_an_answer_notes_its_table_with_that_answer() {
+        let noted = || crate::cache::MadeOf::under(None);
+        let for_an_answer = Internals { made_of: Some(noted()), ..Internals::default() };
+        let of_code = Internals { is_api_request_from_user: Some(false), ..for_an_answer.clone() };
+        for request in [for_an_answer, of_code] {
+            let own = noted();
+            let reads = Internals { is_internal_api_call: true, made_of: Some(own.clone()), ..Internals::default() };
+            let reads = reads.within(&request).made_of.expect("where the rows are noted");
+            assert!(std::sync::Arc::ptr_eq(&reads, &own));
+            // (Whatever else runs for the request says itself what it reads : a hook, where its code is run.)
+            assert!(Internals::default().within(&request).made_of.is_none());
+        }
+        // A request which arrives reads for itself.
+        assert!(ApiRequest::default().internals.made_of.is_none());
+    }
 
     #[test]
     fn headers_are_read_as_javascript_reads_them() {

@@ -134,6 +134,7 @@ fn said(thrown: &Thrown) -> String {
 /// # Errors
 ///
 /// A developer, a request which is not one, a server which does not answer, and what a server refused, in words.
+#[am_boxed::boxed]
 pub async fn handle(
     app: &Arc<App>,
     request: &ApiRequest,

@@ -11,6 +11,7 @@ pub mod error;
 pub mod location;
 pub mod parse;
 mod plan;
+mod rule;
 pub mod schema;
 pub mod types_ts;
 

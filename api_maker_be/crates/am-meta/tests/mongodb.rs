@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use am_meta::MetaStore;
+use am_meta::{Is, MetaStore};
 use bson::{Document, doc};
 
 /// The store of the tests : the MongoDB `AM_TEST_STORE` names, else an embedded one of the test's own.
@@ -54,6 +54,42 @@ async fn reads_are_cached_until_the_collection_is_invalidated() {
     store.cache().invalidate(collection);
     let fresh = store.find_one(collection, filter).await.expect("read").expect("a user");
     assert_eq!(fresh.get_str("name").ok(), Some("second"));
+}
+
+/// The reads every request makes name their fields : they are the same reads.
+#[tokio::test]
+async fn a_read_by_fields_is_the_one_of_their_filter() {
+    let collection = "am_secrets";
+    let Some(store) = store(collection).await else { return };
+    let secrets = store.database().collection::<Document>(collection);
+    let (user, other) = (bson::oid::ObjectId::new(), bson::oid::ObjectId::new());
+    for name in ["first", "second"] {
+        secrets.insert_one(doc! { "name": name, "user": user, "active": true }).await.expect("insert");
+    }
+    let of = |user| [("active", Is::Flag(true)), ("name", Is::Text("second")), ("user", Is::Id(user))];
+    let filter = doc! { "name": "second", "user": user, "active": true };
+
+    // Whoever comes first : the other one finds what he read.
+    let read = store.find_one_by(collection, &of(user)).await.expect("read").expect("a secret");
+    assert_eq!(read.get_str("name").ok(), Some("second"));
+    let same = store.find_one(collection, filter.clone()).await.expect("read").expect("a secret");
+    assert!(Arc::ptr_eq(&read, &same));
+    let all = store.find(collection, doc! { "user": user }).await.expect("read");
+    assert_eq!(all.len(), 2);
+    assert!(Arc::ptr_eq(&all, &store.find_by(collection, &[("user", Is::Id(user))]).await.expect("read")));
+    // (And nothing is nothing.)
+    assert!(store.find_one_by(collection, &of(other)).await.expect("read").is_none());
+    assert!(store.find_by(collection, &[("user", Is::Id(other))]).await.expect("read").is_empty());
+
+    // Changed behind the back of the store : the same document is given until the collection is said to have changed.
+    secrets.update_one(filter, doc! { "$set": { "keys": "new" } }).await.expect("update");
+    let kept = store.find_one_by(collection, &of(user)).await.expect("read").expect("a secret");
+    assert!(Arc::ptr_eq(&read, &kept));
+    store.cache().invalidate(collection);
+    let fresh = store.find_one_by(collection, &of(user)).await.expect("read").expect("a secret");
+    assert_eq!(fresh.get_str("keys").ok(), Some("new"));
+    let fresh = store.find_by(collection, &[("user", Is::Id(user))]).await.expect("read");
+    assert!(fresh.iter().any(|secret| secret.get_str("keys").ok() == Some("new")));
 }
 
 #[tokio::test]

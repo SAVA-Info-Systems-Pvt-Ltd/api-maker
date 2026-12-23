@@ -1579,7 +1579,7 @@ async fn asking_of(
     // API Maker itself without them.
     let internals = Internals {
         skip_api_access_check: am.common.internals.skip_api_access_check,
-        ..Internals::of_rows_for(&am.common.internals)
+        ..crate::cache::rows_for(&am.common, Internals::of_rows_for(&am.common.internals))
     }
     .within(&am.common.internals);
     let column = linked.map_or(target_key, |linked| linked.column.to_owned());

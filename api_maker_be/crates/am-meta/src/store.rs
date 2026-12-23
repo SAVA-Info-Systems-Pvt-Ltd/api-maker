@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use am_internal_db::{Store, StoreOptions};
+use bson::oid::ObjectId;
 use bson::{Bson, Document};
 use futures_util::TryStreamExt as _;
 
@@ -28,6 +29,28 @@ impl From<am_internal_db::Error> for Error {
 
 /// The documents matching a filter, shared with every reader of the same filter.
 pub type Documents = Arc<[Arc<Document>]>;
+
+/// What a field is in the filter of a read every request makes ([`MetaStore::find_one_by`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Is<'a> {
+    /// The id of a document.
+    Id(ObjectId),
+    /// A text.
+    Text(&'a str),
+    /// Whether something is so.
+    Flag(bool),
+}
+
+/// The filter which has these fields.
+#[must_use]
+pub fn filter_of(fields: &[(&str, Is<'_>)]) -> Document {
+    let value = |is: Is<'_>| match is {
+        Is::Id(id) => Bson::ObjectId(id),
+        Is::Text(text) => Bson::String(text.to_owned()),
+        Is::Flag(flag) => Bson::Boolean(flag),
+    };
+    fields.iter().map(|(name, is)| ((*name).to_owned(), value(*is))).collect()
+}
 
 /// API Maker's own data, with its cache.
 #[derive(Debug)]
@@ -95,6 +118,37 @@ impl MetaStore {
         }
     }
 
+    /// [`MetaStore::find_one`] for the reads every request makes : nothing is made for looking up what was read before.
+    /// `fields` are the ones of the filter, in the order of their names.
+    ///
+    /// # Errors
+    ///
+    /// When MongoDB fails. A failure is not cached.
+    pub async fn find_one_by(
+        &self,
+        collection: &str,
+        fields: &[(&str, Is<'_>)],
+    ) -> Result<Option<Arc<Document>>, Error> {
+        match self.looked_up(collection, |key| push_key_of(key, "one", fields)) {
+            Ok(Cached::One(document)) => Ok(document),
+            Ok(Cached::Many(documents)) => Ok(documents.first().cloned()),
+            Err(_) => Box::pin(self.find_one(collection, filter_of(fields))).await,
+        }
+    }
+
+    /// [`MetaStore::find`] for the reads every request makes, as [`MetaStore::find_one_by`].
+    ///
+    /// # Errors
+    ///
+    /// When MongoDB fails. A failure is not cached.
+    pub async fn find_by(&self, collection: &str, fields: &[(&str, Is<'_>)]) -> Result<Documents, Error> {
+        match self.looked_up(collection, |key| push_key_of(key, "many", fields)) {
+            Ok(Cached::Many(documents)) => Ok(documents),
+            Ok(Cached::One(document)) => Ok(document.into_iter().collect()),
+            Err(_) => Box::pin(self.find(collection, filter_of(fields))).await,
+        }
+    }
+
     /// Every document of `collection` matching `filter`, in the order of the collection, from the cache when it
     /// was read before.
     ///
@@ -145,12 +199,14 @@ impl MetaStore {
         }
     }
 
-    async fn cached(&self, collection: &str, operation: String, filter: Document, read: Read) -> Result<Cached, Error> {
-        // The key of the read is written into a text this thread keeps : a read which is answered from the cache,
-        // as nearly every one is, makes no text of its own. Only a read which goes to the database takes a copy.
-        let looked_up = KEY.with_borrow_mut(|key| {
+    /// The answer kept under the key `write` writes, or else that key.
+    ///
+    /// It is written into a text this thread keeps : a read which is answered from the cache, as nearly every one is, makes
+    /// no text of its own. Only a read which goes to the database takes a copy.
+    fn looked_up(&self, collection: &str, write: impl FnOnce(&mut String)) -> Result<Cached, String> {
+        KEY.with_borrow_mut(|key| {
             key.clear();
-            push_query_key(key, &operation, &filter);
+            write(key);
             let looked_up = self.cache.get(collection, key).ok_or_else(|| key.clone());
             // A filter with a long text in it does not leave the thread with a long text for good.
             if key.capacity() > MOST_KEY_KEPT {
@@ -158,8 +214,11 @@ impl MetaStore {
                 key.shrink_to_fit();
             }
             looked_up
-        });
-        let key = match looked_up {
+        })
+    }
+
+    async fn cached(&self, collection: &str, operation: String, filter: Document, read: Read) -> Result<Cached, Error> {
+        let key = match self.looked_up(collection, |key| push_query_key(key, &operation, &filter)) {
             Ok(answer) => return Ok(answer),
             Err(key) => key,
         };
@@ -260,6 +319,20 @@ fn push_query_key(key: &mut String, operation: &str, filter: &Document) {
     }
 }
 
+/// [`push_query_key`] of the filter which has these fields ([`filter_of`]).
+fn push_key_of(key: &mut String, operation: &str, fields: &[(&str, Is<'_>)]) {
+    debug_assert!(fields.is_sorted_by_key(|(name, _)| *name), "in the order of their names : {fields:?}");
+    key.push_str(operation);
+    for (name, is) in fields {
+        push_text(key, 'f', name);
+        match is {
+            Is::Id(id) => push_id(key, *id),
+            Is::Text(text) => push_text(key, 's', text),
+            Is::Flag(flag) => push_flag(key, *flag),
+        }
+    }
+}
+
 /// `<tag><length>:<text>`
 fn push_text(key: &mut String, tag: char, text: &str) {
     key.push(tag);
@@ -275,10 +348,26 @@ fn push_number(key: &mut String, tag: char, number: i64) {
     key.push(';');
 }
 
+fn push_flag(key: &mut String, flag: bool) {
+    key.push_str(if flag { "btrue;" } else { "bfalse;" });
+}
+
+/// `i<24 digits>;`
+fn push_id(key: &mut String, id: ObjectId) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut digits = [b'i'; 26];
+    for (at, byte) in id.bytes().into_iter().enumerate() {
+        digits[2 * at + 1] = DIGITS[usize::from(byte >> 4)];
+        digits[2 * at + 2] = DIGITS[usize::from(byte & 0x0f)];
+    }
+    digits[25] = b';';
+    key.push_str(std::str::from_utf8(&digits).unwrap_or_default());
+}
+
 fn push_typed(key: &mut String, value: &Bson) {
     match value {
         Bson::String(text) => push_text(key, 's', text),
-        Bson::Boolean(flag) => key.push_str(if *flag { "btrue;" } else { "bfalse;" }),
+        Bson::Boolean(flag) => push_flag(key, *flag),
         Bson::Int32(number) => push_number(key, 'n', i64::from(*number)),
         Bson::Int64(number) => push_number(key, 'n', *number),
         Bson::Double(number) => {
@@ -286,15 +375,7 @@ fn push_typed(key: &mut String, value: &Bson) {
             key.push_str(&am_value::js::number::number_to_string(*number));
             key.push(';');
         }
-        Bson::ObjectId(id) => {
-            const DIGITS: &[u8; 16] = b"0123456789abcdef";
-            key.push('i');
-            for byte in id.bytes() {
-                key.push(char::from(DIGITS[usize::from(byte >> 4)]));
-                key.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-            }
-            key.push(';');
-        }
+        Bson::ObjectId(id) => push_id(key, *id),
         Bson::DateTime(date) => push_number(key, 'd', date.timestamp_millis()),
         Bson::Null => key.push_str("z;"),
         Bson::Document(document) => {
@@ -319,7 +400,6 @@ fn push_typed(key: &mut String, value: &Bson) {
 #[cfg(test)]
 mod tests {
     use bson::doc;
-    use bson::oid::ObjectId;
 
     use super::*;
 
@@ -373,6 +453,26 @@ mod tests {
             key,
             "onef1:an5;f1:bbtrue;f1:ci608ea15e890e0c4d20101a4d;f1:dd-7;f1:ez;f1:fs1:xf1:gn1.5;f1:h{f3:$in[bfalse;n2;]}"
         );
+    }
+
+    #[test]
+    fn the_key_of_fields_is_the_one_of_their_filter() {
+        let id = ObjectId::parse_str("608ea15e890e0c4d20101a4d").expect("an id");
+        let lists: [&[(&str, Is<'_>)]; 6] = [
+            &[],
+            &[("user", Is::Id(id))],
+            &[("active", Is::Flag(true)), ("apiPath", Is::Text("test")), ("user", Is::Id(id))],
+            &[("active", Is::Flag(false)), ("path", Is::Text("")), ("requestMethod", Is::Text("GET"))],
+            &[("a", Is::Text("xf1:bs1:y")), ("b", Is::Text("\u{e9}"))],
+            &[("triggerOnApis.instanceApiName", Is::Text("i")), ("triggerOnApis.instanceName", Is::Text("n"))],
+        ];
+        for fields in lists {
+            let mut key = String::new();
+            push_key_of(&mut key, "one", fields);
+            assert_eq!(key, query_key("one", &filter_of(fields)), "{fields:?}");
+        }
+        let fields = [("active", Is::Flag(true)), ("name", Is::Text("shop")), ("user", Is::Id(id))];
+        assert_eq!(filter_of(&fields), doc! { "active": true, "name": "shop", "user": id });
     }
 
     #[test]

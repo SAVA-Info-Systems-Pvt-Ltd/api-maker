@@ -14,8 +14,10 @@
 # For each platform it builds the server so that it counts what runs (the cargo profile `release` : with the profile of
 # its runs a server is built with every crate at opt-level 3, what never ran is compiled for its size all the same),
 # starts it on scratch databases, puts the load of tools/bench/pgo_train.mjs on it and stops it, on the store of API
-# Maker's own data : SQLite inside API Maker (the crates am-internal-db, am-docdb, rusqlite). What it counted goes into
-# <triple>.profdata, in
+# Maker's own data : SQLite inside API Maker (the crates am-internal-db, am-docdb, rusqlite). A last run serves a project
+# of Supabase (its REST, Auth, Storage and Realtime over the network : tools/bench/pgo_train_engine.mjs with PGO_URL) :
+# those paths were up to 1.3 times slower with a profile which never saw them than with none (17 Dec 2026). What the runs
+# counted is merged into <triple>.profdata, in
 # <rust>/pgo of linux-<arch> of the release cache (scripts/release/cache.sh : ../____release_cache, /target/<arch> in the
 # builder), where compile_linux.sh looks for it.
 #
@@ -42,7 +44,7 @@
 # values too, as the server's.
 #
 # The sources : with --sources, that folder as it is (build.sh names the copy the release compiles, so the profiles fit
-# it) ; else a copy of the working tree as a release makes it (target/am-release/pgo/src). Each profile keeps the print of
+# it) ; else a copy of the working tree as a release makes it (work/pgo/src of the release cache). Each profile keeps the print of
 # the sources it was made of (<profile>.sources) : the same sources again (a release run again, a sequential release
 # resumed) find their profiles made and are not trained again. A function which changed since a profile was made has no
 # profile and is built as usual.
@@ -51,7 +53,7 @@
 # target), so linux-x64 runs in the amd64 of Docker (`docker run --platform linux/amd64` has to work : on a Mac the
 # emulation of OrbStack). The servers run in node:22-bookworm of that processor (Node.js for the runners),
 # which a pull of another processor than this machine's would take the name of : it is kept as
-# am-pgo-trainer:<processor>, and the name gets back what it named. A platform which fails keeps the profiles it had,
+# api-maker-release-pgo-trainer:<processor>, and the name gets back what it named. A platform which fails keeps the profiles it had,
 # the others go on, and the script ends with 1.
 #
 #   AM_RELEASE_MEMORY (16g)  the memory of the container which compiles. The thin LTO of the linux-arm64 server which
@@ -101,7 +103,7 @@ for platform in ${platforms//,/ } $only; do
     esac
 done
 
-work="$root/target/am-release/pgo"
+work="$release_cache/work/pgo"
 if [ -n "$sources_given" ]; then
     copy="$(cd "$sources_given" && pwd)"
 else
@@ -135,24 +137,12 @@ flags_folder() {
     printf '%s' "$1" | shasum -a 256 | cut -c1-12
 }
 
-# The sources as a release builds them : the copy of snapshot.py, without what only nightly knows (release.sh).
+# The sources as a release builds them (snapshot.py), at the number of Cargo.toml.
 sources() {
-    local patched="Cargo.toml Cargo.lock .cargo/config.toml rust-toolchain.toml" before="$work/patched-before" file
+    local number toolchain
+    number="$(release_number)" && toolchain="$(rust_toolchain)" || return 1
     mkdir -p "$work"
-    # As in release.sh : a patched file keeps its time when its text is the one of the last run, or every crate is compiled
-    # again (am-build watches these files).
-    rm -rf "$before"
-    for file in $patched; do
-        [ ! -f "$copy/$file" ] || { mkdir -p "$(dirname "$before/$file")" && cp -p "$copy/$file" "$before/$file"; }
-    done
-    python3 "$root/scripts/release/snapshot.py" "$root" "$copy" >/dev/null
-    perl -i -ne 'print unless /^\s*(cargo-features|codegen-backend)\s*=/' "$copy/Cargo.toml"
-    [ ! -f "$copy/.cargo/config.toml" ] || perl -i -ne 'print unless /^\s*rustflags\s*=.*"-Z"/' "$copy/.cargo/config.toml"
-    printf '[toolchain]\nchannel = "stable"\ncomponents = ["rustfmt", "clippy"]\n' >"$copy/rust-toolchain.toml"
-    for file in $patched; do
-        if [ -f "$before/$file" ] && cmp -s "$before/$file" "$copy/$file"; then mv -f "$before/$file" "$copy/$file"; fi
-    done
-    rm -rf "$before"
+    python3 "$root/scripts/release/snapshot.py" "$root" "$copy" --release="$number" --toolchain="$toolchain" >/dev/null
 }
 
 # sources_print <folder> : one SHA-256 of the paths and the bytes of every file of the sources, as release.sh prints its
@@ -260,7 +250,11 @@ services_down() {
 # processor takes its name from the image of this machine, so it is kept under a name of its own, and the name gets back
 # what it named before (nothing, when it named nothing). Nothing when Docker does not run it.
 trainer_image() {
-    local machine=$1 base=node:22-bookworm image="am-pgo-trainer:$1" before
+    local machine=$1 base=node:22-bookworm image="api-maker-release-pgo-trainer:$1" before
+    # The name it had before 22 Dec 2026.
+    if ! docker image inspect "$image" >/dev/null 2>&1 && docker tag "am-pgo-trainer:$machine" "$image" 2>/dev/null; then
+        docker rmi "am-pgo-trainer:$machine" >/dev/null 2>&1 || true
+    fi
     if ! docker image inspect "$image" >/dev/null 2>&1; then
         before="$(docker image inspect "$base" --format '{{.Id}}' 2>/dev/null || true)"
         docker pull -q --platform "linux/$machine" "$base" >/dev/null || return 1
@@ -339,9 +333,9 @@ counted() {
     return 1
 }
 
-# write_project <folder> : the project of Supabase the library of the engine is trained on, in <folder>/api_maker : its
-# database and its Redis (engine_services_up), and the instance of its database for g.sys, as `api-maker init` writes it
-# (importer::instance_yaml). The engine of an app listens on no port of the project : its ports are named, not used.
+# write_project <folder> : the project of Supabase the library of the engine and the server are trained on, in
+# <folder>/api_maker : its database and its Redis (engine_services_up), and the instance of its database for g.sys, as
+# `api-maker init` writes it (importer::instance_yaml). The server listens on its ports ; the engine of an app on none.
 write_project() {
     local project="$1/api_maker"
     mkdir -p "$project/src/instances/supabase"
@@ -373,23 +367,48 @@ active: true
 EOF
 }
 
+# project_server <processor of Docker> <image> <folder of the run> <store.try> : the server which counts, serving the
+# project of write_project (`project dev` stays in the foreground, so `docker stop` ends it as it ends the server of an
+# installation), and the load of pgo_train_engine.mjs on it, from a container which shares its network.
+project_server() {
+    local machine=$1 image=$2 run=$3 try=$4 tries status=""
+    docker run -d --rm --platform "linux/$machine" --name "$server" --network "$network" \
+        -v "$run/bin:/app:ro" -v "$run/project.$try:/work" -v "$run/profiles.$try:/pgo-data" \
+        "$image" /app/api_maker_be project dev --dir=/work/api_maker >/dev/null || return 1
+    # The keys of the project, once it has them. (What this second process counts is no part of the profile.)
+    for tries in $(seq 1 120); do
+        status="$(docker exec -e LLVM_PROFILE_FILE=/tmp/status.profraw "$server" /app/api_maker_be project supabase status -o env \
+            --dir=/work/api_maker 2>/dev/null || true)"
+        case "$status" in *SERVICE_ROLE_KEY=*) break ;; esac
+        sleep 1
+    done
+    project_key() { printf '%s\n' "$status" | sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" | head -1; }
+    [ -n "$(project_key SERVICE_ROLE_KEY)" ] || { echo "the server of the project says no keys" >&2; return 1; }
+    docker run --rm --init --platform "linux/$machine" --network "container:$server" -v "$copy/tools/bench:/bench:ro" \
+        -e PGO_URL=http://127.0.0.1:54321 -e PGO_SECONDS="$seconds" \
+        -e PGO_SERVICE_KEY="$(project_key SERVICE_ROLE_KEY)" -e PGO_ANON_KEY="$(project_key ANON_KEY)" \
+        "$image" node /bench/pgo_train_engine.mjs
+}
+
 # linux <arch> <server|agents|engine> : the build in the builder of the releases, its runs in a container of that
 # processor.
 linux() {
-    local arch=$1 what=$2 triple machine rust_version image trainer toolchain volume run built libs registry
+    local arch=$1 what=$2 triple machine rust_version image trainer toolchain volume run built libs registry release
     local runs=() mounted=() profile made files
     case "$arch" in
         x64) triple=x86_64-unknown-linux-gnu machine=amd64 ;;
         arm64) triple=aarch64-unknown-linux-gnu machine=arm64 ;;
         *) echo "unknown architecture : $arch" >&2; return 2 ;;
     esac
-    rust_version="$(cd "$copy" && rustc --version | awk '{print $2}')"
-    image="am-release-builder:$rust_version-$(shasum -a 256 "$copy/scripts/release/Dockerfile.builder" | cut -c1-12)"
-    builder_image "$image" "$rust_version" "$copy/scripts/release" || return 1
+    rust_version="$(rust_version)" || return 1
+    image="$(builder_name "$copy/scripts/release")"
+    builder_image "$image" "$copy/scripts/release" || return 1
     # The target folder of this processor and the packages of crates.io, in the release cache (cache.sh), where
     # compile_linux.sh finds the profiles.
-    volume="$(cache_folder "linux-$arch" "am-release-target-$arch" "$image")" || return 1
-    registry="$(cache_folder cargo-registry am-release-registry "$image")" || return 1
+    volume="$(cache_folder "linux-$arch")" || return 1
+    registry="$(cache_folder cargo-registry)" || return 1
+    # The number of the release the copy is made for : its crates have a placeholder (lto_places.pl).
+    release="$(root="$copy" && release_number)"
     toolchain="$rust_version"
     case "$what" in
         server) profile="$triple.profdata" ;;
@@ -464,17 +483,19 @@ linux() {
     elif [ "$what" = server ]; then
         say "linux-$arch : the server which counts what it runs"
     fi
-    docker run --rm --init --memory="$memory" -e CARGO_BUILD_JOBS="$jobs" \
+    sources_for_docker "$copy" | docker run -i --rm --init --memory="$memory" \
+        -e CARGO_BUILD_JOBS="$jobs" -e AM_RELEASE_VERSION="$release" \
         -e RUSTC_WRAPPER=/src/scripts/release/lto_places.pl -e AM_RELEASE_RUSTC_FLAGS=-Cprofile-generate=/pgo-data \
-        -v "$copy:/src:ro" -w /src -v "$registry:/usr/local/cargo/registry" -v "$volume:/target/$arch" \
-        -v "$run/bin:/bin-out" -v "$run/libs:/libs-out" -v "$run/engine:/engine-out" "$image" bash -c "$built"
+        -w /src -v "$registry:/usr/local/cargo/registry" -v "$volume:/target/$arch" \
+        -v "$run/bin:/bin-out" -v "$run/libs:/libs-out" -v "$run/engine:/engine-out" "$image" bash -c "tar -xf - -C /src && $built"
     # A training which fails is made once more, on a server and databases started afresh : under the emulation of amd64
     # (linux-x64 on a Mac) the custom APIs of a run now and then answered no request well (2026-11-22, 0 good of 66631 ;
     # the same sources passed when trained again). Each try counts into folders of its own : what a failed try counted is
     # no profile, and a folder made again at the same place would hand the containers its files (see above).
     # The server and the agent libraries are trained on the store of API Maker's own data, on databases started afresh.
-    # The library of the engine on its project of Supabase, whose own data is SQLite inside it.
+    # The library of the engine on its project of Supabase, whose own data is SQLite inside it, and the server on it too.
     local stores=(sqlite) store try trained
+    [ "$what" != server ] || stores=(sqlite supabase)
     [ "$what" != engine ] || stores=(project)
     for store in "${stores[@]}"; do
         trained=""
@@ -494,6 +515,16 @@ linux() {
                     break
                 fi
                 echo "linux-$arch : the training of the library of the engine failed (try $try) ; the log of the engine : $run/project.$try/api_maker/.run/app.log" >&2
+                continue
+            fi
+            if [ "$store" = supabase ]; then
+                if services_up engine && write_project "$run/project.$store.$try" && project_server "$machine" "$trainer" "$run" "$store.$try"; then
+                    trained=yes
+                    break
+                fi
+                docker logs "$server" >"$run/server.$store.$try.log" 2>&1 || true
+                echo "linux-$arch : the training on a project of Supabase failed (try $try) ; the log of the server : $run/server.$store.$try.log" >&2
+                docker stop -t 60 "$server" >/dev/null 2>&1 || true
                 continue
             fi
             services_up
@@ -531,6 +562,10 @@ linux() {
         docker stop -t 60 "$server" >/dev/null
         # The folders of the try which passed are the ones the profile is made of.
         if [ "$what" = server ]; then
+            [ -n "$(find "$run/profiles.$store.$try" -maxdepth 1 -name '*.profraw' -size +0)" ] || {
+                echo "the server wrote no counts of its run on $store : did it end as it should ? (its log : $run/server.$store.log)" >&2
+                return 1
+            }
             mounted+=(-v "$run/profiles.$store.$try:/counted/$store:ro")
         else
             counted "$run/agents.$store.$try" "$run/server.$store.log"
@@ -542,7 +577,8 @@ linux() {
         agents) say "linux-$arch : the profile of the agent libraries" ;;
         engine) say "linux-$arch : the profile of the library of the engine" ;;
     esac
-    # Merged where the release reads it, with the print of the sources it was made of.
+    # Merged where the release reads it, with the print of the sources it was made of : the counts of the runs are added
+    # up as they are (each kind of work ran as long as the others).
     docker run --rm "${mounted[@]}" -v "$volume:/target/$arch" -e STAMP="$stamp" "$image" bash -c "
         set -e
         profdata=\"\$(echo \"\$(rustc --print sysroot)\"/lib/rustlib/*/bin/llvm-profdata)\"

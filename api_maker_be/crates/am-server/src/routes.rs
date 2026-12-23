@@ -66,7 +66,7 @@ pub async fn route(state: Arc<AppState>, request: Request<Inbound>, remote: Sock
     if request.method() == Method::OPTIONS {
         // The Supabase-compatible endpoints answer their own, as Supabase's gateway does.
         if crate::supabase::is_for(&state, request.uri().path()) {
-            return Box::pin(crate::supabase::serve(&state, request, remote)).await;
+            return Box::pin(crate::supabase::serve(&state, request, remote, came.tls)).await;
         }
         return cors::preflight(request.headers());
     }
@@ -78,7 +78,7 @@ pub async fn route(state: Arc<AppState>, request: Request<Inbound>, remote: Sock
     }
     // The Supabase-compatible endpoints of the project this server runs (`am__project`).
     if crate::supabase::is_for(&state, request.uri().path()) {
-        return Box::pin(crate::supabase::serve(&state, request, remote)).await;
+        return Box::pin(crate::supabase::serve(&state, request, remote, came.tls)).await;
     }
 
     // A caller which wants to see what earlier requests left behind waits until that is written.

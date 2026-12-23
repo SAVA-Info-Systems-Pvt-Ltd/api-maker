@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parent.parent
@@ -141,6 +142,38 @@ class RepositoryTests(unittest.TestCase):
         Path(projects.COMMITS).write_text(json.dumps({"version": "9.0.0", "commits": {"engine": head}}))
         projects.branch("9.0.0")
         self.assertEqual(run_git(self.origin, "rev-parse", "refs/heads/9.0.0"), head)
+
+
+class PublishedTests(unittest.TestCase):
+    """Whether npm has a number : every package is asked at once, and one npm which does not answer refuses it."""
+
+    def setUp(self):
+        patched = mock.patch.object(projects, "_PUBLISHED", {})
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.asked = []
+
+    def answer(self, answers):
+        def run(command, **_):
+            package = command[2]
+            self.asked.append(package)
+            code, out, err = answers.get(package, (1, "", "npm error code E404"))
+            return subprocess.CompletedProcess(command, code, out, err)
+
+        return mock.patch.object(projects.subprocess, "run", run)
+
+    def test_the_packages_which_have_the_number_in_their_order(self):
+        first, last = projects.NPM_PACKAGES[0], projects.NPM_PACKAGES[-1]
+        has = (0, json.dumps({"created": "2026", "9.1.0": "2026"}), "")
+        with self.answer({last: has, first: has, projects.NPM_PACKAGES[1]: (0, "{}", "")}):
+            self.assertEqual(projects.published("9.1.0"), [first, last])
+            self.assertEqual(projects.published("9.1.0"), [first, last])
+        self.assertEqual(sorted(self.asked), sorted(projects.NPM_PACKAGES), "each is asked once")
+
+    def test_npm_which_does_not_answer_refuses_the_release(self):
+        with self.answer({projects.NPM_PACKAGES[2]: (1, "", "npm error network timeout")}):
+            with self.assertRaisesRegex(projects.Refused, "network timeout"):
+                projects.published("9.1.0")
 
 
 if __name__ == "__main__":

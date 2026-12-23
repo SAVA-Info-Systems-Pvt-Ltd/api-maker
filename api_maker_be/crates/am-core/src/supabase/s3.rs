@@ -400,6 +400,7 @@ fn bucket_and_key(path: &str) -> (String, String) {
     }
 }
 
+#[am_boxed::boxed]
 async fn route(context: &Context, asked: &Asked, path: &str, now: i64) -> Result<Reply> {
     let pairs = pairs_of(&asked.query);
     let caller = caller_of(context, asked, &pairs, now)?;

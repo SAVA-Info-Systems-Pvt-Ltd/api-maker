@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use am_meta::Is;
 use am_value::js::value::is_truthy;
 use bson::{Bson, Document, doc};
 
@@ -184,12 +185,14 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
             api_user: None,
             api_settings: Arc::clone(&context.api_settings),
             is_caching_enabled: keeps_answers,
-            cache_key: None,
+            making: None,
             request_time: request.request_time,
             request_id,
             auth: Document::new(),
             db_query_execution_time_ms: 0,
             wrote: false,
+            rows: crate::instance::written::Rows::default(),
+            is_told: false,
             hooks,
             code: super::hooks::Coded::default(),
             functions: crate::functions::Place::of(request.there.clone()),
@@ -238,7 +241,16 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
     };
     match checked {
         Ok(access::Checked::Allowed) => {
+            // The rows of this call are for another answer, which is to be kept : how often their table was changed until
+            // now is noted with it, before one of them is read.
+            let above = am.common.internals.made_of.clone();
+            if kind.modifies_data() {
+                super::written::begins(app, &am);
+            }
             if !am.common.is_caching_enabled {
+                if let Some(above) = &above {
+                    app.answers.note(&cache::counters_of_table(app, &am), above).await;
+                }
                 return Filled::Ready(am);
             }
             // An API which writes has no answer of its own to keep : what is kept for its table is dropped once it
@@ -248,20 +260,23 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
                 return Filled::Ready(am);
             }
             // What was kept for this request is the answer, unless the caller wants it made anew.
-            let kept_under = cache::key(&am, request);
-            if cache::resets(request, false) {
-                app.answers.remove(&kept_under).await;
+            let kept_under = cache::key_of_table(app, &am, request);
+            let (anew, wide) = (cache::resets(request, false), may_hold_others(request, &am));
+            match app.answers.look_up_for(kept_under, anew, wide, above.as_ref()).await {
+                cache::Looked::Kept(kept) => {
+                    app.cycles.leave(&am.common.cycle_id(), &key);
+                    let mut done = Done::kept(kept, am.common.request_id.clone());
+                    done.events = crate::system::events::Trigger::of(&am.common, || {
+                        Some(super::hooks::request_info(request, &am.common))
+                    });
+                    done.log = crate::logs::begin(app, request, &am.common, Some(&am), false).await;
+                    return Filled::Answered(Box::new(done));
+                }
+                cache::Looked::Nothing(making) => {
+                    am.common.making = Some(making);
+                    super::written::meets(app, &am).await;
+                }
             }
-            if let Some(kept) = app.answers.get(&kept_under).await {
-                app.cycles.leave(&am.common.cycle_id(), &key);
-                let mut done = Done::kept(kept, am.common.request_id.clone());
-                done.events = crate::system::events::Trigger::of(&am.common, || {
-                    Some(super::hooks::request_info(request, &am.common))
-                });
-                done.log = crate::logs::begin(app, request, &am.common, Some(&am), false).await;
-                return Filled::Answered(Box::new(done));
-            }
-            am.common.cache_key = Some(kept_under);
             Filled::Ready(am)
         }
         Ok(access::Checked::NotDone(what)) => {
@@ -291,7 +306,7 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
                 request_id: Some(am.common.request_id.clone()),
                 code_exec_id: None,
                 kept: None,
-                cache_key: None,
+                making: None,
                 wrote: false,
                 by_code: ByCode::default(),
                 log,
@@ -364,14 +379,14 @@ async fn needs_more(
 ) -> Outcome<Needed> {
     let instance_name =
         context.instance.as_ref().and_then(|instance| instance.get_str("name").ok()).unwrap_or_default();
-    let triggers = doc! {
-        "triggerOnApis.apiCategory": "INSTANCES",
-        "triggerOnApis.instanceName": instance_name,
-        "triggerOnApis.databaseName": request.param("database").unwrap_or_default(),
-        "triggerOnApis.collectionName": &context.collection,
-        "triggerOnApis.instanceApiName": api_id,
-    };
-    needs_more_of(app, user, triggers).await
+    let triggers = [
+        ("triggerOnApis.apiCategory", Is::Text("INSTANCES")),
+        ("triggerOnApis.collectionName", Is::Text(&context.collection)),
+        ("triggerOnApis.databaseName", Is::Text(request.param("database").unwrap_or_default())),
+        ("triggerOnApis.instanceApiName", Is::Text(api_id)),
+        ("triggerOnApis.instanceName", Is::Text(instance_name)),
+    ];
+    needs_more_of(app, user, &triggers).await
 }
 
 /// The id of the run of code from the admin panel a request belongs to (`getCodeExecIdOfRun`) : the run the request
@@ -388,14 +403,14 @@ pub(crate) fn code_run_of(request: &ApiRequest) -> Option<String> {
 
 /// [`needs_more`] for any kind of API : `triggers` names the API in the words of the events which are triggered
 /// by it, `run` the run of code from the admin panel the request belongs to.
-pub(crate) async fn needs_more_of(app: &App, user: &Document, triggers: Document) -> Outcome<Needed> {
+pub(crate) async fn needs_more_of(app: &App, user: &Document, triggers: &[(&str, Is<'_>)]) -> Outcome<Needed> {
     let Ok(user_id) = user.get_object_id("_id") else { return Ok(Needed::NotDone("account without an id")) };
     let events = triggered_by(app, user_id, triggers).await?;
     Ok(Needed::Ready { events: events.to_vec() })
 }
 
 /// The events of the account `user` an API triggers once it answered : `triggers` names the API in the words of the
-/// events which are triggered by it. None, most of the time.
+/// events which are triggered by it, in the order of these. None, most of the time.
 ///
 /// # Errors
 ///
@@ -403,9 +418,26 @@ pub(crate) async fn needs_more_of(app: &App, user: &Document, triggers: Document
 pub(crate) async fn triggered_by(
     app: &App,
     user: bson::oid::ObjectId,
-    triggers: Document,
+    triggers: &[(&str, Is<'_>)],
 ) -> Outcome<Arc<[Arc<Document>]>> {
-    let mut events = doc! { "user": user, "active": true, "isAutomaticallyTriggerOnApiHit": true };
-    events.extend(triggers);
-    app.find(collection::EVENTS, events).await
+    let mut fields = Vec::with_capacity(triggers.len() + 3);
+    fields.extend([("active", Is::Flag(true)), ("isAutomaticallyTriggerOnApiHit", Is::Flag(true))]);
+    fields.extend_from_slice(triggers);
+    fields.push(("user", Is::Id(user)));
+    app.find_by(collection::EVENTS, &fields).await
+}
+
+/// Whether a question asks for an answer which may hold rows of other tables : it follows references (`deep`), it looks for
+/// rows by the columns of another table, its stages read what they like, and so does the code of its hooks.
+fn may_hold_others(request: &ApiRequest, am: &AmData) -> bool {
+    // (`{ town: { name: "x" } }` is one, `{ amount: { $gt: 5 } }` is none.)
+    let is_of_another =
+        |value: &Bson| value.as_document().and_then(|of| of.keys().next()).is_some_and(|first| !first.starts_with('$'));
+    let by_another = |find: &Bson| {
+        find.as_document().is_some_and(|find| find.iter().any(|(key, value)| key.contains('.') || is_of_another(value)))
+    };
+    let asks = |of: &Bson| {
+        of.as_document().is_some_and(|of| of.contains_key("deep") || of.get("find").is_some_and(by_another))
+    };
+    am.kind.kind == InstanceApiKind::Aggregate || am.common.hooks.any() || asks(&request.query) || asks(&request.body)
 }

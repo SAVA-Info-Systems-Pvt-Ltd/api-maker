@@ -8,8 +8,9 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use am_meta::Is;
 use am_value::js::value::{is_nullish, is_truthy, to_text};
-use bson::{Bson, Document, doc};
+use bson::{Bson, Document};
 use regress::Regex;
 
 use crate::app::{App, collection};
@@ -23,8 +24,8 @@ pub mod store;
 
 /// The default log profile of an account, when it has one in use.
 pub(crate) async fn default_profile(app: &App, user: bson::oid::ObjectId) -> Option<Arc<Document>> {
-    let filter = doc! { "user": user, "isDefault": true, "active": true };
-    app.find_one(collection::LOG_PROFILES, filter).await.ok().flatten()
+    let fields = [("active", Is::Flag(true)), ("isDefault", Is::Flag(true)), ("user", Is::Id(user))];
+    app.find_one_by(collection::LOG_PROFILES, &fields).await.ok().flatten()
 }
 
 /// The default log profile a request of an account is logged with, when the logs have a database : read once per

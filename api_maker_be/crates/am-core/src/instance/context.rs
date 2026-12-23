@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use am_meta::Is;
 use am_value::js::value::is_truthy;
 use bson::{Bson, Document, doc, oid::ObjectId};
 
@@ -187,7 +188,8 @@ pub async fn resolve(app: &App, names: Names<'_>, kind: InstanceApi) -> Outcome<
 ///
 /// When MongoDB fails.
 pub async fn default_secret(app: &App, user_id: ObjectId) -> Outcome<Option<Arc<Document>>> {
-    app.find_one(collection::SECRETS, doc! { "user": user_id, "isDefault": true, "active": true }).await
+    let fields = [("active", Is::Flag(true)), ("isDefault", Is::Flag(true)), ("user", Is::Id(user_id))];
+    app.find_one_by(collection::SECRETS, &fields).await
 }
 
 /// What API Maker knows when it works for an account on its own ([`Common::of_account`]), with the default
@@ -212,7 +214,8 @@ pub async fn of_account(app: &App, user: Arc<Document>) -> Outcome<Common> {
 pub async fn instance_by_name(app: &App, name: &str, user_id: ObjectId) -> Outcome<Option<Arc<Document>>> {
     // The name of an instance is kept without white space around it, and is looked for the same way.
     let name = am_value::js::value::trim(name);
-    app.find_one(collection::INSTANCES, doc! { "name": name, "user": user_id, "active": true }).await
+    let fields = [("active", Is::Flag(true)), ("name", Is::Text(name)), ("user", Is::Id(user_id))];
+    app.find_one_by(collection::INSTANCES, &fields).await
 }
 
 /// The schema of a table (`CrudHelperUtils.getSchema`).
@@ -263,7 +266,7 @@ pub async fn schema(
 
 /// `schema.table` of a table name which may or may not name its schema (`getTableNameAndSchema`). A name of more
 /// parts is none.
-fn with_schema(table: &str, default_schema: &str) -> Outcome<String> {
+pub(crate) fn with_schema(table: &str, default_schema: &str) -> Outcome<String> {
     let mut parts = table.split('.');
     match (parts.next(), parts.next(), parts.next()) {
         (Some(table), None, _) => Ok(format!("{default_schema}.{table}")),

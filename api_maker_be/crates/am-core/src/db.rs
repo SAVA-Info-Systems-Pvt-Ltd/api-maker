@@ -150,6 +150,35 @@ mod tests {
         crate::testing::drop_database(&app).await;
     }
 
+    /// The reads every request makes go by their fields, not by a filter. In a transaction they see what it wrote, and what is
+    /// kept for the others stays as it was.
+    #[tokio::test]
+    async fn a_transaction_sees_what_it_wrote_when_it_reads_by_fields_too() {
+        use am_meta::Is;
+        let Some((app, _root)) = crate::testing::app_on_store_with("db_by_fields", &[]).await else { return };
+        let database = app.meta.database();
+        let groups = database.collection::<Document>("am_groups");
+        groups.insert_one(doc! { "_id": 1, "active": true, "name": "first" }).await.expect("inserted");
+        let is_there = async |name: &'static str| {
+            let fields = [("active", Is::Flag(true)), ("name", Is::Text(name))];
+            let one = app.find_one_by("am_groups", &fields).await.expect("read").is_some();
+            let many = app.find_by("am_groups", &fields).await.expect("read").len();
+            assert_eq!(usize::from(one), many, "{name}");
+            one
+        };
+        // (It is kept from now on.)
+        assert!(is_there("first").await && !is_there("second").await);
+        let transaction = database.start_transaction().await.expect("a transaction");
+        let ((), _) = scoped(&transaction, async {
+            groups.update_one(doc! { "_id": 1 }, doc! { "$set": { "name": "second" } }).await.expect("updated");
+            assert!(!is_there("first").await && is_there("second").await, "in the transaction");
+        })
+        .await;
+        transaction.abort().await.expect("rolled back");
+        assert!(is_there("first").await && !is_there("second").await, "it was rolled back");
+        crate::testing::drop_database(&app).await;
+    }
+
     #[tokio::test]
     async fn an_error_in_a_transaction_says_that_the_work_can_be_done_again() {
         let Some((app, _root)) = crate::testing::app_on_store_with("db_error", &[]).await else { return };

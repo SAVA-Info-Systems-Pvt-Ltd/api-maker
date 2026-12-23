@@ -11,6 +11,7 @@ use crate::engine::{Engine, catalog};
 use crate::error::{Outcome, Thrown};
 use crate::instance::context;
 use crate::instance::hooks::{Coded, Hooks};
+use crate::instance::statements;
 use crate::messages::message_with;
 use crate::request::{AmData, ApiRequest, Common};
 
@@ -55,12 +56,14 @@ pub(crate) fn request_of_table(
             api_settings: Arc::default(),
             api_access_type: am.api_access_type,
             is_caching_enabled: false,
-            cache_key: None,
+            making: None,
             request_time: am.request_time,
             request_id: am.request_id.clone(),
             auth: am.auth.clone(),
             db_query_execution_time_ms: 0,
             wrote: false,
+            rows: crate::instance::written::Rows::default(),
+            is_told: false,
             hooks: Hooks::default(),
             code: Coded::default(),
             functions: crate::functions::Place::of(am.functions.there()),
@@ -127,6 +130,11 @@ pub(super) async fn meta(app: &Arc<App>, request: &ApiRequest, am: &mut Common) 
         let kind = InstanceApi { kind: InstanceApiKind::GetAll, schema: false };
         let of_table = request_of_table(am, names, instance, Arc::clone(&engine), kind, None);
         reached(app, &of_table).await?;
+        statements::reads_structure(app, am, &of_table, &database).await;
+        // (The documents of a collection say what they hold : there is no catalog.)
+        if !engine.is_sql() {
+            statements::reads_rows(app, am, &of_table).await;
+        }
         let mut fields = engine.catalog().fields(app, &of_table, &database, &table).await?;
         for field in &mut fields {
             for name in catalog::NOT_ANSWERED {
@@ -183,6 +191,13 @@ pub(super) async fn plain(app: &Arc<App>, request: &ApiRequest, am: &mut Common)
     // What can change a database is never run twice : from here on the request is answered here.
     if engine.writes(&query) {
         am.wrote = true;
+    }
+    // Rows are read for an answer which can be kept.
+    if let Some(made_of) = crate::cache::noted_with(am).cloned()
+        && !statements::begins(app, &made_of, &of_table, &database, &query).await
+    {
+        // What does something is done each time : its answer is not kept.
+        am.making = None;
     }
     match engine.plain(app, &of_table, &database, &query).await {
         Ok(answer) => Ok(answer),

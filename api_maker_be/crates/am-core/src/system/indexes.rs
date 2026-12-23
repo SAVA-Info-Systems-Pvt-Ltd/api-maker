@@ -13,7 +13,7 @@ use crate::consts::{InstanceApi, InstanceApiKind, status};
 use crate::engine::Engine;
 use crate::engine::indexes::{self, Column, Index, Wanted};
 use crate::error::{Exception, Outcome, Thrown};
-use crate::instance::context;
+use crate::instance::{context, statements};
 use crate::request::{AmData, ApiRequest, Common};
 
 /// What happened to an index which was asked for (`EIndexApplyStatus`).
@@ -423,6 +423,7 @@ pub(super) async fn list(app: &Arc<App>, request: &ApiRequest, am: &mut Common) 
     let mut lists = Vec::with_capacity(requests.len());
     for request in &requests {
         let target = target(app, am, user, request).await?;
+        statements::reads_structure(app, am, &target.of_table, &target.database).await;
         let found = existing(app, &target).await?;
         lists.push(Bson::Array(found.iter().map(|index| Bson::Document(index.to_document())).collect()));
     }

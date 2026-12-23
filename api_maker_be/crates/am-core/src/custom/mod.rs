@@ -11,6 +11,7 @@ mod uploads;
 
 use std::sync::Arc;
 
+use am_meta::Is;
 use am_sandbox::Code;
 use am_value::js::value::{is_empty, is_truthy};
 use bson::{Bson, Document, doc};
@@ -82,13 +83,13 @@ pub async fn handle(app: &Arc<App>, request: ApiRequest) -> Handled {
     match run(app, request, For::Caller).await {
         Ran::Files(sending) => Handled::File(sending),
         Ran::Done(mut done) => {
-            let keep_under = done.cache_key.clone();
+            let making = done.making.take();
             done.admitted(app).await;
             match done.into_answer_as(app, wanted.as_deref()) {
                 Ok(answer) => {
                     // The answer is kept once it is on its way.
-                    if let Some(key) = keep_under {
-                        crate::instance::keep(app, key, &answer);
+                    if let Some(making) = making {
+                        crate::instance::keep(app, making, &answer);
                     }
                     Handled::Answer(answer)
                 }
@@ -142,7 +143,7 @@ fn run(app: &Arc<App>, mut request: ApiRequest, runs_for: For) -> BoxFuture<'_, 
             }
         };
         app.cycles.hold(&request.cycle_id());
-        let ran = match filled(app, &mut request, &code_hash).await {
+        let ran = match filled(app, &mut request, &code_hash, testing.as_ref()).await {
             Filled::NotDone(what) => {
                 unseen().await;
                 Ran::NotDone(what)
@@ -263,8 +264,13 @@ pub(crate) async fn find_api(
     path: &str,
     method: &str,
 ) -> Outcome<Option<(Arc<Document>, Document)>> {
-    let exact = doc! { "path": path, "requestMethod": method, "user": user_id, "active": true };
-    if let Some(api) = app.find_one(collection::CUSTOM_APIS, exact).await? {
+    let exact = [
+        ("active", Is::Flag(true)),
+        ("path", Is::Text(path)),
+        ("requestMethod", Is::Text(method)),
+        ("user", Is::Id(user_id)),
+    ];
+    if let Some(api) = app.find_one_by(collection::CUSTOM_APIS, &exact).await? {
         return Ok(Some((api, Document::new())));
     }
     let with_values = doc! { "user": user_id, "requestMethod": method, "active": true, "path": { "$regex": "/:" } };
@@ -283,7 +289,17 @@ async fn own_authorization(app: &App, request: &ApiRequest) -> bool {
     };
     let Ok(user_id) = user.get_object_id("_id") else { return false };
     let method = request.method.to_uppercase();
-    matches!(find_api(app, user_id, tail, &method).await, Ok(Some((api, _))) if api.get_bool("ownAuthorizationHeader").unwrap_or(false))
+    matches!(find_api(app, user_id, tail, &method).await, Ok(Some((api, _))) if has_own_authorization(&api))
+}
+
+/// Whether the `Authorization` header of an API is the caller's own (`ownAuthorizationHeader`).
+fn has_own_authorization(api: &Document) -> bool {
+    api.get_bool("ownAuthorizationHeader").unwrap_or(false)
+}
+
+/// Whether the API a call is of reads its `Authorization` header itself : it says who calls then.
+pub(crate) fn reads_own_authorization(am: &Common) -> bool {
+    am.api_category == ApiCategory::CustomApis && has_own_authorization(&am.api_settings)
 }
 
 /// The code the admin panel tests (`ICodeCacheFormat`) : its text, its category (`a`), and whether it runs on the
@@ -305,6 +321,23 @@ fn code_hash_of(request: &ApiRequest) -> Document {
         Some(Ok(Bson::Document(hash))) => hash,
         _ => Document::new(),
     }
+}
+
+/// Whether a request only tries something : a hook of a version alone, or code of the editor of the admin panel which is not the
+/// code of the API as it is saved. What it is answered is no answer of the API : it is kept for nobody, and none which is kept
+/// is given to who wants to see what his code does. (The code of the editor is sent with every test. When it is the saved one
+/// the test is a call like any other, and the panel shows whether its answer was a kept one.)
+fn only_tries(request: &ApiRequest, api: &Document, testing: Option<&Testing>) -> bool {
+    if request.header_is_true(header::TEST_HOOK) {
+        return true;
+    }
+    let Some(tried) = testing.filter(|testing| !testing.code.is_empty()) else { return false };
+    let is_as_saved = |said: Option<&String>, saved: Option<String>, when_none: &str| {
+        said.is_none_or(|said| saved.as_deref().unwrap_or(when_none).eq_ignore_ascii_case(said))
+    };
+    api.get_str("functionCode").ok() != Some(tried.code.as_str())
+        || !is_as_saved(tried.language.as_ref(), crate::code::language_of(api), "typescript")
+        || !is_as_saved(tried.runtime.as_ref(), crate::code::runtime_of(api), "")
 }
 
 /// The code kept under the hash (`getTestingCode`) : none without a hash. A hash whose code is not there any more
@@ -370,7 +403,7 @@ enum Filled {
 /// Finds out who sends the request, which API it is for and whether it may call it (`FillDataUtils.fillData`,
 /// for custom APIs).
 #[expect(clippy::too_many_lines, reason = "the steps of one check, in the order the errors of a request are found")]
-async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document) -> Filled {
+async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document, testing: Option<&Testing>) -> Filled {
     let early = |thrown: Thrown| Filled::Answered(Box::new(fill::early_answer(thrown)));
     // The `authorization` header is the one of the admin panel.
     if let Err(refused) = fill::admin_panel(app, request).await {
@@ -476,7 +509,7 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document) 
     } else {
         api.get_str("apiAccessType").ok().and_then(AccessType::parse).unwrap_or(AccessType::Token)
     };
-    let keeps_answers = truthy("enableCaching");
+    let keeps_answers = truthy("enableCaching") && !only_tries(request, &api, testing);
     if keeps_answers && let Some(what) = app.answers.unavailable() {
         return Filled::NotDone(what);
     }
@@ -485,11 +518,9 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document) 
     let sent_event = if testing_path {
         Ok(None)
     } else {
-        app.find_one(
-            collection::WEB_SOCKET_EVENTS,
-            doc! { "apiCategory": "CUSTOM_APIS", "customApiName": &name, "user": user_id },
-        )
-        .await
+        let of_api =
+            [("apiCategory", Is::Text("CUSTOM_APIS")), ("customApiName", Is::Text(&name)), ("user", Is::Id(user_id))];
+        app.find_one_by(collection::WEB_SOCKET_EVENTS, &of_api).await
     };
     // The clients of the web socket event of the API are told once it answered.
     let ws_event = match sent_event {
@@ -501,8 +532,9 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document) 
         }),
         Err(thrown) => return early(thrown),
     };
-    let triggers = doc! { "triggerOnApis.apiCategory": "CUSTOM_APIS", "triggerOnApis.customApiName": &name };
-    let triggers = match fill::needs_more_of(app, &user, triggers).await {
+    let triggers =
+        [("triggerOnApis.apiCategory", Is::Text("CUSTOM_APIS")), ("triggerOnApis.customApiName", Is::Text(&name))];
+    let triggers = match fill::needs_more_of(app, &user, &triggers).await {
         Ok(fill::Needed::Ready { events, .. }) => events,
         Ok(fill::Needed::NotDone(what)) => return Filled::NotDone(what),
         Err(thrown) => return early(thrown),
@@ -539,12 +571,14 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document) 
         api_settings: Arc::clone(&api),
         api_access_type: access_type,
         is_caching_enabled: keeps_answers,
-        cache_key: None,
+        making: None,
         request_time: request.request_time,
         request_id,
         auth: Document::new(),
         db_query_execution_time_ms: 0,
         wrote: false,
+        rows: crate::instance::written::Rows::default(),
+        is_told: false,
         hooks: Hooks::default(),
         code: Coded::default(),
         functions: crate::functions::Place::of(request.there.clone()),
@@ -567,18 +601,18 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document) 
             }
             // What was kept for this request is the answer, unless the caller wants it made anew.
             let kept_under = cache::custom_key(&am, request);
-            if cache::resets(request, false) {
-                app.answers.remove(&kept_under).await;
+            let above = am.internals.made_of.as_ref();
+            match app.answers.look_up_for(kept_under, cache::resets(request, false), false, above).await {
+                cache::Looked::Kept(kept) => {
+                    leave(app, &am);
+                    let mut done = Done::kept(kept, am.request_id.clone());
+                    done.events = Trigger::of(&am, || Some(hooks::request_info(request, &am)));
+                    done.ws = crate::ws::Tell::of(&am);
+                    done.log = crate::logs::begin(app, request, &am, None, false).await;
+                    return Filled::Answered(Box::new(done));
+                }
+                cache::Looked::Nothing(making) => am.making = Some(making),
             }
-            if let Some(kept) = app.answers.get(&kept_under).await {
-                leave(app, &am);
-                let mut done = Done::kept(kept, am.request_id.clone());
-                done.events = Trigger::of(&am, || Some(hooks::request_info(request, &am)));
-                done.ws = crate::ws::Tell::of(&am);
-                done.log = crate::logs::begin(app, request, &am, None, false).await;
-                return Filled::Answered(Box::new(done));
-            }
-            am.cache_key = Some(kept_under);
             Filled::Ready(am, api)
         }
         Ok(access::Checked::NotDone(what)) => {
@@ -597,7 +631,7 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document) 
                 request_id: Some(am.request_id.clone()),
                 code_exec_id: None,
                 kept: None,
-                cache_key: None,
+                making: None,
                 wrote: false,
                 by_code: ByCode::default(),
                 log,
@@ -959,10 +993,16 @@ async fn end(app: &Arc<App>, am: &mut Common, result: Result<Written, Box<Failur
     close(app, am).await;
     // The custom APIs whose kept answers depend on the calls of this one lose them before the answer goes out
     // (`resetCacheOfDependentsOnModification`) : also for a call which failed, its code may have run.
-    if let Some(user) = am.user_id()
-        && let Err(thrown) = after::drop_answers_depending_on(app, user, DependsOn::CustomApi, &am.api.name).await
-    {
-        tracing::error!(?thrown, api = %am.api.name, "what was kept and depends on a custom API could not be dropped");
+    if let Some(user) = am.user_id() {
+        let names = std::slice::from_ref(&am.api.name);
+        match after::answers_depending_on(app, user, DependsOn::CustomApi, names).await {
+            Ok(stale) => {
+                app.answers.drop_kept(&stale, cache::Change::Called).await;
+            }
+            Err(thrown) => {
+                tracing::error!(?thrown, api = %am.api.name, "what was kept and depends on a custom API could not be dropped");
+            }
+        }
     }
     let by_code = ByCode::of(&am.code.res);
     Done {
@@ -972,7 +1012,7 @@ async fn end(app: &Arc<App>, am: &mut Common, result: Result<Written, Box<Failur
         request_id: Some(am.request_id.clone()),
         code_exec_id: am.internals.code_exec_id.clone(),
         kept: None,
-        cache_key: am.cache_key.clone(),
+        making: am.making.take(),
         wrote: am.wrote || am.code.ran_code,
         by_code,
         log: None,

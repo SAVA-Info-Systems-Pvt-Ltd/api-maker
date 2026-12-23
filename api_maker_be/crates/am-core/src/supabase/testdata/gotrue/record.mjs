@@ -1,19 +1,22 @@
 // Records what Supabase Auth (GoTrue) answers, and what it sends to the hooks of a project, into `flows.json` :
 // `auth/flows_tests.rs` asks the engine the same and compares.
 //
-//   node record.mjs <docker network of the database> <its URL as supabase_auth_admin> <its URL as postgres>
+//   node record.mjs <docker network of the database> <its URL as supabase_auth_admin> <its URL as postgres> [name of a scenario]
+//
+// With a name, that scenario alone is recorded again (or added) ; the others stay as they were recorded.
 //
 // The database is Supabase's (`public.ecr.aws/supabase/postgres`), its URLs the ones of that network. For each scenario a GoTrue is started with its settings (`env`), asked the steps one after the other, and removed. A step may
-// hold `{{name}}` : `{{u}}` is seven digits of this run, the others were taken from an earlier step (`take`). What is
+// hold `{{name}}` : `{{u}}` is seven digits of this run, the others were taken from an earlier step (`take`). Its body goes as JSON, or as a form
+// (`form`) ; `headers` come besides. What is
 // new at every run (ids, times, codes, tokens) is written as its kind (`<uuid>`, `<time>`, `<code>`…).
 
 import { execFileSync } from 'node:child_process'
-import { createHash, createHmac } from 'node:crypto'
+import { createHash, createHmac, generateKeyPairSync } from 'node:crypto'
 import { createServer } from 'node:http'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-const [, , network, database, owner] = process.argv
+const [, , network, database, owner, only] = process.argv
 const image = 'public.ecr.aws/supabase/gotrue:v2.199.0'
 const postgres = 'public.ecr.aws/supabase/postgres:17.12.0.006'
 const PORT = 54188
@@ -258,6 +261,16 @@ CREATE OR REPLACE FUNCTION flows.claims(event jsonb) RETURNS jsonb LANGUAGE sql 
 CREATE OR REPLACE FUNCTION flows.members(event jsonb) RETURNS jsonb LANGUAGE sql AS $$
   SELECT CASE WHEN event->'user'->>'phone' <> '' OR event->'user'->>'email' LIKE '%@example.com' THEN '{}'::jsonb
     ELSE '{"error":{"http_code":403,"message":"Only people of example.com"}}'::jsonb END $$;
+CREATE OR REPLACE FUNCTION flows.refuses() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.raw_user_meta_data->>'stays' = 'yes' THEN RAISE EXCEPTION 'has work here'; END IF;
+    RETURN OLD;
+  END IF;
+  IF NEW.email LIKE 'raised%' OR NEW.raw_user_meta_data->>'raised' = 'yes' THEN RAISE EXCEPTION 'not with us'; END IF;
+  IF NEW.email LIKE 'coded%' THEN RAISE SQLSTATE 'PT403' USING MESSAGE = 'not here'; END IF;
+  IF NEW.email LIKE 'double%' THEN RAISE unique_violation USING MESSAGE = 'one is enough'; END IF;
+  RETURN NEW; END $$;
+CREATE OR REPLACE TRIGGER flows_refuses BEFORE INSERT OR UPDATE OR DELETE ON auth.users FOR EACH ROW EXECUTE FUNCTION flows.refuses();
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA flows TO supabase_auth_admin;`
 const inside = [
   scenario('functions of the database', [inDatabase('send_email', 'sent'), inDatabase('send_sms', 'refused'), inDatabase('custom_access_token', 'claims'), inDatabase('before_user_created', 'members')], [
@@ -308,7 +321,198 @@ const pkce = scenario('links of a flow of PKCE', [overHttp('send_email')], [
   post('a challenge without its method', '/otp', { email: 'pk{{u}}@example.com', code_challenge: CHALLENGE }),
   post('a method without a challenge', '/otp', { email: 'pk{{u}}@example.com', code_challenge_method: 's256' }),
 ])
-const scenarios = [codes, changes, one, answers, decisions, ...inside, pkce]
+
+// Auth as the OAuth server of a project : a program registers, a user says yes on the page of the project, the program
+// exchanges its code and renews its tokens.
+const CLIENT = 'https://client.example.com/callback'
+const APPLICATION = { redirect_uris: [CLIENT, 'http://localhost:33418/cb'], client_name: 'Sample client {{u}}', client_uri: 'https://client.example.com', token_endpoint_auth_method: 'none' }
+const register = (name, body, more = {}) => post(name, '/oauth/clients/register', body, { as: 'nobody', ...more })
+const authorize = (name, query, more = {}) => get(name, `/oauth/authorize?${new URLSearchParams({ client_id: '{{public}}', redirect_uri: CLIENT, response_type: 'code', scope: 'openid email profile phone', state: 'a b&c', code_challenge: CHALLENGE, code_challenge_method: 'S256', ...query }).toString().replaceAll('%7B', '{').replaceAll('%7D', '}')}`, { as: 'nobody', ...more })
+const REQUEST = { take: { request: 'location.authorization_id' } }
+const page = (name, more = {}) => get(name, '/oauth/authorizations/{{request}}', { as: 'pa', ...more })
+const decides = (name, action, more = {}) => post(name, '/oauth/authorizations/{{request}}/consent', { action }, { as: 'pa', ...more })
+const GO = { take: { back: 'body.redirect_url' } }
+const tokens = (name, form, more = {}) => ({ name, method: 'POST', path: '/oauth/token', form, as: 'nobody', ...more })
+const ofCode = { grant_type: 'authorization_code', code: '{{back.code}}', client_id: '{{public}}', redirect_uri: CLIENT, code_verifier: VERIFIER }
+const basic = (pair) => ({ headers: { authorization: `{{basic:${pair}}}` } })
+const oauth = scenario('the OAuth server of a project', [], [
+  get('where everything is', '/.well-known/openid-configuration', { as: 'nobody' }),
+  get('where everything is, for OAuth', '/.well-known/oauth-authorization-server', { as: 'nobody' }),
+  // The programs.
+  register('a program registers itself', APPLICATION, { take: { public: 'body.client_id' } }),
+  register('a program with a secret', { redirect_uris: [CLIENT], grant_types: ['authorization_code'] }, { take: { basic: 'body.client_id', basicsecret: 'body.client_secret' } }),
+  register('a program which sends its secret in the body', { redirect_uris: [CLIENT], token_endpoint_auth_method: 'client_secret_post', logo_uri: 'https://client.example.com/logo.png' }, { take: { posted: 'body.client_id', postedsecret: 'body.client_secret' } }),
+  register('a program without an address', { client_name: 'x' }),
+  register('a program with no address in its list', { redirect_uris: [] }),
+  register('a program with too many addresses', { redirect_uris: Array.from({ length: 11 }, (_, at) => `https://client.example.com/${at}`) }),
+  ...Object.entries({ 'no scheme': 'nowhere', 'no host': 'com.example.app:/cb', 'an address without TLS': 'http://client.example.com/cb', 'a script': 'javascript://x/alert(1)', 'a fragment': 'https://client.example.com/cb#x', 'nothing': '' })
+    .map(([name, uri]) => register(`an address of a program : ${name}`, { redirect_uris: [uri] })),
+  register('an address of an app', { redirect_uris: ['cursor://anysphere.cursor-mcp/oauth/callback'], client_type: 'public' }),
+  register('a grant there is not', { redirect_uris: [CLIENT], grant_types: ['client_credentials'] }),
+  register('a way to prove who it is there is not', { redirect_uris: [CLIENT], token_endpoint_auth_method: 'private_key_jwt' }),
+  register('a kind of program there is not', { redirect_uris: [CLIENT], client_type: 'other' }),
+  register('a kind which is not its way', { redirect_uris: [CLIENT], client_type: 'public', token_endpoint_auth_method: 'client_secret_post' }),
+  register('a site which is no address', { redirect_uris: [CLIENT], client_uri: 'nowhere' }),
+  register('a logo which is no address', { redirect_uris: [CLIENT], logo_uri: 'nowhere' }),
+  register('addresses which are no list', { redirect_uris: CLIENT }),
+  register('a name which is too long', { redirect_uris: [CLIENT], client_name: 'x'.repeat(1025) }),
+  // The user.
+  post('the admin makes a user', '/admin/users', { email: 'oa{{u}}@example.com', phone: '1559{{u}}', password: PASSWORD, email_confirm: true, user_metadata: { name: 'Ann', avatar_url: 'https://client.example.com/a.png', username: 'ann' } }, { as: 'service', take: { userid: 'body.id' } }),
+  post('the admin makes another user', '/admin/users', { email: 'ob{{u}}@example.com', password: PASSWORD, email_confirm: true }, { as: 'service' }),
+  post('the user signs in', '/token?grant_type=password', { email: 'oa{{u}}@example.com', password: PASSWORD }, { take: { pa: 'body.access_token', ofuser: 'body.refresh_token' } }),
+  post('the other user signs in', '/token?grant_type=password', { email: 'ob{{u}}@example.com', password: PASSWORD }, session('pb')),
+  // The request.
+  authorize('a request without a program', { client_id: '' }),
+  authorize('a request without an address', { redirect_uri: '' }),
+  authorize('a request of a program which is none', { client_id: 'nobody' }),
+  authorize('a request of a program nobody knows', { client_id: '11111111-1111-4111-8111-111111111111' }),
+  authorize('a request to another address', { redirect_uri: 'https://elsewhere.example.com/cb' }),
+  authorize('a request for a token', { response_type: 'token' }),
+  authorize('a request for a scope there is not', { scope: 'openid admin' }),
+  authorize('a request without a challenge', { code_challenge: '' }),
+  authorize('a request without the method of its challenge', { code_challenge_method: '' }),
+  authorize('a request with a method there is not', { code_challenge_method: 'md5' }),
+  authorize('a request with a short challenge', { code_challenge: 'short' }),
+  authorize('a request for a resource which is no address', { resource: 'nowhere' }),
+  authorize('a request for a resource with a query', { resource: 'https://client.example.com/?a=1' }),
+  authorize('a request for a resource with a fragment', { resource: 'https://client.example.com/#a' }),
+  authorize('a request', { nonce: 'n-0', resource: 'https://client.example.com/mcp' }, REQUEST),
+  // The page.
+  page('the page without a user', { as: undefined }),
+  page('the page with no token', { as: 'nobody' }),
+  page('the page from another site', { headers: { origin: 'https://elsewhere.example.com' } }),
+  page('the page from another port of this machine', { headers: { origin: 'http://localhost:5999' } }),
+  page('the page of the user again'),
+  page('the page of another user', { as: 'pb' }),
+  get('the page of no request', '/oauth/authorizations/abcdefghijklmnopqrstuvwxyz234567', { as: 'pa' }),
+  decides('the other user says yes', 'approve', { as: 'pb' }),
+  decides('the user says something else', 'maybe'),
+  decides('yes from another site', 'approve', { headers: { origin: 'https://elsewhere.example.com' } }),
+  decides('the user says yes', 'approve', GO),
+  decides('the user says yes again', 'approve'),
+  page('the page of a request which was answered'),
+  // The tokens.
+  tokens('a code with another verifier', { ...ofCode, code_verifier: 'another-verifier-of-the-sample-not-real-0123456789' }),
+  tokens('a code without its verifier', { ...ofCode, code_verifier: '' }),
+  tokens('a code with another address', { ...ofCode, redirect_uri: 'http://localhost:33418/cb' }),
+  tokens('a code which is none', { ...ofCode, code: 'nope' }),
+  tokens('no code', { ...ofCode, code: '' }),
+  tokens('no grant', { ...ofCode, grant_type: '' }),
+  tokens('a grant there is not', { ...ofCode, grant_type: 'password' }),
+  tokens('no program', { ...ofCode, client_id: '' }),
+  tokens('a program which is none', { ...ofCode, client_id: 'nobody' }),
+  tokens('a program nobody knows', { ...ofCode, client_id: '11111111-1111-4111-8111-111111111111' }),
+  tokens('a public program with a secret', { ...ofCode, client_secret: 'x' }),
+  tokens('a program without its secret', { ...ofCode, client_id: '{{basic}}' }),
+  tokens('a program with a wrong secret', ofCode, basic('basic:u')),
+  tokens('a program which proves itself another way', { ...ofCode, client_id: '{{basic}}', client_secret: '{{basicsecret}}' }),
+  tokens('the code of another program', ofCode, basic('basic:basicsecret')),
+  post('the code for another resource', '/oauth/token', { ...ofCode, resource: 'https://client.example.com/other' }, { as: 'nobody' }),
+  tokens('the code', ofCode, { take: { program: 'body.access_token', refresh: 'body.refresh_token', id: 'body.id_token' } }),
+  tokens('the code again', ofCode),
+  get('what the token says', '/oauth/userinfo', { as: 'program', bare: true }),
+  get('what a token of the user says', '/oauth/userinfo', { as: 'pa', bare: true }),
+  get('no token says nothing', '/oauth/userinfo', { as: 'nobody' }),
+  get('the program reads the user', '/user', { as: 'program' }),
+  put('the program changes the user', { data: { a: 1 } }, 'program'),
+  post('the program signs the user out', '/logout', {}, { as: 'program' }),
+  get('the program lists what the user allowed', '/user/oauth/grants', { as: 'program' }),
+  tokens('new tokens', { grant_type: 'refresh_token', refresh_token: '{{refresh}}', client_id: '{{public}}' }, { take: { refresh: 'body.refresh_token' } }),
+  tokens('new tokens without the old one', { grant_type: 'refresh_token', client_id: '{{public}}' }),
+  tokens('new tokens for a token there is not', { grant_type: 'refresh_token', refresh_token: 'nothere', client_id: '{{public}}' }),
+  tokens('new tokens of another program', { grant_type: 'refresh_token', refresh_token: '{{refresh}}', client_id: '{{posted}}', client_secret: '{{postedsecret}}' }),
+  tokens('new tokens for a grant the program has not', { grant_type: 'refresh_token', refresh_token: '{{refresh}}' }, basic('basic:basicsecret')),
+  post('the user renews the tokens of the program', '/token?grant_type=refresh_token', { refresh_token: '{{refresh}}' }),
+  tokens('the program renews the tokens of the user', { grant_type: 'refresh_token', refresh_token: '{{ofuser}}', client_id: '{{public}}' }),
+  // The same program again.
+  authorize('the same program again', { scope: 'email' }, REQUEST),
+  page('the page goes on at once', GO),
+  tokens('its code', { ...ofCode, client_id: '{{public}}' }),
+  authorize('the same program for more', { scope: 'email offline_access', state: '' }, REQUEST),
+  page('the user is asked again'),
+  decides('the user says no', 'deny', GO),
+  authorize('a program with a secret asks', { client_id: '{{basic}}', scope: '', state: '' }, REQUEST),
+  page('its page'),
+  decides('the user says yes to it', 'approve', GO),
+  tokens('its code with its secret', { ...ofCode, client_id: '' }, basic('basic:basicsecret')),
+  authorize('a program asks which sends its secret in the body', { client_id: '{{posted}}', scope: 'openid', code_challenge: VERIFIER, code_challenge_method: 'plain' }, REQUEST),
+  page('the page of that one'),
+  decides('the user says yes to that one', 'approve', GO),
+  post('its code as JSON', '/oauth/token', { ...ofCode, client_id: '{{posted}}', client_secret: '{{postedsecret}}' }, { as: 'nobody' }),
+  // What the user allowed.
+  get('what the user allowed', '/user/oauth/grants', { as: 'pa' }),
+  { name: 'the user takes nothing back', method: 'DELETE', path: '/user/oauth/grants', as: 'pa' },
+  { name: 'the user takes it back from nobody', method: 'DELETE', path: '/user/oauth/grants?client_id=nobody', as: 'pa' },
+  { name: 'the user takes it back', method: 'DELETE', path: '/user/oauth/grants?client_id={{public}}', as: 'pa' },
+  { name: 'the user takes it back again', method: 'DELETE', path: '/user/oauth/grants?client_id={{public}}', as: 'pa' },
+  get('the token of the program after it', '/oauth/userinfo', { as: 'program', bare: true }),
+  tokens('new tokens after it', { grant_type: 'refresh_token', refresh_token: '{{refresh}}', client_id: '{{public}}' }),
+  // The admin.
+  get('the admin lists programs as a user', '/admin/oauth/clients', { as: 'pa' }),
+  post('the admin registers a program', '/admin/oauth/clients', { redirect_uris: [CLIENT], client_name: 'Of the admin' }, { as: 'service', take: { made: 'body.client_id' } }),
+  get('the admin reads it', '/admin/oauth/clients/{{made}}', { as: 'service' }),
+  { name: 'the admin changes nothing of it', method: 'PUT', path: '/admin/oauth/clients/{{made}}', body: {}, as: 'service' },
+  { name: 'the admin changes it', method: 'PUT', path: '/admin/oauth/clients/{{made}}', body: { client_name: 'Another name', redirect_uris: ['https://client.example.com/new'], token_endpoint_auth_method: 'client_secret_post' }, as: 'service' },
+  { name: 'the admin makes it prove nothing', method: 'PUT', path: '/admin/oauth/clients/{{made}}', body: { token_endpoint_auth_method: 'none' }, as: 'service' },
+  { name: 'the admin gives it no address', method: 'PUT', path: '/admin/oauth/clients/{{made}}', body: { redirect_uris: [] }, as: 'service' },
+  post('the admin gives it another secret', '/admin/oauth/clients/{{made}}/regenerate_secret', {}, { as: 'service' }),
+  post('another secret for a program without one', '/admin/oauth/clients/{{public}}/regenerate_secret', {}, { as: 'service' }),
+  { name: 'the admin removes it', method: 'DELETE', path: '/admin/oauth/clients/{{made}}', as: 'service' },
+  get('the admin reads it once it went', '/admin/oauth/clients/{{made}}', { as: 'service' }),
+  get('the admin reads a program which is none', '/admin/oauth/clients/nobody', { as: 'service' }),
+  // Somebody who is banned.
+  { name: 'the admin bans the user', method: 'PUT', path: '/admin/users/{{userid}}', body: { ban_duration: '24h' }, as: 'service' },
+  get('a banned user', '/user', { as: 'pa' }),
+], {
+  GOTRUE_OAUTH_SERVER_ENABLED: 'true', GOTRUE_OAUTH_SERVER_ALLOW_DYNAMIC_REGISTRATION: 'true', GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH: '/#/oauth/consent',
+  GOTRUE_JWT_KEYS: signingKeys(), GOTRUE_JWT_VALID_METHODS: 'HS256,ES256',
+}, `${CONFIG}\n[auth.oauth_server]\nenabled = true\nallow_dynamic_registration = true\nauthorization_url_path = "/#/oauth/consent"\n`)
+const closed = scenario('an OAuth server which is off', [], [
+  get('where everything is', '/.well-known/openid-configuration', { as: 'nobody' }),
+  get('where everything is, for OAuth', '/.well-known/oauth-authorization-server', { as: 'nobody' }),
+  register('a program registers itself', APPLICATION),
+  get('the admin lists programs', '/admin/oauth/clients', { as: 'service' }),
+])
+const invited = scenario('an OAuth server whose programs an admin registers', [], [
+  get('where everything is', '/.well-known/openid-configuration', { as: 'nobody' }),
+  register('a program registers itself', APPLICATION),
+], { GOTRUE_OAUTH_SERVER_ENABLED: 'true' }, `${CONFIG}\n[auth.oauth_server]\nenabled = true\n`)
+// A project which asks nobody to confirm an address, and whose database refuses some people (`flows.refuses`).
+const withPassword = (name, email, more) => post(name, '/token?grant_type=password', { email, password: PASSWORD }, more)
+const refusing = scenario('no confirmation, and a database which refuses', [], [
+  post('sign up', '/signup', { email: 'ac{{u}}@example.com', password: PASSWORD, data: { first_name: 'Ann' } }, { take: { ann: 'body.access_token', renew: 'body.refresh_token', annid: 'body.user.id' } }),
+  get('the user', '/user', { as: 'ann' }),
+  withPassword('sign in', 'ac{{u}}@example.com'),
+  put('another address', { email: 'ad{{u}}@example.com' }, 'ann'),
+  put('what the database refuses', { data: { raised: 'yes' } }, 'ann'),
+  ...['raised', 'coded', 'double'].flatMap((who) => [
+    post(`sign up, ${who}`, '/signup', { email: `${who}{{u}}@example.com`, password: PASSWORD }),
+    post(`the admin makes a user, ${who}`, '/admin/users', { email: `${who}{{u}}@example.com`, password: PASSWORD, email_confirm: true }, { as: 'service' }),
+    post(`a code for somebody new, ${who}`, '/otp', { email: `${who}{{u}}@example.com` }),
+    post(`an invitation, ${who}`, '/invite', { email: `${who}{{u}}@example.com` }, { as: 'service' }),
+    post(`a link, ${who}`, '/admin/generate_link', { type: 'signup', email: `${who}{{u}}@example.com`, password: PASSWORD }, { as: 'service' }),
+  ]),
+  { name: 'the admin changes what the database refuses', method: 'PUT', path: '/admin/users/{{annid}}', body: { user_metadata: { raised: 'yes' } }, as: 'service' },
+  { name: 'the admin says the user stays', method: 'PUT', path: '/admin/users/{{annid}}', body: { user_metadata: { stays: 'yes' } }, as: 'service' },
+  { name: 'the admin removes a user who stays', method: 'DELETE', path: '/admin/users/{{annid}}', as: 'service' },
+  { name: 'the admin bans the user', method: 'PUT', path: '/admin/users/{{annid}}', body: { ban_duration: '24h', user_metadata: { stays: 'no' } }, as: 'service' },
+  post('a banned user renews', '/token?grant_type=refresh_token', { refresh_token: '{{renew}}' }),
+  withPassword('a banned user signs in', 'ad{{u}}@example.com'),
+  { name: 'the admin removes the user', method: 'DELETE', path: '/admin/users/{{annid}}', as: 'service' },
+  { name: 'the admin removes the user again', method: 'DELETE', path: '/admin/users/{{annid}}', as: 'service' },
+], { GOTRUE_MAILER_AUTOCONFIRM: 'true' }, CONFIG.replace('enable_confirmations = true', 'enable_confirmations = false'))
+/** ID tokens are signed with a key of P-256 only, as the CLI gives GoTrue one. */
+function signingKeys() {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const secret = Buffer.from(JWT_SECRET).toString('base64url')
+  return JSON.stringify([
+    { ...privateKey.export({ format: 'jwk' }), kid: 'sample', alg: 'ES256', use: 'sig', key_ops: ['sign', 'verify'] },
+    { kty: 'oct', k: secret, kid: 'older', alg: 'HS256', use: 'sig', key_ops: ['verify'] },
+  ])
+}
+const every = [codes, changes, one, answers, decisions, ...inside, pkce, oauth, closed, invited, refusing]
+const scenarios = every.filter((scenario) => !only || scenario.name === only)
+if (!scenarios.length) throw new Error(`no scenario is named ${only}`)
 
 // The hooks : each call is kept, and answered as the step says.
 let heard = []
@@ -333,9 +537,15 @@ function key(role) {
   return `${head}.${createHmac('sha256', JWT_SECRET).update(head).digest('base64url')}`
 }
 
-const filled = (value, kept) => JSON.parse(JSON.stringify(value).replace(/\{\{(\w+)\}\}/g, (_, name) => {
-  if (!(name in kept)) throw new Error(`nothing was taken as ${name}`)
-  return kept[name]
+// `{{back.code}}` is a value of the query of an address which was taken, `{{basic:id:secret}}` the header of two names.
+const filled = (value, kept) => JSON.parse(JSON.stringify(value).replace(/\{\{([\w.:]+)\}\}/g, (_, said) => {
+  const taken = (name) => {
+    if (!(name in kept)) throw new Error(`nothing was taken as ${name}`)
+    return kept[name]
+  }
+  if (said.startsWith('basic:')) return `Basic ${Buffer.from(said.slice(6).split(':').map(taken).join(':')).toString('base64')}`
+  const [name, part] = said.split('.')
+  return part ? new URL(taken(name)).searchParams.get(part) : taken(name)
 }))
 
 /** The code of an authenticator app for a secret, now (RFC 6238). */
@@ -356,9 +566,9 @@ function kind(value, name, u) {
   if (value && typeof value === 'object') {
     return Object.fromEntries(Object.entries(value).filter(([name]) => name !== 'message_id').map(([name, one]) => [name, kind(one, name, u)]))
   }
-  if (typeof value === 'number') return ['iat', 'exp', 'expires_at', 'timestamp'].includes(name) ? '<number>' : value
+  if (typeof value === 'number') return ['iat', 'exp', 'expires_at', 'timestamp', 'auth_time', 'updated_at'].includes(name) ? '<number>' : value
   if (typeof value !== 'string' || value === '') return value
-  if (name === 'access_token' || name === 'refresh_token') return `<${name}>`
+  if (['access_token', 'refresh_token', 'id_token', 'client_secret', 'authorization_id'].includes(name)) return `<${name}>`
   if (['ip_address', 'qr_code', 'secret', 'uri'].includes(name)) return `<${name}>`
   if (['token', 'token_new', 'otp', 'email_otp'].includes(name) && /^\d{6}$/.test(value)) return '<code>'
   if (['token_hash', 'token_hash_new', 'hashed_token'].includes(name)) return value.startsWith('pkce_') ? 'pkce_<hash>' : '<hash>'
@@ -368,6 +578,7 @@ function kind(value, name, u) {
     .replace(/(access_token|refresh_token|expires_at)=[^&]+/g, '$1=<$1>')
     .replace(/token=(pkce_)?[0-9a-f]{56}/, 'token=$1<hash>')
     .replace(/([?&]code=)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/, '$1<uuid>')
+    .replace(/authorization_id=[a-z2-7]{32}/, 'authorization_id=<authorization_id>')
     .replace(/after \d+ seconds/, 'after <n> seconds')
     .replaceAll(`http://127.0.0.1:${HOOKS}/`, 'http://{{hooks}}/')
     .replaceAll(`http://host.docker.internal:${HOOKS}/`, 'http://{{hooks}}/')
@@ -402,10 +613,12 @@ for (const one of scenarios) {
     heard = []
     says = step.hooks ?? {}
     if (kept.secret) kept.totp = totp(kept.secret)
-    const { method, path, body } = filled({ method: step.method, path: step.path, body: step.body ?? null }, kept)
+    const { method, path, body, form, more } = filled({ method: step.method, path: step.path, body: step.body ?? null, form: step.form ?? null, more: step.headers ?? {} }, kept)
     const headers = { 'content-type': 'application/json', 'x-supabase-api-version': '2024-01-01' }
+    if (form) headers['content-type'] = 'application/x-www-form-urlencoded'
     if (step.as !== 'nobody') headers.authorization = `Bearer ${kept[step.as ?? 'anon']}`
-    const reply = await fetch(`http://127.0.0.1:${PORT}${path}`, { method, headers, redirect: 'manual', body: body ? JSON.stringify(body) : undefined })
+    Object.assign(headers, more)
+    const reply = await fetch(`http://127.0.0.1:${PORT}${path}`, { method, headers, redirect: 'manual', body: form ? new URLSearchParams(form).toString() : body ? JSON.stringify(body) : undefined })
     const text = await reply.text()
     const said = text.startsWith('{') || text.startsWith('[') ? JSON.parse(text) : null
     // A call GoTrue gave up on may still be on its way.
@@ -413,20 +626,33 @@ for (const one of scenarios) {
     const seen = Object.fromEntries(heard.map((call) => [call.name, call.body]))
     // The values of the address it sends the browser to (`location.code`).
     const location = reply.headers.get('location')
-    const sentTo = location ? Object.fromEntries(new URL(location, 'http://x').searchParams) : {}
+    const sentTo = Object.fromEntries(new URLSearchParams((location ?? '').split('?')[1]?.split('#')[0] ?? ''))
     for (const [name, where] of Object.entries(step.take ?? {})) {
       kept[name] = at({ body: said, location: sentTo, ...seen }, where)
       if (!kept[name]) throw new Error(`${one.name}, ${step.name} : no ${where} in ${text} ${JSON.stringify(heard)}`)
     }
     const answer = { status: reply.status, code: reply.headers.get('x-sb-error-code'), location: kind(reply.headers.get('location'), '', u), body: kind(said, '', u) }
+    // What the tokens of a program claim.
+    if (step.form && reply.status === 200) {
+      const claims = (token) => kind(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()), '', u)
+      answer.claims = Object.fromEntries(['access_token', 'id_token'].filter((name) => said[name]).map((name) => [name, claims(said[name])]))
+    }
     steps.push({ ...step, answer, heard: heard.map((call) => ({ name: call.name, body: kind(call.body, '', u) })) })
     console.log(`${one.name} / ${step.name} : ${reply.status} ${answer.code ?? ''} ${heard.map((call) => call.name)}`)
   }
   recorded.push({ name: one.name, config: one.config, steps })
 }
 docker('rm', '-f', NAME)
+// The scenarios which were not asked again stay as they are.
+const file = fileURLToPath(new URL('flows.json', import.meta.url))
+if (only) {
+  const before = JSON.parse(readFileSync(file, 'utf8')).scenarios
+  const at = before.findIndex((one) => one.name === only)
+  before.splice(at < 0 ? before.length : at, at < 0 ? 0 : 1, ...recorded.splice(0))
+  recorded.push(...before)
+}
 // A step is a line.
 const line = (value) => JSON.stringify(value)
 const written = recorded.map((one) => `  { "name": ${line(one.name)}, "config": ${line(one.config)}, "steps": [\n${one.steps.map((step) => `    ${line(step)}`).join(',\n')}\n  ] }`)
-writeFileSync(fileURLToPath(new URL('flows.json', import.meta.url)), `{\n"gotrue": ${line(image.split(':').pop())},\n"sql": ${line(SQL)},\n"scenarios": [\n${written.join(',\n')}\n]\n}\n`)
+writeFileSync(file, `{\n"gotrue": ${line(image.split(':').pop())},\n"sql": ${line(SQL)},\n"scenarios": [\n${written.join(',\n')}\n]\n}\n`)
 process.exit(0)

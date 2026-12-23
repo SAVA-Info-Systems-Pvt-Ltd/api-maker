@@ -244,3 +244,52 @@
 {"name":"csv embed","headers":[["content-range","0-1/*"],["content-location","/projects?limit=2&order=id&select=id%2Cclients%28name%29"],["content-type","text/csv; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
 {"name":"quantified null embed or","headers":[["content-range","0-1/*"],["content-location","/projects?or=%28clients.is.null%2Cname.eq.Rocket%29&order=id&select=name%2Cclients%28name%29"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
 {"name":"not and null embed","headers":[["content-range","0-2/*"],["content-location","/projects?not.and=%28clients.is.null%2Cname.eq.Idle%29&order=id&select=name%2Cclients%28name%29"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns","headers":[["content-range","0-5/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns by post","headers":[["content-range","0-2/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns select","headers":[["content-range","0-5/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns alias cast","headers":[["content-range","0-5/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns filter","headers":[["content-range","0-0/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns or","headers":[["content-range","0-4/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns order","headers":[["content-range","0-5/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns limit count","headers":[["content-range","1-2/6"],["preference-applied","count=exact"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns none","headers":[["content-range","*/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns none counted","headers":[["content-range","*/0"],["preference-applied","count=exact"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns one of many","headers":[["content-type","application/json; charset=utf-8"],["proxy-status","PostgREST; error=PGRST116"]]}
+{"name":"rpc columns one","headers":[["content-range","0-0/*"],["content-type","application/vnd.pgrst.object+json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns as csv","headers":[["content-range","0-5/*"],["content-type","text/csv; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc columns unknown column","headers":[["content-type","application/json; charset=utf-8"],["proxy-status","PostgREST; error=42703"]]}
+{"name":"rpc columns unknown filter","headers":[["content-type","application/json; charset=utf-8"],["proxy-status","PostgREST; error=42703"]]}
+{"name":"rpc columns aggregate","headers":[["content-range","0-1/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc one column","headers":[["content-range","0-1/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc one column by post","headers":[["content-range","0-1/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc one column order","headers":[["content-range","0-1/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc out arguments","headers":[["content-range","0-0/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc out arguments by post","headers":[["content-range","0-0/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc out arguments select","headers":[["content-range","0-0/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc out arguments one","headers":[["content-range","0-0/*"],["content-type","application/vnd.pgrst.object+json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc out arguments nothing","headers":[["content-range","0-0/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc one out argument","headers":[["content-range","0-0/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc inout argument","headers":[["content-range","0-0/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc inout argument by get","headers":[["content-range","0-0/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc set of out arguments","headers":[["content-range","0-2/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc a row in a column","headers":[["content-range","0-1/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc a value of a row in a column","headers":[["content-range","0-1/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"rpc a record","headers":[["content-range","0-0/*"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"filters as a list","headers":[["content-range","0-1/*"],["content-location","/projects?id%5B0%5D=gte.1&id%5B1%5D=lte.2&order=id&select=id"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"filters as a list without places","headers":[["content-range","0-0/*"],["content-location","/projects?id%5B%5D=eq.3&select=id"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"filters as a list of an embedded table","headers":[["content-range","0-3/*"],["content-location","/projects?order=id&select=id%2Ctasks%28id%29&tasks.id%5B0%5D=gte.1&tasks.id%5B1%5D=lte.2"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"a name and more","headers":[["content-range","0-0/*"],["content-location","/projects?id%21x=eq.1&select=id"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"no name","headers":[["content-type","application/json; charset=utf-8"],["proxy-status","PostgREST; error=PGRST100"]]}
+{"name":"no name after a point","headers":[["content-type","application/json; charset=utf-8"],["proxy-status","PostgREST; error=PGRST100"]]}
+{"name":"a tree with a list","headers":[["content-type","application/json; charset=utf-8"],["proxy-status","PostgREST; error=PGRST100"]]}
+{"name":"a tree with no name","headers":[["content-type","application/json; charset=utf-8"],["proxy-status","PostgREST; error=PGRST100"]]}
+{"name":"a tree in a tree with a list","headers":[["content-type","application/json; charset=utf-8"],["proxy-status","PostgREST; error=PGRST100"]]}
+{"name":"array item","headers":[["content-range","0-2/*"],["content-location","/boxes?order=id&select=id%2Csizes-%3E0%2Clast%3Awords-%3E%3E1"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"row value","headers":[["content-range","0-2/*"],["content-location","/boxes?order=id&select=id%2Cowner-%3E%3Ename"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"array item filter","headers":[["content-range","0-0/*"],["content-location","/boxes?select=id&sizes-%3E0=eq.3"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"row value filter","headers":[["content-range","0-0/*"],["content-location","/boxes?owner-%3E%3Ename=eq.Globex&select=id"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"row value order","headers":[["content-range","0-2/*"],["content-location","/boxes?order=owner-%3E%3Ename.desc.nullslast&select=id"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"array and row","headers":[["content-range","0-2/*"],["content-location","/boxes?order=id&select=%2A"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"array item in or","headers":[["content-range","0-1/*"],["content-location","/boxes?or=%28sizes-%3E0.eq.7%2Cowner-%3E%3Ecountry.eq.IN%29&order=id&select=id"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"array item cast","headers":[["content-range","0-2/*"],["content-location","/boxes?order=id&select=id%2Cfirst%3Awords-%3E0%3A%3Atext"],["content-type","application/json; charset=utf-8"],["content-profile","shop"],["vary","Accept, Prefer, Range"]]}
+{"name":"array item of no column","headers":[["content-type","application/json; charset=utf-8"],["proxy-status","PostgREST; error=42703"]]}

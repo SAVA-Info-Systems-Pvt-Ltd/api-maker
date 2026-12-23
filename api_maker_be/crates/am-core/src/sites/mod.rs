@@ -29,6 +29,7 @@ pub mod code_samples;
 pub mod configuration;
 pub mod dashboards;
 pub mod defaults;
+pub(crate) mod definitions;
 pub mod deploy;
 pub mod engine_hooks;
 pub mod generic;
@@ -533,7 +534,7 @@ pub async fn panel(app: &Arc<App>, request: ApiRequest, panel: Panel) -> Handled
     let api_path = request.param("apiPath").unwrap_or_default().to_owned();
     let mut warnings: Vec<Document> = Vec::new();
     // Boxed : the future of every page of the panel together is 16 KB, which would be moved at every level.
-    let done = Box::pin(page(app, &request, panel, person.as_ref(), &asker, &api_path, &mut warnings)).await;
+    let done = crate::boxed(page(app, &request, panel, person.as_ref(), &asker, &api_path, &mut warnings)).await;
     answer_of(&request, panel, done, &warnings)
 }
 
@@ -633,6 +634,7 @@ enum Answered {
 }
 
 /// Does what a page of the admin panel asks, for an asker who was let through to the account of its path.
+#[am_boxed::boxed]
 async fn page(
     app: &Arc<App>,
     request: &ApiRequest,
@@ -648,13 +650,19 @@ async fn page(
         Panel::Security(name) => crate::security::routes::handle(app, request, name, api_path, person).await,
         Panel::Git(name) => crate::git::routes::handle(app, request, name, api_path).await,
         Panel::Ssr(name) => crate::ssr::routes::handle(app, request, name, api_path, person).await,
-        Panel::ProductTour(route) => Box::pin(crate::product_tour::handle(app, request, route, api_path, person)).await,
-        Panel::Appearance(route) => Box::pin(crate::appearance::handle(app, request, route, api_path, person)).await,
+        Panel::ProductTour(route) => {
+            crate::boxed(crate::product_tour::handle(app, request, route, api_path, person)).await
+        }
+        Panel::Appearance(route) => {
+            crate::boxed(crate::appearance::handle(app, request, route, api_path, person)).await
+        }
         Panel::DatabaseInstaller(route) => {
-            Box::pin(crate::db_installer::pages::handle(app, request, route, person)).await
+            crate::boxed(crate::db_installer::pages::handle(app, request, route, person)).await
         }
         Panel::EnvironmentSecrets => crate::env_secrets::pages::handle(app, api_path).await,
-        Panel::Supabase(route) => Box::pin(crate::supabase::pages::handle(app, request, route, api_path, person)).await,
+        Panel::Supabase(route) => {
+            crate::boxed(crate::supabase::pages::handle(app, request, route, api_path, person)).await
+        }
         Panel::Page(router::Page::Users(name)) => users::handle(app, request, name, person).await,
         Panel::Page(router::Page::Instances(name)) => {
             instances::handle(app, request, name, person, asker, warnings).await
@@ -737,27 +745,11 @@ pub(crate) fn id_of(value: Option<&Bson>) -> Option<ObjectId> {
 }
 
 /// Tells every process, this one too, that a collection was written.
+#[am_boxed::boxed]
 pub(crate) async fn written(app: &App, collection: &str) {
     app.meta.cache().invalidate(collection);
     crate::db::forget(collection);
     app.events.collection_written(collection).await;
-}
-
-/// The answers kept for the APIs of a table are dropped when its settings or hooks change
-/// (`resetRedisCacheOnSettingsCrud`) : the table is named by the document which was saved.
-pub(crate) async fn forget_answers_of_table(app: &App, saved: &Document, user: &Document) {
-    let Some(user_id) = id_of(user.get("_id")) else { return };
-    let text = |key: &str| saved.get_str(key).unwrap_or_default();
-    let parts = [
-        "AM:temp:user",
-        &user_id.to_hex(),
-        "instance-api",
-        text("instanceName"),
-        text("databaseName"),
-        text("collectionName"),
-    ];
-    let key = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(":");
-    app.answers.remove(&format!("{key}:*")).await;
 }
 
 /// A new id for a document which has none, as the Node.js backend makes them (a ULID) : the time, then chance.

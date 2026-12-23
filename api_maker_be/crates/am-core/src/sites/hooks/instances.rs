@@ -65,7 +65,7 @@ pub(crate) async fn post(app: &Arc<App>, call: &mut Call, answer: &mut Envelope)
     super::local_client::data_modified(app, call, answer).await
 }
 
-/// `modelDataChangePost` : the name everywhere, the connections, the kept answers.
+/// `modelDataChangePost` : the name everywhere, the connections.
 async fn changed(app: &App, call: &Call) -> Result<(), Thrown> {
     let Some(old) = call.old.clone() else { return Err(common::read_of_nothing("undefined", "name")) };
     let id = call.id.clone().map_or(Bson::Null, Bson::String);
@@ -78,14 +78,6 @@ async fn changed(app: &App, call: &Call) -> Result<(), Thrown> {
     let instance_id = new.get("_id").map(to_text).unwrap_or_default();
     app.events.pool_destroyed(&instance_id).await;
     app.meta.cache().pools_destroyed(&instance_id);
-    // Every answer kept for the instance.
-    let owner = common::js_text(old.get("user"));
-    let key = ["AM:temp:user", &owner, "instance-api", &old_name]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(":");
-    app.answers.remove(&format!("{key}:*")).await;
     Ok(())
 }
 

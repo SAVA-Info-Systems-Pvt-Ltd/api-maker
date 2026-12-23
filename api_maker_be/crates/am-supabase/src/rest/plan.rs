@@ -12,6 +12,8 @@
 //! Every name a request gives (a filter, an order, a range of an embedded table) has to be one of its `select` : one
 //! which is not is refused (`PGRST108`), never left out, for what it left out would be a filter of a `DELETE`.
 
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::build::{Statement, condition_sql, direction_sql, field_sql};
@@ -74,19 +76,36 @@ pub(super) struct Source {
     pub row: String,
     /// Its `FROM`.
     pub from: String,
+    /// Its columns which hold JSON.
+    pub json: BTreeSet<String>,
+}
+
+/// The columns of a table which hold JSON.
+fn json_columns(table: &Table) -> BTreeSet<String> {
+    table
+        .columns
+        .iter()
+        .filter(|column| matches!(column.data_type.as_str(), "json" | "jsonb"))
+        .map(|column| column.name.clone())
+        .collect()
 }
 
 impl Source {
     /// A table under its own name.
     pub(super) fn of_table(table: &Table) -> Self {
         let name = qualified(&table.schema, &table.name);
-        Self { reference: name.clone(), row: quote(&table.name), from: name }
+        Self { reference: name.clone(), row: quote(&table.name), from: name, json: json_columns(table) }
     }
 
-    /// Something which is read under a name (`pgrst_source AS "tasks"`).
-    pub(super) fn named(from: &str, alias: &str) -> Self {
+    /// Something which is read under a name (`pgrst_source AS "tasks"`), whose rows are of a table.
+    pub(super) fn named(from: &str, alias: &str, table: &Table) -> Self {
         let alias = quote(alias);
-        Self { reference: alias.clone(), row: alias.clone(), from: format!("{from} AS {alias}") }
+        Self {
+            reference: alias.clone(),
+            row: alias.clone(),
+            from: format!("{from} AS {alias}"),
+            json: json_columns(table),
+        }
     }
 }
 
@@ -273,22 +292,23 @@ impl<'a> Planner<'a> {
                     name: "*".to_owned(),
                     kind: Kind::Value { group: format!("{}.*", source.reference) },
                 }),
-                SelectItem::Star => given.extend(table.columns.iter().map(|column| {
-                    Given::value(field_sql(&source.reference, &Field::named(&column.name)), None, &column.name)
-                })),
+                SelectItem::Star => {
+                    given.extend(table.columns.iter().map(|column| {
+                        Given::value(field_sql(&source, &Field::named(&column.name)), None, &column.name)
+                    }));
+                }
                 // A column the table does not have is PostgreSQL's to say (`column tasks.nope does not exist`, 42703), as
                 // under PostgREST ; `count` alone is the number of rows the same way (`"tasks"."count"` is PostgreSQL's
                 // own way to write `count("tasks")` when no column has that name).
                 SelectItem::Column { field, alias, cast } => {
-                    let sql = field_sql(&source.reference, field);
+                    let sql = field_sql(&source, field);
                     let alias = alias.clone().or_else(|| field.json_name().map(str::to_owned));
                     let name = alias.clone().unwrap_or_else(|| field.name.clone());
                     let group = alias.as_ref().map_or_else(|| sql.clone(), |alias| quote(alias));
                     given.push(Given { sql: cast_sql(&sql, cast.as_ref()), alias, name, kind: Kind::Value { group } });
                 }
                 SelectItem::Aggregate { function, field, cast, answer_cast, alias } => {
-                    let value =
-                        field.as_ref().map(|field| cast_sql(&field_sql(&source.reference, field), cast.as_ref()));
+                    let value = field.as_ref().map(|field| cast_sql(&field_sql(&source, field), cast.as_ref()));
                     let name = alias.clone().unwrap_or_else(|| function.name().to_owned());
                     match kind {
                         Place::Root | Place::Embedded => {
@@ -491,13 +511,13 @@ impl<'a> Planner<'a> {
     fn conditions(&mut self, node: &Node, ties: &[String], counting: bool) -> Vec<String> {
         let mut conditions = ties.to_vec();
         for logic in &node.level.filters {
-            conditions.push(self.logic(&node.source.reference, &node.children, logic, counting));
+            conditions.push(self.logic(&node.source, &node.children, logic, counting));
         }
         conditions
     }
 
-    /// A filter as SQL on `reference`, whose embedded tables are `children`.
-    fn logic(&mut self, reference: &str, children: &[Child], logic: &Logic, counting: bool) -> String {
+    /// A filter as SQL on `source`, whose embedded tables are `children`.
+    fn logic(&mut self, source: &Source, children: &[Child], logic: &Logic, counting: bool) -> String {
         match logic {
             Logic::Condition(condition) => {
                 if let Some(child) = no_rows_of(children, condition) {
@@ -509,11 +529,11 @@ impl<'a> Planner<'a> {
                         format!("{} IS {not}DISTINCT FROM NULL", quote(&child.join))
                     };
                 }
-                condition_sql(&mut self.statement, reference, condition)
+                condition_sql(&mut self.statement, source, condition)
             }
             Logic::Tree { or, negated, items } => {
                 let parts: Vec<String> =
-                    items.iter().map(|item| self.logic(reference, children, item, counting)).collect();
+                    items.iter().map(|item| self.logic(source, children, item, counting)).collect();
                 let joined = if parts.is_empty() {
                     if *or { "FALSE".to_owned() } else { "TRUE".to_owned() }
                 } else {
@@ -524,11 +544,11 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// The filters of the table of a request, as SQL on `reference`, for a statement which is no read
-    /// (`DELETE FROM … WHERE`).
-    pub(super) fn filters(&mut self, reference: &str) -> Vec<String> {
+    /// The filters of the table of a request, as SQL on it, for a statement which is no read (`DELETE FROM … WHERE`).
+    pub(super) fn filters(&mut self, table: &Table) -> Vec<String> {
+        let source = Source::of_table(table);
         let level = self.root_level();
-        level.filters.iter().map(|logic| self.logic(reference, &[], logic, false)).collect()
+        level.filters.iter().map(|logic| self.logic(&source, &[], logic, false)).collect()
     }
 
     /// The `SELECT` which gives one row for each row of the table of a request, its range and its embedded tables aside.
@@ -596,8 +616,8 @@ fn order_of(
     order
         .iter()
         .map(|term| {
-            let reference = match &term.relation {
-                None => source.reference.clone(),
+            let source = match &term.relation {
+                None => Cow::Borrowed(source),
                 Some(relation) => {
                     let child = children
                         .iter()
@@ -606,10 +626,10 @@ fn order_of(
                     if !child.to_one {
                         return Err(ApiError::order_not_to_one(&table.name, relation));
                     }
-                    quote(&child.join)
+                    Cow::Owned(Source { reference: quote(&child.join), ..child.node.source.clone() })
                 }
             };
-            Ok((field_sql(&reference, &term.field), direction_sql(term)))
+            Ok((field_sql(&source, &term.field), direction_sql(term)))
         })
         .collect()
 }
@@ -629,7 +649,7 @@ fn joined(
             let between = qualified(&junction.schema, &junction.name);
             // Under its own name, unless the level above is the same table.
             let mut own = if foreign.oid == table.oid {
-                Source::named(&qualified(&foreign.schema, &foreign.name), &alias)
+                Source::named(&qualified(&foreign.schema, &foreign.name), &alias, foreign)
             } else {
                 Source::of_table(foreign)
             };
@@ -653,10 +673,10 @@ fn joined(
                 source.row,
                 qualified(&table.schema, &table.name)
             );
-            (Source::named(&from, &alias), Vec::new())
+            (Source::named(&from, &alias, foreign), Vec::new())
         }
         Cardinality::ManyToOne | Cardinality::OneToMany | Cardinality::OneToOne { .. } => {
-            let own = Source::named(&qualified(&foreign.schema, &foreign.name), &alias);
+            let own = Source::named(&qualified(&foreign.schema, &foreign.name), &alias, foreign);
             let ties = relationship
                 .columns
                 .iter()

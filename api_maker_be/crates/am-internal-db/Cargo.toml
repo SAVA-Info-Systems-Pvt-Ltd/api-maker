@@ -12,12 +12,14 @@ authors.workspace = true
 default = []
 # The embedded store : a SQLite file inside the process. Only the server enables it (crate api-maker-be) : the
 # libraries of the agents ask their server instead (the `Remote` backend).
-sqlite = ["dep:rusqlite", "dep:am-docdb", "dep:am-memory"]
+sqlite = ["dep:rusqlite", "dep:am-docdb", "dep:am-memory", "dep:am-version"]
 
 [dependencies]
 am-docdb = { workspace = true, optional = true }
 # What the threads of an embedded store give back when they have nothing to do.
 am-memory = { workspace = true, optional = true }
+# Who made an embedded store, said in the store itself.
+am-version = { workspace = true, optional = true }
 bson = { workspace = true }
 futures-util = { workspace = true }
 mongodb = { workspace = true }

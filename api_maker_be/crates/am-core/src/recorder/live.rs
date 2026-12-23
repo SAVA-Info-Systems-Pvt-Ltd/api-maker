@@ -667,13 +667,13 @@ async fn story_of_mysql(test: &str, kind: &str, server: &str) {
 #[tokio::test]
 async fn on_a_server_a_script_of_mysql_runs_again_and_again_and_makes_what_is_missing() {
     let Ok(server) = std::env::var("AM_TEST_MYSQL") else { return };
-    Box::pin(story_of_mysql("recorder_mysql_story", "MYSQL_DB", &server)).await;
+    crate::boxed(story_of_mysql("recorder_mysql_story", "MYSQL_DB", &server)).await;
 }
 
 #[tokio::test]
 async fn on_a_server_a_script_of_mariadb_runs_again_and_again_and_makes_what_is_missing() {
     let Ok(server) = std::env::var("AM_TEST_MARIADB") else { return };
-    Box::pin(story_of_mysql("recorder_maria_story", "MARIA_DB", &server)).await;
+    crate::boxed(story_of_mysql("recorder_maria_story", "MARIA_DB", &server)).await;
 }
 
 #[tokio::test]

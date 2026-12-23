@@ -13,6 +13,7 @@ pub mod functions;
 pub mod g_sys;
 pub mod graphql;
 pub mod importer;
+pub(crate) mod kept_answers;
 pub mod keys;
 pub mod machine;
 pub mod notices;
@@ -53,8 +54,15 @@ use am_supabase::rest::schema::SchemaCache;
 use crate::app::App;
 use crate::engine::postgres::{Pool, Pools};
 
-/// The most connections the endpoints open to the project's database.
-const MOST_CONNECTIONS: usize = 40;
+/// The most connections the endpoints open to the project's database : `[db] max_connections` of the settings, else 4 for
+/// each processor of this machine, 10 at least (what PostgREST opens) and 40 at most. Each one is a process of PostgreSQL :
+/// more of them than its processors can run hold memory and slow each other down, and what waits here waits in order.
+fn most_connections(set: Option<i64>, processors: usize) -> usize {
+    match set.and_then(|most| usize::try_from(most).ok()).filter(|most| *most > 0) {
+        Some(most) => most,
+        None => processors.saturating_mul(4).clamp(10, 40),
+    }
+}
 
 /// A request for one of the endpoints.
 #[derive(Debug, Clone)]
@@ -213,6 +221,8 @@ pub struct Context {
     cache: RwLock<Arc<SchemaCache>>,
     /// When the cache was last read.
     cache_read: parking_lot::Mutex<Option<std::time::Instant>>,
+    /// Where the APIs of the project's account find its database, whose answers a write makes old ([`kept_answers`]).
+    pub(crate) kept_answers: crate::app::Derived<kept_answers::Watched>,
     /// The mails Auth would have sent (the mail catcher, development).
     pub mailbox: auth::mail::Mailbox,
     /// The channels of Realtime.
@@ -295,6 +305,7 @@ impl Context {
             exposed,
             cache: RwLock::new(Arc::new(SchemaCache::default())),
             cache_read: parking_lot::Mutex::new(None),
+            kept_answers: crate::app::Derived::default(),
             mailbox: auth::mail::Mailbox::default(),
             realtime: realtime::Hub::default(),
             functions: Arc::default(),
@@ -377,7 +388,9 @@ impl Context {
     ///
     /// When the connection string is not one.
     pub fn pool(&self) -> Result<Arc<Pool>, ApiError> {
-        self.pools.get(&self.db_url, "postgres", MOST_CONNECTIONS).map_err(|thrown| {
+        let processors = std::thread::available_parallelism().map_or(2, std::num::NonZero::get);
+        let most = most_connections(self.project.number("db.max_connections"), processors);
+        self.pools.get(&self.db_url, "postgres", most).map_err(|thrown| {
             ApiError::new(503, "PGRST000", format!("The database can not be reached : {}", said(&thrown)))
         })
     }
@@ -494,15 +507,38 @@ impl Context {
         &self,
         steps: &[(&str, &[Option<String>])],
     ) -> Result<crate::engine::postgres::Rows, SqlError> {
-        let pool = self.pool().map_err(|error| SqlError::Unreachable(error.message))?;
-        let mut transaction = crate::engine::postgres::Transaction::open(pool, "BEGIN")
-            .await
-            .map_err(|thrown| SqlError::Unreachable(said(&thrown)))?;
-        match transaction.run(steps, true).await {
-            Ok(mut rows) => Ok(rows.pop().unwrap_or_default()),
-            Err(crate::engine::postgres::Failed::Statement(_, error)) => Err(SqlError::Server(error)),
-            Err(crate::engine::postgres::Failed::Other(thrown)) => Err(SqlError::Unreachable(said(&thrown))),
+        self.committed(steps).await.map(|mut rows| rows.pop().unwrap_or_default())
+    }
+
+    /// Runs statements in one transaction and commits it, and drops what was kept and is old by that : the rows of each.
+    #[am_boxed::boxed]
+    async fn committed(
+        &self,
+        steps: &[(&str, &[Option<String>])],
+    ) -> Result<Vec<crate::engine::postgres::Rows>, SqlError> {
+        use crate::engine::postgres::{Failed, Transaction};
+        let mut watch = kept_answers::watch(self, steps.iter().map(|(sql, _)| *sql).collect()).await;
+        let mut steps = steps.to_vec();
+        if let Some(watch) = &mut watch {
+            watch.around(&mut steps);
         }
+        let pool = self.pool().map_err(|error| SqlError::Unreachable(error.message))?;
+        let mut transaction =
+            Transaction::open(pool, "BEGIN").await.map_err(|thrown| SqlError::Unreachable(said(&thrown)))?;
+        let mut done = transaction.run(&steps, true).await;
+        if let Some(mut watch) = watch
+            && !matches!(done, Err(Failed::Statement(..)))
+        {
+            // (One whose connection failed can be done.)
+            if let Ok(rows) = &mut done {
+                watch.count(rows);
+            }
+            watch.tell(true).await;
+        }
+        done.map_err(|failed| match failed {
+            Failed::Statement(_, error) => SqlError::Server(error),
+            Failed::Other(thrown) => SqlError::Unreachable(said(&thrown)),
+        })
     }
 
     /// Runs a script of several statements as the connection's own role, in one transaction, as a migration runs : the
@@ -520,7 +556,12 @@ impl Context {
         let mut transaction = crate::engine::postgres::Transaction::open(pool, "BEGIN")
             .await
             .map_err(|thrown| SqlError::Unreachable(said(&thrown)))?;
-        match transaction.run(&steps, true).await {
+        let done = transaction.run(&steps, true).await;
+        if !matches!(done, Err(crate::engine::postgres::Failed::Statement(..))) {
+            // (A script changes tables.)
+            kept_answers::changed(self).await;
+        }
+        match done {
             Ok(_) => Ok(()),
             Err(crate::engine::postgres::Failed::Statement(_, error)) => Err(SqlError::Server(error)),
             Err(crate::engine::postgres::Failed::Other(thrown)) => Err(SqlError::Unreachable(said(&thrown))),
@@ -685,6 +726,7 @@ impl Holder {
 /// # Errors
 ///
 /// When the folder's settings or keys can not be read.
+#[am_boxed::boxed]
 pub async fn start(app: &Arc<App>, described: bool) -> Result<(), String> {
     let folder = app.settings.am.project.trim();
     if folder.is_empty() {
@@ -744,7 +786,7 @@ pub async fn start(app: &Arc<App>, described: bool) -> Result<(), String> {
         let token = context.local.token.clone();
         let socket = cfg!(unix).then(|| context.local.socket.clone());
         let mut described =
-            cli::engine_json(&context, std::process::id(), env!("CARGO_PKG_VERSION"), &token, socket.as_deref());
+            cli::engine_json(&context, std::process::id(), am_version::VERSION, &token, socket.as_deref());
         described["api"] = serde_json::Value::String(format!("http://127.0.0.1:{}", app.settings.am.port));
         if let Err(error) = cli::write_engine_json(&folder, &described) {
             tracing::warn!(%error, "the project's .run/engine.json could not be written : `attach` and `status` will not find this engine");
@@ -827,6 +869,8 @@ async fn attach_account(app: &Arc<App>, context: &Arc<Context>) {
         }
     }
     context.files.watch(app, user, admin);
+    // Whoever writes first is to know what the write makes old.
+    kept_answers::prepare(context).await;
     // The account is known : the feed of the database starts when something needs its changes now (the webhooks the
     // engine delivers, API Maker clients which wait for the WebSocket events of the tables). The events themselves
     // need nothing until a client registers for one ([`realtime::registered`]).
@@ -842,11 +886,12 @@ pub async fn handle_mail(app: &Arc<App>, asked: Asked) -> Option<Reply> {
 /// The path is one of the endpoints.
 #[must_use]
 pub fn is_endpoint(path: &str) -> bool {
+    let is_under =
+        |prefix: &&str| path.strip_prefix(*prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
     path == shadow::PATH
         || g_sys::is_path(path)
-        || ["/rest/v1", "/auth/v1", "/storage/v1", "/functions/v1", "/realtime/v1", graphql::PATH]
-            .iter()
-            .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
+        || auth::oauth_server::is_at_the_root(path)
+        || ["/rest/v1", "/auth/v1", "/storage/v1", "/functions/v1", "/realtime/v1", graphql::PATH].iter().any(is_under)
 }
 
 /// The methods a preflight allows, as Supabase's gateway says them.
@@ -884,11 +929,11 @@ pub async fn handle(app: &Arc<App>, asked: Asked) -> Option<Answer> {
         return Some(gateway_preflight(&asked).into());
     }
     if path == "/functions/v1" || path.starts_with("/functions/v1/") {
-        return Some(Box::pin(functions::handle(&context, &asked, now)).await);
+        return Some(crate::boxed(functions::handle(&context, &asked, now)).await);
     }
     // `g.sys` for the app : the calls of the project's code, with the secret key.
     if g_sys::is_path(&path) {
-        return Some(Box::pin(g_sys::handle(app, &context, &asked, now)).await);
+        return Some(crate::boxed(g_sys::handle(app, &context, &asked, now)).await);
     }
     Some(handle_whole(&context, &asked, &path, now).await.into())
 }
@@ -914,7 +959,7 @@ async fn handle_whole(context: &Arc<Context>, asked: &Asked, path: &str, now: i6
     if rest {
         return rest::handle(context, asked, now).await;
     }
-    if path == "/auth/v1" || path.starts_with("/auth/v1/") {
+    if path == "/auth/v1" || path.starts_with("/auth/v1/") || auth::oauth_server::is_at_the_root(path) {
         return auth::handle(context, asked, now).await;
     }
     if graphql::is_path(path) {

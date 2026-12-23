@@ -4,13 +4,15 @@
     python3 scripts/release/board.py --progress=<folder> --logs=<folder> --history=<file> --version=<version>
         --platforms=<platform>,… [--check=0|1] [--started=<seconds>] [--parent=<pid>]
         [--mode=auto|live|plain] [--context-linux=<jobs>/<places>] [--context-mac=<jobs>/<places>]
-        [--sequential=0|1] [--kept=<platform>,…] [--pgo=0|1]
+        [--sequential=0|1] [--kept=<platform>,…] [--pgo=0|1] [--profile=<cargo profile>]
 
 With --sequential=1 the platforms build one after the other, in their order, and the builds of each platform one after
 the other too (its server, its libraries, its agent, am_tools, its library of the engine, then its package) ; --kept
 names the platforms a resumed release built before (shown done, kept, and never timed). With --pgo=1 a Linux platform
 has the profiles of its runs made first (the column pgo, scripts/release/pgo.sh run by build.sh) : at once, one Linux
-platform after the other, and every build of Linux and Windows after them (they compile in one container).
+platform after the other, and every build of Linux and Windows after them (they compile in one container). With
+--profile=quick (release.sh --no-pgo) the server, the libraries and the library of the engine of a platform are one
+cargo build, the column build.
 
 Every step of a release is a task : the steps of release.sh itself, and the builds of the scripts it starts (build.sh
 and compile_linux.sh in Docker, build_macos.sh), which run at once. They tell the board what they do with the files
@@ -28,7 +30,11 @@ only those lines are written, with every minute what runs.
 
 The time a step should take is the time it took the last times on this machine (<history>), with the same numbers of
 compilations and LTO places : a cargo build is compared with the builds which compiled as many crates of their own
-(the crates fresh in its target folder are known in its first seconds). A step never seen yet takes a time of DEFAULTS.
+(the crates fresh in its target folder are known in its first seconds). A cargo build which has not started compiles
+as large a part of its crates as the builds of this release which started ; when its context never compiled that
+many, the builds of the other contexts count too, scaled by the pace of the builds of this release which ended. With
+lanes (release.sh --balanced, /lanes-<n> in the context) a cargo build starts once a lane of its machine is free.
+A step never seen yet takes a time of DEFAULTS.
 """
 
 import argparse
@@ -57,6 +63,9 @@ DEFAULTS = {
     "server": 600, "libraries": 900, "agent": 60, "am_tools": 420, "package": 40, "check": 30, "publish": 10,
     # The library of the engine (crate am-engine, with its addon of Node-API) : the whole engine, as long as the server.
     "engine": 600,
+    # The profile quick : the server, the agent libraries and the library of the engine in one build, compiled the first
+    # time (a release of a few changed lines takes a tenth of it : the history says so after one).
+    "build": 900,
     # The Docker image of both processors, made of the archives of Linux (scripts/release/docker/image.sh) : its
     # packages of Debian under the emulation of amd64 the first time.
     "docker-image": 300,
@@ -295,7 +304,7 @@ class Part:
 
 
 class Task:
-    def __init__(self, id, title, deps=(), parts=None, kind="step", default=10.0, context=None):
+    def __init__(self, id, title, deps=(), parts=None, kind="step", default=10.0, context=None, machine=None):
         self.id = id
         self.title = title
         self.deps = list(deps)
@@ -303,6 +312,16 @@ class Task:
         self.kind = kind
         self.default = float(default)
         self.context = context
+        # Where a cargo build runs (docker : Linux and Windows, in one container ; mac) and the cargo builds which run
+        # at once there (release.sh --balanced : the lanes of jobs.sh in_lane ; 0 : every build at once).
+        self.machine = machine
+        self.lanes = lanes_of(context) if kind == "cargo" else 0
+
+
+def lanes_of(context):
+    """The lanes a context names (<jobs>/<places>/…/lanes-<n>, release.sh --balanced) : 0 when it names none."""
+    found = re.search(r"/lanes-(\d+)(?:/|$)", context or "")
+    return int(found.group(1)) if found else 0
 
 
 def make_plan(arguments):
@@ -334,8 +353,10 @@ def make_plan(arguments):
     # The profiles of the runs of Linux (build.sh, before it compiles : one platform after the other) : the first column of
     # a Linux platform.
     pgo = arguments.pgo == "1" and "linux" in families
-    columns = (["pgo"] if pgo else []) + ["server", "libraries"] + (["agent"] if "linux" in families else []) \
-        + ["am_tools", "engine", "package"]
+    # The cargo builds of a platform ; the profile quick makes the server and every library in one.
+    quick = arguments.profile == "quick"
+    programs, last_ones = (["build"], ["am_tools"]) if quick else (["server", "libraries"], ["am_tools", "engine"])
+    columns = (["pgo"] if pgo else []) + programs + (["agent"] if "linux" in families else []) + last_ones + ["package"]
     # At once, the builds of Linux and Windows run in one container once every profile is made : those come first.
     trainings = {}
     if pgo and not sequential:
@@ -346,11 +367,14 @@ def make_plan(arguments):
                                                default=DEFAULTS["pgo"], context=linux_context))
                 previous = [trainings[platform].id]
     packages = []
-    for platform in platforms:
+    # At once, the container takes the builds of Linux before those of Windows (compile_linux.sh) : the turns of their
+    # lanes (release.sh --balanced) go in that order, whatever the order of --platforms. The rows keep that order.
+    order = platforms if sequential else sorted(platforms, key=lambda platform: not platform.startswith("linux-"))
+    for platform in order:
         family = platform.split("-", 1)[0]
         mac = family == "darwin"
         context = mac_context if mac else linux_context
-        builds = ["server", "libraries"] + (["agent"] if family == "linux" else []) + ["am_tools", "engine"]
+        builds = programs + (["agent"] if family == "linux" else []) + last_ones
         first = ["rust-targets" if mac else "builder-image"] + ((packages[-1:] or ["npm-main"]) if sequential else [])
         cells = {}
         if pgo and family == "linux":
@@ -366,7 +390,7 @@ def make_plan(arguments):
         for build in builds:
             cells[build] = add(Task(platform + "-" + build, platform + " " + build, first, kind="cargo",
                                     default=DEFAULTS[build] * (0.9 if mac and build == "libraries" else 1),
-                                    context=context))
+                                    context=context, machine="mac" if mac else "docker"))
             # One after the other : the next build of the platform once this one ended.
             if sequential:
                 first = [cells[build].id]
@@ -377,17 +401,31 @@ def make_plan(arguments):
                                     default=DEFAULTS["package"], context=context))
         packages.append(cells["package"].id)
         rows.append((platform, cells))
+    if quick and not sequential:
+        # The build of every platform starts first, then the short ones next to them (compile_linux.sh).
+        first = next(index for index, task in enumerate(tasks) if task.kind == "cargo")
+        long_ones = [task for task in tasks if task.kind == "cargo" and task.id.endswith("-build")]
+        others = [task for task in tasks[first:] if task not in long_ones]
+        tasks[first:] = long_ones + others
+    rows.sort(key=lambda row: platforms.index(row[0]))
     last = packages + ["npm-main"]
     if arguments.check == "1":
         add(Task("check", "checks", last, default=DEFAULTS["check"]), after)
         last = last + ["check"]
-    add(Task("publish", "publish folder", last, default=DEFAULTS["publish"]), after)
-    # The Docker image : made of the archives of Linux in the publish folder.
-    if arguments.docker == "1" and "linux" in families:
-        add(Task("docker-image", "Docker image", ["publish"], default=DEFAULTS["docker-image"]), after)
-    # The clients of every language : packed from the sources once the publish folder is written.
+    # The clients of every language, packed from the sources while the platforms compile ; one after the other, once the
+    # platforms are packed.
     if arguments.clients == "1":
-        add(Task("clients", "clients", ["publish"], default=DEFAULTS["clients"]), after)
+        add(Task("clients", "clients", last if sequential else ["sources"], default=DEFAULTS["clients"]),
+            after if sequential else before)
+        last = last + ["clients"]
+    # The Docker image : made of the archives of Linux, as soon as they are packed ; one after the other, once every
+    # platform is.
+    if arguments.docker == "1" and "linux" in families:
+        of_linux = [package for package in packages if package.startswith("linux-")]
+        add(Task("docker-image", "Docker image", packages if sequential else of_linux, default=DEFAULTS["docker-image"]),
+            after)
+        last = last + ["docker-image"]
+    add(Task("publish", "publish folder", last, default=DEFAULTS["publish"]), after)
     return tasks, before, columns, rows, after
 
 
@@ -410,6 +448,21 @@ class History:
                    and isinstance(entry.get("seconds"), (int, float))]
         same = [entry for entry in entries if entry.get("context") == task.context]
         return same or entries
+
+    def counted(self, task, dirty=None):
+        """The builds of a cargo task which counted their crates (units, dirty). With <dirty> : those of the same
+        context when one of them compiled at least as many crates of its own, else those of every context too (the
+        same context last, so that it wins at the same count) : a release which compiled nothing (every crate fresh,
+        a few seconds) never stands for one which compiles a few crates or all of them."""
+        entries = [entry for entry in self.data.get(task.id, []) if isinstance(entry, dict)
+                   and isinstance(entry.get("seconds"), (int, float))
+                   and isinstance(entry.get("units"), int) and isinstance(entry.get("dirty"), int)]
+        same = [entry for entry in entries if entry.get("context") == task.context]
+        if dirty is None:
+            return same or entries
+        if any(entry["dirty"] >= dirty for entry in same):
+            return same
+        return [entry for entry in entries if entry.get("context") != task.context] + same
 
     def record(self, task, seconds, units=None):
         entry = {"at": int(time.time()), "seconds": round(seconds, 1)}
@@ -640,24 +693,87 @@ class Board:
 
     def expected(self, task, now):
         """The seconds the task should take."""
+        if task.kind == "cargo":
+            seconds = self.cargo_expected(task, now)
+            if seconds is not None:
+                return seconds
         observations = self.history.observations(task)
         if not observations:
             return task.default
         if task.kind == "cargo":
-            counted = [entry for entry in observations
-                       if isinstance(entry.get("units"), int) and isinstance(entry.get("dirty"), int)]
-            units = self.units.get(task.parts[0])
-            state, start, _ = self.states[task.id]
-            if counted and units is not None and units.total and state == "running" and now - start >= 5:
-                if units.finished:
-                    return now - start + 1
-                dirty = max(units.dirty, counted[-1]["units"] - units.fresh - units.scripts)
-                if dirty <= 0:
-                    return now - start + 2
-                return interpolate(counted, dirty)
             return float(observations[-1]["seconds"])
         recent = sorted(entry["seconds"] for entry in observations[-3:])
         return float(recent[len(recent) // 2])
+
+    def crates_of(self, task, now):
+        """(crates of its own to compile, crates in all) of a cargo build of this release which runs (since 5 seconds :
+        cargo has said which crates are fresh) or ended ; None before."""
+        units = self.units.get(task.parts[0])
+        state, start, _ = self.states[task.id]
+        if units is None or not units.total:
+            return None
+        if state == "done" or units.finished:
+            return units.dirty, units.total
+        if state != "running" or now - start < 5:
+            return None
+        counted = self.history.counted(task)
+        last = counted[-1]["units"] if counted else units.total
+        return max(units.dirty, last - units.fresh - units.scripts), max(units.total, last)
+
+    def cargo_expected(self, task, now):
+        """The seconds a cargo build should take, by the crates it compiles (None : no build of it counted them yet).
+        A running build knows them ; one which has not started yet compiles as large a part of its crates as the
+        builds of this release which started (the same sources) ; with none started yet, as the last build of it which
+        compiled something (a release follows a change of the sources)."""
+        if not self.history.counted(task):
+            return None
+        state, start, _ = self.states[task.id]
+        units = self.units.get(task.parts[0])
+        if state == "running":
+            if units is None or not units.total or now - start < 5:
+                return None
+            if units.finished:
+                return now - start + 1
+            dirty = self.crates_of(task, now)[0]
+            if dirty <= 0:
+                return now - start + 2
+        elif state in ("pending", "waiting"):
+            counted = self.history.counted(task)
+            parts = [crates for other in self.tasks if other.kind == "cargo" and other is not task
+                     for crates in [self.crates_of(other, now)] if crates and crates[1]]
+            if parts:
+                dirty = int(round(max(dirty / float(total) for dirty, total in parts) * counted[-1]["units"]))
+            else:
+                compiled = [entry for entry in counted if entry["dirty"] > 0]
+                dirty = (compiled or counted)[-1]["dirty"]
+        else:
+            return None
+        return interpolate(self.history.counted(task, dirty), dirty) * self.pace(task.machine)
+
+    def pace(self, machine):
+        """How much longer than the last releases the cargo builds of this release take (0.5 : half the time), on
+        <machine> when one of its builds ended, else on any machine, else 1 : the time of the builds which ended,
+        against what the builds before them took for as many crates (another number of compilations, lanes, a machine
+        busier or less so)."""
+        took = {}
+        should = {}
+        for task in self.tasks:
+            state, start, end = self.states[task.id]
+            units = self.units.get(task.parts[0])
+            if task.kind != "cargo" or state != "done" or start is None or units is None or not units.total:
+                continue
+            counted = self.history.counted(task, units.dirty)
+            if not counted:
+                continue
+            took[task.machine] = took.get(task.machine, 0.0) + end - start
+            should[task.machine] = should.get(task.machine, 0.0) + interpolate(counted, units.dirty)
+        if should.get(machine, 0) < 30:
+            machine = None
+            took = {None: sum(took.values())}
+            should = {None: sum(should.values())}
+        if should.get(machine, 0) < 30:
+            return 1.0
+        return min(4.0, max(0.25, took[machine] / should[machine]))
 
     def remaining(self, task, now):
         elapsed = now - self.states[task.id][1]
@@ -666,8 +782,11 @@ class Board:
         return max(expected - elapsed, 3 + 0.2 * max(0.0, elapsed - expected))
 
     def estimate(self, now):
-        """When the release should end : every task after its dependencies, at the time it should take."""
+        """When the release should end : every task after its dependencies, at the time it should take. A cargo build
+        of a machine with lanes (release.sh --balanced) starts once a lane is free there too : the builds which run
+        hold one each until they end, the others take the first lane free in their turn (jobs.sh in_lane)."""
         finish = {}
+        lanes = {}
         for task in self.tasks:
             state, _, end = self.states[task.id]
             if state in ("done", "failed"):
@@ -676,8 +795,20 @@ class Board:
                 finish[task.id] = now
             elif state == "running":
                 finish[task.id] = now + self.remaining(task, now)
+                if task.lanes:
+                    lanes.setdefault(task.machine, []).append(finish[task.id])
+        for task in self.tasks:
+            if task.id in finish:
+                continue
+            ready = max([now] + [finish[dep] for dep in task.deps if dep in finish])
+            if task.lanes:
+                free = lanes.setdefault(task.machine, [])
+                free.extend([now] * (task.lanes - len(free)))
+                free.sort()
+                ready = max(ready, free.pop(0))
+                finish[task.id] = ready + self.expected(task, now)
+                free.append(finish[task.id])
             else:
-                ready = max([now] + [finish[dep] for dep in task.deps if dep in finish])
                 finish[task.id] = ready + self.expected(task, now)
         return max(finish.values()) if finish else now
 
@@ -1150,6 +1281,7 @@ def main():
     parser.add_argument("--sequential", choices=("0", "1"), default="0")
     parser.add_argument("--kept", default="")
     parser.add_argument("--pgo", choices=("0", "1"), default="0")
+    parser.add_argument("--profile", default="dist")
     parser.add_argument("--docker", choices=("0", "1"), default="0")
     parser.add_argument("--clients", choices=("0", "1"), default="0")
     arguments = parser.parse_args()

@@ -223,7 +223,7 @@ pub(super) fn signature(secrets: &[Vec<u8>], id: &str, timestamp: i64, body: &st
 /// What the hook refused (`{ "error": { "http_code", "message" } }`), or why it gave no answer, in GoTrue's words.
 pub async fn call(context: &Context, settings: &Settings, hook: &Hook, about: Map<String, Value>) -> Result<Value> {
     // On the heap : most steps of Auth call no hook, and hold no place for one.
-    Box::pin(called(context, settings, hook, about)).await
+    crate::boxed(called(context, settings, hook, about)).await
 }
 
 async fn called(context: &Context, settings: &Settings, hook: &Hook, about: Map<String, Value>) -> Result<Value> {

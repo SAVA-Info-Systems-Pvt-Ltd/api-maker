@@ -210,6 +210,7 @@ pub async fn project_of_path(app: &App, api_path: &str) -> Result<(Arc<Document>
 /// # Errors
 ///
 /// When the account is not the project's, or what the route asks for can not be done.
+#[am_boxed::boxed]
 pub async fn handle(
     app: &Arc<App>,
     request: &ApiRequest,

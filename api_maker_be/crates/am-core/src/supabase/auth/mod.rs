@@ -12,6 +12,7 @@ pub mod external;
 pub mod hooks;
 pub mod mail;
 pub mod mfa;
+pub mod oauth_server;
 pub mod own_providers;
 pub mod passkeys;
 pub mod providers;
@@ -70,6 +71,14 @@ impl AuthError {
     #[must_use]
     pub fn unexpected(message: impl Into<String>) -> Self {
         Self::new(500, "unexpected_failure", message)
+    }
+
+    /// `500 unexpected_failure` for something the database refused : the caller is told `what`, as GoTrue tells it, and
+    /// the log says why (what a trigger raised, a constraint and its values are the project's own).
+    #[must_use]
+    pub fn database(what: &str, why: &dyn std::fmt::Display) -> Self {
+        tracing::error!(%why, "{what}");
+        Self::unexpected(what)
     }
 
     /// The answer : `{ code, message }` with the API version, or the older `{ code, error_code, msg }` for a client
@@ -177,6 +186,8 @@ pub struct Settings {
     /// `[auth.saml] enabled` : sign-in with SAML identity providers (`/sso`). A setting of API Maker
     /// (`api_maker/config.toml`) : Supabase's CLI runs no SAML.
     pub saml: bool,
+    /// `[auth.oauth_server]` : other programs sign the project's users in.
+    pub oauth_server: oauth_server::OAuthServer,
 }
 
 /// The relying party of passkeys and WebAuthn factors (`[auth.webauthn]`).
@@ -338,6 +349,7 @@ impl Settings {
             webauthn_enroll: flag("auth.mfa.web_authn.enroll_enabled", false),
             webauthn_verify: flag("auth.mfa.web_authn.verify_enabled", false),
             saml: flag("auth.saml.enabled", false),
+            oauth_server: oauth_server::OAuthServer::of(project),
         }
     }
 
@@ -454,6 +466,9 @@ fn caller_of(context: &Context, asked: &Asked, now: i64) -> Result<Caller> {
 
 /// The caller must be the service role (a secret key, or a JWT of role `service_role`).
 fn admin_only(caller: &Caller) -> Result<()> {
+    if oauth_server::is_of_a_program(caller) {
+        return Err(oauth_server::not_for_programs());
+    }
     if caller.role == "service_role" || (caller.key == KeyKind::Secret && caller.user_token.is_none()) {
         Ok(())
     } else {
@@ -470,6 +485,7 @@ pub async fn handle(context: &Context, asked: &Asked, now: i64) -> Reply {
     }
 }
 
+#[am_boxed::boxed]
 async fn route(context: &Context, asked: &Asked, now: i64) -> Result<Reply> {
     let path = asked.path.strip_prefix("/auth/v1").unwrap_or(&asked.path).trim_end_matches('/');
     let settings = Settings { asked_from: address_of(asked), ..Settings::of(context) };
@@ -493,9 +509,26 @@ async fn route(context: &Context, asked: &Asked, now: i64) -> Result<Reply> {
         ("GET" | "POST", "/callback") => return external::callback(context, &settings, asked, now).await,
         ("GET", "/sso/saml/metadata") => return sso::metadata(context, &settings, asked).await,
         ("POST", "/sso/saml/acs") => return sso::acs(context, &settings, asked, now).await,
+        ("GET", "/.well-known/openid-configuration" | oauth_server::OPENID_AT_THE_ROOT) => {
+            return oauth_server::metadata(&settings, false);
+        }
+        ("GET", "/.well-known/oauth-authorization-server" | oauth_server::OAUTH_AT_THE_ROOT) => {
+            return oauth_server::metadata(&settings, true);
+        }
         _ => {}
     }
+    // The programs which sign users in have no key of the project.
+    if let Some(rest) = path.strip_prefix("/oauth/") {
+        return oauth_server::route(context, &settings, asked, rest, now).await;
+    }
     let caller = caller_of(context, asked, now)?;
+    if path == "/user/oauth/grants" && matches!(method, "GET" | "DELETE") {
+        return oauth_server::grants(context, &settings, asked, &caller).await;
+    }
+    if let Some(rest) = path.strip_prefix("/admin/oauth/") {
+        admin_only(&caller)?;
+        return oauth_server::admin(context, &settings, asked, rest).await;
+    }
     let body = if matches!(method, "POST" | "PUT" | "PATCH" | "DELETE") { body_of(asked)? } else { Map::new() };
     let query = query_of(asked);
     match (method, path) {

@@ -25,7 +25,7 @@ use bson::{Bson, Document};
 use serde_json::{Map, Value, json};
 
 use super::build::Build;
-use super::cache::{self, Age, Kept};
+use super::cache::{self, Found, Kept, Making};
 use super::config::{Access, Decision, Scope, Who};
 use super::host::{Host, Inner, SessionChange, Visitor};
 use super::session::{self, Place, Preview, Session};
@@ -541,38 +541,34 @@ impl<'a> Serving<'a> {
             && !has_flash
             && status_refused.is_none()
             && file.is_some()
-            && self.app.ssr.pages_enabled()
-            && match scope {
-                Scope::Public => visitor.is_none(),
-                Scope::User => visitor.is_some(),
-                Scope::None => false,
-            };
+            && self.app.ssr.pages_enabled();
         let cache_config = cache_config.or_else(|| self.build.config.cache.clone()).unwrap_or_default();
-        let key = cacheable.then(|| {
-            let whom = match (&visitor, scope) {
-                (Some(visitor), Scope::User) => {
-                    format!("u:{}", visitor.user.get("id").map(Value::to_string).unwrap_or_default())
-                }
-                _ => "anon".to_owned(),
-            };
+        let whom = match (&visitor, scope) {
+            _ if !cacheable => None,
+            // (The user behind a token can not be read at times. The calls of the page carry the token all the same.)
+            (None, Scope::Public) if session.tokens.is_empty() => Some("anon".to_owned()),
+            (Some(visitor), Scope::User) => super::visitor::whom(visitor, &session),
+            _ => None,
+        };
+        let key = whom.map(|whom| {
+            // (An endpoint which answers `HEAD` itself says something else than for a `GET`.)
+            let has_own_head = self.request.method == "HEAD"
+                && file.as_deref().is_some_and(|file| kind == "endpoint" && self.build.exports(file, "HEAD"));
             cache::key_of(
                 &self.site_id(),
                 self.build.version,
-                &format!("{}{}", self.origin, self.base),
+                &format!("{}{}{}", if has_own_head { "HEAD " } else { "" }, self.origin, self.base),
                 &path,
                 &self.request.query,
                 cache_config.query.as_deref(),
                 &whom,
             )
         });
-        if let Some(key) = &key
-            && let Some(kept) = self.app.ssr.pages.get(key)
-        {
-            let age = kept.age(Instant::now());
-            if age == Age::Fresh || (age == Age::Stale && !self.app.ssr.pages.begin_remaking(key)) {
-                return self.answer_from_cache(&kept, scope, visitor.as_ref());
-            }
-        }
+        let making = match key.map(|key| self.app.ssr.pages.look_up(key, &self.site_id(), &cache_config.tags)) {
+            Some(Found::Kept(kept)) => return self.answer_from_cache(&kept),
+            Some(Found::Making(making)) => Some(making),
+            None => None,
+        };
 
         // The render.
         let flash_name = self.place.flash_name();
@@ -622,7 +618,8 @@ impl<'a> Serving<'a> {
             "flash": flash,
         })
         .to_string();
-        let change = Arc::new(parking_lot::Mutex::new(SessionChange { session, changed }));
+        let change = SessionChange { session, changed, ..SessionChange::default() };
+        let change = Arc::new(parking_lot::Mutex::new(change));
         let host = Host(Arc::new(Inner {
             app: Arc::clone(self.app),
             build: Arc::clone(&self.build),
@@ -630,14 +627,19 @@ impl<'a> Serving<'a> {
             secret: secret.clone(),
             visitor: parking_lot::Mutex::new(visitor.clone()),
             session: Arc::clone(&change),
-            pages: Arc::clone(&self.app.ssr.pages),
         }));
         let started = Instant::now();
         let rendered =
             self.app.ssr.pool(self.app).render(Arc::clone(&self.build.site), request_json, Arc::new(host)).await;
-        let rendered = match rendered {
-            Ok(rendered) => rendered,
-            Err(failure) => return self.failed(&failure),
+        // A page which is made anew and fails : the one of before may still be sent, and it is better than an error.
+        let before = making.as_ref().and_then(Making::before);
+        let rendered = match (rendered, &before) {
+            (Ok(rendered), _) => rendered,
+            (Err(failure), Some(before)) => {
+                self.log_error(&failure.to_string(), "");
+                return self.answer_from_cache(before);
+            }
+            (Err(failure), None) => return self.failed(&failure),
         };
         if let Some(error) = &rendered.meta.error {
             self.log_error(&error.message, &error.stack);
@@ -662,6 +664,17 @@ impl<'a> Serving<'a> {
                 }
             }
         }
+        // Somebody signed in or out while the page was made : it is for this request alone.
+        let making = making.filter(|_| !change.by_page);
+        if let Some(before) = before.filter(|_| making.is_some() && rendered.meta.status >= 500) {
+            drop(change);
+            return self.answer_from_cache(&before);
+        }
+        // What the browser of this visitor keeps can be what the code just dropped.
+        if change.dropped_pages && (visitor.is_some() || signed_in_now) {
+            let cookie = self.place.cookie(&self.place.dropped_name(), &session::new_secret(), Some(365 * 86_400));
+            self.set_cookies.push(cookie);
+        }
         drop(change);
         if !rendered.meta.flash.is_empty() {
             match session::seal_flash(&rendered.meta.flash, self.secret(), &self.site_id()) {
@@ -681,15 +694,8 @@ impl<'a> Serving<'a> {
         }
         let signed_in = visitor.is_some() || signed_in_now;
         let name = self.build.name.clone();
-        let response = self.respond(
-            rendered,
-            &path,
-            libraries_choice.as_deref(),
-            signed_in,
-            key.as_deref().filter(|_| signed_in == visitor.is_some()),
-            &cache_config,
-            scope,
-        );
+        let response =
+            self.respond(rendered, &path, libraries_choice.as_deref(), signed_in, making, &cache_config, scope);
         tracing::debug!(site = %name, path = %path, status = response.status, took = ?started.elapsed(), "a page of a website was rendered");
         response
     }
@@ -708,17 +714,20 @@ impl<'a> Serving<'a> {
     /// The answer of a render, with what the server writes into it.
     #[expect(clippy::too_many_arguments, reason = "what decides the answer of a render")]
     fn respond(
-        mut self,
+        self,
         rendered: am_ssr::Rendered,
         path: &str,
         chosen: Option<&[String]>,
         signed_in: bool,
-        key: Option<&str>,
+        making: Option<Making>,
         cache_config: &super::config::Cache,
         scope: Scope,
     ) -> Response {
         let meta = rendered.meta;
         if meta.kind == "redirect" {
+            if let Some(making) = making {
+                making.leave_out();
+            }
             let location = meta.location.clone().unwrap_or_else(|| "/".to_owned());
             return self.finish_redirect(meta.status, &location, &meta.headers, meta.external);
         }
@@ -753,7 +762,6 @@ impl<'a> Serving<'a> {
         let has_csrf = body.contains("\0C");
         // A page kept for everyone shows nothing of its visitor : one which read its cookies, its headers... is not kept.
         let personal = meta.personal && scope == Scope::Public;
-        let kept_body = body.clone();
         let csrf = session::csrf_token(self.secret(), &self.site_id(), &self.csrf_secret);
         let filled =
             am_ssr::html::fill(&body, &am_ssr::html::Markers { base: &self.base, csrf: &csrf, nonce: &self.nonce });
@@ -770,20 +778,21 @@ impl<'a> Serving<'a> {
             page_headers.push((lower, value.clone()));
         }
         let page_says_cache = page_headers.iter().any(|(name, _)| name == "cache-control");
+        let can_be_kept = making.is_some();
         if page_headers.iter().any(|(name, _)| name == "content-type") {
             response.headers.retain(|(name, _)| name != "content-type");
         }
         response.headers.extend(page_headers.clone());
         self.security(&mut response, &libraries.csp, html);
         if !page_says_cache {
-            let cache_control = if meta.status != 200 || !self.set_cookies.is_empty() && key.is_none() {
+            let cache_control = if meta.status != 200 || !self.set_cookies.is_empty() && !can_be_kept {
                 "no-store".to_owned()
-            } else if key.is_some() && scope == Scope::Public && !has_csrf && !personal {
+            } else if can_be_kept && scope == Scope::Public && !has_csrf && !personal {
                 format!(
                     "public, max-age={}, stale-while-revalidate={}",
                     cache_config.max_age, cache_config.stale_while_revalidate
                 )
-            } else if key.is_some() && scope == Scope::User {
+            } else if can_be_kept && scope == Scope::User {
                 format!("private, max-age={}", cache_config.max_age)
             } else if signed_in {
                 "private, no-store".to_owned()
@@ -792,34 +801,47 @@ impl<'a> Serving<'a> {
             };
             response.headers.push(("cache-control".to_owned(), cache_control));
         }
-        if key.is_some() && personal {
+        if can_be_kept && scope == Scope::User {
+            // The browser keeps it for this visitor, not for the next one who signs in there.
+            response.headers.push(("vary".to_owned(), "cookie".to_owned()));
+        }
+        let says_public = |(name, value): &(String, String)| name == "cache-control" && value.contains("public");
+        let for_anybody = !has_csrf && !meta.personal && response.headers.iter().any(says_public);
+        if can_be_kept && personal {
             response.headers.push(("x-am-cache".to_owned(), "BYPASS".to_owned()));
         }
-        if let Some(key) =
-            key.filter(|_| meta.status == 200 && meta.cookies.is_empty() && meta.flash.is_empty() && !personal)
-        {
-            let mut kept_headers: Vec<(String, String)> =
-                response.headers.iter().filter(|(name, _)| name != "content-security-policy").cloned().collect();
-            kept_headers.retain(|(name, _)| name != "set-cookie");
-            self.app.ssr.pages.put(
-                key.to_owned(),
-                Kept {
+        if let Some(making) = making {
+            if meta.status == 200 && meta.cookies.is_empty() && meta.flash.is_empty() && !personal {
+                making.keep(Kept {
                     status: meta.status,
-                    headers: kept_headers,
-                    body: bytes::Bytes::from(kept_body),
+                    headers: response.headers.clone(),
+                    body: bytes::Bytes::from(body),
                     nonce: self.nonce.clone(),
                     at: Instant::now(),
                     fresh: Duration::from_secs(u64::from(cache_config.max_age)),
                     stale: Duration::from_secs(u64::from(cache_config.stale_while_revalidate)),
                     tags: cache_config.tags.clone(),
                     site: self.site_id(),
-                },
-            );
-            response.headers.push(("x-am-cache".to_owned(), "MISS".to_owned()));
+                    for_anybody,
+                });
+                response.headers.push(("x-am-cache".to_owned(), "MISS".to_owned()));
+            } else {
+                making.leave_out();
+            }
         }
-        for cookie in std::mem::take(&mut self.set_cookies) {
-            response.headers.push(("set-cookie".to_owned(), cookie));
+        self.finish(response, for_anybody)
+    }
+
+    /// The end of an answer : its cookies, and no body for a request which asks for none.
+    fn finish(mut self, mut response: Response, for_anybody: bool) -> Response {
+        let mut cookies = std::mem::take(&mut self.set_cookies);
+        // An answer who stands between may keep and give to others carries no secret of this visitor : the one of its forms
+        // comes with the first page which has a form.
+        if for_anybody {
+            let csrf = format!("{}=", self.place.csrf_name());
+            cookies.retain(|cookie| !cookie.starts_with(&csrf));
         }
+        response.headers.extend(cookies.into_iter().map(|cookie| ("set-cookie".to_owned(), cookie)));
         if self.request.method == "HEAD" {
             response.body = bytes::Bytes::new();
         }
@@ -827,7 +849,7 @@ impl<'a> Serving<'a> {
     }
 
     /// The answer kept for this request : its markers written for this visitor.
-    fn answer_from_cache(mut self, kept: &Kept, scope: Scope, visitor: Option<&Visitor>) -> Response {
+    fn answer_from_cache(self, kept: &Kept) -> Response {
         let csrf = session::csrf_token(self.secret(), &self.site_id(), &self.csrf_secret);
         let text = String::from_utf8_lossy(&kept.body);
         let filled =
@@ -838,29 +860,12 @@ impl<'a> Serving<'a> {
             body: bytes::Bytes::from(filled),
             compressible: true,
         };
-        response.headers.retain(|(name, _)| name != "x-am-cache");
-        if kept.headers.iter().any(|(name, value)| name == "content-type" && value.starts_with("text/html")) {
-            let libraries = am_ssr::libraries::tags(&self.build.libraries.for_page(&self.path(), None));
-            let policy = super::security::csp(
-                &self.build.config.csp,
-                &kept.nonce,
-                &libraries.csp,
-                &self.build.config.frame_ancestors,
-                false,
-            );
-            if let Some(policy) = policy {
-                response.headers.push(("content-security-policy".to_owned(), policy));
-            }
+        // Who keeps it for a while too counts from when it was made (`max-age` is its whole life).
+        if kept.headers.iter().any(|(name, value)| name == "cache-control" && value.contains("max-age=")) {
+            response.headers.push(("age".to_owned(), kept.at.elapsed().as_secs().to_string()));
         }
         response.headers.push(("x-am-cache".to_owned(), "HIT".to_owned()));
-        let _ = (scope, visitor);
-        for cookie in std::mem::take(&mut self.set_cookies) {
-            response.headers.push(("set-cookie".to_owned(), cookie));
-        }
-        if self.request.method == "HEAD" {
-            response.body = bytes::Bytes::new();
-        }
-        response
+        self.finish(response, kept.for_anybody)
     }
 
     /// The security headers and the CSP of an answer.

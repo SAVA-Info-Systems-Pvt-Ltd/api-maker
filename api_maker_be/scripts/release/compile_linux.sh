@@ -31,9 +31,20 @@
 # of the fat one (the rounds of one server alone spread ±5 %). The library of the engine is the whole engine too : it
 # is linked the same way (engine-pgo-thin-<hash>).
 #
+# With AM_PROFILE=quick (a release with --no-pgo) the server, the agent libraries and the library of the engine with its
+# addon are one build instead (`build`, in the folder quick), next to the agent and am_tools : API Maker itself (am-core)
+# is compiled once for all of them, every crate by itself (no LTO across crates : it compiles the whole program again
+# for one changed line), and rust-lld links each program in about a second. The crates of crates.io never change
+# there, and the crates of API Maker are compiled incrementally : a release of a few changed lines compiles those lines.
+# So the agent libraries hold the embedded store too (SQLite, which the server asks of am-core), which they never open.
+#
 # With AM_RELEASE_SEQUENTIAL=1 (build.sh --sequential, which release.sh --sequential gives) one build after the other
 # instead, in that order : the server, the libraries, the agent, am_tools, the library of the engine, then the files ;
 # the next only once the one before ended well.
+#
+# With AM_RELEASE_LANES=<n> (release.sh --balanced) at most <n> of those cargo builds at once, in that order, each
+# starting as soon as one before it ended : the jobserver counts <n> cargos, so AM_RELEASE_JOBS stays the compilations at
+# once, and the memory holds <n> builds, not every build at once.
 #
 #
 # Every cargo takes its compilations from one jobserver (AM_RELEASE_JOBS at a time, the processors of the container by
@@ -43,12 +54,13 @@
 # builds of a platform ended, its files go into
 # /out/api-maker-<version>-linux-<arch> (checked for the glibc they ask for and for the storage of threads a runner can
 # load) or /out/api-maker-<version>-win32-<arch> (the server for Windows and its libraries, checked for the DLLs they
-# load), then <that folder>.staged : build.sh packs them while the other platforms still compile. Each build writes
-# into /logs/<platform>-<build>.log (linux-x64-server, win32-x64-server, …), and its timings (cargo --timings) into
-# /logs/<platform>-<build>-timings.html ; the files of a platform into /logs/<platform>-files.log. With /progress
+# load), then the mark <that folder>.staged.<AM_RELEASE_RUN> : build.sh packs them while the other platforms still
+# compile. Each build writes into /logs/<platform>-<build>.log (linux-x64-server, win32-x64-server, …), and its timings
+# (cargo --timings) into /logs/<platform>-<build>-timings.html ; the files of a platform into
+# /logs/<platform>-files.log. With /progress
 # (AM_RELEASE_PROGRESS), the board of release.sh is told what each does, and cargo writes its messages there.
 #
-#   /src    the sources (read only)          /target/<arch>          linux-<arch> of the release cache (cache.sh)
+#   /src    the sources (build.sh sent them)  /target/<arch>          linux-<arch> of the release cache (cache.sh)
 #   /out    the output folder of build.sh    /target/win32-<arch>    win32-<arch> of the release cache
 #   /logs   its log folder                   /progress               the folder of the board, when there is one
 set -euo pipefail
@@ -56,6 +68,8 @@ set -euo pipefail
 source /src/scripts/release/jobs.sh
 trap 'stop_jobserver; jobs_end' EXIT
 version="$AM_VERSION"
+# The number of the release for the crates which say it : the copy of the sources has a placeholder (lto_places.pl).
+export AM_RELEASE_VERSION="$version"
 profile="$AM_PROFILE"
 toolchain="$RUSTUP_TOOLCHAIN"
 arches="${AM_ARCHES//,/ }"
@@ -103,9 +117,38 @@ if [ "$pgo" = 1 ] && [ "$profile" = dist ]; then
         done
     done
 fi
-# The cargo processes which run at once : one, one after the other.
-cargos=$(($(echo $arches | wc -w) * 5 + $(echo $windows_arches | wc -w) * 4))
+# The builds of the profile quick : one for the server and every library (see above). What it adds for the crates of a
+# platform : the ones of Linux are linked by rust-lld, which this Rust brings (gcc is told where it is), in about a second ;
+# the ones of Windows by the linker of MinGW-w64, as in every other build.
+quick_flags_linux=""
+if [ "$profile" = quick ]; then
+    gcc_ld="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/gcc-ld"
+    [ -x "$gcc_ld/ld.lld" ] || { echo "no $gcc_ld/ld.lld : this Rust brings no rust-lld" >&2; exit 1; }
+    quick_flags_linux="-Clink-arg=-fuse-ld=lld -Clink-arg=-B$gcc_ld"
+fi
+# The cargo processes which run at once : one, one after the other ; with AM_RELEASE_LANES (release.sh --balanced),
+# that many, the others waiting for a lane in the order below (jobs.sh in_lane).
+if [ "$profile" = quick ]; then
+    cargos=$(($(echo $arches | wc -w) * 3 + $(echo $windows_arches | wc -w) * 2))
+else
+    cargos=$(($(echo $arches | wc -w) * 5 + $(echo $windows_arches | wc -w) * 4))
+fi
+lanes="${AM_RELEASE_LANES:-0}"
+case "$lanes" in '' | *[!0-9]*) lanes=0 ;; esac
+[ "$sequential" = 0 ] || lanes=0
+quick_builds=$(($(echo $arches | wc -w) + $(echo $windows_arches | wc -w)))
+if [ "$profile" = quick ] && [ "$lanes" -gt 0 ]; then
+    # The build of every platform at once, and a lane more for the short ones next to them (the agents, am_tools : seconds
+    # when nothing of them changed), which the count of the compilations at once leaves out.
+    lanes=$((quick_builds + 1))
+    [ "$lanes" -lt "$cargos" ] || lanes=0
+    cargos=$quick_builds
+else
+    [ "$lanes" -lt "$cargos" ] || lanes=0
+    [ "$lanes" = 0 ] || cargos=$lanes
+fi
 [ "$sequential" = 0 ] || cargos=1
+lanes_start /tmp "$lanes"
 start_jobserver /tmp "${AM_RELEASE_JOBS:-$(nproc)}" "$cargos"
 # The memory of the container (its cgroup, else the machine's), in bytes.
 memory_bytes="$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)"
@@ -126,8 +169,8 @@ compile() {
         units="$AM_RELEASE_PROGRESS/$job_id.units"
         format=json-render-diagnostics
     fi
-    AM_RELEASE_JOB="${job_id:-}" AM_RELEASE_LTO_PEAKS="$peaks" cargo build --locked --timings --message-format="$format" --target-dir "$folder" "$@" \
-        >"$units"
+    export AM_RELEASE_JOB="${job_id:-}" AM_RELEASE_LTO_PEAKS="$peaks"
+    cargo_build "$folder" cargo build --locked --timings --message-format="$format" --target-dir "$folder" "$@" >"$units"
     cp "$folder/cargo-timings/cargo-timing.html" "$timings" 2>/dev/null || true
 }
 
@@ -153,11 +196,13 @@ whole_profile() {
 }
 
 # whole_build <volume> <triple> <server|engine> : the folder of the build of the server (the library of the engine) :
+# `quick` (the one build of the profile quick), else
 # `server` (`engine`), or one per profile of its runs when scripts/release/pgo.sh made one with this Rust (cargo does not
 # see what lto_places.pl adds, so a new profile is a new folder, and so is the other LTO : server-pgo-thin-<hash>,
 # server-pgo-<hash> for fat).
 whole_build() {
     local file
+    [ "$profile" != quick ] || { echo quick; return 0; }
     file="$(whole_profile "$1" "$2" "$3")"
     if [ -f "$file" ] && [ "$profile" = dist ] && [ "$pgo" != 0 ]; then
         echo "$3-pgo-$([ "$pgo_lto" = fat ] || printf 'thin-')$(sha256sum "$file" | cut -c1-12)"
@@ -199,11 +244,13 @@ compile_whole() {
         --profile "$(build_profile "$build")" "$@"
 }
 
-# libs_build <volume> <triple> : the folder of the build of the agent libraries : `libs`, or one per profile of their
+# libs_build <volume> <triple> : the folder of the build of the agent libraries : `quick` (the one build of the profile
+# quick), else `libs`, or one per profile of their
 # runs when scripts/release/pgo.sh made one with this Rust (<triple>.agents.profdata). The libraries check no license :
 # an internal build takes their profile too.
 libs_build() {
     local file="/target/$1/$toolchain/pgo/$2.agents.profdata"
+    [ "$profile" != quick ] || { echo quick; return 0; }
     if [ -f "$file" ] && [ "$profile" = dist ] && [ "$pgo" != 0 ]; then
         echo "libs-pgo-$(sha256sum "$file" | cut -c1-12)"
     else
@@ -227,6 +274,26 @@ compile_libs() {
     AM_RELEASE_RUSTC_FLAGS="$flags" compile "$volume" "$platform" "$build" --profile "$(build_profile "$build")" "$@"
 }
 
+# quick_flags <platform> : what the profile quick adds for the crates of a platform (see above), nothing with another one.
+quick_flags() {
+    case "$profile $1" in "quick linux-"*) echo "$quick_flags_linux" ;; esac
+}
+
+# compile_quick <volume> <platform> <triple> <-p package…> : the one build of the profile quick (the folder quick).
+compile_quick() {
+    local volume=$1 platform=$2 triple=$3
+    shift 3
+    AM_RELEASE_RUSTC_FLAGS="$(quick_flags "$platform")" compile "$volume" "$platform" quick --profile quick \
+        --target "$triple" "$@"
+}
+
+# compile_tools <volume> <platform> <triple> : am_tools, the compilers and the libraries the server starts when it needs
+# them.
+compile_tools() {
+    AM_RELEASE_RUSTC_FLAGS="$(quick_flags "$2")" compile "$1" "$2" tools --profile "$profile" --target "$3" \
+        -p am-tools --bin am_tools
+}
+
 # The core of API Maker as the runner of each language loads it (am_sandbox::CoreKind : the server looks for these
 # names next to itself).
 cores="am_agent.node libam_agent.so"
@@ -238,7 +305,7 @@ engine_files="libam_engine.so am_engine.node"
 windows_engine_files="am_engine.dll am_engine.node"
 
 # stage_linux <arch> : the files of Linux for <arch> into /out/api-maker-<version>-linux-<arch>, checked, then
-# <that folder>.staged, which build.sh waits for to pack them.
+# <that folder>.staged.<AM_RELEASE_RUN>, which build.sh waits for to pack them.
 stage_linux() {
     local arch=$1 stage built program newest library server libs engine
     triples "$arch"
@@ -277,25 +344,27 @@ stage_linux() {
         fi
     done
     echo "✔ linux-$arch : the files are in $stage"
-    touch "$stage.staged"
+    touch "$stage.staged.$AM_RELEASE_RUN"
 }
 
 # stage_windows <arch> : the files of Windows for <arch> into /out/api-maker-<version>-win32-<arch>, checked, then
-# <that folder>.staged.
+# <that folder>.staged.<AM_RELEASE_RUN>.
 stage_windows() {
-    local arch=$1 stage built library program dlls dll
+    local arch=$1 stage built server=server libs=libs engine=engine library program dlls dll
     windows_triple "$arch"
     stage="/out/api-maker-$version-win32-$arch"
     built="/target/win32-$arch/$toolchain"
+    # The profile quick : one build for all of them.
+    [ "$profile" != quick ] || { server=quick libs=quick engine=quick; }
     rm -rf "$stage"
     mkdir -p "$stage"
-    cp "$built/server/$triple/$profile/api_maker_be.exe" "$stage/api_maker_be.exe"
+    cp "$built/$server/$triple/$profile/api_maker_be.exe" "$stage/api_maker_be.exe"
     cp "$built/tools/$triple/$profile/am_tools.exe" "$stage/am_tools.exe"
     for library in $windows_cores; do
-        cp "$built/libs/$triple/$profile/$library" "$stage/$library"
+        cp "$built/$libs/$triple/$profile/$library" "$stage/$library"
     done
-    cp "$built/engine/$triple/$profile/am_engine.dll" "$stage/am_engine.dll"
-    cp "$built/engine/$triple/$profile/am_engine_napi.dll" "$stage/am_engine.node"
+    cp "$built/$engine/$triple/$profile/am_engine.dll" "$stage/am_engine.dll"
+    cp "$built/$engine/$triple/$profile/am_engine_napi.dll" "$stage/am_engine.node"
     (cd "$stage" && file api_maker_be.exe am_tools.exe $windows_cores $windows_engine_files)
     for program in api_maker_be.exe am_tools.exe; do
         file "$stage/$program" | grep -q "PE32+ executable.*$machine" || { echo "$program is not a program of Windows for $machine" >&2; exit 1; }
@@ -313,58 +382,88 @@ stage_windows() {
         done
     done
     echo "✔ win32-$arch : the files are in $stage"
-    touch "$stage.staged"
+    touch "$stage.staged.$AM_RELEASE_RUN"
 }
 
 # job [--after=<job>,…] <name> <log> <command…> : start_job ; with AM_RELEASE_SEQUENTIAL=1, after the job started
-# before it instead (which itself started only after the ones before it ended well).
+# before it instead (which itself started only after the ones before it ended well). With lanes, a cargo build (the
+# command compile…) waits for a lane first.
 previous=""
 job() {
-    local after=""
+    local after="" waits=()
     case "$1" in --after=*) after="${1#*=}"; shift ;; esac
     [ "$sequential" = 0 ] || [ -z "$previous" ] || after="$previous"
-    start_job ${after:+"--after=$after"} "$@"
+    lane_prefix=()
+    case "$3" in compile*) lane_args ;; esac
+    [ ${#lane_prefix[@]} = 0 ] || waits=(--waits)
+    start_job ${waits[@]+"${waits[@]}"} ${after:+"--after=$after"} "$1" "$2" ${lane_prefix[@]+"${lane_prefix[@]}"} "${@:3}"
     previous=$1
 }
 
+# The profile quick : what one build makes of the sources, for Linux and for Windows : the server, API Maker as a library
+# of an app with the addon of Node-API to it, and the libraries the runners load.
+quick_packages="-p api-maker-be -p am-engine -p am-engine-napi -p am-napi -p am-ffi"
+quick_linux() {
+    triples "$1"
+    job "linux-$1 build" "/logs/linux-$1-build.log" compile_quick "$1" "linux-$1" "$triple" $quick_packages
+}
+quick_windows() {
+    windows_triple "$1"
+    job "win32-$1 build" "/logs/win32-$1-build.log" compile_quick "win32-$1" "win32-$1" "$triple" $quick_packages
+}
+# At once, that build of every platform starts first : the others take seconds next to it.
+if [ "$profile" = quick ] && [ "$sequential" = 0 ]; then
+    for arch in $arches; do quick_linux "$arch"; done
+    for arch in $windows_arches; do quick_windows "$arch"; done
+fi
 for arch in $arches; do
     triples "$arch"
-    # The server alone (-p) : so that the features the libraries ask of their dependencies (the allocator of a library
-    # loaded by a runner) are not the server's.
-    job "linux-$arch server" "/logs/linux-$arch-server.log" \
-        compile_whole "$arch" "linux-$arch" "$triple" server --target "$triple" -p api-maker-be --bin api_maker_be
-    # The core of API Maker as the libraries the runners load : from the same sources, so that the server takes them
-    # (crate am-build).
-    job "linux-$arch libraries" "/logs/linux-$arch-libs.log" \
-        compile_libs "$arch" "linux-$arch" "$triple" --target "$triple" -p am-napi -p am-ffi
+    if [ "$profile" = quick ]; then
+        builds="linux-$arch build,linux-$arch agent,linux-$arch am_tools"
+        [ "$sequential" = 0 ] || quick_linux "$arch"
+    else
+        builds="linux-$arch server,linux-$arch libraries,linux-$arch agent,linux-$arch am_tools,linux-$arch engine"
+        # The server alone (-p) : so that the features the libraries ask of their dependencies (the allocator of a library
+        # loaded by a runner) are not the server's.
+        job "linux-$arch server" "/logs/linux-$arch-server.log" \
+            compile_whole "$arch" "linux-$arch" "$triple" server --target "$triple" -p api-maker-be --bin api_maker_be
+        # The core of API Maker as the libraries the runners load : from the same sources, so that the server takes them
+        # (crate am-build).
+        job "linux-$arch libraries" "/logs/linux-$arch-libs.log" \
+            compile_libs "$arch" "linux-$arch" "$triple" --target "$triple" -p am-napi -p am-ffi
+    fi
     job "linux-$arch agent" "/logs/linux-$arch-agent.log" \
         compile "$arch" "linux-$arch" agent --release --target "$musl" -p am-agent --bin am_agent
     # The compilers and the libraries the server starts when it needs them : no crate of them is in the server.
     job "linux-$arch am_tools" "/logs/linux-$arch-am_tools.log" \
-        compile "$arch" "linux-$arch" tools --profile "$profile" --target "$triple" -p am-tools --bin am_tools
+        compile_tools "$arch" "linux-$arch" "$triple"
     # API Maker as a library of an app, with the addon of Node-API to it : a build of their own, so that the features
     # they ask of their dependencies (the allocator of a library an app loads while it runs) are not the server's.
-    job "linux-$arch engine" "/logs/linux-$arch-engine.log" \
+    [ "$profile" = quick ] || job "linux-$arch engine" "/logs/linux-$arch-engine.log" \
         compile_whole "$arch" "linux-$arch" "$triple" engine --target "$triple" -p am-engine -p am-engine-napi
-    # Its files as soon as its five builds ended : build.sh packs them while the others still compile.
-    job --after="linux-$arch server,linux-$arch libraries,linux-$arch agent,linux-$arch am_tools,linux-$arch engine" \
-        "linux-$arch files" "/logs/linux-$arch-files.log" stage_linux "$arch"
+    # Its files as soon as its builds ended : build.sh packs them while the others still compile.
+    job --after="$builds" "linux-$arch files" "/logs/linux-$arch-files.log" stage_linux "$arch"
 done
 for arch in $windows_arches; do
     windows_triple "$arch"
-    job "win32-$arch server" "/logs/win32-$arch-server.log" \
-        compile "win32-$arch" "win32-$arch" server --profile "$profile" --target "$triple" -p api-maker-be --bin api_maker_be
-    # The same libraries for the runners of Windows itself, which the server finds next to itself under the names cargo
-    # gives them (am_sandbox::CoreKind::built) : the addon of Node-API finds Node-API in node.exe or bun.exe when it is
-    # loaded.
-    job "win32-$arch libraries" "/logs/win32-$arch-libs.log" \
-        compile "win32-$arch" "win32-$arch" libs --profile "$profile" --target "$triple" -p am-napi -p am-ffi
+    if [ "$profile" = quick ]; then
+        builds="win32-$arch build,win32-$arch am_tools"
+        [ "$sequential" = 0 ] || quick_windows "$arch"
+    else
+        builds="win32-$arch server,win32-$arch libraries,win32-$arch am_tools,win32-$arch engine"
+        job "win32-$arch server" "/logs/win32-$arch-server.log" \
+            compile "win32-$arch" "win32-$arch" server --profile "$profile" --target "$triple" -p api-maker-be --bin api_maker_be
+        # The same libraries for the runners of Windows itself, which the server finds next to itself under the names cargo
+        # gives them (am_sandbox::CoreKind::built) : the addon of Node-API finds Node-API in node.exe or bun.exe when it is
+        # loaded.
+        job "win32-$arch libraries" "/logs/win32-$arch-libs.log" \
+            compile "win32-$arch" "win32-$arch" libs --profile "$profile" --target "$triple" -p am-napi -p am-ffi
+    fi
     job "win32-$arch am_tools" "/logs/win32-$arch-am_tools.log" \
-        compile "win32-$arch" "win32-$arch" tools --profile "$profile" --target "$triple" -p am-tools --bin am_tools
+        compile_tools "win32-$arch" "win32-$arch" "$triple"
     # The library of the engine and its addon, which finds Node-API the same way (crates/am-engine-napi/Cargo.toml).
-    job "win32-$arch engine" "/logs/win32-$arch-engine.log" \
+    [ "$profile" = quick ] || job "win32-$arch engine" "/logs/win32-$arch-engine.log" \
         compile "win32-$arch" "win32-$arch" engine --profile "$profile" --target "$triple" -p am-engine -p am-engine-napi
-    job --after="win32-$arch server,win32-$arch libraries,win32-$arch am_tools,win32-$arch engine" "win32-$arch files" \
-        "/logs/win32-$arch-files.log" stage_windows "$arch"
+    job --after="$builds" "win32-$arch files" "/logs/win32-$arch-files.log" stage_windows "$arch"
 done
 wait_jobs

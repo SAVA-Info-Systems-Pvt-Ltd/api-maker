@@ -171,7 +171,7 @@ async fn provider_of(context: &Context, id: &str) -> Result<Value> {
             &[Some(id.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding SSO provider: {error}")))?
+        .map_err(|error| AuthError::database("Database error finding SSO provider", &error))?
         .ok_or_else(not_found)
 }
 
@@ -247,7 +247,7 @@ async fn write_domains(context: &Context, provider: &str, domains: &[String]) ->
                 &[Some(domain.clone()), Some(provider.to_owned())],
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error finding domain: {error}")))?;
+            .map_err(|error| AuthError::database("Database error finding domain", &error))?;
         if let Some(owner) = other.rows.first().and_then(|row| row.first().cloned().flatten()) {
             return Err(AuthError::new(
                 400,
@@ -266,7 +266,7 @@ async fn write_domains(context: &Context, provider: &str, domains: &[String]) ->
         )
         .await
         .map(|_| ())
-        .map_err(|error| AuthError::unexpected(format!("Database error saving domains: {error}")))
+        .map_err(|error| AuthError::database("Database error saving domains", &error))
 }
 
 /// `/admin/sso/providers…` : the service role lists, adds, reads, changes and removes identity providers.
@@ -297,7 +297,7 @@ pub(super) async fn admin(
                     &[],
                 )
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error finding SSO providers: {error}")))?
+                .map_err(|error| AuthError::database("Database error finding SSO providers", &error))?
                 .unwrap_or_else(|| json!({ "items": [] }));
             Ok(ok(&listed))
         }
@@ -314,7 +314,7 @@ pub(super) async fn admin(
             let taken = context
                 .sql("SELECT 1 FROM auth.saml_providers WHERE entity_id = $1::text", &[Some(read.entity_id.clone())])
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error finding SSO provider: {error}")))?;
+                .map_err(|error| AuthError::database("Database error finding SSO provider", &error))?;
             if !taken.rows.is_empty() {
                 return Err(AuthError::new(
                     422,
@@ -341,7 +341,7 @@ pub(super) async fn admin(
                     ],
                 )
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error saving SSO provider: {error}")))?;
+                .map_err(|error| AuthError::database("Database error saving SSO provider", &error))?;
             if let Err(error) = write_domains(context, &id, &domains).await {
                 let _ = context.sql("DELETE FROM auth.sso_providers WHERE id = $1::uuid", &[Some(id.clone())]).await;
                 return Err(error);
@@ -370,7 +370,7 @@ pub(super) async fn admin(
                         &[Some(id.to_owned()), Some(xml), url],
                     )
                     .await
-                    .map_err(|error| AuthError::unexpected(format!("Database error saving SSO provider: {error}")))?;
+                    .map_err(|error| AuthError::database("Database error saving SSO provider", &error))?;
             }
             if let Some(mapping) = body.get("attribute_mapping").filter(|mapping| !mapping.is_null()) {
                 context
@@ -379,7 +379,7 @@ pub(super) async fn admin(
                         &[Some(id.to_owned()), Some(mapping.to_string())],
                     )
                     .await
-                    .map_err(|error| AuthError::unexpected(format!("Database error saving SSO provider: {error}")))?;
+                    .map_err(|error| AuthError::database("Database error saving SSO provider", &error))?;
             }
             if let Some(format) = name_id_format_of(body)? {
                 context
@@ -388,7 +388,7 @@ pub(super) async fn admin(
                         &[Some(id.to_owned()), Some(format)],
                     )
                     .await
-                    .map_err(|error| AuthError::unexpected(format!("Database error saving SSO provider: {error}")))?;
+                    .map_err(|error| AuthError::database("Database error saving SSO provider", &error))?;
             }
             if let Some(domains) = domains_of(body)? {
                 write_domains(context, id, &domains).await?;
@@ -396,7 +396,7 @@ pub(super) async fn admin(
             context
                 .sql("UPDATE auth.sso_providers SET updated_at = now() WHERE id = $1::uuid", &[Some(id.to_owned())])
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error saving SSO provider: {error}")))?;
+                .map_err(|error| AuthError::database("Database error saving SSO provider", &error))?;
             Ok(ok(&provider_of(context, id).await?))
         }
         ("DELETE", id) => {
@@ -404,7 +404,7 @@ pub(super) async fn admin(
             context
                 .sql("DELETE FROM auth.sso_providers WHERE id = $1::uuid", &[Some(id.to_owned())])
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error deleting SSO provider: {error}")))?;
+                .map_err(|error| AuthError::database("Database error deleting SSO provider", &error))?;
             Ok(ok(&before))
         }
         _ => Err(AuthError::new(404, "not_found", "Not Found")),
@@ -454,7 +454,7 @@ pub(super) async fn start(
                 .await
         }
     }
-    .map_err(|error| AuthError::unexpected(format!("Database error finding SSO provider: {error}")))?
+    .map_err(|error| AuthError::database("Database error finding SSO provider", &error))?
     .ok_or_else(|| {
         if domain.is_some() {
             AuthError::new(404, "sso_provider_not_found", "No SSO provider assigned for this domain")
@@ -482,7 +482,7 @@ pub(super) async fn start(
                 &[Some(id.clone()), text(body, "code_challenge").map(str::to_owned), Some(method)],
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error saving flow state: {error}")))?;
+            .map_err(|error| AuthError::database("Database error saving flow state", &error))?;
         flow_state_id = Some(id);
     }
     let request_id = format!("id-{}", uuid::Uuid::new_v4().simple());
@@ -501,7 +501,7 @@ pub(super) async fn start(
             ],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error saving relay state: {error}")))?;
+        .map_err(|error| AuthError::database("Database error saving relay state", &error))?;
     let request = saml::authn_request(
         &entity_id(settings),
         &acs_url(settings),
@@ -619,7 +619,7 @@ async fn take_response(context: &Context, settings: &Settings, asked: &Asked, no
                     &[Some(relay.clone())],
                 )
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error finding relay state: {error}")))?
+                .map_err(|error| AuthError::database("Database error finding relay state", &error))?
                 .ok_or_else(|| AuthError::new(404, "saml_relay_state_not_found", "SAML RelayState does not exist, try logging in again?"))?,
         ),
         None => None,
@@ -653,7 +653,7 @@ async fn take_response(context: &Context, settings: &Settings, asked: &Asked, no
                 .await
         }
     }
-    .map_err(|error| AuthError::unexpected(format!("Database error finding SSO provider: {error}")))?
+    .map_err(|error| AuthError::database("Database error finding SSO provider", &error))?
     .ok_or_else(|| AuthError::new(404, "saml_idp_not_found", "SAML Identity Provider not found"))?;
     let read = saml::identity_provider(provider["xml"].as_str().unwrap_or_default())
         .map_err(|error| AuthError::unexpected(format!("Error parsing SAML Metadata: {error}")))?;
@@ -713,7 +713,7 @@ async fn take_response(context: &Context, settings: &Settings, asked: &Asked, no
                 &[Some(flow.to_owned()), Some(code.clone()), Some(user_id)],
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error saving flow state: {error}")))?;
+            .map_err(|error| AuthError::database("Database error saving flow state", &error))?;
         let address = target.split('#').next().unwrap_or(&target);
         let (base, query) = address.split_once('?').unwrap_or((address, ""));
         let mut values: BTreeMap<String, String> = am_supabase::rest::parse::pairs(query).into_iter().collect();

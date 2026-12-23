@@ -395,12 +395,12 @@ impl Reader<'_> {
             }
         };
         if super::hooks::is_model(model) {
-            Box::pin(self.read_hook_items(model, kind.name(), &main)).await;
+            crate::boxed(self.read_hook_items(model, kind.name(), &main)).await;
             return;
         }
         let names: Vec<String> = self.fs.read_dir(&main).into_iter().map(|entry| entry.name).collect();
         for name in names {
-            Box::pin(self.read_item(model, kind.name(), &main, &name)).await;
+            crate::boxed(self.read_item(model, kind.name(), &main, &name)).await;
         }
     }
 
@@ -415,7 +415,7 @@ impl Reader<'_> {
             {
                 continue;
             }
-            Box::pin(self.save_item(model, folder, &names, item, partial, None)).await;
+            crate::boxed(self.save_item(model, folder, &names, item, partial, None)).await;
         }
     }
 
@@ -572,7 +572,7 @@ impl Reader<'_> {
             item.insert("isDevUserItem", true);
         }
         if matches!(self.saves, Saves::InPlace(_)) {
-            Box::pin(self.save_in_place(model, folder, names, item, partial, password_since)).await;
+            crate::boxed(self.save_in_place(model, folder, names, item, partial, password_since)).await;
             return;
         }
         let only = self.revert_only.clone();

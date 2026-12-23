@@ -65,10 +65,20 @@ impl StorageError {
         )
     }
 
+    /// No policy lets the caller write the row of the file.
+    pub(super) fn refused_by_policy() -> Self {
+        Self::new(403, "Unauthorized", "new row violates row-level security policy", "AccessDenied")
+    }
+
+    /// Whether the name of the file is taken.
+    fn is_taken(&self) -> bool {
+        self.code == "KeyAlreadyExists"
+    }
+
     /// The error of a statement the database refused : a policy, a duplicate, else the database's message.
     pub(super) fn of_database(error: &crate::engine::postgres::ServerError) -> Self {
         match error.code.as_str() {
-            "42501" => Self::new(403, "Unauthorized", "new row violates row-level security policy", "AccessDenied"),
+            "42501" => Self::refused_by_policy(),
             "23505" => Self::new(409, "Duplicate", "The resource already exists", "KeyAlreadyExists"),
             "23503" => Self::no_bucket(),
             _ => Self::new(500, "internal", error.message.clone(), "DatabaseError"),
@@ -136,6 +146,7 @@ pub(super) async fn as_caller(
     caller: &Caller,
     statements: &[(&str, Vec<Option<String>>)],
 ) -> Result<Vec<crate::engine::postgres::Rows>> {
+    let mut watch = super::kept_answers::watch(context, statements.iter().map(|(sql, _)| *sql).collect()).await;
     let pool = context.pool().map_err(|error| StorageError::unexpected(error.message))?;
     let mut transaction =
         Transaction::open(pool, "BEGIN").await.map_err(|thrown| StorageError::unexpected(format!("{thrown:?}")))?;
@@ -144,7 +155,20 @@ pub(super) async fn as_caller(
     for (sql, values) in statements {
         all.push((sql, values));
     }
-    match transaction.run(&all, true).await {
+    if let Some(watch) = &mut watch {
+        watch.around(&mut all);
+    }
+    let mut done = transaction.run(&all, true).await;
+    if let Some(mut watch) = watch
+        && !matches!(done, Err(Failed::Statement(..)))
+    {
+        // (One whose connection failed can be done.)
+        if let Ok(rows) = &mut done {
+            watch.count(rows);
+        }
+        watch.tell(true).await;
+    }
+    match done {
         Ok(mut rows) => {
             rows.remove(0);
             Ok(rows)
@@ -225,6 +249,7 @@ fn body_of(asked: &Asked) -> Map<String, Value> {
     }
 }
 
+#[am_boxed::boxed]
 async fn route(context: &Context, asked: &Asked, now: i64) -> Result<Reply> {
     let path = asked.path.strip_prefix("/storage/v1").unwrap_or(&asked.path).to_owned();
     let method = asked.method.as_str();
@@ -939,6 +964,14 @@ pub(super) async fn store(
     // The bytes first, under their new version : a row is never there without them. A refused row takes them away.
     write_file(context, bucket, name, &version, &bytes, &kind).await?;
     let written = match caller {
+        // A name which is there and which the upsert did not replace : somebody else wrote it this moment, and the
+        // second try replaces it, or no policy lets the caller update it, which is what Storage answers then.
+        Some(caller) if upsert => match as_caller(context, caller, &[(sql, values.clone())]).await {
+            Err(error) if error.is_taken() => as_caller(context, caller, &[(sql, values)])
+                .await
+                .map_err(|error| if error.is_taken() { StorageError::refused_by_policy() } else { error }),
+            written => written,
+        },
         Some(caller) => as_caller(context, caller, &[(sql, values)]).await,
         None => context.sql(sql, &values).await.map(|rows| vec![rows]).map_err(|error| match error {
             super::SqlError::Server(error) => StorageError::of_database(&error),

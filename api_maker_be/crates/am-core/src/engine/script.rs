@@ -3,7 +3,7 @@
 //!
 //! The connection is the script's alone : what a statement leaves on it (a variable, the database it uses, a
 //! setting) stays with the script, and is gone with the connection when the script is done. Each engine opens it
-//! and says how a statement is sent ([`Session`]); [`run_all`] does the rest the same way for every database : the
+//! and says how a statement is sent ([`Session`]); [`run_statements`] does the rest the same way for every database : the
 //! time of each statement, its rows, what the database said of it, and what happens after one fails.
 //!
 //! Run as one transaction (`atomic`, on the databases which hold their statements of DDL in one), a script makes
@@ -164,6 +164,13 @@ pub trait Session: Send {
     }
 }
 
+/// Who is told of the statements of a script.
+pub trait Listener: Send + Sync {
+    /// A statement ran, or failed with this, and what it changed can be seen by everybody : the next one runs once this is
+    /// done. (The ones of a transaction are told once it is committed.)
+    fn ran<'a>(&'a self, statement: &'a Statement, failed: Option<&'a Document>) -> BoxFuture<'a, ()>;
+}
+
 /// The milliseconds since `started`, to the hundredth.
 fn millis_since(started: Instant) -> f64 {
     (started.elapsed().as_secs_f64() * 100_000.0).round() / 100.0
@@ -200,7 +207,12 @@ pub fn error_of(thrown: Thrown) -> Document {
 /// # Errors
 ///
 /// When the transaction can not be started : nothing ran then.
-pub async fn run_all(session: &mut dyn Session, statements: &[Statement], options: RunOptions) -> Outcome<Report> {
+pub async fn run_statements(
+    session: &mut dyn Session,
+    statements: &[Statement],
+    options: RunOptions,
+    listener: &dyn Listener,
+) -> Outcome<Report> {
     let started = Instant::now();
     if options.atomic {
         session.transaction(Step::Begin).await?;
@@ -214,10 +226,19 @@ pub async fn run_all(session: &mut dyn Session, statements: &[Statement], option
         }
         let at = Instant::now();
         match session.run(statement).await {
-            Ok(answer) => ran.push(Ran::Done { millis: millis_since(at), answer }),
+            Ok(answer) => {
+                ran.push(Ran::Done { millis: millis_since(at), answer });
+                if !options.atomic {
+                    listener.ran(statement, None).await;
+                }
+            }
             Err(thrown) => {
                 failed = true;
-                ran.push(Ran::Failed { millis: millis_since(at), error: error_of(thrown) });
+                let (millis, error) = (millis_since(at), error_of(thrown));
+                if !options.atomic {
+                    listener.ran(statement, Some(&error)).await;
+                }
+                ran.push(Ran::Failed { millis, error });
             }
         }
     }
@@ -226,6 +247,14 @@ pub async fn run_all(session: &mut dyn Session, statements: &[Statement], option
         if failed {
             // What the rollback says is not what the person asked about : the statement which failed is.
             let _ = session.transaction(Step::Rollback).await;
+            // (A `COMMIT` in the script ended the transaction before that : what was written until then stays.)
+            let done =
+                || statements.iter().zip(&ran).filter(|(_, ran)| matches!(ran, Ran::Done { .. })).map(|(sent, _)| sent);
+            if done().any(crate::instance::statements::can_commit) {
+                for statement in done() {
+                    listener.ran(statement, None).await;
+                }
+            }
             for each in &mut ran {
                 if let Ran::Done { millis, answer } = each {
                     *each = Ran::RolledBack { millis: *millis, answer: std::mem::take(answer) };
@@ -234,8 +263,17 @@ pub async fn run_all(session: &mut dyn Session, statements: &[Statement], option
             transaction = Some(Transaction::RolledBack);
         } else {
             match session.transaction(Step::Commit).await {
-                Ok(()) => transaction = Some(Transaction::Committed),
+                Ok(()) => {
+                    transaction = Some(Transaction::Committed);
+                    for statement in statements {
+                        listener.ran(statement, None).await;
+                    }
+                }
                 Err(thrown) => {
+                    // (Nobody knows whether one was made whose connection broke.)
+                    for statement in statements {
+                        listener.ran(statement, None).await;
+                    }
                     // A commit which fails takes everything back : the error is the one of the last statement.
                     for each in &mut ran {
                         if let Ran::Done { millis, answer } = each {
@@ -253,9 +291,40 @@ pub async fn run_all(session: &mut dyn Session, statements: &[Statement], option
     Ok(Report { ran, transaction, millis: millis_since(started) })
 }
 
+/// [`run_statements`] of a script nobody listens to.
+#[cfg(test)]
+pub(crate) async fn run_all(
+    session: &mut dyn Session,
+    statements: &[Statement],
+    options: RunOptions,
+) -> Outcome<Report> {
+    struct Nobody;
+    impl Listener for Nobody {
+        fn ran<'a>(&'a self, _statement: &'a Statement, _failed: Option<&'a Document>) -> BoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+    }
+    run_statements(session, statements, options, &Nobody).await
+}
+
 #[cfg(test)]
 mod tests {
+    use parking_lot::Mutex;
+
     use super::*;
+
+    /// What is told of the statements of a script : the text of each, with `!` before one which failed.
+    #[derive(Default)]
+    struct Heard(Mutex<Vec<String>>);
+
+    impl Listener for Heard {
+        fn ran<'a>(&'a self, statement: &'a Statement, failed: Option<&'a Document>) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let Statement::Sql(text) = statement else { return };
+                self.0.lock().push(format!("{}{text}", if failed.is_some() { "!" } else { "" }));
+            })
+        }
+    }
 
     /// A session which answers what it is told to : a statement `fail` fails, the others give their text as a row.
     #[derive(Default)]
@@ -332,6 +401,53 @@ mod tests {
         assert_eq!(statuses(&report), ["done", "failed", "skipped", "skipped"]);
         assert_eq!(session.sent, ["a", "fail b"]);
         assert_eq!(report.counts(), [1, 1, 0, 2]);
+    }
+
+    #[tokio::test]
+    async fn whoever_listens_is_told_of_what_everybody_can_see() {
+        let told = async |texts: &[&str], options: RunOptions, failing_commit: bool| {
+            let heard = Heard::default();
+            let mut session = Told { transactions: true, failing_commit, ..Told::default() };
+            run_statements(&mut session, &sql(texts), options, &heard).await.expect("a report");
+            heard.0.into_inner()
+        };
+        let (each, stop) = (RunOptions::default(), RunOptions { stop_on_error: true, atomic: false });
+        let atomic = RunOptions { stop_on_error: false, atomic: true };
+        assert_eq!(told(&["a", "fail b", "c"], each, false).await, ["a", "!fail b", "c"]);
+        assert_eq!(
+            told(&["a", "fail b", "c"], stop, false).await,
+            ["a", "!fail b"],
+            "what did not run changed nothing"
+        );
+        assert_eq!(told(&["a", "b"], atomic, false).await, ["a", "b"]);
+        assert!(told(&["a", "fail b"], atomic, false).await.is_empty(), "it was taken back");
+        assert_eq!(
+            told(&["a", "commit", "c", "fail b", "d"], atomic, false).await,
+            ["a", "commit", "c"],
+            "the script ended the transaction itself"
+        );
+        assert_eq!(told(&["a", "b"], atomic, true).await, ["a", "b"], "nobody knows what a broken commit did");
+
+        /// A session which notes what was told by the time its next statement is sent.
+        struct Behind<'a>(&'a Heard, Vec<usize>);
+        impl Session for Behind<'_> {
+            fn run<'a>(&'a mut self, _statement: &'a Statement) -> BoxFuture<'a, Outcome<Answer>> {
+                Box::pin(async move {
+                    self.1.push(self.0.0.lock().len());
+                    Ok(Answer::default())
+                })
+            }
+
+            fn transaction(&mut self, _step: Step) -> BoxFuture<'_, Outcome<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        for (options, wanted) in [(each, [0, 1, 2]), (atomic, [0, 0, 0])] {
+            let heard = Heard::default();
+            let mut session = Behind(&heard, Vec::new());
+            run_statements(&mut session, &sql(&["a", "b", "c"]), options, &heard).await.expect("a report");
+            assert_eq!(session.1, wanted, "{options:?}");
+        }
     }
 
     #[tokio::test]

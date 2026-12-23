@@ -31,9 +31,12 @@ pub mod templates;
 pub mod visitor;
 
 #[cfg(test)]
+mod kept_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -57,6 +60,8 @@ pub struct State {
     /// The kept answers of the pages.
     pub pages: Arc<cache::Pages>,
     cache_on: bool,
+    /// The other servers could not be told of kept pages which went here.
+    is_untold: AtomicBool,
 }
 
 impl State {
@@ -70,6 +75,7 @@ impl State {
             building: Mutex::default(),
             pages: Arc::new(cache::Pages::new(megabytes << 20)),
             cache_on: megabytes > 0,
+            is_untold: AtomicBool::new(false),
         }
     }
 
@@ -77,6 +83,30 @@ impl State {
     #[must_use]
     pub fn pages_enabled(&self) -> bool {
         self.cache_on
+    }
+
+    /// Drops the kept pages of a website with one of these tags, on every server (`ctx.revalidate`) : who opens one
+    /// afterwards, wherever, reads what is there now. Returns how many went here.
+    pub async fn drop_pages(&self, app: &App, website: &str, tags: &[String]) -> usize {
+        let dropped = self.pages.revalidate(website, tags);
+        // (While this server does not hear the others, they do not hear it either : nobody waits to find that out.)
+        if !tags.is_empty() && app.events.has_node() {
+            let is_told = app.meta.cache().is_enabled() && app.events.pages_dropped(Some(website), tags).await;
+            if !is_told {
+                self.is_untold.store(true, Ordering::Release);
+            }
+        }
+        dropped
+    }
+
+    /// Tells the other servers to drop every kept page, when they could not be told before which ones.
+    pub async fn tell_untold(&self, app: &App) {
+        if self.is_untold.swap(false, Ordering::AcqRel) {
+            let is_told = app.meta.cache().is_enabled() && app.events.pages_dropped(None, &[]).await;
+            if !is_told {
+                self.is_untold.store(true, Ordering::Release);
+            }
+        }
     }
 
     /// The threads which render : started the first time a page is asked for.

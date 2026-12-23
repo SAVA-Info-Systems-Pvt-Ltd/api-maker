@@ -23,7 +23,7 @@ pub fn is_for(state: &AppState, path: &str) -> bool {
 }
 
 /// Answers a request of the endpoints.
-pub async fn serve(state: &Arc<AppState>, request: Request<Inbound>, remote: SocketAddr) -> Response<Body> {
+pub async fn serve(state: &Arc<AppState>, request: Request<Inbound>, remote: SocketAddr, tls: bool) -> Response<Body> {
     let (parts, inbound) = request.into_parts();
     let limit = usize::try_from(MOST.max(state.settings.am.upload_limit)).unwrap_or(usize::MAX);
     let said = parts
@@ -52,7 +52,7 @@ pub async fn serve(state: &Arc<AppState>, request: Request<Inbound>, remote: Soc
             }
         },
     };
-    let asked = asked_of(&parts, body, remote);
+    let asked = asked_of(&parts, body, remote, tls);
     let core = Arc::clone(&state.core);
     // The request runs as a task of its own : a caller who goes away does not stop a write half way.
     let answered = tokio::spawn(async move { am_core::supabase::handle(&core, asked).await }).await;
@@ -62,9 +62,11 @@ pub async fn serve(state: &Arc<AppState>, request: Request<Inbound>, remote: Soc
     }
 }
 
-/// A request as the endpoints take it.
-fn asked_of(parts: &http::request::Parts, body: Bytes, remote: SocketAddr) -> am_core::supabase::Asked {
-    am_core::supabase::Asked {
+/// A request as the endpoints take it. One which came over TLS says so as a proxy says it (`x-forwarded-proto`), also
+/// when this server is where the TLS ends : the addresses an answer names begin with it.
+fn asked_of(parts: &http::request::Parts, body: Bytes, remote: SocketAddr, tls: bool) -> am_core::supabase::Asked {
+    const SCHEME: &str = "x-forwarded-proto";
+    let mut asked = am_core::supabase::Asked {
         method: parts.method.as_str().to_owned(),
         path: parts.uri.path().to_owned(),
         query: parts.uri.query().unwrap_or_default().to_owned(),
@@ -77,7 +79,12 @@ fn asked_of(parts: &http::request::Parts, body: Bytes, remote: SocketAddr) -> am
             .collect(),
         body,
         remote: remote.ip(),
+    };
+    if tls {
+        asked.headers.retain(|(name, _)| name != SCHEME);
+        asked.headers.push((SCHEME.to_owned(), "https".to_owned()));
     }
+    asked
 }
 
 /// The response of an answer : whole, or as it comes. A caller who goes away drops the body, and with it the call of the
@@ -103,11 +110,12 @@ pub async fn function_upgrade(
     state: &Arc<AppState>,
     request: Request<hyper::body::Incoming>,
     remote: SocketAddr,
+    tls: bool,
     room: crate::intake::Connection,
 ) -> Response<Body> {
     let Some(context) = state.core.supabase.get() else { return plain(StatusCode::NOT_FOUND, "{}") };
     let (parts, incoming) = request.into_parts();
-    let asked = asked_of(&parts, Bytes::new(), remote);
+    let asked = asked_of(&parts, Bytes::new(), remote, tls);
     let now = chrono::Utc::now().timestamp();
     let mut socket = match am_core::supabase::functions::socket(&context, &asked, now).await {
         Ok(socket) => socket,

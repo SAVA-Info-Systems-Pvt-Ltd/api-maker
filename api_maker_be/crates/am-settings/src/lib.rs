@@ -397,7 +397,7 @@ impl Settings {
         decrypt_encrypted_values(&mut raw)?;
 
         if !is_present(raw.get("version")) {
-            let version = layers.package_version.clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
+            let version = layers.package_version.clone().unwrap_or_else(|| am_version::VERSION.to_owned());
             overrides::set_path(&mut raw, "version", Value::String(version));
         }
 
@@ -729,7 +729,7 @@ mod tests {
             [RedisNode { port: 6379, host: "127.0.0.1".to_owned(), pass: String::new() }]
         );
         assert_eq!(settings.am.sandbox.sandbox_req_timeout, 13_000);
-        assert_eq!(settings.am.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(settings.am.version, am_version::VERSION);
         assert!(machine_cores() >= 1);
         assert_eq!(settings.env_path, None);
         assert_eq!(settings.access_token, "");

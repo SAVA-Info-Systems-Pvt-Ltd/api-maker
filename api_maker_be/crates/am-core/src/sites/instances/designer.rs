@@ -28,6 +28,7 @@ use crate::error::Thrown;
 use crate::recorder::Operation;
 use crate::recorder::record::Asked;
 use crate::request::{AmData, ApiRequest};
+use crate::sites::definitions::{self, Defined};
 use crate::sites::generic;
 use crate::sites::models::Model;
 
@@ -600,7 +601,7 @@ async fn schemas_of(
 }
 
 /// The schemas of a database renamed : they say the new name (`databaseName`). How many were.
-async fn move_schemas(
+pub(super) async fn move_schemas(
     app: &App,
     user: bson::oid::ObjectId,
     instance: &Document,
@@ -614,6 +615,10 @@ async fn move_schemas(
         .await
         .map_err(|error| Thrown::exception(error.to_string()))?;
     generic::written(app, Model::Schemas).await;
+    let instance = instance.get_str("name").unwrap_or_default();
+    for database in [from, to] {
+        definitions::tell(app, user, Defined::of_table(instance, database, "")).await;
+    }
     Ok(moved.modified_count)
 }
 

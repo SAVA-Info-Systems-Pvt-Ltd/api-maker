@@ -440,6 +440,23 @@ pub trait Calls: Send + Sync {
         None
     }
 
+    /// The answers the code runs for, which are kept once they are made : their ids, apart from each other by a space. An
+    /// agent which answers the calls in the place of this makes them for the same answers. `None` when none is kept.
+    fn for_answers(&self) -> Option<&str> {
+        None
+    }
+
+    /// What is known of the tables these answers are made of, for an agent which answers the calls in the place of this : it
+    /// notes the ones it reads, and says them once the run is over ([`Calls::read_there`]). `None` when nobody asks for them.
+    fn made_of(&self) -> Option<Bson> {
+        None
+    }
+
+    /// What the agent of the runner read for these answers ([`Calls::made_of`]).
+    fn read_there(&self, noted: &Bson) {
+        let _ = noted;
+    }
+
     /// Whether what the code logs (`g.logger`) is kept by who started the run. When nobody keeps it the runner keeps
     /// none of it, and the answers of the calls carry no logs : a log nobody reads costs what it is made of.
     fn keeps_logs(&self) -> bool {

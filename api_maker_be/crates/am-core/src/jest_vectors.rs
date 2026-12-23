@@ -510,8 +510,9 @@ fn set_missing_fields_to_null_or_empty_string_in_array() {
 fn has_any_field_which_depends_on_given_schema() {
     let mut replay = Replay::default();
     for call in calls("HasAnyFieldWhichDependsOnGivenSchema") {
-        let (parent, child) = (document(&arg(&call, 0)), arg(&call, 1));
-        let found = child.as_document().and_then(|child| crate::instance::after::table_of_referring(&parent, child));
+        let (parent, child) = (crate::instance::after::table_of(&document(&arg(&call, 0))), arg(&call, 1));
+        let found =
+            child.as_document().and_then(|child| crate::instance::after::table_of_referring(&parent, child, None));
         let made: Vec<Bson> = found
             .into_iter()
             .map(|(instance, database, collection)| {

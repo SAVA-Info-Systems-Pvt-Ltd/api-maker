@@ -6,7 +6,7 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use super::Context;
+use super::{Context, kept_answers};
 use crate::engine::postgres::Dedicated;
 use crate::error::Thrown;
 
@@ -30,6 +30,7 @@ pub fn listen(context: &Arc<Context>) {
                     // What was said while nobody listened is not known : read again (the start read it just now).
                     if !std::mem::take(&mut first) {
                         reload(&context).await;
+                        kept_answers::prepare(&context).await;
                     }
                     drop(context);
                     heard(&project, connection).await;
@@ -61,10 +62,16 @@ async fn heard(project: &Weak<Context>, mut connection: Dedicated) {
         if channel != CHANNEL || !matches!(said.as_str(), "" | "reload schema" | "reload config") {
             continue;
         }
+        let mut changes_tables = said != "reload config";
         // The ones which follow at once are for the same change.
-        while tokio::time::timeout(TOGETHER, connection.notified()).await.is_ok_and(|more| more.is_ok()) {}
+        while let Ok(Ok((channel, said))) = tokio::time::timeout(TOGETHER, connection.notified()).await {
+            changes_tables |= channel == CHANNEL && matches!(said.as_str(), "" | "reload schema");
+        }
         let Some(context) = project.upgrade() else { return };
         reload(&context).await;
+        if changes_tables {
+            kept_answers::changed(&context).await;
+        }
     }
 }
 

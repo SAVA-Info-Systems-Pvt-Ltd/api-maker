@@ -931,10 +931,12 @@
             set: (key, value, seconds) => invoke('cache.set', [String(key), value, seconds]),
             remove: (key) => invoke('cache.remove', [String(key)]),
             async getOrSet(key, seconds, make) {
-                const known = await cache.get(key);
+                // What is made while the key is set or removed can be what was there before : `written` says which writing of
+                // the key it was begun after, and the server keeps it only when no other one came since.
+                const [known, written] = (await invoke('cache.find', [String(key)])) || [];
                 if (known !== undefined && known !== null) return known;
                 const made = await make();
-                await cache.set(key, made, seconds);
+                await invoke('cache.keep', [String(key), made, seconds, written]);
                 return made;
             },
         });

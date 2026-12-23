@@ -146,6 +146,7 @@ fn user_id(account: &Account) -> Outcome<bson::oid::ObjectId> {
 /// # Errors
 ///
 /// What the work threw, as the errors of the answer; [`Thrown::NotDone`] for what the Node.js backend does.
+#[am_boxed::boxed]
 pub async fn handle(
     app: &Arc<App>,
     request: &ApiRequest,

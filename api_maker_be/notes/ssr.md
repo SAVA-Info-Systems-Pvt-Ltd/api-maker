@@ -42,7 +42,12 @@ how to use them.
 - **Cache** : a page is kept for everyone only when it says so and the visitor is anonymous ; per visitor otherwise.
   A render which read what belongs to its visitor (cookies, headers, ip, locale, CSRF token : `personal` in its
   meta, set by `runtime.js`) is never kept for everyone (`x-am-cache: BYPASS`), nor a request which carries
-  one-time messages (flash).
+  one-time messages (flash), nor a page whose code signed a visitor in or out. A page per visitor is kept for the
+  provider, the groups and the claims of the visitor (`visitor.rs`, `whom`) : an id alone is not enough, two providers can
+  give the same one. A browser keeps it for the same cookies only (`vary: cookie`).
+- **Tags** : `ctx.revalidate` drops the pages of a tag on every server (the event `pages_dropped`). A page which is
+  being made at that moment is sent and not kept (`cache.rs`, `Render::is_dropped`). `ctx.cache` does the same with
+  its keys in Redis (`kv.rs`, `keep_made`). Kept pages do not follow the tables they show.
 - **Errors** : a visitor reads the message of an error thrown on purpose, a sentence otherwise. The preview of the
   panel shows the stack, and why a file does not compile (`500 : pages/x.tsx does not compile : ...`).
 - **The preview** is opened by a pass sealed with `passJWT` for one website, 12 hours. Live reload (`/_am/live`)

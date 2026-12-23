@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use am_meta::MetaStore;
+use am_meta::{Is, MetaStore};
 use am_settings::Settings;
+use am_shared::Shared;
 use bson::{Bson, Document};
 use parking_lot::RwLock;
 
@@ -15,9 +16,26 @@ use crate::cycle::Cycles;
 use crate::engine::Engines;
 use crate::error::{Outcome, Thrown};
 
-/// The state of the process, shared by all requests.
+/// The state of the process, shared by all requests. Its parts are the fields of [`Parts`] and of [`More`], read as if they
+/// were of this struct (`app.settings`, `app.restart`).
+///
+/// Three structs for one, because nearly the whole engine reads this one, and the compiler does again all that reads what
+/// changed :
+///
+/// - A function which reads a field of a struct is compiled again once that struct has another field, or another size. So a
+///   new part goes into [`More`], and a part in [`Parts`] is behind a pointer (`Box`, `Arc`), where it can grow alone.
+/// - An `async fn` which holds this state while it waits is checked again once anything in it changed, for whether threads
+///   may share it. [`Shared`] answers that, whatever is in it.
 #[derive(Debug)]
 pub struct App {
+    parts: Shared<Parts>,
+    /// This state itself, for what is handed a reference and has to start work which outlives it.
+    me: std::sync::Weak<Self>,
+}
+
+/// The parts of [`App`] much of the engine reads.
+#[derive(Debug)]
+pub struct Parts {
     /// Settings of the process.
     pub settings: Arc<Settings>,
     /// This server, as it says itself to the other servers of the installation.
@@ -25,83 +43,110 @@ pub struct App {
     /// API Maker's own data.
     pub meta: Arc<MetaStore>,
     /// The kinds of database an instance can be, each with its connections to the servers of the instances.
-    pub engines: Engines,
+    pub engines: Box<Engines>,
     /// The pools of connections of this process, by their owners.
-    pub pool_owners: crate::engine::PoolOwners,
+    pub pool_owners: Box<crate::engine::PoolOwners>,
     /// What runs the code of the accounts : the runners of this machine, and the sandboxes of the accounts.
     pub sandboxes: Arc<am_sandbox::Sandboxes>,
+    /// The answers which are kept for a while.
+    pub answers: Box<crate::cache::Answers>,
+    /// What this process tells the other processes of the installation.
+    pub events: Box<crate::events::Publisher>,
+    /// The API calls each request is in, to refuse a call which would never end.
+    pub cycles: Box<Cycles>,
+    /// Work which goes on after the answer of a request was written.
+    pub background: Box<Background>,
+    /// The keys of secrets, decrypted and parsed once per secret.
+    pub secret_keys: Box<Memo<Result<Document, String>>>,
+    /// The secret the tokens of API users are signed with, decrypted once per root settings document.
+    pub jwt_secrets: Box<Memo<Option<String>>>,
+    /// That secret, until the settings of the root user change : found without a read of them.
+    pub jwt_secret_kept: Box<Derived<Option<String>>>,
+    /// Tokens of API users whose signature was checked already.
+    pub verified_tokens: Box<crate::instance::access::VerifiedTokens>,
+    /// What is tried too often, counted by this process while the Redis of the installation can not be asked.
+    pub throttles: Box<crate::throttle::Local>,
+    /// The sessions of the panel this process wrote as used lately ([`crate::sites::users::sessions::seen`]).
+    pub(crate) sessions: Box<crate::sites::users::sessions::Seen>,
+    /// The tables with kept answers whose schemas refer to a table, by the account and the schema of that table.
+    pub referring_tables: Box<Derived<[crate::instance::after::TableName]>>,
+    /// How the tables of the databases of the instances hang together.
+    pub links: Box<crate::links::Links>,
+    /// What the accounts keep which goes by the rows of tables, and what a write of a table makes old of it.
+    pub(crate) written: Box<crate::instance::written::Memory>,
+    /// What the APIs of tables are made of (the account, the instance, the schema, the settings, the hooks), by
+    /// the names a request gives : read again once one of the collections it is read from changes.
+    pub contexts: Box<Derived<crate::instance::context::Context>>,
+    /// The users which were read for the tokens of database token generators.
+    pub db_tokens: Arc<crate::db_tokens::DbTokens>,
+    /// The entries of the logs of the accounts which wait to be written, and where they go.
+    pub logs: Box<crate::logs::store::Store>,
+    /// What the code of the accounts printed, on its way to their consoles.
+    pub console: Arc<crate::console::Console>,
+    /// The shapes of the conditions of the clients of web socket events, as Redis holds them.
+    pub ws_shapes: Box<crate::ws::Shapes>,
+    /// The clients of web socket events connected to this process.
+    pub ws_clients: Box<crate::ws::server::Clients>,
+    /// The channels of Redis this process listens on for them.
+    pub ws_hub: Box<crate::ws::hub::Hub>,
+    /// The SSR websites of the accounts : the threads which render them, the websites as they are built, the kept
+    /// answers of their pages ([`crate::ssr`]).
+    pub ssr: Box<crate::ssr::State>,
+    /// What this process is, when it is the agent of a sandbox : the core of API Maker inside a runner
+    /// ([`crate::agent`]). `None` for a server.
+    pub agent: Option<Arc<crate::agent::Agent>>,
+    /// The Supabase-compatible endpoints of the project this server runs (`am__project`), once they started
+    /// ([`crate::supabase`]).
+    pub supabase: Box<crate::supabase::Holder>,
+    /// The parts few functions read.
+    more: Box<More>,
+}
+
+/// The parts of [`App`] few functions read, and every new one.
+#[derive(Debug)]
+pub struct More {
     /// What the builds of the images of the sandboxes said, for the admin panel.
     pub builds: Arc<crate::sandbox_env::Board>,
     /// The versions of the languages the admins install for their native code, on this server
     /// ([`crate::native_languages`]).
     pub native_languages: Arc<crate::native_languages::Languages>,
-    /// The answers which are kept for a while.
-    pub answers: crate::cache::Answers,
-    /// What this process tells the other processes of the installation.
-    pub events: crate::events::Publisher,
-    /// The API calls each request is in, to refuse a call which would never end.
-    pub cycles: Cycles,
-    /// Work which goes on after the answer of a request was written.
-    pub background: Background,
-    /// The keys of secrets, decrypted and parsed once per secret.
-    pub secret_keys: Memo<Result<Document, String>>,
-    /// The secret the tokens of API users are signed with, decrypted once per root settings document.
-    pub jwt_secrets: Memo<Option<String>>,
-    /// That secret, until the settings of the root user change : found without a read of them.
-    pub jwt_secret_kept: Derived<Option<String>>,
-    /// Tokens of API users whose signature was checked already.
-    pub verified_tokens: crate::instance::access::VerifiedTokens,
-    /// What is tried too often, counted by this process while the Redis of the installation can not be asked.
-    pub throttles: crate::throttle::Local,
-    /// The sessions of the panel this process wrote as used lately ([`crate::sites::users::sessions::seen`]).
-    pub(crate) sessions: crate::sites::users::sessions::Seen,
-    /// The tables with kept answers whose schemas refer to a table, by the account and the schema of that table.
-    pub referring_tables: Derived<[crate::instance::after::TableName]>,
-    /// What the APIs of tables are made of (the account, the instance, the schema, the settings, the hooks), by
-    /// the names a request gives : read again once one of the collections it is read from changes.
-    pub contexts: Derived<crate::instance::context::Context>,
-    /// The users which were read for the tokens of database token generators.
-    pub db_tokens: Arc<crate::db_tokens::DbTokens>,
-    /// The entries of the logs of the accounts which wait to be written, and where they go.
-    pub logs: crate::logs::store::Store,
-    /// What the code of the accounts printed, on its way to their consoles.
-    pub console: Arc<crate::console::Console>,
     /// Whether the process was asked to start again.
-    pub restart: crate::startup::Restart,
+    pub restart: Box<crate::startup::Restart>,
     /// The runs of test cases going on in this process.
-    pub test_runs: crate::test_cases::Runs,
+    pub test_runs: Box<crate::test_cases::Runs>,
     /// The code coverage the runs of test cases collect, by account.
-    pub coverage: crate::test_cases::coverage::Sessions,
+    pub coverage: Box<crate::test_cases::coverage::Sessions>,
     /// The schedulers of the accounts which run in this process.
-    pub schedulers: crate::jobs::schedulers::Running,
+    pub schedulers: Box<crate::jobs::schedulers::Running>,
     /// The locks of the code of the accounts this process takes : the calls which wait for one, and the locks
     /// themselves when the installation has no Redis ([`crate::code_locks`]).
-    pub code_locks: crate::code_locks::Locks,
-    /// The shapes of the conditions of the clients of web socket events, as Redis holds them.
-    pub ws_shapes: crate::ws::Shapes,
-    /// The clients of web socket events connected to this process.
-    pub ws_clients: crate::ws::server::Clients,
-    /// The channels of Redis this process listens on for them.
-    pub ws_hub: crate::ws::hub::Hub,
+    pub code_locks: Box<crate::code_locks::Locks>,
     /// How much telling the clients of web socket events the process takes on at the same time.
-    pub ws_flow: crate::ws::Flow,
-    /// The SSR websites of the accounts : the threads which render them, the websites as they are built, the kept
-    /// answers of their pages ([`crate::ssr`]).
-    pub ssr: crate::ssr::State,
-    /// What this process is, when it is the agent of a sandbox : the core of API Maker inside a runner
-    /// ([`crate::agent`]). `None` for a server.
-    pub agent: Option<Arc<crate::agent::Agent>>,
+    pub ws_flow: Box<crate::ws::Flow>,
     /// The oldest sandboxes of the accounts on every server of the installation (`x-am-run-in-sandbox`,
     /// [`crate::oldest`]).
-    pub oldest: crate::oldest::Oldest,
-    /// The Supabase-compatible endpoints of the project this server runs (`am__project`), once they started
-    /// ([`crate::supabase`]).
-    pub supabase: crate::supabase::Holder,
+    pub oldest: Box<crate::oldest::Oldest>,
     /// The variables of the environment the code of the accounts reads as secrets (`secretsFromEnvironment`), read
     /// once : the settings of a process do not change ([`crate::env_secrets::of_server`]).
     pub env_secrets: std::sync::OnceLock<Arc<Vec<crate::env_secrets::EnvSecret>>>,
-    /// This state itself, for what is handed a reference and has to start work which outlives it.
-    me: std::sync::Weak<Self>,
+}
+
+impl std::ops::Deref for App {
+    type Target = Parts;
+
+    #[inline]
+    fn deref(&self) -> &Parts {
+        &self.parts
+    }
+}
+
+impl std::ops::Deref for Parts {
+    type Target = More;
+
+    #[inline]
+    fn deref(&self) -> &More {
+        &self.more
+    }
 }
 
 /// The longest path of an account (`apiPath`) which is looked for, in bytes. The panel takes 45 characters.
@@ -227,43 +272,49 @@ impl App {
             None => (am_sandbox::Sandboxes::shared(of_sandboxes), crate::servers::Server::this(&settings)),
         };
         let app = Arc::new_cyclic(|me| Self {
-            server,
-            settings,
-            meta,
-            engines,
-            pool_owners: crate::engine::PoolOwners::default(),
-            sandboxes,
-            builds,
-            native_languages,
-            answers,
-            events,
-            cycles: Cycles::default(),
-            background: Background::default(),
-            secret_keys: Memo::default(),
-            jwt_secrets: Memo::default(),
-            jwt_secret_kept: Derived::default(),
-            verified_tokens: crate::instance::access::VerifiedTokens::default(),
-            throttles: crate::throttle::Local::default(),
-            sessions: crate::sites::users::sessions::Seen::default(),
-            referring_tables: Derived::default(),
-            contexts: Derived::default(),
-            db_tokens,
-            logs: crate::logs::store::Store::default(),
-            console,
-            restart: crate::startup::Restart::default(),
-            test_runs: crate::test_cases::Runs::default(),
-            coverage: crate::test_cases::coverage::Sessions::default(),
-            schedulers: crate::jobs::schedulers::Running::default(),
-            code_locks: crate::code_locks::Locks::default(),
-            ws_shapes: crate::ws::Shapes::default(),
-            ws_clients: crate::ws::server::Clients::default(),
-            ws_hub: crate::ws::hub::Hub::default(),
-            ws_flow: crate::ws::Flow::default(),
-            ssr,
-            oldest: crate::oldest::Oldest::default(),
-            supabase: crate::supabase::Holder::default(),
-            env_secrets: std::sync::OnceLock::new(),
-            agent,
+            parts: Shared::new(Parts {
+                server,
+                settings,
+                meta,
+                engines: Box::new(engines),
+                pool_owners: Box::default(),
+                sandboxes,
+                answers: Box::new(answers),
+                events: Box::new(events),
+                cycles: Box::default(),
+                background: Box::default(),
+                secret_keys: Box::default(),
+                jwt_secrets: Box::default(),
+                jwt_secret_kept: Box::default(),
+                verified_tokens: Box::default(),
+                throttles: Box::default(),
+                sessions: Box::default(),
+                referring_tables: Box::default(),
+                links: Box::default(),
+                written: Box::default(),
+                contexts: Box::default(),
+                db_tokens,
+                logs: Box::default(),
+                console,
+                ws_shapes: Box::default(),
+                ws_clients: Box::default(),
+                ws_hub: Box::default(),
+                ssr: Box::new(ssr),
+                supabase: Box::default(),
+                agent,
+                more: Box::new(More {
+                    builds,
+                    native_languages,
+                    restart: Box::default(),
+                    test_runs: Box::default(),
+                    coverage: Box::default(),
+                    schedulers: Box::default(),
+                    code_locks: Box::default(),
+                    ws_flow: Box::default(),
+                    oldest: Box::default(),
+                    env_secrets: std::sync::OnceLock::new(),
+                }),
+            }),
             me: me.clone(),
         });
         // An instance or a secret which changed can mean other servers, users and passwords : the connections
@@ -285,12 +336,32 @@ impl App {
             if matches!(changed, None | Some(collection::INSTANCES | collection::SECRETS)) {
                 app.retire_pools();
             }
-            // Which tables refer to which follows from the schemas, and whose answers are kept from the settings.
-            if matches!(changed, None | Some(collection::SCHEMAS | collection::INSTANCE_API_SETTINGS)) {
+            // Which tables refer to which follows from the schemas (and from the kind of the instance, which says what a
+            // name without a schema means), and whose answers are kept from the settings.
+            if matches!(
+                changed,
+                None | Some(collection::SCHEMAS | collection::INSTANCE_API_SETTINGS | collection::INSTANCES)
+            ) {
                 app.referring_tables.clear();
+            }
+            // An instance can be on another server now.
+            if matches!(changed, None | Some(collection::INSTANCES | collection::SECRETS)) {
+                app.links.forget_servers();
+            }
+            if changed.is_none_or(|changed| crate::instance::written::READ_FROM.contains(&changed)) {
+                app.written.forget();
             }
             if changed.is_none_or(|changed| crate::instance::context::READ_FROM.contains(&changed)) {
                 app.contexts.clear();
+            }
+            if changed.is_none_or(|changed| crate::supabase::kept_answers::READ_FROM.contains(&changed))
+                && let Some(project) = app.supabase.get()
+            {
+                project.kept_answers.clear();
+            }
+            // Everything goes : what the other servers said to drop of the pages of the websites can have been missed.
+            if changed.is_none() {
+                app.ssr.pages.forget_all();
             }
             if matches!(changed, None | Some(collection::ROOT_USER_SETTINGS)) {
                 app.jwt_secret_kept.clear();
@@ -327,11 +398,25 @@ impl App {
                 });
             }
         });
+        // The code of a website wrote what kept pages of it show, on another server.
+        let listener = Arc::downgrade(&app);
+        app.meta.cache().on_pages_dropped(move |website, tags| {
+            if let Some(app) = listener.upgrade() {
+                match website {
+                    Some(website) => _ = app.ssr.pages.revalidate(website, tags),
+                    None => app.ssr.pages.forget_all(),
+                }
+            }
+        });
         // Another process wrote the table the users of tokens are read from.
-        let memory = Arc::downgrade(&app.db_tokens);
+        let (memory, listener) = (Arc::downgrade(&app.db_tokens), Arc::downgrade(&app));
         app.meta.cache().on_table_changed(move |table| {
             if let Some(memory) = memory.upgrade() {
                 memory.remove_table(table);
+            }
+            // Or it changed the tables of a database.
+            if let Some(app) = listener.upgrade() {
+                app.links.heard(&app, table);
             }
         });
         // Inside a runtime (not in a test which only builds the state) the unused connections are looked for
@@ -348,6 +433,9 @@ impl App {
                         let Some(app) = state.upgrade() else { break };
                         app.engines.sweep(unused);
                         app.pool_owners.sweep(unused);
+                        app.links.sweep(unused);
+                        app.links.look_again(&app);
+                        app.ssr.tell_untold(&app).await;
                         // The threads of the runtime let go of the engines of lean code nothing used for a while, each
                         // the next time it has nothing to do (`crate::thread_parked`).
                         am_jslib::lean::time_to_look();
@@ -384,11 +472,25 @@ impl App {
     /// # Errors
     ///
     /// When MongoDB fails.
+    #[am_boxed::boxed]
     pub async fn find_one(&self, collection: &str, filter: Document) -> Outcome<Option<Arc<Document>>> {
         if crate::db::session().is_some() {
             return self.read_in_transaction(collection, filter, None, true).await.map(|found| found.first().cloned());
         }
         self.meta.find_one(collection, filter).await.map_err(Thrown::from)
+    }
+
+    /// [`App::find_one`] for the reads every request makes : `fields` are the ones of the filter, in the order of their names.
+    /// Nothing is made for a document which was read before.
+    ///
+    /// # Errors
+    ///
+    /// When MongoDB fails.
+    pub async fn find_one_by(&self, collection: &str, fields: &[(&str, Is<'_>)]) -> Outcome<Option<Arc<Document>>> {
+        if crate::db::session().is_some() {
+            return self.find_one(collection, am_meta::store::filter_of(fields)).await;
+        }
+        self.meta.find_one_by(collection, fields).await.map_err(Thrown::from)
     }
 
     /// The account of a path (`apiPath`), when it is in use (`findOneCacheOriginal(Users, { apiPath, active: true })`).
@@ -403,7 +505,7 @@ impl App {
         if !is_account_path(api_path) {
             return Ok(None);
         }
-        self.find_one(collection::USERS, bson::doc! { "apiPath": api_path, "active": true }).await
+        self.find_one_by(collection::USERS, &[("active", Is::Flag(true)), ("apiPath", Is::Text(api_path))]).await
     }
 
     /// [`App::account_of_path`], whether or not the person is in use (`findOneCacheOriginal(Users, { apiPath })`).
@@ -451,11 +553,24 @@ impl App {
     /// # Errors
     ///
     /// When MongoDB fails.
+    #[am_boxed::boxed]
     pub async fn find(&self, collection: &str, filter: Document) -> Outcome<Arc<[Arc<Document>]>> {
         if crate::db::session().is_some() {
             return self.read_in_transaction(collection, filter, None, false).await;
         }
         self.meta.find(collection, filter).await.map_err(Thrown::from)
+    }
+
+    /// [`App::find`] for the reads every request makes, as [`App::find_one_by`].
+    ///
+    /// # Errors
+    ///
+    /// When MongoDB fails.
+    pub async fn find_by(&self, collection: &str, fields: &[(&str, Is<'_>)]) -> Outcome<Arc<[Arc<Document>]>> {
+        if crate::db::session().is_some() {
+            return self.find(collection, am_meta::store::filter_of(fields)).await;
+        }
+        self.meta.find_by(collection, fields).await.map_err(Thrown::from)
     }
 
     /// [`App::find`] with a projection of MongoDB (`MR.findCacheOriginal` with a `select`).
@@ -796,22 +911,25 @@ pub mod collection {
 /// What is worked out while the collections change is not kept : it could be made of what was read before the
 /// change.
 #[derive(Debug)]
-pub struct Derived<T: ?Sized> {
+pub struct Derived<T: ?Sized, K = String> {
     generation: AtomicU64,
     /// Read by every request, written once per key : the readers never wait for each other.
-    entries: RwLock<crate::FastMap<String, Arc<T>>>,
+    entries: RwLock<crate::FastMap<K, Arc<T>>>,
 }
 
-impl<T: ?Sized> Default for Derived<T> {
+impl<T: ?Sized, K> Default for Derived<T, K> {
     fn default() -> Self {
         Self { generation: AtomicU64::new(0), entries: RwLock::new(crate::FastMap::default()) }
     }
 }
 
-impl<T: ?Sized> Derived<T> {
+impl<T: ?Sized, K: Eq + std::hash::Hash> Derived<T, K> {
     /// What is kept under a key.
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<Arc<T>> {
+    pub fn get<Q: Eq + std::hash::Hash + ?Sized>(&self, key: &Q) -> Option<Arc<T>>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
         self.entries.read().get(key).cloned()
     }
 
@@ -823,7 +941,7 @@ impl<T: ?Sized> Derived<T> {
 
     /// Keeps a value under a key, unless the collections changed since `generation` was taken. The keys come
     /// from requests : past [`Derived::MOST`] of them, what was kept goes, and is worked out again as needed.
-    pub fn put(&self, key: String, value: Arc<T>, generation: u64) {
+    pub fn put(&self, key: K, value: Arc<T>, generation: u64) {
         let mut entries = self.entries.write();
         if self.generation.load(Ordering::Acquire) == generation {
             if entries.len() >= Self::MOST && !entries.contains_key(&key) {

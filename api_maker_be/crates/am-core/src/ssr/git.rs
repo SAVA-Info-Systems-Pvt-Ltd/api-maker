@@ -262,7 +262,7 @@ pub async fn read(reader: &mut Reader<'_>) -> Result<(), Thrown> {
         seen.push(name.clone());
         let files = files_in(&reader.fs, &folder);
         let said = described(&reader.fs, &folder);
-        match Box::pin(apply(reader.app, account, &name, &said, &files, keeps_hidden)).await {
+        match crate::boxed(apply(reader.app, account, &name, &said, &files, keeps_hidden)).await {
             Ok(id) => reader.saved.push((None, Bson::ObjectId(id))),
             Err(thrown) => reader.note(SyncType::SsrWebsites.name(), &name, errors_of(thrown)),
         }

@@ -136,6 +136,55 @@ pub async fn remove(app: &App, keys: &[&str]) {
     }
 }
 
+/// Keeps a value which was made from what was there before, unless the key was written meanwhile : `KEYS` the key and the
+/// one which says by which writing it was written last, `ARGV` the value, how long it is kept, and the writing it was made
+/// after.
+const KEEP_MADE: &str = "
+if (redis.call('GET', KEYS[2]) or '') ~= ARGV[3] then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+return 1";
+
+/// How long a key says by which writing it was written last : longer than anything which is made takes.
+const WRITTEN_FOR: u64 = 3_600;
+
+/// Writes a key which others make too ([`keep_made`]), for `ttl_seconds`, or removes it (`None`) : what is being made for it
+/// is not kept any more. `written` is the key which says so. `false` when Redis did not take it.
+pub async fn write_made(app: &App, key: &str, written: &str, value: Option<(&str, u64)>) -> bool {
+    let Some(mut connection) = app.events.connection().await else { return false };
+    let mut both = redis::pipe();
+    both.atomic();
+    match value {
+        Some((value, ttl_seconds)) => both.cmd("SET").arg(key).arg(value).arg("EX").arg(ttl_seconds).ignore(),
+        None => both.cmd("DEL").arg(key).ignore(),
+    };
+    let writing = uuid::Uuid::new_v4().simple().to_string();
+    both.cmd("SET").arg(written).arg(writing).arg("EX").arg(WRITTEN_FOR).ignore();
+    match tokio::time::timeout(PATIENCE, both.query_async::<()>(&mut connection)).await {
+        Ok(Ok(())) => true,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, key, "a key of the Redis of the installation could not be written");
+            false
+        }
+        Err(_) => false,
+    }
+}
+
+/// Keeps what was made for a key nobody found anything under, for `ttl_seconds` : not when the key was written
+/// ([`write_made`]) after `writing`, which is what `written` said when it was begun. `false` when it is not kept.
+pub async fn keep_made(app: &App, key: &str, written: &str, writing: &str, value: &str, ttl_seconds: u64) -> bool {
+    let Some(mut connection) = app.events.connection().await else { return false };
+    let mut keep = redis::cmd("EVAL");
+    keep.arg(KEEP_MADE).arg(2).arg(key).arg(written).arg(value).arg(ttl_seconds).arg(writing);
+    match tokio::time::timeout(PATIENCE, keep.query_async::<i64>(&mut connection)).await {
+        Ok(Ok(kept)) => kept == 1,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, key, "a key of the Redis of the installation could not be written");
+            false
+        }
+        Err(_) => false,
+    }
+}
+
 /// Gives keys `ttl_seconds` to live from now on (`EXPIRE`), all of them in one trip : for each key, in their order,
 /// whether it was there to be given them. Empty when Redis can not be asked.
 pub async fn expire(app: &App, keys: &[String], ttl_seconds: u64) -> Vec<bool> {

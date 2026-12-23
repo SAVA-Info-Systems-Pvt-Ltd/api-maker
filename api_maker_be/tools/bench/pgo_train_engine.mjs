@@ -13,6 +13,11 @@
 //   PGO_CLIENT=clients/js/src/library.js AM_ENGINE_LIBRARY=<libam_engine> AM_ENGINE_ADDON=<am_engine.node> \
 //       node tools/bench/pgo_train_engine.mjs <the api_maker folder of the project>
 //
+// The server of a release is trained on the same project (pgo.sh --for=server) : the same work asked of a server which
+// answers over the network, g.sys left out, which only the library hands over.
+//
+//   PGO_URL=http://127.0.0.1:54321 PGO_SERVICE_KEY=<key> PGO_ANON_KEY=<key> node tools/bench/pgo_train_engine.mjs
+//
 // The database of the project holds the tables of tools/bench/pgo_train_engine.sql, and the project the instance
 // `supabase` of its database (src/instances/supabase/supabase.yaml) for g.sys. Options (environment) : PGO_SECONDS=4
 // (each kind of work), PGO_CONCURRENCY=16 (requests at once).
@@ -20,10 +25,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const folder = process.argv[2];
-if (!folder) throw new Error('name the api_maker folder of the project : node tools/bench/pgo_train_engine.mjs <folder>');
+const server = process.env.PGO_URL;
+if (!folder && !server) throw new Error('name the api_maker folder of the project : node tools/bench/pgo_train_engine.mjs <folder>, or its server (PGO_URL)');
 const here = path.dirname(fileURLToPath(import.meta.url));
-const client = process.env.PGO_CLIENT || path.join(here, '../../clients/js/src/library.js');
-const { engineOf } = await import(pathToFileURL(path.resolve(client)).href);
 const SECONDS = Number(process.env.PGO_SECONDS || 4);
 const CONCURRENCY = Number(process.env.PGO_CONCURRENCY || 16);
 // The host of a URL is not looked at : the path and the query go to the engine of this process.
@@ -34,13 +38,57 @@ const END = 0;
 const DATA = 1;
 const FAILED = 3;
 
-const engine = engineOf(path.resolve(folder));
+/** The library of the engine, in this process. */
+async function libraryOf(project) {
+    const client = process.env.PGO_CLIENT || path.join(here, '../../clients/js/src/library.js');
+    const { engineOf } = await import(pathToFileURL(path.resolve(client)).href);
+    return engineOf(path.resolve(project));
+}
+
+/** A server of the project, asked over the network by the calls the library has. */
+function serverAt(url) {
+    const opened = new Map();
+    return {
+        async ready() {
+            for (let tries = 0; tries < 240; tries++) {
+                const health = await fetch(`${url}/auth/v1/health`, { headers: { apikey: process.env.PGO_ANON_KEY } }).catch(() => null);
+                if (health?.ok) return;
+                await new Promise(resolve => setTimeout(resolve, 500));
+            }
+            throw new Error(`the server does not answer at ${url}`);
+        },
+        describe: async () => ({ keys: { service_role: process.env.PGO_SERVICE_KEY, anon: process.env.PGO_ANON_KEY } }),
+        fetch: (asked, options) => fetch(url + asked.slice(ORIGIN.length), options),
+        socket: route => new Promise((resolve, reject) => {
+            const socket = new WebSocket(url.replace(/^http/, 'ws') + route);
+            const stream = { socket, waiting: [], heard: [] };
+            const hand = message => (stream.waiting.length ? stream.waiting.shift()(message) : stream.heard.push(message));
+            socket.onmessage = ({ data }) => hand({ kind: DATA, data: Buffer.from(data) });
+            socket.onclose = () => hand({ kind: END });
+            socket.onerror = () => reject(new Error(`the server refused the socket of ${route.split('?')[0]}`));
+            socket.onopen = () => {
+                opened.set(stream, socket);
+                resolve({ status: 101, stream });
+            };
+        }),
+        next: stream => (stream.heard.length ? Promise.resolve(stream.heard.shift()) : new Promise(resolve => stream.waiting.push(resolve))),
+        send(stream, _binary, data) {
+            if (stream.socket.readyState !== WebSocket.OPEN) return false;
+            stream.socket.send(data.toString('utf8'));
+            return true;
+        },
+        drop: stream => stream.socket.close(),
+        close: () => opened.forEach(socket => socket.close()),
+    };
+}
+
+const engine = server ? serverAt(server) : await libraryOf(folder);
 await engine.ready();
 const { keys } = await engine.describe();
 const service = keys.service_role;
 const anon = keys.anon;
 if (!service || !anon) throw new Error(`the engine names no keys : ${JSON.stringify(keys)}`);
-console.log(`the engine of ${folder} answers in this process (${Date.now() - STARTED} ms)`);
+console.log(`the engine of ${server ?? `${folder} answers in this process`} (${Date.now() - STARTED} ms)`);
 
 /** A request of the app : `{ status, body }`, the body read as JSON when it is JSON. */
 async function ask(method, route, { key = service, token = key, body, headers = {} } = {}) {
@@ -204,6 +252,14 @@ await work('storage : up, down, list, remove', async (worker, round) => {
     return [good('storage : up', up, 200, 201), good('storage : down', down, 200), good('storage : list', listed, 200), good('storage : remove', removed, 200)];
 });
 
+// Links to a private file which need no token, made and followed, as an app shows its files.
+good('storage : a file to link', await ask('POST', `/storage/v1/object/${bucket}/linked.txt`, { body: content, headers: { 'content-type': 'text/plain' } }), 200, 201);
+await work('storage : signed links', async () => {
+    const signed = await ask('POST', `/storage/v1/object/sign/${bucket}/linked.txt`, { body: { expiresIn: 60 } });
+    if (!good('storage : a signed link', signed, 200)) return false;
+    return [true, good('storage : a link followed', await ask('GET', `/storage/v1${signed.body.signedURL}`), 200)];
+});
+
 // ── Realtime : sockets which follow the changes of notes and the broadcasts of their channel. The feed of the database
 // starts with the first subscription : the first change may take a while, then they come as the rows do.
 const sockets = [];
@@ -262,6 +318,13 @@ console.log(`${'realtime : heard'.padEnd(34)} ${String(heard()).padStart(8)} cha
 if (broadcasts === 0) throw new Error('realtime : no broadcast came back to its socket');
 for (const socket of sockets) engine.drop(socket.stream);
 await Promise.all(sockets.map(socket => socket.ended));
+
+// A server hands g.sys to the code it runs, never over the network : its training ends here.
+if (server) {
+    console.log(`trained in ${((Date.now() - STARTED) / 1000).toFixed(1)} s`);
+    engine.close();
+    process.exit(0);
+}
 
 // ── g.sys : the calls of the code of API Maker, on the instance of the project's database. A table of no schema of
 // API Maker names its primary key to the calls by id.

@@ -608,8 +608,9 @@ async fn ids_of(
         headers.insert(name, Bson::Undefined);
     }
     let with_schema = target.schema.is_some();
-    let rows =
-        deep::query(app, headers, body, target, with_schema, Internals::default().within(&am.common.internals)).await?;
+    // Which rows are found goes by this table too.
+    let internals = crate::cache::rows_for(&am.common, Internals::default()).within(&am.common.internals);
+    let rows = deep::query(app, headers, body, target, with_schema, internals).await?;
 
     let mut ids = Vec::with_capacity(rows.len());
     for row in &rows {

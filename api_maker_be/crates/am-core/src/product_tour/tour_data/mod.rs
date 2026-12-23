@@ -431,7 +431,7 @@ async fn call(
         files: None,
         secure: false,
     };
-    let mut envelope = Box::pin(crate::instance::call(app, request, InstanceApi { kind, schema: true })).await?;
+    let mut envelope = crate::boxed(crate::instance::call(app, request, InstanceApi { kind, schema: true })).await?;
     if let Some(Bson::Array(errors)) = envelope.get("errors")
         && !errors.is_empty()
     {

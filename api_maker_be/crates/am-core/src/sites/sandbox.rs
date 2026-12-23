@@ -92,6 +92,7 @@ fn registry_of(request: &ApiRequest) -> Result<am_sandbox::Registry, Thrown> {
 ///
 /// What the page refuses (a runtime, a family or a registry API Maker does not know), and a registry which does not
 /// answer.
+#[am_boxed::boxed]
 pub async fn handle(
     app: &Arc<App>,
     request: &ApiRequest,

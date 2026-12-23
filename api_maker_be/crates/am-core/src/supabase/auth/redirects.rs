@@ -1,6 +1,6 @@
 //! Where Auth may send a browser on to after a link or a sign-in (`redirect_to`) : the sessions of people go there, in
-//! the address. As GoTrue decides it : a page of the site (the same scheme, host and port), this machine by its number
-//! (`127.0.0.1`, `[::1]` : an app on the device of the person), or an address `additional_redirect_urls` names.
+//! the address. As GoTrue decides it : a page of the site (the same scheme, host and port ; any port when the site is on this machine), this machine by its
+//! number (`127.0.0.1`, `[::1]` : an app on the device of the person), or an address `additional_redirect_urls` names.
 
 /// Whether a caller may have the browser sent to `asked`. `site` is the project's page, `listed` the addresses which
 /// are allowed beside it.
@@ -13,7 +13,12 @@ pub fn allowed(site: &str, listed: &[String], asked: &str) -> bool {
     let Ok(address) = url::Url::parse(asked) else { return false };
     let place =
         |url: &url::Url| (url.scheme().to_owned(), url.host_str().map(str::to_owned), url.port_or_known_default());
-    if address.host_str().is_some() && url::Url::parse(site).is_ok_and(|site| place(&site) == place(&address)) {
+    let of_the_site = |site: &url::Url| {
+        let (its, asked) = (place(site), place(&address));
+        // An app of this machine may take any port (RFC 8252, 7.3).
+        its == asked || (this_machine(&address) && (its.0, its.1) == (asked.0, asked.1))
+    };
+    if address.host_str().is_some() && url::Url::parse(site).is_ok_and(|site| of_the_site(&site)) {
         return true;
     }
     match address.host() {
@@ -22,6 +27,11 @@ pub fn allowed(site: &str, listed: &[String], asked: &str) -> bool {
         _ => {}
     }
     listed.iter().any(|listed| matches(listed, asked) || without_slash(listed) == without_slash(asked))
+}
+
+/// Whether an address is of this machine.
+fn this_machine(address: &url::Url) -> bool {
+    matches!(address.host_str(), Some("localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0" | "[::]"))
 }
 
 /// Whether an address writes its host this way : `http://2130706433/` is `127.0.0.1` too, and nobody means it.
@@ -171,10 +181,11 @@ mod tests {
     }
 
     #[test]
-    fn a_site_on_this_machine_keeps_its_port() {
+    fn a_site_on_this_machine_takes_every_port_of_it() {
         let site = "http://localhost:3000";
         assert!(allowed(site, &[], "http://localhost:3000/welcome"));
-        assert!(!allowed(site, &[], "http://localhost:30001/welcome"), "another port");
+        assert!(allowed(site, &[], "http://localhost:5173/welcome"), "another port");
+        assert!(!allowed(site, &[], "https://localhost:3000/welcome"), "another scheme");
         assert!(!allowed(site, &[], "http://localhost:3000.evil.com/"));
         assert!(!allowed("", &[], "https://evil.com/"), "no site");
     }

@@ -52,6 +52,9 @@ panel asks for a library (`am_tools`), and what runs in the sandboxes (`am_agent
 | `am-edge` | What the HTTP server shares with the files it serves : the listening sockets kept across a restart, and how files are sent over HTTP. |
 | `am-images` | Images made smaller for the web (JPEG, WebP, PNG). |
 | `am-memory` | Memory a process holds and does not use, given back to the system. |
+| `am-boxed` | `#[am_boxed::boxed]` in front of an `async fn` : its future is made on the heap, so its body is compiled once, in its own module, not again in each one which awaits it. For the ways into a part of the engine and what many modules call, never for what runs for each row or in each read of an API : it costs one allocation a call. |
+| `am-tokio` | tokio, as `am-core` names it : its `spawn` makes a task of a boxed future, for the same reason. |
+| `am-shared` | `Shared` : a value every thread may read, which the compiler is told once. `App` of `am-core` keeps its parts in one : what holds `App` is not checked again for a field more in one of them. |
 | `am-sandbox` | The code of the accounts : the runners of Node.js and Bun (on this machine, or in the container of its account), and the pipe to them. |
 | `am-agent` | The launcher of a sandbox (`am_agent`) : the program inside the container of an account which hands the backend a runner per connection. Standard library only. |
 | `am-embed` | The agent : the core of API Maker inside the runner of a sandbox. It takes the pipe of the runner over when the runner starts, connects to the databases itself, and answers what the code asks of `g.sys` inside the sandbox ([../notes/sandbox_communication.md](../notes/sandbox_communication.md)). |
@@ -63,6 +66,7 @@ panel asks for a library (`am_tools`), and what runs in the sandboxes (`am_agent
 | `am-engine` | `libam_engine.so` (`.dylib`, `am_engine.dll`) : the functions of `am-library` as one `cdylib`, with the ones the JVM calls (JNI). The clients load it ; the release puts it next to `api_maker_be` in the package of each platform. |
 | `am-engine-napi` | `am_engine.node` : the addon of Node-API (NAPI-RS) through which the client of JavaScript reaches `libam_engine`, loaded next to it. |
 | `am-build` | The name of the sources a program was built from : a server starts only an agent built from its own sources. |
+| `am-version` | The number of API Maker, for the crates which say it : another number compiles this one alone. |
 
 Besides the crates : `local-client/` is the source of the local client (bundled into the server), `tools/` holds what
 writes an asset again when what it is made from changes and the trainings of the release builds (`tools/bench`),
@@ -141,8 +145,28 @@ The machine needs Docker, Node.js and npm, Python 3, and for the packages of mac
 tools and rustup. The servers of Linux are built with the profiles of their runs (profile-guided optimization,
 `scripts/release/pgo.sh` : trained by `tools/bench` on the embedded store), and so are their libraries of the engine
 (`pgo.sh --for=engine` : Node.js loads the library as the client of JavaScript does, on a project of Supabase,
-`tools/bench/pgo_train_engine.mjs`) ; `--no-pgo` builds a quicker trial without them. `release.sh --help` lists every
-option.
+`tools/bench/pgo_train_engine.mjs`). `release.sh --help` lists every option.
+
+`--no-pgo` builds a release without those profiles in minutes, with the cargo profile `quick` (`Cargo.toml`) : what a
+platform needs is one cargo build, each crate compiled by itself, incrementally, and no LTO, which compiles the whole
+program again for one changed line. On an M4 with 10 processors the four platforms, the clients and the Docker image
+take nine minutes the first time, then two minutes with a few changed functions. The price : a request takes
+about 17 % more of the processor than with `--no-pgo --profile=dist`, and the packages are larger. In the copy of the
+sources it compiles, the lines which did not change stay where the release before had them
+(`scripts/release/lines.py`) : a function holds the numbers of its lines, so one line more would compile every
+function below it. A panic of such a build therefore names the line of the copy, a few lines off below a change. The
+archives and the npm packages are compressed by several threads (`scripts/release/archives.py`), and the Docker image
+is made as soon as the archives of Linux are there. `--balanced=80` keeps every build within 80 % of the processors
+and of the memory of the machine, `--resume` goes on with a release which stopped.
+
+What a release compiled stays for the next one in `../____release_cache` (or `AM_RELEASE_CACHE`), a folder outside Docker
+and `target/` : the copy of the sources, the target folders of every platform, the packages of crates.io and the image
+Linux and Windows are compiled in (`api-maker-release-builder:rust-<version>-<hash of Dockerfile.builder>`). A crate of
+crates.io is compiled once, one of this workspace when its sources changed. Another Rust compiles everything again, so
+the Rust of the releases is pinned, in `scripts/release/rust-version`. The folder can be removed : the next release then
+compiles everything once. The sources are sent to the container which compiles them, not mounted, and every release writes
+into a folder of a new name (`work/run.<date and time>`) : on a Mac a container may see for a while what was in a folder
+before.
 
 ## License
 

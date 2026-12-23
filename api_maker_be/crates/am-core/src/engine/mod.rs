@@ -61,7 +61,7 @@ use futures_util::future::BoxFuture;
 
 use crate::app::App;
 use crate::error::{Exception, Outcome, ResponseError, Thrown};
-use crate::request::AmData;
+use crate::request::{AmData, Common};
 
 /// A kind of database.
 pub trait Engine: std::fmt::Debug + Send + Sync + 'static {
@@ -87,7 +87,10 @@ pub trait Engine: std::fmt::Debug + Send + Sync + 'static {
     ///
     /// What this backend can not answer as that driver does is [`Thrown::NotDone`], said before anything is
     /// sent : a statement is never run twice.
-    fn plain<'a>(
+    ///
+    /// (Whoever wants a statement run asks for [`plain`](trait.Engine.html#method.plain) of the engine : what the
+    /// statement changed is told there.)
+    fn run_plain<'a>(
         &'a self,
         app: &'a App,
         am: &'a AmData,
@@ -124,6 +127,18 @@ pub trait Engine: std::fmt::Debug + Send + Sync + 'static {
 }
 
 impl dyn Engine {
+    /// [`Engine::run_plain`]. What was kept of the rows it changed is no answer any more once this gives its answer.
+    ///
+    /// # Errors
+    ///
+    /// What the driver of the Node.js backend throws for the statement.
+    pub async fn plain(&self, app: &App, am: &AmData, database: &str, query: &Bson) -> Outcome<Bson> {
+        let known = crate::instance::statements::runs_next(app, am, query);
+        let said = self.run_plain(app, am, database, query).await;
+        crate::instance::statements::ran(app, am, database, query, known, said.as_ref().err()).await;
+        said
+    }
+
     /// The family of the database.
     #[must_use]
     pub fn family(&self) -> Family {
@@ -576,7 +591,11 @@ pub async fn reached(app: &App, am: &AmData, connection_string: String) -> Strin
 ///
 /// When the secret can not be read, or has no value at that path.
 pub fn secret_value(app: &App, am: &AmData, property: &str) -> Outcome<String> {
-    let instance = &am.instance;
+    secret_of(app, &am.common, &am.instance, property)
+}
+
+/// [`secret_value`] of an instance of an account, with no request to it and without its driver.
+pub(crate) fn secret_of(app: &App, common: &Common, instance: &bson::Document, property: &str) -> Outcome<String> {
     if let Ok(direct) = instance.get_str("connectionStringForTesting")
         && !direct.is_empty()
     {
@@ -592,13 +611,13 @@ pub fn secret_value(app: &App, am: &AmData, property: &str) -> Outcome<String> {
     // A name the secret has no value for, or an account without a secret yet : a variable of the environment the
     // account reads as a secret (`SUPABASE_DB_URL`), as `getSecret` reads it.
     let from_environment = || {
-        let user = am.common.user.get_object_id("_id").map_err(|_| not_found())?;
+        let user = common.user.get_object_id("_id").map_err(|_| not_found())?;
         match crate::env_secrets::value_of(&crate::env_secrets::of_account(app, &user), path) {
             Some(Bson::String(value)) if !value.is_empty() => Ok(value),
             _ => Err(not_found()),
         }
     };
-    let Some(secret) = am.common.secret.as_ref() else {
+    let Some(secret) = common.secret.as_ref() else {
         return if path.is_empty() { Err(not_found()) } else { from_environment() };
     };
     let keys = app.keys_of_secret(secret)?;
@@ -962,14 +981,14 @@ mod tests {
             self.documents.catalog()
         }
 
-        fn plain<'a>(
+        fn run_plain<'a>(
             &'a self,
             app: &'a App,
             am: &'a AmData,
             database: &'a str,
             query: &'a Bson,
         ) -> BoxFuture<'a, Outcome<Bson>> {
-            self.documents.plain(app, am, database, query)
+            self.documents.run_plain(app, am, database, query)
         }
 
         fn try_connection<'a>(&'a self, app: &'a App, am: &'a AmData) -> BoxFuture<'a, Outcome<()>> {

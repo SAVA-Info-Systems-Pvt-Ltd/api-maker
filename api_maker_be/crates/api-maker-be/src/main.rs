@@ -73,7 +73,7 @@ fn main() -> ExitCode {
         std::env::args().skip(1).find(|argument| matches!(argument.as_str(), "--version" | "-V" | "--help" | "-h"))
     {
         let said = if asked == "--version" || asked == "-V" {
-            format!("api_maker_be {}\n", env!("CARGO_PKG_VERSION"))
+            format!("api_maker_be {}\n", am_version::VERSION)
         } else {
             format!("{}\n", HELP.trim_start())
         };

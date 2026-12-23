@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::error::ApiError;
+use super::rule::{Shown, shown_by};
 
 /// The statement which reads the catalog : one JSON text, `$1` the exposed schemas (a text array).
 pub const CATALOG: &str = r"
@@ -43,10 +44,11 @@ SELECT json_build_object(
   'columns', (SELECT coalesce(json_agg(json_build_object(
       'table', a.attrelid::int8, 'name', a.attname, 'position', a.attnum,
       'data_type', format_type(a.atttypid, a.atttypmod), 'type', a.atttypid::int8,
-      'not_null', a.attnotnull, 'default', pg_get_expr(d.adbin, d.adrelid),
+      'not_null', a.attnotnull OR (t.typtype = 'd' AND t.typnotnull), 'default', pg_get_expr(d.adbin, d.adrelid),
+      'writable', r.kind NOT IN ('v', 'f') OR pg_column_is_updatable(a.attrelid::regclass, a.attnum, false),
       'identity', a.attidentity::text, 'generated', a.attgenerated::text,
       'comment', col_description(a.attrelid, a.attnum)) ORDER BY a.attrelid, a.attnum), '[]')
-    FROM pg_attribute a JOIN rels r ON r.oid = a.attrelid
+    FROM pg_attribute a JOIN rels r ON r.oid = a.attrelid JOIN pg_type t ON t.oid = a.atttypid
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
     WHERE a.attnum > 0 AND NOT a.attisdropped),
   'constraints', (SELECT coalesce(json_agg(json_build_object(
@@ -60,8 +62,9 @@ SELECT json_build_object(
     WHERE con.contype IN ('p', 'u', 'f')
       AND (con.conrelid IN (SELECT oid FROM rels) OR con.conrelid IN (SELECT oid FROM bases))),
   'hidden', (SELECT coalesce(json_agg(json_build_object('oid', b.oid::int8,
-      'columns', (SELECT coalesce(json_agg(json_build_object('name', a.attname, 'position', a.attnum) ORDER BY a.attnum), '[]')
-                  FROM pg_attribute a WHERE a.attrelid = b.oid AND a.attnum > 0 AND NOT a.attisdropped)) ORDER BY b.oid), '[]')
+      'columns', (SELECT coalesce(json_agg(json_build_object('name', a.attname, 'position', a.attnum,
+                                                            'not_null', a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)) ORDER BY a.attnum), '[]')
+                  FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid WHERE a.attrelid = b.oid AND a.attnum > 0 AND NOT a.attisdropped)) ORDER BY b.oid), '[]')
     FROM bases b),
   'views', (SELECT coalesce(json_agg(json_build_object('view', rw.ev_class::int8, 'rule', rw.ev_action::text)), '[]')
     FROM pg_rewrite rw JOIN rels r ON r.oid = rw.ev_class WHERE r.kind IN ('v', 'm') AND rw.rulename = '_RETURN'),
@@ -153,8 +156,10 @@ pub struct Column {
     pub data_type: String,
     /// The id of its type.
     pub type_oid: i64,
-    /// Whether null is refused.
+    /// Whether null is refused : by the column, or by its type (a domain).
     pub not_null: bool,
+    /// Whether it can be written : no column of a view which computes it.
+    pub writable: bool,
     /// Its default, as an expression.
     pub default: Option<String>,
     /// Whether and how it is generated.
@@ -167,6 +172,9 @@ pub struct Column {
     /// For a column of a view : the column it shows unchanged followed through the views of the exposed schemas, to a
     /// relation of any schema, as PostgREST follows it for the keys and the relationships of views.
     pub base: Option<(i64, String)>,
+    /// For a column of a view : whether it is never null, as the column it shows unchanged, at the end of the views in
+    /// between, when no outer join on the way may leave it without a row (`gen types` says so ; PostgreSQL does not).
+    pub shows_not_null: bool,
 }
 
 /// A table, a view, a materialized view or a foreign table of an exposed schema.
@@ -215,12 +223,14 @@ impl Table {
                 position: column.position,
                 data_type: String::new(),
                 type_oid: 0,
-                not_null: false,
+                not_null: column.not_null,
+                writable: true,
                 default: None,
                 generated: Generated::No,
                 comment: None,
                 origin: None,
                 base: None,
+                shows_not_null: false,
             })
             .collect();
         Self {
@@ -389,8 +399,41 @@ pub enum Returns {
         /// `setof`.
         set: bool,
     },
+    /// Rows of the columns the function names itself : `returns table (…)`, `out` and `inout` arguments.
+    Columns {
+        /// The name of each column, and the id of its type.
+        columns: Vec<(String, i64)>,
+        /// Many rows (`returns table`, `returns setof record`), or one.
+        set: bool,
+        /// Whether `returns table` names them.
+        table: bool,
+    },
     /// `record`, `trigger`, `event_trigger` and other pseudo types.
-    Other(i64),
+    Other {
+        /// The id of the type.
+        type_oid: i64,
+        /// `setof`.
+        set: bool,
+    },
+}
+
+impl Returns {
+    /// Whether it gives a set, of rows or of values.
+    #[must_use]
+    pub fn is_set(&self) -> bool {
+        match self {
+            Self::Void => false,
+            Self::Scalar { set, .. } | Self::Rows { set, .. } | Self::Columns { set, .. } | Self::Other { set, .. } => {
+                *set
+            }
+        }
+    }
+
+    /// Whether what it gives are rows, whose columns a request selects, filters and orders.
+    #[must_use]
+    pub fn is_rows(&self) -> bool {
+        matches!(self, Self::Rows { .. } | Self::Columns { .. })
+    }
 }
 
 /// A function of an exposed schema.
@@ -513,6 +556,10 @@ struct CatalogTable {
     updatable: i64,
 }
 
+const fn yes() -> bool {
+    true
+}
+
 #[derive(Debug, Deserialize)]
 struct CatalogColumn {
     table: i64,
@@ -522,6 +569,8 @@ struct CatalogColumn {
     #[serde(rename = "type")]
     type_oid: i64,
     not_null: bool,
+    #[serde(default = "yes")]
+    writable: bool,
     default: Option<String>,
     identity: String,
     generated: String,
@@ -555,6 +604,8 @@ struct CatalogHidden {
 struct CatalogHiddenColumn {
     name: String,
     position: i64,
+    #[serde(default)]
+    not_null: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -645,6 +696,7 @@ impl SchemaCache {
                 data_type: column.data_type,
                 type_oid: column.type_oid,
                 not_null: column.not_null,
+                writable: column.writable,
                 default: column.default,
                 generated: match (column.identity.as_str(), column.generated.as_str()) {
                     ("a", _) => Generated::IdentityAlways,
@@ -655,6 +707,7 @@ impl SchemaCache {
                 comment: column.comment,
                 origin: None,
                 base: None,
+                shows_not_null: false,
             });
         }
         // The relations of the schemas which are not exposed that the views read : their columns, their keys below. They
@@ -663,29 +716,34 @@ impl SchemaCache {
         let hidden_at: BTreeMap<i64, usize> = hidden.iter().enumerate().map(|(at, table)| (table.oid, at)).collect();
         // The columns of the views which show a column of a table unchanged : followed through the views of the exposed
         // schemas to the relation they come from, of any schema, as PostgREST follows them.
-        let direct: BTreeMap<i64, Vec<(String, i64, i64)>> =
-            catalog.views.iter().map(|view| (view.view, view_origins(&view.rule))).collect();
-        let name_at = |oid: i64, position: i64| -> Option<String> {
+        let direct: BTreeMap<i64, Vec<Shown>> =
+            catalog.views.iter().map(|view| (view.view, shown_by(&view.rule))).collect();
+        let column_at = |oid: i64, position: i64| -> Option<&Column> {
             let table =
                 at_of.get(&oid).map(|at| &tables[*at]).or_else(|| hidden_at.get(&oid).map(|at| &hidden[*at]))?;
-            table.columns.iter().find(|column| column.position == position).map(|column| column.name.clone())
+            table.columns.iter().find(|column| column.position == position)
         };
-        type Shown = Option<(i64, String)>;
-        let mut origins: Vec<(usize, String, Shown, Shown)> = Vec::new();
+        let name_at = |oid: i64, position: i64| column_at(oid, position).map(|column| column.name.clone());
+        // The view, the name in it, what it shows directly and at the end, whether that is never null.
+        type Origin<'a> = (usize, &'a str, [Option<(i64, String)>; 2], bool);
+        let mut origins: Vec<Origin<'_>> = Vec::new();
         for (view, entries) in &direct {
             let Some(at) = at_of.get(view) else { continue };
-            for (name, table, column) in entries {
-                let origin =
-                    at_of.get(table).and_then(|_| name_at(*table, *column)).map(|origin_name| (*table, origin_name));
-                let base = base_of(&direct, &name_at, *table, *column)
-                    .and_then(|(base, position)| name_at(base, position).map(|base_name| (base, base_name)));
-                origins.push((*at, name.clone(), origin, base));
+            for shown in entries {
+                let origin = at_of.get(&shown.table).and_then(|_| name_at(shown.table, shown.column));
+                let followed = base_of(&direct, &name_at, shown);
+                let base = followed.and_then(|(oid, position, _)| name_at(oid, position).map(|name| (oid, name)));
+                let never_null = followed.is_some_and(|(oid, position, may_miss)| {
+                    !may_miss && column_at(oid, position).is_some_and(|column| column.not_null)
+                });
+                origins.push((*at, &shown.name, [origin.map(|name| (shown.table, name)), base], never_null));
             }
         }
-        for (at, name, origin, base) in origins {
+        for (at, name, [origin, base], never_null) in origins {
             if let Some(column) = tables[at].columns.iter_mut().find(|column| column.name == name) {
                 column.origin = origin;
                 column.base = base;
+                column.shows_not_null = never_null;
             }
         }
         let mut foreign_keys: Vec<ForeignKey> = Vec::new();
@@ -816,8 +874,15 @@ impl SchemaCache {
                 let input = usize::try_from(function.input_count).unwrap_or(0);
                 let defaults = usize::try_from(function.default_count).unwrap_or(0);
                 let mut arguments = Vec::new();
+                // The columns of its rows : `t` (returns table), `o` (out), `b` (inout).
+                let mut columns = Vec::new();
                 for (at, type_oid) in function.arg_types.iter().enumerate() {
                     let mode = function.arg_modes.get(at).map_or("i", String::as_str);
+                    if matches!(mode, "t" | "o" | "b") {
+                        let name = function.arg_names.get(at).cloned().flatten().filter(|name| !name.is_empty());
+                        // PostgreSQL's name of a column which has none.
+                        columns.push((name.unwrap_or_else(|| format!("column{}", columns.len() + 1)), *type_oid));
+                    }
                     if !matches!(mode, "i" | "b" | "v") {
                         continue;
                     }
@@ -843,7 +908,14 @@ impl SchemaCache {
                             .unwrap_or_else(|| (found.schema.clone(), found.name.clone()));
                         Returns::Rows { relation, type_oid: found.oid, set: function.returns_set }
                     }
-                    Some(found) if found.kind == 'p' => Returns::Other(found.oid),
+                    _ if !columns.is_empty() => Returns::Columns {
+                        columns,
+                        set: function.returns_set,
+                        table: function.arg_modes.iter().any(|mode| mode == "t"),
+                    },
+                    Some(found) if found.kind == 'p' => {
+                        Returns::Other { type_oid: found.oid, set: function.returns_set }
+                    }
                     _ => Returns::Scalar { type_oid: function.returns, set: function.returns_set },
                 };
                 let _ = function.variadic;
@@ -913,8 +985,16 @@ impl SchemaCache {
     #[must_use]
     pub fn composite_table(&self, type_oid: i64) -> Option<Table> {
         let found = self.types.get(&type_oid).filter(|found| found.kind == 'c')?;
-        let columns = found
-            .attributes
+        let mut made = self.table_of_columns(&found.schema, &found.name, &found.attributes);
+        made.oid = found.relation.unwrap_or(0);
+        Some(made)
+    }
+
+    /// Rows of these columns (each its name and the id of its type) as a relation, nothing to write : what a function
+    /// gives which names its columns itself ([`Returns::Columns`]).
+    #[must_use]
+    pub fn table_of_columns(&self, schema: &str, name: &str, columns: &[(String, i64)]) -> Table {
+        let columns = columns
             .iter()
             .enumerate()
             .map(|(at, (name, attribute_type))| Column {
@@ -923,17 +1003,19 @@ impl SchemaCache {
                 data_type: self.formatted(*attribute_type),
                 type_oid: *attribute_type,
                 not_null: false,
+                writable: true,
                 default: None,
                 generated: Generated::No,
                 comment: None,
                 origin: None,
                 base: None,
+                shows_not_null: false,
             })
             .collect();
-        Some(Table {
-            oid: found.relation.unwrap_or(0),
-            schema: found.schema.clone(),
-            name: found.name.clone(),
+        Table {
+            oid: 0,
+            schema: schema.to_owned(),
+            name: name.to_owned(),
             kind: Kind::View,
             rls: false,
             comment: None,
@@ -943,7 +1025,7 @@ impl SchemaCache {
             columns,
             primary_key: Vec::new(),
             uniques: Vec::new(),
-        })
+        }
     }
 
     /// A table or view of a schema.
@@ -1188,146 +1270,28 @@ fn sides<'a>(
 }
 
 /// The relation and the column number a column shows unchanged : through the views of the exposed schemas (`direct`, the
-/// entries of their rules), to a table, or to a relation of a schema which is not exposed, where PostgREST stops too.
-/// `None` when a view on the way computes it.
+/// entries of their rules), to a table, or to a relation of a schema which is not exposed, where PostgREST stops too ;
+/// and whether an outer join on the way may leave it without a row. `None` when a view on the way computes it.
 fn base_of(
-    direct: &BTreeMap<i64, Vec<(String, i64, i64)>>,
+    direct: &BTreeMap<i64, Vec<Shown>>,
     name_at: &impl Fn(i64, i64) -> Option<String>,
-    mut oid: i64,
-    mut position: i64,
-) -> Option<(i64, i64)> {
+    shown: &Shown,
+) -> Option<(i64, i64, bool)> {
+    let (mut oid, mut position, mut may_miss) = (shown.table, shown.column, shown.may_miss);
     // A view can not read itself : the bound only guards against a catalog which would say so.
     for _ in 0..64 {
-        let Some(entries) = direct.get(&oid) else { return Some((oid, position)) };
+        let Some(entries) = direct.get(&oid) else { return Some((oid, position, may_miss)) };
         let name = name_at(oid, position)?;
-        let (_, table, column) = entries.iter().find(|(shown, _, _)| *shown == name)?;
-        (oid, position) = (*table, *column);
+        let shown = entries.iter().find(|shown| shown.name == name)?;
+        (oid, position) = (shown.table, shown.column);
+        may_miss |= shown.may_miss;
     }
     None
-}
-
-/// The columns of a view which show a column of a table unchanged, from the text of its rule (`pg_rewrite.ev_action`) :
-/// (name, table id, column number) of each entry of the target list of the top query, as PostgreSQL wrote
-/// `resorigtbl` and `resorigcol` for it.
-#[must_use]
-pub fn view_origins(rule: &str) -> Vec<(String, i64, i64)> {
-    // The top query is the first `{QUERY` ; its `:targetList` is the one at depth 1 (inside its braces only).
-    let Some(start) = rule.find("{QUERY") else { return Vec::new() };
-    let bytes = rule.as_bytes();
-    let mut depth = 0_i32;
-    let mut at = start;
-    let mut target_list = None;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'{' | b'(' => depth += 1,
-            b'}' | b')' => {
-                depth -= 1;
-                if depth == 0 {
-                    break;
-                }
-            }
-            b':' if depth == 1 && rule[at..].starts_with(":targetList ") => {
-                target_list = Some(at + ":targetList ".len());
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    let Some(list_start) = target_list else { return Vec::new() };
-    // The list itself : from its `(` to the `)` which closes it.
-    let mut depth = 0_i32;
-    let mut end = list_start;
-    for (offset, byte) in bytes[list_start..].iter().enumerate() {
-        match byte {
-            b'{' | b'(' => depth += 1,
-            b'}' | b')' => {
-                depth -= 1;
-                if depth == 0 {
-                    end = list_start + offset + 1;
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-    let list = &rule[list_start..end];
-    let mut origins = Vec::new();
-    // Each entry at depth 1 of the list.
-    let mut depth = 0_i32;
-    let mut entry_start = None;
-    for (offset, byte) in list.bytes().enumerate() {
-        match byte {
-            b'{' | b'(' => {
-                depth += 1;
-                if depth == 2 && list[offset..].starts_with("{TARGETENTRY") {
-                    entry_start = Some(offset);
-                }
-            }
-            b'}' | b')' => {
-                if depth == 2
-                    && let Some(begin) = entry_start.take()
-                {
-                    let entry = &list[begin..=offset];
-                    let field = |name: &str| -> Option<&str> {
-                        // The fields of the entry itself, after its expression : the last occurrence.
-                        let found = entry.rfind(&format!(" :{name} "))?;
-                        let rest = &entry[found + name.len() + 3..];
-                        Some(rest.split([' ', '}']).next().unwrap_or_default())
-                    };
-                    let junk = field("resjunk") == Some("true");
-                    if let (Some(name), Some(table), Some(column)) =
-                        (field("resname"), field("resorigtbl"), field("resorigcol"))
-                        && !junk
-                        && let (Ok(table), Ok(column)) = (table.parse::<i64>(), column.parse::<i64>())
-                        && table != 0
-                    {
-                        origins.push((unescape_node_text(name), table, column));
-                    }
-                }
-                depth -= 1;
-            }
-            _ => {}
-        }
-    }
-    origins
-}
-
-/// A name as `outNode` writes it : backslashes before characters which would end it.
-fn unescape_node_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut characters = text.chars();
-    while let Some(character) = characters.next() {
-        if character == '\\' {
-            if let Some(next) = characters.next() {
-                out.push(next);
-            }
-        } else {
-            out.push(character);
-        }
-    }
-    out
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-
-    #[test]
-    fn the_origins_of_a_view_are_read_from_its_rule() {
-        // The shape PostgreSQL 17 writes (trimmed) : a subquery in the range table has entries of its own, which are
-        // not the view's.
-        let rule = "({QUERY :commandType 1 :querySource 0 :canSetTag true :utilityStmt <> :resultRelation 0 :hasAggs false \
-             :rtable ({RANGETBLENTRY :alias <> :eref {ALIAS :aliasname t :colnames (\"id\")} :rtekind 1 :subquery \
-             {QUERY :commandType 1 :targetList ({TARGETENTRY :expr {VAR :varno 1} :resno 1 :resname inner_id \
-             :ressortgroupref 0 :resorigtbl 999 :resorigcol 9 :resjunk false})}}) \
-             :targetList ({TARGETENTRY :expr {VAR :varno 1 :varattno 1} :resno 1 :resname id :ressortgroupref 0 \
-             :resorigtbl 16443 :resorigcol 1 :resjunk false} {TARGETENTRY :expr {FUNCEXPR :funcid 1} :resno 2 \
-             :resname task_count :ressortgroupref 0 :resorigtbl 0 :resorigcol 0 :resjunk false} {TARGETENTRY :expr \
-             {VAR :varno 2 :varattno 3} :resno 3 :resname project_name :ressortgroupref 0 :resorigtbl 16420 \
-             :resorigcol 3 :resjunk false}) :override 0})";
-        assert_eq!(view_origins(rule), [("id".to_owned(), 16443, 1), ("project_name".to_owned(), 16420, 3)]);
-        assert_eq!(view_origins("nothing"), []);
-    }
 
     /// The primary keys PostgREST 16.7 inferred for such views (17 Dec 2026), and the relationships of the foreign key of
     /// a table of a schema which is not exposed, read from a catalog : `items` (1, key `id`), `pairs` (2, key `a, b`), a

@@ -58,6 +58,7 @@ fn ban_seconds(text: &str) -> std::result::Result<Option<i64>, AuthError> {
 }
 
 /// `/admin/…`.
+#[am_boxed::boxed]
 pub(super) async fn route(
     context: &Context,
     settings: &Settings,
@@ -89,7 +90,7 @@ pub(super) async fn route(
                     &[Some((*factor).to_owned()), Some((*id).to_owned())],
                 )
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error deleting factor: {error}")))?
+                .map_err(|error| AuthError::database("Database error deleting factor", &error))?
                 .ok_or_else(|| AuthError::new(404, "mfa_factor_not_found", "Factor not found"))?;
             Ok(ok(&deleted))
         }
@@ -121,7 +122,7 @@ async fn list(context: &Context, query: &BTreeMap<String, String>) -> Result<Rep
     let found = context
         .sql_json(&sql, &[Some(per_page.to_string()), Some(((page - 1) * per_page).to_string()), filter])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding users: {error}")))?
+        .map_err(|error| AuthError::database("Database error finding users", &error))?
         .unwrap_or_else(|| json!({ "total": 0, "users": [] }));
     let total = found.get("total").and_then(Value::as_i64).unwrap_or(0);
     let shown: Vec<Value> = found
@@ -187,6 +188,8 @@ async fn create(context: &Context, settings: &Settings, body: &Map<String, Value
         users::check_password(settings, password)?;
     }
     let provider = if email.is_some() { "email" } else { "phone" };
+    let providers: Vec<&str> =
+        [email.as_ref().map(|_| "email"), phone.as_ref().map(|_| "phone")].into_iter().flatten().collect();
     let id = text(body, "id").map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let email_confirm = body.get("email_confirm").and_then(Value::as_bool).unwrap_or(false);
     let phone_confirm = body.get("phone_confirm").and_then(Value::as_bool).unwrap_or(false);
@@ -199,7 +202,7 @@ async fn create(context: &Context, settings: &Settings, body: &Map<String, Value
     identity_data.insert("sub".to_owned(), Value::String(id.clone()));
     let mut app_metadata = Map::new();
     app_metadata.insert("provider".to_owned(), json!(provider));
-    app_metadata.insert("providers".to_owned(), json!([provider]));
+    app_metadata.insert("providers".to_owned(), json!(providers));
     for (key, value) in object(body, "app_metadata") {
         app_metadata.insert(key, value);
     }
@@ -228,7 +231,12 @@ async fn create(context: &Context, settings: &Settings, body: &Map<String, Value
         banned_for,
         ..NewUser::default()
     };
-    users::insert(context, &new).await?;
+    users::insert(context, &new, "Database error creating new user").await?;
+    // Somebody with an email and a phone signs in with both : an identity of each.
+    if let (Some(_), Some(phone)) = (&email, &phone) {
+        let data = json!({ "email_verified": false, "phone": phone, "phone_verified": false, "sub": id });
+        super::external::add_identity(context, &id, "phone", &id, data.as_object().unwrap_or(&Map::new())).await?;
+    }
     if provider == "email" && phone_confirm && phone.is_some() {
         let _ = context
             .sql("UPDATE auth.users SET phone_confirmed_at = now() WHERE id = $1::uuid", &[Some(id.clone())])
@@ -241,8 +249,7 @@ async fn create(context: &Context, settings: &Settings, body: &Map<String, Value
 /// `PUT /admin/users/{id}`.
 async fn update(context: &Context, id: &str, body: &Map<String, Value>) -> Result<Reply> {
     let user = users::raw_user(context, id).await?.ok_or_else(not_found)?;
-    let sql_error =
-        |error: crate::supabase::SqlError| AuthError::unexpected(format!("Database error updating user: {error}"));
+    let sql_error = |error: crate::supabase::SqlError| AuthError::database("Error updating user", &error);
     if let Some(Value::Object(data)) = body.get("app_metadata") {
         context
             .sql(
@@ -346,7 +353,7 @@ async fn delete(context: &Context, id: &str, body: &Map<String, Value>) -> Resul
     context
         .sql(sql, &[Some(id.to_owned())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error deleting user: {error}")))?;
+        .map_err(|error| AuthError::database("Database error deleting user", &error))?;
     Ok(ok(&json!({})))
 }
 
@@ -401,7 +408,7 @@ async fn note_invited(context: &Context, id: &str) -> Result<()> {
         )
         .await
         .map(|_| ())
-        .map_err(|error| AuthError::unexpected(format!("Database error updating user: {error}")))
+        .map_err(|error| AuthError::database("Error updating user", &error))
 }
 
 /// Somebody an admin invites or makes a link for : an email identity, nothing confirmed ; the metadata is what the admin

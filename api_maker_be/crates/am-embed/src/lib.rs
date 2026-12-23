@@ -53,6 +53,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use am_core::app::App;
+use am_core::sys::Sys;
 use am_sandbox::{
     Called, Calls, Hello, Link, Reader, There, Writer, framed, head, kind_and_id, read_bytes, write_called,
 };
@@ -211,7 +212,7 @@ struct Core {
 /// nothing : its frame is never read here.
 struct Noted {
     frame: Vec<u8>,
-    calls: OnceLock<Option<Arc<dyn Calls>>>,
+    calls: OnceLock<Option<Arc<Sys>>>,
 }
 
 /// The agent of a runner : it owns the pipe to the backend, and is the core of API Maker once the backend started it.
@@ -425,7 +426,8 @@ impl Agent {
             return core.link.calls_of(run);
         }
         let noted = core.runs.lock().get(&run).cloned()?;
-        noted.calls.get_or_init(|| core.calls_of_frame(&noted.frame)).clone()
+        let calls = noted.calls.get_or_init(|| core.calls_of_frame(&noted.frame)).clone()?;
+        Some(calls)
     }
 
     /// What the code asked of `g.sys`, answered by the core in this process, as a frame of the backend carries the
@@ -485,9 +487,18 @@ impl Agent {
         // console of its account before the backend answers its request (a runner of the machine of the backend has
         // no such console). Only while such runs go on is a frame looked at ; whatever the order its runner wrote its
         // members in, it is found.
-        if !core.runs.lock().is_empty()
-            && let Some(run) = run_ended(&frame)
-            && core.runs.lock().remove(&run).is_some()
+        let ended = if core.runs.lock().is_empty() { None } else { run_ended(&frame) };
+        let ended = ended.and_then(|run| Some((run, core.runs.lock().remove(&run)?)));
+        // The tables its calls read for an answer which is to be kept : said before the run is over.
+        if let Some((run, noted)) = &ended
+            && let Some(read) = noted.calls.get().and_then(|calls| calls.as_ref()?.noted())
+        {
+            let mut said = format!(r#"{{"t":"noted","id":{run},"madeOf":"#).into_bytes();
+            am_value::json::write_bson(&mut said, &read);
+            said.push(b'}');
+            let _ = self.out.send(framed(&said));
+        }
+        if ended.is_some()
             && let Some(account) = core.app.agent.as_ref().and_then(|agent| agent.console()).map(str::to_owned)
             && core.app.console.has_waiting(&account)
         {
@@ -550,7 +561,7 @@ impl Core {
 
     /// What answers the calls of a run the backend started, made of the frame of the run : `g.sys` of the request
     /// the code runs on, as the backend itself makes it. `None` for a frame which names no category after all.
-    fn calls_of_frame(&self, frame: &[u8]) -> Option<Arc<dyn Calls>> {
+    fn calls_of_frame(&self, frame: &[u8]) -> Option<Arc<Sys>> {
         let Some(Ok(Bson::Document(mut message))) = std::str::from_utf8(frame).ok().map(am_value::json::parse) else {
             return None;
         };
@@ -563,7 +574,12 @@ impl Core {
         };
         // Nobody keeps what the code of the run logs when the backend says so : the calls carry no logs then.
         let quiet = message.get_bool("quiet").unwrap_or(false);
-        let sys = am_core::sys::Sys::new(Arc::clone(&self.app), &category, &admin_path, &req).quiet(quiet);
+        let for_answers = message.get_str("forAnswers").ok().map(Arc::from);
+        let made_of = am_core::cache::MadeOf::for_another(message.get("madeOf"));
+        let sys = Sys::new(Arc::clone(&self.app), &category, &admin_path, &req)
+            .quiet(quiet)
+            .for_answers(for_answers)
+            .made_of(made_of);
         Some(Arc::new(sys))
     }
 }

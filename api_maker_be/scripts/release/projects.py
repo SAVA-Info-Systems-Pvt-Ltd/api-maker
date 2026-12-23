@@ -6,9 +6,6 @@
     python3 scripts/release/projects.py commit <version>   every change committed on master, and master pushed to origin
     python3 scripts/release/projects.py branch <version>   the branch <version> at the commit of the release, pushed to
                                                            origin with master
-    python3 scripts/release/projects.py bump-copy <version> <folder>
-                                                           the crates of <folder>, a copy of this engine, say
-                                                           <version> (its Cargo.toml and Cargo.lock), nothing else
 
 The repository is the git repository which holds this engine : the engine alone, or a folder above it which holds the
 engine and its admin panel (api_maker_be/ and api_maker_fe/ of one repository). The release commits every change of the
@@ -26,16 +23,20 @@ A number built before but never published to npm (no package of v4 on npm has it
 and pushes it. Once npm has the number, its branch stays and the release is refused.
 """
 
+import concurrent.futures
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The engine : the folder of Cargo.toml (the repository itself, or a folder of it).
 ROOT = os.path.dirname(os.path.dirname(HERE))
-COMMITS = os.path.join(ROOT, "target", "am-release", "release-commits.json")
+# In the release cache (cache.sh) : release.sh names it.
+COMMITS = os.path.join(os.environ.get("AM_RELEASE_CACHE") or os.path.join(os.path.dirname(ROOT), "____release_cache"),
+                       "work", "release-commits.json")
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$")
 # Every npm package a release publishes (release.sh, publish-to-npm.sh) : the main one, the platforms, the sandboxes.
 NPM_PACKAGES = ["@sava-info-systems/api-maker"] + [
@@ -44,10 +45,18 @@ NPM_PACKAGES = ["@sava-info-systems/api-maker"] + [
                      "sandbox-linux-arm64")
 ]
 _PUBLISHED = {}
+_ASKED = threading.Lock()
 
 
 class Refused(Exception):
     pass
+
+
+def at_once(work, items):
+    """What work(item) gives for each of the items, in their order, each as soon as it is known : all of them run at
+    once, for a command which waits for a server (origin, npm) most of its time."""
+    with concurrent.futures.ThreadPoolExecutor(max(1, len(items))) as pool:
+        yield from pool.map(work, items)
 
 
 def git(repository, *arguments, check=True):
@@ -232,25 +241,28 @@ def check_project(engine, version):
 def published(version):
     """The npm packages which have `version` (published, or published then removed : npm never takes that
     number again). Refused when npm does not answer : whether it is published is then not known. Asked once."""
-    if version not in _PUBLISHED:
-        found = []
-        for package in NPM_PACKAGES:
-            done = subprocess.run(["npm", "view", package, "time", "--json"], capture_output=True, text=True)
-            if done.returncode != 0:
-                # A package npm never had (darwin-x64, …) has no version at all.
-                if "E404" in done.stdout or "E404" in done.stderr:
-                    continue
-                said = (done.stderr.strip() or done.stdout.strip()).splitlines()
-                raise Refused(f"npm view {package} failed ({said[-1] if said else done.returncode}) : whether {version} "
-                              f"is published is not known")
-            try:
-                times = json.loads(done.stdout or "{}")
-            except ValueError:
-                raise Refused(f"npm view {package} : no JSON : whether {version} is published is not known")
-            if isinstance(times, dict) and version in times:
-                found.append(package)
-        _PUBLISHED[version] = found
-    return _PUBLISHED[version]
+    with _ASKED:
+        if version not in _PUBLISHED:
+            _PUBLISHED[version] = [package for package in at_once(lambda package: having(package, version), NPM_PACKAGES)
+                                   if package]
+        return _PUBLISHED[version]
+
+
+def having(package, version):
+    """The package when npm has (or had) this version of it, else None."""
+    done = subprocess.run(["npm", "view", package, "time", "--json"], capture_output=True, text=True)
+    if done.returncode != 0:
+        # A package npm never had (darwin-x64, …) has no version at all.
+        if "E404" in done.stdout or "E404" in done.stderr:
+            return None
+        said = (done.stderr.strip() or done.stdout.strip()).splitlines()
+        raise Refused(f"npm view {package} failed ({said[-1] if said else done.returncode}) : whether {version} is "
+                      f"published is not known")
+    try:
+        times = json.loads(done.stdout or "{}")
+    except ValueError:
+        raise Refused(f"npm view {package} : no JSON : whether {version} is published is not known")
+    return package if isinstance(times, dict) and version in times else None
 
 
 # ---- bump
@@ -382,21 +394,6 @@ def read(relative, be=None):
         return file.read()
 
 
-# ---- bump-copy
-def bump_copy(version, folder):
-    check_version(version)
-    folder = os.path.abspath(folder)
-    if folder == os.path.abspath(ROOT):
-        raise Refused(f"{folder} is the working tree, not a copy of it : the release number is written there by bump")
-    changed = []
-    for relative, (text, before) in crates_at(folder, version).items():
-        if text != before:
-            with open(os.path.join(folder, relative), "w") as file:
-                file.write(text)
-            changed.append(relative)
-    print(f"the copy of the sources builds {version} : " + (", ".join(changed) if changed else "it said so already"))
-
-
 # ---- commit
 def commit(version):
     check_version(version)
@@ -495,12 +492,12 @@ def branch(version):
 def main():
     # A line of each project as soon as it is known, before the problems (stderr) : release.sh pipes nothing.
     sys.stdout.reconfigure(line_buffering=True)
-    actions = {"check": check, "bump": bump, "commit": commit, "branch": branch, "bump-copy": bump_copy}
-    if len(sys.argv) < 3 or sys.argv[1] not in actions or len(sys.argv) != (4 if sys.argv[1] == "bump-copy" else 3):
+    actions = {"check": check, "bump": bump, "commit": commit, "branch": branch}
+    if len(sys.argv) != 3 or sys.argv[1] not in actions:
         print(__doc__.strip(), file=sys.stderr)
         return 2
     try:
-        actions[sys.argv[1]](*sys.argv[2:])
+        actions[sys.argv[1]](sys.argv[2])
     except Refused as refused:
         print(f"✖  {refused}", file=sys.stderr)
         return 1

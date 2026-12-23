@@ -13,8 +13,9 @@
 //! and so does every error, which is said there in its own words. Nothing is done twice : what is checked is only read,
 //! and the APIs which write (`setKey`, `removeKey`) refuse what they refuse before they write.
 
+use am_meta::Is;
 use bson::oid::ObjectId;
-use bson::{Bson, Document, doc};
+use bson::{Bson, Document};
 
 use super::{SystemApi, apis, triggers_of, ws_event_of};
 use crate::app::{App, collection};
@@ -80,12 +81,12 @@ pub(crate) async fn answer(
 /// events they trigger, the clients of their web socket event and the entry of their call in the logs, so none of these
 /// may be there either.
 async fn alone(app: &App, user: ObjectId, api: SystemApi, token: &str) -> Outcome<bool> {
-    let settings = doc! { "user": user, "apiId": api.id() };
-    if app.find_one(collection::SYSTEM_API_SETTINGS, settings).await?.is_some() {
+    let settings = [("apiId", Is::Text(api.id())), ("user", Is::Id(user))];
+    if app.find_one_by(collection::SYSTEM_API_SETTINGS, &settings).await?.is_some() {
         return Ok(false);
     }
     if api != SystemApi::GetSecret
-        && (!fill::triggered_by(app, user, triggers_of(api)).await?.is_empty()
+        && (!fill::triggered_by(app, user, &triggers_of(api)).await?.is_empty()
             || ws_event_of(app, user, api).await?.is_some()
             || crate::logs::logs_system_api(app, user, api).await)
     {
@@ -116,9 +117,8 @@ mod tests {
         // Each of them is followed by what the whole way checks for it here : the events and the web socket events of
         // the system APIs name an API by its id.
         for api in at_once {
-            let triggers = triggers_of(api);
-            assert_eq!(triggers.get_str("triggerOnApis.systemApiName").ok(), Some(api.id()));
-            assert_eq!(triggers.get_str("triggerOnApis.apiCategory").ok(), Some("SYSTEM_APIS"));
+            let category = ("triggerOnApis.apiCategory", Is::Text("SYSTEM_APIS"));
+            assert_eq!(triggers_of(api), [category, ("triggerOnApis.systemApiName", Is::Text(api.id()))]);
         }
     }
 }

@@ -28,8 +28,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use am_value::js::value::as_number;
 use bson::{Bson, Document, doc};
 
+use crate::agent::MADE_OF;
 use crate::app::{App, collection};
-use crate::code::{CodeToRun, Exchange};
+use crate::cache::MadeOf;
+use crate::code::CodeToRun;
 use crate::consts::status;
 use crate::error::Thrown;
 use crate::servers::{self, Server};
@@ -331,10 +333,14 @@ pub(crate) struct Handing<'a> {
     pub(crate) req: &'a Document,
     /// `g.res`.
     pub(crate) res: &'a Document,
-    /// The code sees the values as they are ([`Exchange::as_is`]).
+    /// The code sees the values as they are ([`crate::code::Exchange::as_is`]).
     pub(crate) as_is: bool,
-    /// Nobody keeps what the code logs ([`Exchange::quiet`]).
+    /// Nobody keeps what the code logs ([`crate::code::Exchange::quiet`]).
     pub(crate) quiet: bool,
+    /// The answers the code runs for ([`crate::code::Exchange::for_answers`]).
+    pub(crate) for_answers: Option<&'a str>,
+    /// What the code reads is noted there ([`crate::code::Exchange::made_of`]).
+    pub(crate) made_of: Option<&'a MadeOf>,
     /// The time of the code.
     pub(crate) timeout_ms: u64,
 }
@@ -372,7 +378,7 @@ pub(crate) async fn relay(app: &App, server: &Server, count: usize, handing: &Ha
         return None;
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let message = doc! {
+    let mut message = doc! {
         "kind": "run",
         "id": &id,
         "to": &server.process,
@@ -388,6 +394,12 @@ pub(crate) async fn relay(app: &App, server: &Server, count: usize, handing: &Ha
         "quiet": handing.quiet,
         "timeoutMs": i64::try_from(handing.timeout_ms).unwrap_or(i64::MAX),
     };
+    if let Some(ids) = handing.for_answers {
+        message.insert("forAnswers", ids);
+    }
+    if let Some(made_of) = handing.made_of {
+        message.insert(MADE_OF, made_of.told());
+    }
     let bytes = message.to_vec().ok().filter(|bytes| bytes.len() <= MOST_BYTES)?;
     let (sender, mut answers) = tokio::sync::mpsc::channel(2);
     app.oldest.waiting.lock().insert(id.clone(), sender);
@@ -421,10 +433,16 @@ pub(crate) async fn relay(app: &App, server: &Server, count: usize, handing: &Ha
             },
         };
         if answer.get_str("kind").ok() == Some("done") {
+            if let Some(made_of) = handing.made_of {
+                made_of.note_elsewhere(answer.get(MADE_OF).unwrap_or(&Bson::Null));
+            }
             return Some(answered(answer));
         }
     }
     tracing::warn!(server = %server.id, "a server which took a run of the oldest sandboxes did not answer in time");
+    if let Some(made_of) = handing.made_of {
+        made_of.note_unknown();
+    }
     Some(Answered {
         req: handing.req.clone(),
         res: handing.res.clone(),
@@ -570,17 +588,7 @@ async fn tell(app: &App, server: &str, message: Document) {
 /// Runs the pieces of code of a run handed on, here, among the oldest sandboxes of their account on this server, and
 /// says what they left (as [`crate::agent`] answers the pieces an agent could not run).
 async fn ran(app: &Arc<App>, asked: &mut Document) -> Document {
-    let part = |asked: &mut Document, name: &str| match asked.remove(name) {
-        Some(Bson::Document(part)) => part,
-        _ => Document::new(),
-    };
-    let mut exchange = Exchange {
-        req: part(asked, "req"),
-        res: part(asked, "res"),
-        as_is: asked.get_bool("asIs").unwrap_or(false),
-        quiet: asked.get_bool("quiet").unwrap_or(false),
-        ..Exchange::default()
-    };
+    let mut exchange = crate::agent::exchange_of(asked);
     let thrown = async {
         let user = bson::oid::ObjectId::parse_str(asked.get_str("user").unwrap_or_default())
             .map_err(|_| Thrown::exception("The account of the code is not named."))?;
@@ -607,6 +615,9 @@ async fn ran(app: &Arc<App>, asked: &mut Document) -> Document {
     };
     if let Some(thrown) = thrown {
         answered.insert("thrown", crate::agent::written_thrown(thrown));
+    }
+    if let Some(made_of) = &exchange.made_of {
+        answered.insert(MADE_OF, made_of.noted());
     }
     answered
 }

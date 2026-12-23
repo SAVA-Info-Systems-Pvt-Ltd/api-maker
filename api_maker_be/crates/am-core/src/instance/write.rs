@@ -402,7 +402,9 @@ pub async fn update_many(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmDa
         hooks::note_body(&mut am.common, &body);
     }
     // Nothing was changed : what is kept is still true. A write which failed may have changed rows.
-    if !matches!(changed, Ok((0, _))) {
+    if matches!(changed, Ok((0, _))) {
+        super::written::tell_of_none(app, am).await;
+    } else {
         drop_kept_answers(app, request, am).await;
     }
     let (count, rows) = changed?;
@@ -1489,8 +1491,13 @@ async fn changed_row(
     // statement. It is read, as after an update, for the rows which belong to it.
     let unchanged =
         columns.is_empty() && am.kind.schema && (change.with_children || am.common.internals.saved.is_some());
-    let answer =
-        if unchanged { Bson::Undefined } else { sql::update_row(app, am, &statement).await.map_err(of_a_statement)? };
+    let answer = if unchanged {
+        Bson::Undefined
+    } else {
+        // An upsert which inserted the row noted nothing it saved : the columns are noted when they are updated.
+        am.common.rows.update(columns.keys());
+        sql::update_row(app, am, &statement).await.map_err(of_a_statement)?
+    };
     if before {
         return Ok(existing);
     }
@@ -2377,17 +2384,19 @@ pub async fn delete_by_id(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmD
     query.insert("limit", 1);
     hooks::note_read(&mut am.common, &query);
     let started = now_millis();
-    let row = if am.is_documents() {
-        removed_document(app, am, primary_key.as_deref(), id, &mut query).await
+    let removed = if am.is_documents() {
+        removed_document(app, am, primary_key.as_deref(), id, &mut query).await.map(|row| (is_truthy(&row), row))
     } else {
         removed_row(app, am, primary_key.as_deref(), id, &mut query).await
     };
     am.common.db_query_execution_time_ms = now_millis() - started;
     // No row was removed : what is kept is still true. A removal which failed may have removed it.
-    if !matches!(&row, Ok(row) if !is_truthy(row)) {
+    if matches!(removed, Ok((false, _))) {
+        super::written::tell_of_none(app, am).await;
+    } else {
         drop_kept_answers(app, request, am).await;
     }
-    let mut row = row?;
+    let (_, mut row) = removed?;
 
     if !is_truthy(&row) && query.get("throwErrorIfRecordNotFound").is_some_and(is_truthy) {
         let message = message("AM_00119", &[]);
@@ -2611,25 +2620,30 @@ async fn removed_document(
 }
 
 /// Removes a row of an SQL database (`delete` of the SQL kinds) : the row is read, then removed, and what was
-/// read is the answer.
+/// read is the answer. Whether one was removed comes with it (it can be there by then when none was read).
 async fn removed_row(
     app: &App,
     am: &mut AmData,
     primary_key: Option<&str>,
     id: Bson,
     query: &mut Document,
-) -> Result<Bson, Thrown> {
+) -> Result<(bool, Bson), Thrown> {
     let select = sql_selection(app, am, query, false).await?;
     let row = sql::find_one(app, am, primary_key, id.clone(), query, select).await?;
-    sql::delete_one(app, am, primary_key, id, query.get("find")).await?;
-    Ok(row)
+    let removed = sql::delete_one(app, am, primary_key, id, query.get("find")).await?;
+    Ok((removed > 0 || is_truthy(&row), row))
 }
 
 /// The answers kept for the table are stale once a write went to it : they are dropped at once, whatever follows
 /// can fail. A call which sent no write changed nothing ([`crate::request::Common::wrote`]).
-async fn drop_kept_answers(app: &App, request: &ApiRequest, am: &AmData) {
-    if am.common.wrote && am.common.is_caching_enabled && cache::resets(request, true) {
-        app.answers.remove(&format!("{}:*", cache::table_key(am))).await;
+///
+/// The answers of other tables which hold rows of this one go with them ([`cache::MadeOf`]) : also when nothing is kept of
+/// this one itself.
+///
+/// (What else goes by the rows of the table is told with them : [`super::written::tell`].)
+async fn drop_kept_answers(app: &App, request: &ApiRequest, am: &mut AmData) {
+    if am.common.wrote && cache::resets(request, true) {
+        super::written::tell(app, am).await;
     }
 }
 

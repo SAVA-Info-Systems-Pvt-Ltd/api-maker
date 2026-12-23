@@ -20,6 +20,7 @@ path = "src/main.rs"
 [dependencies]
 # What is asked and answered.
 am-tools-client = { workspace = true }
+am-version = { workspace = true }
 # The compiler of TypeScript (swc) and the declarations of TypeScript (the compiler of TypeScript run by QuickJS).
 am-tsc = { workspace = true }
 # What the server is told of code (lean code, pre-hooks, schemas), read with the parser of swc.

@@ -188,6 +188,7 @@ type Listener = Box<dyn Fn(Option<&str>) + Send + Sync>;
 type TableListener = Box<dyn Fn(&str) + Send + Sync>;
 type SandboxListener = Box<dyn Fn(&str) + Send + Sync>;
 type PoolListener = Box<dyn Fn(&str) + Send + Sync>;
+type PageListener = Box<dyn Fn(Option<&str>, &[String]) + Send + Sync>;
 
 /// The cache of every collection.
 pub struct MetaCache {
@@ -204,6 +205,8 @@ pub struct MetaCache {
     pool_listeners: RwLock<Vec<PoolListener>>,
     /// Who keeps something about the sandboxes of the accounts.
     sandbox_listeners: RwLock<Vec<SandboxListener>>,
+    /// Who keeps pages of websites.
+    page_listeners: RwLock<Vec<PageListener>>,
 }
 
 impl std::fmt::Debug for MetaCache {
@@ -241,6 +244,7 @@ impl MetaCache {
             table_listeners: RwLock::default(),
             pool_listeners: RwLock::default(),
             sandbox_listeners: RwLock::default(),
+            page_listeners: RwLock::default(),
         }
     }
 
@@ -381,6 +385,20 @@ impl MetaCache {
     pub fn sandboxes_removed(&self, account: &str) {
         for listener in self.sandbox_listeners.read().iter() {
             listener(account);
+        }
+    }
+
+    /// Calls `listener` whenever another process says that kept pages of an SSR website are to be dropped
+    /// ([`crate::events::PAGES_DROPPED`]) : with the id of the website and the tags of the pages, or without one for
+    /// every page.
+    pub fn on_pages_dropped(&self, listener: impl Fn(Option<&str>, &[String]) + Send + Sync + 'static) {
+        self.page_listeners.write().push(Box::new(listener));
+    }
+
+    /// Another process said that the kept pages of a website with one of these tags are to be dropped, or every one.
+    pub fn pages_dropped(&self, website: Option<&str>, tags: &[String]) {
+        for listener in self.page_listeners.read().iter() {
+            listener(website, tags);
         }
     }
 

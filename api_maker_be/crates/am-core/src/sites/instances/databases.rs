@@ -16,6 +16,7 @@ use crate::app::{App, collection};
 use crate::engine::script;
 use crate::error::Thrown;
 use crate::request::{AmData, ApiRequest};
+use crate::sites::definitions::{self, Defined};
 use crate::sites::generic;
 use crate::sites::models::Model;
 
@@ -157,7 +158,9 @@ pub(super) async fn create_collection(app: &App, request: &ApiRequest, api_path:
     let made = async {
         let (am, engine) = database_request(app, &user, instance, &database).await?;
         let client = mongo_client(app, &am, &engine).await?;
-        match client.database(&database).create_collection(&name).await {
+        let made = client.database(&database).create_collection(&name).await;
+        crate::links::changed(app, &am, Some(&database)).await;
+        match made {
             Ok(()) => Ok(Bson::Boolean(true)),
             Err(error) => said_by_mongo(&error),
         }
@@ -177,14 +180,21 @@ pub(super) async fn rename_collection(app: &App, request: &ApiRequest, api_path:
         let (am, engine) = database_request(app, &user, instance, &database).await?;
         let client = mongo_client(app, &am, &engine).await?;
         let command = doc! { "renameCollection": format!("{database}.{from}"), "to": format!("{database}.{to}"), "dropTarget": false };
-        let said = match client.database("admin").run_command(command).await {
+        let said = client.database("admin").run_command(command).await;
+        crate::links::changed(app, &am, Some(&database)).await;
+        let said = match said {
             Ok(_) => Bson::Boolean(true),
             Err(error) => return said_by_mongo(&error),
         };
         // The Node.js backend renames the schema for an error of the server too : only a rename which was made
         // renames it here.
-        let filter = doc! { "instanceName": &instance_name, "databaseName": &database, "collectionName": &from, "user": id_of(&user)? };
+        let owner = id_of(&user)?;
+        let filter =
+            doc! { "instanceName": &instance_name, "databaseName": &database, "collectionName": &from, "user": owner };
         rename_schema(app, filter, &to).await?;
+        for table in [&from, &to] {
+            definitions::tell(app, owner, Defined::of_table(&instance_name, &database, table)).await;
+        }
         Ok(said)
     };
     answered(renamed.await)
@@ -213,7 +223,9 @@ pub(super) async fn drop_collection(app: &App, request: &ApiRequest, api_path: &
     let removed = async {
         let (am, engine) = database_request(app, &user, instance, &database).await?;
         let client = mongo_client(app, &am, &engine).await?;
-        match client.database(&database).collection::<Document>(&name).drop().await {
+        let removed = client.database(&database).collection::<Document>(&name).drop().await;
+        crate::links::changed(app, &am, Some(&database)).await;
+        match removed {
             Ok(()) => Ok(Bson::Boolean(true)),
             Err(error) => said_by_mongo(&error),
         }

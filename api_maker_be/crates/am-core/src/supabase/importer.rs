@@ -537,7 +537,11 @@ pub async fn migration_up(context: &Context) -> Result<Vec<String>, String> {
         let mut steps: Vec<(&str, &[Option<String>])> =
             statements.iter().map(|statement| (statement.as_str(), &[] as &[Option<String>])).collect();
         steps.push(("INSERT INTO supabase_migrations.schema_migrations (version, statements, name) VALUES ($1::text, $2::text[], $3::text)", &values));
-        if let Err(failed) = transaction.run(&steps, true).await {
+        let ran = transaction.run(&steps, true).await;
+        if !matches!(ran, Err(crate::engine::postgres::Failed::Statement(..))) {
+            super::kept_answers::changed(context).await;
+        }
+        if let Err(failed) = ran {
             let said = match failed {
                 crate::engine::postgres::Failed::Statement(place, error) => {
                     format!("statement {} of {stem}.sql : {} ({})", place + 1, error.message, error.code)
@@ -581,7 +585,11 @@ async fn run_steps(context: &Context, steps: &[(&str, Vec<Option<String>>)], wha
     let mut transaction =
         crate::engine::postgres::Transaction::open(pool, "BEGIN").await.map_err(|thrown| format!("{thrown:?}"))?;
     let steps: Vec<(&str, &[Option<String>])> = steps.iter().map(|(sql, values)| (*sql, values.as_slice())).collect();
-    transaction.run(&steps, true).await.map(|_| ()).map_err(|failed| match failed {
+    let ran = transaction.run(&steps, true).await;
+    if !matches!(ran, Err(crate::engine::postgres::Failed::Statement(..))) {
+        super::kept_answers::changed(context).await;
+    }
+    ran.map(|_| ()).map_err(|failed| match failed {
         crate::engine::postgres::Failed::Statement(place, error) => {
             format!("statement {} of {what} : {} ({})", place + 1, error.message, error.code)
         }

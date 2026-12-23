@@ -17,6 +17,7 @@ use am_supabase::rest::location::{content_location, location, renamed_warning};
 use am_supabase::rest::schema::{Returns, SchemaCache};
 use am_supabase::rest::{Act, Media, Query, Return, parse};
 
+use super::kept_answers::{self, Watch};
 use super::keys::Caller;
 use super::{Asked, Context, Reply};
 use crate::engine::postgres::{Failed, Rows, Transaction};
@@ -336,17 +337,62 @@ fn found_of(rows: &Rows) -> Found {
     }
 }
 
+/// The transaction of a write which is left open.
+struct Open<'a> {
+    transaction: Transaction,
+    /// What it makes old of what API Maker's own APIs keep.
+    watch: Option<Watch<'a>>,
+}
+
+impl Open<'_> {
+    /// Ends the transaction, keeping what it did, and drops what was kept and is old from then on. `wrote` : there were rows to
+    /// write, as far as the answer says.
+    async fn commit(self, wrote: bool) -> Result<(), Failed> {
+        let committed = self.transaction.commit().await;
+        // One the server refused changed nothing. One whose connection failed may be done.
+        if let Some(watch) = self.watch
+            && !matches!(committed, Err(Failed::Statement(..)))
+        {
+            watch.tell(wrote).await;
+        }
+        committed
+    }
+
+    /// Ends the transaction, undoing what it did.
+    async fn rollback(self) {
+        self.transaction.rollback().await;
+    }
+}
+
+/// What the statement of a request is let do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Access {
+    /// Its transaction refuses a write.
+    Read,
+    Write,
+    /// It is let write, and it is known that it does not ([`kept_answers::can_write`]).
+    WritesNothing,
+}
+
 /// Runs the statement of a request after its settings (and the function the project runs before every request) : a read in
 /// one round trip, committed ; a write left open, for the caller to commit or roll back. The statements are kept prepared
 /// unless the project says not to.
-async fn run(
-    context: &Context,
+async fn run<'a>(
+    context: &'a Context,
     settings: &build::Statement,
-    allowed: &Allowed,
-    statement: &build::Statement,
-    read_only: bool,
+    allowed: &'a Allowed,
+    statement: &'a build::Statement,
+    access: Access,
     authenticated: bool,
-) -> Result<(Found, Option<Transaction>), ApiError> {
+) -> Result<(Found, Option<Open<'a>>), ApiError> {
+    let read_only = access == Access::Read;
+    let mut watch = if read_only {
+        None
+    } else {
+        // (The settings of the transaction write no row.)
+        let looked_at = (access == Access::Write).then_some(statement.sql.as_str());
+        kept_answers::watch(context, allowed.pre_request.as_deref().into_iter().chain(looked_at).collect()).await
+    };
     let pool = context.pool()?;
     let mut transaction = Transaction::open(pool, if read_only { READ_ONLY } else { READ_WRITE })
         .await
@@ -355,13 +401,19 @@ async fn run(
     let mut statements: Vec<(&str, &[Option<String>])> = vec![(settings.sql.as_str(), &settings.values)];
     statements.extend(allowed.pre_request.as_deref().map(|sql| (sql, &[] as &[Option<String>])));
     statements.push((statement.sql.as_str(), &statement.values));
+    if let Some(watch) = &mut watch {
+        watch.around(&mut statements);
+    }
     match transaction.run(&statements, read_only).await {
-        Ok(rows) => {
+        Ok(mut rows) => {
+            if let Some(watch) = &mut watch {
+                watch.count(&mut rows);
+            }
             let found = rows
                 .last()
                 .map(found_of)
                 .ok_or_else(|| ApiError::new(500, "PGRST000", "The statement gave no answer"))?;
-            Ok((found, if read_only { None } else { Some(transaction) }))
+            Ok((found, if read_only { None } else { Some(Open { transaction, watch }) }))
         }
         Err(Failed::Statement(_, error)) => {
             if tracing::enabled!(tracing::Level::DEBUG) {
@@ -498,7 +550,8 @@ async fn table(
                 aggregates: allowed.aggregates,
             };
             let statement = build::read(cache, schema, table, &query, shape)?;
-            let (found, _) = run(context, &settings, &allowed, &statement, true, caller.authenticated()).await?;
+            let (found, _) =
+                run(context, &settings, &allowed, &statement, Access::Read, caller.authenticated()).await?;
             let offset = query.level(&[]).and_then(|level| level.offset).unwrap_or(0);
             if media == Media::Object && found.page != 1 {
                 return Err(ApiError::singular(found.page));
@@ -550,7 +603,7 @@ async fn table(
             };
             let statement = build::write(cache, schema, table, &query, &asked_write)?;
             let (found, transaction) =
-                run(context, &settings, &allowed, &statement, false, caller.authenticated()).await?;
+                run(context, &settings, &allowed, &statement, Access::Write, caller.authenticated()).await?;
             let Some(transaction) = transaction else {
                 return Err(ApiError::new(500, "PGRST000", "The write was not left open"));
             };
@@ -562,9 +615,11 @@ async fn table(
                 transaction.rollback().await;
                 return Err(refused);
             }
+            // (The rows of the answer can be fewer than the ones which were written : `other!inner(…)`.)
+            let wrote = found.page > 0 || prefer.return_ == Some(Return::Representation);
             if prefer.rollback {
                 transaction.rollback().await;
-            } else if let Err(failed) = transaction.commit().await {
+            } else if let Err(failed) = transaction.commit(wrote).await {
                 return Err(match failed {
                     Failed::Statement(_, error) => DatabaseError {
                         code: error.code,
@@ -679,9 +734,15 @@ async fn function(
     let limits = cache.settings_of(&caller.role);
     let zone = prefer.timezone.as_deref();
     let settings = build::settings(&session(asked, caller, &claims, &headers_json, &path, &limits, zone));
-    let (found, transaction) = run(context, &settings, &allowed, &statement, read_only, caller.authenticated()).await?;
-    let returns_set =
-        matches!(found_function.returns, Returns::Rows { set: true, .. } | Returns::Scalar { set: true, .. });
+    let access = if read_only {
+        Access::Read
+    } else if kept_answers::can_write(schema, name, &arguments_text) {
+        Access::Write
+    } else {
+        Access::WritesNothing
+    };
+    let (found, transaction) = run(context, &settings, &allowed, &statement, access, caller.authenticated()).await?;
+    let returns_set = found_function.returns.is_set();
     if media == Media::Object && returns_set && found.page != 1 {
         if let Some(transaction) = transaction {
             transaction.rollback().await;
@@ -697,7 +758,7 @@ async fn function(
     if let Some(transaction) = transaction {
         if prefer.rollback {
             transaction.rollback().await;
-        } else if let Err(failed) = transaction.commit().await {
+        } else if let Err(failed) = transaction.commit(true).await {
             return Err(match failed {
                 Failed::Statement(_, error) => {
                     DatabaseError { code: error.code, message: error.message, detail: error.detail, hint: error.hint }
@@ -709,11 +770,7 @@ async fn function(
     }
     let offset = query.level(&[]).and_then(|level| level.offset).unwrap_or(0);
     let media_of_answer =
-        if !returns_set && matches!(found_function.returns, Returns::Rows { .. }) && media == Media::Json {
-            Media::Json
-        } else {
-            media
-        };
+        if !returns_set && found_function.returns.is_rows() && media == Media::Json { Media::Json } else { media };
     // As PostgREST 16.7 orders them : the range, the preferences, the type of the body (none for a void function).
     let mut headers = vec![("content-range".to_owned(), content_range(offset, found.page, found.total))];
     headers.extend(applied_header(prefer, Act::Call));

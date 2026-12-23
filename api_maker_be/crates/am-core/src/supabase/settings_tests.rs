@@ -26,6 +26,16 @@ fn context(folder: &Path) -> Context {
 }
 
 #[test]
+fn the_connections_to_the_database_follow_the_machine_or_the_settings() {
+    for (processors, most) in [(1, 10), (2, 10), (4, 16), (8, 32), (10, 40), (64, 40)] {
+        assert_eq!(most_connections(None, processors), most, "{processors} processors");
+    }
+    assert_eq!(most_connections(Some(25), 2), 25);
+    assert_eq!(most_connections(Some(0), 2), 10, "none is not a number of connections");
+    assert_eq!(most_connections(Some(-3), 4), 16);
+}
+
+#[test]
 fn the_settings_file_is_the_one_the_supabase_cli_takes() {
     let (toml, jsonc, json) =
         (("supabase/config.toml", "toml"), ("supabase/config.jsonc", "jsonc"), ("supabase/config.json", "json"));

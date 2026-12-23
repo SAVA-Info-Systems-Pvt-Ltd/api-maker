@@ -506,6 +506,7 @@ async fn keep_settings_not_carried(
 }
 
 /// The steps after a route.
+#[am_boxed::boxed]
 pub(crate) async fn post(app: &Arc<App>, call: &mut Call, answer: &mut Envelope) -> Hooked {
     let succeeded = answer.get("success").is_some_and(is_truthy) && answer.get("data").is_some_and(is_truthy);
     match call.operation {

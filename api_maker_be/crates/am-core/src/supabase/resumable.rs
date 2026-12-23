@@ -260,7 +260,8 @@ async fn may_write(
     let owner = caller.user_id().unwrap_or_default().to_owned();
     let insert = "INSERT INTO storage.objects (bucket_id, name, owner, owner_id, metadata, version) \
                   VALUES ($1::text, $2::text, nullif($3::text, '')::uuid, nullif($3::text, ''), '{}'::jsonb, 'tus-check')";
-    let update = "UPDATE storage.objects SET version = 'tus-check' WHERE bucket_id = $1::text AND name = $2::text";
+    let update =
+        "UPDATE storage.objects SET version = 'tus-check' WHERE bucket_id = $1::text AND name = $2::text RETURNING id";
     let row = vec![Some(bucket.to_owned()), Some(name.to_owned()), Some(owner)];
     let names = vec![Some(bucket.to_owned()), Some(name.to_owned())];
     let mut steps: Vec<(&str, &[Option<String>])> = vec![(settings.as_str(), &values)];
@@ -278,6 +279,10 @@ async fn may_write(
     let checked = transaction.run(&steps, false).await;
     transaction.rollback().await;
     match checked {
+        // A file which is there and which no policy lets the caller update.
+        Ok(rows) if upsert && exists && rows.last().is_none_or(|rows| rows.rows.is_empty()) => {
+            Err(StorageError::refused_by_policy())
+        }
         Ok(_) => Ok(()),
         Err(crate::engine::postgres::Failed::Statement(_, error)) => Err(StorageError::of_database(&error)),
         Err(crate::engine::postgres::Failed::Other(thrown)) => Err(StorageError::unexpected(format!("{thrown:?}"))),

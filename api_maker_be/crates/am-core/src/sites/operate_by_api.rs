@@ -94,7 +94,7 @@ async fn operation(app: &Arc<App>, item: Document) -> Result<Bson, Thrown> {
     let payload = item.get_document("payload").cloned().unwrap_or_default();
     match item.get_str("operation").unwrap_or_default() {
         // Making an account (its person, its secret, its first pull) is a future of 17 KB : on the heap by itself.
-        CREATE_ADMIN_USER => Box::pin(create_admin(app, &payload)).await,
+        CREATE_ADMIN_USER => crate::boxed(create_admin(app, &payload)).await,
         DELETE_ADMIN_USER => delete_admin(app, &payload).await,
         UPDATE_ADMIN_USER => {
             let find = payload.get_document("find").cloned().unwrap_or_default();

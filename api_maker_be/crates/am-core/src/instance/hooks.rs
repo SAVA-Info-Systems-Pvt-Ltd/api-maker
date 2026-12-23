@@ -256,6 +256,8 @@ pub(crate) async fn run_codes(
         rows: None,
         was: Vec::new(),
         kept,
+        for_answers: crate::cache::for_answers(am),
+        made_of: crate::cache::noted_by_code(am),
     };
     let ran = code::run(app, category, &user, codes, &mut exchange, timeout).await;
     am.code.waited_ms = am.code.waited_ms.saturating_add(exchange.waited_ms);
@@ -593,10 +595,20 @@ fn take_back(
         Some(Bson::Document(before)) => Some(before),
         _ => None,
     };
-    if let Some(body) = req.remove("body") {
+    // (The last ones first : what is behind a part moves up when it is taken out.)
+    let following = req.remove("postHooks");
+    for known in ["apiUser", "requestId", "reqInfo", "isApiRequestFromUser"] {
+        req.remove(known);
+    }
+    let [auth, headers, sent, params, body] =
+        ["auth", "headers", "query", "params", "body"].map(|part| req.remove(part));
+    for known in ["remoteAddress", "originalUrl", "protocol"] {
+        req.remove(known);
+    }
+    if let Some(body) = body {
         request.body = body;
     }
-    let params = match req.remove("params") {
+    let params = match params {
         Some(Bson::Document(params)) => Some(params),
         _ => before("params"),
     };
@@ -610,7 +622,7 @@ fn take_back(
         }
         am.base_params = params;
     }
-    match (req.remove("query"), query) {
+    match (sent, query) {
         (Some(Bson::Document(changed)), Query::Read(query)) => **query = changed,
         (Some(_), Query::Read(query)) => {
             if let Some(read) = before("query") {
@@ -620,7 +632,7 @@ fn take_back(
         (Some(changed), Query::Sent) => request.query = changed,
         _ => {}
     }
-    match req.remove("headers") {
+    match headers {
         Some(Bson::Document(headers)) => request.headers = headers,
         _ => {
             if let Some(headers) = before("headers") {
@@ -633,7 +645,7 @@ fn take_back(
     if am.internals.is_fe_request {
         am.code.headers.clone_from(&request.headers);
     }
-    match req.remove("auth") {
+    match auth {
         Some(Bson::Document(auth)) => am.auth = auth,
         _ => {
             if let Some(auth) = before("auth") {
@@ -641,15 +653,11 @@ fn take_back(
             }
         }
     }
-    if let Some(Bson::Array(following)) = req.remove("postHooks") {
+    if let Some(Bson::Array(following)) = following {
         am.code.post_hooks = following
             .into_iter()
             .filter_map(|hook| if let Bson::Document(hook) = hook { Some(hook) } else { None })
             .collect();
-    }
-    for known in ["requestId", "isApiRequestFromUser", "reqInfo", "apiUser", "protocol", "originalUrl", "remoteAddress"]
-    {
-        req.remove(known);
     }
     am.code.req = req;
 }
@@ -700,6 +708,82 @@ mod tests {
         // An API user without groups has no `groupsDB`.
         let alone = ApiUser { document: Arc::new(doc! { "username": "alone" }), groups: Arc::from(Vec::new()) };
         assert_eq!(&*caller_part(&alone).plain, r#"{"username":"alone"}"#);
+    }
+
+    /// What code sees of a request is taken out of it for the run, and is the request's again as the code left it. What nobody
+    /// takes back stays for the code which follows, in the order it was in.
+    #[test]
+    fn what_code_left_of_a_request_is_the_request() {
+        let id = bson::oid::ObjectId::from_bytes([7; 12]);
+        let sent = |category: ApiCategory| {
+            let mut am = Common::of_account(Arc::new(doc! { "_id": id, "apiPath": "shop" }));
+            am.api_category = category;
+            am.base_params = doc! { "apiPath": "shop", "id": "7" };
+            am.auth = doc! { "_id": "of a visitor" };
+            am.code.req = doc! { "first": 1, "stopExecutionOnReturn": true, "last": 2 };
+            am.code.ran = true;
+            am.code.post_hooks = vec![doc! { "name": "after" }];
+            let mut request = ApiRequest {
+                method: "POST".to_owned(),
+                url: "/api/custom-api/shop/orders?a=1".to_owned(),
+                headers: doc! { "x-one": "1" },
+                params: doc! { "id": "7", "field": "name" },
+                query: bson::bson!({ "a": "1" }),
+                body: bson::bson!({ "name": "sent" }),
+                ..ApiRequest::default()
+            };
+            request.internals.raw_body = Some(b"raw".to_vec().into());
+            (request, am)
+        };
+        let names = |of: &Document| of.keys().cloned().collect::<Vec<String>>();
+        for (category, stays) in [
+            (ApiCategory::CustomApis, &["first", "stopExecutionOnReturn", "last", "rawBody", "more"][..]),
+            (ApiCategory::Instances, &["first", "stopExecutionOnReturn", "last", "more"]),
+            (ApiCategory::SystemApis, &["first", "stopExecutionOnReturn", "last", "more"]),
+        ] {
+            // What the code changed is changed.
+            let (mut request, mut am) = sent(category);
+            let (mut req, _) = sandbox_request(&mut request, &mut am, &mut Query::Sent);
+            assert!(request.headers.is_empty() && am.base_params.is_empty() && am.auth.is_empty(), "{category:?}");
+            for (name, value) in [
+                ("body", bson::bson!({ "name": "changed" })),
+                ("params", bson::bson!({ "apiPath": "shop", "id": "8" })),
+                ("query", bson::bson!({ "a": "2" })),
+                ("headers", bson::bson!({ "x-one": "2" })),
+                ("auth", bson::bson!({ "_id": "of another one" })),
+                ("postHooks", bson::bson!([{ "name": "another" }, "no hook"])),
+                ("more", Bson::Int32(3)),
+            ] {
+                req.insert(name, value);
+            }
+            take_back(&mut request, &mut am, &mut Query::Sent, req, Vec::new());
+            assert_eq!(request.body, bson::bson!({ "name": "changed" }));
+            assert_eq!(request.query, bson::bson!({ "a": "2" }));
+            assert_eq!(request.headers, doc! { "x-one": "2" });
+            assert_eq!(request.params, doc! { "id": "8" });
+            assert_eq!(am.base_params, doc! { "apiPath": "shop", "id": "8" });
+            assert_eq!(am.auth, doc! { "_id": "of another one" });
+            assert_eq!(am.code.post_hooks, [doc! { "name": "another" }]);
+            assert_eq!(names(&am.code.req), stays, "{category:?}");
+
+            // The next code finds it, and a part which must be an object is what it was before code left something else there.
+            let mut read = doc! { "limit": 5 };
+            let (mut req, _) = sandbox_request(&mut request, &mut am, &mut Query::Read(&mut read));
+            assert_eq!(req.get("more"), Some(&Bson::Int32(3)));
+            assert!(read.is_empty());
+            let was = ["params", "query", "headers", "auth"].map(|part| (part.to_owned(), req[part].clone()));
+            for part in ["params", "query", "headers", "auth", "body", "postHooks"] {
+                req.insert(part, Bson::Null);
+            }
+            take_back(&mut request, &mut am, &mut Query::Read(&mut read), req, was.to_vec());
+            assert_eq!(request.body, Bson::Null);
+            assert_eq!(read, doc! { "limit": 5 });
+            assert_eq!(request.headers, doc! { "x-one": "2" });
+            assert_eq!(am.base_params, doc! { "apiPath": "shop", "id": "8" });
+            assert_eq!(am.auth, doc! { "_id": "of another one" });
+            assert_eq!(am.code.post_hooks, [doc! { "name": "another" }]);
+            assert_eq!(names(&am.code.req), stays, "{category:?} : after the second code");
+        }
     }
 
     #[test]

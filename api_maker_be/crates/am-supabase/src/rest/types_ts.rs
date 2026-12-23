@@ -19,7 +19,13 @@ pub fn database_types(cache: &SchemaCache, schemas: &[String]) -> String {
     let parts: Vec<String> = sorted.iter().map(|schema| schema_block(cache, schema, &sorted)).collect();
     out.push_str(&parts.join(","));
     out.push_str("\n}\n\n");
-    out.push_str(HELPERS);
+    // `public` is the schema the helpers read first ; without it, the first one.
+    let first = if schemas.iter().any(|schema| schema == "public") {
+        "public"
+    } else {
+        sorted.first().map_or("public", |schema| schema)
+    };
+    out.push_str(&HELPERS.replacen("\"public\"", &json_text(first), 1));
     out.push_str("export const Constants = {\n  ");
     let constants: Vec<String> = sorted.iter().map(|schema| constants_block(cache, schema)).collect();
     out.push_str(&constants.join(","));
@@ -144,30 +150,30 @@ fn json_text(text: &str) -> String {
 fn schema_block(cache: &SchemaCache, schema: &str, schemas: &[&String]) -> String {
     let mut tables: Vec<&Table> =
         cache.tables.iter().filter(|table| table.schema == schema && !table.kind.is_view()).collect();
-    tables.sort_by(|a, b| a.name.cmp(&b.name));
+    tables.sort_by(|a, b| by_name(&a.name, &b.name));
     let mut views: Vec<&Table> =
         cache.tables.iter().filter(|table| table.schema == schema && table.kind.is_view()).collect();
-    views.sort_by(|a, b| a.name.cmp(&b.name));
+    views.sort_by(|a, b| by_name(&a.name, &b.name));
     let mut functions: Vec<&Function> = cache
         .functions
         .iter()
         .filter(|function| function.schema == schema && shown_function(cache, function))
         .collect();
-    functions.sort_by(|a, b| a.name.cmp(&b.name));
+    functions.sort_by(|a, b| by_name(&a.name, &b.name));
     let mut enums: Vec<(&str, &[String])> = cache
         .types
         .values()
         .filter(|found| found.schema == schema && found.kind == 'e')
         .map(|found| (found.name.as_str(), found.labels.as_slice()))
         .collect();
-    enums.sort_by(|a, b| a.0.cmp(b.0));
+    enums.sort_by(|a, b| by_name(a.0, b.0));
     enums.dedup_by(|a, b| a.0 == b.0);
     let mut composites: Vec<&super::schema::Type> = cache
         .types
         .values()
         .filter(|found| found.schema == schema && found.kind == 'c' && found.relation_kind == Some('c'))
         .collect();
-    composites.sort_by(|a, b| a.name.cmp(&b.name));
+    composites.sort_by(|a, b| by_name(&a.name, &b.name));
 
     let context = Context { cache, schemas };
     let mut out = format!("{}: {{\n          Tables: {{\n", json_text(schema));
@@ -192,7 +198,14 @@ fn schema_block(cache: &SchemaCache, schema: &str, schemas: &[&String]) -> Strin
         out.push_str("            [_ in never]: never");
     } else {
         out.push_str("            ");
-        let parts: Vec<String> = functions.iter().map(|function| function_block(&context, function)).collect();
+        // The functions of one name stand together, each a way to call it.
+        let parts: Vec<String> = functions
+            .chunk_by(|a, b| a.name == b.name)
+            .map(|ways| {
+                let calls: Vec<String> = ways.iter().map(|function| function_block(&context, function)).collect();
+                format!("{}:\n{}", json_text(&ways[0].name), calls.join(" |\n"))
+            })
+            .collect();
         out.push_str(&parts.join(",\n"));
     }
     out.push_str("\n          }\n          Enums: {\n");
@@ -238,7 +251,7 @@ fn schema_block(cache: &SchemaCache, schema: &str, schemas: &[&String]) -> Strin
 /// `record`.
 fn shown_function(cache: &SchemaCache, function: &Function) -> bool {
     match &function.returns {
-        Returns::Other(oid) => cache.type_of(*oid).is_some_and(|found| found.name == "record"),
+        Returns::Other { type_oid, .. } => cache.type_of(*type_oid).is_some_and(|found| found.name == "record"),
         _ => true,
     }
 }
@@ -281,6 +294,15 @@ impl Context<'_> {
         {
             return format!("Database[{}]['CompositeTypes'][{}]", json_text(&found.schema), json_text(&found.name));
         }
+        // A row of a table or a view, without the fields its functions compute.
+        if found.kind == 'c' && self.schemas.iter().any(|schema| **schema == found.schema) {
+            let of = match found.relation_kind {
+                Some('v' | 'm') => "Views",
+                _ => "Tables",
+            };
+            let relation = format!("Database[{}]['{of}'][{}]", json_text(&found.schema), json_text(&found.name));
+            return format!("Omit<{relation}['Row'], {relation}['ComputedFields']>");
+        }
         if found.kind == 'd'
             && let Some(base) = found.base
         {
@@ -302,33 +324,39 @@ impl Context<'_> {
         }
     }
 
-    /// Whether a column of a table or a view may be null : a column of a view takes the answer of the column of the
-    /// table it shows unchanged, and may be null when it shows none.
-    fn nullable(&self, table: &Table, column: &Column) -> bool {
-        if !table.kind.is_view() {
-            return !column.not_null;
-        }
-        match &column.origin {
-            Some((oid, name)) => self
-                .cache
-                .tables
-                .iter()
-                .find(|origin| origin.oid == *oid)
-                .and_then(|origin| origin.column(name))
-                .is_none_or(|origin| !origin.not_null),
-            None => true,
-        }
+    /// Whether a column of a table or a view may be null.
+    fn nullable(table: &Table, column: &Column) -> bool {
+        if table.kind.is_view() { !column.shows_not_null } else { !column.not_null }
     }
+}
+
+/// The order of the names in the file : `localeCompare` of JavaScript, which puts punctuation before digits and those
+/// before letters, and looks at the case only to tell equal names apart (the small letter first).
+fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
+    let folded = |name: &str| -> Vec<(u8, char)> {
+        name.chars()
+            .map(|letter| match letter {
+                ' ' => (0, letter),
+                // Before the other punctuation, as ICU has it.
+                '_' => (1, letter),
+                _ if letter.is_alphabetic() => (4, letter.to_lowercase().next().unwrap_or(letter)),
+                _ if letter.is_numeric() => (3, letter),
+                _ => (2, letter),
+            })
+            .collect()
+    };
+    let capitals = |name: &str| -> Vec<bool> { name.chars().map(char::is_uppercase).collect() };
+    folded(a).cmp(&folded(b)).then_with(|| capitals(a).cmp(&capitals(b)))
 }
 
 /// One table or view.
 fn table_block(context: &Context<'_>, table: &Table, writable: bool) -> String {
     let mut columns: Vec<&Column> = table.columns.iter().collect();
-    columns.sort_by(|a, b| a.name.cmp(&b.name));
+    columns.sort_by(|a, b| by_name(&a.name, &b.name));
     let row: Vec<String> = columns
         .iter()
         .map(|column| {
-            format!("{}: {}", json_text(&column.name), context.row_type(column, context.nullable(table, column)))
+            format!("{}: {}", json_text(&column.name), context.row_type(column, Context::nullable(table, column)))
         })
         .collect();
     let mut out = format!(
@@ -336,7 +364,21 @@ fn table_block(context: &Context<'_>, table: &Table, writable: bool) -> String {
         json_text(&table.name),
         row.join(",")
     );
-    if writable {
+    if writable && table.kind.is_view() {
+        // A view says nothing of what must be given : every column which can be written may be left out, or null.
+        let given: Vec<String> = columns
+            .iter()
+            .map(|column| {
+                let ts = if column.writable { context.row_type(column, true) } else { "never".to_owned() };
+                format!("{}?: {ts}", json_text(&column.name))
+            })
+            .collect();
+        let given = given.join(",");
+        let _ = write!(
+            out,
+            "                  Insert: {{\n                           {given}\n                         }}\n                        Update: {{\n                           {given}\n                         }}\n      "
+        );
+    } else if writable {
         let insert: Vec<String> = columns
             .iter()
             .map(|column| {
@@ -344,7 +386,7 @@ fn table_block(context: &Context<'_>, table: &Table, writable: bool) -> String {
                 if matches!(column.generated, Generated::IdentityAlways | Generated::Stored) {
                     return format!("{name}?: never");
                 }
-                let nullable = context.nullable(table, column);
+                let nullable = Context::nullable(table, column);
                 let optional =
                     nullable || column.default.is_some() || matches!(column.generated, Generated::IdentityByDefault);
                 format!("{name}{}: {}", if optional { "?" } else { "" }, context.row_type(column, nullable))
@@ -357,7 +399,7 @@ fn table_block(context: &Context<'_>, table: &Table, writable: bool) -> String {
                 if matches!(column.generated, Generated::IdentityAlways | Generated::Stored) {
                     return format!("{name}?: never");
                 }
-                format!("{name}?: {}", context.row_type(column, context.nullable(table, column)))
+                format!("{name}?: {}", context.row_type(column, Context::nullable(table, column)))
             })
             .collect();
         let _ = write!(
@@ -375,7 +417,9 @@ fn table_block(context: &Context<'_>, table: &Table, writable: bool) -> String {
                 && relationship.foreign_table.0 == table.schema
         })
         .collect();
-    relationships.sort_by(|a, b| (&a.constraint, &a.foreign_table.1).cmp(&(&b.constraint, &b.foreign_table.1)));
+    relationships.sort_by(|a, b| {
+        by_name(&a.constraint, &b.constraint).then_with(|| by_name(&a.foreign_table.1, &b.foreign_table.1))
+    });
     out.push_str("                  Relationships: [\n                    ");
     let items: Vec<String> = relationships
         .iter()
@@ -397,10 +441,11 @@ fn table_block(context: &Context<'_>, table: &Table, writable: bool) -> String {
     out
 }
 
-/// One function.
+/// One way to call a function.
 fn function_block(context: &Context<'_>, function: &Function) -> String {
-    let named: Vec<&super::schema::Argument> =
+    let mut named: Vec<&super::schema::Argument> =
         function.arguments.iter().filter(|argument| !argument.name.is_empty()).collect();
+    named.sort_by(|a, b| by_name(&a.name, &b.name));
     let arguments = if named.is_empty() {
         "Record<PropertyKey, never>".to_owned()
     } else {
@@ -426,14 +471,14 @@ fn function_block(context: &Context<'_>, function: &Function) -> String {
         Returns::Rows { relation, set, .. } => match context.cache.table(&relation.0, &relation.1) {
             Some(table) => {
                 let mut columns: Vec<&Column> = table.columns.iter().collect();
-                columns.sort_by(|a, b| a.name.cmp(&b.name));
+                columns.sort_by(|a, b| by_name(&a.name, &b.name));
                 let fields: Vec<String> = columns
                     .iter()
                     .map(|column| {
                         format!(
                             "{}: {}",
                             json_text(&column.name),
-                            context.row_type(column, context.nullable(table, column))
+                            context.row_type(column, Context::nullable(table, column))
                         )
                     })
                     .collect();
@@ -449,13 +494,26 @@ fn function_block(context: &Context<'_>, function: &Function) -> String {
             }
             None => ("unknown".to_owned(), None),
         },
-        Returns::Other(_) => ("Record<string, unknown>".to_owned(), None),
+        Returns::Columns { columns, set, table: true } => {
+            let mut columns: Vec<&(String, i64)> = columns.iter().collect();
+            columns.sort_by(|a, b| by_name(&a.0, &b.0));
+            let fields: Vec<String> = columns
+                .iter()
+                .map(|(name, type_oid)| format!("{}: {}", json_text(name), context.ts_type(*type_oid)))
+                .collect();
+            (format!("{{\n              {}\n            }}{}", fields.join(","), if *set { "[]" } else { "" }), None)
+        }
+        // One `out` argument : the function returns its type, and PostgreSQL says nothing else of it.
+        Returns::Columns { columns, set, .. } => {
+            let ts = match columns.as_slice() {
+                [(_, type_oid)] => context.ts_type(*type_oid),
+                _ => "Record<string, unknown>".to_owned(),
+            };
+            (if *set { format!("{ts}[]") } else { ts }, None)
+        }
+        Returns::Other { set, .. } => (format!("Record<string, unknown>{}", if *set { "[]" } else { "" }), None),
     };
-    format!(
-        "{}:\n{{ Args: {arguments}; Returns: {returns}\n                          {} }}",
-        json_text(&function.name),
-        setof.unwrap_or_default()
-    )
+    format!("{{ Args: {arguments}; Returns: {returns}\n                          {} }}", setof.unwrap_or_default())
 }
 
 /// The part of one schema in `Constants`.
@@ -466,7 +524,7 @@ fn constants_block(cache: &SchemaCache, schema: &str) -> String {
         .filter(|found| found.schema == schema && found.kind == 'e')
         .map(|found| (found.name.as_str(), found.labels.as_slice()))
         .collect();
-    enums.sort_by(|a, b| a.0.cmp(b.0));
+    enums.sort_by(|a, b| by_name(a.0, b.0));
     enums.dedup_by(|a, b| a.0 == b.0);
     let parts: Vec<String> = enums
         .iter()

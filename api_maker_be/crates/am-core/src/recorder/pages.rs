@@ -65,6 +65,7 @@ fn refused(message: impl Into<String>, code: i32) -> Thrown {
 /// # Errors
 ///
 /// What keeps the page from doing it, as the errors of the answer.
+#[am_boxed::boxed]
 pub async fn handle(
     app: &Arc<App>,
     name: Name,

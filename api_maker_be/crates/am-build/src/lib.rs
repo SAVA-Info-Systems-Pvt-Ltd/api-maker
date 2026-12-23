@@ -9,15 +9,18 @@
 //! The name is made when this crate is built (`build.rs`) : a hash of every source of the workspace (the `src` and
 //! `assets` of each crate, their manifests, the patched drivers of `vendor`, `Cargo.lock`), whatever folder the
 //! workspace is in.
+//!
+//! [`BUILD`] and [`MARKED`] are statics : the code of what reads them holds their place, not the name, so other sources
+//! compile this crate again and nothing of the crates which only read the name.
 
 /// The name of the sources this program was built from : sixteen hexadecimal digits.
-pub const BUILD: &str = env!("AM_BUILD");
+pub static BUILD: &str = env!("AM_BUILD");
 
 /// What the name stands behind in the bytes of a program which carries it ([`MARKED`]).
 pub const MARK: &str = "AM-BUILD-NAME:";
 
 /// The name as a program carries it in its bytes, to be read without running the program ([`of_program`]).
-pub const MARKED: &str = concat!("AM-BUILD-NAME:", env!("AM_BUILD"), ":");
+pub static MARKED: &str = concat!("AM-BUILD-NAME:", env!("AM_BUILD"), ":");
 
 /// The name of the sources a program was built from, read from its bytes. `None` for a program which carries none.
 #[must_use]

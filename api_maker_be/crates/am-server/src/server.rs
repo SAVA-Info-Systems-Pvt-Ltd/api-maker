@@ -552,7 +552,8 @@ async fn handle<const TLS: bool, const ONE: bool>(
     // A web socket, on any path : it is no request for an API.
     if ws::is_upgrade(request.headers()) {
         if crate::supabase::is_function(&state, request.uri().path()) {
-            return Ok(Box::pin(crate::supabase::function_upgrade(&state, request, remote, room)).await);
+            let tls = TLS || crate::security_headers::came_over_tls(request.headers());
+            return Ok(Box::pin(crate::supabase::function_upgrade(&state, request, remote, tls, room)).await);
         }
         return Ok(ws::upgrade(&state, request, room, remote));
     }

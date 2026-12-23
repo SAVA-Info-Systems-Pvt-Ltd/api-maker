@@ -168,6 +168,15 @@ fn ensure_redis_container(project: &str, docker: &am_supabase::config::DockerRed
 /// The Supabase baseline : what Supabase's own services make in a fresh database (`auth`, `storage`, `realtime`).
 const SUPABASE_BASELINE: &str = include_str!("machine/supabase_baseline.sql");
 
+/// The baseline for a PostgreSQL of this version (`server_version_num`). It was taken from PostgreSQL 17 : an older one,
+/// as a project of `[db] major_version = 15` runs, knows neither `transaction_timeout` nor the right `MAINTAIN`.
+fn baseline_for(version: u32) -> std::borrow::Cow<'static, str> {
+    if version >= 170_000 {
+        return SUPABASE_BASELINE.into();
+    }
+    SUPABASE_BASELINE.replace("\nSET transaction_timeout = 0;", "").replace(",MAINTAIN", "").into()
+}
+
 /// What `docker create` is told of the PostgreSQL of a project. `linux` : Docker gives a container no name for its machine
 /// there unless it is asked (`host.docker.internal`, as the Supabase CLI asks). A function of the database which calls the
 /// project (pg_net) finds the engine by that name.
@@ -248,16 +257,18 @@ pub fn ensure_database_container_said(
             "postgres",
             "-At",
             "-c",
-            "SELECT to_regclass('auth.identities') IS NULL",
+            "SELECT to_regclass('auth.identities') IS NULL, current_setting('server_version_num')",
         ])
         .output()
         .map_err(|error| format!("docker exec {name} : {error}"))?;
     if !asked.status.success() {
         return Err(format!("{name} : {}", String::from_utf8_lossy(&asked.stderr).trim()));
     }
-    if String::from_utf8_lossy(&asked.stdout).trim() != "t" {
+    let answer = String::from_utf8_lossy(&asked.stdout);
+    let Some(version) = answer.trim().strip_prefix("t|") else {
         return Ok(false);
-    }
+    };
+    let baseline = baseline_for(version.parse().map_err(|_| format!("{name} : its version is {version}"))?);
     say(&format!("Applying the Supabase baseline to {name}…"));
     let mut psql = std::process::Command::new("docker")
         .args(["exec", "-i", &name, "psql", "-U", "supabase_admin", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-q"])
@@ -267,7 +278,7 @@ pub fn ensure_database_container_said(
         .spawn()
         .map_err(|error| format!("docker exec {name} psql : {error}"))?;
     if let Some(mut input) = psql.stdin.take() {
-        input.write_all(SUPABASE_BASELINE.as_bytes()).map_err(|error| error.to_string())?;
+        input.write_all(baseline.as_bytes()).map_err(|error| error.to_string())?;
     }
     let done = psql.wait_with_output().map_err(|error| error.to_string())?;
     if !done.status.success() {
@@ -322,4 +333,17 @@ fn wait_for_port(port: u16, patience: Duration) -> Result<(), ()> {
         std::thread::sleep(Duration::from_millis(300));
     }
     Err(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_baseline_is_said_in_the_words_of_an_older_postgresql() {
+        for word in ["transaction_timeout", "MAINTAIN"] {
+            assert!(super::baseline_for(170_012).contains(word));
+            assert!(!super::baseline_for(150_019).contains(word), "{word} came with PostgreSQL 17");
+        }
+        let (newer, older) = (super::baseline_for(170_012), super::baseline_for(150_019));
+        assert_eq!(newer.matches("GRANT ").count(), older.matches("GRANT ").count(), "the same rights");
+    }
 }

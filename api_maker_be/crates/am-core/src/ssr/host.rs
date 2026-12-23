@@ -6,9 +6,10 @@
 //!   visitor and of the API user of the website are the headers of the call.
 //! - `sys.<path>` : `ctx.sys`, `g.sys` itself, when the website turned it on.
 //! - `auth.login`, `auth.logout`, `auth.setToken` : the session of the visitor.
-//! - `cache.get`, `cache.set`, `cache.remove` : keys of the website in Redis.
+//! - `cache.get`, `cache.set`, `cache.remove` : keys of the website in Redis ; `cache.find`, `cache.keep` : a value which is
+//!   made when there is none (`ctx.cache.getOrSet`).
 //! - `fetch` : a request to a host the website lists.
-//! - `pages.revalidate` : the kept answers of some tags go.
+//! - `pages.revalidate` : the kept answers of some tags go, on every server.
 //!
 //! An answer is the JSON of what the call gives ; a refusal the JSON of `{ status, message, errors }`.
 
@@ -38,6 +39,10 @@ pub struct SessionChange {
     pub session: Session,
     /// The session changed : its cookie is written again.
     pub changed: bool,
+    /// The code of the page changed it : somebody signed in or out. What the page shows is for this request alone.
+    pub by_page: bool,
+    /// The code of the page dropped kept pages (`ctx.revalidate`).
+    pub dropped_pages: bool,
 }
 
 /// Who the visitor of a render is.
@@ -67,8 +72,6 @@ pub struct Inner {
     pub(super) secret: Option<Arc<Document>>,
     pub(super) visitor: Mutex<Option<Visitor>>,
     pub(super) session: Arc<Mutex<SessionChange>>,
-    /// The kept answers some calls drop.
-    pub(super) pages: Arc<super::cache::Pages>,
 }
 
 impl am_ssr::Host for Host {
@@ -183,11 +186,14 @@ impl Inner {
                 change.session.tokens.clear();
                 change.session.refresh.clear();
                 change.changed = true;
+                change.by_page = true;
                 *self.visitor.lock() = None;
                 Ok(String::new())
             }
             "auth.setToken" => self.set_token(args).await,
-            "cache.get" | "cache.set" | "cache.remove" => self.cache(operation, args).await,
+            "cache.get" | "cache.find" | "cache.set" | "cache.keep" | "cache.remove" => {
+                self.cache(operation, args).await
+            }
             "fetch" => self.fetch(args).await,
             "pages.revalidate" => {
                 let tags: Vec<String> = args
@@ -195,7 +201,8 @@ impl Inner {
                     .and_then(Value::as_array)
                     .map(|tags| tags.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                     .unwrap_or_default();
-                let dropped = self.pages.revalidate(&self.build.id.to_hex(), &tags);
+                let dropped = self.app.ssr.drop_pages(&self.app, &self.build.id.to_hex(), &tags).await;
+                self.session.lock().dropped_pages = true;
                 Ok(dropped.to_string())
             }
             other => Err(Refusal::new(400, format!("`{other}` is no call of a page."))),
@@ -491,6 +498,7 @@ impl Inner {
             let mut change = self.session.lock();
             change.session.tokens.insert(word.to_owned(), token.to_owned());
             change.changed = true;
+            change.by_page = true;
         }
         *self.visitor.lock() = Some(visitor);
         Ok(user)
@@ -502,10 +510,18 @@ impl Inner {
         if key.is_empty() || key.len() > 512 {
             return Err(Refusal::new(400, "A key of ctx.cache is a text of 1 to 512 characters."));
         }
-        let key = format!("AM:ssr:{}:{key}", self.build.id.to_hex());
+        let website = self.build.id.to_hex();
+        // (Which writing of the key was the last one : `getOrSet` keeps nothing which was made before it.)
+        let (key, written) = (format!("AM:ssr:{website}:{key}"), format!("AM:ssr-written:{website}:{key}"));
         match operation {
             "cache.get" => Ok(crate::kv::get(&self.app, &key).await.unwrap_or_default()),
-            "cache.set" => {
+            "cache.find" => {
+                let mut found = crate::kv::values(&self.app, &[key, written]).await.into_iter();
+                let value = found.next().flatten().filter(|value| !value.is_empty());
+                let writing = found.next().flatten().unwrap_or_default();
+                Ok(format!("[{},{}]", value.as_deref().unwrap_or("null"), Value::String(writing)))
+            }
+            "cache.set" | "cache.keep" => {
                 let value = args.get(1).cloned().unwrap_or(Value::Null).to_string();
                 if value.len() > 1 << 20 {
                     return Err(Refusal::new(413, "A value of ctx.cache is 1 MiB at most."));
@@ -516,13 +532,17 @@ impl Inner {
                     .and_then(Value::as_f64)
                     .filter(|seconds| *seconds > 0.0)
                     .map_or(3600, |seconds| seconds.min(31_536_000.0) as u64);
-                if !crate::kv::set(&self.app, &key, &value, seconds).await {
+                if operation == "cache.keep" {
+                    // (Who made it has it, whether it is kept or not.)
+                    let writing = args.get(3).and_then(Value::as_str).unwrap_or_default();
+                    crate::kv::keep_made(&self.app, &key, &written, writing, &value, seconds).await;
+                } else if !crate::kv::write_made(&self.app, &key, &written, Some((&value, seconds))).await {
                     return Err(Refusal::new(503, "The cache of the website can not be written : Redis is not there."));
                 }
                 Ok(String::new())
             }
             _ => {
-                crate::kv::remove(&self.app, &[&key]).await;
+                crate::kv::write_made(&self.app, &key, &written, None).await;
                 Ok(String::new())
             }
         }

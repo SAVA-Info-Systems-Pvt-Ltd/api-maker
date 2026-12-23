@@ -43,7 +43,7 @@
 #
 #   scripts/release/build.sh [--arch=x64,arm64] [--sandboxes=x64,arm64] [--windows=x64]
 #                            --panel=<folder of a built admin panel> [--out=<folder>]
-#                            [--logs=<folder>] [--profile=dist] [--no-npm] [--no-manifest] [--sequential]
+#                            [--logs=<folder>] [--profile=dist|quick] [--no-npm] [--no-manifest] [--sequential]
 #                            [--no-pgo]
 #                            (--sequential : or AM_RELEASE_SEQUENTIAL=1 ; --no-pgo : or AM_RELEASE_PGO=0)
 #
@@ -53,6 +53,10 @@
 # minutes each the first time, nothing when the profiles of these sources are there already). A Linux build without
 # them fails rather than ship slower programs. --no-pgo, or another --profile than dist : none made, none used. Windows
 # has none.
+#
+# With --profile=quick (release.sh --no-pgo) the server, the agent libraries and the library of the engine of a platform
+# are one cargo build, compiled incrementally and linked without LTO : a build of a few changed lines compiles those
+# lines (compile_linux.sh says more).
 #
 # Writes into <out> (default : target/release-<version>) :
 #   api-maker-<version>-linux-<arch>.tar.gz and its .sha256
@@ -75,11 +79,14 @@
 # libraries and the library of the engine for Windows four more. AM_RELEASE_JOBS
 # (8) compilations at a time in all, AM_RELEASE_LTO_PLACES (2) LTO links or compilations of am-core at a time (each
 # takes gigabytes) and AM_RELEASE_LTO_MEMORY (GB : the memory of the container less 2) for all of them, as much as each
-# held the last time, AM_RELEASE_MEMORY (16g : the fat LTO of the linux-arm64 server held 11.9 GB, which 12g did
+# held the last time, AM_RELEASE_LANES (0 : every build at once ; release.sh --balanced : that many cargo builds at
+# once, the others in turn), AM_RELEASE_MEMORY (16g : the fat LTO of the linux-arm64 server held 11.9 GB, which 12g did
 # not leave room for) for the container. The compiled crates stay in the release cache (scripts/release/cache.sh :
 # ../____release_cache, linux-<arch>/ and, for Windows, win32-<arch>/), outside Docker : a second build compiles what
-# changed, even after the volumes of Docker were removed. Each platform is packed as
-# soon as its files are built and checked, while the others still compile. With --sequential (release.sh --sequential)
+# changed, even after everything of Docker was removed. The builder itself is the image api-maker-release-builder, kept
+# there too (images/). Each platform is packed as
+# soon as its files are built and checked, while the others still compile, and is whole once <out>/<platform>.done is
+# there. With --sequential (release.sh --sequential)
 # one after the other instead : the server, the libraries, the agent, am_tools, the library of the engine, then the
 # package, of each platform in turn. The admin panel is the one --panel names, built already. The version is the one
 # of Cargo.toml ([workspace.package] version).
@@ -132,9 +139,10 @@ for arch in ${windows//,/ }; do
     case "$arch" in x64) ;; *) echo "unknown architecture for Windows : $arch (x64)" >&2; exit 2 ;; esac
 done
 [ -n "$arches$windows" ] || { echo "nothing to build : --arch=x64,arm64 and/or --windows=x64" >&2; exit 2; }
-[ -z "$windows" ] || command -v python3 >/dev/null || { echo "Python 3 is needed : it makes the zip archive of Windows" >&2; exit 1; }
+command -v python3 >/dev/null || { echo "Python 3 is needed : it makes the archives and the npm packages (archives.py)" >&2; exit 1; }
 
-version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' "$root/Cargo.toml")"
+source "$root/scripts/release/cache.sh"
+version="$(release_number)"
 [ -n "$version" ] || { echo "no version in Cargo.toml" >&2; exit 1; }
 out="${out:-$root/target/release-$version}"
 mkdir -p "$out"
@@ -142,14 +150,15 @@ out="$(cd "$out" && pwd)"
 logs="${logs:-$out/logs}"
 mkdir -p "$logs"
 logs="$(cd "$logs" && pwd)"
-rust_version="$(cd "$root" && rustc --version 2>/dev/null | awk '{print $2}')"
-rust_version="${rust_version:-stable}"
-# A builder per Rust and per Dockerfile.builder : one made before that file changed lacks what it now installs.
-image="am-release-builder:$rust_version-$(shasum -a 256 "$root/scripts/release/Dockerfile.builder" | cut -c1-12)"
-container="am-release-linux-$$"
+# A builder per Rust and per Dockerfile.builder (cache.sh) : one made before that file changed lacks what it now installs.
+rust_version="$(rust_version)" || exit 1
+image="$(builder_name "$root/scripts/release")"
+container="api-maker-release-linux-$$"
+# What compile_linux.sh marks the folder of a platform with once its files are there (<stage>.staged.<run>) : a name no
+# build before this one used (cache.sh says why).
+run="$(date +%Y%m%d-%H%M%S)-$$"
 # Sourced here, with the trap which removes its folder : a run which stops on its arguments leaves nothing.
 source "$root/scripts/release/jobs.sh"
-source "$root/scripts/release/cache.sh"
 trap 'docker rm -f "$container" >/dev/null 2>&1 || true; jobs_end' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -161,14 +170,9 @@ echo "API Maker $version : linux ${arches:-none}, windows ${windows:-none}, prof
 
 # ---- The builder
 make_builder() {
-    local other
     # Loaded from the release cache when Docker lost it (cache.sh), else made ; saved there either way.
-    builder_image "$image" "$rust_version" "$root/scripts/release" >"$logs/linux-builder.log" 2>&1 \
+    builder_image "$image" "$root/scripts/release" >"$logs/linux-builder.log" 2>&1 \
         || { tail -40 "$logs/linux-builder.log" >&2; return 1; }
-    # The builders of another Rust or of another Dockerfile.builder never serve again (one still in use stays).
-    for other in $(docker images am-release-builder --format '{{.Repository}}:{{.Tag}}'); do
-        [ "$other" = "$image" ] || docker rmi "$other" >/dev/null 2>&1 || true
-    done
 }
 run_step builder-image "$logs/linux-builder.log" make_builder || exit 1
 
@@ -191,31 +195,31 @@ compile_in_docker() {
     local volumes arch progress_mount=() folder
     volumes=()
     # One folder of the release cache (cache.sh) per architecture for the builds, one for the packages of crates.io : a
-    # second build is quick, and a removal of the volumes of Docker loses nothing (the first time, what the volumes of
-    # the scripts before held is copied there).
+    # second build is quick, and a removal of everything in Docker loses nothing.
     for arch in ${arches//,/ }; do
-        folder="$(cache_folder "linux-$arch" "am-release-target-$arch" "$image")" || return 1
+        folder="$(cache_folder "linux-$arch")" || return 1
         volumes+=(-v "$folder:/target/$arch")
     done
     for arch in ${windows//,/ }; do
-        folder="$(cache_folder "win32-$arch" "am-release-target-win32-$arch" "$image")" || return 1
+        folder="$(cache_folder "win32-$arch")" || return 1
         volumes+=(-v "$folder:/target/win32-$arch")
     done
-    folder="$(cache_folder cargo-registry am-release-registry "$image")" || return 1
+    folder="$(cache_folder cargo-registry)" || return 1
     volumes+=(-v "$folder:/usr/local/cargo/registry")
     # The board of release.sh reads what the builds of the container do.
     if [ -n "${AM_RELEASE_PROGRESS:-}" ]; then
         progress_mount=(-v "$AM_RELEASE_PROGRESS:/progress" -e AM_RELEASE_PROGRESS=/progress)
     fi
     # Capped : the machine's other containers (the databases of a developer) keep their memory. Fat LTO needs the most.
-    docker run --rm --init --name "$container" --memory="${AM_RELEASE_MEMORY:-16g}" \
+    sources_for_docker "$root" | docker run -i --rm --init --name "$container" --memory="${AM_RELEASE_MEMORY:-16g}" \
         -e AM_ARCHES="$arches" -e AM_WINDOWS_ARCHES="$windows" -e AM_VERSION="$version" -e AM_PROFILE="$profile" \
+        -e AM_RELEASE_RUN="$run" \
         -e AM_RELEASE_JOBS="${AM_RELEASE_JOBS:-8}" -e AM_RELEASE_LTO_PLACES="${AM_RELEASE_LTO_PLACES:-2}" \
         -e AM_RELEASE_LTO_MEMORY="${AM_RELEASE_LTO_MEMORY:-}" -e AM_RELEASE_SEQUENTIAL="$sequential" \
+        -e AM_RELEASE_LANES="${AM_RELEASE_LANES:-0}" \
         -e AM_RELEASE_PGO="$pgo" -e AM_RELEASE_PGO_LTO="${AM_RELEASE_PGO_LTO:-thin}" \
-        -v "$root:/src:ro" "${volumes[@]}" \
-        -v "$out:/out" -v "$logs:/logs" ${progress_mount[@]+"${progress_mount[@]}"} \
-        "$image" bash /src/scripts/release/compile_linux.sh
+        "${volumes[@]}" -v "$out:/out" -v "$logs:/logs" ${progress_mount[@]+"${progress_mount[@]}"} \
+        "$image" bash -c 'tar -xf - -C /src && exec bash /src/scripts/release/compile_linux.sh'
 }
 # No comma in the name : jobs are named in a list (start_job --after=<job>,<job>).
 compile_job="compile (linux $(printf '%s' "${arches:-none}" | tr ',' ' ') ; windows $(printf '%s' "${windows:-none}" | tr ',' ' '))"
@@ -223,16 +227,22 @@ cores="am_agent.node libam_agent.so"
 # API Maker as a library of an app, and the addon of Node-API to it (compile_linux.sh).
 engine_files="libam_engine.so am_engine.node"
 
-# tgz_of <name of an npm package> : the file `npm pack` makes of it at this version.
+# How hard archives.py compresses the npm packages and the archive of Windows. A release in minutes does not wait for the
+# last half percent : level 9 takes twice the time of level 6.
+level=9
+[ "$profile" != quick ] || level=6
+archives="$root/scripts/release/archives.py"
+
+# tgz_of <name of an npm package> : the file archives.py makes of it at this version, named as `npm pack` names it.
 tgz_of() {
     local name="${1#@}"
     printf '%s-%s.tgz' "${name//\//-}" "$version"
 }
 
 # ready_to_pack <stage> : in a package job : until compile_linux.sh checked the files of the stage folder
-# (<stage>.staged).
+# (<stage>.staged.<run>).
 ready_to_pack() {
-    await_file "$1.staged" "$compile_job"
+    await_file "$1.staged.$run" "$compile_job"
     [ -f "$panel/index.html" ] || { echo "$panel has no index.html : it is no built admin panel" >&2; return 1; }
     grep -lq "____BE_HOST_PORT____" "$panel"/main*.js || echo "warning : the admin panel names no ____BE_HOST_PORT____ : it was built for one address" >&2
     job_begins
@@ -240,7 +250,7 @@ ready_to_pack() {
 
 # package <arch> : the archive and the npm package of the files compile_linux.sh put into the stage folder.
 package() {
-    local arch=$1 name="api-maker-$version-linux-$1" stage="$out/api-maker-$version-linux-$1" library tarring
+    local arch=$1 name="api-maker-$version-linux-$1" stage="$out/api-maker-$version-linux-$1" library tarring sandboxing=""
     ready_to_pack "$stage"
     cp -R "$panel" "$stage/admin-panel"
     echo "$version" >"$stage/VERSION"
@@ -294,19 +304,18 @@ EOF
 }
 EOF
     fi
-    # GNU tar of the builder : the tar of macOS adds its extended attributes, which GNU tar warns about on every file.
-    # It packs a copy inside the container : macOS may still touch the attributes of files just copied into the stage,
-    # and GNU tar stops on a file whose attributes change while it reads it through the mount.
-    docker run --rm -v "$out:/out" "$image" sh -c "cp -R '/out/$name' /tmp/ \
-        && tar --owner=0 --group=0 --numeric-owner --exclude='$name/package.json' -C /tmp -czf '/out/$name.tar.gz' '$name'" &
+    # On this machine, not in a container, which may not see yet what was just copied into the stage (cache.sh).
+    python3 -B "$archives" tar "$stage" "$out/$name.tar.gz" &
     tarring=$!
     if [ "$npm_packages" = 1 ]; then
-        (cd "$out/npm" && npm pack "$stage" --pack-destination "$out/npm" >/dev/null)
-        case ",$sandboxes," in *",$arch,"*) package_sandbox "$arch" ;; esac
+        case ",$sandboxes," in *",$arch,"*) package_sandbox "$arch" & sandboxing=$! ;; esac
+        python3 -B "$archives" npm "$stage" "$out/npm" --level="$level" >/dev/null
+        [ -z "$sandboxing" ] || wait "$sandboxing"
     fi
     wait "$tarring"
     rm -f "$stage/package.json"
     (cd "$out" && shasum -a 256 "$name.tar.gz" >"$name.tar.gz.sha256")
+    touch "$out/linux-$arch.done"
     echo "✔ $out/$name.tar.gz ($(du -h "$out/$name.tar.gz" | cut -f1))"
     if [ "$npm_packages" = 1 ]; then echo "✔ npm package : $out/npm/$(tgz_of "@sava-info-systems/api-maker-linux-$arch")"; fi
 }
@@ -338,7 +347,7 @@ package_sandbox() {
     "publishConfig": { "access": "public" }
 }
 EOF
-    (cd "$out/npm" && npm pack "$sandbox" --pack-destination "$out/npm" >/dev/null)
+    python3 -B "$archives" npm "$sandbox" "$out/npm" --level="$level" >/dev/null
     rm -rf "$sandbox"
     echo "✔ npm package : $out/npm/$(tgz_of "@sava-info-systems/api-maker-sandbox-linux-$arch")"
 }
@@ -377,38 +386,25 @@ package_windows() {
 }
 EOF
     fi
-    # The folder at the top, as in the archives of Linux. Python's zipfile : what macOS keeps of a file besides its
-    # bytes (its extended attributes) stays out.
-    python3 - "$out" "$name" <<'PYTHON' &
-import os
-import sys
-import zipfile
-
-out, name = sys.argv[1], sys.argv[2]
-top = os.path.join(out, name)
-with zipfile.ZipFile(os.path.join(out, name + ".zip"), "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-    for folder, folders, files in os.walk(top):
-        folders.sort()
-        for file in sorted(files):
-            if folder == top and file == "package.json":
-                continue
-            path = os.path.join(folder, file)
-            archive.write(path, os.path.relpath(path, out))
-PYTHON
+    # The folder at the top, as in the archives of Linux.
+    python3 -B "$archives" zip "$stage" "$out/$name.zip" --level="$level" &
     zipping=$!
     if [ "$npm_packages" = 1 ]; then
-        (cd "$out/npm" && npm pack "$stage" --pack-destination "$out/npm" >/dev/null)
+        python3 -B "$archives" npm "$stage" "$out/npm" --level="$level" >/dev/null
     fi
     wait "$zipping"
     rm -f "$stage/package.json"
     (cd "$out" && shasum -a 256 "$name.zip" >"$name.zip.sha256")
+    touch "$out/win32-$arch.done"
     echo "✔ $out/$name.zip ($(du -h "$out/$name.zip" | cut -f1))"
     if [ "$npm_packages" = 1 ]; then echo "✔ npm package : $out/npm/$(tgz_of "@sava-info-systems/api-maker-win32-$arch")"; fi
 }
 
-# The compilation, and the packing of each platform as soon as compile_linux.sh made its files (<stage>.staged) ; with
+# The compilation, and the packing of each platform as soon as compile_linux.sh made its files (ready_to_pack) ; with
 # --sequential, once the compilation ended, one package after the other.
-rm -f "$out"/api-maker-"$version"-*.staged
+rm -f "$out"/api-maker-"$version"-*.staged.*
+for arch in ${arches//,/ }; do rm -f "$out/linux-$arch.done"; done
+for arch in ${windows//,/ }; do rm -f "$out/win32-$arch.done"; done
 start_job ${pgo_jobs:+"--after=$pgo_jobs"} "$compile_job" "$logs/linux-compile.log" compile_in_docker
 previous="$compile_job"
 # pack <name> <log> <command…> : the package job, with --sequential after the job before it.
@@ -425,7 +421,7 @@ for arch in ${windows//,/ }; do
     pack "win32-$arch package" "$logs/win32-$arch-package.log" package_windows "$arch"
 done
 wait_jobs
-rm -f "$out"/api-maker-"$version"-*.staged
+rm -f "$out"/api-maker-"$version"-*.staged.*
 [ "$manifest" = 1 ] || exit 0
 
 # ---- What was made

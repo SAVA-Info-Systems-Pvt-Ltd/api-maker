@@ -34,6 +34,7 @@ am-supabase = { workspace = true }
 # `project supabase migration new` : the time a migration is named after.
 chrono = { workspace = true }
 am-settings = { workspace = true }
+am-version = { workspace = true }
 # `api_maker_be edge apply|check --json` : the answer written as JSON.
 am-value = { workspace = true }
 mimalloc = { workspace = true }

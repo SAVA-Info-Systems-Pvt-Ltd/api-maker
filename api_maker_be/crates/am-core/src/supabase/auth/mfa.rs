@@ -133,7 +133,7 @@ pub(super) async fn enroll(
     let count = context
         .sql("SELECT count(*)::text FROM auth.mfa_factors WHERE user_id = $1::uuid", &[Some(id.clone())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding factors: {error}")))?;
+        .map_err(|error| AuthError::database("Database error finding factors", &error))?;
     let enrolled: i64 = count
         .rows
         .first()
@@ -179,7 +179,7 @@ pub(super) async fn enroll(
             if error.code() == Some("23505") {
                 AuthError::new(422, "mfa_factor_name_conflict", "A factor with the friendly name already exists")
             } else {
-                AuthError::unexpected(format!("Database error saving factor: {error}"))
+                AuthError::database("Database error saving factor", &error)
             }
         })?;
     Ok(ok(&json!({
@@ -217,7 +217,7 @@ async fn factor_of(context: &Context, user_id: &str, factor: &str) -> Result<Val
             &[Some(factor.to_owned()), Some(user_id.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding factor: {error}")))?
+        .map_err(|error| AuthError::database("Database error finding factor", &error))?
         .ok_or_else(|| AuthError::new(404, "mfa_factor_not_found", "Factor not found"))
 }
 
@@ -255,7 +255,7 @@ pub(super) async fn route(
                     &[Some(challenge.clone()), Some(factor_id.clone()), Some(asked.remote.to_string())],
                 )
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error saving challenge: {error}")))?;
+                .map_err(|error| AuthError::database("Database error saving challenge", &error))?;
             Ok(ok(&json!({ "id": challenge, "type": "totp", "expires_at": now + CHALLENGE_SECONDS })))
         }
         ("POST", Some("verify")) => {
@@ -275,7 +275,7 @@ pub(super) async fn route(
                     &[Some(challenge.clone()).filter(|id| uuid::Uuid::parse_str(id).is_ok()).or(Some(uuid::Uuid::nil().to_string())), Some(factor_id.clone())],
                 )
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error finding challenge: {error}")))?
+                .map_err(|error| AuthError::database("Database error finding challenge", &error))?
                 .ok_or_else(|| AuthError::new(404, "mfa_challenge_not_found", "Challenge not found"))?;
             if found.get("age").and_then(Value::as_f64).unwrap_or(f64::MAX) > CHALLENGE_SECONDS as f64 {
                 return Err(AuthError::new(
@@ -315,7 +315,7 @@ pub(super) async fn route(
             context
                 .sql("DELETE FROM auth.mfa_factors WHERE id = $1::uuid", &[Some(factor_id.clone())])
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error deleting factor: {error}")))?;
+                .map_err(|error| AuthError::database("Database error deleting factor", &error))?;
             Ok(ok(&json!({ "id": factor_id })))
         }
         _ => Err(AuthError::new(404, "not_found", "Not Found")),
@@ -360,7 +360,7 @@ async fn raise(
             ],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error verifying factor: {error}")))?;
+        .map_err(|error| AuthError::database("Database error verifying factor", &error))?;
     super::sessions::reissue(context, settings, user_id, &session, &refresh, method, now).await
 }
 
@@ -378,7 +378,7 @@ async fn enroll_webauthn(
     let enrolled = context
         .sql("SELECT count(*)::text FROM auth.mfa_factors WHERE user_id = $1::uuid", &[Some(id.clone())])
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding factors: {error}")))?
+        .map_err(|error| AuthError::database("Database error finding factors", &error))?
         .rows
         .first()
         .and_then(|row| row.first().cloned().flatten())
@@ -404,7 +404,7 @@ async fn enroll_webauthn(
             if error.code() == Some("23505") {
                 AuthError::new(422, "mfa_factor_name_conflict", "A factor with the friendly name already exists")
             } else {
-                AuthError::unexpected(format!("Database error saving factor: {error}"))
+                AuthError::database("Database error saving factor", &error)
             }
         })?;
     Ok(ok(&json!({ "id": factor, "type": "webauthn", "friendly_name": friendly.unwrap_or_default() })))
@@ -493,7 +493,7 @@ async fn webauthn_challenge(
             ],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error saving challenge: {error}")))?;
+        .map_err(|error| AuthError::database("Database error saving challenge", &error))?;
     Ok(ok(&json!({
         "id": id,
         "type": "webauthn",
@@ -534,7 +534,7 @@ async fn webauthn_verify(
             ],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding challenge: {error}")))?
+        .map_err(|error| AuthError::database("Database error finding challenge", &error))?
         .ok_or_else(|| AuthError::new(404, "mfa_challenge_not_found", "Challenge not found"))?;
     if found.get("age").and_then(Value::as_f64).unwrap_or(f64::MAX) > CHALLENGE_SECONDS as f64 {
         return Err(AuthError::new(
@@ -583,7 +583,7 @@ async fn webauthn_verify(
                 ],
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error saving factor: {error}")))?;
+            .map_err(|error| AuthError::database("Database error saving factor", &error))?;
     } else {
         let kept = factor.get("credential").cloned().unwrap_or(Value::Null);
         let key = kept.get("public_key").and_then(Value::as_str).and_then(webauthn::unb64).unwrap_or_default();
@@ -601,7 +601,7 @@ async fn webauthn_verify(
                 &[Some(factor_id.to_owned()), Some(asserted.sign_count.to_string())],
             )
             .await
-            .map_err(|error| AuthError::unexpected(format!("Database error saving factor: {error}")))?;
+            .map_err(|error| AuthError::database("Database error saving factor", &error))?;
     }
     raise(context, settings, caller, user_id, factor_id, &challenge, "mfa/webauthn", now).await
 }

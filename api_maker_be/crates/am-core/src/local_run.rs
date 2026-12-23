@@ -455,6 +455,7 @@ fn same_token(provided: &str, expected: &str) -> bool {
 }
 
 /// Answers a request of the API.
+#[am_boxed::boxed]
 pub async fn handle(app: &Arc<App>, request: ApiRequest, route: Route) -> Handled {
     if let Some(refused) = refusal(app, &request) {
         return failure(vec![refused]);

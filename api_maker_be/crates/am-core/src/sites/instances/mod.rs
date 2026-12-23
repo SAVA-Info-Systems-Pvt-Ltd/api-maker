@@ -12,6 +12,8 @@ mod databases;
 pub(crate) mod designer;
 #[cfg(test)]
 mod drop_database_tests;
+#[cfg(test)]
+mod kept_answers_tests;
 pub(crate) mod schema_code;
 mod schema_sync;
 mod summary;
@@ -278,6 +280,7 @@ pub fn uncaught(exception: crate::error::Exception) -> crate::response::Answer {
 /// # Errors
 ///
 /// What went wrong, as the errors of the answer.
+#[am_boxed::boxed]
 pub async fn handle(
     app: &Arc<App>,
     request: &ApiRequest,
@@ -457,6 +460,7 @@ pub(crate) async fn named_instance(app: &App, name: &Bson, user: ObjectId) -> Re
 }
 
 /// What a request of the account knows about a table of an instance : what connects to its database.
+#[am_boxed::boxed]
 pub(crate) async fn reach(
     app: &App,
     user: &Arc<Document>,

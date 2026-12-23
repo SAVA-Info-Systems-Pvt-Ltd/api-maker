@@ -29,7 +29,8 @@ impl Host for Empty {
                     }
                     _ => Ok("{}".to_owned()),
                 },
-                "cache.get" | "cache.set" | "cache.remove" | "pages.revalidate" | "auth.logout" => Ok(String::new()),
+                "cache.get" | "cache.find" | "cache.set" | "cache.keep" | "cache.remove" | "pages.revalidate"
+                | "auth.logout" => Ok(String::new()),
                 "auth.login" | "auth.setToken" => {
                     Err(json!({ "status": 401, "message": "Wrong name or password." }).to_string())
                 }

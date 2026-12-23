@@ -8,7 +8,7 @@ use bson::{Bson, Document, doc};
 
 use am_value::js::value::{is_truthy, strict_equals, to_text};
 
-use super::common::{self, Category};
+use super::common;
 use crate::app::App;
 use crate::error::Thrown;
 use crate::response::Envelope;
@@ -354,9 +354,6 @@ fn json_of(value: &Bson) -> serde_json::Value {
 /// The steps after a route.
 pub(crate) async fn post(app: &Arc<App>, call: &mut Call, answer: &mut Envelope) -> Hooked {
     let succeeded = answer.get("success").is_some_and(is_truthy);
-    if matches!(call.operation, Operation::Create | Operation::Change | Operation::Replace | Operation::Remove) {
-        common::forget_answers(app, call, answer, Category::CustomApis).await?;
-    }
     // `renameCustomApiInDependenciesHook`.
     if matches!(call.operation, Operation::Change | Operation::Replace) && succeeded {
         let old = call.old.as_ref().and_then(|old| old.get("name")).cloned().unwrap_or(Bson::Undefined);

@@ -156,7 +156,7 @@ fn read_parameter(query: &mut Query, name: &str, value: &str) -> Result<(), ApiE
     // `not.or=(…)`, `projects.not.and=(…)`.
     if segments.len() >= 2 && (last == "or" || last == "and") && segments[segments.len() - 2] == "not" {
         let path = segments[..segments.len() - 2].to_vec();
-        let tree = logic_tree(last == "or", true, value, name)?;
+        let tree = logic_tree(last == "or", true, value, value, "not.".len() + last.len())?;
         query.level_mut(&path).filters.push(tree);
         return Ok(());
     }
@@ -168,14 +168,13 @@ fn read_parameter(query: &mut Query, name: &str, value: &str) -> Result<(), ApiE
             "limit" => query.level_mut(&path).limit = value.trim().parse().ok(),
             "offset" => query.level_mut(&path).offset = value.trim().parse().ok(),
             _ => {
-                let tree = logic_tree(last == "or", false, value, name)?;
+                let tree = logic_tree(last == "or", false, value, value, last.len())?;
                 query.level_mut(&path).filters.push(tree);
             }
         }
         return Ok(());
     }
-    let path = segments[..segments.len() - 1].to_vec();
-    let field = field(last)?;
+    let (path, field) = tree_path(name)?;
     let condition = condition(field, value, value)?;
     query.level_mut(&path).filters.push(Logic::Condition(condition));
     Ok(())
@@ -251,6 +250,21 @@ pub fn field(text: &str) -> Result<Field, ApiError> {
     let mut reader = Reader::new(text);
     let read = reader.field().and_then(|field| if reader.done() { Ok(field) } else { Err(reader.fault(NAME)) });
     read.map_err(|fault| fault.of("field", text))
+}
+
+/// The column a filter is of, after the embedded tables on the way to it : `amount`, `projects.clients.name`,
+/// `metadata->>label`. What follows it is left out, as PostgREST leaves it out : the libraries which write two filters
+/// of a column as a list (`last_seen[0]=gte.…&last_seen[1]=lte.…`, react-admin's) count on it.
+fn tree_path(text: &str) -> Result<(Vec<String>, Field), ApiError> {
+    let mut reader = Reader::new(text);
+    let mut path = Vec::new();
+    loop {
+        let field = reader.field().map_err(|fault| fault.of("tree path", text))?;
+        if !field.json_path.is_empty() || !reader.eat('.') {
+            return Ok((path, field));
+        }
+        path.push(field.name);
+    }
 }
 
 /// A condition : `[not.]operator[(modifier)].value`. `written` is the whole value, for the message of an error.
@@ -392,48 +406,42 @@ fn unquote_value(item: &str) -> String {
 }
 
 /// `or=(a.eq.1,and(b.gt.2,c.lt.3))` : a tree of conditions. `name` is the parameter, for the message of an error.
-fn logic_tree(or: bool, negated: bool, value: &str, name: &str) -> Result<Logic, ApiError> {
+///
+/// `whole` is the value of the parameter, for the message of an error, and `before` how many characters PostgREST read
+/// before this tree : it reads the parameter's own word and its value as one text (`and(id.eq.1)`).
+fn logic_tree(or: bool, negated: bool, value: &str, whole: &str, before: usize) -> Result<Logic, ApiError> {
     let Some(inside) = value.strip_prefix('(').and_then(|rest| rest.strip_suffix(')')) else {
         return Err(ApiError::parse(
             "logic tree",
-            &format!("{name}={value}"),
-            1,
+            whole,
+            before + 1,
             format!("unexpected {} expecting \"(\"", unexpected(value, 0)),
         ));
     };
     let mut items = Vec::new();
+    let mut before = before + 1;
     for item in split_outside_quotes(inside, ',') {
-        items.push(logic_item(&item, name, value)?);
+        items.push(logic_item(&item, whole, before)?);
+        before += item.chars().count() + 1;
     }
     Ok(Logic::Tree { or, negated, items })
 }
 
 /// One item of a logic tree : a tree of its own, or `field.op.value`.
-fn logic_item(item: &str, name: &str, whole: &str) -> Result<Logic, ApiError> {
+fn logic_item(item: &str, whole: &str, before: usize) -> Result<Logic, ApiError> {
     for (prefix, or, negated) in
         [("not.or(", true, true), ("not.and(", false, true), ("or(", true, false), ("and(", false, false)]
     {
         if let Some(rest) = item.strip_prefix(prefix) {
             let opened = format!("({rest}");
-            return logic_tree(or, negated, &opened, name);
+            return logic_tree(or, negated, &opened, whole, before + prefix.len() - 1);
         }
     }
     let mut reader = Reader::new(item);
-    let Ok(field) = reader.field() else {
-        return Err(ApiError::parse(
-            "logic tree",
-            &format!("{name}={whole}"),
-            1,
-            format!("unexpected {} expecting field name (* or [a..z0..9_$])", unexpected(item, 0)),
-        ));
-    };
+    let refused = |fault: Fault| ApiError::parse("logic tree", whole, before + fault.at + 1, fault.details);
+    let field = reader.field().map_err(|fault| refused(if fault.at == 0 { no_item(item) } else { fault }))?;
     if !reader.eat('.') {
-        return Err(ApiError::parse(
-            "logic tree",
-            &format!("{name}={whole}"),
-            1,
-            "unexpected end of input expecting \".\"",
-        ));
+        return Err(refused(reader.fault("letter, digit, \"-\", \"->>\", \"->\" or delimiter (.)")));
     }
     let rest = reader.rest();
     let mut condition = condition(field, rest, rest)?;
@@ -441,6 +449,11 @@ fn logic_item(item: &str, name: &str, whole: &str) -> Result<Logic, ApiError> {
         *value = unquote_value(value);
     }
     Ok(Logic::Condition(condition))
+}
+
+/// What PostgREST says of an item of a logic tree which starts with no name.
+fn no_item(item: &str) -> Fault {
+    Reader::new(item).fault(&format!("{NAME}, negation operator (not) or logic operator (and, or)"))
 }
 
 /// `order=col.desc.nullslast,projects(name)` : the terms of an order, by a column or by one of an embedded table.
@@ -1125,6 +1138,20 @@ mod tests {
         let tasks = read.level(&["tasks".to_owned()]).expect("tasks");
         assert_eq!(tasks.limit, Some(1));
         assert_eq!(tasks.order[0].descending, Some(true));
+    }
+
+    #[test]
+    fn a_filter_is_of_the_column_its_name_starts_with() {
+        let filters = |text: &str| {
+            let query = query(text).expect(text);
+            query.level(&[]).map(|level| level.filters.clone()).unwrap_or_default()
+        };
+        assert_eq!(filters("seen[0]=gte.1&seen[1]=lte.2"), filters("seen=gte.1&seen=lte.2"));
+        assert_eq!(filters("seen%5B%5D=eq.1"), filters("seen=eq.1"));
+        let error = query("[0]=eq.1").expect_err("no name");
+        assert_eq!(error.message, "\"failed to parse tree path ([0])\" (line 1, column 1)");
+        let error = query("tasks.=eq.1").expect_err("no name");
+        assert_eq!(error.message, "\"failed to parse tree path (tasks.)\" (line 1, column 7)");
     }
 
     #[test]

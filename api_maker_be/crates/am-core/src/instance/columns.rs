@@ -48,9 +48,13 @@ pub(super) fn check_always(am: &AmData, sending: Sending, data: &mut Bson) -> Ou
 
 /// Whether a group of the API user says something about single columns : only then is there anything to do.
 pub(super) fn are_set(api_user: Option<&ApiUser>) -> bool {
-    api_user.is_some_and(|api_user| {
-        api_user.groups.iter().any(|group| group.get_document("fields").is_ok_and(|fields| !fields.is_empty()))
-    })
+    groups_with_columns(api_user).next().is_some()
+}
+
+/// The groups of an API user which say something about single columns.
+pub(crate) fn groups_with_columns(api_user: Option<&ApiUser>) -> impl Iterator<Item = &Document> {
+    let groups = api_user.into_iter().flat_map(|api_user| api_user.groups.iter().map(|group| &**group));
+    groups.filter(|group| group.get_document("fields").is_ok_and(|fields| !fields.is_empty()))
 }
 
 /// Applies what the groups of an API user allow of the columns of a table to data of that table

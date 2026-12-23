@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use am_meta::Is;
 use am_sandbox::{Account, Code, Error as SandboxError, Family, Job, Place};
 use am_value::js::value::{as_number, is_truthy, strict_equals, to_text};
 use bson::{Bson, Document, doc};
@@ -403,6 +404,11 @@ pub struct Exchange {
     /// The parts of `g.req` which are kept ([`am_sandbox::Kept`]) : `req` holds `null` at the place of each, and a
     /// run is told what they are from here. A part code changed is no longer kept : `req` has what the code left.
     pub kept: Vec<am_sandbox::Kept>,
+    /// The answers the code runs for, which are kept once they are made ([`crate::cache::for_answers`]).
+    pub for_answers: Option<Arc<str>>,
+    /// Where the tables are noted whose rows the code reads ([`crate::cache::noted_by_code`]) : its answer is given only
+    /// while they do not change.
+    pub made_of: Option<Arc<crate::cache::MadeOf>>,
 }
 
 /// The parts of `g.req` which are objects for an API : what code leaves in their place only counts when it is one.
@@ -489,6 +495,7 @@ pub(crate) async fn run_handed(
 
 /// [`run`], here when the pieces were `handed` to this server by another one (among how many of the oldest sandboxes
 /// of their account on this server they run).
+#[am_boxed::boxed]
 async fn run_on(
     app: &Arc<App>,
     category: &str,
@@ -498,7 +505,7 @@ async fn run_on(
     timeout_ms: u64,
     handed: Option<usize>,
 ) -> Outcome<()> {
-    let Exchange { req, res, waited_ms, as_is, quiet, keeps_rows, rows, was, kept } = exchange;
+    let Exchange { req, res, waited_ms, as_is, quiet, keeps_rows, rows, was, kept, for_answers, made_of } = exchange;
     let admin_path = user.get_str("apiPath").unwrap_or_default().to_owned();
     let admin = user.get_object_id("_id").map(|id| id.to_hex()).unwrap_or_default();
     let with_meta = req
@@ -549,7 +556,7 @@ async fn run_on(
                     user,
                     group,
                     (&mut *req, &mut *res, &mut *waited_ms, &mut *was),
-                    *as_is,
+                    (*as_is, for_answers.as_deref(), made_of.as_deref()),
                     timeout_ms,
                 )
                 .await?;
@@ -588,6 +595,8 @@ async fn run_on(
                             res,
                             as_is: *as_is,
                             quiet: *quiet,
+                            for_answers: for_answers.as_deref(),
+                            made_of: made_of.as_deref(),
                             timeout_ms,
                         };
                         // A run the other server did not take runs here.
@@ -636,6 +645,7 @@ async fn run_on(
                 (&mut *req, kept.as_slice()),
                 res,
                 (*quiet, keeps_rows),
+                made_of.as_ref(),
                 patience,
             );
             // What the code asked of `g.sys` here is waited for no longer than the code may run, as in a sandbox.
@@ -663,7 +673,13 @@ async fn run_on(
         }
         // A run of the test cases of the account collects coverage : the runner counts what this code runs.
         app.coverage.attach(&user_id, req);
-        let sys = Arc::new(Sys::new(Arc::clone(app), category, &admin_path, req).quiet(*quiet).answered(answered));
+        let sys = Arc::new(
+            Sys::new(Arc::clone(app), category, &admin_path, req)
+                .quiet(*quiet)
+                .for_answers(for_answers.clone())
+                .made_of(made_of.clone())
+                .answered(answered),
+        );
         // A runner takes the utility classes of the account which are written in its family of languages.
         let classes = Classes::of(app, user, family).await?;
         // The files a form sent are where the runner finds them : a container sees the folder of the uploads at a
@@ -1061,7 +1077,7 @@ impl Classes {
         let Ok(user_id) = user.get_object_id("_id") else {
             return Ok(Self { documents: Arc::default(), version: Arc::from("0") });
         };
-        let found = app.find(collection::UTILITY_CLASSES, doc! { "user": user_id }).await?;
+        let found = app.find_by(collection::UTILITY_CLASSES, &[("user", Is::Id(user_id))]).await?;
         // The list which is kept is the one these classes were made of, for as long as it is kept here : another
         // list is never at its place.
         if let Some(kept) = KEPT_CLASSES.lock().get(&(user_id, family))

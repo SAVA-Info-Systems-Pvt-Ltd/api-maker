@@ -208,7 +208,7 @@ pub async fn delete_one(
     primary_key: Option<&str>,
     id: Bson,
     find: Option<&Bson>,
-) -> Outcome<()> {
+) -> Outcome<u64> {
     let engine = engine_of(am);
     let driver = driver_of(&engine)?;
     let key = key_of_by_id_api(am, primary_key)?;
@@ -224,7 +224,8 @@ pub async fn delete_one(
     driver.shape(Write::DeleteOne, &mut object);
     let mut statement = built(am_sql::delete(driver.dialect(), &object, OPTIONS))?;
     driver.finish(Write::DeleteOne, &mut statement, Some(&key));
-    driver.write(app, am, &statement, false).await.map(|_| ())
+    am.common.rows.delete();
+    Ok(driver.write(app, am, &statement, false).await?.affected)
 }
 
 /// The statement which inserts rows (`generateInsertQuery`), built before anything is written. For an insert
@@ -276,6 +277,7 @@ async fn adapted<'r>(
 /// What the database answers.
 pub async fn insert_rows(app: &App, am: &mut AmData, insert: &Insert, rows: &Bson) -> Outcome<Inserted> {
     let engine = engine_of(am);
+    am.common.rows.insert();
     driver_of(&engine)?.insert_rows(app, am, insert, rows).await
 }
 
@@ -389,6 +391,11 @@ pub async fn update_many(app: &App, am: &mut AmData, columns: &Bson, find: &Bson
     let mut statement = built(am_sql::update(driver.dialect(), &object, OPTIONS))?;
     let key = am.schema.as_deref().and_then(schema::primary_key);
     driver.finish(Write::UpdateMany, &mut statement, key.as_deref());
+    match columns {
+        Bson::Document(columns) => am.common.rows.update(columns.keys()),
+        // (What is no object is refused.)
+        _ => am.common.rows.update(std::iter::empty()),
+    }
     let written = driver.write(app, am, &statement, false).await?;
     Ok(driver.changed_count(&written))
 }
@@ -408,6 +415,7 @@ pub async fn delete_many(app: &App, am: &mut AmData, find: &Bson) -> Outcome<u64
     let mut statement = built(am_sql::delete(driver.dialect(), &object, OPTIONS))?;
     let key = am.schema.as_deref().and_then(schema::primary_key);
     driver.finish(Write::DeleteMany, &mut statement, key.as_deref());
+    am.common.rows.delete();
     Ok(driver.write(app, am, &statement, false).await?.affected)
 }
 

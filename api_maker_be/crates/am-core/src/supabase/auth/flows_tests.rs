@@ -38,6 +38,15 @@ struct Step {
     path: String,
     #[serde(default)]
     body: Value,
+    /// The fields of a form, in the place of a JSON body.
+    #[serde(default)]
+    form: Option<BTreeMap<String, String>>,
+    /// Headers which come besides.
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+    /// Its token comes alone, without a key of the project : a program has none.
+    #[serde(default)]
+    bare: bool,
     /// Whose token comes with it : `service`, a session taken before, `nobody` (no token at all) ; else the anonymous key.
     #[serde(rename = "as")]
     caller: Option<String>,
@@ -57,6 +66,9 @@ struct Answered {
     code: Option<String>,
     location: Option<String>,
     body: Value,
+    /// What the tokens of a program claim, by their names.
+    #[serde(default)]
+    claims: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -173,9 +185,33 @@ fn header_of<'a>(head: &'a str, name: &str) -> Option<&'a str> {
         .map(|(_, value)| value.trim())
 }
 
-/// A text with what was taken in the place of its `{{names}}`.
+/// A text with what was taken in the place of its `{{names}}` : `{{back.code}}` is a value of the query of an address
+/// which was taken, `{{basic:id:secret}}` the header of two names.
 fn filled(text: &str, kept: &BTreeMap<String, String>) -> String {
-    kept.iter().fold(text.to_owned(), |text, (name, value)| text.replace(&format!("{{{{{name}}}}}"), value))
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("{{") {
+        let (said, after) = after.split_once("}}").expect("a name ends");
+        let taken = |name: &str| kept.get(name).unwrap_or_else(|| panic!("nothing was taken as {name}")).clone();
+        out.push_str(before);
+        out.push_str(&if let Some(pair) = said.strip_prefix("basic:") {
+            use base64::Engine as _;
+            let pair: Vec<String> = pair.split(':').map(taken).collect();
+            format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(pair.join(":")))
+        } else if let Some((name, part)) = said.split_once('.') {
+            query_in(&taken(name)).get(part).cloned().unwrap_or_default()
+        } else {
+            taken(said)
+        });
+        rest = after;
+    }
+    out + rest
+}
+
+/// The values of the query of an address.
+fn query_in(address: &str) -> BTreeMap<String, String> {
+    let query = address.split_once('?').map_or("", |(_, query)| query.split('#').next().unwrap_or_default());
+    am_supabase::rest::parse::pairs(query).into_iter().collect()
 }
 
 /// What is new at every run, as its kind : the same as `kind` of `record.mjs`.
@@ -189,7 +225,9 @@ fn same_kind(value: &Value, name: &str, places: &[(&str, &str)]) -> Value {
             .map(|(name, one)| (name.clone(), same_kind(one, name, places)))
             .collect::<Map<_, _>>()
             .into(),
-        Value::Number(_) if matches!(name, "iat" | "exp" | "expires_at" | "timestamp") => json!("<number>"),
+        Value::Number(_) if matches!(name, "iat" | "exp" | "expires_at" | "timestamp" | "auth_time" | "updated_at") => {
+            json!("<number>")
+        }
         Value::String(text) if !text.is_empty() => json!(text_kind(text, name, places)),
         other => other.clone(),
     }
@@ -198,7 +236,8 @@ fn same_kind(value: &Value, name: &str, places: &[(&str, &str)]) -> Value {
 fn text_kind(text: &str, name: &str, places: &[(&str, &str)]) -> String {
     let code = text.len() == 6 && text.bytes().all(|byte| byte.is_ascii_digit());
     match name {
-        "access_token" | "refresh_token" | "ip_address" | "qr_code" | "secret" | "uri" => return format!("<{name}>"),
+        "access_token" | "refresh_token" | "ip_address" | "qr_code" | "secret" | "uri" | "id_token"
+        | "client_secret" | "authorization_id" => return format!("<{name}>"),
         "token" | "token_new" | "otp" | "email_otp" if code => return "<code>".to_owned(),
         "token_hash" | "token_hash_new" | "hashed_token" => {
             return if text.starts_with("pkce_") { "pkce_<hash>" } else { "<hash>" }.to_owned();
@@ -224,6 +263,8 @@ fn text_kind(text: &str, name: &str, places: &[(&str, &str)]) -> String {
     for start in ["?code=", "&code="] {
         text = with_part(&text, start, |letter| letter.is_ascii_hexdigit() || letter == '-', "<uuid>");
     }
+    let of_a_request = |letter: char| letter.is_ascii_lowercase() || letter.is_ascii_digit();
+    text = with_part(&text, "authorization_id=", of_a_request, "<authorization_id>");
     text = with_part(&text, "request this after ", |letter| letter.is_ascii_digit(), "<n>");
     places.iter().fold(text, |text, (place, name)| text.replace(place, name))
 }
@@ -289,24 +330,38 @@ async fn play(scenario: &Scenario, url: &str) -> Vec<String> {
         *server.says.lock() = step.hooks.clone();
         let path = filled(&step.path, &kept);
         let (path, query) = path.split_once('?').unwrap_or((&path, ""));
+        let kind = if step.form.is_some() { "application/x-www-form-urlencoded" } else { "application/json" };
         let mut headers = vec![
-            ("content-type".to_owned(), "application/json".to_owned()),
+            ("content-type".to_owned(), kind.to_owned()),
             ("x-supabase-api-version".to_owned(), API_VERSION.to_owned()),
         ];
         match step.caller.as_deref() {
             Some("nobody") => {}
             caller => {
-                headers.push(("apikey".to_owned(), context.keys.anon_key.clone()));
+                if !step.bare {
+                    headers.push(("apikey".to_owned(), context.keys.anon_key.clone()));
+                }
                 let token = caller.map_or(&context.keys.anon_key, |caller| &kept[caller]);
                 headers.push(("authorization".to_owned(), format!("Bearer {token}")));
             }
+        }
+        for (name, value) in &step.headers {
+            headers.retain(|(found, _)| found != name);
+            headers.push((name.clone(), filled(value, &kept)));
         }
         let asked = Asked {
             method: step.method.clone(),
             path: format!("/auth/v1{path}"),
             query: query.to_owned(),
             headers,
-            body: if step.body.is_null() { Bytes::new() } else { Bytes::from(filled(&step.body.to_string(), &kept)) },
+            body: match &step.form {
+                Some(form) => {
+                    let form = form.iter().map(|(name, value)| (name.clone(), filled(value, &kept))).collect();
+                    Bytes::from(external::go_encode(&form))
+                }
+                None if step.body.is_null() => Bytes::new(),
+                None => Bytes::from(filled(&step.body.to_string(), &kept)),
+            },
             remote: std::net::IpAddr::from([127, 0, 0, 1]),
         };
         let reply = handle(&context, &asked, chrono::Utc::now().timestamp()).await;
@@ -314,14 +369,17 @@ async fn play(scenario: &Scenario, url: &str) -> Vec<String> {
         let body: Value = serde_json::from_slice(&reply.body).unwrap_or(Value::Null);
         let header = |name: &str| reply.headers.iter().find(|(found, _)| found == name).map(|(_, value)| value.clone());
         // The values of the address the browser is sent to (`location.code`).
-        let sent_to: Value = header("location")
-            .and_then(|location| {
-                location.split_once('?').map(|(_, query)| query.split('#').next().unwrap_or_default().to_owned())
+        let sent_to = json!(query_in(&header("location").unwrap_or_default()));
+        let claims: BTreeMap<&String, Value> = step
+            .answer
+            .claims
+            .keys()
+            .map(|name| {
+                let token = body[name].as_str().unwrap_or_default();
+                let claims = am_crypto::jws::read_unchecked(token).map(|(_, claims)| Value::Object(claims));
+                (name, same_kind(&claims.unwrap_or_default(), "", &places))
             })
-            .map(|query| {
-                am_supabase::rest::parse::pairs(&query).into_iter().map(|(name, value)| (name, json!(value))).collect()
-            })
-            .unwrap_or_else(|| json!({}));
+            .collect();
         for (name, place) in &step.take {
             let (from, rest) = place.split_once('.').unwrap_or((place, ""));
             let of = match from {
@@ -341,6 +399,7 @@ async fn play(scenario: &Scenario, url: &str) -> Vec<String> {
             "code": header("x-sb-error-code"),
             "location": header("location").map(|location| text_kind(&location, "", &places)),
             "body": same_kind(&body, "", &places),
+            "claims": claims,
             "heard": heard.iter().map(|call| json!({ "name": call.name, "body": same_kind(&call.body, "", &places) })).collect::<Vec<_>>(),
         });
         let wanted = json!({
@@ -348,6 +407,7 @@ async fn play(scenario: &Scenario, url: &str) -> Vec<String> {
             "code": step.answer.code,
             "location": step.answer.location,
             "body": step.answer.body,
+            "claims": step.answer.claims,
             "heard": step.heard.iter().map(|call| json!({ "name": call.name, "body": call.body })).collect::<Vec<_>>(),
         });
         let mut found = Vec::new();

@@ -4,7 +4,8 @@
 //!
 //! Before a save the code is compiled (and for settings run : what it exports is the settings), the name of the
 //! table gets its schema where the database has schemas, the document is checked, and what it names has to be
-//! there. After a save or a removal the answers kept for the APIs it is about are dropped.
+//! there. After a save or a removal the answers kept for the APIs it is about are dropped
+//! ([`crate::sites::definitions`]).
 
 use std::sync::Arc;
 
@@ -12,11 +13,11 @@ use bson::{Bson, Document, doc};
 
 use am_value::js::value::{is_truthy, to_text};
 
-use super::common::{self, Category};
+use super::common;
 use crate::app::{App, collection};
 use crate::error::Thrown;
 use crate::response::Envelope;
-use crate::sites::generic::{Call, Hooked, Operation};
+use crate::sites::generic::{Call, Hooked};
 use crate::sites::models::Model;
 
 /// The name the settings of a whole database are kept under, in place of a table and of an API.
@@ -234,20 +235,6 @@ pub(crate) async fn pre(app: &Arc<App>, call: &mut Call) -> Hooked {
 
 /// The steps after a route.
 pub(crate) async fn post(app: &Arc<App>, call: &mut Call, answer: &mut Envelope) -> Hooked {
-    let category = match call.model {
-        Model::InstanceHooks
-        | Model::DatabaseHooks
-        | Model::CollectionHooks
-        | Model::InstanceApiHooks
-        | Model::InstanceApiSettings => Some(Category::Instances),
-        Model::SystemApiSettings => Some(Category::SystemApis),
-        _ => None,
-    };
-    if let Some(category) = category
-        && matches!(call.operation, Operation::Create | Operation::Change | Operation::Replace | Operation::Remove)
-    {
-        common::forget_answers(app, call, answer, category).await?;
-    }
     super::local_client::data_modified(app, call, answer).await
 }
 

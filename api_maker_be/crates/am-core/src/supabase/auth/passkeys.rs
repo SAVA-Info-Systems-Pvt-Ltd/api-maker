@@ -82,7 +82,7 @@ async fn keep_challenge(
             ],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error saving challenge: {error}")))?;
+        .map_err(|error| AuthError::database("Database error saving challenge", &error))?;
     Ok(id)
 }
 
@@ -98,7 +98,7 @@ async fn take_challenge(context: &Context, id: Option<&str>, kind: &str, user_id
             &[Some(id.to_owned()), Some(kind.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding challenge: {error}")))?
+        .map_err(|error| AuthError::database("Database error finding challenge", &error))?
         .ok_or_else(|| AuthError::new(404, "webauthn_challenge_not_found", "Challenge not found"))?;
     if taken.get("user_id").and_then(Value::as_str) != user_id {
         return Err(AuthError::new(404, "webauthn_challenge_not_found", "Challenge not found"));
@@ -122,7 +122,7 @@ async fn credentials_of(context: &Context, user_id: &str) -> Result<Vec<Named>> 
             &[Some(user_id.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding passkeys: {error}")))?;
+        .map_err(|error| AuthError::database("Database error finding passkeys", &error))?;
     Ok(found
         .rows
         .iter()
@@ -220,7 +220,7 @@ pub(super) async fn route(
                     ],
                 )
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error saving passkey: {error}")))?
+                .map_err(|error| AuthError::database("Database error saving passkey", &error))?
                 .ok_or_else(|| AuthError::new(422, "passkey_already_exists", "This passkey is already registered"))?;
             Ok(ok(&kept))
         }
@@ -241,7 +241,7 @@ pub(super) async fn route(
                     &[Some(hex::encode(&id))],
                 )
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error finding passkey: {error}")))?
+                .map_err(|error| AuthError::database("Database error finding passkey", &error))?
                 .ok_or_else(not_found)?;
             let user_id = kept.get("user_id").and_then(Value::as_str).unwrap_or_default().to_owned();
             let public_key = kept
@@ -271,7 +271,7 @@ pub(super) async fn route(
                     ],
                 )
                 .await
-                .map_err(|error| AuthError::unexpected(format!("Database error updating passkey: {error}")))?;
+                .map_err(|error| AuthError::database("Database error updating passkey", &error))?;
             let user = users::raw_user(context, &user_id).await?.ok_or_else(not_found)?;
             if user.get("_banned").and_then(Value::as_bool).unwrap_or(false) {
                 return Err(AuthError::new(403, "user_banned", "User is banned"));
@@ -306,7 +306,7 @@ pub(super) async fn route(
                             &[Some(passkey.to_owned()), Some(user_id), Some(name.to_owned())],
                         )
                         .await
-                        .map_err(|error| AuthError::unexpected(format!("Database error updating passkey: {error}")))?
+                        .map_err(|error| AuthError::database("Database error updating passkey", &error))?
                         .ok_or_else(not_found)?;
                     Ok(ok(&renamed))
                 }
@@ -328,7 +328,7 @@ async fn list(context: &Context, user_id: &str) -> Result<Reply> {
             &[Some(user_id.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error finding passkeys: {error}")))?
+        .map_err(|error| AuthError::database("Database error finding passkeys", &error))?
         .unwrap_or_else(|| json!([]));
     Ok(ok(&listed))
 }
@@ -341,7 +341,7 @@ async fn remove(context: &Context, user_id: &str, passkey: &str) -> Result<Reply
             &[Some(passkey.to_owned()), Some(user_id.to_owned())],
         )
         .await
-        .map_err(|error| AuthError::unexpected(format!("Database error deleting passkey: {error}")))?;
+        .map_err(|error| AuthError::database("Database error deleting passkey", &error))?;
     if gone.rows.is_empty() {
         return Err(not_found());
     }

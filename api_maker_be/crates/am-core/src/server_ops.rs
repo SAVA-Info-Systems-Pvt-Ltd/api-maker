@@ -158,6 +158,7 @@ fn log_file(app: &App) -> Option<PathBuf> {
 
 /// Does the work a request names on this server, and answers the request with what it found (`ExecuteCodeForProcess`).
 /// Work which can not be done is said in `error`.
+#[am_boxed::boxed]
 pub async fn run_here(app: &Arc<App>, data: &Bson) -> Document {
     let mut answer = data.as_document().cloned().unwrap_or_default();
     let kind = answer.get_str("operationType").unwrap_or_default().to_owned();

@@ -11,6 +11,7 @@ use am_value::js::value::{as_number, is_empty, is_truthy, to_text};
 use bson::{Bson, Document, doc};
 use futures_util::TryStreamExt as _;
 use mongodb::Collection;
+use mongodb::options::{CollectionOptions, ReadPreference, SelectionCriteria};
 
 use super::columns::{self, Sending};
 use super::convert::ids_dates_and_regexes;
@@ -20,9 +21,10 @@ use super::join::{self, Joined};
 use super::schema;
 use super::shape::{self, Case};
 use super::to_schema::{self, Table};
-use super::{Api, Failure, deep, flat, now_millis, set_execution_time, sql};
+use super::{Api, Failure, after, deep, flat, now_millis, pipeline, set_execution_time, sql};
 use crate::app::App;
 use crate::aqp;
+use crate::cache;
 use crate::consts::{AccessType, InstanceApiKind, header, status};
 use crate::engine::mongo;
 use crate::error::{Outcome, ResponseError, Thrown};
@@ -405,6 +407,13 @@ pub async fn aggregate(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData
         }
     }
 
+    let written = pipeline::written_by(&pipeline);
+    if written.is_some() {
+        // It has no answer to keep : the next call writes too.
+        am.common.making = None;
+    }
+    note_collections(app, am, &pipeline).await;
+
     let collection = collection_of(app, am).await?;
     let started = now_millis();
     let rows = async {
@@ -413,9 +422,22 @@ pub async fn aggregate(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData
     }
     .await;
     am.common.db_query_execution_time_ms = now_millis() - started;
+    if let Some(written) = written {
+        // Also when it failed : it can have written a part of its rows by then.
+        after::collection_written(app, am, &written).await;
+    }
     let mut rows = Bson::Array(rows?.into_iter().map(Bson::Document).collect());
     hooks::after(app, request, &mut am.common, Query::Sent, &mut rows, &mut Slot::Absent).await?;
     finish(app, request, am, rows, Slot::Absent)
+}
+
+/// Notes the collections the stages of a pipeline read with the answer which is made of their rows, before the database reads
+/// them ([`cache::MadeOf`]) : no call of API Maker is made for these rows.
+async fn note_collections(app: &App, am: &AmData, pipeline: &[Document]) {
+    let Some(made_of) = cache::noted_with(&am.common) else { return };
+    let place = app.links.place(app, am);
+    let counters: Vec<_> = pipeline::read_by(pipeline).iter().flat_map(|named| named.counters(am, &place)).collect();
+    app.answers.note(&counters, made_of).await;
 }
 
 /// Makes the `find` of a query ready for the database. With a schema : nested objects become paths, columns of
@@ -918,9 +940,22 @@ pub(super) async fn client_of(app: &App, am: &AmData) -> Outcome<mongodb::Client
 }
 
 /// The collection of the request.
+///
+/// An answer which is to be kept is read from the primary of a replica set, as long as there is one, whatever its connection
+/// string prefers : a secondary can be behind the last write, and what it says would be given long after it caught up.
 pub(super) async fn collection_of(app: &App, am: &AmData) -> Outcome<Collection<Document>> {
-    let client = client_of(app, am).await?;
-    Ok(client.database(am.common.base_param("dbUser")).collection::<Document>(am.common.base_param("collection")))
+    let database = client_of(app, am).await?.database(am.common.base_param("dbUser"));
+    let name = am.common.base_param("collection");
+    let is_to_be_kept = am.common.making.is_some() || am.common.internals.made_of.is_some();
+    let prefers_another =
+        |criteria: &SelectionCriteria| !matches!(criteria, SelectionCriteria::ReadPreference(ReadPreference::Primary));
+    if is_to_be_kept && database.selection_criteria().is_some_and(prefers_another) {
+        let primary = ReadPreference::PrimaryPreferred { options: None };
+        let options =
+            CollectionOptions::builder().selection_criteria(SelectionCriteria::ReadPreference(primary)).build();
+        return Ok(database.collection_with_options(name, options));
+    }
+    Ok(database.collection::<Document>(name))
 }
 
 /// What the query selects, as the projection for the database (`MongodbOps.getSelect`). The query gets the

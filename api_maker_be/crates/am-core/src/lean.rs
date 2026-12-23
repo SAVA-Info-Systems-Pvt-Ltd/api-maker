@@ -643,8 +643,8 @@ fn write_logged(left: &mut Document, logged: &Logged, moved: usize, output: &Han
 /// the run was answered by `g.sys` until then, for the sandbox. `req` and `res` are what they were either way.
 ///
 /// `keeps_rows` : rows the code hands back without looking at them stay the JSON they are written as
-/// ([`Ran::rows`]) : who asks writes them into its answer as they are. `patience` : how long the code may take, here
-/// and in its sandbox.
+/// ([`Ran::rows`]) : who asks writes them into its answer as they are. `made_of` : where the tables are noted whose rows
+/// the code reads. `patience` : how long the code may take, here and in its sandbox.
 #[expect(clippy::too_many_arguments, reason = "what a run of code is made of")]
 pub(crate) async fn run(
     app: &Arc<App>,
@@ -656,6 +656,7 @@ pub(crate) async fn run(
     (req, kept): (&mut Document, &[Kept]),
     res: &Document,
     (quiet, keeps_rows): (bool, bool),
+    made_of: Option<&Arc<crate::cache::MadeOf>>,
     patience: Duration,
 ) -> Result<Ran, Vec<Answered>> {
     if !is_on(app) || account.among_oldest.is_some() {
@@ -671,7 +672,8 @@ pub(crate) async fn run(
         environment.runtime.name() == "node" && environment.packages.is_empty() && environment.dockerfile.is_none();
     // `g.sys` of the run, made when the code asks for the first time.
     let sys = |req: &Document| -> Arc<dyn Calls> {
-        Arc::new(crate::sys::Sys::new(Arc::clone(app), category, admin_path, req).quiet(quiet))
+        let sys = crate::sys::Sys::new(Arc::clone(app), category, admin_path, req);
+        Arc::new(sys.quiet(quiet).made_of(made_of.cloned()))
     };
     // Code without a seal waits for the program which says whether it is lean, half the time the code may take at
     // most : what is left is the sandbox's.

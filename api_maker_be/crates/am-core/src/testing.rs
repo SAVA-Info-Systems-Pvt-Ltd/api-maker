@@ -21,6 +21,10 @@ type Pairs<'a> = Vec<(&'a str, &'a str)>;
 /// keeps and reads back) holds it alone meanwhile, and makes no flush itself then.
 pub(crate) static INTERNAL_KEYS: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
+/// What a pull of git tells the other servers waits for the end of the pull, and the end of one tells what waited for any pull of
+/// the process : a test holds this lock from the beginning of a pull to its end.
+pub(crate) static PULLS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// [`app`] with more variables of the environment (`am__sandbox__removeSandboxInactiveSinceMinutes`, …). One whose
 /// name begins with `--` is an argument of the command line instead (`("--ACCESS_TOKEN", "abcd")`).
 pub(crate) async fn app_with(more: &[(&str, &str)]) -> (Arc<App>, tempfile::TempDir) {
@@ -48,6 +52,12 @@ pub(crate) async fn app_with(more: &[(&str, &str)]) -> (Arc<App>, tempfile::Temp
     let meta =
         Arc::new(am_meta::MetaStore::connect("sqlite::memory:", &store_options).await.expect("a store in memory"));
     (App::new(settings, meta), root)
+}
+
+/// Whether Node.js is installed on this machine : a server whose sandboxes are processes of it (`AM_SANDBOX_HOST=local`)
+/// can run code then.
+pub(crate) fn has_node() -> bool {
+    std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
 /// The store of the test `name` : `AM_TEST_STORE` when it names a MongoDB (a scratch database of the test's own), else
