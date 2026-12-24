@@ -50,7 +50,10 @@ pub(crate) fn expected_of_fields(fields: &[Document]) -> Vec<Expected> {
             }
             Expected {
                 name: field.get("name").map(to_text).unwrap_or_default(),
-                etype: etype_of_kind(field.get("type")),
+                etype: match field.get_str("originalDBType") {
+                    Ok(db_type) if crate::engine::catalog::is_json(db_type) => "json".to_owned(),
+                    _ => etype_of_kind(field.get("type")),
+                },
                 required: validations.and_then(|validations| validations.get("required")).is_some_and(is_truthy),
                 max_length,
                 primary_key: field.get("isPrimaryKey").is_some_and(is_truthy),
@@ -145,9 +148,11 @@ fn yes(value: &Bson) -> &'static str {
 /// number of MySQL holds true or false.
 fn alike(table: &str, schema: &str) -> bool {
     table == schema
-        || (table == "string" && matches!(schema, "object" | "array" | "objectId" | "date"))
+        || (table == "string" && matches!(schema, "object" | "array" | "objectId" | "date" | "json"))
         || (table == "number" && schema == "boolean")
         || (table == "object" && schema == "array")
+        || (table == "json" && matches!(schema, "object" | "array" | "string"))
+        || (schema == "json" && matches!(table, "object" | "array"))
 }
 
 /// What differs between what a table says (`expected`) and the properties of its schema. `_id` of a collection is

@@ -29,6 +29,7 @@
 
 pub mod catalog;
 pub mod columns;
+pub mod index_condition;
 pub mod indexes;
 pub mod mongo;
 pub mod mysql;

@@ -9,7 +9,7 @@ use am_value::js::value::{is_truthy, to_text};
 use bson::{Bson, Document, doc};
 
 use super::rules::Snapshot;
-use super::{HISTORY_LIMIT, SEVERITY_ORDER, grade, grade_label, score};
+use super::{HISTORY_LIMIT, SEVERITY_ORDER, causes, grade, grade_label};
 use crate::sorting::locale_compare;
 
 /// The categories of the findings, in the order of `ESecurityCategory` of the Node.js backend. No rule finds
@@ -120,6 +120,9 @@ pub fn digest(findings: &[Document], scope: Option<&Document>) -> String {
             "authProviders",
             "customApis",
             "hooksAnalyzed",
+            "codeNotFollowed",
+            "seesAllRows",
+            "databaseList",
             "warnings",
         ] {
             if let Some(value) = present(scope.get(name)) {
@@ -224,8 +227,8 @@ fn as_date(value: &Bson) -> Option<bson::DateTime> {
     }
 }
 
-/// The summary of the findings : the score, its grade, the open findings by severity and category
-/// (`computeSummary`). The leaks of the code (`CODE`) are counted after the categories of the Node.js backend, when
+/// The summary of the findings : the score, its grade, the open findings by severity and category, how many causes they
+/// have, and what reaches the next grade (`computeSummary`). The leaks of the code (`CODE`) are counted after the categories of the Node.js backend, when
 /// there are open ones.
 #[must_use]
 pub fn summary(findings: &[Document]) -> Document {
@@ -249,17 +252,9 @@ pub fn summary(findings: &[Document]) -> Document {
             }
         }
     }
-    let mut open_counts = [0_i64; 5];
-    for (at, severity) in SEVERITY_ORDER.iter().enumerate() {
-        open_counts[at] = counts.get(*severity).and_then(am_value::js::value::as_number).map_or(0, |count| {
-            #[expect(clippy::cast_possible_truncation, reason = "a count of findings")]
-            let count = count as i64;
-            count
-        });
-    }
-    let score = score(&open_counts);
+    let (score, causes_open) = causes::score(findings);
     let grade = grade(score);
-    doc! {
+    let mut out = doc! {
         "score": score,
         "grade": grade,
         "gradeLabel": grade_label(grade),
@@ -269,7 +264,12 @@ pub fn summary(findings: &[Document]) -> Document {
         "fixed": fixed,
         "skipped": skipped,
         "byCategory": by_category,
+        "causes": i64::try_from(causes_open).unwrap_or(i64::MAX),
+    };
+    if let Some(next) = causes::next_grade(findings) {
+        out.insert("nextGrade", next);
     }
+    out
 }
 
 /// The history of the score with this scan, the last [`HISTORY_LIMIT`] scans (`pushHistory`).

@@ -45,7 +45,7 @@ export class LocalClientSyncTokenC implements OnInit, OnDestroy {
 
     readonly hiddenToken = '••••••••••-••••••••••-••••••••••-••••••••••';
     readonly tokenPlaceholder = '<your sync token>';
-    /** What was just copied ('token', 'file', 'ws', 'path', 'start', 'test') : its button shows a tick for a moment. */
+    /** What was just copied ('token', 'file', 'ws', 'path', 'start', 'test', 'security') : its button shows a tick for a moment. */
     copied: string = null;
     copiedTimer: any;
 

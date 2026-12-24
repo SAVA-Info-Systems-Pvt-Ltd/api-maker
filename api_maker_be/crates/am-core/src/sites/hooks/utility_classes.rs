@@ -15,7 +15,10 @@ use crate::sites::generic::{self, Call, Hooked, Operation, Origin};
 use crate::sites::models::Model;
 
 /// The folder of a utility class which names none (`EvalUtils.UTILITY_INITIAL`).
-const UTILITY_INITIAL: &str = "utils/";
+pub(crate) const UTILITY_INITIAL: &str = "utils/";
+/// The folder of the class a test case tests ([`folder_of`]), next to its name : two classes of one name are told apart by
+/// it. A test case which says none tests the class which has the name.
+pub(crate) const CLASS_FOLDER: &str = "utilityClassFolderPath";
 
 /// The steps before a route.
 pub(crate) async fn pre(app: &Arc<App>, call: &mut Call) -> Hooked {
@@ -35,13 +38,7 @@ pub(crate) async fn pre(app: &Arc<App>, call: &mut Call) -> Hooked {
 async fn model_data_change(app: &App, call: &mut Call) -> Result<(), Thrown> {
     // A pull of git does not make the declarations of what it writes (`DH.isGitPullStarted`); the local client,
     // which saves as a pull saves, gets them made.
-    let pulling = call.origin == Origin::GitPull
-        && call
-            .body
-            .as_document()
-            .and_then(|body| body.get("user"))
-            .is_some_and(|user| crate::git::is_pulling(&am_value::js::value::to_text(user)));
-    let declarations = if pulling { Declarations::OfGitPull } else { Declarations::Made };
+    let declarations = if common::of_a_pull(call) { Declarations::OfGitPull } else { Declarations::Made };
     let operation = call.operation;
     let id = call.id.clone();
     // A change which does not say the language of the class is in the language the class has : its code is compiled
@@ -108,13 +105,64 @@ async fn model_data_change(app: &App, call: &mut Call) -> Result<(), Thrown> {
     Ok(())
 }
 
+/// The folder of a utility class as code imports it from there (`cloud/`, [`UTILITY_INITIAL`] when it names none), however
+/// it is written.
+pub(crate) fn folder_of(said: Option<&Bson>) -> String {
+    let said = said.filter(|folder| is_truthy(folder)).map(to_text).unwrap_or_default();
+    match said.trim().trim_matches('/') {
+        "" => UTILITY_INITIAL.to_owned(),
+        folder => format!("{folder}/"),
+    }
+}
+
+/// The folders of the classes of an account which have one name ([`folder_of`]) : more than one for classes which are told
+/// apart by their folders.
+pub(super) async fn folders_named(app: &App, user: Bson, name: Bson) -> Result<Vec<String>, Thrown> {
+    let select = Bson::Document(doc! { "folderPath": 1 });
+    let filter = doc! { "name": name, "user": user };
+    let classes = generic::find(app, Model::UtilityClasses, &filter, Some(&select), None, None, None).await?;
+    Ok(classes.iter().map(|class| folder_of(class.get("folderPath"))).collect())
+}
+
+/// The test cases of a class which is gone, or has another name or folder now (`class` : as it was) : the ones which name its
+/// folder, and the ones which name none while no other class of the account has its name.
+async fn test_cases_of(app: &App, class: &Document) -> Result<Vec<Document>, Thrown> {
+    let given = |key: &str| class.get(key).cloned().unwrap_or(Bson::Undefined);
+    let of = |folder: Bson| doc! { "utilityClassName": given("name"), "user": given("user"), CLASS_FOLDER: folder };
+    let mut filters = vec![of(Bson::String(folder_of(class.get("folderPath"))))];
+    if folders_named(app, given("user"), given("name")).await?.is_empty() {
+        filters.push(of(Bson::Null));
+    }
+    Ok(filters)
+}
+
+/// The test cases of a class which was renamed or put into another folder name it as it is called now.
+async fn test_cases_follow(app: &App, old: &Document, new: &Document) -> Result<(), Thrown> {
+    let name = |class: &Document| class.get("name").cloned().unwrap_or(Bson::Undefined);
+    let is_renamed = !am_value::js::value::strict_equals(&name(old), &name(new));
+    let folder = folder_of(new.get("folderPath"));
+    if !is_renamed && folder_of(old.get("folderPath")) == folder {
+        return Ok(());
+    }
+    let mut was = old.clone();
+    was.insert("user", new.get("user").cloned().unwrap_or(Bson::Undefined));
+    for filter in test_cases_of(app, &was).await? {
+        let mut now = doc! { "utilityClassName": name(new) };
+        if !matches!(filter.get(CLASS_FOLDER), Some(Bson::Null)) {
+            now.insert(CLASS_FOLDER, folder.as_str());
+        }
+        common::update_many(app, Model::AmTestCases, filter, now).await?;
+    }
+    Ok(())
+}
+
 /// The steps after a route.
 pub(crate) async fn post(app: &Arc<App>, call: &mut Call, answer: &mut Envelope) -> Hooked {
     let succeeded = answer.get("success").is_some_and(is_truthy);
     let from_git = call.origin == Origin::GitPull;
-    // `renameUtilityClassInDependenciesHook` : the test cases which name it follow its new name.
+    // `renameUtilityClassInDependenciesHook` : the test cases which name it follow its new name, and its new folder.
     if matches!(call.operation, Operation::Change | Operation::Replace) && succeeded {
-        let old = call.old.as_ref().and_then(|old| old.get("name")).cloned().unwrap_or(Bson::Undefined);
+        let old = call.old.clone().unwrap_or_default();
         let filter = generic::cast_filter(
             Model::UtilityClasses,
             &doc! { "_id": call.id.clone().map_or(Bson::Undefined, Bson::String) },
@@ -125,12 +173,7 @@ pub(crate) async fn post(app: &Arc<App>, call: &mut Call, answer: &mut Envelope)
             .await
             .map_err(|error| Thrown::exception(error.to_string()))?;
         if let Some(stored) = stored {
-            let new = stored.get("name").cloned().unwrap_or(Bson::Undefined);
-            if !am_value::js::value::strict_equals(&old, &new) {
-                let filter =
-                    doc! { "utilityClassName": old, "user": stored.get("user").cloned().unwrap_or(Bson::Undefined) };
-                common::update_many(app, Model::AmTestCases, filter, doc! { "utilityClassName": new }).await?;
-            }
+            test_cases_follow(app, &old, &stored).await?;
         }
     }
     // `utilityClassDeletedPost` : the test cases of a removed class go with it.
@@ -140,11 +183,9 @@ pub(crate) async fn post(app: &Arc<App>, call: &mut Call, answer: &mut Envelope)
         && let Some(Bson::Document(removed)) = answer.get("data")
         && is_truthy(&Bson::Document(removed.clone()))
     {
-        let filter = doc! {
-            "utilityClassName": removed.get("name").cloned().unwrap_or(Bson::Undefined),
-            "user": removed.get("user").cloned().unwrap_or(Bson::Undefined),
-        };
-        common::delete_many(app, Model::AmTestCases, filter).await?;
+        for filter in test_cases_of(app, removed).await? {
+            common::delete_many(app, Model::AmTestCases, filter).await?;
+        }
     }
     // `postProcessData` : the processes of the Node.js backend refresh the classes in their sandboxes. Read again after a
     // removal, the class is not there any more : nothing happens then.

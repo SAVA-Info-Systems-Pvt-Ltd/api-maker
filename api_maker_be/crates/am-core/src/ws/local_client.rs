@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use bson::{Bson, Document, doc};
 use parking_lot::Mutex;
+use tokio::sync::oneshot;
 
 use am_value::js::value::to_text;
 
@@ -40,33 +41,41 @@ static PRESENCE: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(|| Mutex:
 
 /// What a local client asked, and what it is answered. `Err` is a message which failed : the client is told
 /// `Please provide JSON object.`, as the Node.js backend tells it of any error.
+///
+/// The changes of its folder wait here for the others of the same moment ([`super::local_changes`]). `taken` is told once
+/// its next message may be read : a change counts in the order it was sent.
 #[am_boxed::boxed]
-pub(crate) async fn received(app: &Arc<App>, client: &Arc<Client>, received: &Document) -> Result<(), ()> {
-    let asked = received.get_document("localClientWSReqRes").cloned().unwrap_or_default();
-    match asked.get_str("eventType").unwrap_or_default() {
-        "LC_SEND_ALL_DATA" => send_all_data(app, client).await?,
-        "LC_FOLDER_CHANGED_ON_LOCAL_SYSTEM" => {
-            let user = account_of(app, client).await?;
-            let mut applied = crate::git::local::save_folders(app, &user, &asked).await;
-            let saved = std::mem::take(&mut applied.saved);
-            let origin = origin_of(client);
-            tell(app, client, &user, applied).await;
-            // The tabs of the panel of the account get the folders as they were sent.
-            let folders = asked.get_document("folderChangedOnLocalSystem").cloned().unwrap_or_default();
-            let user_id = user.get("_id").map(|id| to_text(&crate::git::write::lean(id.clone()))).unwrap_or_default();
-            crate::git::files::notify_browsers(app, &user_id, folders, None, Some(origin.clone())).await;
-            // The other local clients of the account get what was saved, as the server writes it.
-            let (app, guid) = (Arc::clone(app), client.guid());
-            tokio::spawn(async move {
-                crate::git::files::relay_to_local_clients(&app, &user, &saved, origin, &guid).await;
-            });
+pub(crate) async fn received(
+    app: &Arc<App>,
+    client: &Arc<Client>,
+    mut received: Document,
+    taken: Option<oneshot::Sender<()>>,
+) -> Result<(), ()> {
+    let asked = match received.remove("localClientWSReqRes") {
+        Some(Bson::Document(asked)) => asked,
+        _ => Document::new(),
+    };
+    let event = asked.get_str("eventType").unwrap_or_default().to_owned();
+    if let "LC_FOLDER_CHANGED_ON_LOCAL_SYSTEM" | "LC_FOLDERS_DELETED_ON_LOCAL_SYSTEM" = event.as_str() {
+        let user = account_of(app, client).await?;
+        let deletes = event == "LC_FOLDERS_DELETED_ON_LOCAL_SYSTEM";
+        super::local_changes::take(app, client, user, asked, deletes).await;
+        return Ok(());
+    }
+    drop(taken);
+    match event.as_str() {
+        "LC_SEND_ALL_DATA" => {
+            super::local_changes::settled(app, &account_id_of(client)).await;
+            send_all_data(app, client).await?;
         }
-        "LC_FOLDERS_DELETED_ON_LOCAL_SYSTEM" => {
-            let user = account_of(app, client).await?;
-            let applied = crate::git::local::delete_folders(app, &user, &asked).await;
-            tell(app, client, &user, applied).await;
+        "LC_RUN_TEST_CASES" => {
+            super::local_changes::settled(app, &account_id_of(client)).await;
+            run_test_cases(app, client, &asked).await;
         }
-        "LC_RUN_TEST_CASES" => run_test_cases(app, client, &asked).await,
+        "LC_RUN_SECURITY_SCAN" => {
+            super::local_changes::settled(app, &account_id_of(client)).await;
+            run_security_scan(app, client, &asked).await;
+        }
         "LC_CANCEL_TEST_RUN" => {
             let user = client.user().and_then(|user| user.get("_id")).map(to_text).unwrap_or_default();
             crate::test_cases::cancel(app, asked.get_str("runId").unwrap_or_default(), &user).await;
@@ -74,6 +83,15 @@ pub(crate) async fn received(app: &Arc<App>, client: &Arc<Client>, received: &Do
         _ => {}
     }
     Ok(())
+}
+
+/// The id of the account of a local client.
+fn account_id_of(client: &Client) -> String {
+    client
+        .user()
+        .and_then(|user| user.get("_id"))
+        .map(|id| to_text(&crate::git::write::lean(id.clone())))
+        .unwrap_or_default()
 }
 
 /// `LC_SEND_ALL_DATA` : every file of the account (`getAllDataForLocalClient`).
@@ -105,27 +123,6 @@ async fn account_of(app: &Arc<App>, client: &Arc<Client>) -> Result<Arc<Document
     match crate::sites::hooks::local_client::admin_of(app, &user).await {
         Ok(_) => Ok(user),
         Err(_) => Err(()),
-    }
-}
-
-/// What became of a change of the local client : the message to it, the files made from what was saved for every
-/// local client of the account, everything again when an item was renamed or could not be applied.
-async fn tell(app: &Arc<App>, client: &Arc<Client>, user: &Arc<Document>, applied: crate::git::local::Applied) {
-    if let Some(message) = &applied.message {
-        client.send_document(message);
-    }
-    let user_id = user.get("_id").map(|id| to_text(&crate::git::write::lean(id.clone()))).unwrap_or_default();
-    for message in &applied.published {
-        crate::git::files::publish_to_local_clients(app, &user_id, message, None).await;
-    }
-    if applied.everything {
-        let app = Arc::clone(app);
-        let user = Arc::clone(user);
-        let origin = origin_of(client);
-        tokio::spawn(async move {
-            let admin = Arc::clone(&user);
-            crate::git::files::send_everything_to_listeners(&app, &user, &admin, origin).await;
-        });
     }
 }
 
@@ -163,6 +160,18 @@ async fn run_test_cases(app: &Arc<App>, client: &Arc<Client>, asked: &Document) 
             );
         }
     }
+}
+
+/// `npm run security` : the account is scanned, and the local client told what is open (`LC_SECURITY_SCANNED`).
+async fn run_security_scan(app: &Arc<App>, client: &Arc<Client>, asked: &Document) {
+    let Some(user) = client.user().cloned() else { return };
+    let mut told = match crate::sites::hooks::local_client::admin_of(app, &user).await {
+        Ok(Some(admin)) => crate::security::auto_scan::asked(app, &admin).await,
+        _ => doc! { "outcome": "FAILED", "message": "This account has no security report." },
+    };
+    told.insert("scanId", asked.get("scanId").cloned().unwrap_or(Bson::Null));
+    let response = doc! { "eventType": "LC_SECURITY_SCANNED", "eventData": told };
+    client.send_document(&doc! { "type": "LC_DATA_REQ_RES", "response": response });
 }
 
 // ───────────────────────────────── who is connected ─────────────────────────────────

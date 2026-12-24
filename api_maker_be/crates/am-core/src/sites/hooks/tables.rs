@@ -15,7 +15,9 @@ use am_value::js::value::{is_truthy, to_text};
 
 use super::common;
 use crate::app::{App, collection};
+use crate::consts::text::COLLECTION_SETTINGS;
 use crate::error::Thrown;
+use crate::instance::row_owner::{self, ROW_ACCESS, ROW_OWNER};
 use crate::response::Envelope;
 use crate::sites::generic::{Call, Hooked};
 use crate::sites::models::Model;
@@ -100,15 +102,40 @@ pub(crate) fn system_api_must_exist(id: Option<&Bson>) -> Result<(), Thrown> {
     Err(common::js_error("Error", format!("Unable to find system api with id [{id}].")))
 }
 
+/// Settings which are kept only when the code gives them : what settings which never had one are stays as it was. Of a
+/// table : whose its rows are ([`crate::instance::row_owner`]) and which columns persons may write themselves. Of a
+/// database : what it is for.
+const WHEN_GIVEN: [&str; 4] = [ROW_ACCESS, ROW_OWNER, PERSONS_MAY_WRITE, DATABASE_PURPOSE];
+/// The columns of a table persons may write though they look like ones only the system decides : for the security report.
+pub(crate) const PERSONS_MAY_WRITE: &str = "personsMayWrite";
+/// What a database is for, and what it can be : for the security report.
+pub(crate) const DATABASE_PURPOSE: &str = "databasePurpose";
+const PURPOSES: [&str; 3] = ["production", "test", "unused"];
+
 /// The kind of code which describes the settings of each model (`EAPICategory.*_JSON`), its field, and what of its
 /// exports the settings take.
 fn settings_code(model: Model) -> Option<(&'static str, &'static str, &'static [&'static str], bool)> {
     const COMMON: &[&str] = &["enableCaching", "acceptOnlyEncryptedData", "apiAccessType", "authProviders"];
+    const OF_TABLES: &[&str] = &[
+        "enableCaching",
+        "acceptOnlyEncryptedData",
+        "apiAccessType",
+        "authProviders",
+        ROW_ACCESS,
+        ROW_OWNER,
+        PERSONS_MAY_WRITE,
+        DATABASE_PURPOSE,
+    ];
     match model {
-        Model::InstanceApiSettings => Some(("INSTANCE_API_SETTINGS_JSON", "instanceApiSettingCode", COMMON, true)),
+        Model::InstanceApiSettings => Some(("INSTANCE_API_SETTINGS_JSON", "instanceApiSettingCode", OF_TABLES, true)),
         Model::SystemApiSettings => Some(("SYSTEM_API_SETTINGS_JSON", "sysApiSettingCode", COMMON, false)),
         _ => None,
     }
+}
+
+/// The settings the code of a model gives. `None` for a model whose settings are no code.
+pub(super) fn given_by_code(model: Model) -> Option<&'static [&'static str]> {
+    settings_code(model).map(|(.., keys, _)| keys)
 }
 
 /// Compiles and runs the code of settings, and takes what it exports as the settings
@@ -137,6 +164,13 @@ async fn settings_of_code(
     };
     let output = &output;
     for key in keys {
+        if WHEN_GIVEN.contains(key) {
+            match output.get(*key) {
+                Some(value) if !matches!(value, Bson::Null | Bson::Undefined) => body.insert(*key, value.clone()),
+                _ => body.remove(*key),
+            };
+            continue;
+        }
         body.insert(
             *key,
             output.get(*key).filter(|value| !matches!(value, Bson::Undefined)).cloned().unwrap_or(Bson::Null),
@@ -150,6 +184,43 @@ async fn settings_of_code(
         body.insert("authProviders", Bson::Null);
     }
     Ok(())
+}
+
+/// What is wrong with the settings of a table which say whose its rows are, which columns persons may write, or what a
+/// database is for : each at its own level, and in words API Maker knows. A table whose settings can not be read answers
+/// nobody, so a save which would do that is refused.
+fn refused_settings(body: &Document) -> Option<String> {
+    let given = |name: &str| body.get(name).filter(|value| !matches!(value, Bson::Null | Bson::Undefined));
+    let level = body.get_str("apiId").ok();
+    let of_a_table = level.is_none_or(|level| level == COLLECTION_SETTINGS);
+    let of_a_database = level.is_none_or(|level| level == DATABASE_SETTINGS);
+    for name in [ROW_ACCESS, ROW_OWNER, PERSONS_MAY_WRITE] {
+        if given(name).is_some() && !of_a_table {
+            return Some(format!("{name} is a setting of a table : write it into the settings of the collection."));
+        }
+    }
+    if let Some(purpose) = given(DATABASE_PURPOSE) {
+        if !of_a_database {
+            return Some(format!(
+                "{DATABASE_PURPOSE} is a setting of a database : write it into the settings of the database."
+            ));
+        }
+        if !purpose.as_str().is_some_and(|purpose| PURPOSES.contains(&purpose)) {
+            return Some(format!("{DATABASE_PURPOSE} is one of '{}'.", PURPOSES.join("', '")));
+        }
+    }
+    if let Some(columns) = given(PERSONS_MAY_WRITE)
+        && !columns
+            .as_array()
+            .is_some_and(|names| names.iter().all(|name| name.as_str().is_some_and(|name| !name.is_empty())))
+    {
+        return Some(format!("{PERSONS_MAY_WRITE} is a list of the names of columns."));
+    }
+    match row_owner::declared(body) {
+        Some(Err(problem)) => Some(problem),
+        None if given(ROW_OWNER).is_some() => Some(format!("{ROW_OWNER} is for {ROW_ACCESS} 'owner'.")),
+        _ => None,
+    }
 }
 
 /// The name of the table as it is kept (`setCollectionName`) : with its schema where the database has schemas.
@@ -204,6 +275,15 @@ pub(crate) async fn pre(app: &Arc<App>, call: &mut Call) -> Hooked {
                 let account = common::account_of_save(app, call).await?;
                 settings_of_code(app, model, &account, document).await?;
                 set_collection_name(app, &account, document).await?;
+                // (A pull of git takes what the repository holds as it is : a table whose owner can not be read answers
+                // nobody, one whose settings are gone would answer everybody.)
+                if !common::of_a_pull(call)
+                    && let Some(refused) = refused_settings(document)
+                {
+                    return Err(common::bad_request(refused));
+                }
+                let id = call.id.clone().map(Bson::String);
+                common::clear_removed(app, model, call.operation, id.as_ref(), document, &WHEN_GIVEN).await?;
             }
             Model::SystemApiSettings => {
                 let account = common::account_of_save(app, call).await?;

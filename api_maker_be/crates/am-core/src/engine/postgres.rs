@@ -33,6 +33,7 @@ use futures_util::future::BoxFuture;
 
 use super::catalog::{self, Catalog, SqlField};
 use super::columns;
+use super::index_condition::{Values, quoted_text};
 use super::indexes::{self, Index, Wanted};
 use super::mongo::encode_password;
 use super::pg_settings::{ASKS, GIVES, Left, TAKES_BACK, named_in};
@@ -195,6 +196,7 @@ impl Engine for PostgreSql {
 /// has its indexes too : they were not listed, and an index made on one was asked for again.
 const INDEX_FIELDS: &str = "SELECT t.relname as table_name, i.relname as index_name, a.attname as column_name, \
                             ix.indisunique as is_unique, ix.indisvalid as is_valid, \
+                            ix.indpred IS NOT NULL as is_partial, \
                             1 + array_position(ix.indkey, a.attnum) as column_position, \
                             CASE WHEN (ix.indoption[array_position(ix.indkey, a.attnum)]) = 1 THEN 'DESC' \
                             ELSE 'ASC' END AS sort_order \
@@ -572,6 +574,10 @@ fn indexes_of(fields: &[Bson], methods: &[Bson]) -> Vec<Index> {
         .filter(|row| matches!(catalog::value(row, "is_valid"), Bson::Boolean(false)))
         .map(|row| to_text(&catalog::value(row, "index_name")))
         .collect();
+    let partial = |name: &str| {
+        let is_of = |row: &&Bson| catalog::text(row, "index_name") == name;
+        fields.iter().find(is_of).is_some_and(|row| is_truthy(&catalog::value(row, "is_partial")))
+    };
     let mut found = indexes::grouped(
         fields,
         "index_name",
@@ -586,6 +592,7 @@ fn indexes_of(fields: &[Bson], methods: &[Bson]) -> Vec<Index> {
     );
     for index in &mut found {
         index.invalid = invalid.contains(&index.name);
+        index.partial = partial(&index.name);
     }
     indexes::in_key_order(found)
 }
@@ -626,6 +633,10 @@ fn create_statement(request: &Document, concurrently: bool) -> Outcome<String> {
     parts.push("(".to_owned());
     parts.push(fields.join(","));
     parts.push(")".to_owned());
+    if let Some(condition) = indexes::condition_of_request(request)? {
+        let values = Values { text: quoted_text, flags: ["TRUE", "FALSE"] };
+        parts.push(format!("WHERE ({})", condition.sql(quoted, values)));
+    }
     Ok(parts.join(" "))
 }
 
@@ -3048,6 +3059,7 @@ mod tests {
             unique,
             kind: kind.to_owned(),
             method: String::new(),
+            condition: None,
         };
         assert_eq!(engine.index_kind(&wanted(false, ""), &mut request), Ok(()));
         assert_eq!(
@@ -3075,6 +3087,15 @@ mod tests {
         assert_eq!(
             engine.index_kind(&wanted(false, "bitmap"), &mut request),
             Err("Index type 'bitmap' is not one of btree, hash, gist, gin, spgist, brin.".to_owned())
+        );
+        // An index of some rows says which.
+        request.insert("where", doc! { "status": "it's", "deleted_at": Bson::Null, "paid": true });
+        let made = create_statement(&request, false).expect("a statement");
+        assert!(made.ends_with(r#" WHERE ("status" = 'it''s' AND "deleted_at" IS NULL AND "paid" = TRUE)"#), "{made}");
+        request.insert("where", doc! { "$or": [{ "status": "OPEN" }] });
+        assert!(
+            create_statement(&request, false).is_err(),
+            "what an index can not hold is told before the database is asked"
         );
         // A table named without its schema is not found by the statements about indexes.
         assert_eq!(parts_of("orders"), ("orders", "undefined"));

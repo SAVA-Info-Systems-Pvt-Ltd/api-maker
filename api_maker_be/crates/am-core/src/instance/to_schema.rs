@@ -178,7 +178,7 @@ impl Run<'_> {
                 let found = properties.is_some_and(|node| {
                     at_positions(node, &key).is_some_and(is_truthy)
                         || values_at(node, &key).first().is_some_and(|first| is_truthy(first))
-                });
+                }) || self.is_in_free_data(properties, &key);
                 if !found {
                     // `${schema.collectionName}` : a schema without the name writes `undefined`.
                     let table = self.table.schema.get("collectionName").map_or_else(|| "undefined".to_owned(), to_text);
@@ -307,10 +307,12 @@ impl Run<'_> {
                         None | Some(Bson::Undefined) => return Err(type_error("undefined", "__type")),
                         Some(_) => None,
                     };
+                    let is_free = self.table.family == Family::Documents
+                        && property.as_deref().is_some_and(super::schema::is_json);
                     if matches!(&kind, Some(Bson::String(kind)) if kind == "string") {
                         let converted = self.converted_value(property.as_deref(), std::mem::take(value), &key, nested);
                         *value = converted;
-                    } else {
+                    } else if !is_free {
                         self.invalid_field(nested, "AM_00087");
                     }
                 }
@@ -340,9 +342,18 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// Whether a path goes into a column of free data (`meta.color`) of a database of documents : the schema says nothing of
+    /// what is in it, and nothing of it is converted.
+    fn is_in_free_data(&self, properties: Option<&Bson>, path: &str) -> bool {
+        self.table.family == Family::Documents && super::schema::json_column_of(properties, path).is_some()
+    }
+
     /// Converts the value of a column which is found in the schema by its path.
     fn convert_at_path(&mut self, properties: Option<&Bson>, object: &mut Document, key: &str, nested: &[String]) {
         // `orders.0.qty` : the position of an item is a step of the row, the schema has none for it.
+        if self.is_in_free_data(properties, key) {
+            return;
+        }
         let positioned = properties.and_then(|node| at_positions(node, key));
         let found = match positioned {
             Some(_) => Vec::new(),

@@ -68,6 +68,17 @@ impl Counted for Written {
 pub struct Bunches<T = Vec<Bson>> {
     receiver: mpsc::Receiver<Outcome<T>>,
     ended: bool,
+    /// What is done with each bunch before it is handed on ([`Bunches::each`]).
+    each: Option<Each<T>>,
+}
+
+/// Work on the rows of a bunch.
+pub struct Each<T>(Box<dyn Fn(&mut T) + Send + Sync>);
+
+impl<T> std::fmt::Debug for Each<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Each")
+    }
 }
 
 /// Where a reader hands its bunches over.
@@ -86,10 +97,17 @@ pub struct Turn<'a, T = Vec<Bson>> {
 #[must_use]
 pub fn channel<T>() -> (Feed<T>, Bunches<T>) {
     let (sender, receiver) = mpsc::channel(1);
-    (Feed { sender }, Bunches { receiver, ended: false })
+    (Feed { sender }, Bunches { receiver, ended: false, each: None })
 }
 
 impl<T: Counted> Bunches<T> {
+    /// The same bunches, each worked on before it is handed on. The work keeps the number of rows.
+    #[must_use]
+    pub fn each(mut self, work: Box<dyn Fn(&mut T) + Send + Sync>) -> Self {
+        self.each = Some(Each(work));
+        self
+    }
+
     /// The next bunch : [`BUNCH`] rows, fewer at the end, none after it.
     ///
     /// # Errors
@@ -101,8 +119,11 @@ impl<T: Counted> Bunches<T> {
             return Ok(T::default());
         }
         match self.receiver.recv().await {
-            Some(Ok(bunch)) => {
+            Some(Ok(mut bunch)) => {
                 self.ended = bunch.count() < BUNCH;
+                if let Some(Each(work)) = &self.each {
+                    work(&mut bunch);
+                }
                 Ok(bunch)
             }
             Some(Err(thrown)) => {
@@ -127,7 +148,7 @@ impl Bunches {
             // The channel has room for every one of them.
             let _ = sender.try_send(bunch);
         }
-        Self { receiver, ended: false }
+        Self { receiver, ended: false, each: None }
     }
 }
 

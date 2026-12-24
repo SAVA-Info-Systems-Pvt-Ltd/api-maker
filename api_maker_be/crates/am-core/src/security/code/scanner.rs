@@ -12,17 +12,30 @@
 //! What a rule finds is an [`Issue`] : where it is (line, column, the line itself with any secret masked), why it
 //! matters, how to fix it, and, where the fix is one small change of the code, that change ([`Fix`]).
 
-use std::collections::HashMap;
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use am_sandbox::Family;
 
+use super::flow;
 use super::lexer::{Kind, Token};
-use super::reader::{Call, Source, Tail, norm};
+use super::library::Names;
+use super::reader::{Assignment, Call, Chain, Entry, Source, Tail, norm};
 use crate::security::fix_templates;
+use follow::{Part, Ran, Seen};
+
+mod caller_check;
+#[cfg(test)]
+mod caller_check_tests;
+mod follow;
+mod sent;
+
+pub use caller_check::{CallerCheck, Checked};
+pub use follow::Follow;
 
 /// What the code is : what it is called by, and what it can give back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Role {
     /// A custom API : called by API users and persons, what it returns is the answer.
     CustomApi,
@@ -38,6 +51,8 @@ pub enum Role {
 /// A piece of code to scan.
 #[derive(Debug, Clone)]
 pub struct Unit<'a> {
+    /// What the account calls it : `Razorpay Order Status`.
+    pub name: &'a str,
     /// Its code.
     pub code: &'a str,
     /// Its language.
@@ -46,6 +61,10 @@ pub struct Unit<'a> {
     pub role: Role,
     /// Whether it answers without any token (a custom API whose `apiAccessType` is `IS_PUBLIC`).
     pub public: bool,
+    /// Whether only test cases run it (a class which helps them) : no request reaches it.
+    pub tests_only: bool,
+    /// Whether a hook which runs before it decides something by who the person is.
+    pub checked: bool,
 }
 
 /// A users table of a DB token generator : its rows are the accounts of the persons.
@@ -73,6 +92,11 @@ pub struct Context {
     pub users_tables: Vec<UsersTable>,
     /// The tables whose rows belong to persons.
     pub owned_tables: Vec<OwnedTable>,
+    /// The names of what the account has : its tables and their columns, its secrets and their keys, its groups, its
+    /// custom APIs. A text which is one of them names something, and is no secret.
+    pub names: HashSet<String>,
+    /// Whether persons sign in to the account : it has an auth provider.
+    pub has_persons: bool,
 }
 
 /// A change of the code which fixes an issue : `replacement` in the place of the bytes `start..end`.
@@ -121,10 +145,53 @@ pub struct Issue {
     pub fix: Option<Fix>,
     /// Stable across edits which do not touch it : the rule and the line it is on, without its blanks.
     pub fingerprint: String,
+    /// Where the mistake itself is, when it is in a utility class the code calls.
+    pub there: Option<There>,
+    /// The secret the code holds : never told, compared with the others.
+    pub secret: Option<SecretAt>,
+}
+
+/// A secret written in a piece of code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretAt {
+    /// Its value.
+    pub value: String,
+    /// Where its literal starts, in bytes of the code.
+    pub start: usize,
+    /// Where it ends.
+    pub end: usize,
+    /// The key of the secret of the account it moves to : `common.stripeSecretKey`.
+    pub key: String,
+}
+
+/// A place in a utility class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct There {
+    /// The class, by its place in the [`Library`](super::library::Library).
+    pub class: usize,
+    /// The line (from 1).
+    pub line: usize,
+    /// The column (from 1).
+    pub column: usize,
+}
+
+/// What a scan of a piece of code gives.
+#[derive(Debug, Clone, Default)]
+pub struct Scanned {
+    /// What the rules found.
+    pub issues: Vec<Issue>,
+    /// The methods of utility classes which get what the caller sent and could not be read (`Wallets.give`).
+    pub not_followed: Vec<String>,
+    /// Whether the code decides something by who the person is.
+    pub checks_person: bool,
+    /// The utility classes the code speaks of, by their places in the library.
+    pub speaks_of: Vec<usize>,
+    /// How a custom API which asks for no token checks who calls it.
+    pub caller_check: CallerCheck,
 }
 
 /// The kinds of findings of the code, for the report and the page.
-pub const RULES: [&str; 20] = [
+pub const RULES: [&str; 21] = [
     "CODE_HARDCODED_SECRET",
     "CODE_SECRET_RETURNED",
     "CODE_TOKEN_ECHOED",
@@ -133,6 +200,7 @@ pub const RULES: [&str; 20] = [
     "CODE_CALLER_CONTROLS_FILTER",
     "CODE_OWNED_ROWS_UNSCOPED",
     "CODE_ID_FROM_REQUEST",
+    "CODE_OWNER_FROM_REQUEST",
     "CODE_MASS_ASSIGNMENT",
     "CODE_ERROR_DETAILS_RETURNED",
     "CODE_SQL_INJECTION",
@@ -148,7 +216,66 @@ pub const RULES: [&str; 20] = [
 ];
 
 /// The parts of the request whose values the caller chooses.
-const REQUEST_INPUTS: [&str; 5] = ["body", "query", "params", "headers", "files"];
+const REQUEST_INPUTS: [&str; 6] = ["body", "query", "params", "headers", "files", "rawbody"];
+/// What stands for a value which is made of what the caller sent : `g.req.*made`.
+const MADE: &str = "*made";
+/// What stands for a value which depends on what the caller sent, and holds no text of it : a number, one of the values
+/// the code has.
+const CHOSEN: &str = "*chosen";
+/// The endings of `g.sys.db` : its APIs without schema, and the ones which give their whole answer.
+const PARTS_OF_DB: [&str; 2] = ["gen", "full"];
+/// Names which say whose a row is, as [`norm`] has them. The owner columns of the account come on top.
+const OWNER_NAMES: [&str; 15] = [
+    "userid",
+    "ownerid",
+    "owner",
+    "customerid",
+    "accountid",
+    "memberid",
+    "clientid",
+    "authorid",
+    "employeeid",
+    "sellerid",
+    "buyerid",
+    "tenantid",
+    "createdbyid",
+    "personid",
+    "uid",
+];
+/// The words which ask something : what follows decides which way the code goes on.
+const ASKS: [&str; 9] = ["if", "elif", "elseif", "unless", "guard", "when", "switch", "match", "while"];
+/// The functions which stop the code when what they are given does not hold.
+const DEMANDS: [&str; 6] = ["require", "check", "assert", "ensure", "abortunless", "assertthat"];
+/// The operators which compare two values.
+const COMPARES: [&str; 8] = ["===", "!==", "==", "!=", "<", ">", "<=", ">="];
+/// The methods which compare a value, or look for it.
+const COMPARING: [&str; 17] = [
+    "equals",
+    "equalsignorecase",
+    "includes",
+    "contains",
+    "containskey",
+    "containsany",
+    "some",
+    "any",
+    "every",
+    "indexof",
+    "has",
+    "inarray",
+    "in",
+    "eq",
+    "ne",
+    "matches",
+    "startswith",
+];
+/// Words of the names which say what a person may do.
+const RIGHTS: [&str; 9] = ["admin", "role", "group", "permission", "staff", "super", "scope", "access", "manager"];
+/// What stands for nothing.
+const NOTHING: [&str; 7] = ["null", "undefined", "None", "nil", "NULL", "Null", "\"\""];
+/// Why an issue weighs less.
+const CHECKS_THE_PERSON: &str = "The code decides something by who the person is (g.req.auth) : look whether it refuses everybody else before this call.";
+/// Why an issue weighs less.
+const READS_THE_PERSON: &str = "The code reads who the person is (g.req.auth), but never compares it with this value.";
 /// The methods of `g.sys.db` which read rows.
 const READS: [&str; 9] = [
     "getall",
@@ -221,6 +348,81 @@ const NOT_A_SECRET: [&str; 18] = [
     "minlength",
     "maxlength",
 ];
+/// What can stand after the word which says that a name holds a secret : `API_KEY_PROD`, `password2`, `tokenValue`.
+const AFTER_A_SECRET_WORD: [&str; 32] = [
+    "production",
+    "prod",
+    "live",
+    "development",
+    "dev",
+    "testing",
+    "test",
+    "staging",
+    "stage",
+    "sandbox",
+    "local",
+    "demo",
+    "uat",
+    "qa",
+    "default",
+    "value",
+    "string",
+    "str",
+    "text",
+    "plain",
+    "raw",
+    "hex",
+    "base64",
+    "b64",
+    "encoded",
+    "old",
+    "new",
+    "current",
+    "primary",
+    "secondary",
+    "backup",
+    "v",
+];
+/// Words a setting of a library takes where a name says « token », « key » or « credentials » : how something works, no
+/// secret. A password can be any of them.
+const SAYS_HOW: [&str; 34] = [
+    "access_token",
+    "accesstoken",
+    "apikey",
+    "api_key",
+    "authorization",
+    "authorization_code",
+    "basic",
+    "bearer",
+    "boolean",
+    "client_credentials",
+    "client_secret_basic",
+    "client_secret_post",
+    "cookie",
+    "digest",
+    "disabled",
+    "enabled",
+    "header",
+    "id_token",
+    "include",
+    "internal",
+    "number",
+    "object",
+    "objectid",
+    "optional",
+    "private",
+    "public",
+    "refresh_token",
+    "required",
+    "same-origin",
+    "session",
+    "string",
+    "undefined",
+    "varchar",
+    "x-api-key",
+];
+/// The functions of `child_process` which run a program of the machine.
+const RUNS_A_PROGRAM: [&str; 7] = ["exec", "execsync", "spawn", "spawnsync", "execfile", "execfilesync", "fork"];
 /// Words which say a value is a security one : the random number or the hash of it matters.
 const SECURITY_WORDS: [&str; 14] = [
     "token",
@@ -239,36 +441,74 @@ const SECURITY_WORDS: [&str; 14] = [
     "passcode",
 ];
 
-/// The issues of a piece of code.
+/// The issues of a piece of code, read alone. The code of an account is read with its utility classes ([`Follow::scan`]).
 #[must_use]
 pub fn scan(unit: &Unit<'_>, context: &Context) -> Vec<Issue> {
-    let source = Source::read(unit.code, unit.family);
-    let calls = source.calls();
-    let mut scanning = Scanning {
-        unit,
-        context,
-        source: &source,
-        tainted: Vec::new(),
-        calls,
-        constants: HashMap::new(),
-        issues: Vec::new(),
+    scan_all(unit, context, None, None).issues
+}
+
+impl Follow<'_> {
+    /// The issues of a piece of code of the account, the ones in the utility classes it calls too.
+    #[must_use]
+    pub fn scan(&self, unit: &Unit<'_>) -> Scanned {
+        scan_all(unit, self.context(), Some(self), None)
+    }
+
+    /// The issues of the code of a utility class itself.
+    #[must_use]
+    pub fn scan_class(&self, class: usize, tests_only: bool) -> Scanned {
+        let of = &self.library().classes[class];
+        let unit = Unit {
+            name: of.name,
+            code: of.source.code,
+            family: of.source.family,
+            role: Role::Internal,
+            public: false,
+            tests_only,
+            checked: false,
+        };
+        scan_all(&unit, self.context(), Some(self), Some(class))
+    }
+}
+
+fn scan_all(unit: &Unit<'_>, context: &Context, follow: Option<&Follow<'_>>, class: Option<usize>) -> Scanned {
+    let library = follow.map(Follow::library);
+    let source = match (library, class) {
+        (Some(library), Some(class)) => library.classes[class].source.clone(),
+        _ => Source::read(unit.code, unit.family),
     };
-    scanning.tainted = scanning.tainted_names();
-    scanning.constants = scanning.constants();
-    scanning.secrets();
-    scanning.returned();
-    scanning.logs();
-    scanning.users_tables();
-    scanning.caller_filters();
-    scanning.owned_rows();
-    scanning.mass_assignment();
-    scanning.injection();
-    scanning.commands_and_eval();
-    scanning.outside_reach();
-    scanning.tls();
-    scanning.weak_crypto();
-    scanning.hooks();
-    let mut issues = scanning.issues;
+    let names = match (library, class) {
+        (Some(library), Some(class)) => library.names_of_class(class).clone(),
+        (Some(library), None) => library.names_of(&source, None),
+        _ => Names::default(),
+    };
+    let speaks_of = library.map(|library| library.spoken_of(&source)).unwrap_or_default();
+    let within = 0..source.tokens.len();
+    let constants = source.constants();
+    let seen = Seen { source, constants, input_names: Vec::new(), person_names: Vec::new() };
+    let part = Part {
+        within,
+        class,
+        place: None,
+        names: &names,
+        follow,
+        levels: 0,
+        answers: matches!(unit.role, Role::CustomApi | Role::PostHook),
+        made_with: &[],
+        is_value: false,
+    };
+    let read = follow::read(unit, context, seen, &part, |scanning| {
+        scanning.secrets();
+        scanning.returned();
+        scanning.logs();
+        scanning.of_the_request();
+        scanning.tls();
+        scanning.weak_crypto();
+        scanning.hooks();
+        scanning.told_at_the_calls();
+        (std::mem::take(&mut scanning.issues), scanning.not_followed())
+    });
+    let (mut issues, not_followed) = read.result;
     // One issue per rule and line : the same mistake twice on a line is one fix.
     let mut seen: Vec<(&str, usize)> = Vec::new();
     issues.retain(|issue| {
@@ -289,19 +529,122 @@ pub fn scan(unit: &Unit<'_>, context: &Context) -> Vec<Issue> {
         }
     }
     issues.sort_by_key(|issue| (issue.line, issue.column));
-    issues
+    if unit.tests_only {
+        for issue in &mut issues {
+            issue.severity = "INFO";
+            issue.evidence.push(("Runs".to_owned(), "In test cases only : no request reaches this code.".to_owned()));
+        }
+    }
+    let caller_check = read.gives.caller_check;
+    Scanned { issues, not_followed, checks_person: read.gives.checks_person, speaks_of, caller_check }
 }
 
+/// A part of a code being read : all of a piece of code, or a method of a utility class as the code which calls it.
 struct Scanning<'s> {
     unit: &'s Unit<'s>,
     context: &'s Context,
     source: &'s Source<'s>,
-    /// The names which hold what the caller sent.
-    tainted: Vec<String>,
+    part: &'s Part<'s>,
+    seen: &'s Seen<'s>,
+    /// The values the part gives to names and to paths.
+    assignments: Vec<Assignment>,
     calls: Vec<Call>,
+    /// The calls of methods of utility classes, followed.
+    ran: Vec<Ran>,
+    /// The names which hold something of what the caller sent.
+    tainted: Vec<String>,
+    /// The names which hold what the caller sent as it is, read from a text : `find = JSON.parse(g.req.query.find)`.
+    as_it_is: Vec<String>,
+    /// The names which hold the person, or an object with the person in it.
+    person: Vec<String>,
+    /// The parts of the request the code puts the person into : `g.req.query.find.owner_id`.
+    scoped: Vec<Vec<String>>,
+    /// Whether the code reads who the person is, and whether it decides something by it.
+    reads_person: bool,
+    checks_person: bool,
+    programs: Programs,
+    /// Where the code holds secrets, and what a report shows in their place.
+    hidden: OnceCell<Vec<(Range<usize>, String)>>,
     /// The names given a text which never changes (`USERS = 'erp_users'`), with that text.
-    constants: HashMap<String, String>,
+    constants: &'s HashMap<String, String>,
     issues: Vec<Issue>,
+}
+
+impl Issue {
+    /// Takes one step off its severity, and says why.
+    fn weighs_less(&mut self, why: &str) {
+        self.severity = match self.severity {
+            "CRITICAL" => "HIGH",
+            "HIGH" => "MEDIUM",
+            "MEDIUM" => "LOW",
+            other => other,
+        };
+        self.evidence.push(("Weighs less".to_owned(), why.to_owned()));
+    }
+}
+
+impl<'s> Scanning<'s> {
+    fn of(unit: &'s Unit<'s>, context: &'s Context, seen: &'s Seen<'s>, part: &'s Part<'s>) -> Self {
+        let source = &seen.source;
+        let mut scanning = Self {
+            unit,
+            context,
+            source,
+            part,
+            seen,
+            assignments: {
+                let mut assignments = source.assignments_in(&part.within);
+                assignments.extend(source.handed_on_in(&part.within));
+                assignments
+            },
+            calls: source.calls_in(&part.within),
+            ran: Vec::new(),
+            tainted: Vec::new(),
+            as_it_is: Vec::new(),
+            person: Vec::new(),
+            scoped: Vec::new(),
+            reads_person: false,
+            checks_person: false,
+            programs: Programs::of(source),
+            hidden: OnceCell::new(),
+            constants: &seen.constants,
+            issues: Vec::new(),
+        };
+        scanning.know_the_names();
+        scanning
+    }
+
+    /// Works out what the names of the code hold. Again once the calls of utility classes are followed : what they give
+    /// counts.
+    fn know_the_names(&mut self) {
+        self.tainted = self.tainted_names();
+        self.as_it_is = self.names_as_it_is();
+        (self.person, self.scoped) = self.person_names();
+    }
+
+    /// Gets the code ready for its rules, once its calls are followed.
+    fn prepare(&mut self) {
+        if !self.ran.is_empty() {
+            self.know_the_names();
+        }
+        self.checks_person = self.unit.checked || self.decides_by_the_person();
+        self.reads_person = self.checks_person
+            || !self.person.is_empty()
+            || self.ran.iter().any(|ran| ran.followed.gives.reads_person)
+            || self.source.mentions(&self.part.within, &[self.root(), "req", "auth"]);
+    }
+
+    /// The rules which ask what becomes of the request : in a code, and in the methods of utility classes it calls.
+    fn of_the_request(&mut self) {
+        self.users_tables();
+        self.caller_filters();
+        self.owned_rows();
+        self.mass_assignment();
+        self.injection();
+        self.commands_and_eval();
+        self.outside_reach();
+        self.owner_from_request();
+    }
 }
 
 impl Scanning<'_> {
@@ -316,8 +659,16 @@ impl Scanning<'_> {
     /// Whether a range reads what the caller sent : a part of the request, or a name which holds one.
     fn reads_input(&self, range: &Range<usize>, names: &[String]) -> bool {
         let root = self.root();
-        REQUEST_INPUTS.iter().any(|input| self.source.mentions(range, &[root, "req", input]))
+        let is_input = |path: &[String]| {
+            path.len() >= 3
+                && path[0] == root
+                && path[1] == "req"
+                && ([MADE, CHOSEN].contains(&path[2].as_str()) || REQUEST_INPUTS.contains(&path[2].as_str()))
+        };
+        self.source.chains_in(range).iter().any(|chain| is_input(&chain.path))
+            || self.source.chains_in_strings(range).iter().any(|path| is_input(path))
             || self.source.names_any(range, names)
+            || self.ran.iter().any(|ran| range.contains(&ran.tokens.start) && ran.gives_input())
     }
 
     /// Whether a range reads what the caller sent.
@@ -327,17 +678,13 @@ impl Scanning<'_> {
 
     /// The names which hold what the caller sent, through assignments, loops and the parameters of functions.
     fn tainted_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
+        let mut names = self.seen.input_names.clone();
         for _ in 0..3 {
-            for assignment in self.source.assignments() {
-                let name = assignment.name.clone().or_else(|| {
-                    assignment.chain.as_ref().filter(|chain| chain.path.len() == 1).map(|chain| chain.path[0].clone())
-                });
-                if let Some(name) = name
-                    && !names.contains(&name)
-                    && self.reads_input(&assignment.value, &names)
-                {
-                    names.push(name);
+            let before = names.len();
+            for assignment in &self.assignments {
+                let given = self.source.names_given(assignment);
+                if given.iter().any(|name| !names.contains(name)) && self.reads_input(&assignment.value, &names) {
+                    names.extend(given.into_iter().filter(|name| !names.contains(name)).collect::<Vec<_>>());
                 }
             }
             for call in &self.calls {
@@ -351,52 +698,110 @@ impl Scanning<'_> {
                     }
                 }
             }
+            if names.len() == before {
+                break;
+            }
         }
         names
     }
 
-    /// The names given a literal text and nothing else : the constants of the code.
-    fn constants(&self) -> HashMap<String, String> {
-        let mut found = HashMap::new();
-        for assignment in self.source.assignments() {
-            let name = assignment.name.clone().or_else(|| {
-                assignment.chain.as_ref().filter(|chain| chain.path.len() == 1).map(|chain| chain.path[0].clone())
-            });
-            if let (Some(name), Some(text)) = (name, self.source.literal(&assignment.value)) {
-                found.insert(name, text.to_owned());
+    /// The names which hold what the caller sent as it is, after it was read from a text or copied.
+    fn names_as_it_is(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for _ in 0..2 {
+            for assignment in &self.assignments {
+                let given = self.source.names_given(assignment);
+                if let [name] = given.as_slice()
+                    && !names.contains(name)
+                    && self.is_as_it_is(&assignment.value, &names)
+                {
+                    names.push(name.clone());
+                }
             }
         }
-        found
+        names
     }
 
-    /// The texts a range names : its literals, and the constants it names.
+    /// The texts a range names : its literals, and the constants it names, the ones of the utility classes too.
     fn texts_in(&self, range: &Range<usize>) -> Vec<String> {
+        let library = self.part.follow.map(Follow::library);
         let mut texts = Vec::new();
         for at in range.clone() {
             let token = &self.source.tokens[at];
             if token.is_literal() {
                 texts.push(token.value.clone());
-            } else if token.kind == Kind::Ident
-                && let Some(text) = self.constants.get(&norm(&token.text))
-            {
-                texts.push(text.clone());
+                continue;
+            }
+            if token.kind != Kind::Ident {
+                continue;
+            }
+            // `Tables.WALLETS`, or `WALLETS` alone.
+            let holder = at
+                .checked_sub(2)
+                .filter(|_| super::reader::is_link(&self.source.tokens[at - 1]))
+                .map(|before| self.source.tokens[before].text.as_str());
+            let of_class = library.and_then(|library| library.constant(self.part.names, holder, &token.text));
+            if let Some(text) = of_class.or_else(|| self.constants.get(&norm(&token.text)).map(String::as_str)) {
+                texts.push(text.to_owned());
             }
         }
         texts
     }
 
-    /// The text of the line of the code a token starts on, cut to a length a page can show.
-    fn line_text(&self, at: usize) -> String {
+    /// The text of the line of the code a token starts on, cut to a length a page can show : as it is written, and as it
+    /// is shown, every secret in it masked. A value which is written with escapes (`'it\'s'`) is masked where it stands.
+    fn line_texts(&self, at: usize) -> (String, String) {
         let token = &self.source.tokens[at.min(self.source.tokens.len().saturating_sub(1))];
         let line = self.source.lines.line(token.start);
         let start = self.source.lines.start_of(line).unwrap_or(0);
         let end = self.source.code[start..].find('\n').map_or(self.source.code.len(), |end| start + end);
-        let text = self.source.code[start..end].trim();
-        if text.chars().count() > 200 {
-            format!("{}…", text.chars().take(200).collect::<String>())
-        } else {
-            text.to_owned()
+        let cut = |text: &str| {
+            let text = text.trim();
+            if text.chars().count() > 200 {
+                format!("{}…", text.chars().take(200).collect::<String>())
+            } else {
+                text.to_owned()
+            }
+        };
+        let written = &self.source.code[start..end];
+        let mut shown = String::with_capacity(written.len());
+        let mut at = start;
+        for (secret, masked) in self.hidden.get_or_init(|| self.secrets_in_the_code()) {
+            if secret.end <= at || secret.start >= end {
+                continue;
+            }
+            shown.push_str(&self.source.code[at..secret.start.max(at)]);
+            shown.push_str(masked);
+            at = secret.end.min(end);
         }
+        shown.push_str(&self.source.code[at..end]);
+        (cut(written), cut(&shown))
+    }
+
+    /// Where the code holds secrets, in the order of the code, each with what is shown in its place.
+    fn secrets_in_the_code(&self) -> Vec<(Range<usize>, String)> {
+        let mut places: Vec<usize> = Vec::new();
+        for Literal { at, named, kind, .. } in self.literals() {
+            if kind == PRIVATE_KEY {
+                places.extend(self.key_data(at));
+            } else if self.is_a_secret(at, named.as_deref(), kind) {
+                places.push(at);
+            }
+        }
+        places.sort_unstable();
+        places.dedup();
+        places
+            .into_iter()
+            .map(|at| {
+                let token = &self.source.tokens[at];
+                let text = &self.source.code[token.start..token.end];
+                let is_quote = |letter: char| matches!(letter, '"' | '\'' | '`');
+                // From its first quote to its last one.
+                let open = text.find(is_quote).map_or(0, |at| at + 1);
+                let close = text.rfind(is_quote).filter(|close| *close >= open).unwrap_or(text.len());
+                (token.start + open..token.start + close, mask(&token.value))
+            })
+            .collect()
     }
 
     /// An issue at the token at `at`.
@@ -415,8 +820,8 @@ impl Scanning<'_> {
         let (line, column) = self.source.lines.place(self.source.code, token.start);
         let end_token = &self.source.tokens[end.saturating_sub(1).max(at).min(self.source.tokens.len() - 1)];
         let end_line = self.source.lines.line(end_token.end.saturating_sub(1).max(token.start));
-        let snippet = self.line_text(at);
-        let normalized: String = snippet.split_whitespace().collect();
+        let (written, snippet) = self.line_texts(at);
+        let normalized: String = written.split_whitespace().collect();
         let fingerprint =
             am_crypto::hash::sha1_hex(format!("{rule}|{normalized}").as_bytes()).chars().take(12).collect();
         self.issues.push(Issue {
@@ -434,6 +839,8 @@ impl Scanning<'_> {
             suggested: None,
             fix: None,
             fingerprint,
+            there: None,
+            secret: None,
         });
         let last = self.issues.len() - 1;
         &mut self.issues[last]
@@ -451,8 +858,12 @@ impl Scanning<'_> {
         }
     }
 
-    fn calls_of_db(&self) -> impl Iterator<Item = &Call> {
-        self.calls.iter().filter(|call| call.on(&["sys", "db"]) || call.on(&["sys", "db", "gen"]) || call.on(&["db"]))
+    /// The calls of the APIs of the tables, by the name of the API : the one with schema for `getAllGen` too.
+    fn calls_of_db(&self) -> impl Iterator<Item = (&Call, &str)> {
+        self.calls.iter().filter_map(|call| {
+            let last = call.path.iter().rev().find(|part| !PARTS_OF_DB.contains(&part.as_str()))?;
+            (last == "db").then(|| (call, call.method.strip_suffix("gen").unwrap_or(&call.method)))
+        })
     }
 
     // ------------------------------------------------------------------------------------------------ secrets
@@ -461,6 +872,9 @@ impl Scanning<'_> {
     /// and texts given to names which hold secrets.
     fn secrets(&mut self) {
         for Literal { at, token, named, kind, severity } in self.literals() {
+            if !self.is_a_secret(at, named.as_deref(), kind) {
+                continue;
+            }
             let masked = mask(&token.value);
             let path = format!("common.{}", named.as_deref().map_or_else(|| "secretKey".to_owned(), secret_key_name));
             let lookup = fix_templates::secret_lookup(self.unit.family, &path);
@@ -479,16 +893,81 @@ impl Scanning<'_> {
                     "Move the value into a secret of the account (Secret Management) and read it with {lookup}. Then rotate it : the value has been in the code, in git and in every copy of it."
                 ),
             );
-            issue.snippet = issue.snippet.replace(&token.value, &masked);
             issue.evidence.push(("Value".to_owned(), masked));
             issue.evidence.push(("Kind".to_owned(), kind.to_owned()));
+            // A key of several lines is moved by hand.
+            if kind != PRIVATE_KEY {
+                issue.secret =
+                    Some(SecretAt { value: token.value.clone(), start: token.start, end: token.end, key: path });
+            }
             issue.suggested = Some(format!("// {language} : the value from the secret, never from the code\n{lookup}"));
         }
     }
 
-    /// The literals which hold a secret.
+    /// The literals which can hold a secret.
     fn literals(&self) -> Vec<Literal> {
         literals_of(&self.source.tokens, &self.calls)
+    }
+
+    /// Whether the literal at `at`, which can hold a secret, holds one. What hides secrets from others ([`hard_coded`])
+    /// takes every one which can ; a report which calls the name of a table a secret is not read a second time.
+    fn is_a_secret(&self, at: usize, named: Option<&str>, kind: &str) -> bool {
+        let token = &self.source.tokens[at];
+        if kind == PRIVATE_KEY {
+            // A regular expression which takes private keys out of a text holds none, nor does a header alone.
+            return !self.key_data(at).is_empty();
+        }
+        let Some(name) = named.filter(|_| kind == A_SECRET) else { return true };
+        let text = token.value.as_str();
+        if self.is_regex(token) || self.context.names.contains(text) || self.is_name_of_a_secret(name, text) {
+            return false;
+        }
+        if ends_as_a_password(name) {
+            return true;
+        }
+        if ends_as_a_secret(name) {
+            return !SAYS_HOW.contains(&text.to_lowercase().as_str());
+        }
+        looks_random(text)
+    }
+
+    /// Whether a token is a regular expression of TypeScript.
+    fn is_regex(&self, token: &Token) -> bool {
+        token.text.starts_with('/')
+    }
+
+    /// Whether a text which is given to a name is the name of a secret of the account : what `getSecret` is asked with.
+    fn is_name_of_a_secret(&self, name: &str, text: &str) -> bool {
+        let name = norm(name);
+        self.constants.get(&name).is_some_and(|constant| constant == text)
+            && self.calls.iter().any(|call| {
+                call.method == "getsecret" && self.source.names_any(&call.all_args(), std::slice::from_ref(&name))
+            })
+    }
+
+    /// The texts which hold the key whose header is at `at` : the one with the header, or the ones which are put together
+    /// with it, a line in each. None for a header alone, and in a regular expression.
+    fn key_data(&self, at: usize) -> Vec<usize> {
+        let tokens = &self.source.tokens;
+        if self.is_regex(&tokens[at]) {
+            return Vec::new();
+        }
+        let own = tokens[at].value.split_once(KEY_HEADER).map_or("", |(_, after)| after);
+        if longest_run_of_base64(own) >= LEAST_KEY_DATA {
+            return vec![at];
+        }
+        let lines: Vec<usize> = (at + 1..tokens.len())
+            .take_while(|at| {
+                let token = &tokens[*at];
+                token.kind != Kind::Ident && token.kind != Kind::Num && !["=", ":", ";"].iter().any(|end| token.is(end))
+            })
+            .filter(|at| tokens[*at].kind == Kind::Str)
+            .collect();
+        let has_key = lines.iter().take(2).any(|at| longest_run_of_base64(&tokens[*at].value) >= LEAST_KEY_DATA);
+        if !has_key {
+            return Vec::new();
+        }
+        lines.into_iter().filter(|at| longest_run_of_base64(&tokens[*at].value) > 0).collect()
     }
 
     // ------------------------------------------------------------------------------------------------ what is returned
@@ -498,26 +977,10 @@ impl Scanning<'_> {
         if !matches!(self.unit.role, Role::CustomApi | Role::PostHook) {
             return;
         }
-        // The names given what a secret holds : `key = await g.sys.system.getSecret(…)`.
-        let mut secret_names: Vec<String> = Vec::new();
-        for assignment in self.source.assignments() {
-            let holds_secret = self
-                .calls
-                .iter()
-                .any(|call| call.method == "getsecret" && assignment.value.contains(&call.tokens.start));
-            let name = assignment.name.clone().or_else(|| {
-                assignment.chain.as_ref().filter(|chain| chain.path.len() == 1).map(|chain| chain.path[0].clone())
-            });
-            if let (true, Some(name)) = (holds_secret, name) {
-                secret_names.push(name);
-            }
-        }
+        let secret_names = self.secret_names();
         let root = self.root().to_owned();
-        for range in self.source.returned() {
-            let gives_secret =
-                self.calls.iter().any(|call| call.method == "getsecret" && range.contains(&call.tokens.start))
-                    || self.source.names_any(&range, &secret_names);
-            if gives_secret {
+        for range in self.returned_values() {
+            if self.holds_a_secret(&range, &secret_names) {
                 self.found(
                     "CODE_SECRET_RETURNED",
                     "CRITICAL",
@@ -577,6 +1040,46 @@ impl Scanning<'_> {
                 );
             }
         }
+    }
+
+    /// The names which hold a secret of the account, or a part of it : `key = await g.sys.system.getSecret(…)`, `token =
+    /// key.token`. A client which was built with it holds none.
+    fn secret_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for _ in 0..3 {
+            let before = names.len();
+            for assignment in &self.assignments {
+                // `const { bucket, secretAccessKey } = await g.sys.system.getSecret('s3')`
+                let keys = assignment.operator.map(|at| self.source.destructured(at)).unwrap_or_default();
+                let is_of_a_setting =
+                    |name: &String| keys.iter().any(|(key, local)| norm(local) == *name && is_a_setting(key));
+                let mut given = self.source.names_given(assignment);
+                given.retain(|name| !is_of_a_setting(name));
+                if given.iter().any(|name| !names.contains(name)) && self.holds_a_secret(&assignment.value, &names) {
+                    names.extend(given.into_iter().filter(|name| !names.contains(name)).collect::<Vec<_>>());
+                }
+            }
+            if names.len() == before {
+                break;
+            }
+        }
+        names
+    }
+
+    /// Whether a value holds a secret of the account : one the code asks for, or one a method of a utility class gives.
+    fn holds_a_secret(&self, range: &Range<usize>, names: &[String]) -> bool {
+        let is_origin = |chain: &Chain| {
+            let of_a_setting = match &chain.tail {
+                Tail::Call { args, .. } => args
+                    .first()
+                    .and_then(|path| self.source.literal(path))
+                    .is_some_and(|path| is_a_setting(last_key(path))),
+                _ => false,
+            };
+            (gives_a_secret(chain) && !of_a_setting)
+                || self.ran.iter().any(|ran| ran.tokens.start == chain.tokens.start && ran.followed.gives.secret)
+        };
+        flow::holds(self.source, range, names, &is_origin, &is_a_setting)
     }
 
     /// Secrets, tokens and passwords written to the logs.
@@ -641,7 +1144,12 @@ impl Scanning<'_> {
             return;
         }
         let mut found = Vec::new();
-        for call in self.calls_of_db().filter(|call| READS.contains(&call.method.as_str())) {
+        for (call, _) in self.calls_of_db().filter(|(_, method)| READS.contains(method)) {
+            // In a method of a utility class : only when the rows are the answer of the API which calls it. The class
+            // itself is told once, by its own scan.
+            if self.part.place.is_some() && !(self.part.answers && self.is_given_back(call.tokens.start)) {
+                continue;
+            }
             let Some(users) = self.names_table(call, &self.context.users_tables, |users| &users.table) else {
                 continue;
             };
@@ -651,7 +1159,7 @@ impl Scanning<'_> {
                 None => true,
                 Some(listed) => listed.split([',', ' ']).any(|column| column.trim() == users.password_column),
             };
-            if leaks {
+            if leaks && !self.takes_out(&users.password_column) {
                 found.push((call.clone(), users.clone(), select.is_some()));
             }
         }
@@ -679,6 +1187,45 @@ impl Scanning<'_> {
             issue.evidence.push(("Password column".to_owned(), password));
             issue.fix = fix;
         }
+    }
+
+    /// Whether the code takes a column out of the rows it read : `delete user.password`, `unset($user['password'])`,
+    /// `user.pop('password')`, `const { password, ...safe } = user`, `user.password = undefined`.
+    fn takes_out(&self, column: &str) -> bool {
+        const TAKES_OUT: [&str; 5] = ["unset", "pop", "remove", "delete", "omit"];
+        let column = norm(column);
+        let names_it = |range: &Range<usize>| {
+            range.clone().any(|at| {
+                let token = &self.source.tokens[at];
+                (token.kind == Kind::Ident && norm(&token.text) == column)
+                    || (token.is_literal() && norm(&token.value) == column)
+            })
+        };
+        let tokens = &self.source.tokens;
+        // The pattern of a declaration or of a parameter, with the rest under a name of its own :
+        // `const { password, ...safe } = user`, `users.map(({ password, ...user }) => user)`.
+        let leaves_it_out_of_the_rest = |rest: usize| {
+            let Some(open) = (0..rest).rev().find(|at| tokens[*at].depth < tokens[rest].depth) else { return false };
+            let after = self.source.significant(self.source.closing(open) + 1);
+            let is_a_pattern = self.source.at(after).is_some_and(|token| {
+                token.is("=")
+                    || (token.is(")") && self.source.at(after + 1).is_some_and(|next| next.is("=>") || next.is(":")))
+            });
+            is_a_pattern && tokens[open].is("{") && names_it(&(open + 1..rest))
+        };
+        let is_nothing = |value: &Range<usize>| {
+            let value = self.source.skip_casts(value);
+            value.len() == 1 && ["undefined", "null"].iter().any(|word| tokens[value.start].is_name(word))
+        };
+        self.calls.iter().any(|call| TAKES_OUT.contains(&call.method.as_str()) && names_it(&call.all_args()))
+            || self.part.within.clone().any(|at| {
+                (tokens[at].is_name("delete") && names_it(&(at + 1..self.source.statement_end(at))))
+                    || (tokens[at].is("...") && leaves_it_out_of_the_rest(at))
+            })
+            || self.assignments.iter().any(|assignment| {
+                let path = assignment.chain.as_ref().map(|chain| chain.path.as_slice()).unwrap_or_default();
+                path.len() > 1 && path.last() == Some(&column) && is_nothing(&assignment.value)
+            })
     }
 
     /// The tokens of a call with what is chained on it : up to the end of its statement.
@@ -744,7 +1291,7 @@ impl Scanning<'_> {
     fn caller_filters(&mut self) {
         let root = self.root().to_owned();
         let mut found = Vec::new();
-        for call in self.calls_of_db() {
+        for (call, _) in self.calls_of_db() {
             let range = self.call_with_builders(call);
             // The whole query from the request.
             let whole = call.args.first().is_some_and(|first| {
@@ -763,7 +1310,8 @@ impl Scanning<'_> {
             let filter = ["find", "queryparams"]
                 .iter()
                 .find_map(|key| self.value_of_key(&range, key).filter(|value| self.is_request_value(value)));
-            if whole || filter.is_some() {
+            // What the code put the person into is no filter of the caller alone : `g.req.query.find.owner_id = me`.
+            if (whole || filter.is_some()) && !self.is_about_the_person(&range) {
                 found.push((call.clone(), whole));
             }
         }
@@ -800,23 +1348,54 @@ impl Scanning<'_> {
             if next.is(":") || next.is("=") || next.is("=>") {
                 return Some(self.source.value_after(at + 1));
             }
+            // `{ find, select }` : the value has the name of its key.
+            let is_short = token.kind == Kind::Ident
+                && (next.is(",") || next.is("}") || next.kind == Kind::Newline)
+                && self.is_in_braces(at);
+            if is_short {
+                return Some(at..at + 1);
+            }
         }
         None
     }
 
+    /// Whether the name at `at` stands alone between the commas of an object.
+    fn is_in_braces(&self, at: usize) -> bool {
+        let tokens = &self.source.tokens;
+        let before = self.source.significant_before(at).map(|before| &tokens[before]);
+        let after = self.source.at(self.source.significant(at + 1));
+        let depth = tokens[at].depth;
+        let opener = (0..at).rev().find(|index| tokens[*index].depth < depth).map(|index| &tokens[index]);
+        before.is_some_and(|before| before.is("{") || before.is(","))
+            && after.is_some_and(|after| after.is("}") || after.is(","))
+            && opener.is_some_and(|opener| opener.is("{"))
+    }
+
     /// Whether a value is a part of the request as it is, or the text of one read as JSON (`JSON.parse(g.req.query.find)`).
     fn is_request_value(&self, value: &Range<usize>) -> bool {
+        self.is_as_it_is(value, &self.as_it_is)
+    }
+
+    /// Whether a value is what the caller sent as it is, by the names which hold that.
+    fn is_as_it_is(&self, value: &Range<usize>, names: &[String]) -> bool {
         let root = self.root();
         let value = self.source.skip_casts(value);
+        // `{ ...g.req.body.find }` : a copy.
+        if let Some([Entry { key: None, value }]) = self.source.entries(&value).as_deref() {
+            return self.is_as_it_is(value, names);
+        }
+        // What a method of a utility class gives : `find: Filters.of(g)`.
+        let is_given = |ran: &Ran| ran.tokens.start == value.start && ran.tokens.end >= value.end;
+        if self.ran.iter().any(|ran| is_given(ran) && ran.gives_a_part_of_the_request()) {
+            return true;
+        }
         let Some(chain) = self.source.chain_at(value.start) else { return false };
         let of_request = |path: &[String]| {
             path.len() >= 3 && path[0] == root && path[1] == "req" && REQUEST_INPUTS.contains(&path[2].as_str())
         };
         match &chain.tail {
-            Tail::Path => {
-                of_request(&chain.path)
-                    || self.tainted.contains(chain.path.first().unwrap_or(&String::new())) && chain.path.len() == 1
-            }
+            // A name alone, whole : one row out of it, or a text of it, is something else.
+            Tail::Path => of_request(&chain.path) || (chain.path.len() == 1 && names.contains(&chain.path[0])),
             Tail::Call { method, args, .. } => {
                 ["parse", "loads", "jsondecode", "decode", "deserialize", "unmarshal", "fromjson", "readtree"]
                     .contains(&method.as_str())
@@ -832,21 +1411,18 @@ impl Scanning<'_> {
         if self.unit.role != Role::CustomApi {
             return;
         }
-        let root = self.root().to_owned();
-        let reads_person = self.source.mentions(&(0..self.source.tokens.len()), &[&root, "req", "auth"]);
+        let reads_person = self.reads_person;
         let mut found = Vec::new();
-        for call in self.calls_of_db() {
-            let method = call.method.as_str();
+        for (call, method) in self.calls_of_db() {
             if !(READS.contains(&method) || WRITES.contains(&method)) {
                 continue;
             }
             let range = self.call_with_builders(call);
-            let person_filter = self.source.mentions(&range, &[&root, "req", "auth"])
-                || self.source.names_any(&range, &self.person_names());
+            let person_filter = self.is_about_the_person(&range);
             if let Some(owned) = self.names_table(call, &self.context.owned_tables, |owned| &owned.table)
                 && !person_filter
             {
-                found.push((call.clone(), Some(owned.clone())));
+                found.push((call.clone(), WRITES.contains(&method), Some(owned.clone())));
                 continue;
             }
             // An id the caller sends, and nothing in the code knows who the caller is.
@@ -855,14 +1431,14 @@ impl Scanning<'_> {
                     .value_of_key(&range, "id")
                     .map_or_else(|| self.tainted(&call.all_args()), |id| self.tainted(&id));
             if id_from_request && !reads_person {
-                found.push((call.clone(), None));
+                found.push((call.clone(), WRITES.contains(&method), None));
             }
         }
-        for (call, owned) in found {
-            let writes = WRITES.contains(&call.method.as_str());
+        for (call, writes, owned) in found {
             match owned {
                 Some(owned) => {
                     let severity = self.worse_when_public("HIGH");
+                    let checks_person = self.checks_person;
                     let issue = self.found(
                         "CODE_OWNED_ROWS_UNSCOPED",
                         severity,
@@ -886,6 +1462,9 @@ impl Scanning<'_> {
                     );
                     issue.evidence.push(("Table".to_owned(), owned.table.clone()));
                     issue.evidence.push(("Owner column".to_owned(), owned.owner_column));
+                    if checks_person {
+                        issue.weighs_less(CHECKS_THE_PERSON);
+                    }
                 }
                 None => {
                     let severity = self.worse_when_public(if writes { "HIGH" } else { "MEDIUM" });
@@ -903,19 +1482,190 @@ impl Scanning<'_> {
         }
     }
 
-    /// The names which hold the person : `me = g.req.auth.authAMDB._id`.
-    fn person_names(&self) -> Vec<String> {
+    /// The names which hold the person, or an object with the person in it (`me = g.req.auth.authAMDB._id`, `find = {
+    /// user_id: me }`, `find.user_id = me`), and the parts of the request the code puts the person into.
+    fn person_names(&self) -> (Vec<String>, Vec<Vec<String>>) {
         let root = self.root();
-        self.source
-            .assignments()
-            .into_iter()
-            .filter(|assignment| self.source.mentions(&assignment.value, &[root, "req", "auth"]))
-            .filter_map(|assignment| {
-                assignment.name.or_else(|| {
-                    assignment.chain.filter(|chain| chain.path.len() == 1).map(|chain| chain.path[0].clone())
-                })
+        let mut names = self.seen.person_names.clone();
+        let mut scoped: Vec<Vec<String>> = Vec::new();
+        for _ in 0..3 {
+            let before = names.len();
+            for assignment in &self.assignments {
+                if !self.is_about(&assignment.value, &names, &scoped) {
+                    continue;
+                }
+                let mut given = self.source.names_given(assignment);
+                if let Some(chain) = assignment.chain.as_ref().filter(|chain| given.is_empty() && chain.path.len() > 1)
+                {
+                    if chain.path[0] == root {
+                        scoped.push(chain.path.clone());
+                    }
+                    // `find.user_id = me` : the object holds the person now.
+                    given.extend(chain.written.first().map(|name| norm(name)).filter(|name| name != root));
+                }
+                names.extend(given.into_iter().filter(|name| !names.contains(name)).collect::<Vec<_>>());
+            }
+            if names.len() == before {
+                break;
+            }
+        }
+        (names, scoped)
+    }
+
+    /// Whether a range holds the person : a part of `g.req.auth`, a name or an object which holds one, what a method of
+    /// a utility class gives.
+    fn is_about_the_person(&self, range: &Range<usize>) -> bool {
+        self.is_about(range, &self.person, &self.scoped)
+    }
+
+    fn is_about(&self, range: &Range<usize>, names: &[String], scoped: &[Vec<String>]) -> bool {
+        self.source.mentions(range, &[self.root(), "req", "auth"])
+            || self.source.names_any(range, names)
+            || self.ran.iter().any(|ran| range.contains(&ran.tokens.start) && ran.gives_person())
+            || (!scoped.is_empty()
+                && self
+                    .source
+                    .chains_in(range)
+                    .iter()
+                    .any(|chain| chain.path.len() > 2 && scoped.iter().any(|path| path.starts_with(&chain.path))))
+    }
+
+    /// Whether the code decides something by who the person is : a condition which compares a value of `g.req.auth`, or
+    /// asks for its role. Only whether there is a person (`if (!me)`) decides nothing about whose rows are reached.
+    fn decides_by_the_person(&self) -> bool {
+        self.ran.iter().any(|ran| ran.followed.gives.checks_person)
+            || self.part.within.clone().any(|at| {
+                ASKS.iter().any(|word| self.source.tokens[at].is_name(word))
+                    && self.source.condition_after(at).is_some_and(|condition| self.asks_for_the_person(&condition))
             })
-            .collect()
+            || self.calls.iter().any(|call| {
+                call.path.is_empty()
+                    && DEMANDS.contains(&call.method.as_str())
+                    && self.asks_for_the_person(&call.all_args())
+            })
+    }
+
+    /// Whether a condition asks who the person is, and not only whether there is one.
+    fn asks_for_the_person(&self, condition: &Range<usize>) -> bool {
+        // `if (!AccessUtils.isAdmin(g))`
+        let asks_a_class =
+            self.ran.iter().any(|ran| condition.contains(&ran.tokens.start) && ran.followed.gives.reads_person);
+        if asks_a_class {
+            return true;
+        }
+        if !self.is_about_the_person(condition) {
+            return false;
+        }
+        condition.clone().any(|at| {
+            let token = &self.source.tokens[at];
+            if token.kind == Kind::Ident {
+                let name = norm(&token.text);
+                return COMPARING.contains(&name.as_str()) || RIGHTS.iter().any(|word| name.contains(word));
+            }
+            let is_nothing = |at: usize| {
+                self.source.at(at).is_some_and(|token| {
+                    NOTHING.contains(&token.text.as_str()) || (token.is_literal() && token.value.is_empty())
+                })
+            };
+            token.kind == Kind::Punct
+                && COMPARES.contains(&token.text.as_str())
+                && !is_nothing(at + 1)
+                && !at.checked_sub(1).is_some_and(is_nothing)
+        })
+    }
+
+    /// Whose the rows are, chosen by the caller : `find: { userId: g.req.body.userId }`, and nothing in the code compares
+    /// it with the person of the token.
+    fn owner_from_request(&mut self) {
+        if self.unit.role != Role::CustomApi || !self.context.has_persons || self.checks_person {
+            return;
+        }
+        let mut found = Vec::new();
+        for (call, method) in self.calls_of_db() {
+            let writes = WRITES.contains(&method);
+            if !(writes || READS.contains(&method)) {
+                continue;
+            }
+            // Another rule tells the same at the same call : one fix.
+            let line = self.source.line_of(call.tokens.start);
+            let is_told = self.issues.iter().any(|issue| {
+                issue.line == line
+                    && ["CODE_OWNED_ROWS_UNSCOPED", "CODE_CALLER_CONTROLS_FILTER", "CODE_ID_FROM_REQUEST"]
+                        .contains(&issue.rule)
+            });
+            let range = self.call_with_builders(call);
+            if is_told || self.is_about_the_person(&range) {
+                continue;
+            }
+            if let Some(name) = self.owner_of_the_request(&range) {
+                found.push((call.tokens.clone(), writes, name));
+            }
+        }
+        for (tokens, writes, name) in found {
+            let severity = self.worse_when_public(if writes { "HIGH" } else { "MEDIUM" });
+            let reads_person = self.reads_person;
+            let issue = self.found(
+                "CODE_OWNER_FROM_REQUEST",
+                severity,
+                tokens.start,
+                tokens.end,
+                format!("The caller says whose rows the code {}", if writes { "writes" } else { "reads" }),
+                format!(
+                    "\"{name}\" says whose a row is, and its value comes from the request. Nothing in the code compares it with the person of the token (g.req.auth) : a caller sends the id of somebody else, and {} in their name.",
+                    if writes { "writes" } else { "reads" }
+                ),
+                format!(
+                    "Take the person from the token (g.req.auth.<identity>.<id>), never from the request. When some persons may act for others, compare \"{name}\" with the person or with its role first, and refuse everybody else."
+                ),
+            );
+            issue.evidence.push(("Owner".to_owned(), name));
+            if reads_person {
+                issue.weighs_less(READS_THE_PERSON);
+            }
+        }
+    }
+
+    /// The name of an owner a range takes from the request, as written : `userId` of `userId: g.req.body.id`, of `id:
+    /// g.req.body.userId`, of `{ userId }`.
+    fn owner_of_the_request(&self, range: &Range<usize>) -> Option<String> {
+        let root = self.root();
+        let is_owner = |name: &str| {
+            let name = norm(name);
+            OWNER_NAMES.contains(&name.as_str())
+                || self.context.owned_tables.iter().any(|owned| norm(&owned.owner_column) == name)
+        };
+        // A part of the request with such a name, wherever it goes.
+        let of_request = self.source.chains_in(range).into_iter().find_map(|chain| {
+            let is_input = chain.path.len() >= 4
+                && chain.path[0] == root
+                && chain.path[1] == "req"
+                && ["body", "query", "params"].contains(&chain.path[2].as_str());
+            let last = chain.path.last().filter(|last| is_input && is_owner(last))?;
+            Some(chain.written.last().filter(|written| norm(written) == *last).unwrap_or(last).clone())
+        });
+        of_request.or_else(|| {
+            range.clone().find_map(|at| {
+                let token = &self.source.tokens[at];
+                let name = match token.kind {
+                    Kind::Ident => &token.text,
+                    Kind::Str if token.is_literal() => &token.value,
+                    _ => return None,
+                };
+                if !is_owner(name) {
+                    return None;
+                }
+                let next = self.source.at(at + 1)?;
+                let is_key = [":", "="].iter().any(|sign| next.is(sign));
+                let value = if is_key {
+                    self.source.value_after(at + 1)
+                } else if self.is_in_braces(at) {
+                    at..at + 1
+                } else {
+                    return None;
+                };
+                self.tainted(&value).then(|| name.clone())
+            })
+        })
     }
 
     /// The body of the request written as it is : every column the caller names is written.
@@ -925,25 +1675,38 @@ impl Scanning<'_> {
         }
         let root = self.root().to_owned();
         let mut found = Vec::new();
-        for call in self.calls_of_db().filter(|call| {
-            ["savesingleormultiple", "mastersave", "updatebyid", "replacebyid", "updatemany"]
-                .contains(&call.method.as_str())
+        for (call, _) in self.calls_of_db().filter(|(_, method)| {
+            ["savesingleormultiple", "mastersave", "updatebyid", "replacebyid", "updatemany"].contains(method)
         }) {
             let range = self.call_with_builders(call);
+            let is_body = |path: &[String]| path.len() == 3 && path[0] == root && path[1] == "req" && path[2] == "body";
+            // A method given `{ ...g.req.body, at: … }` : its parameter holds every column of the body.
+            let is_copy = |path: &[String]| {
+                let of = |at: &[String]| at.split_last().is_some_and(|(last, before)| last == "*" && before == path);
+                self.source.given.iter().any(|(at, given)| of(at) && is_body(given))
+            };
             let whole_body = |value: &Range<usize>| {
                 let value = self.source.skip_casts(value);
                 self.source.chain_at(value.start).is_some_and(|chain| {
                     chain.tail == Tail::Path
-                        && chain.path.len() == 3
-                        && chain.path[0] == root
-                        && chain.path[1] == "req"
-                        && chain.path[2] == "body"
+                        && (is_body(&chain.path) || is_copy(&chain.path))
                         && chain.tokens.end >= value.end
                 })
             };
+            // `{ ...g.req.body, status: 'new' }` : the other columns are still the ones the caller names.
+            let holds_body = |value: &Range<usize>| {
+                whole_body(value)
+                    || self.source.entries(value).is_some_and(|entries| {
+                        entries.iter().any(|entry| entry.key.is_none() && whole_body(&entry.value))
+                    })
+            };
             let keyed = ["savedata", "updatedata", "data", "body", "rows"]
                 .iter()
-                .any(|key| self.value_of_key(&range, key).is_some_and(|value| whole_body(&value)));
+                .any(|key| self.value_of_key(&range, key).is_some_and(|value| holds_body(&value)))
+                // A row of the body is a row the caller writes as well : `saveData: g.req.body.order`.
+                || ["savedata", "updatedata"]
+                    .iter()
+                    .any(|key| self.value_of_key(&range, key).is_some_and(|value| self.is_request_value(&value)));
             let positional = call.args.iter().any(whole_body);
             if keyed || positional {
                 found.push(call.clone());
@@ -968,22 +1731,17 @@ impl Scanning<'_> {
     fn injection(&mut self) {
         let mut statements: Vec<Range<usize>> = Vec::new();
         let tokens = &self.source.tokens;
-        for at in 0..tokens.len() {
+        for at in self.part.within.clone() {
             let token = &tokens[at];
             if token.kind != Kind::Str || !looks_like_sql(&token.value) {
                 continue;
             }
             // `SELECT … ${id}`, f"… {id}", $"… {id}", "… $id" : the request inside the text.
-            let in_holes = token.holes.iter().any(|hole| hole_reads_input(self.source, hole, &self.tainted));
+            let in_holes = token.holes.iter().any(|hole| self.sends_a_text_into(hole, &[]));
             let statement = self.enclosing_statement(at);
             // `"SELECT … " + id`, `"…" . $id`, `"… %s" % id`, `format(…)`, `.format(…)`, `Sprintf(…)`.
-            let built = statement.clone().any(|index| {
-                let other = &tokens[index];
-                other.is("+")
-                    || other.is("%")
-                    || (other.kind == Kind::Ident
-                        && ["format", "sprintf", "Sprintf", "Format", "printf"].contains(&other.text.as_str()))
-            }) && self.tainted(&statement);
+            let text = self.text_around(at);
+            let built = text.len() > 1 && self.sends_a_text(&text, &[]);
             if (in_holes || built) && !statements.iter().any(|known| known.contains(&at)) {
                 statements.push(statement);
             }
@@ -1032,16 +1790,26 @@ impl Scanning<'_> {
     fn commands_and_eval(&mut self) {
         let mut found: Vec<(usize, usize, bool, bool)> = Vec::new();
         for call in &self.calls {
-            let command = is_command(call, self.unit.family);
-            let eval = is_eval(call, self.unit.family);
-            if !(command || eval) {
+            let command = self.programs.is_command(call, self.unit.family);
+            let eval = is_eval(call, self.source);
+            if !(command || eval) || self.programs.is_own(call) {
                 continue;
             }
             let statement = self.enclosing_statement(call.tokens.start);
-            let tainted = self.tainted(&call.all_args()) || self.tainted(&statement);
+            let cleans = if command { flow::CLEANS_A_COMMAND } else { &[] };
+            let tainted = self.sends_a_text(&call.all_args(), cleans) || self.sends_a_text(&statement, cleans);
             found.push((call.tokens.start, call.tokens.end, command, tainted));
         }
-        for (start, end, command, tainted) in found {
+        // `require('child_process').exec(…)`
+        for (start, call) in self.programs.called_on_their_module(self.source, &self.calls) {
+            let statement = self.enclosing_statement(start);
+            let tainted = self.sends_a_text(&call.all_args(), flow::CLEANS_A_COMMAND)
+                || self.sends_a_text(&statement, flow::CLEANS_A_COMMAND);
+            found.push((start, call.tokens.end, true, tainted));
+        }
+        // What a method runs whatever it is given is told by the scan of its class.
+        let of_a_method = self.part.place.is_some();
+        for (start, end, command, tainted) in found.into_iter().filter(|(.., tainted)| *tainted || !of_a_method) {
             let severity = if tainted { self.worse_when_public("CRITICAL") } else { "MEDIUM" };
             if command {
                 self.found(
@@ -1080,7 +1848,7 @@ impl Scanning<'_> {
         let mut found: Vec<(usize, usize, bool)> = Vec::new();
         for call in &self.calls {
             let url = is_url_call(call, self.unit.family);
-            let file = is_file_call(call, self.unit.family);
+            let file = is_file_call(call, self.unit.family) || self.programs.is_of_a_file(call);
             if !(url || file) {
                 continue;
             }
@@ -1089,7 +1857,12 @@ impl Scanning<'_> {
             } else {
                 call.args.first().cloned().unwrap_or_else(|| call.all_args())
             };
-            if self.tainted(&target) {
+            let is_open = if url {
+                self.sends_a_text(&target, flow::CLEANS_AN_ADDRESS) && !self.has_a_host_of_the_code(&target)
+            } else {
+                self.sends_a_text(&target, flow::CLEANS_A_PATH)
+            };
+            if is_open {
                 found.push((call.tokens.start, call.tokens.end, url));
             }
         }
@@ -1250,9 +2023,8 @@ impl Scanning<'_> {
         }
         let root = self.root().to_owned();
         let forged: Vec<(usize, usize)> = self
-            .source
-            .assignments()
-            .into_iter()
+            .assignments
+            .iter()
             .filter_map(|assignment| {
                 let chain = assignment.chain.as_ref()?;
                 let path = &chain.path;
@@ -1279,7 +2051,7 @@ impl Scanning<'_> {
         }
         // A hook which scopes the rows of the person, and returns early when the caller sends something.
         let scopes = self.source.mentions(&(0..self.source.tokens.len()), &[&root, "req", "auth"])
-            && self.source.assignments().iter().any(|assignment| {
+            && self.assignments.iter().any(|assignment| {
                 assignment.chain.as_ref().is_some_and(|chain| {
                     chain.path.len() >= 4
                         && chain.path[0] == root
@@ -1296,7 +2068,7 @@ impl Scanning<'_> {
             if !token.is_name("if") {
                 continue;
             }
-            let Some(condition) = self.condition_of(at) else { continue };
+            let Some(condition) = self.source.condition_after(at) else { continue };
             let caller_chosen = self.source.chains_in(&condition).into_iter().any(|chain| {
                 let path = &chain.path;
                 path.len() >= 3
@@ -1309,7 +2081,7 @@ impl Scanning<'_> {
                         _ => false,
                     }
             });
-            if caller_chosen && self.branch_returns_early(condition.end) {
+            if caller_chosen && self.source.returns_early(condition.end) {
                 bypasses.push((at, condition.end));
             }
         }
@@ -1326,62 +2098,6 @@ impl Scanning<'_> {
             issue.attack = Some("# the value which turns the scoping off :\ncurl \"$BASE/api/schema/$ADMIN/<instance>/<database>/<table>\" -H \"x-am-authorization: $APP_TOKEN\" -H \"x-am-user-authorization: $PERSON_TOKEN\" -H \"<the header the hook reads>: <its value>\"".to_owned());
         }
     }
-
-    /// The tokens of the condition of the `if` at `at`.
-    fn condition_of(&self, at: usize) -> Option<Range<usize>> {
-        let tokens = &self.source.tokens;
-        if tokens.get(at + 1).is_some_and(|open| open.is("(")) && !false {
-            return Some(at + 2..self.source.closing(at + 1));
-        }
-        let depth = tokens[at].depth;
-        let end = (at + 1..tokens.len())
-            .find(|index| tokens[*index].depth == depth && (tokens[*index].is("{") || tokens[*index].is(":")))?;
-        Some(at + 1..end)
-    }
-
-    /// Whether the branch after a condition (which ends before `after`) returns at once, with nothing : `return;`,
-    /// `return null`, `return nil, nil`, `return Ok(Value::Null)`.
-    fn branch_returns_early(&self, after: usize) -> bool {
-        let tokens = &self.source.tokens;
-        let mut at = after;
-        // `)` of the condition, `{`, `:`, a line break.
-        while tokens
-            .get(at)
-            .is_some_and(|token| token.is(")") || token.is("{") || token.is(":") || token.kind == Kind::Newline)
-        {
-            at += 1;
-        }
-        let Some(first) = tokens.get(at) else { return false };
-        if !first.is_name("return") {
-            return false;
-        }
-        let end = self.source.statement_end(at);
-        tokens[at + 1..end.max(at + 1)].iter().all(|token| {
-            token.is(";")
-                || token.is(",")
-                || token.is("(")
-                || token.is(")")
-                || token.is("::")
-                || ["null", "None", "nil", "Ok", "Value", "Null", "undefined"].contains(&token.text.as_str())
-        })
-    }
-}
-
-/// Whether the code of a string reads what the caller sent.
-fn hole_reads_input(source: &Source<'_>, hole: &[Token], tainted: &[String]) -> bool {
-    let inner = Source {
-        family: source.family,
-        code: source.code,
-        tokens: hole.to_vec(),
-        error: None,
-        lines: source.lines.clone(),
-        root: source.root.clone(),
-        aliases: source.aliases.clone(),
-        functions: HashMap::new(),
-    };
-    let all = 0..inner.tokens.len();
-    REQUEST_INPUTS.iter().any(|input| inner.mentions(&all, &[source.root.as_str(), "req", input]))
-        || inner.names_any(&all, tainted)
 }
 
 /// Whether a text reads as SQL : a statement with its keywords.
@@ -1430,18 +2146,205 @@ fn is_command(call: &Call, family: Family) -> bool {
     let on = |end: &[&str]| call.on(end);
     match family {
         Family::JavaScript => {
-            ["exec", "execsync", "spawn", "spawnsync", "execfile", "execfilesync"].contains(&method)
+            RUNS_A_PROGRAM.contains(&method)
                 && (call.path.is_empty() || on(&["childprocess"]) || on(&["cp"]) || on(&["child"]))
         }
     }
 }
 
+/// How a piece of code names what runs programs of the machine.
+#[derive(Debug, Default)]
+struct Programs {
+    /// The names which stand for a module with such functions (`import * as shell from 'child_process'`).
+    modules: Vec<String>,
+    /// The names of such functions themselves : taken from their module, also under another name, or made of one
+    /// (`run = promisify(exec)`).
+    functions: Vec<String>,
+    /// The names of functions the code has of its own : declared in it, given to it, or taken from another module.
+    own: Vec<String>,
+    /// The functions which open, write or remove a file, taken from their module by their names :
+    /// `import { readFile } from 'fs/promises'`.
+    files: Vec<String>,
+}
+
+impl Programs {
+    fn of(source: &Source<'_>) -> Self {
+        let mut programs = Self::default();
+        for import in source.imports() {
+            let module = import.module.trim_start_matches("node:");
+            let is_of_programs = module == "child_process";
+            let local = norm(&import.local);
+            let is_of_files = ["fs", "fs/promises"].contains(&module);
+            if let Some(name) = import.name.as_ref().filter(|_| is_of_files)
+                && FILE_FUNCTIONS.contains(&norm(name).as_str())
+            {
+                programs.files.push(local);
+                continue;
+            }
+            match &import.name {
+                None if is_of_programs => programs.modules.push(local),
+                Some(name) if is_of_programs && RUNS_A_PROGRAM.contains(&norm(name).as_str()) => {
+                    programs.functions.push(local);
+                }
+                _ => programs.own.push(local),
+            }
+        }
+        // `const run = promisify(exec)` : a function made of one.
+        for assignment in source.assignments() {
+            let value = source.skip_casts(&assignment.value);
+            let made = source.chain_at(value.start).is_some_and(|chain| match &chain.tail {
+                Tail::Call { method, args, .. } if method == "promisify" => {
+                    args.first().is_some_and(|function| programs.names_a_function(source, function))
+                }
+                _ => false,
+            });
+            if made {
+                programs.functions.extend(source.names_given(&assignment));
+            }
+        }
+        programs.own.extend(source.functions.keys().cloned());
+        programs.own.extend(source.functions.values().flatten().cloned());
+        programs.own.retain(|name| !programs.functions.contains(name));
+        programs
+    }
+
+    /// Whether a call opens, writes or removes a file by a function taken from its module : `readFile(path)`.
+    fn is_of_a_file(&self, call: &Call) -> bool {
+        call.path.is_empty() && self.files.contains(&call.method)
+    }
+
+    /// Whether a range is the name of a function which runs programs : `exec`, `child_process.exec`.
+    fn names_a_function(&self, source: &Source<'_>, range: &Range<usize>) -> bool {
+        source.chain_at(range.start).is_some_and(|chain| match chain.path.as_slice() {
+            [name] => {
+                self.functions.contains(name) || (RUNS_A_PROGRAM.contains(&name.as_str()) && !self.own.contains(name))
+            }
+            [module, name] => {
+                RUNS_A_PROGRAM.contains(&name.as_str()) && (self.modules.contains(module) || module == "childprocess")
+            }
+            _ => false,
+        })
+    }
+
+    /// The calls of functions which run programs on the module itself, each with where it starts :
+    /// `require('child_process').exec(…)`.
+    fn called_on_their_module(&self, source: &Source<'_>, calls: &[Call]) -> Vec<(usize, Call)> {
+        calls
+            .iter()
+            .filter(|call| {
+                call.path.is_empty()
+                    && call.method == "require"
+                    && call
+                        .args
+                        .first()
+                        .and_then(|module| source.literal(module))
+                        .is_some_and(|module| module.trim_start_matches("node:") == "child_process")
+            })
+            .filter_map(|call| Some((call.tokens.start, source.call_after(call.tokens.end)?)))
+            .filter(|(_, call)| RUNS_A_PROGRAM.contains(&call.method.as_str()))
+            .collect()
+    }
+
+    /// Whether a call is one of a function the code has of its own.
+    fn is_own(&self, call: &Call) -> bool {
+        call.path.is_empty() && self.own.contains(&call.method)
+    }
+
+    /// Whether a call runs a program of the machine, by the names the code has for that too.
+    fn is_command(&self, call: &Call, family: Family) -> bool {
+        match call.path.as_slice() {
+            [] if self.functions.contains(&call.method) => true,
+            [module] if self.modules.contains(module) => RUNS_A_PROGRAM.contains(&call.method.as_str()),
+            _ => is_command(call, family),
+        }
+    }
+}
+
+/// Whether a chain is a call which gives a secret of the account.
+fn gives_a_secret(chain: &Chain) -> bool {
+    matches!(&chain.tail, Tail::Call { method, .. } if method == "getsecret")
+}
+
+/// The last key of the path of a secret : `demo.supportEmail` → `supportEmail`.
+fn last_key(path: &str) -> &str {
+    path.rsplit('.').next().unwrap_or(path)
+}
+
+/// Whether a part of a secret is a setting which stands beside it, and no secret : `s3.bucket`, `mail.host`,
+/// `demo.supportEmail`. The last word of its name says so.
+fn is_a_setting(part: &str) -> bool {
+    const LAST_WORDS: [&str; 25] = [
+        "bucket",
+        "country",
+        "currency",
+        "database",
+        "domain",
+        "email",
+        "enabled",
+        "endpoint",
+        "environment",
+        "folder",
+        "host",
+        "hostname",
+        "language",
+        "locale",
+        "mode",
+        "model",
+        "path",
+        "port",
+        "prefix",
+        "region",
+        "sender",
+        "timeout",
+        "timezone",
+        "version",
+        "zone",
+    ];
+    const NAMES: [&str; 19] = [
+        "accountid",
+        "apiurl",
+        "appid",
+        "appurl",
+        "baseurl",
+        "bucketname",
+        "clientid",
+        "companyname",
+        "databasename",
+        "dbname",
+        "displayname",
+        "merchantid",
+        "name",
+        "projectid",
+        "publickey",
+        "publishablekey",
+        "siteurl",
+        "storeid",
+        "tenantid",
+    ];
+    // The last word : `filePath` → `path`, `S3_BUCKET` → `bucket`, `passport` stays whole.
+    let letters: Vec<char> = part.chars().collect();
+    let starts_a_word = |at: &usize| {
+        *at == 0
+            || !letters[*at - 1].is_alphanumeric()
+            || (letters[*at].is_uppercase() && letters[*at - 1].is_lowercase())
+    };
+    let start = (0..letters.len()).rev().find(starts_a_word).unwrap_or(0);
+    let last: String = letters[start..].iter().collect::<String>().to_lowercase();
+    LAST_WORDS.contains(&last.as_str()) || NAMES.contains(&norm(part).as_str())
+}
+
 /// Whether a call runs code made from a text.
-fn is_eval(call: &Call, family: Family) -> bool {
+fn is_eval(call: &Call, source: &Source<'_>) -> bool {
     let method = call.method.as_str();
-    match family {
+    match source.family {
+        // `Function(text)` makes code of a text, `function (text) {` is a function : compared as they are written.
         Family::JavaScript => {
-            (call.path.is_empty() && (method == "eval" || method == "function"))
+            let is_global = match call.path.as_slice() {
+                [] => true,
+                [of] => ["globalthis", "global", "window"].contains(&of.as_str()),
+                _ => false,
+            };
+            (is_global && ["eval", "Function"].contains(&call.written.as_str()))
                 || (call.on(&["vm"]) && method.starts_with("runin"))
         }
     }
@@ -1463,32 +2366,33 @@ fn is_url_call(call: &Call, family: Family) -> bool {
     }
 }
 
+/// The functions of `fs` of Node.js whose first argument is the path of a file they open, write or remove.
+const FILE_FUNCTIONS: [&str; 16] = [
+    "appendfile",
+    "appendfilesync",
+    "createreadstream",
+    "createwritestream",
+    "open",
+    "opensync",
+    "readdir",
+    "readdirsync",
+    "readfile",
+    "readfilesync",
+    "rm",
+    "rmsync",
+    "unlink",
+    "unlinksync",
+    "writefile",
+    "writefilesync",
+];
+
 /// Whether a call opens, writes or removes a file : the first argument is its path.
 fn is_file_call(call: &Call, family: Family) -> bool {
     let method = call.method.as_str();
     let on = |end: &[&str]| call.on(end);
     match family {
         Family::JavaScript => {
-            (on(&["fs"]) || on(&["promises"]) || on(&["fspromises"]))
-                && [
-                    "readfile",
-                    "readfilesync",
-                    "writefile",
-                    "writefilesync",
-                    "createreadstream",
-                    "createwritestream",
-                    "unlink",
-                    "unlinksync",
-                    "readdir",
-                    "readdirsync",
-                    "appendfile",
-                    "appendfilesync",
-                    "rm",
-                    "rmsync",
-                    "open",
-                    "opensync",
-                ]
-                .contains(&method)
+            (on(&["fs"]) || on(&["promises"]) || on(&["fspromises"])) && FILE_FUNCTIONS.contains(&method)
         }
     }
 }
@@ -1527,7 +2431,26 @@ struct Literal {
     severity: &'static str,
 }
 
-/// The literals which hold a secret : by their shape, else by the name they are given.
+/// What [`secret_kind`] calls a private key, and what a text is called whose name says that it is a secret.
+const PRIVATE_KEY: &str = "a private key";
+const A_SECRET: &str = "a secret";
+/// How the header of a private key ends.
+const KEY_HEADER: &str = "PRIVATE KEY-----";
+/// How many letters of Base64 a private key has in a row at least.
+const LEAST_KEY_DATA: usize = 40;
+
+/// The most letters of Base64 a text has in a row, its line breaks left out (`\n` written as two letters too).
+fn longest_run_of_base64(text: &str) -> usize {
+    let text = text.replace("\\n", "").replace("\\r", "");
+    let is_part = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '+' | '/' | '=');
+    text.split(|letter: char| !(is_part(letter) || letter.is_whitespace()))
+        .flat_map(|part| part.split(' '))
+        .map(|part| part.chars().filter(|letter| is_part(*letter)).count())
+        .max()
+        .unwrap_or_default()
+}
+
+/// The literals which can hold a secret : by their shape, else by the name they are given.
 fn literals_of(tokens: &[Token], calls: &[Call]) -> Vec<Literal> {
     let getsecret_args: Vec<Range<usize>> =
         calls.iter().filter(|call| call.method == "getsecret").map(Call::all_args).collect();
@@ -1540,7 +2463,7 @@ fn literals_of(tokens: &[Token], calls: &[Call]) -> Vec<Literal> {
             let (kind, severity) = match secret_kind(&token.value) {
                 Some(found) => found,
                 None => match named.as_deref() {
-                    Some(name) if names_a_secret(name) && looks_like_a_secret(&token.value) => ("a secret", "HIGH"),
+                    Some(name) if names_a_secret(name) && looks_like_a_secret(&token.value) => (A_SECRET, "HIGH"),
                     _ => return None,
                 },
             };
@@ -1549,7 +2472,7 @@ fn literals_of(tokens: &[Token], calls: &[Call]) -> Vec<Literal> {
         .collect()
 }
 
-/// The name a literal is given : `x = '…'`, `x: '…'`, `'x' => '…'`, `"x" to "…"`, `put("x", "…")`.
+/// The name a literal is given, as it is written : `x = '…'`, `x: '…'`, `'x' => '…'`, `"x" to "…"`, `put("x", "…")`.
 fn name_before(tokens: &[Token], at: usize) -> Option<String> {
     let before = at.checked_sub(1).and_then(|index| tokens.get(index))?;
     let name_at = at.checked_sub(2)?;
@@ -1566,11 +2489,11 @@ fn name_before(tokens: &[Token], at: usize) -> Option<String> {
     // `put("password", "…")` : the key is the first argument of the call.
     if before.is(",") {
         let opener = name_at.checked_sub(1).and_then(|index| tokens.get(index))?;
-        return (opener.is("(") && name.is_literal()).then(|| norm(&name.value));
+        return (opener.is("(") && name.is_literal()).then(|| name.value.clone());
     }
     match name.kind {
-        Kind::Ident => Some(norm(&name.text)),
-        Kind::Str if name.is_literal() => Some(norm(&name.value)),
+        Kind::Ident => Some(name.text.trim_start_matches('$').to_owned()),
+        Kind::Str if name.is_literal() => Some(name.value.clone()),
         _ => None,
     }
 }
@@ -1610,8 +2533,8 @@ pub(crate) fn secret_kind(text: &str) -> Option<(&'static str, &'static str)> {
     let alnum = |text: &str| text.chars().all(|letter| letter.is_ascii_alphanumeric());
     let token_chars =
         |text: &str| text.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '_' || letter == '-');
-    if text.contains("PRIVATE KEY-----") {
-        return Some(("a private key", "CRITICAL"));
+    if text.contains(KEY_HEADER) {
+        return Some((PRIVATE_KEY, "CRITICAL"));
     }
     if text.len() == 20
         && ["AKIA", "ASIA", "AGPA", "AIDA", "AROA", "ANPA", "ANVA", "AIPA"]
@@ -1707,6 +2630,40 @@ pub(crate) fn names_a_secret(name: &str) -> bool {
     SECRET_WORDS.iter().any(|word| name.contains(word)) && !NOT_A_SECRET.iter().any(|word| name.contains(word))
 }
 
+/// A name without what can stand after the word which says what it holds : `API_KEY_PROD` is `apikey`.
+fn without_its_end(name: &str) -> String {
+    let mut name = norm(name);
+    loop {
+        let shorter = name.trim_end_matches(|letter: char| !letter.is_alphabetic());
+        let shorter = AFTER_A_SECRET_WORD.iter().find_map(|word| shorter.strip_suffix(word)).unwrap_or(shorter);
+        if shorter.is_empty() || shorter.len() == name.len() {
+            return name;
+        }
+        name.truncate(shorter.len());
+    }
+}
+
+/// Whether a name ends with a word for a secret : `password`, `apiToken` and `STRIPE_SECRET_KEY` hold one,
+/// `password_encryption`, `tokenType` and `environmentSecrets` (a place for secrets) do not.
+fn ends_as_a_secret(name: &str) -> bool {
+    let ends = |name: &str| SECRET_WORDS.iter().any(|word| name.ends_with(word));
+    ends(&norm(name)) || ends(&without_its_end(name))
+}
+
+/// Whether a name ends with a word for a password : any text can be one, also a word which looks like a name.
+fn ends_as_a_password(name: &str) -> bool {
+    let ends = |name: &str| ["password", "passwd", "passphrase", "dbpass"].iter().any(|word| name.ends_with(word));
+    ends(&norm(name)) || ends(&without_its_end(name))
+}
+
+/// Whether a text is a key which was drawn, and no name : sixteen letters and digits in a row, at least four of each.
+fn looks_random(text: &str) -> bool {
+    text.split(|letter: char| !letter.is_ascii_alphanumeric()).any(|part| {
+        let digits = part.chars().filter(char::is_ascii_digit).count();
+        part.len() >= 16 && digits >= 4 && part.len() - digits >= 4
+    })
+}
+
 /// Whether a text looks like the value of a secret rather than a word, a placeholder or a path.
 pub(crate) fn looks_like_a_secret(text: &str) -> bool {
     let lower = text.to_lowercase();
@@ -1743,7 +2700,7 @@ pub(crate) fn looks_like_a_secret(text: &str) -> bool {
 }
 
 /// A secret as it can be shown : its first letters, its last two, nothing between.
-fn mask(text: &str) -> String {
+pub(in crate::security) fn mask(text: &str) -> String {
     let letters: Vec<char> = text.chars().collect();
     if letters.len() <= 8 {
         return "•".repeat(letters.len().min(8));
@@ -1756,23 +2713,27 @@ fn mask(text: &str) -> String {
     )
 }
 
-/// The name of the key of the secret a value moves to : `STRIPE_SECRET_KEY` → `stripeSecretKey`.
+/// The name of the key of the secret a value moves to : `STRIPE_SECRET_KEY` → `stripeSecretKey`, `apiToken` →
+/// `apiToken`, `APIToken` → `apiToken`.
 fn secret_key_name(name: &str) -> String {
+    let letters: Vec<char> = name.chars().collect();
     let mut out = String::new();
-    let mut upper = false;
-    for letter in name.chars() {
-        if letter == '_' || letter == '-' {
-            upper = !out.is_empty();
-            continue;
-        }
-        if upper {
+    for (at, letter) in letters.iter().enumerate().filter(|(_, letter)| letter.is_alphanumeric()) {
+        let before = at.checked_sub(1).map(|index| letters[index]);
+        // A word starts after a sign, at a capital after a small letter, and at the last capital of `APIToken`.
+        let starts = before.is_none_or(|before| {
+            !before.is_alphanumeric()
+                || (letter.is_uppercase()
+                    && (!before.is_uppercase() || letters.get(at + 1).is_some_and(|after| after.is_lowercase())))
+        });
+        if starts && !out.is_empty() {
             out.extend(letter.to_uppercase());
-            upper = false;
         } else {
             out.extend(letter.to_lowercase());
         }
     }
-    if out.is_empty() { "secretKey".to_owned() } else { out }
+    // The name of a key is a word a program can write : it starts with a letter.
+    if out.starts_with(char::is_alphabetic) { out } else { "secretKey".to_owned() }
 }
 
 fn capitalized(text: &str) -> String {

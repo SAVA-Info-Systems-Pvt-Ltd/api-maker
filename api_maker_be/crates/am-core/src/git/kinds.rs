@@ -150,6 +150,39 @@ pub enum SyncType {
     ClaudeSkills,
 }
 
+/// The kinds whose items are saved from files, in the order they are saved : what others name comes first.
+pub const SAVE_ORDER: [SyncType; 24] = [
+    SyncType::AdminUser,
+    SyncType::Instances,
+    SyncType::UtilityClasses,
+    SyncType::AuthProviders,
+    SyncType::CustomApis,
+    SyncType::EventsWs,
+    SyncType::Events,
+    SyncType::Schemas,
+    SyncType::InstanceApiSettings,
+    SyncType::InstanceApiHooks,
+    SyncType::InstanceHooks,
+    SyncType::DatabaseHooks,
+    SyncType::CollectionHooks,
+    SyncType::SystemApiSettings,
+    SyncType::SystemApiHooks,
+    SyncType::Schedulers,
+    SyncType::DbMigrations,
+    SyncType::ProcessInitializers,
+    SyncType::TestCases,
+    SyncType::ApiTestingStates,
+    SyncType::LogProfiles,
+    SyncType::Groups,
+    SyncType::ApiUsers,
+    SyncType::SsrWebsites,
+];
+
+/// Where a kind is among the ones which are saved ([`SAVE_ORDER`]) : the items others name are saved before them.
+pub(super) fn order_of(kind: SyncType) -> usize {
+    SAVE_ORDER.into_iter().position(|other| other == kind).unwrap_or(SAVE_ORDER.len())
+}
+
 impl SyncType {
     /// Every part, in the order of the enum.
     pub const ALL: [Self; 37] = [

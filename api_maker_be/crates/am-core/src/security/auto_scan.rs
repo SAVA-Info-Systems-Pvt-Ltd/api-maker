@@ -93,6 +93,107 @@ pub enum Trigger {
     },
 }
 
+/// A scan as short as this runs again a few seconds after a save, instead of when the loop looks the next time.
+const SHORT_MS: i64 = 3_000;
+/// How long after a save : the next files of the same change are there by then.
+const AFTER_A_SAVE_MS: i64 = 5_000;
+/// The accounts a scan after a save is on its way for.
+static SOON: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Mutex::default);
+
+/// Told when a local client saved something of an account : where a scan is short, one runs a few seconds later. What it
+/// takes of the server stays a small part : the pause between two of them is ten times what the last one took at least.
+pub(crate) fn after_a_save(app: &Arc<App>, user: &Arc<Document>) {
+    let (app, user) = (Arc::downgrade(app), Arc::clone(user));
+    tokio::spawn(async move {
+        let Some(admin) = (match app.upgrade() {
+            Some(app) => crate::sites::hooks::local_client::admin_of(&app, &user).await.ok().flatten(),
+            None => None,
+        }) else {
+            return;
+        };
+        let id = admin.get("_id").map(to_text).unwrap_or_default();
+        let memory = memory_of(&id);
+        // A long one waits for the loop. One which is on its way reads what is saved until then.
+        if memory.last_duration_ms.is_some_and(|last| last > SHORT_MS) || !SOON.lock().insert(id.clone()) {
+            return;
+        }
+        let since = memory.last_run_at.map_or(i64::MAX, |last| now_ms().saturating_sub(last));
+        let pause = memory.last_duration_ms.unwrap_or(0).saturating_mul(10).saturating_sub(since);
+        let wait = AFTER_A_SAVE_MS.max(pause);
+        tokio::time::sleep(Duration::from_millis(u64::try_from(wait).unwrap_or(0))).await;
+        SOON.lock().remove(&id);
+        let Some(app) = app.upgrade() else { return };
+        // While another one runs, the loop does it at its next look.
+        if memory_of(&id).running || crate::git::is_pulling(&id) {
+            if let Some(memory) = MEMORIES.lock().get_mut(&id) {
+                memory.next_run_at = Some(now_ms());
+            }
+            return;
+        }
+        let _ = run_cycle(&app, &admin, Trigger::Tick).await;
+    });
+}
+
+/// How long who asks for a scan waits for the one which runs already.
+const ANOTHER_ONE_ENDS_WITHIN: Duration = Duration::from_secs(300);
+
+/// A scan a local client asks for (`npm run security`), whatever changed and whatever the settings say of automatic ones :
+/// once the one which may run has ended. What came of it, with the open findings.
+pub(crate) async fn asked(app: &Arc<App>, admin: &Document) -> Document {
+    let started = std::time::Instant::now();
+    loop {
+        let ran = run_cycle(app, admin, Trigger::Route { force: true }).await;
+        if ran.get_str("outcome").ok() != Some("BUSY") || started.elapsed() > ANOTHER_ONE_ENDS_WITHIN {
+            let mut told = told_of(&ran);
+            if let Ok(report) = ran.get_document("report") {
+                told.insert("findings", super::report_files::open_findings(report));
+            }
+            return told;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+/// What a local client is told of a scan : what came of it, when, and what is open.
+fn told_of(ran: &Document) -> Document {
+    let mut out = Document::new();
+    for name in ["outcome", "message"] {
+        out.insert(name, ran.get(name).cloned().unwrap_or(Bson::Null));
+    }
+    out.insert("at", bson::DateTime::now().try_to_rfc3339_string().unwrap_or_default());
+    if let Ok(state) = ran.get_document("state") {
+        out.insert("durationMs", state.get("lastDurationMs").cloned().unwrap_or(Bson::Null));
+    }
+    let summary =
+        ran.get_document("report").and_then(|report| report.get_document("summary")).cloned().unwrap_or_default();
+    for name in ["score", "grade", "open", "skipped", "fixed", "counts", "nextGrade", "progress"] {
+        if let Some(value) = summary.get(name).filter(|value| !matches!(value, Bson::Null | Bson::Undefined)) {
+            out.insert(name, value.clone());
+        }
+    }
+    out
+}
+
+/// Tells the local clients of an account that a scan ran : they print it, so nobody has to guess whether the report looked
+/// again.
+async fn tell_local_clients(app: &Arc<App>, admin: &Document, ran: &Document) {
+    let id = admin.get("_id").map(to_text);
+    let message =
+        doc! { "type": "LC_DATA_REQ_RES", "response": { "eventType": "LC_SECURITY_STATE", "eventData": told_of(ran) } };
+    let mut told: Vec<String> = Vec::new();
+    for user in app.ws_clients.local_client_users() {
+        let user_id = user.get("_id").map(to_text).unwrap_or_default();
+        if told.contains(&user_id) {
+            continue;
+        }
+        let Ok(Some(of)) = crate::sites::hooks::local_client::admin_of(app, &user).await else { continue };
+        if of.get("_id").map(to_text) == id {
+            crate::git::files::publish_to_local_clients(app, &user_id, &message, None).await;
+            told.push(user_id);
+        }
+    }
+}
+
 /// Starts the loop of the process.
 pub fn start(app: &Arc<App>) {
     let state = Arc::downgrade(app);
@@ -168,6 +269,10 @@ pub async fn run_cycle(app: &Arc<App>, given: &Document, trigger: Trigger) -> Do
     memory.running = false;
     keep(&id, memory);
     drop(cycling);
+    // A look which found nothing to do is no news.
+    if matches!(answer.get_str("outcome"), Ok("CHANGED" | "UNCHANGED" | "FAILED")) {
+        tell_local_clients(app, given, &answer).await;
+    }
     answer
 }
 

@@ -27,7 +27,7 @@ use super::read::{
 };
 use super::to_row::{self, Conversion, Counted, Counter, Mode};
 use super::to_schema::{Table, to_boolean};
-use super::{Api, Failure, deep, now_millis, schema, sql};
+use super::{Api, Failure, deep, now_millis, read, schema, sql};
 use crate::app::App;
 use crate::aqp;
 use crate::cache;
@@ -383,10 +383,9 @@ pub async fn update_many(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmDa
     let mut body = body_object(request);
     // The flag is taken out of the body before anything looks at it : it is no column to check or to write.
     let with_rows = return_data(body.remove(text::RETURN_DATA).as_ref()).unwrap_or(false);
-    // The whole body is looked at as a row : a table whose columns are listed for the API user takes no update
-    // of many rows from it.
-    if columns::are_set(am.common.api_user.as_ref()) {
-        columns::check(am, Sending::Save, &mut Bson::Document(body.clone()))?;
+    // What is written has to be columns the caller may write. (What it asks by was looked at before : [`super::asked`].)
+    if let (true, Some(changes)) = (columns::are_set(am.common.api_user.as_ref()), body.get("updateData")) {
+        columns::check_changes(am, &mut changes.clone())?;
     }
     if let Some(answer) = hooks::before_on_body(app, request, &mut am.common, &mut body).await? {
         return finish(app, request, am, answer, Slot::Absent);
@@ -723,9 +722,11 @@ pub async fn array_operations(app: &Arc<App>, request: &mut ApiRequest, am: &mut
             return array_operations_on(app, request, am, body).await;
         }
     };
-    // The conditions of the query are columns the API user has to be let read and write.
-    if let Some(find) = body.get_mut("find") {
-        columns::check(am, Sending::Query, find)?;
+    // The lists it changes have to be ones the caller may write. (What it asks by was looked at before : [`super::asked`].)
+    if columns::are_set(am.common.api_user.as_ref()) {
+        for operation in body.get_array("operations").into_iter().flatten().filter_map(Bson::as_document) {
+            columns::check_operation(am, operation)?;
+        }
     }
     if let Some(answer) = hooks::before_on_body(app, request, &mut am.common, &mut body).await? {
         return finish(app, request, am, answer, Slot::Absent);
@@ -1067,7 +1068,7 @@ async fn change_by_id(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData,
     };
     request.headers.insert(header::REQUEST_ID, am.common.request_id.clone());
 
-    columns::check(am, Sending::Save, &mut request.body)?;
+    columns::check_changes(am, &mut request.body)?;
     if let Some(answer) = hooks::before(app, request, &mut am.common, Query::Read(&mut query)).await? {
         return finish(app, request, am, answer, Slot::Absent);
     }
@@ -1308,11 +1309,7 @@ async fn changed_document(
         upserted_document_is_checked(app, request, am, &collection, primary_key, &id, query, &mut columns).await?;
     }
     let select = selection(app, am, query).await?;
-    let mut filter = Document::new();
-    filter.insert(primary_key, id);
-    if let Some(Bson::Document(find)) = query.get("find") {
-        filter.extend(find.clone());
-    }
+    let mut filter = read::filter_by_id(am, primary_key, id, query.get("find"), change.upsert);
     mongo::as_the_driver_sends(&mut filter);
 
     // What the driver of Node.js refuses before it asks the server, in its words.
@@ -1376,11 +1373,7 @@ async fn upserted_document_is_checked(
     columns: &mut Document,
 ) -> Outcome<()> {
     let Some(schema) = am.schema.clone() else { return Ok(()) };
-    let mut filter = Document::new();
-    filter.insert(primary_key, id.clone());
-    if let Some(Bson::Document(find)) = query.get("find") {
-        filter.extend(find.clone());
-    }
+    let mut filter = read::filter_by_id(am, primary_key, id.clone(), query.get("find"), true);
     mongo::as_the_driver_sends(&mut filter);
     // Whatever goes wrong here is left aside : the update itself says what is wrong.
     let Ok(None) = collection.find_one(filter).await else { return Ok(()) };
@@ -1632,6 +1625,8 @@ async fn json_columns(app: &App, am: &AmData, schema: &Document, body: &Bson) ->
     // A list of a virtual field is rows of another table : no value of a column.
     let holds_one = |property: &Bson| match property {
         Bson::Array(_) => false,
+        // A column of free data takes a list by what its schema says.
+        property if schema::is_json(property) => false,
         Bson::Document(property) => !property.get("isVirtualField").is_some_and(is_truthy),
         _ => true,
     };
@@ -2603,11 +2598,7 @@ async fn removed_document(
 ) -> Result<Bson, Thrown> {
     let collection = collection_of(app, am).await?;
     let select = selection(app, am, query).await?;
-    let mut filter = Document::new();
-    filter.insert(primary_key.unwrap_or("_id"), id);
-    if let Some(Bson::Document(find)) = query.get("find") {
-        filter.extend(find.clone());
-    }
+    let mut filter = read::filter_by_id(am, primary_key.unwrap_or("_id"), id, query.get("find"), false);
     mongo::as_the_driver_sends(&mut filter);
 
     am.common.wrote = true;

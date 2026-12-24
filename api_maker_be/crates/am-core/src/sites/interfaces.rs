@@ -229,6 +229,8 @@ fn type_of(kind: &str) -> &'static str {
         "number" => "number",
         "date" => "Date",
         "objectId" => "ObjectId",
+        // Free data : an object or a list, whatever is in it.
+        "json" => "any",
         _ => "string",
     }
 }

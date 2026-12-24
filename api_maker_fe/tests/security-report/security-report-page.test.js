@@ -50,18 +50,19 @@ function load(file) {
         if (fs.existsSync(`${base}.ts`)) return load(base);
         throw new Error(`${path.relative(ROOT, source)} asks for ${id} : the test has no stand-in for it`);
     };
-    new Function('module', 'exports', 'require', 'localStorage', 'window', outputText)(module, module.exports, ask, { getItem: () => null, setItem() {} }, {});
+    new Function('module', 'exports', 'require', 'localStorage', 'window', outputText)(module, module.exports, ask, { getItem: () => null, setItem() {} }, { open() {} });
     return module.exports;
 }
 
 const { SecurityReportPageC } = load(COMPONENT);
-const { ESecurityCategory, ESecurityFindingStatus, ESecuritySeverity } = load(path.join(ROOT, 'src/app/enums/shared/security/ESecurityReport'));
+const { ESecurityActionKind, ESecurityCategory, ESecurityFindingStatus, ESecuritySeverity } = load(path.join(ROOT, 'src/app/enums/shared/security/ESecurityReport'));
 const { CRITICAL, HIGH, MEDIUM, LOW, INFO } = ESecuritySeverity;
 
 let n = 0;
-const finding = (severity, category, status = ESecurityFindingStatus.OPEN, title = `finding ${++n}`) => ({
-    key: `K${n}`, type: 'T', title, severity, category, status, target: { groupName: 'Default' }, description: '', actions: [],
-});
+const finding = (severity, category, status = ESecurityFindingStatus.OPEN, title = undefined) => {
+    const number = ++n;
+    return { key: `K${number}`, type: 'T', title: title || `finding ${number}`, severity, category, status, target: { groupName: 'Default' }, description: '', actions: [] };
+};
 
 function report(findings) {
     const open = findings.filter(f => f.status === ESecurityFindingStatus.OPEN);
@@ -205,6 +206,164 @@ test('"Findings" keeps the filters ; "Overview" takes the view and the finding o
 test('the groups of the list start with the category of the worst finding', async () => {
     const { component } = await page(report(FINDINGS()), { am_security_view: 'findings' });
     assert.deepEqual(component.groups.map(g => g.key), [ESecurityCategory.API_GATE, ESecurityCategory.ROW_GATE]);
+});
+
+const titles = (rows) => rows.map(r => r.finding.title);
+
+/** A report where two findings go with a third one, and one with a finding which is fixed already. */
+function linked() {
+    const findings = [
+        finding(HIGH, ESecurityCategory.API_GATE, undefined, 'a grant'),
+        finding(HIGH, ESecurityCategory.ROW_GATE, undefined, 'rows of orders'),
+        finding(MEDIUM, ESecurityCategory.ROW_GATE, undefined, 'writes of orders'),
+        finding(LOW, ESecurityCategory.CODE, undefined, 'code of orders'),
+        finding(MEDIUM, ESecurityCategory.CODE, undefined, 'left alone'),
+        finding(HIGH, ESecurityCategory.CODE, ESecurityFindingStatus.FIXED, 'a fixed cause'),
+    ];
+    const cause = (of) => ({ key: of.key, title: of.title });
+    findings[1].closes = 2;
+    findings[2].cause = cause(findings[1]);
+    findings[3].cause = cause(findings[1]);
+    findings[4].cause = cause(findings[5]);
+    return report(findings);
+}
+
+test('a finding which goes with another one is listed under it, whatever its category', async () => {
+    const stored = linked();
+    const { component } = await page(stored, { am_security_view: 'findings' });
+    assert.deepEqual(component.groups.map(g => [g.key, titles(g.rows)]), [
+        [ESecurityCategory.API_GATE, ['a grant']],
+        [ESecurityCategory.ROW_GATE, ['rows of orders']],
+        [ESecurityCategory.CODE, ['left alone']],
+    ], 'one whose cause is not in the list stands on its own');
+    const [orders] = component.groups[1].rows;
+    assert.deepEqual(titles(orders.below), ['writes of orders', 'code of orders']);
+    assert.equal(component.visibleCount, 5, 'every finding is counted, folded or not');
+    assert.deepEqual(component.groups.map(g => g.count), [1, 3, 1], 'also on the group it is listed in');
+    // folded at first, one click lists them
+    assert.ok(!component.unfolded[orders.finding.key]);
+    let stopped = 0;
+    component.toggleBelow(orders, { stopPropagation: () => { stopped++; } });
+    assert.equal(component.unfolded[orders.finding.key], true);
+    assert.equal(stopped, 1, 'the row itself is not selected by the click');
+    component.toggleBelow(orders);
+    assert.equal(component.unfolded[orders.finding.key], false);
+});
+
+test('a link to a finding which is folded unfolds the one it goes with', async () => {
+    const stored = linked();
+    const { component } = await page(stored, { am_security_finding: stored.findings[3].key });
+    assert.equal(component.selected.title, 'code of orders');
+    assert.equal(component.unfolded[stored.findings[1].key], true);
+    // from the detail of one finding to the one it goes with, and from the overview
+    component.showByKey(stored.findings[1].key);
+    assert.equal(component.selected.title, 'rows of orders');
+    component.showByKey('not in the report');
+    assert.equal(component.selected.title, 'rows of orders');
+});
+
+test('of findings as bad as each other the one whose fix closes the most comes first', async () => {
+    const findings = [finding(HIGH, ESecurityCategory.API_GATE, undefined, 'a'), finding(HIGH, ESecurityCategory.API_GATE, undefined, 'b'), finding(HIGH, ESecurityCategory.API_GATE, undefined, 'c')];
+    findings[2].closes = 9;
+    const { component } = await page(report(findings), { am_security_view: 'findings' });
+    assert.deepEqual(titles(component.groups[0].rows), ['c', 'a', 'b']);
+    assert.equal(component.selected.title, 'c');
+});
+
+test('a search or a severity which leaves the cause out lists the finding on its own', async () => {
+    const { component } = await page(linked(), { am_security_view: 'findings' });
+    component.showFindings({ severity: LOW });
+    assert.deepEqual(component.groups.map(g => titles(g.rows)), [['code of orders']]);
+});
+
+test('the overview says what was done since the scan which had the most', async () => {
+    const stored = report(FINDINGS());
+    const { component } = await page(stored);
+    assert.equal(component.progressLine(), '', 'a first scan has nothing to compare with');
+    stored.summary.progress = { from: new Date('2026-12-01T10:00:00Z'), open: 99, fixed: 41, counts: { CRITICAL: 26, HIGH: 2, MEDIUM: 1, LOW: 1, INFO: 0 } };
+    assert.equal(component.progressLine(), '41 of 99 fixed · 26 → 1 critical', 'the high ones are as many as before');
+    stored.summary.progress.fixed = 0;
+    assert.equal(component.progressLine(), '');
+});
+
+test('a link opens the page of the finding, or the one of the item it names', async () => {
+    const one = finding(HIGH, ESecurityCategory.CODE, undefined, 'code of orders');
+    one.target = { customApiName: 'Save order', pageRoute: '/api-info/custom-api', pageQuery: { custom_api: 'c1' } };
+    const OPEN = ESecurityActionKind.OPEN_PAGE;
+    one.actions = [
+        { kind: OPEN, label: 'Open the code', description: '/api-info/custom-api' },
+        { kind: OPEN, label: 'Open the utility class', description: '/api-info/utility-class', params: { pageQuery: { utility_class: 'u7' } } },
+        { kind: OPEN, label: 'Open the auth providers', description: '/permissions/auth-providers' },
+    ];
+    const { component } = await page(report([one]), { am_security_view: 'findings' });
+    const asked = [];
+    component.router = { createUrlTree: ([route], { queryParams }) => ({ route, queryParams }), serializeUrl: (tree) => { asked.push(tree); return ''; } };
+    for (const action of one.actions) component.onAction({ finding: one, action });
+    component.openPage(one);
+    assert.deepEqual(asked, [
+        { route: '/api-info/custom-api', queryParams: { custom_api: 'c1' } },
+        { route: '/api-info/utility-class', queryParams: { utility_class: 'u7' } },
+        { route: '/permissions/auth-providers', queryParams: {} },
+        { route: '/api-info/custom-api', queryParams: { custom_api: 'c1' } },
+    ]);
+});
+
+test('the calls the scan did not follow are said', async () => {
+    const stored = report(FINDINGS());
+    stored.scope.codeNotFollowed = ['Orders.save, line 88 : hands g.req to a method nobody knows'];
+    const { component } = await page(stored);
+    assert.match(component.notFollowedTooltip(), /Look at them yourself :\nOrders\.save, line 88/);
+    const html = fs.readFileSync(`${COMPONENT}.html`, 'utf8');
+    assert.match(html, /\*ngIf="sc\.codeNotFollowed\?\.length" \[pTooltip\]="notFollowedTooltip\(\)"/);
+});
+
+test('a row names every database which has its finding', async () => {
+    const one = finding(HIGH, ESecurityCategory.ROW_GATE, undefined, 'orders');
+    one.target = { instanceName: 'mongo', databaseName: 'shop', collectionName: 'orders', alsoIn: ['shop_dev'] };
+    const { component } = await page(report([one]), { am_security_view: 'findings' });
+    assert.deepEqual([component.groups[0].rows[0].primary, component.groups[0].rows[0].secondary], ['orders', 'mongo / shop, shop_dev']);
+});
+
+test('what a database is for is said on the overview, without a finding', async () => {
+    const stored = report(FINDINGS());
+    const [shop, old] = stored.scope.databaseList = [
+        { instanceName: 'mongo', databaseName: 'shop', tables: 12, reached: 12, purpose: 'production' },
+        { instanceName: 'mongo', databaseName: 'shop_old', tables: 12, reached: 3 },
+    ];
+    const { component } = await page(stored);
+    const asked = [];
+    component.apply = async (request) => { asked.push(request); return false; };
+    component.setPurpose(shop, 'production');
+    assert.deepEqual(asked, [], 'it is that already');
+    component.setPurpose(old, 'unused');
+    assert.deepEqual(asked, [{ kind: 'SET_DATABASE_PURPOSE', params: { instanceName: 'mongo', databaseName: 'shop_old', databasePurpose: 'unused' } }]);
+    await new Promise(resolve => { setTimeout(resolve, 0); });
+    assert.notEqual(component.report.scope.databaseList[1], old, 'it was refused : the row is drawn again as it is saved');
+    assert.match(component.purposeHint(shop), /^The real data/);
+    assert.match(component.purposeHint(old), /^Say what the database is for/);
+});
+
+test('an action with nothing to choose and no code is asked once, the others open their dialog', async () => {
+    const { component } = await page(report(FINDINGS()));
+    const said = [];
+    const opened = [];
+    const applied = [];
+    component.confirmationService = { confirm: (dialog) => said.push(dialog) };
+    component.fixDialogC = { show: (_finding, action) => opened.push(action.kind) };
+    component.apply = async (request) => { applied.push(request); return true; };
+    const [of] = component.report.findings;
+    const act = (kind, params = {}) => component.onAction({ finding: of, action: { kind, label: kind, params } });
+    const once = [ESecurityActionKind.ADD_TOKEN_FIELD, ESecurityActionKind.ACTIVATE_HOOK, ESecurityActionKind.SET_HOOK_GROUPS, ESecurityActionKind.SET_COLUMN_RULES, ESecurityActionKind.DELETE_GROUP];
+    for (const kind of once) act(kind, { groupId: 'g1' });
+    assert.equal(said.length, once.length);
+    assert.deepEqual(opened, []);
+    assert.deepEqual(applied, [], 'nothing is done before it is confirmed');
+    said[4].accept();
+    assert.deepEqual(applied, [{ findingKey: of.key, kind: 'DELETE_GROUP', params: { groupId: 'g1' } }]);
+    const dialogs = [ESecurityActionKind.SET_ROW_ACCESS, ESecurityActionKind.MARK_WRITABLE_COLUMNS, ESecurityActionKind.SET_PUBLIC_ACCESS, ESecurityActionKind.MOVE_SECRET, ESecurityActionKind.NARROW_GROUP];
+    for (const kind of dialogs) act(kind);
+    assert.deepEqual(opened, dialogs);
+    assert.equal(said.length, once.length);
 });
 
 test('the template names only what the component has', async () => {

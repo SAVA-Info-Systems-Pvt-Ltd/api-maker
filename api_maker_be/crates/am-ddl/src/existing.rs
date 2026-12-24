@@ -1170,21 +1170,28 @@ fn whole(value: Option<&Bson>) -> Option<i64> {
     }
 }
 
+/// The type of the designer `bsonType` names. A field which can be left out takes `null` too : the designer writes it so.
+fn type_of_kinds(kinds: &Bson) -> Option<String> {
+    let kinds: Vec<&str> = match kinds {
+        Bson::String(kind) => vec![kind.as_str()],
+        Bson::Array(kinds) => kinds.iter().filter_map(Bson::as_str).filter(|kind| *kind != "null").collect(),
+        _ => return None,
+    };
+    match kinds.as_slice() {
+        [kind] => Some((*kind).to_owned()),
+        ["object", "array"] | ["array", "object"] => Some(crate::types::MIXED.to_owned()),
+        _ => None,
+    }
+}
+
 /// The field of a design for a property of `$jsonSchema`, or why it can not be one.
 fn field_of(name: &str, property: &Document, required: bool) -> Result<Document, String> {
     if let Some(unknown) = property.keys().find(|key| !FIELD_KEYWORDS.contains(&key.as_str())) {
         return Err(format!("the field {name} is checked with {unknown}"));
     }
-    // A field which can be left out takes `null` too : the designer writes it so.
     let type_name = match property.get("bsonType") {
-        Some(Bson::String(kind)) => kind.clone(),
-        Some(Bson::Array(kinds)) => {
-            let texts: Vec<String> = kinds.iter().filter_map(|kind| kind.as_str().map(str::to_owned)).collect();
-            let others: Vec<&String> = texts.iter().filter(|kind| *kind != "null").collect();
-            if others.len() != 1 {
-                return Err(format!("the field {name} takes values of several types"));
-            }
-            others[0].clone()
+        Some(kinds @ (Bson::String(_) | Bson::Array(_))) => {
+            type_of_kinds(kinds).ok_or_else(|| format!("the field {name} takes values of several types"))?
         }
         _ => return Err(format!("the field {name} has no bsonType")),
     };
@@ -1216,8 +1223,10 @@ fn field_of(name: &str, property: &Document, required: bool) -> Result<Document,
     match property.get("items") {
         None => {}
         Some(Bson::Document(items)) if items.keys().all(|key| key == "bsonType") => {
-            if let Ok(kind) = items.get_str("bsonType") {
-                column.insert("items", kind);
+            match items.get("bsonType").map(type_of_kinds) {
+                Some(Some(kind)) => _ = column.insert("items", kind),
+                Some(None) => return Err(format!("the items of the field {name} are of several types")),
+                None => {}
             }
         }
         Some(_) => return Err(format!("the items of the field {name} are checked further")),
@@ -1878,6 +1887,17 @@ mod tests {
     }
 
     #[test]
+    fn a_field_of_several_types_is_one_of_the_designer_or_none() {
+        let read = |kinds: Bson| type_of_kinds(&kinds);
+        assert_eq!(read(Bson::from("int")).as_deref(), Some("int"));
+        assert_eq!(read(bson::bson!(["null", "int"])).as_deref(), Some("int"));
+        assert_eq!(read(bson::bson!(["array", "null", "object"])).as_deref(), Some("mixed"));
+        for kinds in [bson::bson!(["object", "string"]), bson::bson!(["null"]), bson::bson!([]), bson::bson!(1)] {
+            assert_eq!(read(kinds.clone()), None, "{kinds}");
+        }
+    }
+
+    #[test]
     fn a_table_which_is_not_there_is_not_found() {
         let read = design_of(Kind::MySql, "shop", "nothing", &rows(vec![(TABLE, vec![]), (COLUMNS, vec![])]));
         assert!(!read.found);
@@ -1894,6 +1914,8 @@ mod tests {
                     { "name": "age", "type": "int", "minimum": 0, "maximum": 150 },
                     { "name": "role", "type": "string", "nullable": false, "values": ["admin", "user"] },
                     { "name": "tags", "type": "array", "items": "string" },
+                    { "name": "meta", "type": "mixed" },
+                    { "name": "parts", "type": "array", "items": "mixed", "nullable": false },
                 ],
                 "indexes": [{ "name": "ix_age", "columns": [{ "name": "age", "order": "DESC" }] }],
                 "options": { "strict": true, "validationLevel": "moderate" },
@@ -1918,13 +1940,19 @@ mod tests {
         assert!(!read.design.contains_key("validatorKept"), "{:?}", read.notes);
         without_errors(Kind::MongoDb, &read);
         let columns = columns_of(&read);
-        assert_eq!(columns.len(), 4);
+        assert_eq!(columns.len(), 6);
         assert_eq!(columns[0].get_str("uniqueName").ok(), Some("email_1"));
         assert_eq!(columns[0].get_i64("length").ok(), Some(200));
         assert_eq!(columns[0].get_bool("nullable").ok(), Some(false));
         assert_eq!(columns[1].get_f64("maximum").ok(), Some(150.0));
         assert_eq!(columns[2].get_array("values").expect("values").len(), 2);
         assert_eq!(columns[3].get_str("items").ok(), Some("string"));
+        // Free data : an object or a list, as a field and as the items of a list.
+        assert_eq!(
+            (columns[4].get_str("type").ok(), columns[4].get_bool("nullable").ok()),
+            (Some("mixed"), Some(true))
+        );
+        assert_eq!((columns[5].get_str("type").ok(), columns[5].get_str("items").ok()), (Some("array"), Some("mixed")));
         assert_eq!(read.design.get_str("comment").ok(), Some("People"));
         let options = read.design.get_document("options").expect("options");
         assert_eq!(options.get_bool("strict").ok(), Some(true));

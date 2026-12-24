@@ -16,6 +16,8 @@ export interface IAmTestCase extends IModelBase {
     testCaseType: ETestCaseType;
     customApiName?: string;
     utilityClassName?: string;
+    /** The folder of that class (cloud/), which tells two classes of one name apart. */
+    utilityClassFolderPath?: string;
 
     testCaseDescription: string;
     user: string; // _id of IUser

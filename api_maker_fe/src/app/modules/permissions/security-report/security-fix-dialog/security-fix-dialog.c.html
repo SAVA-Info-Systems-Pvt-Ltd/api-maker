@@ -205,8 +205,8 @@
 
                 <!-- The change of the code : before and after (REPLACE_HOOK_CODE, ADD_INTERNAL_GUARD, APPLY_CODE_FIX, REQUIRE_TOKEN_ACCESS, ADD_TOKEN_FIELD) -->
                 <div class="dlg-grow" *ngIf="showsDiff">
-                    <!-- REPLACE_HOOK_CODE : what the new code is written from, on one band above it -->
-                    <div class="dlg-strip fx-strip" *ngIf="isReplace" data-section="replace">
+                    <!-- REPLACE_HOOK_CODE, SET_ROW_ACCESS : what the new code is written from, on one band above it -->
+                    <div class="dlg-strip fx-strip" *ngIf="isReplace || isRowOwner" [attr.data-section]="isReplace ? 'replace' : 'row-owner'">
                         <span class="dlg-hero__ico" aria-hidden="true"><i [ngClass]="actionIcon"></i></span>
                         <div class="dlg-strip__field dlg-strip__field--grow">
                             <label class="dlg-cap" [for]="modalId + 'ReplaceOwner'">{{ through.length ? ownerColumnLabel : 'Owner column of "' + finding.target?.collectionName + '"' }}
@@ -227,7 +227,18 @@
                                         [autoDisplayFirst]="false" placeholder="Choose an identity" appendTo="body" styleClass="w-100" panelStyleClass="fx-dd-panel" ariaLabel="Identity of the person in the token"
                                         emptyMessage="No auth provider gives an identity"></p-dropdown>
                         </div>
-                        <div class="dlg-strip__field">
+                        <!-- the rows hang on rows persons own : who wrote one is a column of its own -->
+                        <div class="dlg-strip__field dlg-strip__field--grow" *ngIf="isRowOwner && through.length">
+                            <label class="dlg-cap" [for]="modalId + 'Author'">Writer column
+                                <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : writer column" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                   pTooltip="The column which says who wrote a row. Every save gets the person who calls, whatever the body says.&#10;&#10;Leave it empty when the table has none."></i>
+                            </label>
+                            <p-dropdown [options]="ownerOptions" [group]="true" optionLabel="label" optionValue="value" optionGroupLabel="label" optionGroupChildren="items" [inputId]="modalId + 'Author'"
+                                        [(ngModel)]="params.authorColumn" (ngModelChange)="paramsChanged()" [showClear]="true" [filter]="ownerColumnCount > 8" filterBy="label" filterPlaceholder="Find a column"
+                                        [autoDisplayFirst]="false" placeholder="None" appendTo="body" styleClass="w-100" panelStyleClass="fx-dd-panel" ariaLabel="Writer column"
+                                        emptyMessage="This collection has no columns"></p-dropdown>
+                        </div>
+                        <div class="dlg-strip__field" *ngIf="isReplace">
                             <span class="dlg-cap">Behaviour</span>
                             <div class="fx-switches">
                                 <label class="dlg-strip__switch">
@@ -249,7 +260,43 @@
                         </div>
                     </div>
 
-                    <!-- no change to show : being prepared, refused, or nothing to change -->
+                    <!-- MARK_WRITABLE_COLUMNS : the columns persons decide themselves -->
+                    <div class="dlg-strip fx-strip" *ngIf="action.kind === ESecurityActionKind.MARK_WRITABLE_COLUMNS" data-section="columns">
+                        <span class="dlg-hero__ico" aria-hidden="true"><i [ngClass]="actionIcon"></i></span>
+                        <div class="dlg-strip__field dlg-strip__field--grow">
+                            <label class="dlg-cap" [for]="modalId + 'Columns'">Columns persons may write
+                                <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : columns persons may write" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                   pTooltip="Keep the columns a person decides alone, like a nickname.&#10;&#10;Take out the ones only the system should write, like a balance or a role : the report goes on naming them."></i>
+                            </label>
+                            <p-multiSelect [options]="columnOptions" optionLabel="label" optionValue="value" [(ngModel)]="params.columns" (ngModelChange)="paramsChanged()" [inputId]="modalId + 'Columns'"
+                                           placeholder="Choose the columns" [style]="{'width': '100%'}" styleClass="p-multiselect-sm" appendTo="body" [filter]="columnOptions.length > 8" ariaLabel="Columns persons may write"></p-multiSelect>
+                        </div>
+                    </div>
+
+                    <!-- SET_PUBLIC_ACCESS : who calls an API without a token, and how the code knows them -->
+                    <div class="dlg-strip fx-strip" *ngIf="action.kind === ESecurityActionKind.SET_PUBLIC_ACCESS" data-section="public">
+                        <span class="dlg-hero__ico" aria-hidden="true"><i [ngClass]="actionIcon"></i></span>
+                        <div class="dlg-strip__field dlg-strip__field--grow">
+                            <label class="dlg-cap" [for]="modalId + 'Check'">How it knows its callers
+                                <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : how it knows its callers" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                   [pTooltip]="checkHelp"></i>
+                            </label>
+                            <p-dropdown [options]="checkOptions" optionLabel="label" optionValue="value" [(ngModel)]="params.check" (ngModelChange)="paramsChanged()" [inputId]="modalId + 'Check'"
+                                        [autoDisplayFirst]="false" placeholder="Choose one" appendTo="body" styleClass="w-100" panelStyleClass="fx-dd-panel" ariaLabel="How it knows its callers"></p-dropdown>
+                        </div>
+                        <div class="dlg-strip__field dlg-strip__field--grow">
+                            <label class="dlg-cap" [for]="modalId + 'Why'">Who calls it, and why without a token</label>
+                            <input type="text" class="form-control form-control-sm" [id]="modalId + 'Why'" [(ngModel)]="params.reason" (ngModelChange)="paramsChanged()" aria-label="Who calls it, and why without a token"
+                                   placeholder="ex : Stripe sends its payments here">
+                        </div>
+                    </div>
+
+                    <!-- no change to show : an answer is missing, being prepared, refused, or nothing to change -->
+                    <div class="dlg-empty dlg-empty--center fx-asks" *ngIf="waitsForAnswer">
+                        <span class="dlg-empty__ico"><i class="fas fa-pen"></i></span>
+                        <span class="dlg-empty__title">{{ footTodo }}</span>
+                        <span class="dlg-empty__sub">The change shows here then.</span>
+                    </div>
                     <div class="dlg-empty dlg-empty--center fx-wait" *ngIf="previewing && !preview">
                         <span class="dlg-empty__ico"><i class="fas fa-spinner fa-spin"></i></span>
                         <span class="dlg-empty__title">Preparing the change…</span>
@@ -309,6 +356,28 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- MOVE_SECRET : the key it is kept under, and the code which reads it from there -->
+                <ng-container *ngIf="action.kind === ESecurityActionKind.MOVE_SECRET">
+                    <div class="dlg-note dlg-note--warn fx-impact"><i class="fas fa-exclamation-triangle"></i><span>Change the secret itself afterwards. Its old value has been in the code, and in git.</span></div>
+                    <div class="dlg-form dlg-form--wide">
+                        <div class="dlg-row">
+                            <label class="dlg-label" [for]="modalId + 'Key'">Key <span class="dlg-req">*</span>
+                                <i class="far fa-question-circle fx-help" tabindex="0" role="img" aria-label="Help : key" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                   pTooltip="The value is kept once under this key, in the default secret of Secret Management. A key which is taken by another value gets a number."></i>
+                            </label>
+                            <div class="dlg-field">
+                                <input type="text" class="form-control form-control-sm" [id]="modalId + 'Key'" [(ngModel)]="params.secretKey" spellcheck="false" aria-label="Key" placeholder="common.apiToken">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dlg-frame fx-places">
+                        <div class="dlg-frame__head"><i class="fas fa-file-code"></i> Code which reads it from there <span class="dlg-frame__note">{{ (params.places || []).length }}</span></div>
+                        <div class="dlg-list">
+                            <div class="dlg-item" *ngFor="let p of params.places"><span class="dlg-item__text"><span class="dlg-item__name">{{ p.what }}</span></span></div>
+                        </div>
+                    </div>
+                </ng-container>
 
                 <!-- NARROW_GROUP -->
                 <ng-container *ngIf="action.kind === ESecurityActionKind.NARROW_GROUP">

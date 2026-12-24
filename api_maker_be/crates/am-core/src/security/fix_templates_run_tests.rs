@@ -457,6 +457,11 @@ impl Calls for Tables {
 /// The hook of the items of the orders (each hangs on an order by `order_id`, persons own the orders by
 /// `customer_id`), or, two tables away, of the notes of the items (by `item_id`).
 fn through_hook_in(family: Family, tables: usize) -> String {
+    through_hook_with(family, tables, None)
+}
+
+/// [`through_hook_in`], with a column which says who wrote a row.
+fn through_hook_with(family: Family, tables: usize, author: Option<&str>) -> String {
     let step = |collection: &str, by: &str| ThroughStep {
         instance: "mysql".to_owned(),
         database: "shop".to_owned(),
@@ -480,6 +485,7 @@ fn through_hook_in(family: Family, tables: usize) -> String {
         generated_at: Some(0),
         language: Some(family),
         through,
+        author_column: author.map(str::to_owned),
         ..RowScopeHook::default()
     })
 }
@@ -637,6 +643,33 @@ async fn scopes_through_as_its_typescript_does(family: Family, link: &Link, code
     assert_eq!(tables.taken(), Vec::<Document>::new(), "{name}");
 }
 
+/// What the hook does with the column which says who wrote a row : the person of the token on every new row, and in the
+/// place of whoever a change names ; a change which names nobody leaves it alone, and no filter asks for it (a row
+/// another person wrote under an order of the person is read).
+async fn stamps_who_wrote_a_row(family: Family, link: &Link, code: &str) {
+    let name = family.label();
+    let run = |api: &'static str, body: Bson| async move {
+        let calls: Arc<dyn Calls> = Arc::new(Tables::default());
+        ran_with(link, code, api, Some(7), doc! { "body": body }, calls).await
+    };
+    let author = |row: Option<&Bson>| number(row.and_then(Bson::as_document).and_then(|row| row.get("written_by")));
+    let answer = run("SCHEMA_POST_BULK_INSERT", bson!([{ "order_id": 1, "written_by": 9 }, { "order_id": 2 }])).await;
+    assert_eq!(errors(&answer), [], "{name}");
+    let rows = answer.req.get_array("body").unwrap_or_else(|_| panic!("{name} : {:?}", answer.req));
+    assert_eq!(rows.iter().map(|row| author(Some(row))).collect::<Vec<_>>(), [Some(7.0), Some(7.0)], "{name}");
+    let answer = run("GEN_MASTER_SAVE", bson!({ "order_id": 2, "written_by": 9 })).await;
+    assert_eq!(author(answer.req.get("body")), Some(7.0), "{name} : {:?}", answer.req);
+    let answer = run("SCHEMA_PUT_UPDATE_BY_ID", bson!({ "written_by": 9, "qty": 1 })).await;
+    assert_eq!(author(answer.req.get("body")), Some(7.0), "{name} : {:?}", answer.req);
+    let answer = run("SCHEMA_PUT_UPDATE_BY_ID", bson!({ "qty": 1 })).await;
+    assert_eq!(errors(&answer), [], "{name}");
+    assert_eq!(author(answer.req.get("body")), None, "{name} : {:?}", answer.req);
+    let answer = run("SCHEMA_UPDATE_MANY", bson!({ "find": {}, "updateData": { "written_by": 9 } })).await;
+    let changed = answer.req.get_document("body").ok().and_then(|body| body.get("updateData")).cloned();
+    assert_eq!(author(changed.as_ref()), Some(7.0), "{name} : {:?}", answer.req);
+    assert!(!am_value::json::document_to_string(&find_of(&answer, "body", name)).contains("written_by"), "{name}");
+}
+
 /// What the hook of the notes of the items does, two tables away : the notes of the items of the orders of the person.
 async fn scopes_two_tables_away(family: Family, link: &Link, code: &str) {
     let name = family.label();
@@ -697,6 +730,9 @@ async fn the_hook_through_the_rows_of_the_person_scopes_rows_in_every_language()
         scopes_through_as_its_typescript_does(family, link, &code).await;
         let code = runnable(&through_hook_in(family, 2), family).await;
         scopes_two_tables_away(family, link, &code).await;
+        let code = runnable(&through_hook_with(family, 1, Some("written_by")), family).await;
+        scopes_through_as_its_typescript_does(family, link, &code).await;
+        stamps_who_wrote_a_row(family, link, &code).await;
         reached.leave().await;
     }
 }
@@ -771,6 +807,7 @@ impl Shop {
                 doc! {
                     "_id": id.clone(),
                     "order_id": { "__type": "objectId", "collection": "orders" },
+                    "written_by": { "__type": "objectId" },
                     "qty": { "__type": "number" },
                 },
             ),
@@ -891,8 +928,9 @@ async fn the_hook_through_the_orders_keeps_a_person_to_their_items_on_a_real_ins
         .expect("the orders");
     rows.collection::<Document>("order_items")
         .insert_many([
-            doc! { "_id": items[0], "order_id": orders[0], "qty": 1 },
-            doc! { "_id": items[1], "order_id": orders[2], "qty": 2 },
+            // Written by Kabir on an order of Diya : one of her items all the same.
+            doc! { "_id": items[0], "order_id": orders[0], "written_by": kabir, "qty": 1 },
+            doc! { "_id": items[1], "order_id": orders[2], "written_by": kabir, "qty": 2 },
             doc! { "_id": items[2], "order_id": orders[1], "qty": 3 },
         ])
         .await
@@ -925,6 +963,7 @@ async fn the_hook_through_the_orders_keeps_a_person_to_their_items_on_a_real_ins
                     by: "customer_id".to_owned(),
                     key: "_id".to_owned(),
                 }],
+                author_column: Some("written_by".to_owned()),
                 ..RowScopeHook::default()
             }),
             family,

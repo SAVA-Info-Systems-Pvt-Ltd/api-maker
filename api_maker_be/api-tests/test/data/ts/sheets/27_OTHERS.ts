@@ -3213,7 +3213,7 @@ const data: ISheetFileFormat = {
                     Success: false,
                     // @formatter:off
                     // language=JavaScript
-                    Validate: `expect(resp.errors[0].message).eql("Please provide valid value from [string, number, boolean, date, objectId, file, files].");`,
+                    Validate: `expect(resp.errors[0].message).eql("Please provide valid value from [string, number, boolean, date, objectId, json, file, files].");`,
                     // @formatter:on
                 },
                 {
@@ -3229,7 +3229,7 @@ const data: ISheetFileFormat = {
                     Success: false,
                     // @formatter:off
                     // language=JavaScript
-                    Validate: `expect(resp.errors[0].message).eql("Please provide valid value from [string, number, boolean, date, objectId, file, files].");`,
+                    Validate: `expect(resp.errors[0].message).eql("Please provide valid value from [string, number, boolean, date, objectId, json, file, files].");`,
                     // @formatter:on
                 },
                 {
@@ -3245,7 +3245,7 @@ const data: ISheetFileFormat = {
                     Success: false,
                     // @formatter:off
                     // language=JavaScript
-                    Validate: `expect(resp.errors[0].message).eql("Please provide valid value from [string, number, boolean, date, objectId, file, files].");`,
+                    Validate: `expect(resp.errors[0].message).eql("Please provide valid value from [string, number, boolean, date, objectId, json, file, files].");`,
                     // @formatter:on
                 },
                 {
@@ -3261,7 +3261,7 @@ const data: ISheetFileFormat = {
                     Success: false,
                     // @formatter:off
                     // language=JavaScript
-                    Validate: `expect(resp.errors[0].message).eql("Please provide valid value from [string, number, boolean, date, objectId, file, files].");`,
+                    Validate: `expect(resp.errors[0].message).eql("Please provide valid value from [string, number, boolean, date, objectId, json, file, files].");`,
                     // @formatter:on
                 },
                 {

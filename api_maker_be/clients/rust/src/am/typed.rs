@@ -2228,6 +2228,16 @@ impl IndexDefinition {
         self
     }
 
+    /// The rows the index holds, when it does not hold them all : columns with the values they have, joined by and.
+    /// "One open operation per environment" is a unique index on the environment with { state: 'OPEN' }. Compared
+    /// with $eq, $ne, $gt, $gte, $lt, $lte, $in and $exists ; null is a column without a value. MongoDB and
+    /// PostgreSQL keep it for every index, MySQL and MariaDB for a unique one.
+    #[must_use]
+    pub fn where_(mut self, where_: impl Into<Value>) -> Self {
+        self.0.insert("where".to_owned(), where_.into());
+        self
+    }
+
     /// Kind of index of the database : MySQL and MariaDB FULLTEXT or SPATIAL, PostgreSQL btree, hash, gist, gin,
     /// spgist or brin. A plain index when missing.
     #[must_use]
@@ -2570,6 +2580,86 @@ impl GetLock {
 }
 
 taken!(GetLock);
+
+/// What `verifySignature` takes : the secret, what the caller signed, and the signature it sent.
+///
+/// ```ignore
+/// VerifySignature::new("…", "…")
+/// ```
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VerifySignature(Map<String, Value>);
+
+impl VerifySignature {
+    /// Made with what it is about : `secret`, `signature`.
+    #[must_use]
+    pub fn new(secret: impl Into<String>, signature: impl Into<String>) -> Self {
+        Self::default().secret(secret).signature(signature)
+    }
+
+    /// The secret you share with the caller. An empty one is an error : it would let everybody in.
+    ///
+    /// Required.
+    #[must_use]
+    pub fn secret(mut self, secret: impl Into<String>) -> Self {
+        self.0.insert("secret".to_owned(), Value::String(secret.into()));
+        self
+    }
+
+    /// What the caller signed : the body as it came, often with a time before it. Without it, `signature` is a
+    /// shared key : compared with the secret itself.
+    #[must_use]
+    pub fn payload(mut self, payload: impl Into<String>) -> Self {
+        self.0.insert("payload".to_owned(), Value::String(payload.into()));
+        self
+    }
+
+    /// 'utf8' (the default), or 'base64' for a payload like `g.req.rawBody`.
+    #[must_use]
+    pub fn payload_encoding(mut self, payload_encoding: impl Into<String>) -> Self {
+        self.0.insert("payloadEncoding".to_owned(), Value::String(payload_encoding.into()));
+        self
+    }
+
+    /// The signature as the caller sent it, in hex or in Base64. What stands before it (`sha256=`) is left out.
+    ///
+    /// Required.
+    #[must_use]
+    pub fn signature(mut self, signature: impl Into<String>) -> Self {
+        self.0.insert("signature".to_owned(), Value::String(signature.into()));
+        self
+    }
+
+    /// The hash of the HMAC : 'sha256' by default.
+    #[must_use]
+    pub fn algorithm(mut self, algorithm: impl Into<String>) -> Self {
+        self.0.insert("algorithm".to_owned(), Value::String(algorithm.into()));
+        self
+    }
+
+    /// When the caller signed it (seconds or milliseconds since 1970, or a date), for a signature which counts for
+    /// a while only. Sign it with the payload, else anybody can change it.
+    #[must_use]
+    pub fn timestamp(mut self, timestamp: impl Into<Value>) -> Self {
+        self.0.insert("timestamp".to_owned(), timestamp.into());
+        self
+    }
+
+    /// With `timestamp` : how old a signature may be. 300 by default.
+    #[must_use]
+    pub fn tolerance_seconds(mut self, tolerance_seconds: i64) -> Self {
+        self.0.insert("toleranceSeconds".to_owned(), Value::from(tolerance_seconds));
+        self
+    }
+
+    /// Sets any key, as it is : a key the API takes and this type has no method for.
+    #[must_use]
+    pub fn with(mut self, key: &str, value: impl Into<Value>) -> Self {
+        self.0.insert(key.to_owned(), value.into());
+        self
+    }
+}
+
+taken!(VerifySignature);
 
 /// What `isValidDataForTable` takes : the table, and the data its schema checks.
 ///
@@ -4810,6 +4900,18 @@ impl crate::am::System {
         self.link.call("system.releaseLock", vec![Value::from(token)]).map(read::into_flag)
     }
 
+    /// Whether what a caller sent was signed with a secret only you two know : the webhooks of Stripe, GitHub,
+    /// Shopify. The comparison takes as long for a wrong signature as for a right one, so nobody finds the right
+    /// one by its time. `true` or `false`, never an error for a wrong signature. Without `payload` the `signature`
+    /// is compared with the secret itself : a shared key. Code only : no system API answers it over HTTP.
+    ///
+    /// # Errors
+    ///
+    /// The errors the API answers with.
+    pub fn verify_signature(&self, data: VerifySignature) -> Result<bool, Errors> {
+        self.link.call("system.verifySignature", vec![data.into()]).map(read::into_flag)
+    }
+
     /// Emits an event of your account : its listeners run with `eventData` (their `g.req.eventData`), every one of
     /// them or only the ones named in `executeListeners`. Returns the event with `outputArr`, what each listener
     /// returned.
@@ -5185,6 +5287,21 @@ impl crate::am::SystemFull {
     /// What keeps the call from being made : the errors of the API itself are in what is answered.
     pub fn release_lock(&self, token: &str) -> Result<ApiResponse<bool>, Errors> {
         self.link.full("system.releaseLock", vec![Value::from(token)]).map(|value| ApiResponse::of(value, read::into_flag))
+    }
+
+    /// Whether what a caller sent was signed with a secret only you two know : the webhooks of Stripe, GitHub,
+    /// Shopify. The comparison takes as long for a wrong signature as for a right one, so nobody finds the right
+    /// one by its time. `true` or `false`, never an error for a wrong signature. Without `payload` the `signature`
+    /// is compared with the secret itself : a shared key. Code only : no system API answers it over HTTP.
+    ///
+    /// Gives the whole answer : `success`, `status_code`, `data`, `errors`… The errors of the API are in it : they
+    /// are no `Err`.
+    ///
+    /// # Errors
+    ///
+    /// What keeps the call from being made : the errors of the API itself are in what is answered.
+    pub fn verify_signature(&self, data: VerifySignature) -> Result<ApiResponse<bool>, Errors> {
+        self.link.full("system.verifySignature", vec![data.into()]).map(|value| ApiResponse::of(value, read::into_flag))
     }
 
     /// Emits an event of your account : its listeners run with `eventData` (their `g.req.eventData`), every one of

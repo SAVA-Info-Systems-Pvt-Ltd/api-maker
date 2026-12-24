@@ -18,7 +18,7 @@ use crate::response::Envelope;
 use crate::sites::generic::{Call, Hooked, Operation};
 
 /// What the basic info of a generator says, taken into the document (`fillOutputDataInRequestBody`).
-const FROM_BASIC_INFO: [&str; 29] = [
+pub(super) const FROM_BASIC_INFO: [&str; 29] = [
     "name",
     "instance",
     "database",

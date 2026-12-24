@@ -422,6 +422,13 @@ export function securityActionIcon(kind: ESecurityActionKind): string {
     case ESecurityActionKind.SET_HOOK_GROUPS: return 'fas fa-users-cog';
     case ESecurityActionKind.REQUIRE_TOKEN_ACCESS: return 'fas fa-lock';
     case ESecurityActionKind.APPLY_CODE_FIX: return 'fas fa-magic';
+    case ESecurityActionKind.SET_ROW_ACCESS: return 'fas fa-user-lock';
+    case ESecurityActionKind.MARK_WRITABLE_COLUMNS: return 'fas fa-pen';
+    case ESecurityActionKind.SET_COLUMN_RULES: return 'fas fa-columns';
+    case ESecurityActionKind.SET_DATABASE_PURPOSE: return 'fas fa-database';
+    case ESecurityActionKind.SET_PUBLIC_ACCESS: return 'fas fa-globe';
+    case ESecurityActionKind.DELETE_GROUP: return 'fas fa-trash-alt';
+    case ESecurityActionKind.MOVE_SECRET: return 'fas fa-key';
     case ESecurityActionKind.SKIP: return 'fas fa-forward';
     default: return 'fas fa-wrench';
     }

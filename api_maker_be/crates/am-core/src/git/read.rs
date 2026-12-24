@@ -2,9 +2,9 @@
 //! `GitUtilsHelper2.writeGitItemsToDB`, `writeVersionsToDB`, `readPreHooksAndPostHooks`).
 //!
 //! Every folder of the folder of a kind is an item : its YAML, with the code of its files put back where the
-//! writers took it from. An item replaces the one of the same `guid` (keeping its id) and is saved the way the
-//! panel saves it, its steps included. What goes wrong with an item is noted under its folder (`errorsMap`) and the
-//! other items go on.
+//! writers took it from. An item is saved the way the panel saves it, its steps included : into the row it is
+//! ([`Saves::InPlace`]), or made again with the id its row had ([`Saves::Again`]). What goes wrong with an item is noted
+//! under its folder (`errorsMap`) and the other items go on.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -73,11 +73,12 @@ pub fn own_guid(guid: &str, part: &str, item: &str) -> String {
 /// How the items of a tree are saved.
 #[derive(Debug, Default)]
 pub enum Saves {
-    /// The row of an item goes, and the item is made again with the id the row had : the local client, a pull and a
-    /// revert.
+    /// The row of an item goes, and the item is made again with the id the row had : a pull and a revert.
     #[default]
     Again,
-    /// The row of an item is changed where it is, the way a page of the panel changes it ([`super::in_place`]).
+    /// The row of an item is changed where it is, the way a page of the panel changes it : the local client
+    /// ([`super::local`]), the folder of a project ([`crate::project_files`]). There is no moment without the item, and an
+    /// item which is refused stays as it was.
     InPlace(Box<InPlace>),
 }
 
@@ -101,8 +102,13 @@ pub struct InPlace {
     pub keys: HashMap<String, Vec<String>>,
     /// The id an item which is made gets, by the path of its folder : the one it had before it was deleted.
     pub ids: HashMap<String, Bson>,
+    /// The folders whose files were copied from the ones of another item, by their paths : the `guid` they give (a hook :
+    /// its `_id` too) is the one of that item, they get their own ([`super::sent`]).
+    pub copies: HashSet<String>,
     /// What was saved.
     pub done: Vec<SavedItem>,
+    /// The folders whose items were saved, but not all their files say ([`super::unused`]) : `(folder, what is told)`.
+    pub warnings: Vec<(String, String)>,
 }
 
 /// An item which was saved where it is ([`InPlace`]).
@@ -114,6 +120,9 @@ pub struct SavedItem {
     pub folders: Vec<String>,
     /// The id of its row. `None` of an item which was only checked and is not there yet.
     pub id: Option<Bson>,
+    /// What names the item, its folder and its row (its `name`, its `guid`…), as it was saved ([`super::sent::names_of`]).
+    /// Empty of an item which was only checked, and of the account itself.
+    pub names: Document,
     /// Whether it was not there before.
     pub made: bool,
 }
@@ -132,11 +141,8 @@ pub struct Reader<'a> {
     pub user: Document,
     /// The errors of the items, by the folder of their kind.
     pub errors: ErrorMap,
-    /// Whether the items come from the local client (`isComingFromLocalClient`) : an item which can not be saved
-    /// is put back as it was.
+    /// Whether the items come from the local client (`isComingFromLocalClient`).
     pub from_local_client: bool,
-    /// Whether the rows of the same `guid` are replaced (`makeRevertObjectAutomatically`).
-    pub replace_by_guid: bool,
     /// Whether a saved item changed its name or its path, which the local client gets everything again for
     /// (`dataModifiedByLocalClientPostHook`).
     pub renamed: bool,
@@ -442,6 +448,10 @@ impl Reader<'_> {
             let Some(item) = self.yaml_of_folder(model, &path, &name) else { continue };
             if hooks::is_hook_yaml(&item) {
                 let Some(mut read) = ReadHook::of_yaml(model, &name, item) else { continue };
+                if self.is_copy(folder, &name) {
+                    read.hook.remove("_id");
+                    read.row.remove("guid");
+                }
                 let stem = self.stem_in(&path, &name);
                 let (code, _) = self.code_file(&join(&[&path, &stem]));
                 read.hook.insert("hookCode", self.file(&code));
@@ -473,6 +483,17 @@ impl Reader<'_> {
     /// the one YAML of the folder. The dates of a row are the database's : one typed into a file must not date it.
     /// `None` for what is no object (it fails on the way in the Node.js backend, and the item is left without a word).
     pub(super) fn yaml_of_folder(&self, model: Model, path: &str, name: &str) -> Option<Document> {
+        let yaml = self.yaml_path_of_folder(model, path, name);
+        let text = self.fs.read_text(&yaml).filter(|text| !text.is_empty()).unwrap_or_else(|| "{}".to_owned());
+        let Bson::Document(mut item) = am_value::yaml_parse::parse_or_empty(&text) else { return None };
+        item.remove("createdAt");
+        item.remove("updatedAt");
+        Some(item)
+    }
+
+    /// Which file is the YAML of the folder of an item : not there for a folder with several of them, none of which has its
+    /// name.
+    pub(super) fn yaml_path_of_folder(&self, model: Model, path: &str, name: &str) -> String {
         let mut yaml = join(&[path, &format!("{name}{}", kinds::YAML)]);
         if model == Model::UtilityClasses && !self.fs.exists(&yaml) {
             // The folder is `<folders>--<name>` (` -- ` in a repository written before), the file is the name.
@@ -486,11 +507,7 @@ impl Reader<'_> {
         if !self.fs.exists(&yaml) {
             yaml = join(&[path, &format!("{}{}", self.stem_in(path, name), kinds::YAML)]);
         }
-        let text = self.fs.read_text(&yaml).filter(|text| !text.is_empty()).unwrap_or_else(|| "{}".to_owned());
-        let Bson::Document(mut item) = am_value::yaml_parse::parse_or_empty(&text) else { return None };
-        item.remove("createdAt");
-        item.remove("updatedAt");
-        Some(item)
+        yaml
     }
 
     /// `getAdminPathFromRepoFS` : the folder of the administrator in repositories of the old layout
@@ -499,6 +516,14 @@ impl Reader<'_> {
         let first = self.fs.read_dir(&join(&[REPO, SRC])).into_iter().next()?.name;
         let name = self.fs.read_dir(&join(&[REPO, SRC, &first, SyncType::AdminUser.name()])).into_iter().next()?.name;
         Some((first, name))
+    }
+
+    /// Whether the files of a folder were copied from the ones of another item ([`InPlace::copies`]).
+    fn is_copy(&self, part: &str, name: &str) -> bool {
+        let Saves::InPlace(place) = &self.saves else { return false };
+        !place.copies.is_empty()
+            && SyncType::of_name(part)
+                .is_some_and(|kind| place.copies.contains(&join(&[REPO, SRC, kind.folder(), name])))
     }
 
     /// Gives an item which gives the guid of an item of its part read before it a guid of its own ([`Renewed`]).
@@ -525,6 +550,9 @@ impl Reader<'_> {
             return;
         }
         let Some(mut item) = self.yaml_of_folder(model, &path, name) else { return };
+        if self.is_copy(folder, name) {
+            item.remove("guid");
+        }
         // Two items of a part which give one guid (a folder copied by hand) :
         // the database keeps one row of a guid for an account, and the second save would end the whole pull. The
         // first keeps it, the next one gets its own.
@@ -575,42 +603,18 @@ impl Reader<'_> {
             crate::boxed(self.save_in_place(model, folder, names, item, partial, password_since)).await;
             return;
         }
-        let only = self.revert_only.clone();
-
-        // The row of the same guid goes; the new one keeps its id. A row of hooks is the one of its place (one row of
-        // an account for each), else the one of its guid.
-        let mut replaced: Option<Document> = None;
-        if self.replace_by_guid {
-            let by_guid = doc! { "guid": item.get("guid").cloned().filter(|guid| !matches!(guid, Bson::Undefined)).unwrap_or(Bson::Null), "user": user_id.clone() };
-            let mut filter = by_guid.clone();
-            if super::hooks::is_model(model) {
-                let mut by_place = doc! { "user": user_id.clone() };
-                for key in super::hooks::place_keys(model) {
-                    by_place.insert(*key, item.get(*key).cloned().unwrap_or(Bson::Null));
-                }
-                if generic::find_one(self.app, model, &by_place, None).await.ok().flatten().is_some() {
-                    filter = by_place;
-                }
-            }
-            replaced = generic::find_one(self.app, model, &filter, None).await.ok().flatten();
-            if let Ok(cast) = generic::cast_filter(model, &filter) {
-                let _ = generic::documents(self.app, model).await.delete_one(cast).await;
-                generic::written(self.app, model).await;
-            }
-            // Some hooks of a row : the others of the row stay, so does what the row says when the hooks do not.
-            if partial && let Some(row) = &replaced {
-                item = hooks_in_row(row, &item);
-            }
-        }
         // The row of the item a revert takes back goes, when it is one of the account : the page names it by its id,
         // and the id of a row of another account names nothing here (the Node.js backend takes any row away).
+        let mut replaced: Option<Document> = None;
+        let mut gone: Option<Document> = None;
+        let only = self.revert_only.clone();
         if let Some(id) = only.as_ref().and_then(|only| only.get("_id")).filter(|id| is_truthy(id)) {
             let filter = doc! { "_id": id.clone(), "user": user_id };
             // What can not be read ends the item without a word (`Promise.allSettled`).
             let Ok(found) = generic::find_one(self.app, model, &filter, None).await else { return };
             replaced = found;
             if let Ok(cast) = generic::cast_filter(model, &filter) {
-                let _ = generic::documents(self.app, model).await.delete_one(cast).await;
+                gone = generic::documents(self.app, model).await.find_one_and_delete(cast).await.ok().flatten();
                 generic::written(self.app, model).await;
             }
         }
@@ -624,23 +628,35 @@ impl Reader<'_> {
         }
         let answer = self.save(model, Bson::Document(item)).await;
         let errors = answer.get("errors").and_then(Bson::as_array).cloned().unwrap_or_default();
-        let failed = !errors.is_empty();
-        if failed {
-            for name in names {
-                self.note(folder, name, errors.clone());
-            }
-            if self.from_local_client {
-                // The item as it was comes back.
-                let old = replaced.clone().map_or(Bson::Undefined, Bson::Document);
-                let _ = self.save(model, old).await;
-            }
-        } else {
+        if errors.is_empty() {
             self.renamed_by(model, &answer, replaced.as_ref());
             if let Some(id) = answer.get("data").and_then(Bson::as_document).and_then(|data| data.get("_id")) {
                 self.saved.push((Some(model), id.clone()));
             }
             if let Some(since) = password_since {
                 self.keep_password_moment(&answer, since).await;
+            }
+            return;
+        }
+        for name in names {
+            self.note(folder, name, errors.clone());
+        }
+        if let Some(row) = gone {
+            self.put_row_back(model, folder, names, &row).await;
+        }
+    }
+
+    /// The row which went for an item that could not be saved, written as it was : without the checks of a save, which
+    /// refuse the row for the reason they refused the item (what it names is not there). A row which can not be
+    /// written either is told with the errors of the item : nothing of it is left but in Git.
+    async fn put_row_back(&mut self, model: Model, folder: &str, names: &[String], row: &Document) {
+        let put = generic::documents(self.app, model).await.insert_one(row).await;
+        generic::written(self.app, model).await;
+        if let Err(error) = put {
+            let message = format!("The item could not be put back as it was : {error}");
+            tracing::error!("{folder} {names:?} : {message}");
+            for name in names {
+                self.note(folder, name, vec![error_of(&message)]);
             }
         }
     }
@@ -694,6 +710,7 @@ impl Reader<'_> {
             super::hooks::without_orders(&mut item);
             super::hooks::with_ids(&mut item);
         }
+        let said = super::unused::said_in_yaml(model, &item);
         let made = row.is_none();
         let mut gone: Vec<String> = Vec::new();
         // The guid the files give the item, when the files are the truth : one it does not keep is written back.
@@ -758,7 +775,9 @@ impl Reader<'_> {
         call.checking = check;
         if check {
             match generic::check(self.app, &mut call).await {
-                Ok(()) => self.item_done(kind, names, row.and_then(|row| row.get("_id").cloned()), made),
+                Ok(()) => {
+                    self.item_done(kind, names, row.and_then(|row| row.get("_id").cloned()), Document::new(), made);
+                }
                 Err(thrown) => self.note_thrown(folder, names, thrown),
             }
             return;
@@ -790,7 +809,18 @@ impl Reader<'_> {
         if let Some(id) = &id {
             self.saved.push((Some(model), super::write::lean(id.clone())));
         }
-        self.item_done(kind, names, id, made);
+        let after = answer.get("data").and_then(Bson::as_document);
+        let mut warnings = Vec::new();
+        for name in names {
+            let stem = self.stem_in(&at(name), name);
+            let told = after.and_then(|after| super::unused::warning(model, &stem, &said, row.as_ref(), after));
+            warnings.extend(told.map(|told| (name.clone(), told)));
+        }
+        if let Saves::InPlace(place) = &mut self.saves {
+            place.warnings.extend(warnings);
+        }
+        let named = after.map(super::sent::names_of).unwrap_or_default();
+        self.item_done(kind, names, id, named, made);
     }
 
     /// Notes an item whose files gave a guid it does not keep (the one of another item, or of none when its row has its
@@ -846,10 +876,10 @@ impl Reader<'_> {
     }
 
     /// Notes an item which was saved where it is, or checked.
-    fn item_done(&mut self, kind: SyncType, names: &[String], id: Option<Bson>, made: bool) {
+    fn item_done(&mut self, kind: SyncType, folders: &[String], id: Option<Bson>, names: Document, made: bool) {
         if let Saves::InPlace(place) = &mut self.saves {
             let id = id.map(super::write::lean);
-            place.done.push(SavedItem { kind, folders: names.to_vec(), id, made });
+            place.done.push(SavedItem { kind, folders: folders.to_vec(), id, names, made });
         }
     }
 
@@ -1228,7 +1258,7 @@ impl Reader<'_> {
             // As the settings page saves them. The steps of a save of the account write, so a check stops here : the
             // files are read.
             if place.check {
-                self.item_done(SyncType::AdminUser, &[], self.user.get("_id").cloned(), false);
+                self.item_done(SyncType::AdminUser, &[], self.user.get("_id").cloned(), Document::new(), false);
                 return Ok(());
             }
             call.person = Some(place.person.clone());
@@ -1247,7 +1277,7 @@ impl Reader<'_> {
             _ => {
                 if let Some(id) = self.user.get("_id").cloned() {
                     self.saved.push((Some(Model::Users), id.clone()));
-                    self.item_done(SyncType::AdminUser, &[], Some(id), false);
+                    self.item_done(SyncType::AdminUser, &[], Some(id), Document::new(), false);
                 }
                 Ok(())
             }
@@ -1287,7 +1317,8 @@ fn defaults_of_gone_keys(model: Model, item: &mut Document, gone: &mut Vec<Strin
     });
 }
 
-/// The reader of an account, for the folders the local client sent.
+/// The reader of an account, for the folders the local client sent : its settings and its websites, which are saved
+/// where they are by themselves. The items are saved where they are too ([`for_project`]).
 #[must_use]
 pub fn for_local_client<'a>(app: &'a Arc<App>, fs: MemFs, user: &Document) -> Reader<'a> {
     Reader {
@@ -1296,7 +1327,6 @@ pub fn for_local_client<'a>(app: &'a Arc<App>, fs: MemFs, user: &Document) -> Re
         user: lean_document(user.clone()),
         errors: Document::new(),
         from_local_client: true,
-        replace_by_guid: true,
         renamed: false,
         delete_all: false,
         pulling: false,
@@ -1310,8 +1340,7 @@ pub fn for_local_client<'a>(app: &'a Arc<App>, fs: MemFs, user: &Document) -> Re
     }
 }
 
-/// The reader of a pull of git : every row of a kind goes before the items of the branch are saved, nothing is
-/// put back by `guid`.
+/// The reader of a pull of git : every row of a kind goes before the items of the branch are saved.
 #[must_use]
 pub fn for_pull<'a>(app: &'a Arc<App>, fs: MemFs, user: &Document, without_secrets: bool) -> Reader<'a> {
     Reader {
@@ -1320,7 +1349,6 @@ pub fn for_pull<'a>(app: &'a Arc<App>, fs: MemFs, user: &Document, without_secre
         user: lean_document(user.clone()),
         errors: Document::new(),
         from_local_client: false,
-        replace_by_guid: false,
         renamed: false,
         delete_all: true,
         pulling: true,
@@ -1335,7 +1363,7 @@ pub fn for_pull<'a>(app: &'a Arc<App>, fs: MemFs, user: &Document, without_secre
 }
 
 /// The reader of a revert of the Git page : the item a change names is read back from the tree, the others stay as
-/// they are; nothing is put back by `guid`.
+/// they are.
 #[must_use]
 pub fn for_revert<'a>(app: &'a Arc<App>, fs: MemFs, user: &Document) -> Reader<'a> {
     Reader {
@@ -1344,7 +1372,6 @@ pub fn for_revert<'a>(app: &'a Arc<App>, fs: MemFs, user: &Document) -> Reader<'
         user: lean_document(user.clone()),
         errors: Document::new(),
         from_local_client: false,
-        replace_by_guid: false,
         renamed: false,
         delete_all: false,
         pulling: false,
@@ -1364,9 +1391,10 @@ pub fn for_in_place<'a>(app: &'a Arc<App>, fs: MemFs, user: &Document, place: In
     Reader { saves: Saves::InPlace(Box::new(place)), ..for_local_client(app, fs, user) }
 }
 
-/// The reader of the folder of a project ([`crate::project_files`]), whose files are the truth : each item is saved
-/// where it is, as a pull saves it (nothing is deleted to be made again) : the row `rows` names for its folder
-/// (`/repo/src/<part>/<item>`) is changed, with `keys` the keys its YAML had, else the item is made.
+/// The reader of the folder of a project ([`crate::project_files`]) and of the folders a local client sent
+/// ([`super::local`]), whose files are the truth : each item is saved where it is, with the checks of a pull (nothing
+/// is deleted to be made again) : the row `rows` names for its folder (`/repo/src/<part>/<item>`) is changed, with
+/// `keys` the keys its YAML had, else the item is made.
 #[must_use]
 pub fn for_project<'a>(
     app: &'a Arc<App>,

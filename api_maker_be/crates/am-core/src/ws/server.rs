@@ -1050,12 +1050,19 @@ pub async fn received(app: &Arc<App>, client: &Arc<Client>, text: String) {
             None => return,
         },
     };
+    let (taken, is_taken) = tokio::sync::oneshot::channel();
+    let waits = client.kind() == Kind::LocalClient;
     let app = Arc::clone(app);
     let client = Arc::clone(client);
     tokio::spawn(async move {
-        handle(&app, &client, &text).await;
+        handle_in_order(&app, &client, &text, waits.then_some(taken)).await;
         drop((turns, turn));
     });
+    // The changes of the folder of a local client count in the order it sent them : its next message is read once this
+    // one waits for its batch, or is known to be something else.
+    if waits {
+        let _ = is_taken.await;
+    }
 }
 
 /// A message of a client which is handled now, when its turns are free now, as they nearly always are : nothing
@@ -1066,6 +1073,10 @@ pub async fn received(app: &Arc<App>, client: &Arc<Client>, text: String) {
 ///
 /// The message, when it is not handled now.
 pub fn received_now(app: &Arc<App>, client: &Arc<Client>, text: String) -> Result<(), String> {
+    // The messages of a local client are taken one after the other ([`received`]).
+    if client.kind() == Kind::LocalClient {
+        return Err(text);
+    }
     let Some(turn) = Busy::now(client) else { return Err(text) };
     let Some(turns) = app.ws_clients.handling.now(client) else { return Err(text) };
     let app = Arc::clone(app);
@@ -2060,6 +2071,16 @@ async fn names_to_validate(app: &App, query: &Document, all: &[Arc<Document>]) -
 
 /// A message of a client (`handleMessage`).
 async fn handle(app: &Arc<App>, client: &Arc<Client>, text: &str) {
+    handle_in_order(app, client, text, None).await;
+}
+
+/// [`handle`], for a client whose next message waits until this one was taken : `taken` is told then, or dropped.
+async fn handle_in_order(
+    app: &Arc<App>,
+    client: &Arc<Client>,
+    text: &str,
+    taken: Option<tokio::sync::oneshot::Sender<()>>,
+) {
     // A client which went, or was closed, asks nothing any more.
     if !client.is_open() {
         return;
@@ -2083,7 +2104,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, text: &str) {
         // The files of an account are for its local client : who connected with the sync token of the account.
         Bson::String(kind) if kind == "LC_DATA_REQ_RES" => {
             if client.kind() == Kind::LocalClient {
-                super::local_client::received(app, client, &received).await
+                super::local_client::received(app, client, received, taken).await
             } else {
                 client.send_document(&doc! { "type": "LC_DATA_REQ_RES", "errors": [{ "code": crate::consts::status::FORBIDDEN, "message": ONLY_LOCAL_CLIENT }] });
                 Ok(())

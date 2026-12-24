@@ -14,6 +14,7 @@ import {
     IRepoFiles,
     ISyncStateFile,
     LocalClient,
+    runCommand,
     TWatchEventType,
 } from './local-client';
 
@@ -294,7 +295,7 @@ class Harness {
     }
 
     /** The server answers a change of the local client. */
-    async applied(requestId: string, category: string, options: { failedFolders?: string[]; isFailed?: boolean; errors?: any[] } = {}) {
+    async applied(requestId: string, category: string, options: { failedFolders?: string[]; isFailed?: boolean; errors?: any[]; failures?: any[]; warnings?: any[]; written?: IRepoFiles; moved?: any } = {}) {
         await this.ws.receive({
             type: EWSObjectType.LC_DATA_REQ_RES,
             ...(options.errors ? { errors: options.errors } : {}),
@@ -303,8 +304,12 @@ class Harness {
                 eventData: {
                     requestId,
                     category,
-                    failedFolders: options.failedFolders || [],
+                    failedFolders: options.failedFolders || (options.failures || []).map(failure => failure.folder),
                     isFailed: !!options.isFailed,
+                    ...(options.failures ? { failures: options.failures } : {}),
+                    ...(options.warnings ? { warnings: options.warnings } : {}),
+                    ...(options.written ? { written: options.written } : {}),
+                    ...(options.moved ? { moved: options.moved } : {}),
                 },
             },
         });
@@ -625,6 +630,7 @@ describe('start', () => {
         h.client.pendingChanges.set('r1', {
             isDeletion: false,
             unitHashes: new Map(),
+            fileHashes: new Map(),
         });
 
         first.onclose({});
@@ -1544,6 +1550,7 @@ describe('sync state & backups', () => {
             serverKey: `${WS_URL}|${ADMIN_PATH}`,
             base: { 'src/Custom APIs/A/A.ts': 'hash' },
             pushed: {},
+            unsaved: {},
         });
         expect(h.exists('.local-client/sync-state.json.tmp')).toBe(false);
     });
@@ -2145,7 +2152,7 @@ describe('test mode', () => {
         await h.ws.receive({ type: EWSObjectType.REGISTER, response: { invalidOnEvents: [{ errors: [{ message: 'A local client is already connected, and only one local client connection is allowed at a time.' }] }] } });
         expect(h.fullSyncRequests()).toHaveLength(0);
         expect(h.ws.sentOf(ELocalClientSubEventType.LC_RUN_TEST_CASES)).toHaveLength(1);
-        expect(h.logs.some(line => line.includes('This folder is not synced : the test cases run as the server has them.'))).toBe(true);
+        expect(h.logs.some(line => line.includes('This folder is not synced : the test cases run with what the server has.'))).toBe(true);
         expect(h.exitCodes).toEqual([]);
     });
 
@@ -2163,7 +2170,7 @@ describe('test mode', () => {
 
     test('a folder where "npm run start" runs is not synced again : the run starts at once, without a registration', async () => {
         h = new Harness();
-        h.write('.local-client/running.json', JSON.stringify({ pid: process.ppid, startedAt: 1 }));
+        h.write('.local-client/running.json', JSON.stringify({ pid: process.ppid, startedAt: Date.now() }));
         await h.client.startTestMode([]);
         await h.ws.receive({ type: EWSObjectType.CONNECTED, response: { connected: true } });
         // The one registration of the account is the one of "npm run start" : this socket asks for none.
@@ -2858,6 +2865,511 @@ describe('paths which would leave the folder', () => {
 });
 
 // ---- The bundle the server writes into the repositories, run as a process ----
+
+// ---- What the process is for ----
+
+describe('the arguments of the process', () => {
+    let h: Harness;
+
+    afterEach(async () => {
+        await h?.close();
+    });
+
+    test('--help and --version print and end, a word nobody knows prints the help text and ends with 2 : none of them starts anything', () => {
+        h = new Harness();
+        for (const [argv, code, said] of <[string[], number, string][]>[
+            [['--help'], 0, 'Usage : node localClient.js'],
+            [['-h'], 0, 'npm run security'],
+            [['--version'], 0, '__AM_VERSION__'],
+            [['--halp'], 2, 'Usage : node localClient.js'],
+            [['tests'], 2, 'npm run test'],
+        ]) {
+            h.logs.length = 0;
+            h.exitCodes.length = 0;
+            runCommand(argv);
+            expect([argv, h.exitCodes]).toEqual([argv, [code]]);
+            expect(h.logs.join('\n')).toContain(said);
+        }
+        expect(h.errors).toEqual(["Unknown option '--halp'.", "Unknown command 'tests'."]);
+        expect(FakeWebSocket.instances).toHaveLength(0);
+    });
+});
+
+describe('one local client in a folder', () => {
+    let h: Harness;
+    const running = '.local-client/running.json';
+
+    afterEach(async () => {
+        await h?.close();
+    });
+
+    test('a second start ends with a message which names the process, and leaves the mark of the first one', async () => {
+        h = new Harness({ events: true });
+        // The process which runs the tests stands for the other local client.
+        const mark = JSON.stringify({ pid: process.ppid, startedAt: Date.now() - 5000, renewed: true });
+        h.write(running, mark);
+        await h.client.start();
+        await sleep(h.client.exitDelayMs + 20);
+        expect(h.exitCodes).toEqual([1]);
+        expect(FakeWebSocket.instances).toHaveLength(0);
+        expect(h.read(running)).toBe(mark);
+        const [error] = h.eventsOf('error');
+        expect(error.fatal).toBe(true);
+        expect(error.message).toContain(`(process ${process.ppid}, since `);
+        expect(error.message).toContain('npm run start -- --force');
+    });
+
+    test('--force starts a second one, and its end leaves no mark', async () => {
+        h = new Harness();
+        h.write(running, JSON.stringify({ pid: process.ppid, startedAt: Date.now(), renewed: true }));
+        await h.client.start(true);
+        expect(FakeWebSocket.instances).toHaveLength(1);
+        expect(JSON.parse(h.read(running)).pid).toBe(process.pid);
+        await h.client.shutdownAndExit(0);
+        expect(h.exists(running)).toBe(false);
+    });
+
+    test('the mark of a process which was killed stops nobody, whoever has its number now', async () => {
+        h = new Harness();
+        const mark = (more: any, renewedAgo = 0) => {
+            h.write(running, JSON.stringify({ pid: process.ppid, startedAt: Date.now(), ...more }));
+            const at = new Date(Date.now() - renewedAgo);
+            fs.utimesSync(h.abs(running), at, at);
+            return h.client.isAnotherClientRunning();
+        };
+        expect(mark({ renewed: true })).toBe(true);
+        expect(mark({})).toBe(true); // one of a local client of before, which does not renew it
+        expect(mark({ renewed: true }, h.client.runningMarkMs * 7)).toBe(false); // killed a while ago
+        expect(mark({ startedAt: Date.now() - (os.uptime() + 3600) * 1000 })).toBe(false); // before the computer was started
+        expect(mark({ pid: 0 })).toBe(false);
+        expect(mark({ pid: process.pid })).toBe(false);
+        h.write(running, 'not json');
+        expect(h.client.isAnotherClientRunning()).toBe(false);
+    });
+
+    test('the mark is renewed while it runs', async () => {
+        h = new Harness();
+        h.client.runningMarkMs = 20;
+        h.client.markRunning();
+        const old = new Date(Date.now() - 60_000);
+        fs.utimesSync(h.abs(running), old, old);
+        await sleep(120);
+        expect(Date.now() - fs.statSync(h.abs(running)).mtimeMs).toBeLessThan(10_000);
+        h.client.unmarkRunning();
+        expect(h.exists(running)).toBe(false);
+    });
+});
+
+// ---- The security report ----
+
+describe('npm run security', () => {
+    let h: Harness;
+
+    afterEach(async () => {
+        await h?.close();
+    });
+
+    const scanned = (more: any = {}) => ({
+        outcome: 'CHANGED',
+        message: 'The report changed.',
+        at: '2026-12-24T08:32:00.000Z',
+        durationMs: 640,
+        score: 64,
+        grade: 'C',
+        open: 2,
+        skipped: 1,
+        fixed: 0,
+        counts: { CRITICAL: 1, HIGH: 0, MEDIUM: 0, LOW: 1, INFO: 0 },
+        findings: [
+            { key: 'a', severity: 'CRITICAL', title: 'Every person reads every order', file: 'findings/ROW_SCOPE_MISSING/orders.md' },
+            { key: 'b', severity: 'LOW', title: 'A public API', file: 'findings/CUSTOM_API_PUBLIC/health.md' },
+        ],
+        ...more,
+    });
+    const answer = async (eventData: any) => {
+        await h.ws.receive({
+            type: EWSObjectType.LC_DATA_REQ_RES,
+            response: {
+                eventType: ELocalClientSubEventType.LC_SECURITY_SCANNED,
+                eventData,
+            },
+        });
+        await h.settle();
+        await sleep(h.client.exitDelayMs + 20);
+    };
+    const asked = () => h.ws.sentOf(ELocalClientSubEventType.LC_RUN_SECURITY_SCAN);
+
+    test('--help prints the usage, an unknown option ends with 2, a missing config too', async () => {
+        h = new Harness({ config: null });
+        await h.client.startSecurityMode(['--help']);
+        expect(h.logs.join('\n')).toContain('--fail-on');
+        await h.client.startSecurityMode(['--wat']);
+        await h.client.startSecurityMode([]);
+        await sleep(h.client.exitDelayMs + 20);
+        expect(h.exitCodes).toEqual([0, 2, 2]);
+        expect(FakeWebSocket.instances).toHaveLength(0);
+    });
+
+    test('the folder is synced first, then the account is scanned, and what is open is printed with its files', async () => {
+        h = new Harness();
+        await h.client.startSecurityMode(['--json', 'out/security.json']);
+        await h.handshake();
+        expect((<any>h.ws.sent[0]).onEvents[0].localClient.mode).toBe('security');
+        expect(asked()).toHaveLength(0);
+        await h.fullSync(repoFiles(accountFixture()));
+        expect(h.ws.sentOf(ELocalClientSubEventType.LC_RUN_TEST_CASES)).toHaveLength(0);
+        const [scan] = asked();
+        expect(scan.scanId).toBeTruthy();
+
+        await answer(scanned({ scanId: 'one of somebody else' }));
+        expect(h.exitCodes).toEqual([]);
+        await answer(scanned({ scanId: scan.scanId }));
+        expect(h.exitCodes).toEqual([1]); // a critical one is open
+        const text = h.plainLogs.join('\n');
+        expect(text).toContain('CRITICAL Every person reads every order');
+        expect(text).toContain('src/api_security_report/findings/ROW_SCOPE_MISSING/orders.md');
+        expect(text).toContain('Score 64 / 100, grade C : 2 open (1 critical, 1 low), 1 skipped');
+        expect(JSON.parse(h.read('out/security.json')).findings).toHaveLength(2);
+        // Git ignores the folder : the time of a scan makes no commit.
+        const state = JSON.parse(h.read('.local-client/security-state.json'));
+        expect([state.at, state.open, state.findings]).toEqual(['2026-12-24T08:32:00.000Z', 2, undefined]);
+    });
+
+    test('what is open decides the exit code : --fail-on says from which severity on', async () => {
+        const mild = scanned({ counts: { LOW: 1 }, open: 1, findings: [{ key: 'b', severity: 'LOW', title: 'A public API' }] });
+        for (const [argv, said, code] of <[string[], any, number][]>[
+            [['--no-sync'], mild, 0],
+            [['--no-sync', '--fail-on', 'low'], mild, 1],
+            [['--no-sync', '--fail-on=none'], scanned(), 0],
+            [['--no-sync'], scanned({ outcome: 'FAILED', message: 'The scan failed : no database', findings: undefined }), 2],
+        ]) {
+            h = new Harness();
+            await h.client.startSecurityMode(argv);
+            await h.handshake();
+            expect(h.fullSyncRequests()).toHaveLength(0);
+            expect(asked()).toHaveLength(1);
+            await answer(said);
+            expect([argv, h.exitCodes]).toEqual([argv, [code]]);
+            await h.close();
+        }
+    });
+
+    test('a server which does not answer ends the wait with 2', async () => {
+        h = new Harness();
+        h.client.securityScanWaitMs = 30;
+        await h.client.startSecurityMode(['--no-sync']);
+        await h.handshake();
+        await sleep(80);
+        expect(h.exitCodes).toEqual([2]);
+        expect(h.errors.join('\n')).toContain('The server did not answer the scan in time');
+    });
+
+    test('a scan which ran on its own is said in one line, and to the desktop app', async () => {
+        const state = async () => {
+            await h.ws.receive({
+                type: EWSObjectType.LC_DATA_REQ_RES,
+                response: {
+                    eventType: ELocalClientSubEventType.LC_SECURITY_STATE,
+                    eventData: { ...scanned(), findings: undefined },
+                },
+            });
+            await h.settle();
+        };
+        h = new Harness();
+        await h.connect();
+        await state();
+        expect(h.plainLogs.some(line => /^🔒 Security : \[\d\d:\d\d:\d\d\] : scanned, 2 open \(score 64, C\)$/.test(line))).toBe(true);
+        expect(JSON.parse(h.read('.local-client/security-state.json')).grade).toBe('C');
+        await h.close();
+
+        h = new Harness({ events: true });
+        await h.connect();
+        await state();
+        expect(h.eventsOf('security')).toEqual([expect.objectContaining({
+            message: 'Security : scanned, 2 open (score 64, C)',
+            open: 2,
+            grade: 'C',
+        })]);
+    });
+
+    test('a finding which is fixed leaves the folder of the report, a file of the person stays', async () => {
+        h = new Harness();
+        const report = 'src/api_security_report';
+        await h.connect();
+        await h.fullSync(repoFiles({
+            ...accountFixture(),
+            [`${report}/report.md`]: '# Report\n',
+            [`${report}/findings/ROW_SCOPE_MISSING/orders.md`]: 'orders\n',
+            [`${report}/findings/ROW_SCOPE_MISSING/invoices.md`]: 'invoices\n',
+        }));
+        h.write(`${report}/notes.md`, 'mine\n');
+        h.write(`${report}/findings/ROW_SCOPE_MISSING/invoices.md`, 'invoices, with a note of mine\n');
+        await h.serverPush(repoFiles({ [`${report}/report.md`]: '# Report, nothing open\n' }), 'am_security_reports');
+        expect(h.localFiles().filter(relPath => relPath.startsWith(report))).toEqual([
+            `${report}/findings/ROW_SCOPE_MISSING/invoices.md`,
+            `${report}/notes.md`,
+            `${report}/report.md`,
+        ]);
+        // A change of another part takes nothing of it away.
+        await h.serverPush(repoFiles({ 'src/Schemas/Order/Order.yaml': 'name: Order\nactive: false\n' }));
+        expect(h.exists(`${report}/report.md`)).toBe(true);
+    });
+});
+
+// ---- Items the server did not save, and what it made of the ones it saved ----
+
+describe('items the server did not save', () => {
+    let h: Harness;
+    const test1 = 'src/Test cases/Partner test';
+    const errorsFile = '.local-client/errors.md';
+
+    afterEach(async () => {
+        await h?.close();
+    });
+
+    const writeTest = (more = '') => {
+        h.write(`${test1}/Partner test.yaml`, `name: Partner test\nactive: true\n${more}`);
+        h.write(`${test1}/Partner test.ts`, 'export default async (g: any) => g.sys.test.expect(1).toBe(1);\n');
+    };
+    const send = async () => {
+        h.write(`${test1}/Partner test.ts`, `export default async (g: any) => g.sys.test.expect(${Date.now()}).toBeTruthy();\n`);
+        await h.watch('change', `${test1}/Partner test.ts`);
+        return h.foldersSent().slice(-1)[0];
+    };
+    const refusal = { failures: [{ folder: test1, errors: ['Utility class Partner not found.'] }], errors: [{ message: 'Test cases › Partner test : Utility class Partner not found.' }] };
+
+    test('a refused item is written into errors.md with its reason, kept over a full sync and a restart, and sent again', async () => {
+        h = new Harness();
+        const fixture = accountFixture();
+        await h.connect();
+        await h.fullSync(repoFiles(fixture));
+        writeTest();
+        const sent = await send();
+        expect(sent.foldersOnDisk).toEqual(['Orders test', 'Partner test']);
+        expect(h.exists(errorsFile)).toBe(false);
+        await h.applied(sent.requestId, sent.category, refusal);
+        expect(h.read(errorsFile)).toContain('- `src/Test cases/Partner test` : Utility class Partner not found.');
+        expect(h.syncStateFile()!.unsaved).toEqual({ [test1]: 'Utility class Partner not found.' });
+
+        // The server does not have it : it stays on the disk, and is sent again.
+        await h.fullSync(repoFiles(fixture));
+        expect(h.exists(`${test1}/Partner test.ts`)).toBe(true);
+        expect(h.foldersSent()).toHaveLength(2);
+
+        // The next start knows it too.
+        const root = h.root;
+        h.client.removeProcessHooks();
+        h.client.unmarkRunning();
+        for (const spy of (<any>h).spies) spy.mockRestore();
+        h = new Harness({ root });
+        await h.connect();
+        await h.fullSync(repoFiles(fixture));
+        expect(h.exists(`${test1}/Partner test.ts`)).toBe(true);
+        const [again] = h.foldersSent();
+        await h.applied(again.requestId, again.category);
+        expect(h.exists(errorsFile)).toBe(false);
+        expect(h.syncStateFile()!.unsaved).toEqual({});
+    });
+
+    test('an item the server had and lost is not deleted here when its last save was refused, or was never answered', async () => {
+        for (const isAnswered of [true, false]) {
+            h = new Harness();
+            const fixture = {
+                ...accountFixture(),
+                [`${test1}/Partner test.yaml`]: 'name: Partner test\nactive: true\n',
+                [`${test1}/Partner test.ts`]: 'export default async (g: any) => g.sys.test.expect(1).toBe(1);\n',
+            };
+            await h.connect();
+            await h.fullSync(repoFiles(fixture)); // both sides have it
+            const sent = await send();
+            if (isAnswered) await h.applied(sent.requestId, sent.category, refusal);
+            await h.fullSync(repoFiles(accountFixture())); // the server has it no more
+            expect([isAnswered, h.exists(`${test1}/Partner test.ts`)]).toEqual([isAnswered, true]);
+            expect(h.foldersSent()).toHaveLength(2);
+            expect(h.foldersDeleted()).toHaveLength(0);
+            await h.close();
+        }
+        // One which was saved and is gone since was deleted there : it goes here too.
+        h = new Harness();
+        await h.connect();
+        await h.fullSync(repoFiles({ ...accountFixture(), [`${test1}/Partner test.yaml`]: 'name: Partner test\n' }));
+        await h.fullSync(repoFiles(accountFixture()));
+        expect(h.exists(test1)).toBe(false);
+    });
+
+    test('a refused item is sent again when the server has a new one : what it needed may be there now', async () => {
+        h = new Harness();
+        await h.connect();
+        await h.fullSync(repoFiles(accountFixture()));
+        writeTest();
+        let sent = await send();
+        await h.applied(sent.requestId, sent.category, refusal);
+        // A change of an item which was there before brings nothing new.
+        h.write('src/Custom APIs/Hello World/Hello World.ts', 'export default async () => "changed";\n');
+        await h.watch('change', 'src/Custom APIs/Hello World/Hello World.ts');
+        sent = h.foldersSent().slice(-1)[0];
+        await h.applied(sent.requestId, sent.category);
+        expect(h.foldersSent()).toHaveLength(2);
+        h.write('src/Utility classes/Partner/Partner.yaml', 'name: Partner\n');
+        await h.watch('add', 'src/Utility classes/Partner/Partner.yaml');
+        sent = h.foldersSent().slice(-1)[0];
+        await h.applied(sent.requestId, sent.category);
+        expect(h.foldersSent()).toHaveLength(4);
+        sent = h.foldersSent().slice(-1)[0];
+        expect(Object.keys(sent.folderChangedOnLocalSystem)).toEqual([`/repo/${test1}/Partner test.ts`, `/repo/${test1}/Partner test.yaml`]);
+        await h.applied(sent.requestId, sent.category);
+        expect(h.exists(errorsFile)).toBe(false);
+        expect(h.foldersSent()).toHaveLength(4);
+    });
+
+    test('a refused item whose folder is deleted is nobody\'s any more', async () => {
+        h = new Harness();
+        await h.connect();
+        await h.fullSync(repoFiles(accountFixture()));
+        writeTest();
+        const sent = await send();
+        await h.applied(sent.requestId, sent.category, refusal);
+        expect(h.exists(errorsFile)).toBe(true);
+        h.remove(test1);
+        await h.watch('unlinkDir', test1);
+        await h.debounced();
+        expect(h.exists(errorsFile)).toBe(false);
+    });
+
+    test('a setting nobody reads is told with the file which counts, until the item is saved without it', async () => {
+        h = new Harness();
+        await h.connect();
+        await h.fullSync(repoFiles(accountFixture()));
+        const yaml = 'src/Custom APIs/Orders/Orders.yaml';
+        const change = async (more: string) => {
+            h.write(yaml, `name: Orders\nactive: true\npath: orders\n${more}`);
+            await h.watch('change', yaml);
+            return h.foldersSent().slice(-1)[0];
+        };
+        let sent = await change('customApiTimeoutInSeconds: 120\n');
+        const message = '`customApiTimeoutInSeconds` in Orders.yaml is not used : Orders.config.ts gives it. Write it there.';
+        await h.applied(sent.requestId, sent.category, { warnings: [{ folder: 'src/Custom APIs/Orders', message }] });
+        expect(h.plainLogs.some(line => line.includes(`⚠ src/Custom APIs/Orders : ${message}`))).toBe(true);
+        expect(h.read(errorsFile)).toContain('# Saved, but not used');
+        expect(h.read(errorsFile)).toContain(`- \`src/Custom APIs/Orders\` : ${message}`);
+        expect(h.read(errorsFile)).not.toContain('# Not saved on the server');
+        sent = await change('');
+        await h.applied(sent.requestId, sent.category);
+        expect(h.exists(errorsFile)).toBe(false);
+    });
+
+    test('npm run test and npm run security repeat what was refused', async () => {
+        for (const mode of ['test', 'security']) {
+            h = new Harness();
+            h.write(errorsFile, '# Not saved on the server\n\n- `src/Test cases/Partner test` : Utility class Partner not found.\n');
+            await (mode === 'test' ? h.client.startTestMode(['--no-sync']) : h.client.startSecurityMode(['--no-sync']));
+            expect(h.logs.join('\n')).toContain('- `src/Test cases/Partner test` : Utility class Partner not found.');
+            await h.close();
+        }
+    });
+});
+
+describe('what the server made of an item', () => {
+    let h: Harness;
+    const refunds = 'src/Custom APIs/Refunds';
+    const yaml = 'name: Refunds\nactive: true\n';
+    const withGuid = `guid: 01MAKSY07VWB0DCC3PNCP4ZZTY\n${yaml}`;
+
+    afterEach(async () => {
+        await h?.close();
+    });
+
+    const saved = async () => {
+        h = new Harness();
+        await h.connect();
+        await h.fullSync(repoFiles(accountFixture()));
+        h.write(`${refunds}/Refunds.yaml`, yaml);
+        h.write(`${refunds}/Refunds.ts`, 'export default async () => 1;\n');
+        await h.watch('add', `${refunds}/Refunds.yaml`);
+        return h.foldersSent().slice(-1)[0];
+    };
+
+    test('the guid of a new item is written into its file, and is no change of the person', async () => {
+        const sent = await saved();
+        await h.applied(sent.requestId, sent.category, { written: repoFiles({ [`${refunds}/Refunds.yaml`]: withGuid }) });
+        expect(h.read(`${refunds}/Refunds.yaml`)).toBe(withGuid);
+        await h.watch('change', `${refunds}/Refunds.yaml`);
+        expect(h.foldersSent()).toHaveLength(1);
+        // The server has exactly this : the next full sync has nothing to send, and nothing to back up.
+        await h.fullSync(repoFiles({ ...accountFixture(), [`${refunds}/Refunds.yaml`]: withGuid, [`${refunds}/Refunds.ts`]: 'export default async () => 1;\n' }));
+        expect(h.foldersSent()).toHaveLength(1);
+        expect(h.backups()).toEqual([]);
+    });
+
+    test('a file which was changed meanwhile is left as the person has it', async () => {
+        const sent = await saved();
+        const mine = `${yaml}path: refunds\n`;
+        h.write(`${refunds}/Refunds.yaml`, mine);
+        await h.applied(sent.requestId, sent.category, { written: repoFiles({ [`${refunds}/Refunds.yaml`]: withGuid }) });
+        expect(h.read(`${refunds}/Refunds.yaml`)).toBe(mine);
+    });
+
+    test('nothing is written for an item which was not saved, nor outside of the folder', async () => {
+        const sent = await saved();
+        await h.applied(sent.requestId, sent.category, {
+            failures: [{ folder: refunds, errors: ['no'] }],
+            written: { ...repoFiles({ [`${refunds}/Refunds.yaml`]: withGuid }), '/repo/../out.yaml': { encoding: 'base64', content: b64('x') }, '/repo/src/../../out.yaml': { encoding: 'base64', content: b64('x') } },
+        });
+        expect(h.read(`${refunds}/Refunds.yaml`)).toBe(yaml);
+        expect(fs.existsSync(path.join(h.root, '..', 'out.yaml'))).toBe(false);
+    });
+
+    test('an item which has another folder on the server moves to it, and nothing of that is sent back', async () => {
+        const sent = await saved();
+        const moved = 'src/Custom APIs/Money back';
+        const files = { [`${moved}/Money back.yaml`]: 'guid: g1\nname: Money back\n', [`${moved}/Money back.ts`]: 'export default async () => 1;\n' };
+        await h.applied(sent.requestId, sent.category, { written: repoFiles(files), moved: { [refunds]: moved } });
+        expect(h.exists(refunds)).toBe(false);
+        for (const [relPath, content] of Object.entries(files)) expect(h.read(relPath)).toBe(content);
+        expect(h.plainLogs.some(line => line.includes(`${refunds} → ${moved}`))).toBe(true);
+        await h.watch('unlink', `${refunds}/Refunds.yaml`);
+        await h.watch('unlinkDir', refunds);
+        await h.watch('addDir', moved);
+        await h.watch('add', `${moved}/Money back.yaml`);
+        await h.debounced();
+        expect(h.foldersSent()).toHaveLength(1);
+        expect(h.foldersDeleted()).toHaveLength(0);
+        await h.fullSync(repoFiles({ ...accountFixture(), ...files }));
+        expect(h.foldersSent()).toHaveLength(1);
+        expect(h.foldersDeleted()).toHaveLength(0);
+    });
+
+    test('it stays when its new folder is taken, or when something in it changed meanwhile', async () => {
+        const moved = 'src/Custom APIs/Orders';
+        let sent = await saved();
+        await h.applied(sent.requestId, sent.category, { written: repoFiles({ [`${moved}/Orders.yaml`]: 'name: Orders\n' }), moved: { [refunds]: moved } });
+        expect(h.read(`${refunds}/Refunds.yaml`)).toBe(yaml);
+        expect(h.read(`${moved}/Orders.yaml`)).toBe(accountFixture()[`${moved}/Orders.yaml`]);
+        await h.close();
+
+        sent = await saved();
+        h.write(`${refunds}/Refunds.ts`, 'export default async () => 2;\n');
+        await h.applied(sent.requestId, sent.category, { written: repoFiles({ 'src/Custom APIs/Money back/Money back.yaml': 'name: Money back\n' }), moved: { [refunds]: 'src/Custom APIs/Money back' } });
+        expect(h.read(`${refunds}/Refunds.ts`)).toContain('=> 2');
+        expect(h.exists('src/Custom APIs/Money back')).toBe(false);
+        // A folder outside of the ones it keeps is none.
+        expect(h.client.isSafeRelPath('src/../x/_')).toBe(false);
+    });
+
+    test('a folder which only changed its capitals is gone by its old name, and no item is deleted for it', async () => {
+        h = new Harness();
+        await h.connect();
+        await h.fullSync(repoFiles(accountFixture()));
+        fs.renameSync(h.abs('src/Custom APIs/Orders'), h.abs('src/Custom APIs/orders'));
+        const isSameName = h.exists('src/Custom APIs/Orders'); // the disks of macOS and Windows
+        expect(h.client.fsExistsByName(h.abs('src/Custom APIs/Orders'))).toBe(false);
+        expect(h.client.fsExistsByName(h.abs('src/Custom APIs/orders/Orders.yaml'))).toBe(true);
+        await h.watch('unlink', 'src/Custom APIs/Orders/Orders.yaml');
+        expect(h.foldersSent()).toHaveLength(0); // never sent under a name it has no more
+        await h.debounced();
+        if (isSameName) expect(h.foldersDeleted()).toHaveLength(0);
+    });
+});
 
 describe('the bundle, run as "npm run test" runs it', () => {
     const bundle = path.join(__dirname, '../crates/am-core/assets/standalone/localClient.js');

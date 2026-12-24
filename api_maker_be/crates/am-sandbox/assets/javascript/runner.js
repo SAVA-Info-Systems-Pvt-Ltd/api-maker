@@ -962,7 +962,7 @@ function isConditionMatching(arg, condition) {
 /** What a mock answers : its errors as what the call throws (a list, as the API throws it), the value its function
  * gives, or its value. */
 function mockAnswerOf(item, args) {
-    if (item.mockErrors) return Promise.reject(item.mockErrors.map(error => ({ ...error })));
+    if (item.mockErrors) return Promise.reject(errorsOfCall(item.mockErrors.map(error => ({ ...error }))));
     if (typeof item.mockReturnFunction === 'function') {
         // Arguments which were not given are not handed to the function.
         const given = [...(args || [])];
@@ -982,7 +982,7 @@ function mockAnswerOf(item, args) {
             } catch (e) { /* the text of the message */ }
             if (typeof given === 'string' && !given.trim()) given = true;
         }
-        return Promise.reject(mockErrorsOf(given === undefined || given === null ? true : given, item.method));
+        return Promise.reject(errorsOfCall(mockErrorsOf(given === undefined || given === null ? true : given, item.method)));
     }
     return undefined;
 }
@@ -1452,14 +1452,30 @@ function agentAnswered(id, text) {
     const { res } = pending.context;
     if (answer.logs && answer.logs.length && res && Array.isArray(res.logs)) res.logs.push(...answer.logs);
     if (answer.ok) pending.resolve(dec(answer.value));
-    else pending.reject(dec(answer.errors));
+    else pending.reject(errorsOfCall(dec(answer.errors)));
+}
+
+/**
+ * What a call of `g.sys` which fails rejects with : the list of its errors, as ever, which says its reason the way code
+ * asks any error for it (`e.message`, `${e}`) : the messages of the errors, one after the other. Neither is a key of the
+ * list : it has the same items, and is the same JSON.
+ */
+function errorsOfCall(errors) {
+    if (!Array.isArray(errors)) return errors;
+    const reasonOf = error => {
+        if (!error || typeof error !== 'object') return String(error);
+        return typeof error.message === 'string' ? error.message : JSON.stringify(error);
+    };
+    const message = errors.map(reasonOf).join(' ; ');
+    const hidden = value => ({ value, enumerable: false, configurable: true, writable: true });
+    return Object.defineProperties(errors, { message: hidden(message), toString: hidden(() => message) });
 }
 
 const DB_METHODS = ['getAll', 'query', 'getById', 'saveSingleOrMultiple', 'masterSave', 'arrayOperations', 'updateById', 'updateMany',
     'replaceById', 'removeById', 'removeByQuery', 'aggregate', 'count', 'distinct', 'distinctQuery'];
 const SYSTEM_METHODS = ['encrypt', 'decrypt', 'hash', 'getSecret', 'callExternalApi', 'getToken', 'executeQuery', 'getTableMeta',
-    'createIndexes', 'dropIndexes', 'getIndexes', 'applyRecordedChanges', 'getLock', 'releaseLock', 'emitEvent', 'emitEventWS',
-    'isValidDataForTable', 'isValidDataForCustomAPI', 'isValidConnectionString'];
+    'createIndexes', 'dropIndexes', 'getIndexes', 'applyRecordedChanges', 'getLock', 'releaseLock', 'verifySignature', 'emitEvent',
+    'emitEventWS', 'isValidDataForTable', 'isValidDataForCustomAPI', 'isValidConnectionString'];
 const CACHE_METHODS = ['getKey', 'setKey', 'removeKey', 'resetCacheDB', 'resetCacheCustomApis', 'resetCacheSystemApis'];
 
 /** The calls which hand their rows to a function of the code as they arrive. */
@@ -2319,7 +2335,7 @@ function receive(message, peer) {
             pendingCalls.delete(message.id);
             if (Array.isArray(message.logs) && pending.res && Array.isArray(pending.res.logs)) pending.res.logs.push(...message.logs);
             if (message.ok) pending.resolve(dec(message.value));
-            else pending.reject(dec(message.errors));
+            else pending.reject(errorsOfCall(dec(message.errors)));
             break;
         }
         case 'evict':

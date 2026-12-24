@@ -18,6 +18,7 @@ import {
     ESecurityCategory,
     ESecurityFindingStatus,
     ESecuritySeverity,
+    SECURITY_DATABASE_PURPOSES,
     SECURITY_SEVERITY_ORDER,
     SECURITY_SEVERITY_WEIGHT,
     getSecurityGradeLabel,
@@ -29,6 +30,7 @@ import {
     ISecurityFinding,
     ISecurityReport,
     ISecurityScanSettings,
+    ISecurityScopeDatabase,
     TSecurityExportFormat,
 } from '../../../../interfaces/shared/models/ISecurityReport';
 import { IUser } from '../../../../interfaces/shared/models/IUser';
@@ -44,6 +46,8 @@ interface IFindingRow {
     icon: string;
     primary: string;
     secondary: string;
+    /** The findings which go with it, listed under it. */
+    below: IFindingRow[];
 }
 
 interface ICategoryGroup {
@@ -52,6 +56,8 @@ interface ICategoryGroup {
     question: string;
     icon: string;
     rows: IFindingRow[];
+    /** The findings of the group, with the ones listed under another one. */
+    count: number;
     /** The worst severity of the visible findings, the colour of the count. */
     worst: ESecuritySeverity;
 }
@@ -90,6 +96,15 @@ const AUTO_STATUS_REFRESH_MS = 30_000;
 
 /** How many scans the trend of the score shows. */
 const TREND_POINTS = 24;
+
+/** The actions with nothing to choose and no code to show : asked once, then made. */
+const SAID_IN_ONE_SENTENCE = [
+    ESecurityActionKind.ADD_TOKEN_FIELD,
+    ESecurityActionKind.ACTIVATE_HOOK,
+    ESecurityActionKind.SET_HOOK_GROUPS,
+    ESecurityActionKind.SET_COLUMN_RULES,
+    ESecurityActionKind.DELETE_GROUP,
+];
 
 const OUTCOME_LABELS: { [outcome: string]: string } = {
     [ESecurityAutoScanOutcome.CHANGED]: 'the report changed',
@@ -187,6 +202,19 @@ const OUTCOME_LABELS: { [outcome: string]: string } = {
         .sr-sev-tile .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sev); }
         .sr-sev-tile:hover:not(:disabled) { background: rgba(var(--sev-rgb), .18); border-color: var(--sev); }
         .sr-sev-tile.zero { opacity: .45; cursor: default; background: transparent; }
+
+        /* what brings the next grade, and what was done */
+        .sr-next { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: var(--sr-fs-sm); color: var(--content-tertiary); }
+        .sr-next b { color: var(--content-primary); }
+        .sr-next .done { color: var(--sr-ok); }
+
+        /* who sees every row, the databases */
+        .sr-facts-list { display: flex; flex-direction: column; padding: 4px 14px 10px; font-size: var(--sr-fs-sm); }
+        .sr-fact { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 5px 0; color: var(--content-secondary); }
+        .sr-fact b { flex: 0 1 34%; min-width: 0; font-weight: 600; color: var(--content-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sr-fact span { flex: 1 1 0; min-width: 0; }
+        .sr-fact .by { color: var(--content-tertiary); }
+        .sr-fact p-dropdown { flex: 0 0 170px; }
 
         /* categories : one line each, two columns */
         .sr-cat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); grid-auto-flow: column; gap: 2px 12px; padding: 6px 8px; }
@@ -312,6 +340,11 @@ const OUTCOME_LABELS: { [outcome: string]: string } = {
         .sr-row-target i { margin-right: 5px; font-size: var(--sr-fs-xs); opacity: .8; }
         .sr-row-target b { font-weight: 600; color: var(--content-secondary); margin-right: 6px; }
         .sr-row.skipped, .sr-row.fixed { opacity: .6; }
+        .sr-row.sub { margin-left: 26px; }
+        .sr-closes { flex: 0 0 auto; align-self: center; display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--sr-hairline); background: var(--surface-inset); color: var(--content-secondary); font-size: var(--sr-fs-xs); cursor: pointer; }
+        .sr-closes:hover { border-color: var(--border-brand); color: var(--content-primary); }
+        .sr-closes i { transition: transform .15s; }
+        .sr-closes.open i { transform: rotate(90deg); }
         .sr-row.fixed .sr-row-title { text-decoration: line-through; }
         .sr-row-status { flex: 0 0 auto; align-self: center; display: inline-flex; align-items: center; gap: 4px; font-size: var(--sr-fs-xs); padding: 1px 8px; border-radius: 999px; }
         .sr-row-status i { font-size: var(--sr-fs-xs); }
@@ -362,6 +395,8 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
     visibleCount = 0;
     selected: ISecurityFinding | null = null;
     collapsed: { [category: string]: boolean } = {};
+    /** The findings whose others (the ones which go with them) are listed under them, by their keys. */
+    unfolded: { [findingKey: string]: boolean } = {};
 
     /** Views of the summary, rebuilt with the report. */
     distribution: { severity: ESecuritySeverity; count: number }[] = [];
@@ -373,6 +408,7 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
 
     SECURITY_SEVERITY_ORDER = SECURITY_SEVERITY_ORDER;
     SECURITY_SEVERITIES = SECURITY_SEVERITIES;
+    SECURITY_DATABASE_PURPOSES = SECURITY_DATABASE_PURPOSES;
     ESecurityFindingStatus = ESecurityFindingStatus;
     ringCircumference = 2 * Math.PI * 52;
     scoreTooltip = `100 minus the weight of every open finding : critical ${SECURITY_SEVERITY_WEIGHT[ESecuritySeverity.CRITICAL]}, high ${SECURITY_SEVERITY_WEIGHT[ESecuritySeverity.HIGH]}, medium ${SECURITY_SEVERITY_WEIGHT[ESecuritySeverity.MEDIUM]}, low ${SECURITY_SEVERITY_WEIGHT[ESecuritySeverity.LOW]}. Skipped and fixed findings take nothing. A 90+, B 75+, C 60+, D 40+.`;
@@ -659,27 +695,75 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
         const findings = this.report?.findings || [];
         const needle = this.search.trim().toLowerCase();
         const rank = (f: ISecurityFinding) => SECURITY_SEVERITY_ORDER.indexOf(f.severity);
+        // The worst first, and of equals the one whose fix closes the most.
+        const byImpact = (a: ISecurityFinding, b: ISecurityFinding) => rank(a) - rank(b) || (b.closes || 0) - (a.closes || 0) || a.title.localeCompare(b.title);
+        const shown = findings
+            .filter(f => this.statusFilter === 'ALL' || f.status === this.statusFilter)
+            .filter(f => !this.severityFilter || f.severity === this.severityFilter)
+            .filter(f => !this.categoryFilter || f.category === this.categoryFilter)
+            .filter(f => !needle || this.haystack(f).indexOf(needle) >= 0)
+            .sort(byImpact);
+        // A finding which goes with another one is listed under it : fixing that one closes both.
+        const keys = new Set(shown.map(f => f.key));
+        const below = new Map<string, ISecurityFinding[]>();
+        for (const f of shown) {
+            if (f.status !== ESecurityFindingStatus.OPEN || !f.cause || f.cause.key === f.key || !keys.has(f.cause.key)) continue;
+            below.set(f.cause.key, [...(below.get(f.cause.key) || []), f]);
+        }
+        const folded = new Set(Array.from(below.values()).reduce((all, list) => all.concat(list), <ISecurityFinding[]>[]).filter(f => !below.has(f.key)));
         this.groups = SECURITY_CATEGORIES.map(meta => {
-            const visible = findings
-                .filter(f => f.category === meta.key)
-                .filter(f => this.statusFilter === 'ALL' || f.status === this.statusFilter)
-                .filter(f => !this.severityFilter || f.severity === this.severityFilter)
-                .filter(f => !this.categoryFilter || f.category === this.categoryFilter)
-                .filter(f => !needle || this.haystack(f).indexOf(needle) >= 0)
-                .sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title));
+            const visible = shown.filter(f => f.category === meta.key && !folded.has(f));
+            const rows = visible.map(f => ({
+                ...this.row(f),
+                below: (below.get(f.key) || []).filter(o => folded.has(o)).map(o => this.row(o)),
+            }));
             return {
                 key: meta.key,
                 title: meta.title,
                 question: meta.question,
                 icon: meta.icon,
-                rows: visible.map(f => this.row(f)),
+                rows,
+                count: rows.reduce((all, r) => all + 1 + r.below.length, 0),
                 worst: visible.length ? visible[0].severity : ESecuritySeverity.INFO,
             };
         })
             .filter(g => g.rows.length)
             // the category with the worst finding first, the order of the categories between equals
             .sort((a, b) => SECURITY_SEVERITY_ORDER.indexOf(a.worst) - SECURITY_SEVERITY_ORDER.indexOf(b.worst));
-        this.visibleCount = this.groups.reduce((n, g) => n + g.rows.length, 0);
+        this.visibleCount = this.allRows().length;
+    }
+
+    /** Every row of the list : the findings, each followed by the ones which go with it. */
+    private allRows(onlyUnfolded = false): IFindingRow[] {
+        const rows: IFindingRow[] = [];
+        for (const g of this.groups) {
+            if (onlyUnfolded && this.collapsed[g.key]) continue;
+            for (const r of g.rows) {
+                rows.push(r);
+                if (!onlyUnfolded || this.unfolded[r.finding.key]) rows.push(...r.below);
+            }
+        }
+        return rows;
+    }
+
+    toggleBelow(row: IFindingRow, event?: Event) {
+        event?.stopPropagation();
+        this.unfolded[row.finding.key] = !this.unfolded[row.finding.key];
+        this.cd.detectChanges();
+    }
+
+    /** A finding under another one is in sight once that one is unfolded. */
+    private unfoldFor(finding: ISecurityFinding | null) {
+        if (!finding?.cause) return;
+        for (const g of this.groups) {
+            for (const r of g.rows) if (r.below.some(o => o.finding === finding)) this.unfolded[r.finding.key] = true;
+        }
+    }
+
+    /** Another finding, from the detail of one or from the overview. */
+    showByKey(key: string) {
+        const finding = (this.report?.findings || []).find(f => f.key === key);
+        if (finding) this.showFindings({ finding });
     }
 
     /** What a finding is about, for its line in the list : an icon, the name and where it lives. */
@@ -690,8 +774,9 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
             icon,
             primary,
             secondary,
+            below: [],
         });
-        if (t.collectionName) return out('fas fa-table', t.collectionName, [[t.instanceName, t.databaseName].filter(o => !!o).join(' / '), t.hookName ? `hook ${t.hookName}` : ''].filter(o => !!o).join(' · '));
+        if (t.collectionName) return out('fas fa-table', t.collectionName, [[t.instanceName, [t.databaseName, ...(t.alsoIn || [])].filter(o => !!o).join(', ')].filter(o => !!o).join(' / '), t.hookName ? `hook ${t.hookName}` : ''].filter(o => !!o).join(' · '));
         if (t.databaseName) return out('fas fa-database', t.databaseName, t.instanceName || '');
         if (t.groupName) return out('fas fa-users', t.groupName, 'group');
         if (t.apiUserName) return out('fas fa-user', t.apiUserName, 'API user');
@@ -715,7 +800,7 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
 
     filtersChanged() {
         this.rebuildGroups();
-        if (!this.selected || !this.groups.some(g => g.rows.some(r => r.finding === this.selected))) this.select(this.firstVisible(), false);
+        if (!this.selected || !this.allRows().some(r => r.finding === this.selected)) this.select(this.firstVisible(), false);
         this.cd.detectChanges();
     }
 
@@ -740,7 +825,7 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
     /** Up and down move the selection through the visible findings, the list scrolls to keep it in view. */
     onListKey(event: KeyboardEvent) {
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-        const rows = this.groups.filter(g => !this.collapsed[g.key]).reduce((all, g) => all.concat(g.rows), <IFindingRow[]>[]);
+        const rows = this.allRows(true);
         if (!rows.length) return;
         event.preventDefault();
         const index = rows.findIndex(r => r.finding === this.selected);
@@ -757,6 +842,7 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
 
     select(finding: ISecurityFinding | null, detect: boolean = true) {
         this.selected = finding;
+        this.unfoldFor(finding);
         // The address names the finding on the findings view only : the overview has no selection to share.
         if (this.view === 'findings') this.navigationCS.setQueryParam(EQueryParam.am_security_finding, finding ? finding.key : null).then();
         if (detect) this.cd.detectChanges();
@@ -782,8 +868,9 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
             for (const key of Object.keys(this.collapsed)) this.collapsed[key] = false;
         }
         this.rebuildGroups();
-        const visible = (f: ISecurityFinding | null) => !!f && this.groups.some(g => g.rows.some(r => r.finding === f));
+        const visible = (f: ISecurityFinding | null) => !!f && this.allRows().some(r => r.finding === f);
         this.selected = focus.finding || (visible(this.selected) ? this.selected : this.firstVisible());
+        this.unfoldFor(this.selected);
         // One navigation for both : a second one started before the first ends would merge into the old address.
         this.navigationCS.setQueryParams({
             [EQueryParam.am_security_view]: 'findings',
@@ -832,11 +919,35 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
         this.cd.detectChanges();
     }
 
+    /** What a database is for, chosen on the overview : written into its settings, then the account is scanned again. */
+    setPurpose(database: ISecurityScopeDatabase, databasePurpose: string) {
+        if (this.loading.action || database.purpose === databasePurpose) return;
+        this.apply({
+            kind: ESecurityActionKind.SET_DATABASE_PURPOSE,
+            params: {
+                instanceName: database.instanceName,
+                databaseName: database.databaseName,
+                databasePurpose,
+            },
+        }).then(ok => {
+            if (ok || !this.report?.scope?.databaseList) return;
+            // It was not saved : the lists show again what is.
+            this.report.scope.databaseList = this.report.scope.databaseList.map(o => ({ ...o }));
+            this.cd.detectChanges();
+        });
+    }
+
+    /** "What it is for" of a database, in words. */
+    purposeHint(database: ISecurityScopeDatabase): string {
+        const purpose = SECURITY_DATABASE_PURPOSES.find(o => o.value === database.purpose);
+        return purpose ? purpose.hint : 'Say what the database is for : its settings keep it, in git too.';
+    }
+
     /** An action chosen on the detail pane : the dialog collects its parameters, then the backend applies it. */
     onAction(event: { finding: ISecurityFinding; action: ISecurityActionOption }) {
         const { finding, action } = event;
         if (action.kind === ESecurityActionKind.OPEN_PAGE) {
-            this.openPage(finding);
+            this.openPage(finding, action);
             return;
         }
         if (action.kind === ESecurityActionKind.UNSKIP) {
@@ -846,9 +957,9 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
             }).then();
             return;
         }
-        // A hook turned on, the groups of a hook, a column added to a token : said in one sentence. The other changes of
-        // code open the dialog, which shows the change before it is made.
-        if (action.kind === ESecurityActionKind.ADD_TOKEN_FIELD || action.kind === ESecurityActionKind.ACTIVATE_HOOK || action.kind === ESecurityActionKind.SET_HOOK_GROUPS) {
+        // A hook turned on, the groups of a hook, a column added to a token, a group which goes : said in one sentence. The
+        // changes of code open the dialog, which shows the change before it is made.
+        if (SAID_IN_ONE_SENTENCE.indexOf(action.kind) >= 0) {
             this.confirmationService.confirm({
                 message: confirmMessage({
                     tone: 'warning',
@@ -893,12 +1004,13 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
      * providers, the default secret ...) when that is another page than the one of its target, else the page of the
      * target (collection, group, provider ...), on the target.
      */
-    openPage(finding: ISecurityFinding) {
+    openPage(finding: ISecurityFinding, action?: ISecurityActionOption) {
         const t = finding.target || {};
-        const named = (finding.actions || []).find(a => a.kind === ESecurityActionKind.OPEN_PAGE)?.description;
-        const route = named && named.startsWith('/') ? named : t.pageRoute;
+        const link = action || (finding.actions || []).find(a => a.kind === ESecurityActionKind.OPEN_PAGE);
+        const route = link?.description?.startsWith('/') ? link.description : t.pageRoute;
         if (!route) return;
-        const queryParams = route === t.pageRoute ? (t.pageQuery || {}) : {};
+        // A link which names its own item (the utility class a finding of a custom API is in) opens on that one.
+        const queryParams = link?.params?.pageQuery || (route === t.pageRoute ? (t.pageQuery || {}) : {});
         const url = this.router.serializeUrl(this.router.createUrlTree([route], { queryParams }));
         window.open(url, '_blank', 'noopener');
     }
@@ -952,6 +1064,20 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
         return `${s.open} open finding${s.open === 1 ? '' : 's'}${worstPart}`;
     }
 
+    /** "41 of 99 fixed · 26 → 9 critical" : what was done since the scan which had the most open findings. */
+    progressLine(): string {
+        const s = this.report?.summary;
+        const p = s?.progress;
+        if (!s || !p || !p.fixed) return '';
+        const parts = [`${p.fixed} of ${p.open} fixed`];
+        for (const severity of [ESecuritySeverity.CRITICAL, ESecuritySeverity.HIGH]) {
+            const before = p.counts?.[severity] || 0;
+            const now = s.counts?.[severity] || 0;
+            if (before && before !== now) parts.push(`${before} → ${now} ${SECURITY_SEVERITIES[severity].label.toLowerCase()}`);
+        }
+        return parts.join(' · ');
+    }
+
     /** "the 2 critical findings" on the button of the overview : the worst ones first. */
     ctaLabel(): string {
         const s = this.report?.summary;
@@ -980,6 +1106,12 @@ export class SecurityReportPageC implements OnInit, OnDestroy {
         if (r.generatedBy) parts.push(`by ${r.generatedBy}`);
         if (r.durationMs) parts.push(`in ${(r.durationMs / 1000).toFixed(1)} s`);
         return parts.join(' ');
+    }
+
+    /** The calls into utility classes the scan could not follow : said, so nobody takes silence for a clean bill. */
+    notFollowedTooltip(): string {
+        const calls = this.report?.scope?.codeNotFollowed || [];
+        return `The scan does not follow what these pass on. Look at them yourself :\n${calls.join('\n')}`;
     }
 
     instancesTooltip(): string {

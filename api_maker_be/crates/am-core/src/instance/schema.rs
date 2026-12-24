@@ -439,6 +439,83 @@ fn to_number(text: &str) -> f64 {
     }
 }
 
+/// Every column of a schema, the ones below an object or in the items of a list by their path (`address.city`) : as the
+/// panel lists them for a group.
+#[must_use]
+pub(crate) fn column_paths(schema: &Document) -> Vec<String> {
+    fn add(path: &str, property: &Bson, paths: &mut Vec<String>) {
+        let described = match property {
+            Bson::Array(items) => match items.first() {
+                Some(first) => first,
+                None => return,
+            },
+            other => other,
+        };
+        paths.push(path.to_owned());
+        if let Bson::Document(below) = described
+            && !below.get("__type").is_some_and(is_truthy)
+        {
+            for (key, property) in below {
+                add(&format!("{path}.{key}"), property, paths);
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    for (key, property) in schema.get_document("properties").into_iter().flatten() {
+        add(key, property, &mut paths);
+    }
+    paths
+}
+
+/// The type of a column of free data (`EType.json`) : an object or a list, whatever is in it.
+const JSON: &str = "json";
+
+/// Whether a property of a schema is a column of free data ([`JSON`]).
+#[must_use]
+pub(crate) fn is_json(property: &Bson) -> bool {
+    match property {
+        Bson::String(kind) => kind == JSON,
+        Bson::Document(property) => property.get_str("__type").is_ok_and(|kind| kind == JSON),
+        _ => false,
+    }
+}
+
+/// The columns of a table which hold free data, by their names : what a schema keeps of them in `calculated.jsonColumns`
+/// ([`crate::sites::hooks`]), so that a read of a table without one looks for nothing.
+#[must_use]
+pub(crate) fn json_columns(properties: &Document) -> Vec<Bson> {
+    let is_column = |property: &Bson| {
+        is_json(property)
+            && !property.as_document().and_then(|property| property.get("isVirtualField")).is_some_and(is_truthy)
+    };
+    properties.iter().filter(|(_, property)| is_column(property)).map(|(name, _)| Bson::from(name.as_str())).collect()
+}
+
+/// The column of free data a path goes into : `meta` for `meta.color`. `None` for the path of a column itself.
+#[must_use]
+pub(crate) fn json_column_of<'p>(properties: Option<&Bson>, path: &'p str) -> Option<&'p str> {
+    let mut node = properties?;
+    let mut end = 0;
+    for step in path.split('.') {
+        end += step.len() + usize::from(end > 0);
+        // A list : what is said of its items, whichever of them the path names.
+        let mut of_item = node;
+        if let Bson::Array(items) = node {
+            of_item = items.first()?;
+            if !step.is_empty() && step.bytes().all(|byte| byte.is_ascii_digit()) {
+                node = of_item;
+                continue;
+            }
+        }
+        node = of_item.as_document()?.get(step)?;
+        let is_free = is_json(node) || matches!(node, Bson::Array(items) if items.first().is_some_and(is_json));
+        if is_free {
+            return (end < path.len()).then(|| &path[..end]);
+        }
+    }
+    None
+}
+
 /// A text of 24 hexadecimal digits, as the id it writes.
 #[must_use]
 pub fn object_id(text: &str) -> Option<ObjectId> {
@@ -460,6 +537,75 @@ mod tests {
     use bson::{bson, doc};
 
     use super::*;
+
+    /// The columns of a schema by their paths are the ones the panel lists for a group.
+    #[test]
+    fn free_data_is_a_column_of_its_own_whatever_is_in_it() {
+        let properties = doc! {
+            "meta": { "__type": "json" }, "tags": "json", "lists": ["json"], "title": "string",
+            "notes": { "__type": "json", "isVirtualField": true },
+            "address": { "extra": { "__type": "json" } }, "items": [{ "more": "json" }],
+        };
+        assert_eq!(super::json_columns(&properties), [Bson::from("meta"), Bson::from("tags")]);
+        let properties = Bson::Document(properties);
+        let of = |path: &str| super::json_column_of(Some(&properties), path).map(str::to_owned);
+        for (path, column) in [
+            ("meta.color", Some("meta")),
+            ("tags.0.a", Some("tags")),
+            ("lists.0", Some("lists")),
+            ("address.extra.a.b", Some("address.extra")),
+            ("items.0.more.a", Some("items.0.more")),
+            ("items.more.a", Some("items.more")),
+            ("meta", None),
+            ("title.a", None),
+            ("metal.color", None),
+            ("address.city", None),
+        ] {
+            assert_eq!(of(path).as_deref(), column, "{path}");
+        }
+        assert_eq!(super::json_column_of(None, "meta.a"), None);
+    }
+
+    #[test]
+    fn the_columns_of_a_schema_by_their_paths() {
+        let schema = doc! { "properties": {
+            "_id": "objectId",
+            "address": { "city": "string", "place": { "x": { "__type": "number" } } },
+            "items": [{ "name": "string", "price": { "__type": "number" } }],
+            "tags": ["string"],
+            "codes": [{ "__type": "string" }],
+            "none": [],
+        } };
+        let paths = column_paths(&schema);
+        assert_eq!(
+            paths,
+            [
+                "_id",
+                "address",
+                "address.city",
+                "address.place",
+                "address.place.x",
+                "items",
+                "items.name",
+                "items.price",
+                "tags",
+                "codes"
+            ]
+        );
+        fn add(items: &[Bson], paths: &mut Vec<String>) {
+            for item in items.iter().filter_map(Bson::as_document) {
+                paths.push(item.get_str("path").expect("a path").to_owned());
+                add(item.get_array("items").map(Vec::as_slice).unwrap_or_default(), paths);
+            }
+        }
+        let none = Bson::Undefined;
+        let properties = schema.get("properties").expect("properties");
+        let tree =
+            crate::sites::instances::schema_code::tree_of_properties(properties, &none, &none, &none).expect("a tree");
+        let mut listed = Vec::new();
+        add(&tree, &mut listed);
+        assert_eq!(paths, listed);
+    }
 
     fn customers() -> Document {
         doc! {

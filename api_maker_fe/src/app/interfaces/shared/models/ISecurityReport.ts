@@ -92,6 +92,29 @@ export interface ISecurityReportScope {
     liveCatalog: boolean;
     /** Things the scan could not look at (an instance which did not answer, a hook which did not parse ...). */
     warnings: string[];
+    /** The databases of the tables, each with how many of them the groups open, and what its settings say it is for. */
+    databaseList?: ISecurityScopeDatabase[];
+    /** Who reads every row of a table which is limited to the rows of each person : an administrator by a role of the token, a group a hook leaves out. */
+    seesAllRows?: ISecuritySeesAllRows[];
+    /** Methods of utility classes the scan could not follow a call into. */
+    codeNotFollowed?: string[];
+}
+
+export interface ISecurityScopeDatabase {
+    instanceName: string;
+    databaseName: string;
+    tables: number;
+    reached: number;
+    purpose?: string;
+}
+
+export interface ISecuritySeesAllRows {
+    /** "shop.orders" */
+    table: string;
+    /** "persons whose userType is ROOT" */
+    who: string;
+    /** What says so : a hook, the settings of the table. */
+    by: string;
 }
 
 export interface ISecurityScopeInstance {
@@ -113,6 +136,12 @@ export interface ISecurityReportSummary {
     fixed: number;
     skipped: number;
     byCategory: { [category: string]: number };
+    /** The open findings which go with no other one : fixing them closes them all. */
+    causes?: number;
+    /** The fewest fixes which bring a better grade, the ones to begin with. */
+    nextGrade?: { grade: TSecurityGrade; fixes: number; first: { key: string; title: string }[] };
+    /** What was fixed since the scan which had the most open findings : when it ran (from), and what was open then. */
+    progress?: { from: Date; open: number; fixed: number; counts?: ISecuritySeverityCounts };
 }
 
 export interface ISecurityHistoryPoint {
@@ -146,6 +175,12 @@ export interface ISecurityFinding {
     hooksReviewed?: ISecurityHookReview[];
     actions: ISecurityActionOption[];
     docsUrl?: string;
+    /** The finding it goes with : fixing that one closes this one too. */
+    cause?: { key: string; title: string };
+    /** How many findings go with it. */
+    closes?: number;
+    /** The same finding of other databases with the same tables : one fix is made in all of them. */
+    alsoKeys?: string[];
 
     status: ESecurityFindingStatus;
     statusAt?: Date;
@@ -165,6 +200,10 @@ export interface ISecurityFindingTarget {
     instanceType?: string;
     databaseName?: string;
     collectionName?: string;
+    /** The databases which have the same table and the same finding. */
+    alsoIn?: string[];
+    /** The columns the finding is about. */
+    columns?: string[];
 
     groupName?: string;
     groupId?: string;
@@ -324,6 +363,8 @@ export interface ISecurityThroughStep {
 }
 
 export interface ISecurityActionParams {
+    /** OPEN_PAGE : what the page opens on, for a page which is not the one of the finding. */
+    pageQuery?: { [name: string]: string };
     // ADD_ROW_SCOPE_HOOK
     level?: ESecurityHookLevel;
     ownerColumn?: string;
@@ -394,7 +435,31 @@ export interface ISecurityActionParams {
     grantField?: string; // key of IGroupModelQueryParams
     grantValues?: string[];
 
-    // SKIP
+    // SET_ROW_ACCESS (with ownerColumn, identity, identityField, through)
+    rowAccess?: 'owner' | 'shared';
+    /** The column which says who wrote a row, stamped on every save next to the owner. */
+    authorColumn?: string;
+
+    // MARK_WRITABLE_COLUMNS, SET_COLUMN_RULES
+    columns?: string[];
+    groupName?: string;
+    /** The grants which go with the rules : APIs which follow no schema know no rules of columns. */
+    revokes?: string[];
+
+    // SET_DATABASE_PURPOSE
+    instanceName?: string;
+    databaseName?: string;
+    databasePurpose?: string;
+
+    // SET_PUBLIC_ACCESS (with reason) : a custom API (customApiId)
+    check?: string;
+
+    // MOVE_SECRET
+    /** Where the secret is kept : common.stripeKey. */
+    secretKey?: string;
+    places?: { what: string }[];
+
+    // SKIP, SET_PUBLIC_ACCESS
     reason?: string;
 }
 
@@ -408,6 +473,8 @@ export interface ISecurityActionChoices {
     columns?: string[];
     /** The languages a new hook can be written in. */
     languages?: ISecurityLanguageChoice[];
+    /** How a public custom API can know its callers. */
+    checks?: string[];
 }
 
 export interface ISecurityLanguageChoice {
@@ -474,7 +541,8 @@ export interface ISecurityScanRequest {
 }
 
 export interface ISecurityActionRequest {
-    findingKey: string;
+    /** Missing for what is set on the overview : what a database is for. */
+    findingKey?: string;
     kind: ESecurityActionKind;
     params?: ISecurityActionParams;
     /** Run a scan after the action so the report shows what it changed. Default true. */

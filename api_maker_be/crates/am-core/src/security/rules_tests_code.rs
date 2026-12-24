@@ -156,6 +156,8 @@ fn hooks_of_every_language_are_graded_on_their_code() {
                     .is_ok_and(|target| target.get_str("collectionName").ok() == Some("orders"))
             })
             .map(|finding| finding.get_str("type").unwrap_or_default())
+            // The columns only the system decides are another matter than whose the rows are.
+            .filter(|kind| *kind != "ROW_WRITE_TRUSTED_COLUMN")
             .collect();
         assert!(of_orders.is_empty(), "{family:?} : {of_orders:?}");
         // The review of the hook says its language, when it is not TypeScript.
@@ -291,8 +293,10 @@ fn the_hook_through_the_orders_once_installed_leaves_nothing_of_the_items_open()
     assert_eq!(of_items(&found), ["ROW_SCOPE_THROUGH_PARENT"]);
     let through = of_type(&found, "ROW_SCOPE_THROUGH_PARENT");
     assert_eq!(through.get_str("suggestedCodeLanguage").ok(), Some("typescript"));
+    // The settings of the table are the fix to take, the hook does the same in code.
+    assert_eq!(action(through, "SET_ROW_ACCESS").get_bool("isRecommended").ok(), Some(true));
     let add = action(through, "ADD_ROW_SCOPE_HOOK");
-    assert_eq!(add.get_bool("isRecommended").ok(), Some(true));
+    assert_eq!(add.get_bool("isRecommended").ok(), Some(false));
     assert_eq!(param(add, "codeLanguage"), Some(&Bson::from("typescript")));
     assert_eq!(param(add, "ownerColumn"), Some(&Bson::from("order_id")));
     let params = add.get_document("params").expect("params");

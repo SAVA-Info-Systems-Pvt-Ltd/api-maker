@@ -39,6 +39,9 @@ pub struct RowScopeHook {
     /// way, the one persons own first. `owner_column` is then the column of the collection which holds the key of a
     /// row of the last one, and the hook keeps a person to the rows which hang on their own rows.
     pub through: Vec<ThroughStep>,
+    /// With `through` : the column of the collection which says who wrote a row. The person is written into it on every
+    /// insert, and in the place of whatever an update sends for it.
+    pub author_column: Option<String>,
 }
 
 /// A table on the way from the collection of a row scoping hook to the rows persons own (`IRowScopeThroughStep`) :
@@ -118,7 +121,13 @@ impl RowScopeHook {
                 .get_array("through")
                 .map(|steps| steps.iter().filter_map(Bson::as_document).map(ThroughStep::of).collect())
                 .unwrap_or_default(),
+            author_column: Some(text("authorColumn")).filter(|column| !column.is_empty()),
         }
+    }
+
+    /// The column which says who wrote a row, where the hook stamps it.
+    fn author(&self) -> Option<&str> {
+        self.author_column.as_deref().filter(|_| self.is_through() && self.stamp_owner_on_writes)
     }
 
     fn family(&self) -> Family {
@@ -307,6 +316,7 @@ pub fn row_scope_code_of_action(
     let mut hook = RowScopeHook::of(&options);
     hook.generated_at = generated_at;
     hook.through = through;
+    hook.author_column = Some(param_text(params, "authorColumn")).filter(|column| !column.is_empty());
     Ok(row_scope_hook_code(&hook).trim().to_owned())
 }
 
@@ -388,6 +398,10 @@ fn typescript(options: &RowScopeHook) -> String {
         }
         push("];");
     }
+    if let Some(author) = options.author() {
+        push(&format!("// {AUTHOR_COMMENT}"));
+        push(&format!("const AUTHOR_COLUMN = {};", quoted(author)));
+    }
     if database {
         push("// Collections scoped by this hook. Leave the set empty to scope every collection of the database.");
         let collections: Vec<&str> = options.collections.iter().map(String::as_str).collect();
@@ -456,9 +470,17 @@ fn typescript(options: &RowScopeHook) -> String {
         push("        }");
         push("        return key;");
         push("    };");
-        push(
-            "    const stamp = (row: any) => { if (row && typeof row === 'object' && LINK_COLUMN in row) row[LINK_COLUMN] = own(row[LINK_COLUMN]); };",
-        );
+        if options.author().is_some() {
+            push("    const stamp = (row: any, isNew = false) => {");
+            push("        if (!row || typeof row !== 'object') return;");
+            push("        if (LINK_COLUMN in row) row[LINK_COLUMN] = own(row[LINK_COLUMN]);");
+            push(&format!("        if (isNew || AUTHOR_COLUMN in row) row[AUTHOR_COLUMN] = me; // {WROTE_COMMENT}"));
+            push("    };");
+        } else {
+            push(
+                "    const stamp = (row: any) => { if (row && typeof row === 'object' && LINK_COLUMN in row) row[LINK_COLUMN] = own(row[LINK_COLUMN]); };",
+            );
+        }
     } else if stamp {
         push("    const stamp = (row: any) => { if (row && typeof row === 'object') row[OWNER_COLUMN] = me; };");
     }
@@ -482,7 +504,8 @@ fn typescript(options: &RowScopeHook) -> String {
     push("    if (STAMP_OWNER_APIS.has(apiId)) {");
     if stamp {
         push("        const rows = Array.isArray(g.req.body) ? g.req.body : [g.req.body];");
-        push(&format!("        for (const row of rows) stamp(row); // {never}"));
+        let is_new = if options.author().is_some() { ", true" } else { "" };
+        push(&format!("        for (const row of rows) stamp(row{is_new}); // {never}"));
     } else {
         push("        // Writes are not scoped by this hook.");
     }
@@ -521,6 +544,10 @@ const OWN_COMMENT: [&str; 2] = [
 ];
 const MOVED_COMMENT: &str = "update-by-id and replace-by-id : a row is not moved under a row of another person";
 const NEVER_PARENT_COMMENT: &str = "never trust the parent sent by the caller";
+/// The comments of the column which says who wrote a row.
+const AUTHOR_COMMENT: &str =
+    "The column which says who wrote a row : the person of the token, whatever a write sends for it.";
+const WROTE_COMMENT: &str = "nobody writes in the name of somebody else";
 
 /// The guard of the internal calls in a language : the lines put at the top of `main` ([`super::code::patch`]).
 #[must_use]
@@ -567,6 +594,238 @@ pub fn collection_settings_code(
         String::new(),
     ]
     .join("\n")
+}
+
+/// What the settings of a table take from the ones of its database : settings of a table which are saved without them say
+/// the defaults, and not what the database says.
+const FROM_THE_DATABASE: [&str; 4] = ["enableCaching", "acceptOnlyEncryptedData", "apiAccessType", "authProviders"];
+
+/// The code of new settings of a table, with what its database says (`of_database`, its settings) and `settings`, each with
+/// its value as code.
+#[must_use]
+pub fn new_table_settings_code(name: &str, of_database: Option<&Document>, settings: &[(&str, String)]) -> String {
+    let mut lines = vec![format!("    name: {},", quoted(name))];
+    for key in FROM_THE_DATABASE {
+        let Some(value) = of_database.and_then(|of| of.get(key)).filter(|value| is_truthy(value)) else { continue };
+        if settings.iter().any(|(name, _)| *name == key) {
+            continue;
+        }
+        let value = match value.as_str().filter(|_| key == "apiAccessType") {
+            Some(access) => format!("T.EAPIAccessType.{access}"),
+            None => super::code::patch::literal(value, 4),
+        };
+        lines.push(format!("    {key}: {value}, // as its database"));
+    }
+    lines.extend(settings.iter().map(|(key, value)| format!("    {key}: {value},")));
+    format!(
+        "import * as T from 'types';\n\nlet instanceColSetting: T.IInstanceApiSettingsTypes = {{\n{}\n}};\nmodule.exports = instanceColSetting;",
+        lines.join("\n")
+    )
+}
+
+/// The code of the settings of a table (or of a database) with some of them changed : the code which is there with them
+/// written into it (`existing`), else new settings, which say what the ones of its database say. `None` for code which
+/// exports nothing they can be written into.
+#[must_use]
+pub fn table_settings_code(
+    name: &str,
+    existing: Option<&str>,
+    of_database: Option<&Document>,
+    settings: &[(&str, Bson)],
+) -> Option<String> {
+    let existing = existing.filter(|code| !code.trim().is_empty());
+    let values: Vec<(&str, String)> =
+        settings.iter().map(|(key, value)| (*key, super::code::patch::setting_value(existing, key, value))).collect();
+    match existing {
+        Some(code) => super::code::patch::with_settings(code, &values),
+        None => Some(new_table_settings_code(name, of_database, &values)),
+    }
+}
+
+/// Settings as somebody writes them by hand : `rowAccess: 'shared'`.
+#[must_use]
+pub fn said_settings(code: Option<&str>, settings: &[(&str, Bson)]) -> String {
+    settings
+        .iter()
+        .map(|(key, value)| format!("{key}: {}", super::code::patch::setting_value(code, key, value)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The settings an action writes into the ones of a table (`SET_ROW_ACCESS`, `MARK_WRITABLE_COLUMNS`), of its database
+/// (`SET_DATABASE_PURPOSE`) or of a custom API (`SET_PUBLIC_ACCESS`). `given` : the settings which are there.
+///
+/// # Errors
+///
+/// What is not chosen yet, in words.
+pub fn settings_of_action(
+    kind: &str,
+    params: &Document,
+    given: Option<&Document>,
+) -> Result<Vec<(&'static str, Bson)>, String> {
+    let listed = |of: Option<&Document>, name: &str| -> Vec<String> {
+        let items = of.and_then(|of| of.get_array(name).ok()).into_iter().flatten();
+        items.map(to_text).map(|name| name.trim().to_owned()).filter(|name| !name.is_empty()).collect()
+    };
+    match kind {
+        "SET_ROW_ACCESS" => row_access_of_action(params),
+        "MARK_WRITABLE_COLUMNS" => {
+            let chosen = listed(Some(params), "columns");
+            if chosen.is_empty() {
+                return Err("Please choose the columns persons may write.".to_owned());
+            }
+            let mut columns = listed(given, "personsMayWrite");
+            for column in chosen {
+                if !columns.contains(&column) {
+                    columns.push(column);
+                }
+            }
+            Ok(vec![("personsMayWrite", Bson::from(columns))])
+        }
+        "SET_PUBLIC_ACCESS" => {
+            let (check, reason) = (param_text(params, "check"), param_text(params, "reason"));
+            if !crate::security::PUBLIC_CHECKS.contains(&check.as_str()) {
+                return Err("Please choose how the API knows who calls it.".to_owned());
+            }
+            if reason.is_empty() {
+                return Err("Please say who calls the API, and why it sends no token.".to_owned());
+            }
+            Ok(vec![("publicAccess", Bson::Document(doc! { "check": check, "reason": reason }))])
+        }
+        "SET_DATABASE_PURPOSE" => match param_text(params, "databasePurpose") {
+            purpose if ["production", "test", "unused"].contains(&purpose.as_str()) => {
+                Ok(vec![("databasePurpose", Bson::from(purpose))])
+            }
+            _ => Err("Please choose what the database is for.".to_owned()),
+        },
+        other => Err(format!("\"{other}\" writes no settings.")),
+    }
+}
+
+/// The rules of the columns of a table in a group which keep its users from writing `closed`, and the columns below them :
+/// the rules which are there (`given`), or every column (`paths`) read and written as before.
+#[must_use]
+pub fn column_rules(given: Option<&Document>, paths: &[String], closed: &[String]) -> Document {
+    let is_closed = |path: &str| {
+        closed.iter().any(|column| {
+            path == column || path.strip_prefix(column.as_str()).is_some_and(|rest| rest.starts_with('.'))
+        })
+    };
+    let mut rules = given.cloned().unwrap_or_default();
+    if rules.is_empty() {
+        for path in paths {
+            rules.insert(path.clone(), doc! { "allowRead": true, "allowWrite": true });
+        }
+    }
+    for (path, allowed) in rules.iter_mut() {
+        if let (true, Bson::Document(allowed)) = (is_closed(path), allowed) {
+            allowed.insert("allowWrite", false);
+        }
+    }
+    rules
+}
+
+/// The first lines of a public custom API which knows who calls it : a signature of the body as it came, or a key both
+/// sides know (`PUBLIC_CHECK_MISSING`).
+#[must_use]
+pub fn caller_check_code(family: Family, is_signature: bool) -> String {
+    let (what, secret, header) = if is_signature {
+        ("signature", "partner.webhookSecret", "x-signature")
+    } else {
+        ("key", "partner.apiKey", "x-api-key")
+    };
+    let note = if is_signature {
+        "keepRawBody: true in the settings of this API gives the body as it came."
+    } else {
+        "The key both sides know, kept in Secret Management."
+    };
+    let lines: Vec<String> = match family {
+        Family::JavaScript => {
+            let payload =
+                if is_signature { "\n        payload: g.req.rawBody, payloadEncoding: 'base64'," } else { "" };
+            vec![
+                "import * as T from 'types';".to_owned(),
+                String::new(),
+                "async function main(g: T.IAMGlobal) {".to_owned(),
+                format!("    // {note}"),
+                format!(
+                    "    const isKnown = await g.sys.system.verifySignature({{\n        secret: await g.sys.system.getSecret('{secret}'),{payload}\n        signature: g.req.headers['{header}'],\n    }});"
+                ),
+                format!(
+                    "    if (!isKnown) {{\n        g.res.statusCode = T.EStatusCode.UNAUTHORIZED;\n        throw new Error('Wrong {what}.');\n    }}"
+                ),
+                "    // ... from here on the caller is known".to_owned(),
+                "}".to_owned(),
+                "module.exports = main;".to_owned(),
+            ]
+        }
+    };
+    lines.join("\n")
+}
+
+/// Whose the rows of a table are, as its settings say it (`rowAccess`, `rowOwner`), from the parameters of the action which
+/// writes them (`SET_ROW_ACCESS`) : the ones of the row scoping hook, or `shared` alone.
+///
+/// # Errors
+///
+/// What is not chosen yet, as [`row_scope_code_of_action`] says it.
+pub fn row_access_of_action(params: &Document) -> Result<Vec<(&'static str, Bson)>, String> {
+    if param_text(params, "rowAccess") == "shared" {
+        return Ok(vec![("rowAccess", Bson::from("shared"))]);
+    }
+    let through: Vec<ThroughStep> = params
+        .get_array("through")
+        .map(|steps| steps.iter().filter_map(Bson::as_document).map(ThroughStep::of).collect())
+        .unwrap_or_default();
+    // The same questions as the hook asks, in the same words.
+    let mut asked = params.clone();
+    asked.remove("hookCode");
+    row_scope_code_of_action(&asked, ("", "", ""), "COLLECTION", Family::JavaScript, Some(0))?;
+    let column = param_text(params, "ownerColumn");
+    let identity =
+        Some(param_text(params, "identity")).filter(|name| !name.is_empty()).unwrap_or_else(|| "authAMDB".to_owned());
+    let mut owner = Document::new();
+    if through.is_empty() {
+        owner.insert("column", column);
+    } else {
+        // The closest table first : each with the column which holds its key, the one persons own with the person.
+        let here = |name: &str| param_text(params, name);
+        let steps: Vec<Bson> = through
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(at, step)| {
+                let link = through.get(at + 1).map_or_else(|| column.clone(), |next| next.by.clone());
+                let mut out = doc! { "column": link, "table": &step.collection };
+                if at == 0 {
+                    out.insert("ownerColumn", &step.by);
+                }
+                if !matches!(step.key.as_str(), "id" | "_id") {
+                    out.insert("key", &step.key);
+                }
+                for (name, value) in [("instance", &step.instance), ("database", &step.database)] {
+                    if *value != here(&format!("{name}Name")) && !here(&format!("{name}Name")).is_empty() {
+                        out.insert(name, value);
+                    }
+                }
+                Bson::Document(out)
+            })
+            .collect();
+        match <[Bson; 1]>::try_from(steps) {
+            Ok([one]) => owner.insert("through", one),
+            Err(several) => owner.insert("through", several),
+        };
+        let author = param_text(params, "authorColumn");
+        if !author.is_empty() {
+            owner.insert("authorColumn", author);
+        }
+    }
+    owner.insert("identity", format!("{identity}.{}", param_text(params, "identityField")));
+    if let Some(everybody) = params.get("everybody").filter(|everybody| is_truthy(everybody)) {
+        owner.insert("everybody", everybody.clone());
+    }
+    crate::instance::row_owner::RowOwner::of(Some(&Bson::Document(owner.clone())))?;
+    Ok(vec![("rowAccess", Bson::from("owner")), ("rowOwner", Bson::Document(owner))])
 }
 
 /// The snippet the report shows for a default secret which requires no person token (`buildSecretAuthProvidersSnippet`).
@@ -619,6 +878,7 @@ mod tests {
             generated_at: Some(0),
             language: Some(family),
             through: Vec::new(),
+            author_column: None,
         }
     }
 
@@ -713,9 +973,9 @@ mod tests {
         }
     }
 
-    /// The hook of a collection whose rows hang on the rows persons own, in every language : read as one which scopes
-    /// every family, at both levels, one or two tables away. It reads the keys of the rows of the person with
-    /// `g.sys.db.query`, without the hooks of those tables, and checks the row each write names.
+    /// The hook of a collection whose rows hang on the rows persons own : read as one which scopes every family, at both
+    /// levels, one or two tables away. It reads the keys of the rows of the person with `g.sys.db.query`, without the hooks
+    /// of those tables, and checks the row each write names.
     #[test]
     fn the_hook_through_the_rows_of_the_person_scopes_every_family_in_every_language() {
         for family in Family::ALL {
@@ -767,6 +1027,41 @@ mod tests {
         }
     }
 
+    /// Where a row has a column for who wrote it, the hook through the row it hangs on writes the person into it, and never
+    /// filters by it : a row another person wrote is still one of the person's.
+    #[test]
+    fn the_author_of_a_row_is_stamped_and_no_filter() {
+        for family in Family::ALL {
+            let with = |stamp: bool| {
+                row_scope_hook_code(&RowScopeHook {
+                    author_column: Some("written_by".to_owned()),
+                    stamp_owner_on_writes: stamp,
+                    ..through_hook(family, "COLLECTION", 1)
+                })
+            };
+            let code = with(true);
+            let analysis = hook_analyzer::analyze_in_now(&code, Some(family.language().0));
+            assert_eq!(analysis.parse_error, None, "{family:?}\n{code}");
+            assert_eq!(analysis.verdict(), "SCOPES", "{family:?}\n{code}");
+            assert_eq!(analysis.merge_style, "AND", "{family:?}\n{code}");
+            assert_eq!(code.matches("written_by").count(), 1, "{family:?} : named once, in its constant\n{code}");
+            assert!(code.contains(WROTE_COMMENT), "{family:?}\n{code}");
+            // A hook which stamps nothing stamps no author either.
+            assert!(!with(false).contains("written_by"), "{family:?}");
+            // Nor does the hook of a collection which names its owner itself.
+            let own = RowScopeHook { author_column: Some("written_by".to_owned()), ..hook(family, "COLLECTION") };
+            assert_eq!(row_scope_hook_code(&own), row_scope_hook_code(&hook(family, "COLLECTION")), "{family:?}");
+        }
+        // The parameters of the action carry it.
+        let step = doc! { "instance": "m", "database": "shop", "collection": "tickets", "by": "user_id", "key": "id" };
+        let params =
+            doc! { "ownerColumn": "ticket_id", "authorColumn": "user_id", "identityField": "id", "through": [step] };
+        let code =
+            row_scope_code_of_action(&params, ("m", "shop", "messages"), "COLLECTION", Family::JavaScript, Some(0))
+                .expect("the hook");
+        assert!(code.contains("const AUTHOR_COLUMN = 'user_id';"), "{code}");
+    }
+
     /// Without the switches the hook of a collection whose rows hang on others checks no write, refuses nothing and
     /// scopes the internal calls too : it still scopes the filters.
     #[test]
@@ -788,6 +1083,90 @@ mod tests {
             assert!(!code.contains("does not name a row"), "{family:?}\n{code}");
             assert!(code.contains("NOT scoped by this hook"), "{family:?}");
         }
+    }
+
+    /// What the dialog of the row scoping hook asks for makes the settings of the table as well : the same owner, the same
+    /// way.
+    #[test]
+    fn the_settings_of_a_table_say_what_the_hook_does() {
+        let own = doc! { "ownerColumn": "customer_id", "identity": "authAMDB", "identityField": "_id" };
+        let code = |params: &Document| -> Result<String, String> {
+            let settings: Vec<(&str, String)> = row_access_of_action(params)?
+                .into_iter()
+                .map(|(name, value)| (name, crate::security::code::patch::literal(&value, 4)))
+                .collect();
+            let of_database =
+                doc! { "apiAccessType": "NO_ACCESS", "authProviders": ["people"], "enableCaching": false };
+            Ok(new_table_settings_code("orders", Some(&of_database), &settings))
+        };
+        assert_eq!(
+            code(&own).as_deref(),
+            Ok(
+                "import * as T from 'types';\n\nlet instanceColSetting: T.IInstanceApiSettingsTypes = {\n    name: 'orders',\n    apiAccessType: T.EAPIAccessType.NO_ACCESS, // as its database\n    authProviders: ['people'], // as its database\n    rowAccess: 'owner',\n    rowOwner: { column: 'customer_id', identity: 'authAMDB._id' },\n};\nmodule.exports = instanceColSetting;"
+            )
+        );
+        let step = |collection: &str, by: &str, database: &str| doc! { "instance": "m", "database": database, "collection": collection, "by": by, "key": "id" };
+        let through = doc! {
+            "ownerColumn": "item_id", "authorColumn": "user_id", "identityField": "id", "instanceName": "m", "databaseName": "shop",
+            "through": [step("orders", "customer_id", "erp"), step("order_items", "order_id", "shop")],
+        };
+        let settings = row_access_of_action(&through).expect("the owner");
+        let owner = settings[1].1.as_document().expect("an object");
+        assert_eq!(
+            *owner,
+            doc! {
+                "through": [
+                    { "column": "item_id", "table": "order_items" },
+                    { "column": "order_id", "table": "orders", "ownerColumn": "customer_id", "database": "erp" },
+                ],
+                "authorColumn": "user_id", "identity": "authAMDB.id",
+            }
+        );
+        assert_eq!(
+            row_access_of_action(&doc! { "rowAccess": "shared" }),
+            Ok(vec![("rowAccess", Bson::from("shared"))])
+        );
+        let asked = row_access_of_action(&doc! { "identityField": "id" }).expect_err("no column is chosen");
+        assert_eq!(asked, "Please choose the column which says who owns a row.");
+    }
+
+    #[test]
+    fn the_rules_of_columns_keep_what_was_allowed() {
+        let paths = ["id", "amount", "address", "address.city", "amounts"].map(str::to_owned);
+        let both = |write: bool| doc! { "allowRead": true, "allowWrite": write };
+        assert_eq!(
+            column_rules(None, &paths, &["amount".to_owned(), "address".to_owned()]),
+            doc! { "id": both(true), "amount": both(false), "address": both(false), "address.city": both(false), "amounts": both(true) }
+        );
+        // Rules which are there stay as they are : a hidden column stays hidden, one which is not listed is not added.
+        let given = doc! { "id": both(true), "amount": both(true), "note": { "allowRead": false, "allowWrite": true } };
+        assert_eq!(
+            column_rules(Some(&given), &paths, &["amount".to_owned()]),
+            doc! { "id": both(true), "amount": both(false), "note": { "allowRead": false, "allowWrite": true } }
+        );
+    }
+
+    /// Settings which are there are changed at one place : what somebody wrote in them stays, comments too.
+    #[test]
+    fn an_action_changes_only_its_own_settings() {
+        let code = "import * as T from 'types';\n\nlet s: T.IInstanceApiSettingsTypes = {\n    name: 'orders',\n    // nothing in the clear\n    acceptOnlyEncryptedData: true,\n    personsMayWrite: ['status'],\n};\nmodule.exports = s;\n";
+        let given = doc! { "personsMayWrite": ["status"] };
+        let params = doc! { "columns": ["note", "status"] };
+        let settings = settings_of_action("MARK_WRITABLE_COLUMNS", &params, Some(&given)).expect("settings");
+        assert_eq!(
+            table_settings_code("orders", Some(code), None, &settings),
+            Some(code.replace("['status']", "['status', 'note']"))
+        );
+        let token = [("apiAccessType", Bson::from("TOKEN_ACCESS")), ("authProviders", Bson::from(vec!["people"]))];
+        let changed = table_settings_code("orders", Some(code), None, &token).expect("changed");
+        assert!(changed.contains("    acceptOnlyEncryptedData: true,\n    personsMayWrite: ['status'],\n    apiAccessType: T.EAPIAccessType.TOKEN_ACCESS,\n    authProviders: ['people'],\n};"), "{changed}");
+        assert_eq!(table_settings_code("orders", Some("module.exports = made();"), None, &token), None);
+        assert!(settings_of_action("MARK_WRITABLE_COLUMNS", &doc! {}, None).is_err());
+        assert!(settings_of_action("SET_DATABASE_PURPOSE", &doc! { "databasePurpose": "old" }, None).is_err());
+        assert_eq!(
+            settings_of_action("SET_DATABASE_PURPOSE", &doc! { "databasePurpose": "test" }, None),
+            Ok(vec![("databasePurpose", Bson::from("test"))])
+        );
     }
 
     /// The parameters of the action name the way : each table whole, the column of the collection chosen.

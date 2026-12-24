@@ -272,6 +272,41 @@ mod tests {
         pairs.iter().map(|(name, version)| Package::new(name, version)).collect()
     }
 
+    /// Every call of `g.sys` can be mocked by a test case : the methods the runner has are the ones of the list
+    /// (`tools/js/dump_mock_methods.js` writes it). A new call which is not in it fails here.
+    #[test]
+    fn every_call_of_the_code_can_be_mocked() {
+        let runner = include_str!("../assets/javascript/runner.js");
+        let methods = |constant: &str| -> Vec<String> {
+            let from = runner.find(&format!("const {constant} = [")).unwrap_or_else(|| panic!("{constant}"));
+            let list = &runner[from..];
+            let list = &list[list.find('[').expect("a list") + 1..list.find(']').expect("its end")];
+            list.split(',')
+                .map(|name| name.trim().trim_matches('\'').to_owned())
+                .filter(|name| !name.is_empty())
+                .collect()
+        };
+        let mut expected = Vec::new();
+        for method in methods("DB_METHODS").into_iter().chain(methods("STREAM_METHODS")) {
+            expected.push(format!("g.sys.db.gen.{method}Gen"));
+            expected.push(format!("g.sys.db.{method}"));
+        }
+        expected.extend(methods("SYSTEM_METHODS").iter().map(|method| format!("g.sys.system.{method}")));
+        expected.extend(methods("CACHE_METHODS").iter().map(|method| format!("g.sys.cache.{method}")));
+        let listed: Vec<serde_json::Value> = serde_json::from_str(MOCK_METHODS_JSON).expect("a list");
+        let mut names: Vec<String> =
+            listed.iter().map(|method| method["name"].as_str().expect("a name").to_owned()).collect();
+        let mut ids: Vec<&str> = listed.iter().map(|method| method["id"].as_str().expect("an id")).collect();
+        expected.sort();
+        names.sort();
+        assert!(expected.len() > 40, "the methods of the runner are read : {expected:?}");
+        assert_eq!(names, expected);
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "each call has an id of its own");
+    }
+
     #[test]
     fn packages_of_npm_are_installed_by_the_tool_of_each_runtime() {
         let asked = packages(&[("lodash", "4.17.21"), ("@types/node", ""), ("left-pad", "^1.3.0")]);

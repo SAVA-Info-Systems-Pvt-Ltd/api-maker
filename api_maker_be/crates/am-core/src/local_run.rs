@@ -1041,7 +1041,7 @@ impl Failed {
 }
 
 /// `encryptForTransfer` : the codes as the admin panel sends them.
-fn for_transfer(app: &App, text: &str) -> Result<String, Thrown> {
+pub(crate) fn for_transfer(app: &App, text: &str) -> Result<String, Thrown> {
     am_crypto::passphrase::encrypt(am_crypto::passphrase::Cipher::Aes, text, &app.settings.am.pass_communication)
         .map_err(|error| Thrown::exception(error.to_string()))
 }

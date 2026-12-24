@@ -35,6 +35,9 @@ const CODE_LANGUAGES: { [language: string]: string } = {
     text: 'plaintext',
 };
 
+/** How many of the findings which go with one are named under it. */
+const BELOW_SHOWN = 6;
+
 /** What the highlighted APIs of a finding do, when a finding concerns only some of the reachable APIs. */
 const API_FLAGGED_WORDS: { [type: string]: string } = {
     [ESecurityFindingType.ROW_SCOPE_PARTIAL]: 'not scoped',
@@ -142,6 +145,10 @@ interface IAttackLine {
         .fd-note.skip > i { color: var(--sev-medium); }
         .fd-note.fixed { background: rgba(var(--sr-ok-rgb), .1); border: 1px solid rgba(var(--sr-ok-rgb), .3); }
         .fd-note.fixed > i { color: var(--sr-ok); }
+        .fd-note.goes { background: rgba(var(--am-blue-66-rgb), .07); border: 1px solid rgba(var(--am-blue-66-rgb), .22); }
+        .fd-note.goes > i { color: var(--content-link); }
+        .fd-below { list-style: none; margin: 4px 0 0; padding: 0; font-size: var(--sr-fs-sm); }
+        .fd-below li { padding: 1px 0; overflow: hidden; text-overflow: ellipsis; }
         .fd-note .who { color: var(--content-tertiary); font-size: var(--sr-fs-sm); margin-top: 2px; }
 
         /* APIs */
@@ -277,7 +284,9 @@ export class SecurityFindingDetailC implements OnChanges {
     @Input() report: ISecurityReport | null = null;
     @Input() busy = false;
     @Output() action = new EventEmitter<{ finding: ISecurityFinding; action: ISecurityActionOption }>();
-    @Output() openPage = new EventEmitter<ISecurityFinding>();
+    @Output() openPage = new EventEmitter<ISecurityActionOption>();
+    /** Another finding of the report, by its key : the cause of this one, or one which goes with it. */
+    @Output() show = new EventEmitter<string>();
 
     ESecurityFindingStatus = ESecurityFindingStatus;
     ESecurityActionKind = ESecurityActionKind;
@@ -291,6 +300,11 @@ export class SecurityFindingDetailC implements OnChanges {
     evidence: IEvidenceView[] = [];
     hooks: IHookView[] = [];
     attackLines: IAttackLine[] = [];
+    /** The pages of the finding : of its item, of the utility class the mistake is in. */
+    pageActions: ISecurityActionOption[] = [];
+    /** The open findings which go with this one, the first few of them. */
+    below: ISecurityFinding[] = [];
+    belowMore = 0;
 
     /** The suggested code is shown in a read only Monaco editor, with the language of the finding. */
     editorOptions: IStandaloneEditorConstructionOptions = {
@@ -346,6 +360,10 @@ export class SecurityFindingDetailC implements OnChanges {
         this.apiPanels = [];
         this.hooks = (f?.hooksReviewed || []).map(h => this.hookView(h));
         this.attackLines = f?.attackExample ? this.attackView(f.attackExample) : [];
+        this.pageActions = (f?.actions || []).filter(a => a.kind === ESecurityActionKind.OPEN_PAGE);
+        const below = !f?.closes ? [] : (this.report?.findings || []).filter(o => o.cause?.key === f.key && o.key !== f.key && o.status === ESecurityFindingStatus.OPEN);
+        this.below = below.slice(0, BELOW_SHOWN);
+        this.belowMore = below.length - this.below.length;
         if (!f) return;
 
         const apiItems: { label: string; refs: ISecurityApiRef[] }[] = [];
@@ -567,10 +585,6 @@ export class SecurityFindingDetailC implements OnChanges {
     /** The buttons : the fixes of the finding, then skip / unskip, never the "open page" ones (shown as a link). */
     fixActions(): ISecurityActionOption[] {
         return (this.finding?.actions || []).filter(a => a.kind !== ESecurityActionKind.OPEN_PAGE);
-    }
-
-    pageAction(): ISecurityActionOption | undefined {
-        return (this.finding?.actions || []).find(a => a.kind === ESecurityActionKind.OPEN_PAGE);
     }
 
     run(option: ISecurityActionOption) {

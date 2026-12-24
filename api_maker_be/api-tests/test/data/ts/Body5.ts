@@ -440,14 +440,14 @@ class Body5 {
     5024() { // 24_USERS_AND_PERMISSION > (COMMON:54)
         return {
             find: {
-                customer_id: 4,
+                $and: [{ customer_id: { $in: [4] } }],
             },
             operations: [
                 {
                     operation: 'pull',
                     path: 'ages',
                     queryToRemove: {
-                        age: 98,
+                        age: 9800,
                     },
                 },
             ],

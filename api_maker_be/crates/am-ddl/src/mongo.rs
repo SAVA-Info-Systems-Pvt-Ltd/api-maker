@@ -126,10 +126,7 @@ fn field_schema(column: &Column) -> Document {
     let found = types::find(Kind::MongoDb, &column.type_name);
     let name = found.map_or(column.type_name.as_str(), |data_type| data_type.name);
     let mut schema = Document::new();
-    schema.insert(
-        "bsonType",
-        if column.nullable { Bson::from(vec![Bson::from(name), Bson::from("null")]) } else { Bson::from(name) },
-    );
+    schema.insert("bsonType", kinds_of(name, column.nullable));
     if let Some(comment) = &column.comment {
         schema.insert("description", comment);
     }
@@ -162,9 +159,19 @@ fn field_schema(column: &Column) -> Document {
     }
     if let Some(items) = &column.items {
         let items = types::find(Kind::MongoDb, items).map_or(items.as_str(), |data_type| data_type.name);
-        schema.insert("items", doc! { "bsonType": items });
+        schema.insert("items", doc! { "bsonType": kinds_of(items, false) });
     }
     schema
+}
+
+/// A type of the designer as `bsonType` names it : one name, or several.
+fn kinds_of(name: &str, nullable: bool) -> Bson {
+    let names: &[&str] = if name == types::MIXED { &["object", "array"] } else { &[name] };
+    let mut kinds: Vec<Bson> = names.iter().copied().map(Bson::from).collect();
+    if nullable {
+        kinds.push(Bson::from("null"));
+    }
+    if let [_] = kinds.as_slice() { kinds.swap_remove(0) } else { Bson::Array(kinds) }
 }
 
 /// A number of a design as the shell sends it : a whole number as an integer, the others as doubles. MongoDB

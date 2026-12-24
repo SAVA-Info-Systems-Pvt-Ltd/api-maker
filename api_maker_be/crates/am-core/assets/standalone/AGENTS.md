@@ -12,7 +12,7 @@ Secrets and the settings of the installation are not in git : ask the person.
   `.claude/skills/api-maker-moving-from-supabase/`), `am-types/types.ts`, `src/types/db-interfaces.d.ts`,
   `localClient.js`, `package.json`, `tsconfig.json`, `src/api_security_report/`, `src/auto_increments/`.
 - Two gates guard every API. The application token (`x-am-authorization`, an API user) and its groups decide which
-  APIs it calls. The person token and a row scoping pre hook decide which rows.
+  APIs it calls. The person token and the settings of a table (`rowAccess: 'owner'`), or a pre hook, decide which rows.
 - Never skip a finding of the security report : skipping is the team's decision, on the report page.
 - Code is TypeScript or JavaScript. An API and all its hooks run on one runtime (Node.js or Bun).
 - After every change : save it, read what the server answers, run the test cases.
@@ -27,6 +27,7 @@ Secrets and the settings of the installation are not in git : ask the person.
   environment has not run.
 - `npm run test` runs the test cases on the server with this folder's code (`-- <name>`, `--no-sync`, `--push`,
   `--bail`, `--json out.json`) : exit 0 passed, 1 failed, 2 incomplete ; coverage in `coverage/lcov.info`.
+- `npm run security` scans the account now and lists what is open.
 
 ## Skills : open the one that fits before you start
 

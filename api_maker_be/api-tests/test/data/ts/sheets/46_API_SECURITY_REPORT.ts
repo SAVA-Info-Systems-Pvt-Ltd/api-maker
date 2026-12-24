@@ -262,7 +262,8 @@ function hookFixes(): ISheetFileTestRow[] {
                 expect(resp.data.record.success, resp.data.record.message).eql(true);
                 expect(_.find(resp.data.report.findings, { key: this.temp['${keys}_guard'] }).status).eql('FIXED');
                 const open = resp.data.report.findings.filter(f => f.status === 'OPEN' && f.category === 'ROW_GATE' && f.target.instanceName === 'mongodb' && f.target.collectionName === 'orders');
-                expect(open.map(f => f.key), 'no row gate finding is left on orders').eql([]);
+                // The rows are the person's own now ; that a person decides the total of them is another question.
+                expect(open.map(f => f.key), 'nothing of the row scope is left on orders').eql(['ROW_WRITE_TRUSTED_COLUMN|mongodb:inventory:orders']);
             `,
         },
         {
@@ -649,6 +650,291 @@ function fixedFilterRows(): ISheetFileTestRow[] {
     ];
 }
 
+/**
+ * The settings of a table instead of a hook : the report writes whose the rows are into the settings of orders, and every
+ * API of orders keeps each person to their own rows, the ones a hook has to refuse (aggregate, distinct) too.
+ */
+function rowSettingsRows(): ISheetFileTestRow[] {
+    const asPerson = (row: ISheetFileTestRow, person: 'secPerson1' | 'secPerson2', url = ''): ISheetFileTestRow => ({
+        Headers: { 'x-am-user-authorization': '' },
+        ...row,
+        PreHook: `${AS_PERSON(person)} ${url}`,
+    });
+    const answered = { StatusCode: 200, Success: true };
+    return [
+        {
+            TestName: 'The settings of a table say whose its rows are : no hook, and every API keeps to it',
+        },
+        {
+            No: 6632,
+            Id: 'R-1',
+            TestName: 'No hook on orders',
+            Url: '/sites/collection-hooks/',
+            Method: 'put',
+            Body: { preHooks: [] },
+            ...answered,
+            PreHook: `finalUrl = finalUrl + this.temp['secHookDocId'];`,
+        },
+        scanOf(6633, 'R-2', 'Scan : orders are not scoped, and the settings are the first fix', `
+            const missing = _.find(resp.data.findings, { key: 'ROW_SCOPE_MISSING|mongodb:inventory:orders' });
+            expect(missing.status).eql('OPEN');
+            const first = missing.actions[0];
+            expect([first.kind, first.isRecommended]).eql(['SET_ROW_ACCESS', true]);
+            expect(first.params).to.include({ rowAccess: 'owner', ownerColumn: 'customer_id', identity: 'authAMDB', identityField: 'customer_id' });
+            expect(missing.actions.filter(o => o.isRecommended)).to.have.length(1);
+        `),
+        {
+            No: 6634,
+            Id: 'R-3',
+            TestName: 'The change of the settings, seen first',
+            Url: '/sites/am-security-reports/$admin_path/preview',
+            Body: { findingKey: 'ROW_SCOPE_MISSING|mongodb:inventory:orders', kind: 'SET_ROW_ACCESS' },
+            ...answered,
+            PreHook: ADMIN_PATH,
+            Validate: `
+                expect(resp.data.refused, resp.data.refused).to.not.exist;
+                expect(resp.data.before).to.not.contain('rowAccess');
+                expect(resp.data.after).contain("rowAccess: 'owner'");
+                expect(resp.data.after).contain("rowOwner: { column: 'customer_id', identity: 'authAMDB.customer_id' }");
+            `,
+        },
+        actionOnFinding(6635, 'R-4', 'Action : limit persons to their own rows', 'ROW_SCOPE_MISSING|mongodb:inventory:orders', 'SET_ROW_ACCESS', `
+            expect(resp.data.record.success, resp.data.record.message).eql(true);
+            expect(_.find(resp.data.report.findings, { key: 'ROW_SCOPE_MISSING|mongodb:inventory:orders' }).status).eql('FIXED');
+            const open = resp.data.report.findings.filter(o => o.status === 'OPEN' && o.category === 'ROW_GATE' && o.target.instanceName === 'mongodb' && o.target.databaseName === 'inventory' && o.target.collectionName === 'orders');
+            expect(open.map(o => o.type).filter(type => type.startsWith('ROW_SCOPE')), 'nothing of the row scope is left').eql([]);
+        `),
+        {
+            No: 6636,
+            Id: 'R-5',
+            TestName: 'The settings keep what they said before : the person token of customers_token',
+            Url: '/sites/instance-api-settings/query',
+            Body: { find: { instanceName: 'mongodb', databaseName: 'inventory', collectionName: 'orders', apiId: '__COLLECTION_SETTINGS__', user: '' } },
+            ...answered,
+            DataCount: 1,
+            PreHook: `body.find.user = ST.g.adminUser._id.toString();`,
+            Validate: `
+                expect(resp.data[0].authProviders).eql(['customers_token']);
+                expect(resp.data[0].rowAccess).eql('owner');
+                expect(resp.data[0].rowOwner).eql({ column: 'customer_id', identity: 'authAMDB.customer_id' });
+            `,
+        },
+        actionOnFinding(6655, 'R-5A', 'Action : persons may write the total of their orders, the settings say so', 'ROW_WRITE_TRUSTED_COLUMN|mongodb:inventory:orders', 'MARK_WRITABLE_COLUMNS', `
+            expect(resp.data.record.success, resp.data.record.message).eql(true);
+            expect(_.find(resp.data.report.findings, { key: 'ROW_WRITE_TRUSTED_COLUMN|mongodb:inventory:orders' }).status).eql('FIXED');
+        `),
+        asPerson({
+            No: 6637,
+            Id: 'R-6',
+            TestName: 'Customer 1 reads its own orders only, without a hook',
+            Method: 'get',
+            QueryParamsStr: 'limit=100',
+            ...answered,
+            Validate: `
+                expect(resp.data.length).greaterThan(0);
+                this.temp['secOwnCount'] = resp.data.length;
+            `,
+            ValidateEachItem: `expect(item.customer_id).eql(1);`,
+        }, 'secPerson1'),
+        asPerson({
+            No: 6638,
+            Id: 'R-7',
+            TestName: 'A filter sent by customer 1 can not widen the rows',
+            Method: 'get',
+            QueryParamsStr: 'find={"$or":[{"customer_id":2},{"customer_id":{"$gt":0}}]}&limit=100',
+            ...answered,
+            Validate: `expect(resp.data.length).eql(this.temp['secOwnCount']);`,
+            ValidateEachItem: `expect(item.customer_id).eql(1);`,
+        }, 'secPerson1'),
+        asPerson({
+            No: 6639,
+            Id: 'R-8',
+            TestName: 'The order of customer 2 is not there for customer 1',
+            Method: 'get',
+            Validate: `expect(resp.data == null, 'no row for a foreign id').eql(true);`,
+        }, 'secPerson1', `finalUrl = finalUrl + '/get-by-id/' + this.temp['secOrder2Id'];`),
+        asPerson({
+            No: 6640,
+            Id: 'R-9',
+            TestName: 'Aggregate works on the rows of the person : no other customer in it',
+            Params: '/aggregate',
+            Body: [{ $group: { _id: '$customer_id', count: { $sum: 1 } } }],
+            ...answered,
+            Validate: `expect(resp.data).eql([{ _id: 1, count: this.temp['secOwnCount'] }]);`,
+        }, 'secPerson1'),
+        asPerson({
+            No: 6641,
+            Id: 'R-10',
+            TestName: 'A pipeline which reads another collection is refused',
+            Params: '/aggregate',
+            Body: [{ $lookup: { from: 'customers', localField: 'customer_id', foreignField: 'customer_id', as: 'who' } }],
+            StatusCode: 403,
+            Success: false,
+        }, 'secPerson1'),
+        asPerson({
+            No: 6642,
+            Id: 'R-11',
+            TestName: 'A save by customer 1 which claims customer 2 is saved as the one of customer 1',
+            Params: '/save-single-or-multiple',
+            Body: { id: 990031, customer_id: 2, total: 1, product_id: 1, pincode: 111111, shipping_id: 1 },
+            StatusCode: 201,
+            Success: true,
+            Validate: `
+                expect(resp.data.customer_id).eql(1);
+                this.temp['secSettingsOrderId'] = resp.data._id;
+            `,
+        }, 'secPerson1'),
+        asPerson({
+            No: 6643,
+            Id: 'R-12',
+            TestName: 'Customer 2 can not remove it by a query',
+            Params: '/query/delete',
+            Body: { find: { id: 990031 } },
+            Validate: `expect(JSON.stringify(resp.data || null)).to.not.contain('990031');`,
+        }, 'secPerson2'),
+        asPerson({
+            No: 6644,
+            Id: 'R-13',
+            TestName: 'Customer 1 still has it, and gives it to nobody else',
+            Method: 'put',
+            Body: { total: 3, customer_id: 2 },
+            ...answered,
+            Validate: `expect([resp.data.total, resp.data.customer_id]).eql([3, 1]);`,
+        }, 'secPerson1', `finalUrl = finalUrl + '/update-by-id/' + this.temp['secSettingsOrderId'];`),
+    ];
+}
+
+/** A public custom API which knows its callers by nothing. */
+const HEALTH_API = {
+    apiDocs: '',
+    functionBasicInfo: `import * as T from 'types';
+let customApi: T.ICustomApiSettingsTypes = {
+    name: 'sec_report_health',
+    path: '/sec_report_health',
+    requestMethod: T.ERequestMethod.GET, // asked by the monitoring
+    apiAccessType: T.EAPIAccessType.IS_PUBLIC,
+};
+module.exports = customApi;`,
+    functionCode: `import * as T from 'types';\n\nasync function main(g: T.IAMGlobal) {\n    return { up: true };\n}\nmodule.exports = main;`,
+    codeLanguage: 'typescript',
+    user: '',
+};
+
+/**
+ * Two more fixes the report makes : a group nobody has goes with everything it would open, and a public API says who calls
+ * it, so the report asks no more.
+ */
+function unusedGroupAndPublicApiRows(): ISheetFileTestRow[] {
+    return [
+        {
+            TestName: 'A group nobody has is deleted, a public API says who calls it',
+        },
+        {
+            No: 6645,
+            Id: 'U-1',
+            TestName: 'A group which opens everything, and nobody has it',
+            Url: '/sites/groups',
+            Body: { name: 'sec_report_unused', user: '', active: true, apisRegex: { allInstances: true, allSystemApis: true }, queryParams: {} },
+            StatusCode: 200,
+            Success: true,
+            PreHook: `body.user = ST.g.adminUser._id.toString();`,
+            PostHook: `this.temp['secUnusedGroupId'] = resp.data._id;`,
+        },
+        {
+            No: 6646,
+            Id: 'U-2',
+            TestName: 'A public custom API',
+            Url: '/sites/functions',
+            Body: HEALTH_API,
+            StatusCode: 200,
+            Success: true,
+            PreHook: `body.user = ST.g.adminUser._id.toString();`,
+            PostHook: `this.temp['secHealthApiId'] = resp.data._id;`,
+        },
+        scanOf(6647, 'U-3', 'Scan : one finding for the group, whatever it would open ; the API is asked who calls it', `
+            const open = resp.data.findings.filter(o => o.status === 'OPEN');
+            expect(open.filter(o => o.target.groupName === 'sec_report_unused').map(o => o.key)).eql(['GROUP_UNUSED|sec_report_unused']);
+            const others = _.flatMap(open.filter(o => o.type !== 'GROUP_UNUSED'), o => o.evidence);
+            expect(JSON.stringify(others), 'no other finding is there because of it').to.not.contain('sec_report_unused');
+            const api = _.find(open, { key: 'CUSTOM_API_PUBLIC|sec_report_health' });
+            expect(api.severity).eql('LOW');
+            expect(api.actions.map(o => o.kind)).include('SET_PUBLIC_ACCESS');
+            expect(resp.data.summary.nextGrade, 'the way to the next grade is told').to.exist;
+        `),
+        actionOnFinding(6648, 'U-4', 'Action : delete the group', 'GROUP_UNUSED|sec_report_unused', 'DELETE_GROUP', `
+            expect(resp.data.record.success, resp.data.record.message).eql(true);
+            expect(_.find(resp.data.report.findings, { key: 'GROUP_UNUSED|sec_report_unused' }).status).eql('FIXED');
+        `),
+        {
+            No: 6649,
+            Id: 'U-5',
+            TestName: 'The group is gone',
+            Url: '/sites/groups/query',
+            Body: { find: { name: 'sec_report_unused', user: '' } },
+            StatusCode: 200,
+            Success: true,
+            DataCount: 0,
+            PreHook: `body.find.user = ST.g.adminUser._id.toString();`,
+        },
+        {
+            No: 6650,
+            Id: 'U-6',
+            TestName: 'Who calls the API is asked first : nothing is written without a reason',
+            Url: '/sites/am-security-reports/$admin_path/action',
+            Body: { findingKey: 'CUSTOM_API_PUBLIC|sec_report_health', kind: 'SET_PUBLIC_ACCESS', params: { check: 'NONE' } },
+            StatusCode: 200,
+            Success: true,
+            PreHook: ADMIN_PATH,
+            Validate: `
+                expect(resp.data.record.success).eql(false);
+                expect(resp.data.record.message).eql('Please say who calls the API, and why it sends no token.');
+            `,
+        },
+        {
+            No: 6651,
+            Id: 'U-7',
+            TestName: 'Action : say who calls it',
+            Url: '/sites/am-security-reports/$admin_path/action',
+            Body: { findingKey: 'CUSTOM_API_PUBLIC|sec_report_health', kind: 'SET_PUBLIC_ACCESS', params: { check: 'NONE', reason: 'The monitoring asks whether the server is up' } },
+            StatusCode: 200,
+            Success: true,
+            PreHook: ADMIN_PATH,
+            Validate: `
+                expect(resp.data.record.success, resp.data.record.message).eql(true);
+                const api = _.find(resp.data.report.findings, { key: 'CUSTOM_API_PUBLIC|sec_report_health' });
+                expect(api.actions.map(o => o.kind), 'it is asked no more').to.not.include('SET_PUBLIC_ACCESS');
+                expect(_.find(api.evidence, { label: 'Its settings say' }).value).contain('The monitoring asks');
+            `,
+        },
+        {
+            No: 6652,
+            Id: 'U-8',
+            TestName: 'It is in the Basic Info of the API, which keeps its comments',
+            Url: '/sites/functions/query',
+            Body: { find: { name: 'sec_report_health', user: '' } },
+            StatusCode: 200,
+            Success: true,
+            DataCount: 1,
+            PreHook: `body.find.user = ST.g.adminUser._id.toString();`,
+            Validate: `
+                expect(resp.data[0].publicAccess).eql({ check: 'NONE', reason: 'The monitoring asks whether the server is up' });
+                expect(resp.data[0].functionBasicInfo).contain("publicAccess: { check: 'NONE', reason: 'The monitoring asks whether the server is up' }");
+                expect(resp.data[0].functionBasicInfo).contain('// asked by the monitoring');
+            `,
+        },
+        {
+            No: 6653,
+            Id: 'U-9',
+            TestName: 'Remove the API',
+            Url: '/sites/functions/',
+            Method: 'delete',
+            StatusCode: 200,
+            Success: true,
+            PreHook: `finalUrl = finalUrl + this.temp['secHealthApiId'];`,
+        },
+    ];
+}
+
 /** The settings of the system API "Encrypt data" in TypeScript, with the access asked. */
 const encryptSettings = (access: 'IS_PUBLIC' | 'TOKEN_ACCESS') => `import * as T from 'types';
 let systemApi: T.ISystemApiSettingsTypes = {
@@ -689,6 +975,20 @@ function actionOnFinding(no: number, id: string, testName: string, findingKey: s
         Validate: validate,
     };
 }
+
+/** The groups the API user of the application is in. */
+const groupsOfTheApplication = (no: number, id: string, testName: string, groupNames: string[]): ISheetFileTestRow => ({
+    No: no,
+    Id: id,
+    TestName: testName,
+    Url: '/sites/api-users/',
+    Method: 'put',
+    Body: { user: '', groupNames },
+    StatusCode: 200,
+    Success: true,
+    PreHook: `finalUrl = finalUrl + this.temp['secApiUserId']; body.user = ST.g.adminUser._id.toString();`,
+    Validate: `expect(resp.data.groupNames).eql(${JSON.stringify(groupNames)});`,
+});
 
 /** The group "sec_report_off" as it is stored. */
 const groupQuery = (no: number, id: string, testName: string, validate: string): ISheetFileTestRow => ({
@@ -754,6 +1054,7 @@ function groupAndSystemApiRows(): ISheetFileTestRow[] {
             PreHook: `body.user = ST.g.adminUser._id.toString();`,
             PostHook: `this.temp['secOffGroupId'] = resp.data._id;`,
         },
+        groupsOfTheApplication(6630, 'G-1A', 'The API user of the application gets the group : a group nobody has is one finding, whatever it opens', ['sec_report_orders', 'sec_report_off']),
         scanOf(5483, 'G-2', 'Scan : the group is reported though it is switched off, and says so', `
             const dangerous = _.find(resp.data.findings, { key: 'GROUP_DANGEROUS_SYSTEM_API|sec_report_off' });
             expect(dangerous.status).eql('OPEN');
@@ -802,6 +1103,7 @@ function groupAndSystemApiRows(): ISheetFileTestRow[] {
             expect(group.queryParams.supportedApiNames).include('mongodb:inventory:orders:SCHEMA_POST_AGGREGATE');
             expect(group.queryParams.systemApiNames).eql(['HASH_DATA']);
         `),
+        groupsOfTheApplication(6631, 'G-7A', 'The API user of the application has its own group again', ['sec_report_orders']),
         {
             No: 5489,
             Id: 'G-8',
@@ -1364,7 +1666,8 @@ const data: ISheetFileFormat = {
                         const missing = _.find(resp.data.report.findings, { key: 'ROW_SCOPE_MISSING|mongodb:inventory:orders' });
                         expect(missing.status).eql('OPEN');
                         const action = _.find(missing.actions, { kind: 'ADD_ROW_SCOPE_HOOK' });
-                        expect(action.isRecommended).eql(true);
+                        // The settings of the table do the same without code : they are the first fix.
+                        expect(_.filter(missing.actions, { isRecommended: true }).map(o => o.kind)).eql(['SET_ROW_ACCESS']);
                         expect(action.params.identityField).eql('customer_id');
                         expect(action.choices.identities.map(o => o.identityField)).include('customer_id');
                         expect(_.find(missing.actions, { kind: 'ADD_TOKEN_FIELD' })).to.not.exist;
@@ -1492,7 +1795,8 @@ const data: ISheetFileFormat = {
                         const fixed = _.find(resp.data.report.findings, { key: 'ROW_SCOPE_MISSING|mongodb:inventory:orders' });
                         expect(fixed.status).eql('FIXED');
                         const openRowGate = resp.data.report.findings.filter(f => f.category === 'ROW_GATE' && f.status === 'OPEN' && f.target.instanceName === 'mongodb' && f.target.collectionName === 'orders');
-                        expect(openRowGate.map(f => f.key), 'no row gate finding is left on orders').eql([]);
+                        // The rows are the person's own now ; that a person decides the total of them is another question.
+                        expect(openRowGate.map(f => f.key), 'nothing of the row scope is left on orders').eql(['ROW_WRITE_TRUSTED_COLUMN|mongodb:inventory:orders']);
                         expect(resp.data.report.summary.fixed).greaterThan(0);
                     `,
                     // @formatter:on
@@ -2177,9 +2481,12 @@ const data: ISheetFileFormat = {
                         expect(resp.data.state.runs).eql(this.temp['secAutoRuns'] + 1);
                         expect(resp.data.state.changedRuns).greaterThan(0);
                         expect(resp.data.state.lastChangeAt).to.exist;
-                        const f = _.find(resp.data.report.findings, { key: 'GROUP_ALL_SYSTEM_APIS|sec_report_auto' });
+                        const f = _.find(resp.data.report.findings, { key: 'GROUP_UNUSED|sec_report_auto' });
                         expect(f, 'the new group is in the report').to.exist;
                         expect(f.status).eql('OPEN');
+                        expect(_.find(f.actions, { kind: 'DELETE_GROUP' }).isRecommended).eql(true);
+                        // Nobody has it : what it would open is told with it, and is no finding of its own.
+                        expect(resp.data.report.findings.filter(o => o.status === 'OPEN' && o.target.groupName === 'sec_report_auto')).to.have.length(1);
                         expect(resp.data.report.generatedBy).eql('Automatic scan (local client connected)');
                         expect(resp.data.message).contain('The report changed');
                     `,
@@ -2214,7 +2521,7 @@ const data: ISheetFileFormat = {
                     // language=JavaScript
                     Validate: `
                         expect(resp.data.outcome, resp.data.message).eql('CHANGED');
-                        const f = _.find(resp.data.report.findings, { key: 'GROUP_ALL_SYSTEM_APIS|sec_report_auto' });
+                        const f = _.find(resp.data.report.findings, { key: 'GROUP_UNUSED|sec_report_auto' });
                         expect(f.status).eql('FIXED');
                     `,
                     // @formatter:on
@@ -2363,6 +2670,8 @@ const data: ISheetFileFormat = {
                 ...codeScanRows(),
                 ...fixedFilterRows(),
                 ...groupAndSystemApiRows(),
+                ...rowSettingsRows(),
+                ...unusedGroupAndPublicApiRows(),
                 {
                     TestName: 'Cleanup',
                 },
@@ -2438,7 +2747,7 @@ const data: ISheetFileFormat = {
                     Id: '40A',
                     TestName: 'Remove the order saved through the hooks',
                     Params: '/query/delete',
-                    Body: { find: { id: { $in: [990002] } } },
+                    Body: { find: { id: { $in: [990002, 990031] } } },
                     StatusCode: 200,
                     Success: true,
                 },
@@ -2447,7 +2756,7 @@ const data: ISheetFileFormat = {
                     Id: '40B',
                     TestName: 'None of them is left',
                     Method: 'get',
-                    QueryParams: { find: JSON.stringify({ id: { $in: [990002] } }), limit: 100 },
+                    QueryParams: { find: JSON.stringify({ id: { $in: [990002, 990031] } }), limit: 100 },
                     StatusCode: 200,
                     Success: true,
                     // @formatter:off

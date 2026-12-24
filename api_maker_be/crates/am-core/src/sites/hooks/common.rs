@@ -11,7 +11,7 @@ use am_value::js::value::{is_truthy, to_text};
 use crate::app::{App, collection};
 use crate::consts::status;
 use crate::error::Thrown;
-use crate::sites::generic::{self, Call, Operation};
+use crate::sites::generic::{self, Call, Operation, Origin};
 use crate::sites::models::Model;
 use crate::sites::new_guid;
 
@@ -501,6 +501,34 @@ pub(crate) async fn account_of_save(app: &App, call: &Call) -> Result<Account, T
     account(app, call.model, body, None, id).await
 }
 
+/// The fields of settings which a change no longer gives (`rowAccess` : the code took it out) : the change
+/// clears them, when the document had them. A document which never had one is saved as it always was.
+///
+/// # Errors
+///
+/// When the document can not be read.
+pub(crate) async fn clear_removed(
+    app: &App,
+    model: Model,
+    operation: crate::sites::generic::Operation,
+    id: Option<&Bson>,
+    body: &mut Document,
+    fields: &[&str],
+) -> Result<(), Thrown> {
+    let gone: Vec<&str> = fields.iter().copied().filter(|field| !body.contains_key(*field)).collect();
+    if gone.is_empty() || !matches!(operation, crate::sites::generic::Operation::Change) {
+        return Ok(());
+    }
+    let Some(id) = id.filter(|id| is_truthy(id)) else { return Ok(()) };
+    let Some(stored) = generic::find_by_id_in_database(app, model, id).await? else { return Ok(()) };
+    for field in gone {
+        if stored.get(field).is_some_and(|value| !matches!(value, Bson::Null | Bson::Undefined)) {
+            body.insert(field, Bson::Null);
+        }
+    }
+    Ok(())
+}
+
 /// Runs a route of a model for API Maker itself and gives its data, or its errors as what is thrown.
 pub(crate) async fn internal(app: &Arc<App>, mut call: Call) -> Result<Bson, Thrown> {
     let answer = crate::boxed(generic::run(app, &mut call)).await;
@@ -575,21 +603,11 @@ pub(crate) async fn scheduler_named(app: &App, name: Option<&Bson>, user: Option
     named_must_exist(app, Model::Schedulers, filter, "scheduler", name).await
 }
 
-/// The utility class has to be one of the account (`throwErrorForUtilityClassName`) : checked for a name which is
-/// not there too.
-pub(crate) async fn utility_class_named(app: &App, name: Option<&Bson>, user: Option<&Bson>) -> Result<(), Thrown> {
-    let filter =
-        doc! { "name": name.cloned().unwrap_or(Bson::Undefined), "user": user.cloned().unwrap_or(Bson::Undefined) };
-    let filter = generic::cast_filter(Model::UtilityClasses, &filter)?;
-    let found = generic::documents(app, Model::UtilityClasses)
-        .await
-        .find_one(filter)
-        .await
-        .map_err(|error| Thrown::exception(error.to_string()))?;
-    if found.is_none() {
-        return Err(js_error("Error", format!("Unable to find utility class with name [{}].", js_text(name))));
-    }
-    Ok(())
+/// Whether a save is the one of a pull of git, which takes what the repository holds as it is. The local client saves as a
+/// pull saves ([`Origin::GitPull`]) and is none : its person is there to read what is refused.
+pub(crate) fn of_a_pull(call: &Call) -> bool {
+    let user = call.body.as_document().and_then(|body| body.get("user"));
+    call.origin == Origin::GitPull && user.is_some_and(|user| crate::git::is_pulling(&to_text(user)))
 }
 
 /// The system API has to be one API Maker knows by its id (`throwErrorForSystemApiId`).

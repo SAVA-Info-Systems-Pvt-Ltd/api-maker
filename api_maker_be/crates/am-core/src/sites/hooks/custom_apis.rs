@@ -17,7 +17,7 @@ use crate::sites::models::Model;
 
 /// What the basic info of a custom API says, taken into the document (`fillOutputDataInRequestBody`). The
 /// `label` is left out, as the Node.js backend leaves it out.
-const FROM_BASIC_INFO: [&str; 14] = [
+const FROM_BASIC_INFO: [&str; 15] = [
     "name",
     "path",
     "enableCaching",
@@ -32,11 +32,34 @@ const FROM_BASIC_INFO: [&str; 14] = [
     "fileUpload",
     "authProviders",
     "customApiTimeoutInSeconds",
+    PUBLIC_ACCESS,
 ];
+
+/// How an API without a token knows who calls it, for the security report. Kept only when the basic info gives it : what a
+/// saved API was stays as it was.
+const PUBLIC_ACCESS: &str = "publicAccess";
 
 /// Settings of the basic info the Node.js backend did not have : `ownAuthorizationHeader` (the `Authorization` header
 /// is the caller's own, for the code) and `keepRawBody` (`g.req.rawBody`). Kept only when they are on.
 const OWN_SETTINGS: [&str; 2] = ["ownAuthorizationHeader", "keepRawBody"];
+
+/// Every setting the basic info gives.
+pub(super) fn given_by_basic_info() -> impl Iterator<Item = &'static str> {
+    FROM_BASIC_INFO.into_iter().chain(OWN_SETTINGS)
+}
+
+/// What is wrong with what the settings of a custom API say of its callers (`publicAccess`). `None` when they say nothing.
+fn public_access_problem(said: Option<&Bson>) -> Option<String> {
+    let said = said.filter(|said| !matches!(said, Bson::Null | Bson::Undefined))?;
+    let text = |name: &str| said.as_document().and_then(|said| said.get_str(name).ok()).unwrap_or_default().trim();
+    let checks = crate::security::PUBLIC_CHECKS;
+    if !checks.contains(&text("check")) {
+        return Some(format!("publicAccess.check is one of '{}'.", checks.join("', '")));
+    }
+    text("reason").is_empty().then(|| {
+        "publicAccess.reason says who calls the API, and why it sends no token : 'Called by Stripe'.".to_owned()
+    })
+}
 
 /// What is wrong with a path which holds values (`/users/:id`) : a part named `:` without a name, a name which is no
 /// name or which every custom API has already, a name twice. `None` for a right path, and for a path without values.
@@ -140,6 +163,7 @@ async fn model_data_change(app: &Arc<App>, call: &mut Call) -> Result<(), Thrown
         .filter(|id| is_truthy(id))
         .cloned()
         .or_else(|| call.id.clone().map(Bson::String));
+    let of_a_pull = common::of_a_pull(call);
     let Some(body) = call.body.as_document_mut() else {
         return Err(common::js_error("Error", "Please provide custom API BasicInfo."));
     };
@@ -159,6 +183,13 @@ async fn model_data_change(app: &Arc<App>, call: &mut Call) -> Result<(), Thrown
         return Err(common::js_error("Error", "Unable to retrieve data from basic info."));
     }
     for key in FROM_BASIC_INFO {
+        if key == PUBLIC_ACCESS {
+            match am_value::js::value::get_path(&output, key) {
+                Some(Bson::Document(given)) => body.insert(key, given.clone()),
+                _ => body.remove(key),
+            };
+            continue;
+        }
         let value = am_value::js::value::get_path(&output, key)
             .cloned()
             .filter(|value| !matches!(value, Bson::Undefined))
@@ -168,6 +199,7 @@ async fn model_data_change(app: &Arc<App>, call: &mut Call) -> Result<(), Thrown
     if !body.get("authProviders").is_some_and(is_truthy) {
         body.insert("authProviders", Bson::Null);
     }
+    common::clear_removed(app, Model::CustomApis, operation, id.as_ref(), body, &[PUBLIC_ACCESS]).await?;
     // Settings the basic info gives only when they are on : an API which never had one is saved as it always was.
     for key in OWN_SETTINGS {
         if am_value::js::value::get_path(&output, key) == Some(&Bson::Boolean(true)) {
@@ -175,6 +207,11 @@ async fn model_data_change(app: &Arc<App>, call: &mut Call) -> Result<(), Thrown
         } else {
             body.remove(key);
         }
+    }
+    // Who calls an API without a token is said in words API Maker knows. (A pull of git takes what the repository holds as
+    // it is : the security report tells it then.)
+    if !of_a_pull && let Some(refused) = public_access_problem(am_value::js::value::get_path(&output, "publicAccess")) {
+        return Err(common::bad_request(refused));
     }
     // A path which holds values (`/users/:id`) : its names are names, and no other API of the account with its method
     // takes the same requests. A pull of git takes what the repository holds as it is.
@@ -574,6 +611,25 @@ async fn remove_from_dependencies(app: &App, removed: &Document) -> Result<(), T
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_calls_a_public_api_is_said_in_known_words() {
+        let problem = |said: Bson| public_access_problem(Some(&said)).unwrap_or_default();
+        for check in crate::security::PUBLIC_CHECKS {
+            assert_eq!(problem(bson::bson!({ "check": check, "reason": "Called by Stripe" })), "", "{check}");
+        }
+        assert_eq!((public_access_problem(None), public_access_problem(Some(&Bson::Null))), (None, None));
+        for said in [
+            bson::bson!("SIGNATURE"),
+            bson::bson!({ "check": "signature", "reason": "x" }),
+            bson::bson!({ "reason": "x" }),
+        ] {
+            assert_eq!(problem(said), "publicAccess.check is one of 'SIGNATURE', 'SHARED_KEY', 'NONE'.");
+        }
+        assert!(
+            problem(bson::bson!({ "check": "NONE", "reason": " " })).starts_with("publicAccess.reason says who calls")
+        );
+    }
 
     #[test]
     fn a_path_with_values_names_each_value_once_with_a_name() {

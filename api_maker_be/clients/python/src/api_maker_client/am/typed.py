@@ -1201,6 +1201,7 @@ class IndexDefinition(Params):
         name: str | None = None,
         fields: Sequence[IndexField | Mapping[str, Any]] | None = None,
         unique: bool | None = None,
+        where: Mapping[str, Any] | None = None,
         type: str | None = None,
         method: str | None = None,
         other: Mapping[str, Any] | None = None,
@@ -1214,6 +1215,10 @@ class IndexDefinition(Params):
             name: Given to the index. When missing a deterministic one is built from the table and the fields.
             fields: The columns of the index, in their order. Required.
             unique: true : no two rows may hold the same values in the columns of the index.
+            where: The rows the index holds, when it does not hold them all : columns with the values they have,
+                joined by and. "One open operation per environment" is a unique index on the environment with {
+                state: 'OPEN' }. Compared with $eq, $ne, $gt, $gte, $lt, $lte, $in and $exists ; null is a column
+                without a value. MongoDB and PostgreSQL keep it for every index, MySQL and MariaDB for a unique one.
             type: Kind of index of the database : MySQL and MariaDB FULLTEXT or SPATIAL, PostgreSQL btree, hash,
                 gist, gin, spgist or brin. A plain index when missing.
             method: MySQL and MariaDB only : BTREE or HASH.
@@ -1227,6 +1232,7 @@ class IndexDefinition(Params):
         self._put("name", name)
         self._put("fields", fields)
         self._put("unique", unique)
+        self._put("where", where)
         self._put("type", type)
         self._put("method", method)
         self._more(other)
@@ -1420,6 +1426,51 @@ class GetLock(Params):
         self._put("maxHolders", max_holders)
         self._put("token", token)
         self._put("throwIfNotAcquired", throw_if_not_acquired)
+        self._more(other)
+
+
+class VerifySignature(Params):
+    """What `verify_signature` takes : the secret, what the caller signed, and the signature it sent.
+
+        VerifySignature("…", "…")
+    """
+
+    __slots__ = ()
+
+    def __init__(
+        self,
+        secret: str | Mapping[str, Any] | None = None,
+        signature: str | None = None,
+        *,
+        payload: str | None = None,
+        payload_encoding: str | None = None,
+        algorithm: str | None = None,
+        timestamp: Any = None,
+        tolerance_seconds: int | None = None,
+        other: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Args:
+            secret: The secret you share with the caller. An empty one is an error : it would let everybody in.
+                Required. Or every key at once, as the API takes them : a dict, a `VerifySignature`.
+            signature: The signature as the caller sent it, in hex or in Base64. What stands before it
+                (`sha256=`) is left out. Required.
+            payload: What the caller signed : the body as it came, often with a time before it. Without it,
+                `signature` is a shared key : compared with the secret itself.
+            payload_encoding: 'utf8' (the default), or 'base64' for a payload like `g.req.raw_body`.
+            algorithm: The hash of the HMAC : 'sha256' by default.
+            timestamp: When the caller signed it (seconds or milliseconds since 1970, or a date), for a
+                signature which counts for a while only. Sign it with the payload, else anybody can change it.
+            tolerance_seconds: With `timestamp` : how old a signature may be. 300 by default.
+            other: Any other key the API takes, as it is : a key which has no argument here.
+        """
+        super().__init__()
+        self._first("secret", secret)
+        self._put("payload", payload)
+        self._put("payloadEncoding", payload_encoding)
+        self._put("signature", signature)
+        self._put("algorithm", algorithm)
+        self._put("timestamp", timestamp)
+        self._put("toleranceSeconds", tolerance_seconds)
         self._more(other)
 
 
@@ -5006,6 +5057,27 @@ class SystemFull(Part):
         """
         return self._link.call("system.releaseLock", [token, FULL], _full(_flag))
 
+    def verify_signature(
+        self,
+        secret: str | Mapping[str, Any] | None = None,
+        signature: str | None = None,
+        *,
+        payload: str | None = None,
+        payload_encoding: str | None = None,
+        algorithm: str | None = None,
+        timestamp: Any = None,
+        tolerance_seconds: int | None = None,
+        other: Mapping[str, Any] | None = None,
+    ) -> Awaitable[ApiResponse[bool]]:
+        """`verify_signature`, with its whole answer : `success`, `status_code`, `data`, `errors`… The errors of the
+        API are in it : they are not raised.
+        """
+        asked = VerifySignature(
+            secret, signature, payload=payload, payload_encoding=payload_encoding, algorithm=algorithm,
+            timestamp=timestamp, tolerance_seconds=tolerance_seconds, other=other,
+        )
+        return self._link.call("system.verifySignature", [asked, FULL], _full(_flag))
+
     def emit_event(
         self,
         event_name: str,
@@ -5553,6 +5625,44 @@ class System(Part):
         """
         return self._link.call("system.releaseLock", [token], _flag)
 
+    def verify_signature(
+        self,
+        secret: str | Mapping[str, Any] | None = None,
+        signature: str | None = None,
+        *,
+        payload: str | None = None,
+        payload_encoding: str | None = None,
+        algorithm: str | None = None,
+        timestamp: Any = None,
+        tolerance_seconds: int | None = None,
+        other: Mapping[str, Any] | None = None,
+    ) -> Awaitable[bool]:
+        """Whether what a caller sent was signed with a secret only you two know : the webhooks of Stripe, GitHub,
+        Shopify. The comparison takes as long for a wrong signature as for a right one, so nobody finds the right
+        one by its time. `true` or `false`, never an error for a wrong signature. Without `payload` the
+        `signature` is compared with the secret itself : a shared key. Code only : no system API answers it over
+        HTTP.
+
+        Args:
+            secret: The secret you share with the caller. An empty one is an error : it would let everybody in.
+                Required. Or every key at once, as the API takes them : a dict, a `VerifySignature`.
+            signature: The signature as the caller sent it, in hex or in Base64. What stands before it
+                (`sha256=`) is left out. Required.
+            payload: What the caller signed : the body as it came, often with a time before it. Without it,
+                `signature` is a shared key : compared with the secret itself.
+            payload_encoding: 'utf8' (the default), or 'base64' for a payload like `g.req.raw_body`.
+            algorithm: The hash of the HMAC : 'sha256' by default.
+            timestamp: When the caller signed it (seconds or milliseconds since 1970, or a date), for a
+                signature which counts for a while only. Sign it with the payload, else anybody can change it.
+            tolerance_seconds: With `timestamp` : how old a signature may be. 300 by default.
+            other: Any other key the API takes, as it is : a key which has no argument here.
+        """
+        asked = VerifySignature(
+            secret, signature, payload=payload, payload_encoding=payload_encoding, algorithm=algorithm,
+            timestamp=timestamp, tolerance_seconds=tolerance_seconds, other=other,
+        )
+        return self._link.call("system.verifySignature", [asked], _flag)
+
     def emit_event(
         self,
         event_name: str,
@@ -5980,5 +6090,5 @@ __all__ = [
     "Mock", "MockCall", "Query", "RecordedChangeResult", "RemoveById", "RemoveByQuery", "RemoveByQueryResult",
     "Request", "ResetCacheDB", "Response", "ResponseError", "RunCustomApi", "RunCustomApiResponse", "Save",
     "SetKey", "System", "SystemFull", "TableMetaField", "Tests", "TokenResponse", "UpdateById", "UpdateMany",
-    "UpdateManyResult",
+    "UpdateManyResult", "VerifySignature",
 ]

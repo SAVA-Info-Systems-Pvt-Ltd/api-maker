@@ -195,6 +195,7 @@ impl Catalog for MongoDb {
                 unique: index.get("unique").is_some_and(is_truthy),
                 method: None,
                 invalid: false,
+                partial: index.contains_key("partialFilterExpression"),
             });
             Ok(indexes.collect())
         })
@@ -437,14 +438,15 @@ fn create_command(request: &Document) -> Document {
         };
         key.insert(field.get_str("fieldName").unwrap_or_default(), direction);
     }
-    doc! {
-        "createIndexes": request.get_str("collectionName").unwrap_or_default(),
-        "indexes": [{
-            "key": am_value::js::object::in_js_order(key),
-            "name": request.get_str("name").unwrap_or_default(),
-            "unique": request.get("isUniqueIndexMongo").is_some_and(is_truthy),
-        }],
+    let mut index = doc! {
+        "key": am_value::js::object::in_js_order(key),
+        "name": request.get_str("name").unwrap_or_default(),
+        "unique": request.get("isUniqueIndexMongo").is_some_and(is_truthy),
+    };
+    if let Some(condition) = super::indexes::condition_of(request) {
+        index.insert("partialFilterExpression", condition);
     }
+    doc! { "createIndexes": request.get_str("collectionName").unwrap_or_default(), "indexes": [index] }
 }
 
 impl DocumentDriver for MongoDb {
@@ -1099,6 +1101,13 @@ mod tests {
                 "indexes": [{ "key": { "name": 1, "at": -1, "about": "text", "key": "hashed" }, "name": "ix_people", "unique": true }],
             }
         );
+        // An index of some rows, in the words of MongoDB itself.
+        let mut of_some = request;
+        of_some.insert("where", doc! { "status": "OPEN" });
+        let made = create_command(&of_some);
+        let index =
+            made.get_array("indexes").ok().and_then(|indexes| indexes.first()?.as_document()).expect("an index");
+        assert_eq!(index.get_document("partialFilterExpression").ok(), Some(&doc! { "status": "OPEN" }));
         let engine = MongoDb::default();
         let mut field = Document::new();
         engine.index_field("DESC", true, &mut field);

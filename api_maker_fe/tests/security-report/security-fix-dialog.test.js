@@ -104,15 +104,21 @@ const ACTIONS = {
     narrow: { kind: ESecurityActionKind.NARROW_GROUP, label: 'Turn the flag off', params: { flag: 'allSystemApis', mode: 'off' } },
     revoke: { kind: ESecurityActionKind.REVOKE_GRANT, label: 'Revoke these system APIs', params: { grantField: 'systemApiNames', grantValues: ['EXECUTE_PLAIN_QUERY', 'GET_SECRET'] } },
     skip: { kind: ESecurityActionKind.SKIP, label: 'Skip this finding', params: {} },
+    owner: { kind: ESecurityActionKind.SET_ROW_ACCESS, label: 'Limit persons to their own rows', params: { rowAccess: 'owner', ownerColumn: '_id', identity: 'AMDB', identityField: '_id' }, choices: rowScope().choices },
+    shared: { kind: ESecurityActionKind.SET_ROW_ACCESS, label: 'Everybody may read these rows', params: { rowAccess: 'shared' } },
+    columns: { kind: ESecurityActionKind.MARK_WRITABLE_COLUMNS, label: 'Persons may write them', params: { columns: ['balance', 'role'] } },
+    publicAccess: { kind: ESecurityActionKind.SET_PUBLIC_ACCESS, label: 'Say who calls it', params: { customApiId: 'c1', reason: '' }, choices: { checks: ['SIGNATURE', 'SHARED_KEY', 'NONE'] } },
+    secret: { kind: ESecurityActionKind.MOVE_SECRET, label: 'Move all 2 places to one secret', params: { secretKey: 'common.apiToken', places: [{ what: 'Custom API "pay"' }, { what: 'Scheduler "nightly"' }] } },
 };
 
 test('a dialog of code takes the height of the window, a dialog of a form keeps its size', () => {
     const { component } = dialog();
-    for (const [name, action] of [['row scope', rowScope()], ['replace', ACTIONS.replace], ['guard', ACTIONS.guard], ['code fix', ACTIONS.codeFix], ['token', ACTIONS.token]]) {
+    for (const [name, action] of [['row scope', rowScope()], ['replace', ACTIONS.replace], ['guard', ACTIONS.guard], ['code fix', ACTIONS.codeFix], ['token', ACTIONS.token],
+        ['owner', ACTIONS.owner], ['shared', ACTIONS.shared], ['columns', ACTIONS.columns], ['public', ACTIONS.publicAccess]]) {
         component.show(FINDING, action, async () => true);
         assert.equal(component.fills, true, name);
     }
-    for (const name of ['person', 'narrow', 'revoke', 'skip']) {
+    for (const name of ['person', 'narrow', 'revoke', 'skip', 'secret']) {
         component.show(FINDING, ACTIONS[name], async () => true);
         assert.equal(component.fills, false, name);
     }
@@ -166,6 +172,90 @@ test('the footer says what the action still needs', () => {
     assert.equal(component.footTodo, 'Fill in : Owner column', 'the identity comes from the first choice');
     component.show(FINDING, ACTIONS.guard, async () => true);
     assert.equal(component.footTodo, '', 'a change of code waits for its preview, it asks for nothing');
+});
+
+test('whose the rows are : the owner column and the identity, as the hook asks them', () => {
+    const { component, previews } = dialog();
+    component.show(FINDING, ACTIONS.owner, async () => true);
+    assert.equal(component.isRowOwner, true);
+    assert.equal(component.footTodo, '');
+    assert.deepEqual([previews.length, previews[0].kind, previews[0].params.ownerColumn, previews[0].params.rowAccess], [1, 'SET_ROW_ACCESS', '_id', 'owner'], 'the change is asked at once');
+    component.params.ownerColumn = '';
+    assert.equal(component.footTodo, 'Fill in : Owner column');
+    assert.equal(component.canApply(), false);
+    // A table everybody may read asks for nothing.
+    component.show(FINDING, ACTIONS.shared, async () => true);
+    assert.equal(component.isRowOwner, false);
+    assert.equal(component.waitsForAnswer, false);
+    assert.equal(previews[1].params.rowAccess, 'shared');
+});
+
+test('settings which need an answer ask for no change before it is there', async () => {
+    const { component, previews } = dialog();
+    component.show(FINDING, ACTIONS.publicAccess, async () => true);
+    assert.equal(component.footTodo, 'Fill in : How it knows its callers, Who calls it');
+    assert.equal(component.waitsForAnswer, true);
+    assert.equal(previews.length, 0);
+    assert.equal(component.preview, null);
+    assert.equal(component.canApply(), false);
+    component.params.check = 'SIGNATURE';
+    assert.equal(component.footTodo, 'Fill in : Who calls it');
+    component.params.reason = '  ';
+    assert.equal(component.footTodo, 'Fill in : Who calls it');
+    component.params.reason = 'Stripe sends its payments here';
+    assert.equal(component.waitsForAnswer, false);
+    component.refreshPreview();
+    assert.deepEqual([previews.length, previews[0].params.check], [1, 'SIGNATURE']);
+    assert.match(component.checkHelp, /A signature : [\s\S]*A shared key : [\s\S]*Nobody has to be known : /);
+});
+
+test('the columns persons may write are chosen from the ones of the finding', () => {
+    const { component } = dialog();
+    component.show(FINDING, ACTIONS.columns, async () => true);
+    assert.deepEqual(component.columnOptions, [{ label: 'balance', value: 'balance' }, { label: 'role', value: 'role' }]);
+    component.params.columns.pop();
+    assert.deepEqual(ACTIONS.columns.params.columns, ['balance', 'role'], 'the action of the report is left as it was');
+    component.params.columns = [];
+    assert.equal(component.footTodo, 'Choose : Columns');
+});
+
+test('a secret moves to a key with a dot in it, and the dialog lists the code which holds it', () => {
+    const { component, previews } = dialog();
+    component.show(FINDING, ACTIONS.secret, async () => true);
+    assert.equal(component.canApply(), true);
+    assert.equal(previews.length, 0, 'several pieces of code change : there is no one change to show');
+    for (const key of ['', 'apiToken', '.apiToken', 'common.', 'common.api-token', 'common.1st', 'a b.c']) {
+        component.params.secretKey = key;
+        assert.match(component.footTodo, /^Fill in : Key/, key);
+        assert.equal(component.canApply(), false, key);
+    }
+    component.params.secretKey = ' partner.webhook_secret2 ';
+    assert.equal(component.canApply(), true);
+    const html = fs.readFileSync(TEMPLATE, 'utf8');
+    const part = block(html, '<!-- MOVE_SECRET', '<!-- NARROW_GROUP -->');
+    assert.match(part, /\*ngFor="let p of params\.places"/);
+    assert.match(part, /Change the secret itself afterwards/);
+});
+
+test('the editor of the change goes with it, and the next change brings its own', async () => {
+    const { component } = dialog();
+    const shown = [];
+    const editor = { initDiffEditor: (before, after) => shown.push([before, after]) };
+    let answer = { before: 'a', after: 'b' };
+    component.securityReportS = { preview: async () => ({ data: answer }) };
+    component.show(FINDING, ACTIONS.owner, async () => true);
+    await component.refreshPreview();
+    component.diffReady(editor);
+    assert.deepEqual(shown, [['a', 'b']]);
+    answer = { refused: 'The custom API was not found.' };
+    await component.refreshPreview();
+    assert.equal(component.diffEditor, null, 'the page has no editor any more');
+    answer = { before: 'a', after: 'c' };
+    await component.refreshPreview();
+    assert.deepEqual(shown, [['a', 'b']], 'nothing is written into the editor which is gone');
+    component.diffReady(editor);
+    assert.deepEqual(shown, [['a', 'b'], ['a', 'c']]);
+    assert.equal(component.canApply(), true);
 });
 
 test('the grants of a revoke : one click checks or unchecks a row, one link all of them', () => {
@@ -342,6 +432,10 @@ test('the template : every dialog is drawn with the kit of the dialogs', () => {
     assert.equal((change.match(/<p-inputSwitch /g) || []).length, 3, 'the behaviours are switches, as on the Settings tab');
     assert.match(change, /class="dlg-frame dlg-grow fx-diff"[\s\S]*class="dlg-frame__head fx-what"[\s\S]*class="dlg-sides fx-sides"[\s\S]*class="dlg-editor fx-editor diff"/);
     assert.match(change, /class="dlg-empty dlg-empty--center fx-refused"/);
+    // The settings a person answers for : a band above the change each, the same controls
+    for (const [marker, control] of [['data-section="columns"', '<p-multiSelect'], ['data-section="public"', '<p-dropdown']]) {
+        assert.match(change, new RegExp(`class="dlg-strip fx-strip"[^>]*${marker}[\\s\\S]*${control}`), marker);
+    }
     // NARROW_GROUP : the two ways are tiles ; REVOKE_GRANT : a framed list with one link for all
     const narrow = block(html, '<!-- NARROW_GROUP -->', '<!-- REVOKE_GRANT -->');
     assert.match(narrow, /class="dlg-tiles fx-modes" role="radiogroup"/);

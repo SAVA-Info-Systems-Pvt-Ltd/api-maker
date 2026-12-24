@@ -139,6 +139,10 @@ test('a call which fails throws the list of its errors, as in the code of API Ma
         assert.ok(Array.isArray(errors))
         assert.equal(errors[0].code, 400)
         assert.match(errors[0].message, /Schema is not defined/)
+        // Its reason is there as in any error, and no key of the list.
+        assert.match(errors.message, /^Schema is not defined/)
+        assert.equal(`${errors}`, errors.message)
+        assert.deepEqual(Object.keys(errors), ['0'])
         return true
     })
     await assert.rejects(g.sys.cache.getKey('k'), errors => {

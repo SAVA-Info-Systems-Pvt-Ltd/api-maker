@@ -14,7 +14,7 @@ from .typed import (
     IndexOperationResult, IsValidConnectionString, IsValidDataForCustomAPI, IsValidDataForTable, Lock, Mock,
     MockCall, Query, RecordedChangeResult, RemoveById, RemoveByQuery, RemoveByQueryResult, Request, ResetCacheDB,
     Response, ResponseError, RunCustomApi, RunCustomApiResponse, Save, SetKey, TableMetaField, TokenResponse,
-    UpdateById, UpdateMany, UpdateManyResult,
+    UpdateById, UpdateMany, UpdateManyResult, VerifySignature,
 )
 
 
@@ -1581,6 +1581,23 @@ class SystemFull:
         """
         ...
 
+    def verify_signature(
+        self,
+        secret: str | Mapping[str, Any] | None = None,
+        signature: str | None = None,
+        *,
+        payload: str | None = None,
+        payload_encoding: str | None = None,
+        algorithm: str | None = None,
+        timestamp: Any = None,
+        tolerance_seconds: int | None = None,
+        other: Mapping[str, Any] | None = None,
+    ) -> ApiResponse[bool]:
+        """`verify_signature`, with its whole answer : `success`, `status_code`, `data`, `errors`… The errors of the
+        API are in it : they are not raised.
+        """
+        ...
+
     def emit_event(
         self,
         event_name: str,
@@ -1914,6 +1931,26 @@ class System:
         it until now, `false` when its hold had ended (its ttl_seconds were over : others may have held it
         meanwhile). Give the lock, or its token ; a lock which was not taken releases nothing (`false`). Code
         only, as get_lock.
+        """
+        ...
+
+    def verify_signature(
+        self,
+        secret: str | Mapping[str, Any] | None = None,
+        signature: str | None = None,
+        *,
+        payload: str | None = None,
+        payload_encoding: str | None = None,
+        algorithm: str | None = None,
+        timestamp: Any = None,
+        tolerance_seconds: int | None = None,
+        other: Mapping[str, Any] | None = None,
+    ) -> bool:
+        """Whether what a caller sent was signed with a secret only you two know : the webhooks of Stripe, GitHub,
+        Shopify. The comparison takes as long for a wrong signature as for a right one, so nobody finds the right
+        one by its time. `true` or `false`, never an error for a wrong signature. Without `payload` the
+        `signature` is compared with the secret itself : a shared key. Code only : no system API answers it over
+        HTTP.
         """
         ...
 

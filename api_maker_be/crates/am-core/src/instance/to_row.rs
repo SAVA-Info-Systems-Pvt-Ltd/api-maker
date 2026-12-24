@@ -1192,6 +1192,9 @@ impl Run<'_> {
                             *item = converted?;
                         }
                         object.remove(&key);
+                    } else if property.as_deref().is_some_and(super::schema::is_json) {
+                        // A column of free data holds a list as it holds an object : as it was sent.
+                        self.convert_at_path(properties, root, &key, nested).await?;
                     } else if depth == 0 && self.json.contains(&key) {
                         // A column of the table which holds JSON values holds a list as well : as its JSON text,
                         // as it holds an object.
@@ -1420,6 +1423,26 @@ impl Run<'_> {
                     Some(id) => Bson::ObjectId(id),
                     None => {
                         self.invalid_field(nested, "AM_00019");
+                        value
+                    }
+                })
+            }
+            // Free data : an object or a list, whatever is in it. A form sends its JSON text.
+            Some("json") => {
+                let read = match &value {
+                    Bson::Document(_) | Bson::Array(_) => None,
+                    Bson::String(text) => am_value::json::parse(text).ok(),
+                    _ => Some(Bson::Null),
+                };
+                Ok(match read {
+                    None if matches!(value, Bson::Document(_) | Bson::Array(_)) => value,
+                    Some(read @ (Bson::Document(_) | Bson::Array(_))) => read,
+                    _ => {
+                        let field = nested.join(".");
+                        self.errors.push(doc! {
+                            "type": "invalidValue", "field": &field, "code": status::BAD_REQUEST,
+                            "message": format!("'{field}' holds free data : an object or a list."),
+                        });
                         value
                     }
                 })

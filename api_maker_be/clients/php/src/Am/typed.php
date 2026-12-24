@@ -1200,6 +1200,11 @@ final class IndexDefinition extends AmParams
      * @param list<IndexField|array<string, mixed>>|null $fields The columns of the index, in their order.
      *     Required.
      * @param bool|null $unique true : no two rows may hold the same values in the columns of the index.
+     * @param array<string, mixed>|AmObject|null $where The rows the index holds, when it does not hold them all
+     *     : columns with the values they have, joined by and. "One open operation per environment" is a unique
+     *     index on the environment with { state: 'OPEN' }. Compared with $eq, $ne, $gt, $gte, $lt, $lte, $in and
+     *     $exists ; null is a column without a value. MongoDB and PostgreSQL keep it for every index, MySQL and
+     *     MariaDB for a unique one.
      * @param string|null $type Kind of index of the database : MySQL and MariaDB FULLTEXT or SPATIAL,
      *     PostgreSQL btree, hash, gist, gin, spgist or brin. A plain index when missing.
      * @param string|null $method MySQL and MariaDB only : BTREE or HASH.
@@ -1214,6 +1219,7 @@ final class IndexDefinition extends AmParams
         ?string $name = null,
         ?array $fields = null,
         ?bool $unique = null,
+        array|AmObject|null $where = null,
         ?string $type = null,
         ?string $method = null,
         array $other = [],
@@ -1226,6 +1232,7 @@ final class IndexDefinition extends AmParams
         $this->put('name', $name);
         $this->put('fields', $fields);
         $this->put('unique', $unique);
+        $this->put('where', $where);
         $this->put('type', $type);
         $this->put('method', $method);
         $this->more($other);
@@ -1417,6 +1424,51 @@ final class GetLock extends AmParams
         $this->put('maxHolders', $maxHolders);
         $this->put('token', $token);
         $this->put('throwIfNotAcquired', $throwIfNotAcquired);
+        $this->more($other);
+    }
+}
+
+/**
+ * What `verifySignature` takes : the secret, what the caller signed, and the signature it sent.
+ *
+ *     new VerifySignature('…', '…')
+ */
+final class VerifySignature extends AmParams
+{
+    /**
+     * @param string|array<string, mixed>|AmParams|AmObject|null $secret The secret you share with the caller.
+     *     An empty one is an error : it would let everybody in. Required. Or every key at once, as the API takes
+     *     them : an array, a VerifySignature.
+     * @param string|null $signature The signature as the caller sent it, in hex or in Base64. What stands
+     *     before it (`sha256=`) is left out. Required.
+     * @param string|null $payload What the caller signed : the body as it came, often with a time before it.
+     *     Without it, `signature` is a shared key : compared with the secret itself.
+     * @param string|null $payloadEncoding 'utf8' (the default), or 'base64' for a payload like `g.req.rawBody`.
+     * @param string|null $algorithm The hash of the HMAC : 'sha256' by default.
+     * @param mixed $timestamp When the caller signed it (seconds or milliseconds since 1970, or a date), for a
+     *     signature which counts for a while only. Sign it with the payload, else anybody can change it.
+     * @param int|null $toleranceSeconds With `timestamp` : how old a signature may be. 300 by default.
+     * @param array<string, mixed> $other Any other key the API takes, as it is : a key which has no argument
+     *     here.
+     */
+    public function __construct(
+        string|array|AmParams|AmObject|null $secret = null,
+        ?string $signature = null,
+        ?string $payload = null,
+        ?string $payloadEncoding = null,
+        ?string $algorithm = null,
+        mixed $timestamp = null,
+        ?int $toleranceSeconds = null,
+        array $other = [],
+    )
+    {
+        $this->first('secret', $secret);
+        $this->put('payload', $payload);
+        $this->put('payloadEncoding', $payloadEncoding);
+        $this->put('signature', $signature);
+        $this->put('algorithm', $algorithm);
+        $this->put('timestamp', $timestamp);
+        $this->put('toleranceSeconds', $toleranceSeconds);
         $this->more($other);
     }
 }
@@ -5349,6 +5401,45 @@ final class AmSystem extends AmPart
     }
 
     /**
+     * Whether what a caller sent was signed with a secret only you two know : the webhooks of Stripe, GitHub,
+     * Shopify. The comparison takes as long for a wrong signature as for a right one, so nobody finds the right one
+     * by its time. `true` or `false`, never an error for a wrong signature. Without `payload` the `signature` is
+     * compared with the secret itself : a shared key. Code only : no system API answers it over HTTP.
+     *
+     * @param string|array<string, mixed>|AmParams|AmObject|null $secret The secret you share with the caller.
+     *     An empty one is an error : it would let everybody in. Required. Or every key at once, as the API takes
+     *     them : an array, a VerifySignature.
+     * @param string|null $signature The signature as the caller sent it, in hex or in Base64. What stands
+     *     before it (`sha256=`) is left out. Required.
+     * @param string|null $payload What the caller signed : the body as it came, often with a time before it.
+     *     Without it, `signature` is a shared key : compared with the secret itself.
+     * @param string|null $payloadEncoding 'utf8' (the default), or 'base64' for a payload like `g.req.rawBody`.
+     * @param string|null $algorithm The hash of the HMAC : 'sha256' by default.
+     * @param mixed $timestamp When the caller signed it (seconds or milliseconds since 1970, or a date), for a
+     *     signature which counts for a while only. Sign it with the payload, else anybody can change it.
+     * @param int|null $toleranceSeconds With `timestamp` : how old a signature may be. 300 by default.
+     * @param array<string, mixed> $other Any other key the API takes, as it is : a key which has no argument
+     *     here.
+     * @return bool
+     */
+    public function verifySignature(
+        string|array|AmParams|AmObject|null $secret = null,
+        ?string $signature = null,
+        ?string $payload = null,
+        ?string $payloadEncoding = null,
+        ?string $algorithm = null,
+        mixed $timestamp = null,
+        ?int $toleranceSeconds = null,
+        array $other = [],
+    ): bool
+    {
+        $asked = new VerifySignature(
+            $secret, $signature, $payload, $payloadEncoding, $algorithm, $timestamp, $toleranceSeconds, $other,
+        );
+        return am_flag($this->link->call('system.verifySignature', [$asked]));
+    }
+
+    /**
      * Emits an event of your account : its listeners run with `eventData` (their `g.req.eventData`), every one of
      * them or only the ones named in `executeListeners`. Returns the event with `outputArr`, what each listener
      * returned.
@@ -5970,6 +6061,37 @@ final class AmSystemFull extends AmPart
     public function releaseLock(string $token): ApiResponse
     {
         return ApiResponse::of($this->link->call('system.releaseLock', [$token, AM_FULL]), am_flag(...));
+    }
+
+    /**
+     * `verifySignature`, with its whole answer : `success`, `statusCode`, `data`, `errors`… The errors of the API
+     * are in it : they are not thrown.
+     *
+     * @param string|array<string, mixed>|AmParams|AmObject|null $secret
+     * @param string|null $signature
+     * @param string|null $payload
+     * @param string|null $payloadEncoding
+     * @param string|null $algorithm
+     * @param mixed $timestamp
+     * @param int|null $toleranceSeconds
+     * @param array<string, mixed> $other
+     * @return ApiResponse<bool>
+     */
+    public function verifySignature(
+        string|array|AmParams|AmObject|null $secret = null,
+        ?string $signature = null,
+        ?string $payload = null,
+        ?string $payloadEncoding = null,
+        ?string $algorithm = null,
+        mixed $timestamp = null,
+        ?int $toleranceSeconds = null,
+        array $other = [],
+    ): ApiResponse
+    {
+        $asked = new VerifySignature(
+            $secret, $signature, $payload, $payloadEncoding, $algorithm, $timestamp, $toleranceSeconds, $other,
+        );
+        return ApiResponse::of($this->link->call('system.verifySignature', [$asked, AM_FULL]), am_flag(...));
     }
 
     /**

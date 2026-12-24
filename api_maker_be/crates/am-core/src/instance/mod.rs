@@ -10,6 +10,9 @@
 pub mod access;
 pub(crate) mod across;
 pub mod after;
+mod asked;
+#[cfg(test)]
+mod asked_live_tests;
 pub(crate) mod columns;
 pub mod context;
 pub mod convert;
@@ -19,6 +22,8 @@ pub mod fills;
 pub mod flat;
 pub mod hooks;
 pub mod join;
+#[cfg(test)]
+mod json_live_tests;
 #[cfg(test)]
 mod kept_callers_tests;
 #[cfg(test)]
@@ -43,6 +48,9 @@ pub mod path;
 pub(crate) mod pipeline;
 pub(crate) mod providers;
 pub mod read;
+pub(crate) mod row_owner;
+#[cfg(test)]
+pub(crate) mod row_owner_live_tests;
 pub mod schema;
 pub mod shape;
 pub mod sql;
@@ -72,6 +80,7 @@ use crate::error::{Outcome, Thrown};
 use crate::request::{AmData, ApiRequest};
 use crate::response::{self, Answer, ByCode, Envelope, Failed, Form, Slot};
 use crate::validation;
+pub(crate) use schema::{column_paths, json_columns};
 
 /// What became of a request.
 #[derive(Debug)]
@@ -791,7 +800,14 @@ fn run(app: &Arc<App>, mut request: ApiRequest, kind: InstanceApi, to: To) -> Bo
             fill::Filled::Ready(mut am) => {
                 am.to_caller = to == To::Caller;
                 am.to_code = to == To::Code;
+                // A question about a column its groups hide from the caller is refused, before a hook adds its own.
+                let refused = if asked::may_be_hidden(&am) {
+                    asked::check(app, &mut request, &am, kind).await.err()
+                } else {
+                    None
+                };
                 let result = match kind.kind {
+                    _ if refused.is_some() => Err(refused.unwrap_or_else(|| Thrown::exception("")).into()),
                     K::DeleteById => write::delete_by_id(app, &mut request, &mut am).await,
                     K::QueryDelete => write::query_delete(app, &mut request, &mut am).await,
                     K::BulkInsert => write::insert(app, &mut request, &mut am).await,

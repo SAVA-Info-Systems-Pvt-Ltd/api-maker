@@ -31,6 +31,22 @@ pub(crate) fn parse(source: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The variables whose values are written between `"` with a quote in them behind a backslash (`KEY="{\"a\":1}"`), each name
+/// once : there is no escape for a quote in this format, so the backslashes are in the value. Names only, never a value.
+#[must_use]
+pub fn names_with_escaped_quotes(source: &str) -> Vec<String> {
+    let source = source.replace("\r\n", "\n").replace('\r', "\n");
+    let mut names: Vec<String> = Vec::new();
+    for captures in LINE.captures_iter(&source) {
+        let value = captures.get(2).map_or("", |value| value.as_str()).trim();
+        let is_escaped = value.len() > 1 && value.starts_with('"') && value.ends_with('"') && value.contains("\\\"");
+        if is_escaped && !names.iter().any(|name| *name == captures[1]) {
+            names.push(captures[1].to_owned());
+        }
+    }
+    names
+}
+
 fn unquote(value: &str) -> String {
     let mut chars = value.chars();
     let (Some(first), Some(last)) = (chars.next(), chars.next_back()) else {
@@ -126,6 +142,22 @@ mod tests {
         let values = parsed(source);
         assert_eq!(values[0], pair("A", "'abc' trailing"));
         assert_eq!(values[1].0, "B");
+    }
+
+    #[test]
+    fn a_quote_behind_a_backslash_is_told_by_the_name_of_its_variable() {
+        let source = concat!(
+            "A=\"{\\\"a\\\":1}\"\n",
+            "B='{\"a\":1}'\n",
+            "C=\"plain\"\n",
+            "D={\\\"a\\\":1}\n",
+            "A=\"{\\\"a\\\":2}\"\n",
+            "export E=\"x\\\"y\" # why\r\n",
+        );
+        assert_eq!(names_with_escaped_quotes(source), ["A", "E"]);
+        // What is told : the backslashes are in the value.
+        assert_eq!(parsed(source)[0], pair("A", r#"{\"a\":1}"#));
+        assert_eq!(parsed(source)[1], pair("B", r#"{"a":1}"#));
     }
 
     #[test]

@@ -180,6 +180,22 @@
   "name": "g.sys.system.getIndexes"
  },
  {
+  "id": "APPLY_RECORDED_CHANGES",
+  "name": "g.sys.system.applyRecordedChanges"
+ },
+ {
+  "id": "GET_LOCK",
+  "name": "g.sys.system.getLock"
+ },
+ {
+  "id": "RELEASE_LOCK",
+  "name": "g.sys.system.releaseLock"
+ },
+ {
+  "id": "VERIFY_SIGNATURE",
+  "name": "g.sys.system.verifySignature"
+ },
+ {
   "id": "EMIT_EVENT",
   "name": "g.sys.system.emitEvent"
  },

@@ -13,7 +13,7 @@ use crate::Kind;
 use crate::types::{self, Group};
 
 /// The type of a schema of API Maker (`EType`) a type of a column of this kind is : `string`, `number`, `boolean`,
-/// `date`, `objectId`, `object` or `array`.
+/// `date`, `objectId`, `object` or `array` of a document of MongoDB, `json` for free data and a JSON column of SQL.
 #[must_use]
 pub fn etype_of(kind: Kind, type_name: &str) -> &'static str {
     let Some(data_type) = types::find(kind, type_name) else { return "string" };
@@ -23,7 +23,9 @@ pub fn etype_of(kind: Kind, type_name: &str) -> &'static str {
         Group::DateTime if kind == Kind::MongoDb || data_type.name != "time" => "date",
         Group::Identifier if data_type.name == "objectId" => "objectId",
         Group::Document if kind == Kind::MongoDb && data_type.name == "array" => "array",
+        Group::Document if data_type.name == types::MIXED => "json",
         Group::Document if kind == Kind::MongoDb => "object",
+        Group::Document if data_type.name.to_ascii_lowercase().starts_with("json") => "json",
         _ => "string",
     }
 }
@@ -142,7 +144,14 @@ pub fn column_for(kind: Kind, name: &str, value: &Bson) -> Option<Document> {
         },
         // A property of properties, or a list : a document of JSON.
         etype => match kind {
-            Kind::MongoDb => put(if etype == "array" { "array" } else { "object" }, Document::new()),
+            Kind::MongoDb => put(
+                match etype {
+                    "array" => "array",
+                    "json" => types::MIXED,
+                    _ => "object",
+                },
+                Document::new(),
+            ),
             Kind::MySql | Kind::MariaDb => put("JSON", Document::new()),
             Kind::PostgreSql => put("jsonb", Document::new()),
         },
@@ -192,6 +201,7 @@ mod tests {
             Bson::from("boolean"),
             Bson::Document(doc! { "__type": "date", "validations": { "required": true } }),
             Bson::from("objectId"),
+            Bson::from("json"),
             Bson::Array(vec![Bson::from("string")]),
             Bson::Document(doc! { "street": "string" }),
         ];
@@ -224,5 +234,35 @@ mod tests {
         assert_eq!(etype_of(Kind::MongoDb, "long"), "number");
         assert_eq!(etype_of(Kind::PostgreSql, "timestamptz"), "date");
         assert_eq!(etype_of(Kind::MySql, "VARCHAR"), "string");
+        for (kind, json) in
+            [(Kind::PostgreSql, "jsonb"), (Kind::PostgreSql, "json"), (Kind::MySql, "JSON"), (Kind::MariaDb, "JSON")]
+        {
+            assert_eq!(etype_of(kind, json), "json", "{kind:?} {json}");
+        }
+    }
+
+    #[test]
+    fn free_data_is_json_of_each_database() {
+        let script = |kind: Kind| {
+            let columns = vec![
+                column_for(kind, "id", &Bson::Document(doc! { "__type": "number", "isPrimaryKey": true })),
+                column_for(kind, "meta", &Bson::from("json")),
+            ];
+            let made =
+                crate::table(kind, &doc! { "name": "t", "columns": columns.into_iter().flatten().collect::<Vec<_>>() });
+            assert!(!crate::has_errors(&made.issues), "{kind:?} {:?}", made.issues);
+            made.script
+        };
+        for (kind, line) in
+            [(Kind::PostgreSql, "meta jsonb"), (Kind::MySql, "`meta` JSON NULL"), (Kind::MariaDb, "`meta` JSON NULL")]
+        {
+            assert!(script(kind).contains(line), "{kind:?} : {}", script(kind));
+        }
+        let column = column_for(Kind::MongoDb, "meta", &Bson::from("json")).expect("a column");
+        assert_eq!(column.get_str("type").ok(), Some("mixed"));
+        assert_eq!(etype_of(Kind::MongoDb, "mixed"), "json");
+        // The check of the field takes an object, a list and nothing, and is read back as the type it is.
+        let made = script(Kind::MongoDb);
+        assert!(made.contains(r#""bsonType": ["object", "array", "null"]"#), "{made}");
     }
 }

@@ -539,14 +539,9 @@ async fn load_test_cases(app: &App, user: &Document, options: &Options) -> Outco
     if let Some(filter) = &options.filter {
         let filter = filter.to_lowercase();
         test_cases.retain(|test_case| {
-            format!(
-                "{} {} {}",
-                text(test_case, "name"),
-                text(test_case, "customApiName"),
-                text(test_case, "utilityClassName")
-            )
-            .to_lowercase()
-            .contains(&filter)
+            format!("{} {} {}", text(test_case, "name"), text(test_case, "customApiName"), target_of(test_case))
+                .to_lowercase()
+                .contains(&filter)
         });
     }
     test_cases.sort_by(|a, b| crate::sorting::locale_compare(&text(a, "name"), &text(b, "name")));
@@ -558,12 +553,14 @@ async fn load_test_cases(app: &App, user: &Document, options: &Options) -> Outco
     Ok(test_cases)
 }
 
-/// The target of a test case : its custom API or its utility class.
+/// The target of a test case : its custom API or its utility class, with the folder of the class when the test case says it
+/// (`cloud/AccessUtils`).
 fn target_of(test_case: &Document) -> String {
-    ["customApiName", "utilityClassName"]
-        .iter()
-        .find_map(|name| test_case.get(*name).filter(|value| is_truthy(value)).map(to_text))
-        .unwrap_or_default()
+    let given = |name: &str| test_case.get(name).filter(|value| is_truthy(value)).map(to_text);
+    given("customApiName").unwrap_or_else(|| {
+        let folder = given(crate::sites::hooks::utility_classes::CLASS_FOLDER).unwrap_or_default();
+        given("utilityClassName").map(|name| format!("{folder}{name}")).unwrap_or_default()
+    })
 }
 
 /// The file loaded without running its tests, for their names (`planTestCase`). `timeout_ms` : how long it may take.

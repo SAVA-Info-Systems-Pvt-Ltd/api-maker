@@ -201,6 +201,12 @@ export interface IRequestInfo {
     };
     /** HTTP request method (GET, POST, PUT, DELETE). */
     reqMethod?: ERequestMethod;
+    /**
+     * The address of the caller, IPv4 or IPv6, to count the tries of a login by it for example. Behind a proxy of this
+     * machine or its private network it is the one the proxy names (`X-Forwarded-For`) ; else the one the connection
+     * comes from. Missing where nobody called : a scheduler, an event.
+     */
+    clientIp?: string;
 }
 
 /**
@@ -645,6 +651,12 @@ export enum EType {
     date = 'date',
     /** MongoDB ObjectId data type. */
     objectId = 'objectId',
+    /**
+     * Free data : an object or a list, whatever is in it. The schema says nothing of what is inside, and nothing of it is
+     * checked or converted. A document in MongoDB, JSONB in PostgreSQL, JSON in MySQL and MariaDB : every API answers the
+     * object or the list, on every database.
+     */
+    json = 'json',
 
     // File upload types (used in a request body)
     /** Single file upload. */
@@ -1778,9 +1790,83 @@ export interface IInstanceApiSettingsTypes extends IAuthTokenInfoCommon {
     name?: string;
     enableCaching?: boolean; // collection level setting
     acceptOnlyEncryptedData?: boolean; // database & collection & api level setting
+    /**
+     * Whose the rows of the table are (collection level setting) :
+     * - 'shared' : everybody who may call an API of the table may read all of its rows (countries, products).
+     * - 'owner' : each person reads, changes and removes their own rows only, through every API of the table. `rowOwner`
+     *   says which ones they are.
+     *
+     * Calls of your code (`g.sys.db`) are not limited : code decides itself.
+     */
+    rowAccess?: 'shared' | 'owner';
+    /** Which rows are a person's, for `rowAccess: 'owner'` (collection level setting). */
+    rowOwner?: IRowOwner;
+    /**
+     * The columns persons may write themselves though they look like ones only your system decides, a harmless `status`
+     * (collection level setting) : the API Security Report asks about them no more.
+     */
+    personsMayWrite?: string[];
+    /**
+     * What the database is for (database level setting) : the API Security Report puts the findings of the production
+     * databases first, and says one line only of an unused one.
+     */
+    databasePurpose?: 'production' | 'test' | 'unused';
 }
 
-export type IInstanceApiSettingsTypesForAPI = Omit<IInstanceApiSettingsTypes, 'enableCaching'>;
+/**
+ * Which rows of a table are a person's, for `rowAccess: 'owner'`. The rows are filtered by it, and every row a person
+ * saves gets it, whatever the request says.
+ * ```ts
+ * rowAccess: 'owner',
+ * rowOwner: { column: 'customer_id', identity: 'authAMDB._id' },
+ * ```
+ * The messages of a ticket belong to the person whose ticket it is :
+ * ```ts
+ * rowOwner: {
+ *     through: { column: 'ticket_id', table: 'tickets', ownerColumn: 'user_id' },
+ *     authorColumn: 'user_id',
+ *     identity: 'authAMDB._id',
+ * },
+ * ```
+ */
+export interface IRowOwner {
+    /** The column of the table which holds the person. Give this one, or `through`. */
+    column?: string;
+    /**
+     * For a table whose rows hang on rows of another table, which persons own. A list names the tables on the way, the
+     * closest first : the last one has the `ownerColumn`.
+     */
+    through?: IRowOwnerThrough | IRowOwnerThrough[];
+    /** With `through` : the column which says who wrote a row. The person is written into it on every save. */
+    authorColumn?: string;
+    /** The field of the token which is the person : 'authAMDB._id', 'authGoogle.sub'. */
+    identity: string;
+    /** Persons who reach every row. Their token alone decides it : take a field persons can not change themselves. */
+    everybody?: IRowOwnerEverybody | IRowOwnerEverybody[];
+}
+
+/** A table the rows of another one hang on. */
+export interface IRowOwnerThrough {
+    /** The column which holds the key of a row of `table` : a column of the table of the settings, or of the table before in the list. */
+    column: string;
+    /** The table the rows hang on, in the same database unless `instance` and `database` name another one. */
+    table: string;
+    /** The column of `table` which holds the person (the last one of a list has it). */
+    ownerColumn?: string;
+    /** The column of `table` whose values `column` holds : its primary key when missing. */
+    key?: string;
+    instance?: string;
+    database?: string;
+}
+
+/** Persons who reach every row of a table : `{ field: 'authAMDB.user_type', values: ['ROOT'] }`. */
+export interface IRowOwnerEverybody {
+    /** A field of the token of a person. A list, or a text with commas, matches with one of its parts. */
+    field: string;
+    values: (string | number | boolean)[];
+}
+
+export type IInstanceApiSettingsTypesForAPI = Omit<IInstanceApiSettingsTypes, 'enableCaching' | 'rowAccess' | 'rowOwner' | 'personsMayWrite' | 'databasePurpose'>;
 
 /**
  * Configuration settings for custom API endpoints.
@@ -1788,7 +1874,8 @@ export type IInstanceApiSettingsTypesForAPI = Omit<IInstanceApiSettingsTypes, 'e
 export interface ICustomApiSettingsTypes extends IAuthTokenInfoCommon {
     /** Unique name identifier for the custom API. */
     name: string;
-    // label: string;
+    /** A name for people, next to `name`. It is kept in this file only. */
+    label?: string;
     /**
      * URL path for accessing this API. A part which starts with `:` takes a value : `/users/:id` answers `/users/5`,
      * and the code reads `g.req.params.id` (`'5'`). A path written in full is found first : `/users/me` wins over
@@ -1865,6 +1952,26 @@ export interface ICustomApiSettingsTypes extends IAuthTokenInfoCommon {
     /** File upload configuration and restrictions. */
     fileUpload?: IFileUploadSettings;
 
+    /**
+     * How an API which needs no token (`apiAccessType: T.EAPIAccessType.IS_PUBLIC`) knows who calls it : a webhook, a link in
+     * a mail, an installed product. The API Security Report reads the code for the check you name here.
+     * ```ts
+     * publicAccess: { check: 'SIGNATURE', reason: 'Called by Stripe' },
+     * ```
+     */
+    publicAccess?: IPublicAccess;
+}
+
+/** How an API which needs no token knows who calls it. */
+export interface IPublicAccess {
+    /**
+     * - 'SIGNATURE' : the caller signs what it sends with a secret (`g.sys.system.verifySignature`).
+     * - 'SHARED_KEY' : the caller sends a key only you two know.
+     * - 'NONE' : anybody may call it, and it gives and changes nothing which matters.
+     */
+    check: 'SIGNATURE' | 'SHARED_KEY' | 'NONE';
+    /** Who calls it, and why it can not send a token. */
+    reason: string;
 }
 
 /**
@@ -2820,6 +2927,24 @@ export interface IAMGlobalSysSystem {
     hash(data: any, getFullResponse?: boolean): Promise<string | IAPIResponse<string>>;
 
     /**
+     * Whether what a caller sent was signed with a secret only you two know : the webhooks of Stripe, GitHub, Shopify. The
+     * comparison takes as long for a wrong signature as for a right one, so nobody finds the right one by its time.
+     * `true` or `false`, never an error for a wrong signature. Without `payload` the `signature` is compared with the
+     * secret itself : a shared key. Code only : no system API answers it over HTTP.
+     * ```ts
+     * const signed = await g.sys.system.verifySignature({
+     *     secret: await g.sys.system.getSecret('github.webhookSecret'),
+     *     payload: g.req.rawBody, payloadEncoding: 'base64', // keepRawBody: true in the settings of the API
+     *     signature: g.req.headers['x-hub-signature-256'],
+     * });
+     * if (!signed) { g.res.statusCode = T.EStatusCode.UNAUTHORIZED; throw new Error('Wrong signature.'); }
+     * ```
+     */
+    verifySignature(data: IVerifySignatureRequest, getFullResponse?: false): Promise<boolean>;
+    verifySignature(data: IVerifySignatureRequest, getFullResponse?: true): Promise<IAPIResponse<boolean>>;
+    verifySignature(data: IVerifySignatureRequest, getFullResponse?: boolean): Promise<boolean | IAPIResponse<boolean>>;
+
+    /**
      * Reads your secret : `name` is a path with dots ('stripe.apiKey', 'common.connectionString.mysql_8'), a path to an
      * object gives the object, and an array of paths gives an array of values. `fromSecretName` reads another secret of
      * your account than the default one.
@@ -3573,6 +3698,13 @@ export interface IIndexDefinition {
     /** true : no two rows may hold the same values in the columns of the index. */
     unique?: boolean;
     /**
+     * The rows the index holds, when it does not hold them all : columns with the values they have, joined by and. "One
+     * open operation per environment" is a unique index on the environment with { state: 'OPEN' }. Compared with $eq, $ne,
+     * $gt, $gte, $lt, $lte, $in and $exists ; null is a column without a value. MongoDB and PostgreSQL keep it for
+     * every index, MySQL and MariaDB for a unique one.
+     */
+    where?: { [column: string]: any };
+    /**
      * Kind of index of the database : MySQL and MariaDB FULLTEXT or SPATIAL, PostgreSQL btree, hash, gist, gin, spgist
      * or brin. A plain index when missing.
      */
@@ -3703,6 +3835,24 @@ export interface IRecordedChangeResult {
     executionTimeMS: number;
     /** What failed ; what was made again, or found there already. */
     message?: string;
+}
+
+/** What verifySignature takes. */
+export interface IVerifySignatureRequest {
+    /** The secret you share with the caller. An empty one is an error : it would let everybody in. */
+    secret: string;
+    /** What the caller signed : the body as it came, often with a time before it. Without it, `signature` is a shared key : compared with the secret itself. */
+    payload?: string;
+    /** 'utf8' (the default), or 'base64' for a payload like `g.req.rawBody`. */
+    payloadEncoding?: 'utf8' | 'base64';
+    /** The signature as the caller sent it, in hex or in Base64. What stands before it (`sha256=`) is left out. */
+    signature: string;
+    /** The hash of the HMAC : 'sha256' by default. */
+    algorithm?: 'sha256' | 'sha1' | 'sha512';
+    /** When the caller signed it (seconds or milliseconds since 1970, or a date), for a signature which counts for a while only. Sign it with the payload, else anybody can change it. */
+    timestamp?: string | number;
+    /** With `timestamp` : how old a signature may be. 300 by default. */
+    toleranceSeconds?: number;
 }
 
 /**

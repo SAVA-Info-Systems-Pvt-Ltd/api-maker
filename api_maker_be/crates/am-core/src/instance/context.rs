@@ -38,6 +38,8 @@ pub struct Context {
     pub database_hooks: Option<Arc<Document>>,
     #[allow(missing_docs, reason = "see api_hooks")]
     pub collection_hooks: Option<Arc<Document>>,
+    /// Whose the rows of the table are, when its settings say it.
+    pub(crate) row_owner: Option<Arc<super::row_owner::Declared>>,
     /// The settings of the API, merged with the ones of its collection and of its database.
     pub api_settings: Arc<Document>,
     /// The API.
@@ -173,6 +175,7 @@ pub async fn resolve(app: &App, names: Names<'_>, kind: InstanceApi) -> Outcome<
         )
         .await?;
     context.api_settings = Arc::new(merge_settings(of_api.as_deref(), of_table.as_deref(), of_database.as_deref()));
+    context.row_owner = of_table.as_deref().and_then(super::row_owner::declared).map(Arc::new);
 
     let api = describe(kind, &instance_name, names.database, &context.collection, &context.api_settings);
     let mut filter = of_collection;

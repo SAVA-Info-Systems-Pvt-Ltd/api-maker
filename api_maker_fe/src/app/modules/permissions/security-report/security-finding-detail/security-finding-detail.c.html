@@ -26,9 +26,10 @@
                         <b *ngIf="last">{{ p }}</b><span *ngIf="!last">{{ p }}</span><i *ngIf="!last" class="fas fa-chevron-right sep"></i>
                     </ng-container>
                 </span>
+                <span class="fd-part" *ngIf="finding.target?.alsoIn?.length" pTooltip="These databases have the same table with the same finding : a fix is made in all of them" tooltipPosition="bottom"><i class="fas fa-clone"></i><span class="k">also in</span><b>{{ finding.target.alsoIn.join(', ') }}</b></span>
                 <span class="fd-part" *ngFor="let p of targetParts"><i [class]="p.icon"></i><span class="k">{{ p.kind }}</span><b>{{ p.value }}</b></span>
                 <span class="fd-part" *ngIf="finding.target?.gitPath" (click)="copy(finding.target.gitPath, 'Path')" style="cursor: pointer;" pTooltip="Path of the item in the git repository (click to copy)" tooltipPosition="bottom"><i class="fab fa-git-alt"></i><span class="k">{{ finding.target.gitPath }}</span></span>
-                <a class="fd-link" *ngIf="pageAction()" (click)="openPage.emit(finding)" pTooltip="Opens in a new tab, so this report stays where it is" tooltipPosition="bottom"><i class="fas fa-external-link-alt"></i> {{ pageAction().label }}</a>
+                <a class="fd-link" *ngFor="let page of pageActions" (click)="openPage.emit(page)" pTooltip="Opens in a new tab, so this report stays where it is" tooltipPosition="bottom"><i class="fas fa-external-link-alt"></i> {{ page.label }}</a>
                 <a class="fd-link" *ngIf="finding.docsUrl" [href]="finding.docsUrl" target="_blank"><i class="fas fa-book"></i> Docs</a>
             </div>
         </div>
@@ -44,6 +45,21 @@
             <div class="fd-note fixed" *ngIf="finding.status === ESecurityFindingStatus.FIXED">
                 <i class="fas fa-check-circle"></i>
                 <div>{{ finding.statusNote || 'Not found by the last scan.' }}</div>
+            </div>
+
+            <div class="fd-note goes" *ngIf="finding.cause as c">
+                <i class="fas fa-link"></i>
+                <div>Goes with <a href="javascript:" (click)="show.emit(c.key)">{{ c.title }}</a>. Fix that one first.</div>
+            </div>
+            <div class="fd-note goes" *ngIf="below.length">
+                <i class="fas fa-check-double"></i>
+                <div>
+                    <b>Fixing this closes {{ below.length + belowMore }} more</b>
+                    <ul class="fd-below">
+                        <li *ngFor="let b of below"><a href="javascript:" (click)="show.emit(b.key)">{{ b.title }}</a></li>
+                        <li *ngIf="belowMore" class="who">… and {{ belowMore }} more</li>
+                    </ul>
+                </div>
             </div>
 
             <div class="fd-section">

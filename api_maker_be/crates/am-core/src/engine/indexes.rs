@@ -10,6 +10,7 @@ use am_value::js::value::{is_truthy, to_text, trim};
 use bson::{Bson, Document};
 
 use super::catalog::Catalog;
+use super::index_condition::Condition;
 
 /// The orders a field of an index can be asked in (`EIndexFieldOrder`).
 pub const ORDERS: [&str; 4] = ["ASC", "DESC", "HASHED", "TEXT"];
@@ -49,6 +50,8 @@ pub struct Wanted {
     pub kind: String,
     /// How the index is kept (`method`), where a database lets one choose.
     pub method: String,
+    /// The rows it holds (`where`), when it does not hold them all : a `find` ([`super::index_condition`]).
+    pub condition: Option<Bson>,
 }
 
 impl Wanted {
@@ -65,8 +68,25 @@ impl Wanted {
             unique: definition.get("unique").is_some_and(is_truthy),
             kind: text("type"),
             method: text("method"),
+            condition: condition_of(definition),
         }
     }
+}
+
+/// The condition of a definition (`where`), when it says one.
+#[must_use]
+pub fn condition_of(definition: &Document) -> Option<Bson> {
+    definition.get("where").filter(|condition| !matches!(condition, Bson::Null | Bson::Undefined)).cloned()
+}
+
+/// What the index of a request holds of the rows ([`Wanted::condition`]).
+///
+/// # Errors
+///
+/// `400` for a condition an index can not hold.
+pub fn condition_of_request(request: &Document) -> crate::error::Outcome<Option<Condition>> {
+    let given = condition_of(request);
+    given.map(|given| Condition::of(&given).map_err(crate::error::Thrown::bad_request)).transpose()
 }
 
 /// The fields of a definition (`fieldsOf`) : the ones with a name which is more than white space.
@@ -117,10 +137,22 @@ pub fn request(catalog: &dyn Catalog, wanted: &Wanted, target: &Target<'_>) -> R
     if wanted.fields.is_empty() {
         return Err("An index needs at least one field.".to_owned());
     }
-    let name = if wanted.name.is_empty() {
-        name_of(catalog.longest_index_name(), target.table, &wanted.fields, wanted.unique)
-    } else {
-        wanted.name.clone()
+    if let Some(condition) = &wanted.condition {
+        Condition::of(condition)?;
+        if !wanted.unique && !catalog.keeps_part_of_the_rows() {
+            return Err("This database keeps the condition (where) of a unique index only : an index which is not unique holds every row here.".to_owned());
+        }
+    }
+    let name = match (&wanted.condition, wanted.name.is_empty()) {
+        (_, false) => wanted.name.clone(),
+        (None, _) => name_of(catalog.longest_index_name(), target.table, &wanted.fields, wanted.unique),
+        // The same fields with another condition are another index.
+        (Some(condition), _) => {
+            let told = hash(&am_value::json::to_string(condition));
+            let name =
+                name_of(catalog.longest_index_name().saturating_sub(7), target.table, &wanted.fields, wanted.unique);
+            format!("{name}_{}", &told[..6])
+        }
     };
     let mut fields = Vec::with_capacity(wanted.fields.len());
     for field in &wanted.fields {
@@ -144,6 +176,9 @@ pub fn request(catalog: &dyn Catalog, wanted: &Wanted, target: &Target<'_>) -> R
     request.insert("collectionName", target.table);
     request.insert("user", target.user);
     request.insert("fields", Bson::Array(fields));
+    if let Some(condition) = &wanted.condition {
+        request.insert("where", condition.clone());
+    }
     catalog.index_kind(wanted, &mut request)?;
     Ok(request)
 }
@@ -291,6 +326,9 @@ pub struct Index {
     /// (`CREATE INDEX CONCURRENTLY`) and ended half way left it so. It is still there (and kept up to date) until it is
     /// removed, but it serves no query : it is no index which is there already, nor one which covers fields.
     pub invalid: bool,
+    /// It holds a part of the rows only (`WHERE`, `partialFilterExpression`) : it serves the queries which ask for that part,
+    /// and its values are unique there. It is no index of the whole table with the same fields.
+    pub partial: bool,
 }
 
 impl Index {
@@ -306,6 +344,9 @@ impl Index {
         }
         if self.invalid {
             info.insert("invalid", true);
+        }
+        if self.partial {
+            info.insert("partial", true);
         }
         info
     }
@@ -425,6 +466,7 @@ pub fn grouped<'a>(
                 unique: unique(row),
                 method: method(row),
                 invalid: false,
+                partial: false,
             });
             found.len() - 1
         });
@@ -538,8 +580,14 @@ mod tests {
 
     #[test]
     fn an_index_is_the_one_asked_for_when_its_fields_and_directions_are() {
-        let index =
-            Index { name: "ix".to_owned(), key: doc! { "a": 1, "b": -1 }, unique: false, method: None, invalid: false };
+        let index = Index {
+            name: "ix".to_owned(),
+            key: doc! { "a": 1, "b": -1 },
+            unique: false,
+            method: None,
+            invalid: false,
+            partial: false,
+        };
         assert!(index.has_fields(&[field("a", None), field("b", Some("desc"))]));
         assert!(index.has_fields(&[field("a", Some("ASC")), field("b", Some("DESC"))]));
         assert!(!index.has_fields(&[field("a", None), field("b", None)]));
@@ -551,6 +599,7 @@ mod tests {
             unique: true,
             method: None,
             invalid: false,
+            partial: false,
         };
         assert!(words.has_fields(&[field("t", Some("text")), field("h", Some("HASHED")), field("n", None)]));
         assert!(!words.has_fields(&[field("t", None), field("h", Some("HASHED")), field("n", None)]));
@@ -560,12 +609,19 @@ mod tests {
             unique: false,
             method: None,
             invalid: false,
+            partial: false,
         };
         assert!(texts.has_fields(&[field("a", None), field("b", Some("DESC")), field("c", None)]));
 
         assert_eq!(index.to_document(), doc! { "name": "ix", "key": { "a": 1, "b": -1 }, "unique": false });
-        let kept =
-            Index { name: "ix".to_owned(), key: doc! {}, unique: true, method: Some(bson!("btree")), invalid: false };
+        let kept = Index {
+            name: "ix".to_owned(),
+            key: doc! {},
+            unique: true,
+            method: Some(bson!("btree")),
+            invalid: false,
+            partial: false,
+        };
         assert_eq!(kept.to_document(), doc! { "name": "ix", "key": {}, "unique": true, "method": "btree" });
         // One the database does not use says so.
         let broken = Index { invalid: true, ..kept };
@@ -573,6 +629,9 @@ mod tests {
             broken.to_document(),
             doc! { "name": "ix", "key": {}, "unique": true, "method": "btree", "invalid": true }
         );
+        // So does one of a part of the rows.
+        let of_a_part = Index { partial: true, method: None, ..Index { invalid: false, ..broken } };
+        assert_eq!(of_a_part.to_document(), doc! { "name": "ix", "key": {}, "unique": true, "partial": true });
     }
 
     #[test]

@@ -182,7 +182,10 @@ async fn apply(
         if let Some(same) = usable.clone().find(|index| index.name == asked) {
             return Ok(Applied::Exists(format!("The index \"{}\" exists already.", same.name)));
         }
-        if let Some(same) = usable.clone().find(|index| index.has_fields(&wanted.fields)) {
+        // One of a part of the rows is another index than one of all of them, and is known by its name.
+        if wanted.condition.is_none()
+            && let Some(same) = usable.clone().find(|index| !index.partial && index.has_fields(&wanted.fields))
+        {
             return Ok(Applied::Exists(format!("The index \"{}\" has the same fields.", same.name)));
         }
     }
@@ -662,6 +665,21 @@ mod tests {
         assert_eq!(said(&Thrown::from(Exception::new(""))), "Error");
         let errors = Thrown::Errors(vec![doc! { "message": "one" }, doc! { "code": 400 }, doc! { "message": "two" }]);
         assert_eq!(said(&errors), "one | [object Object] | two");
+    }
+
+    /// The checks of the API take the condition of an index as an object, and nothing else.
+    #[test]
+    fn the_checks_take_the_condition_of_an_index() {
+        let with = |condition: Bson| {
+            bson!({ "indexes": [{
+                "instance": "db", "database": "shop", "table": "orders", "fields": [{ "name": "total" }], "unique": true,
+                "where": condition,
+            }] })
+        };
+        let checked = |condition: Bson| crate::validation::validate("CreateIndexes", &with(condition), false);
+        assert!(checked(bson!({ "state": "OPEN", "total": { "$gt": 0 } })).is_ok());
+        let said = checked(bson!("state = 1")).expect_err("a text").join(" ");
+        assert!(said.contains("Please provide where as an object"), "{said}");
     }
 
     #[test]

@@ -15,7 +15,7 @@ mod scripts;
 mod secrets;
 mod token_generators;
 pub(crate) mod users;
-mod utility_classes;
+pub(crate) mod utility_classes;
 pub(crate) use users::created as users_created;
 pub(crate) use users::default_secrets;
 pub(crate) use users::sample_steps;
@@ -31,6 +31,19 @@ use crate::response::Envelope;
 use crate::sites::definitions::Changed;
 use crate::sites::generic::{Call, Hooked, Operation};
 use crate::sites::models::Model;
+
+/// The settings of an item which its code gives (its Basic Info, the code of its settings) : what its YAML says of them is
+/// not read.
+pub(crate) fn given_by_code(model: Model) -> Vec<&'static str> {
+    match model {
+        Model::CustomApis => custom_apis::given_by_basic_info().collect(),
+        Model::TokenGenerators => token_generators::FROM_BASIC_INFO.to_vec(),
+        Model::InstanceApiSettings | Model::SystemApiSettings => {
+            tables::given_by_code(model).unwrap_or_default().to_vec()
+        }
+        _ => Vec::new(),
+    }
+}
 
 /// The steps before a route : an answer ends the request with it.
 #[am_boxed::boxed]

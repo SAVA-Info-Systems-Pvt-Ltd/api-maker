@@ -713,7 +713,9 @@ fn check_field_access() {
     for call in calls("access.CheckFieldAccess") {
         let sending = match text(&arg(&call, 0)).as_str() {
             "USER" => Sending::User,
-            "QUERY" => Sending::Query,
+            // The conditions of a query are held to what may be read here (`instance::asked`), and to what may be written
+            // there.
+            "QUERY" => continue,
             // An update is a write, as a save is.
             _ => Sending::Save,
         };
@@ -826,7 +828,25 @@ fn security_owner_column() {
     use crate::security::owner_column as owner;
     let texts = |list: Vec<String>| Bson::Array(list.into_iter().map(Bson::String).collect());
     let mut replay = Replay::default();
-    for call in calls("security.SecurityOwnerColumn") {
+    for mut call in calls("security.SecurityOwnerColumn") {
+        // Guesses this crate is less sure of, each with a test of its own (`owner_column`) : a column which only has the
+        // name of a column of the users table (70 there), a relation whose name says nothing of an owner (100 there), and
+        // who made a row (75 there), which is its owner only when nothing better is there.
+        for choice in call.result.iter_mut().filter_map(Bson::as_array_mut).flatten().filter_map(Bson::as_document_mut)
+        {
+            let reason = choice.get_str("reason").unwrap_or_default().to_owned();
+            if reason.starts_with("Also a column of the users table") {
+                choice.insert("score", 30);
+            } else if choice.get_str("name").ok() == Some("buyer") && reason.starts_with("References the users table") {
+                choice.insert("score", 80);
+            } else if choice.get_str("name").ok() == Some("createdBy") {
+                choice.insert("score", 60);
+                choice.insert(
+                    "reason",
+                    format!("{reason} It says who made the row : the owner when no other column says it."),
+                );
+            }
+        }
         let made = match call.method.as_str() {
             "suggest" => Bson::Array(
                 owner::suggest(&owner::Context::of(&document(&arg(&call, 0))))
@@ -944,12 +964,29 @@ fn security_rules() {
 /// findings only this crate makes (a later hook which throws the scoping away) are taken away too.
 /// The change of the repository each fix makes (`repository` of an action, said in `report.md`) is this crate's too.
 fn as_the_node_backend_wrote_them(findings: &mut Vec<Document>) {
-    const ADDED: [&str; 5] =
-        ["REPLACE_HOOK_CODE", "ADD_INTERNAL_GUARD", "SET_HOOK_GROUPS", "REQUIRE_TOKEN_ACCESS", "APPLY_CODE_FIX"];
+    const ADDED: [&str; 9] = [
+        "REPLACE_HOOK_CODE",
+        "ADD_INTERNAL_GUARD",
+        "SET_HOOK_GROUPS",
+        "REQUIRE_TOKEN_ACCESS",
+        "APPLY_CODE_FIX",
+        // The settings which do what a hook did, and what a public API says of its callers.
+        "SET_ROW_ACCESS",
+        "SET_COLUMN_RULES",
+        "MARK_WRITABLE_COLUMNS",
+        "SET_PUBLIC_ACCESS",
+    ];
     // The findings only this crate makes : a later hook which throws the scoping away, a public system API, a token
-    // of Google or Azure taken for any application, a users table each person may write.
-    const ONLY_HERE: [&str; 4] =
-        ["ROW_SCOPE_UNDONE_BY_LATER_HOOK", "SYSTEM_API_PUBLIC", "SSO_AUDIENCE_NOT_CHECKED", "USERS_TABLE_WRITABLE"];
+    // of Google or Azure taken for any application, a users table each person may write, the columns only the system
+    // should decide.
+    const ONLY_HERE: [&str; 6] = [
+        "ROW_SCOPE_UNDONE_BY_LATER_HOOK",
+        "SYSTEM_API_PUBLIC",
+        "SSO_AUDIENCE_NOT_CHECKED",
+        "USERS_TABLE_WRITABLE",
+        "ROW_WRITE_TRUSTED_COLUMN",
+        "ROW_SCOPE_EXCEPTION_WRITABLE",
+    ];
     findings.retain(|finding| !finding.get_str("type").is_ok_and(|kind| ONLY_HERE.contains(&kind)));
     for finding in findings.iter_mut() {
         // The sensitive system APIs here are more than there (the cache read, the calls the server makes for the
@@ -957,10 +994,27 @@ fn as_the_node_backend_wrote_them(findings: &mut Vec<Document>) {
         if finding.get_str("type").ok() == Some("GROUP_DANGEROUS_SYSTEM_API") {
             finding.insert("description", "\"Execute plain query\" runs any statement with the credentials of the instance, \"Get secret keys\" returns keys of the secrets and the cache APIs affect every API user of the account. An application group should not carry them.");
         }
+        // A public custom API is told here with what its code checks, and whether its calls are limited.
+        if finding.get_str("type").ok() == Some("CUSTOM_API_PUBLIC") {
+            finding.insert("remediation", "Keep public custom APIs few, small and explicit about what they return. Everything else should be TOKEN_ACCESS.");
+            finding.insert("docsUrl", Bson::Undefined);
+            if let Ok(evidence) = finding.get_array_mut("evidence") {
+                evidence.truncate(1);
+            }
+        }
         // The examples of the Node.js backend named the APIs of schemas, also for collections of MongoDB which have
         // none : here the ones of such a collection are the ones without a schema.
         if let Some(Bson::String(attack)) = finding.get_mut("attackExample") {
             *attack = attack.replace("$BASE/api/gen/", "$BASE/api/schema/");
+        }
+    }
+    for finding in findings.iter_mut() {
+        // What findings have in common is this crate's too (`security::causes`).
+        finding.remove("cause");
+        if finding.remove("closes").is_some()
+            && let Ok(evidence) = finding.get_array_mut("evidence")
+        {
+            evidence.pop();
         }
     }
     for finding in findings.iter_mut() {
@@ -970,6 +1024,10 @@ fn as_the_node_backend_wrote_them(findings: &mut Vec<Document>) {
             .filter_map(Bson::as_document)
             .find(|action| action.get_str("kind").ok() == Some("REPLACE_HOOK_CODE"))
             .map(|action| action.get("isRecommended").cloned().unwrap_or(Bson::Boolean(false)));
+        // The settings of the table are the fix to take where the hook was.
+        let by_settings = actions.iter().filter_map(Bson::as_document).any(|action| {
+            action.get_str("kind").ok() == Some("SET_ROW_ACCESS") && action.get_bool("isRecommended").unwrap_or(false)
+        });
         actions.retain(|action| {
             !action
                 .as_document()
@@ -980,6 +1038,9 @@ fn as_the_node_backend_wrote_them(findings: &mut Vec<Document>) {
             action.remove("repository");
             if action.get_str("kind").ok() != Some("ADD_ROW_SCOPE_HOOK") {
                 continue;
+            }
+            if by_settings {
+                action.insert("isRecommended", true);
             }
             if let Some(recommended) = &rewrite {
                 action.insert("isRecommended", recommended.clone());
@@ -1051,7 +1112,20 @@ fn security_report_utils() {
     };
     let optional = |value: Bson| -> Option<Document> { value.as_document().cloned() };
     let mut replay = Replay::default();
-    for call in calls("security.SecurityReportUtils") {
+    for mut call in calls("security.SecurityReportUtils") {
+        // The score counts causes here (`security::causes`), 100 minus the weight of every finding there : what a summary
+        // counts is the same.
+        const OF_THE_SCORE: [&str; 5] = ["score", "grade", "gradeLabel", "causes", "nextGrade"];
+        let without_the_score = |mut summary: Document| {
+            for name in OF_THE_SCORE {
+                summary.remove(name);
+            }
+            Bson::Document(summary)
+        };
+        if call.method == "computeSummary" {
+            call.result =
+                call.result.take().and_then(|summary| Some(without_the_score(summary.as_document()?.clone())));
+        }
         let made = match call.method.as_str() {
             "computeReportDigest" => {
                 Bson::String(report::digest(&list(arg(&call, 0)), optional(arg(&call, 1)).as_ref()))
@@ -1074,7 +1148,7 @@ fn security_report_utils() {
                 );
                 Bson::Array(merged.into_iter().map(Bson::Document).collect())
             }
-            "computeSummary" => Bson::Document(report::summary(&list(arg(&call, 0)))),
+            "computeSummary" => without_the_score(report::summary(&list(arg(&call, 0)))),
             "pushHistory" => {
                 let Bson::DateTime(now) = arg(&call, 2) else { panic!("a date") };
                 Bson::Array(report::push_history(
@@ -1108,20 +1182,23 @@ fn security_report_render() {
             "renderReadme" => {
                 // The rules for the readers are the ones of the Node.js backend, in the name the menu has today ; what
                 // the report checks is said as it checks it today (the code, the system APIs, no SQL in queries).
-                // How to fix is said otherwise since every fix is written in report.md as the change of the repository
-                // it makes : that bullet is this crate's.
+                // Where the findings are and how to fix one is said otherwise, since each open finding has a file of its
+                // own and every fix is written there as the change of the repository it makes : those two bullets are
+                // this crate's.
+                let without = |rules: String, bullet: &str| match rules.split_once(bullet) {
+                    Some((before, after)) => {
+                        format!("{before}{}", after.find("\n- **").map_or("", |end| &after[end + 1..]))
+                    }
+                    None => rules,
+                };
                 let rules_of = |readme: &str| {
                     let rules = readme
                         .split("## What the report checks")
                         .next()
                         .unwrap_or_default()
                         .replace("(API Security menu)", "(Security menu)");
-                    match rules.split_once("- **Fix through the repository or the admin panel.**") {
-                        Some((before, after)) => {
-                            format!("{before}{}", after.find("\n- **").map_or("", |end| &after[end + 1..]))
-                        }
-                        None => rules,
-                    }
+                    let rules = without(rules, "- **Work on the findings, not on the report.**");
+                    without(rules, "- **Fix through the repository or the admin panel.**")
                 };
                 let wanted = call.result.as_ref().map(text).unwrap_or_default();
                 replay.same(&call, &Bson::String(rules_of(&wanted)), &Bson::String(rules_of(&render::readme())));
@@ -1223,7 +1300,13 @@ fn schema_fields_object_to_string_new() {
         };
         let git_name = defined(arg(&call, 3)).map(|name| text(&name));
         match code_of_fields(&text(&arg(&call, 0)), &document(&arg(&call, 1)), &tables, git_name.as_deref()) {
-            Ok(code) => replay.result(&call, &Bson::String(code)),
+            Ok(code) => {
+                // A column of JSON is free data (`EType.json`) ; the Node.js backend, which had no type for it, wrote a
+                // list of texts.
+                let wanted = call.result.as_ref().map(text).unwrap_or_default();
+                let wanted = wanted.replace("t_json: [\n        EType.string\n    ]", "t_json: EType.json");
+                replay.same(&call, &Bson::String(wanted), &Bson::String(code));
+            }
             Err(thrown) => replay.thrown(&call, &thrown),
         }
     }
@@ -1596,7 +1679,7 @@ pub(crate) mod changed {
     ];
 
     /// Every kind of finding there is.
-    const KINDS_OF_FINDINGS: [&str; 29] = [
+    const KINDS_OF_FINDINGS: [&str; 30] = [
         "API_USER_NO_GROUPS",
         "CUSTOM_API_PUBLIC",
         "GROUP_ALL_FIELDS",
@@ -1621,6 +1704,7 @@ pub(crate) mod changed {
         "ROW_SCOPE_OWNER_NOT_STAMPED",
         "ROW_SCOPE_PARTIAL",
         "ROW_SCOPE_WEAK_MERGE",
+        "ROW_WRITE_TRUSTED_COLUMN",
         "SSO_AUDIENCE_NOT_CHECKED",
         "SSO_NO_GROUPS_SOURCE",
         "SYSTEM_API_PUBLIC",
@@ -1630,9 +1714,17 @@ pub(crate) mod changed {
 
     /// What is wrong with a finding, as the admin panel reads one.
     fn wrong_with(finding: &Document) -> Option<String> {
-        let keys: Vec<&str> = finding.keys().map(String::as_str).collect();
+        // The finding it goes with, and how many go with it, are told of the findings which have some.
+        let of_cause = ["cause", "closes"];
+        let keys: Vec<&str> = finding.keys().map(String::as_str).filter(|key| !of_cause.contains(key)).collect();
         if keys != KEYS {
             return Some(format!("its keys are {keys:?}"));
+        }
+        let said = |cause: &Bson, name: &str| {
+            cause.as_document().and_then(|cause| cause.get_str(name).ok()).is_some_and(|text| !text.is_empty())
+        };
+        if finding.get("cause").is_some_and(|cause| !said(cause, "key") || !said(cause, "title")) {
+            return Some("a cause without its key or its title".to_owned());
         }
         let text = |key: &str| finding.get_str(key).ok().filter(|text| !text.is_empty());
         let kind = text("type")?;

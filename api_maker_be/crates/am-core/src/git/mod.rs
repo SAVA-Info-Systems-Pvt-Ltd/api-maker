@@ -12,6 +12,7 @@ use std::sync::Arc;
 use bson::{Bson, Document};
 
 pub mod agents_md;
+pub mod batch;
 pub mod clone;
 pub mod code_files;
 pub mod common;
@@ -25,7 +26,9 @@ pub mod pull;
 pub mod read;
 pub mod revert;
 pub mod routes;
+mod sent;
 pub mod status;
+mod unused;
 pub mod webhooks;
 pub mod write;
 
@@ -39,6 +42,8 @@ mod kept_answers_tests;
 mod language_files_tests;
 #[cfg(test)]
 mod native_languages_tests;
+#[cfg(test)]
+mod sent_tests;
 #[cfg(test)]
 mod skills_tests;
 

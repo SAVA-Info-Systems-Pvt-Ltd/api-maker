@@ -147,6 +147,15 @@ fn compared(fs: &MemFs, path: &str) -> Option<String> {
     Some(am_value::json::to_string(&crate::sorting::sorted(&Bson::Document(yaml), None)))
 }
 
+/// The keys of the open findings.
+fn open_findings(report: &Document) -> Vec<String> {
+    let findings = report.get_array("findings").expect("findings").iter().filter_map(Bson::as_document);
+    findings
+        .filter(|finding| finding.get_str("status").ok() == Some("OPEN"))
+        .map(|finding| shown(finding, "key"))
+        .collect()
+}
+
 /// The open finding of a key, or the first open one of a type.
 fn finding_of(report: &Document, named: &str) -> Document {
     report
@@ -269,22 +278,25 @@ async fn a_fix_made_in_the_repository_is_the_one_its_button_makes() {
         .expect("kept");
     // The tables, as their schemas describe them : the users table, and tables whose rows belong to its persons.
     let owned =
-        doc! { "customer_id": { "type": "ObjectId", "collection": "customers" }, "amount": { "type": "Number" } };
+        doc! { "customer_id": { "__type": "objectId", "collection": "customers" }, "amount": { "__type": "number" } };
     for (table, properties) in [
         (
             "customers",
-            doc! { "email": { "type": "String" }, "password": { "type": "String" }, "account_number": { "type": "String" } },
+            doc! { "email": { "__type": "string" }, "password": { "__type": "string" }, "account_number": { "__type": "string", "validations": { "unique": true } } },
         ),
         ("orders", owned.clone()),
         ("invoices", owned.clone()),
         ("payments", owned.clone()),
         ("shipments", owned.clone()),
         ("refunds", owned.clone()),
-        ("tickets", doc! { "account_number": { "type": "String" }, "subject": { "type": "String" } }),
+        ("tickets", doc! { "account_number": { "__type": "string" }, "subject": { "__type": "string" } }),
     ] {
         let schema = doc! { "user": user_id, "active": true, "instanceName": "mongodb", "databaseName": "shop", "collectionName": table, "properties": properties };
         kept(collection::SCHEMAS).insert_one(schema).await.expect("kept");
     }
+    // Another database, whose settings ask for the person token of all its tables : one of them has no settings of its own.
+    let notes = doc! { "user": user_id, "active": true, "instanceName": "mongodb", "databaseName": "crm", "collectionName": "notes", "properties": { "customer_id": { "__type": "objectId", "collection": "customers", "database": "shop" }, "words": { "__type": "string" } } };
+    kept(collection::SCHEMAS).insert_one(notes).await.expect("kept");
     // The persons sign in with the token of the users table.
     let provider_code = "import * as T from 'types';\n\nlet dbTokenGenerator: T.IAuthTokenAMDB = {\n    name: 'customers_token',\n    instance: 'mongodb',\n    database: 'shop',\n    collection: 'customers',\n    usernameColumn: 'email',\n    passwordColumn: 'password',\n    expiresInSeconds: 3600,\n};\nmodule.exports = dbTokenGenerator;";
     let fields = "import * as T from 'types';\n\nasync function main(g: T.IAMGlobal) {\n    return {};\n}\nmodule.exports = main;";
@@ -317,6 +329,12 @@ async fn a_fix_made_in_the_repository_is_the_one_its_button_makes() {
     )
     .await
     .expect("the other group is saved");
+    // A third one nobody has.
+    let old = doc! { "name": "old", "user": &account, "active": true, "apisRegex": { "allInstances": true } };
+    model_call(&app, Model::Groups, Operation::Create, None, old).await.expect("the group of nobody is saved");
+    let api_user =
+        doc! { "user": user_id, "active": true, "name": "shop", "username": "shop", "groupNames": ["app", "other"] };
+    kept(collection::API_USERS).insert_one(api_user).await.expect("kept");
     // The tables which ask for the person token, with their hooks : one switched off, one for another group only and
     // without the guard of the internal calls, one which scopes get-all only.
     for table in ["orders", "payments", "shipments", "refunds", "tickets"] {
@@ -324,6 +342,18 @@ async fn a_fix_made_in_the_repository_is_the_one_its_button_makes() {
             .await
             .unwrap_or_else(|refused| panic!("the settings of {table} : {refused}"));
     }
+    let of_database = settings("crm", &account);
+    let of_database = {
+        let mut of = of_database;
+        for name in ["collectionName", "apiId"] {
+            of.insert(name, "__DATABASE_SETTINGS__");
+        }
+        of.insert("databaseName", "crm");
+        of
+    };
+    model_call(&app, Model::InstanceApiSettings, Operation::Create, None, of_database)
+        .await
+        .expect("the settings of crm");
     let hook = |name: &str, code: &str, active: bool| {
         doc! { "_id": bson::oid::ObjectId::new().to_hex(), "name": name, "hookCode": code, "isActive": active, "hookType": "pre-hooks", "codeLanguage": "typescript", "runOnNativeProcess": false }
     };
@@ -354,6 +384,11 @@ async fn a_fix_made_in_the_repository_is_the_one_its_button_makes() {
         .report;
 
     // Each kind of fix, made by hand and by its button : the same repository.
+    let (report, deleted) = press(&app, &user, &report, "GROUP_UNUSED|old", "DELETE_GROUP", None).await;
+    assert_eq!(
+        text(deleted.get_array("changes").expect("changes")[0].as_document().expect("a change"), "change"),
+        "DELETE"
+    );
     let (report, revoked) = press(&app, &user, &report, "GROUP_DANGEROUS_SYSTEM_API|app", "REVOKE_GRANT", None).await;
     assert_eq!(revoked.get_array("changes").map(Vec::len).ok(), Some(1), "{revoked}");
     let (report, off) = press(&app, &user, &report, "GROUP_ALL_FIELDS|app", "NARROW_GROUP", None).await;
@@ -375,7 +410,7 @@ async fn a_fix_made_in_the_repository_is_the_one_its_button_makes() {
         .filter(|change| change.get_str("key").ok() == Some("queryParams.supportedApiNames"))
         .map(|change| change.get_array("values").map(Vec::len).unwrap_or_default())
         .sum();
-    assert_eq!(added, 7 * crate::security::all_instance_api_ids().len(), "every API of the 7 tables : {frozen}");
+    assert_eq!(added, 8 * crate::security::all_instance_api_ids().len(), "every API of the 8 tables : {frozen}");
     let (report, _) = press(&app, &user, &report, "SYSTEM_API_PUBLIC|ENCRYPT_DATA", "REQUIRE_TOKEN_ACCESS", None).await;
     let (report, fixed) = press(&app, &user, &report, "CODE_TLS_VERIFY_DISABLED", "APPLY_CODE_FIX", None).await;
     let edit = fixed.get_array("changes").expect("changes")[0].as_document().expect("a change").clone();
@@ -386,9 +421,61 @@ async fn a_fix_made_in_the_repository_is_the_one_its_button_makes() {
     );
     let (report, _) =
         press(&app, &user, &report, "CUSTOM_API_PUBLIC|orders_report", "REQUIRE_TOKEN_ACCESS", None).await;
+    // Whose the rows are, in new settings which go on asking for the person token as the ones of the database do.
+    let (report, owned) =
+        press(&app, &user, &report, "ROW_SCOPE_MISSING|mongodb:crm:notes", "SET_ROW_ACCESS", None).await;
+    let written = owned.get_array("changes").expect("changes")[1]
+        .as_document()
+        .map(|change| text(change, "content"))
+        .expect("the settings");
+    assert!(written.contains("authProviders: ['customers_token'], // as its database"), "{written}");
+    assert!(written.contains("rowOwner: { column: 'customer_id', identity: 'authAMDB._id' },"), "{written}");
+    let stored =
+        kept(collection::INSTANCE_API_SETTINGS).find_one(doc! { "name": "notes" }).await.expect("read").expect("saved");
+    assert_eq!(
+        (stored.get_str("rowAccess").ok(), stored.get_str("apiAccessType").ok()),
+        (Some("owner"), Some("TOKEN_ACCESS")),
+        "{stored}"
+    );
+    assert!(
+        !open_findings(&report).iter().any(|key| key.starts_with("ROW_SCOPE_MISSING|mongodb:crm")),
+        "{:?}",
+        open_findings(&report)
+    );
     let (report, _) =
         press(&app, &user, &report, "ROW_SCOPE_NO_PERSON_TOKEN|mongodb:shop:invoices", "REQUIRE_PERSON_TOKEN", None)
             .await;
+    // Into settings which are there : what they said stays. Then the columns persons may write themselves.
+    let (report, _) =
+        press(&app, &user, &report, "ROW_SCOPE_MISSING|mongodb:shop:invoices", "SET_ROW_ACCESS", None).await;
+    let (report, _) =
+        press(&app, &user, &report, "ROW_WRITE_TRUSTED_COLUMN|mongodb:shop:invoices", "MARK_WRITABLE_COLUMNS", None)
+            .await;
+    let stored = kept(collection::INSTANCE_API_SETTINGS)
+        .find_one(doc! { "name": "invoices" })
+        .await
+        .expect("read")
+        .expect("saved");
+    assert_eq!(stored.get_array("authProviders").ok(), Some(&vec![Bson::from("customers_token")]), "{stored}");
+    assert_eq!(stored.get_array("personsMayWrite").ok(), Some(&vec![Bson::from("amount")]), "{stored}");
+    // The rules of the columns of a group : the amount of an order is read, everything else stays as it was.
+    let (report, _) =
+        press(&app, &user, &report, "ROW_WRITE_TRUSTED_COLUMN|mongodb:shop:orders", "SET_COLUMN_RULES", None).await;
+    let group = kept(collection::GROUPS).find_one(doc! { "name": "app" }).await.expect("read").expect("the group");
+    let of_orders = ["mongodb", "shop", "orders"]
+        .into_iter()
+        .try_fold(group.get_document("fields").expect("fields"), |at, name| at.get_document(name).ok());
+    let both = |write: bool| doc! { "allowRead": true, "allowWrite": write };
+    assert_eq!(of_orders, Some(&doc! { "customer_id": both(true), "amount": both(false) }), "{group}");
+    let left = report.get_array("findings").expect("findings").iter().filter_map(Bson::as_document);
+    let left: Vec<&Document> = left.filter(|finding| text(finding, "status") == "OPEN").collect();
+    for closed in ["ROW_WRITE_TRUSTED_COLUMN|mongodb:shop:orders", "ROW_WRITE_TRUSTED_COLUMN|mongodb:shop:invoices"] {
+        assert!(
+            !left.iter().any(|finding| text(finding, "key") == closed),
+            "{:?}",
+            left.iter().find(|finding| text(finding, "key") == closed)
+        );
+    }
     let (report, added_hook) =
         press(&app, &user, &report, "ROW_SCOPE_MISSING|mongodb:shop:orders", "ADD_ROW_SCOPE_HOOK", None).await;
     let files: Vec<String> = added_hook

@@ -83,6 +83,17 @@ public final class IndexDefinition extends Params<IndexDefinition> {
     }
 
     /**
+     * The rows the index holds, when it does not hold them all : columns with the values they have,
+     * joined by and. "One open operation per environment" is a unique index on the environment with {
+     * state: 'OPEN' }. Compared with $eq, $ne, $gt, $gte, $lt, $lte, $in and $exists ; null is a column
+     * without a value. MongoDB and PostgreSQL keep it for every index, MySQL and MariaDB for a unique
+     * one.
+     */
+    public IndexDefinition where(Map<String, ?> where) {
+        return put("where", where);
+    }
+
+    /**
      * Kind of index of the database : MySQL and MariaDB FULLTEXT or SPATIAL, PostgreSQL btree, hash,
      * gist, gin, spgist or brin. A plain index when missing.
      */

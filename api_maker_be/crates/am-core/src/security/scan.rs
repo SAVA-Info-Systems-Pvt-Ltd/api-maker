@@ -2,6 +2,7 @@
 //! of the account and of its live databases, the findings are merged with what the user decided earlier, and the
 //! report document is saved, then handed to the local client and the pages of the admin panel as its git files.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,9 +12,14 @@ use bson::oid::ObjectId;
 use bson::{Bson, Document, doc};
 use futures_util::TryStreamExt as _;
 
+use super::causes;
+use super::combine;
+use super::held_secrets;
 use super::hook_analyzer::{self, Stored as _};
+use super::live_catalog;
 use super::render;
 use super::report;
+use super::report_files;
 use super::rules::{self, Snapshot};
 use super::{REPORT_FORMAT_VERSION, REPORT_NAME};
 use crate::app::{App, collection};
@@ -173,9 +179,20 @@ pub async fn scan_detailed(
     let mut snapshot_document = snapshot(app, user, &scan_settings, &mut warnings).await?;
     snapshot_document.insert("now", now);
     let snapshot = Snapshot::of(&snapshot_document);
-    let raw = rules::evaluate(&snapshot);
+    let rules::Evaluated { findings: mut raw, not_followed, sees_all_rows, secrets, databases, purposes } =
+        rules::evaluated(&snapshot);
+    secrets_elsewhere(app, user_id, &secrets, &mut raw).await;
     let skipped = previous.as_ref().and_then(|report| report.get_document("skipped").ok()).cloned().unwrap_or_default();
+    // What somebody accepted for one database is no word about the other.
+    combine::databases(&mut raw, &skipped.keys().cloned().collect(), &purposes);
+    // The ones which are told with the finding of another database now are not fixed by that.
+    let told_with_another: std::collections::HashSet<String> =
+        raw.iter().filter_map(|finding| finding.get_array("alsoKeys").ok()).flatten().map(to_text).collect();
     let mut findings = report::merge_findings(previous.as_ref(), raw, &skipped, now);
+    findings.retain(|finding| {
+        finding.get_str("status").ok() != Some("FIXED")
+            || !finding.get_str("key").is_ok_and(|key| told_with_another.contains(key))
+    });
     for finding in &mut findings {
         let key = finding.get_str("key").unwrap_or_default().to_owned();
         if finding.get_str("status").ok() == Some("FIXED")
@@ -184,11 +201,23 @@ pub async fn scan_detailed(
             finding.insert("statusNote", note.clone());
         }
     }
-    let summary = report::summary(&findings);
+    let mut summary = report::summary(&findings);
     let history =
         previous.as_ref().and_then(|report| report.get_array("history").ok()).map(Vec::as_slice).unwrap_or_default();
+    if let Some(progress) = causes::progress(history, &summary) {
+        summary.insert("progress", progress);
+    }
     let history = report::push_history(history, &summary, now);
-    let scope = report::scope(&snapshot, &warnings);
+    let mut scope = report::scope(&snapshot, &warnings);
+    if !not_followed.is_empty() {
+        scope.insert("codeNotFollowed", not_followed);
+    }
+    if !sees_all_rows.is_empty() {
+        scope.insert("seesAllRows", sees_all_rows);
+    }
+    if !databases.is_empty() {
+        scope.insert("databaseList", databases);
+    }
     let digest = report::digest(&findings, Some(&scope));
     let changed = previous.as_ref().is_none_or(|report| report.get_str("digest").ok() != Some(digest.as_str()));
     if only_if_changed
@@ -334,9 +363,8 @@ pub async fn save_report(app: &Arc<App>, previous: Option<&Document>, body: Docu
     Ok(saved)
 }
 
-/// The files the report is kept as in the repository (`writeSecurityReportToGit`), from the stored report :
-/// `README.md`, `report.md`, `actions.yaml`, and `report.yaml` with the findings and the summary. They are in the
-/// folder a commit writes them to (`src/api_security_report/`) : the local client puts them where a pull puts them.
+/// The files the report is kept as in the repository, from the stored report ([`report_files`]). They are in the folder a
+/// commit writes them to (`src/api_security_report/`) : the local client puts them where a pull puts them.
 ///
 /// # Errors
 ///
@@ -346,29 +374,13 @@ pub fn git_files(stored: &Document) -> Result<Vec<(String, Vec<u8>)>, am_value::
     let row: Document = stored.iter().map(|(key, value)| (key.clone(), lean(value))).collect();
     let folder = crate::git::kinds::SyncType::SecurityReport.folder();
     let dir = format!("{}/{}/{folder}", crate::listeners::REPO, crate::listeners::SRC);
-    let mut yaml_row = row.clone();
-    for key in [
-        "actionLog",
-        "skipped",
-        "settings",
-        "autoScan",
-        "digest",
-        "guid",
-        "__v",
-        "createdAt",
-        "updatedAt",
-        "user",
-        "_id",
-    ] {
-        yaml_row.remove(key);
-    }
-    let sorted = crate::sorting::sorted(&Bson::Document(yaml_row), None);
-    Ok(vec![
-        (format!("{dir}/{}", render::README), render::readme().into_bytes()),
-        (format!("{dir}/{}", render::REPORT_MD), render::markdown(&row).into_bytes()),
-        (format!("{dir}/{}", render::ACTIONS_YAML), render::actions_yaml(&row)?.into_bytes()),
-        (format!("{dir}/{}", render::REPORT_YAML), am_value::yaml::write(&sorted)?.into_bytes()),
-    ])
+    let mut files: Vec<(String, Vec<u8>)> = report_files::of(&row)?
+        .into_iter()
+        .map(|(file, content)| (format!("{dir}/{file}"), content.into_bytes()))
+        .collect();
+    let sorted = crate::sorting::sorted(&Bson::Document(report_files::yaml_row(&row)), None);
+    files.push((format!("{dir}/{}", render::REPORT_YAML), am_value::yaml::write(&sorted)?.into_bytes()));
+    Ok(files)
 }
 
 /// The local client and the tabs of the admin panel of the account get the files of the saved report
@@ -413,6 +425,10 @@ fn collection_of_schema(schema: &Document, type_of: &dyn Fn(&str) -> Option<Stri
     let mut links = Vec::new();
     let mut hashed = Vec::new();
     let mut encrypted = Vec::new();
+    let mut required = Vec::new();
+    let mut unique = Vec::new();
+    let mut types = Document::new();
+    let mut more_paths = false;
     if let Ok(properties) = schema.get_document("properties") {
         for (key, property) in properties {
             // A virtual field is no column of the table : it stands for the rows of another table which hold a value of
@@ -423,9 +439,12 @@ fn collection_of_schema(schema: &Document, type_of: &dyn Fn(&str) -> Option<Stri
             };
             if let Some(Bson::Document(field)) = described.filter(|described| is_virtual_field(described)) {
                 links.push(Bson::Document(link_of(key, field, true)));
+                more_paths = true;
                 continue;
             }
             columns.push(Bson::String(key.clone()));
+            // An object with columns of its own.
+            more_paths |= matches!(described, Some(Bson::Document(below)) if !below.contains_key("__type"));
             let Bson::Document(property) = property else { continue };
             let target = property
                 .get("collection")
@@ -442,6 +461,16 @@ fn collection_of_schema(schema: &Document, type_of: &dyn Fn(&str) -> Option<Stri
             if conversions.and_then(|conversions| conversions.get("encryption")).is_some_and(is_truthy) {
                 encrypted.push(Bson::String(key.clone()));
             }
+            if let Ok(kind) = property.get_str("__type") {
+                types.insert(key.clone(), kind);
+            }
+            let validations = property.get_document("validations").ok();
+            if validations.and_then(|validations| validations.get("required")).is_some_and(is_truthy) {
+                required.push(Bson::String(key.clone()));
+            }
+            if validations.and_then(|validations| validations.get("unique")).is_some_and(is_truthy) {
+                unique.push(Bson::String(key.clone()));
+            }
         }
     }
     let calculated = schema
@@ -453,7 +482,7 @@ fn collection_of_schema(schema: &Document, type_of: &dyn Fn(&str) -> Option<Stri
     let primary_key = calculated.unwrap_or_else(|| {
         if instance_type.as_deref() == Some("MONGO_DB") { Bson::String("_id".to_owned()) } else { Bson::Undefined }
     });
-    doc! {
+    let mut collection = doc! {
         "instanceName": given(schema, "instanceName"),
         "instanceType": instance_type.filter(|kind| !kind.is_empty()).unwrap_or_default(),
         "databaseName": given(schema, "databaseName"),
@@ -465,7 +494,53 @@ fn collection_of_schema(schema: &Document, type_of: &dyn Fn(&str) -> Option<Stri
         "links": links,
         "hashedColumns": hashed,
         "encryptedColumns": encrypted,
+        "columnTypes": types,
+        "requiredColumns": required,
+        "uniqueColumns": unique,
         "fromLiveCatalog": false,
+    };
+    if more_paths {
+        collection.insert("columnPaths", crate::instance::column_paths(schema));
+    }
+    collection
+}
+
+/// Looks for the secrets of the code in everything else of the account the repository holds (the states of the API testing
+/// page, the test cases, the settings, the migrations…), and says in their findings where they are : who changes a secret
+/// has to change it there too. Nothing is read of an account whose code holds none.
+async fn secrets_elsewhere(app: &App, user_id: ObjectId, secrets: &[held_secrets::Found], findings: &mut [Document]) {
+    use crate::git::kinds::SyncType;
+    if secrets.is_empty() {
+        return;
+    }
+    let mut places: Vec<Vec<String>> = vec![Vec::new(); secrets.len()];
+    let parts = SyncType::ALL.into_iter().filter(|part| !matches!(part, SyncType::SecurityReport));
+    for (part, model) in parts.filter_map(|part| Some((part, crate::git::model_of(part)?))) {
+        let of = model.spec().collection;
+        // (What can not be read here is no reason to fail a scan : the finding is there all the same.)
+        let filter = if model == crate::sites::models::Model::Users {
+            doc! { "_id": user_id }
+        } else {
+            doc! { "user": user_id }
+        };
+        let Ok(documents) = app.find(of, filter).await else { continue };
+        for document in documents.iter() {
+            let id = to_text(&lean(document.get("_id").unwrap_or(&Bson::Null)));
+            for (secret, places) in secrets.iter().zip(&mut places) {
+                let is_known = secret.held_in.iter().any(|(collection, known)| collection == of && *known == id);
+                if is_known || !held_secrets::holds(&Bson::Document(Document::clone(document)), &secret.value) {
+                    continue;
+                }
+                let named = ["name", "username", "collectionName", "apiId", "databaseName", "instanceName"]
+                    .iter()
+                    .find_map(|name| document.get(name).filter(|value| is_truthy(value)).map(to_text))
+                    .unwrap_or(id.clone());
+                places.push(format!("{} \"{named}\"", part.name()));
+            }
+        }
+    }
+    for (secret, places) in secrets.iter().zip(&places) {
+        held_secrets::say_also_in(findings, secret, places);
     }
 }
 
@@ -521,6 +596,8 @@ struct Read {
     custom_apis: Vec<Document>,
     /// The default secret of the account.
     secret: Option<Arc<Document>>,
+    /// The secrets of the account which are in use, for the names in them.
+    secrets: Vec<Document>,
     /// The other code of the account : the hooks of the system APIs (every document, the inactive ones too : their
     /// folders in git are named among all of them), the schedulers, the events, the WebSocket events, the utility
     /// classes, the process initializers, the migrations.
@@ -531,6 +608,8 @@ struct Read {
     utility_classes: Vec<Document>,
     process_initializers: Vec<Document>,
     database_migrations: Vec<Document>,
+    /// The code of the test cases of an account with utility classes : which classes only they use.
+    test_cases: Vec<Document>,
 }
 
 /// The levels pre-hooks are written at, in the order their hooks are listed.
@@ -550,6 +629,7 @@ impl Read {
             process_initializers,
             database_migrations,
             system_api_settings,
+            secrets,
         ) = tokio::join!(
             rows(app, collection::SYSTEM_API_HOOKS, of_user.clone(), None),
             rows(app, collection::SCHEDULERS, active.clone(), None),
@@ -564,6 +644,7 @@ impl Read {
                 active.clone(),
                 Some(doc! { "apiId": 1, "apiAccessType": 1, "sysApiSettingCode": 1 })
             ),
+            rows(app, collection::SECRETS, active.clone(), None),
         );
         let (
             instances,
@@ -600,9 +681,11 @@ impl Read {
                 app,
                 collection::INSTANCE_API_SETTINGS,
                 active.clone(),
-                Some(
-                    doc! { "name": 1, "instanceName": 1, "databaseName": 1, "collectionName": 1, "apiId": 1, "apiAccessType": 1, "authProviders": 1, "enableCaching": 1, "acceptOnlyEncryptedData": 1, "instanceApiSettingCode": 1 }
-                )
+                Some(doc! {
+                    "name": 1, "instanceName": 1, "databaseName": 1, "collectionName": 1, "apiId": 1, "apiAccessType": 1,
+                    "authProviders": 1, "enableCaching": 1, "acceptOnlyEncryptedData": 1, "instanceApiSettingCode": 1,
+                    "rowAccess": 1, "rowOwner": 1, "personsMayWrite": 1, "databasePurpose": 1,
+                })
             ),
             rows(app, collection::INSTANCE_HOOKS, of_user.clone(), None),
             rows(app, collection::DATABASE_HOOKS, of_user.clone(), None),
@@ -612,13 +695,21 @@ impl Read {
                 app,
                 collection::CUSTOM_APIS,
                 active.clone(),
-                Some(
-                    doc! { "name": 1, "path": 1, "apiAccessType": 1, "functionCode": 1, "functionBasicInfo": 1, "versions": 1, "codeLanguage": 1, "codeRuntime": 1 }
-                )
+                Some(doc! {
+                    "name": 1, "path": 1, "apiAccessType": 1, "functionCode": 1, "functionBasicInfo": 1, "versions": 1,
+                    "codeLanguage": 1, "codeRuntime": 1, "publicAccess": 1,
+                })
             ),
             crate::instance::context::default_secret(app, user_id),
         );
         let hooks_all = [instance_hooks?, database_hooks?, collection_hooks?, api_hooks?];
+        let utility_classes = utility_classes?;
+        let test_cases = if utility_classes.is_empty() {
+            Vec::new()
+        } else {
+            let code = doc! { "testCaseCode": 1, "codeLanguage": 1 };
+            rows(app, collection::TEST_CASES, active.clone(), Some(code)).await?
+        };
         Ok(Self {
             instances: instances?,
             schemas: schemas?,
@@ -633,13 +724,15 @@ impl Read {
             hooks_all,
             custom_apis: custom_apis?,
             secret: secret?,
+            secrets: secrets?,
             system_api_hooks: system_api_hooks?,
             schedulers: schedulers?,
             events: events?,
             web_socket_events: web_socket_events?,
-            utility_classes: utility_classes?,
+            utility_classes,
             process_initializers: process_initializers?,
             database_migrations: database_migrations?,
+            test_cases,
         })
     }
 }
@@ -678,7 +771,7 @@ fn collections_of_schemas(schemas: &[Document], instances: &[Document]) -> Vec<F
     collections
 }
 
-/// The databases a scan does not list in a MongoDB server : the ones of MongoDB, and API Maker's own.
+/// The databases API Maker keeps its own data in : a scan does not list them in a MongoDB server.
 async fn own_databases(app: &App) -> [Option<String>; 2] {
     [Some(app.meta.database().name().to_owned()), app.logs.database(app).await.map(|logs| logs.name().to_owned())]
 }
@@ -705,14 +798,10 @@ async fn list_live(
     };
     let of_instance = request_of_database(am, instance, &engine, instance.get_str("dbName").unwrap_or_default());
     let names = engine.catalog().databases(app, &of_instance).await?;
-    let is_mongo = instance.get_str("type").ok() == Some("MONGO_DB");
+    let kind = instance.get_str("type").unwrap_or_default();
     for database in names {
-        if database.is_empty() {
-            continue;
-        }
-        let own = own_databases.iter().flatten().any(|own| *own == database)
-            || ["admin", "local", "config"].contains(&database.as_str());
-        if is_mongo && own {
+        let is_own = || kind == "MONGO_DB" && own_databases.iter().flatten().any(|own| *own == database);
+        if database.is_empty() || live_catalog::is_of_the_server(kind, &database) || is_own() {
             continue;
         }
         if !databases.contains(&database) {
@@ -783,6 +872,88 @@ async fn instance_infos(
         infos.push(info);
     }
     infos
+}
+
+/// What the live databases say of their tables ([`live_catalog`]), put into the collections : the databases the groups
+/// reach, of the servers which answered, each server within [`LIVE_CATALOG_TIMEOUT`]. A database which does not tell is
+/// told in the warnings, and its tables stay as they are known.
+async fn read_catalogs(
+    app: &Arc<App>,
+    am: &crate::request::Common,
+    (instances, groups): (&[Document], &[Document]),
+    infos: &[Document],
+    collections: &mut [Found],
+    warnings: &mut Vec<String>,
+) {
+    /// How many databases of a server are asked at once.
+    const AT_ONCE: usize = 4;
+    use futures_util::StreamExt as _;
+    let reachable =
+        |name: &str| infos.iter().any(|info| text(info, "name") == name && info.get_bool("reachable").unwrap_or(false));
+    let of_instances =
+        instances.iter().filter(|instance| reachable(&text(instance, "name"))).map(|instance| async move {
+            let name = text(instance, "name");
+            let engine = app.engines.of_instance(instance).cloned().filter(|engine| engine.is_sql())?;
+            let instance = Arc::new(instance.clone());
+            let databases: Vec<String> = infos
+                .iter()
+                .find(|info| text(info, "name") == name)
+                .and_then(|info| info.get_array("databases").ok())
+                .map(|names| {
+                    names.iter().map(to_text).filter(|of| live_catalog::is_reached(groups, &name, of)).collect()
+                })
+                .unwrap_or_default();
+            let count = databases.len();
+            let asked = futures_util::stream::iter(databases)
+                .map(|database| {
+                    let of_database = request_of_database(am, &instance, &engine, &database);
+                    let engine = &engine;
+                    async move {
+                        let tables = live_catalog::tables_of(app, &of_database, engine, &database).await;
+                        (database, tables)
+                    }
+                })
+                .buffer_unordered(AT_ONCE)
+                .collect::<Vec<_>>();
+            let read = tokio::time::timeout(LIVE_CATALOG_TIMEOUT, asked).await;
+            (count > 0).then_some((name, read))
+        });
+    for (name, read) in futures_util::future::join_all(of_instances).await.into_iter().flatten() {
+        let Ok(mut databases) = read else {
+            warnings.push(format!(
+                "The columns of the tables of instance \"{name}\" could not be read within {}s. Its tables without a schema were looked at one by one.",
+                LIVE_CATALOG_TIMEOUT.as_secs()
+            ));
+            continue;
+        };
+        databases.sort_by(|(a, _), (b, _)| a.cmp(b));
+        for (database, tables) in databases {
+            let tables = match tables {
+                Ok(tables) => tables.unwrap_or_default(),
+                Err(thrown) => {
+                    warnings.push(format!(
+                        "The columns of the tables of \"{name}/{database}\" could not be read : {}.",
+                        message_of(&thrown).trim_end_matches('.')
+                    ));
+                    continue;
+                }
+            };
+            let of_database = |found: &&mut Found| {
+                text(&found.collection, "instanceName") == name && text(&found.collection, "databaseName") == database
+            };
+            for found in collections.iter_mut().filter(of_database) {
+                let table = text(&found.collection, "collectionName");
+                // A schema can name a table without the schema it is in (`orders`, `public.orders`).
+                let live = tables.get(&table).or_else(|| {
+                    let mut named = tables.iter().filter(|(known, _)| rules::same_collection(known, &table));
+                    named.next().filter(|_| named.next().is_none()).map(|(_, live)| live)
+                });
+                if let Some(live) = live {
+                    live_catalog::complete(&mut found.collection, live);
+                }
+            }
+        }
+    }
 }
 
 /// Ties the collections to their instances : each collection gets the id of the instance of its name (the first of
@@ -950,6 +1121,191 @@ fn providers_of_default_secret(app: &App, secret: Option<&Arc<Document>>, warnin
     }
 }
 
+/// The names of the secrets of the account and of the keys in them, never a value : a code which says
+/// `getSecret('payments')` or keeps `'stripeKey'` in a constant names a secret and holds none. A secret which can not be
+/// read gives its own name.
+fn names_of_secrets(app: &App, secrets: Vec<Document>) -> Vec<Bson> {
+    fn keys_in(keys: &Document, before: &str, names: &mut BTreeSet<String>) {
+        for (key, value) in keys {
+            let path = if before.is_empty() { key.clone() } else { format!("{before}.{key}") };
+            if let Bson::Document(inner) = value {
+                keys_in(inner, &path, names);
+            }
+            names.extend([key.clone(), path]);
+        }
+    }
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    for secret in secrets {
+        names.extend(secret.get_str("name").ok().map(str::to_owned));
+        if let Ok(keys) = app.keys_of_secret(&Arc::new(secret))
+            && let Ok(keys) = keys.as_ref()
+        {
+            keys_in(keys, "", &mut names);
+        }
+    }
+    names.remove("");
+    names.into_iter().map(Bson::String).collect()
+}
+
+/// How long the persons are asked for their groups, and how many different values of the column of their groups are read :
+/// a column with more holds something else than groups.
+const GROUPS_TIMEOUT: Duration = Duration::from_secs(5);
+const MOST_GROUPS: usize = 1000;
+/// How long the groups of the persons are remembered : an automatic scan can follow the last one a minute later, and a table
+/// of a million persons is not read each time.
+const GROUPS_REMEMBERED: Duration = Duration::from_secs(600);
+
+/// The groups of the persons of an account, as they were read last : for the providers and the groups they were asked for.
+type Remembered = parking_lot::Mutex<crate::FastMap<ObjectId, (std::time::Instant, String, Option<BTreeSet<String>>)>>;
+
+/// The groups the persons of the auth providers have, read from the rows of the persons (`groupsColumn` of a provider, or of
+/// the table its groups come from) : only when a group is in no active API user, so that somebody else may have it.
+/// `None` when there is no such group, or when a table could not be read : a group is somebody's then. `anew` reads them
+/// whatever is remembered.
+pub(super) async fn groups_of_persons(
+    app: &Arc<App>,
+    am: &crate::request::Common,
+    (providers, groups, api_users): (&[Document], &[Document], &[Document]),
+    anew: bool,
+    warnings: &mut Vec<String>,
+) -> Option<BTreeSet<String>> {
+    static REMEMBERED: std::sync::LazyLock<Remembered> = std::sync::LazyLock::new(Remembered::default);
+    let is_active = |document: &&Document| !matches!(document.get("active"), Some(Bson::Boolean(false)));
+    let of_api_users: BTreeSet<String> = api_users
+        .iter()
+        .filter(is_active)
+        .filter_map(|user| user.get_array("groupNames").ok())
+        .flatten()
+        .map(to_text)
+        .collect();
+    let left: Vec<String> =
+        groups.iter().map(|group| text(group, "name")).filter(|name| !of_api_users.contains(name)).collect();
+    if left.is_empty() {
+        return None;
+    }
+    // The tables with the groups of the persons, each with the column of the groups.
+    let mut tables: BTreeSet<[String; 4]> = BTreeSet::new();
+    for provider in providers.iter().filter(is_active) {
+        let source = provider.get_document("groupsDataSource").ok().unwrap_or(provider);
+        let named = |name: &str| source.get(name).filter(|value| is_truthy(value)).map(to_text);
+        if let (Some(instance), Some(database), Some(table), Some(column)) = (
+            named("instance"),
+            named("database"),
+            named("collection").or_else(|| named("table")),
+            named("groupsColumn"),
+        ) {
+            tables.insert([instance, database, table, column]);
+        }
+    }
+    let account = am.user_id()?;
+    let asked_for = format!("{tables:?} {left:?}");
+    if !anew
+        && let Some((at, of, known)) = REMEMBERED.lock().get(&account)
+        && at.elapsed() < GROUPS_REMEMBERED
+        && *of == asked_for
+    {
+        return known.clone();
+    }
+    let read = futures_util::future::join_all(tables.iter().map(|table| async move {
+        let read = tokio::time::timeout(GROUPS_TIMEOUT, groups_in(app, am, table)).await;
+        (
+            table,
+            read.unwrap_or_else(|_| Err(Thrown::exception(format!("no answer within {}s", GROUPS_TIMEOUT.as_secs())))),
+        )
+    }))
+    .await;
+    let mut names: Option<BTreeSet<String>> = Some(BTreeSet::new());
+    for ([instance, database, table, _], groups) in read {
+        match groups {
+            Ok(groups) => {
+                if let Some(names) = &mut names {
+                    names.extend(groups);
+                }
+            }
+            Err(thrown) => {
+                warnings.push(format!(
+                    "The groups of the persons in \"{instance}/{database}/{table}\" could not be read : {}. A group no API user has is taken for the one of a person.",
+                    message_of(&thrown).trim_end_matches('.')
+                ));
+                names = None;
+            }
+        }
+    }
+    REMEMBERED.lock().insert(account, (std::time::Instant::now(), asked_for, names.clone()));
+    names
+}
+
+/// The groups the rows of a table name in a column : each different value of it once, split as a request splits it
+/// (`admin, support`, or a list). `*` is no group : it stands for whatever the API user may call.
+async fn groups_in(
+    app: &Arc<App>,
+    am: &crate::request::Common,
+    [instance, database, table, column]: &[String; 4],
+) -> Outcome<BTreeSet<String>> {
+    use crate::instance::deep;
+    let user = am.user_id().ok_or_else(|| Thrown::exception("The account has no id."))?;
+    let of_name = doc! { "name": instance, "user": user, "active": true };
+    let is_mongo = app
+        .find_one(collection::INSTANCES, of_name)
+        .await?
+        .is_some_and(|instance| instance.get_str("type").ok() == Some("MONGO_DB"));
+    let api_path = am.user.get_str("apiPath").unwrap_or_default();
+    let limit = i32::try_from(MOST_GROUPS + 1).unwrap_or(i32::MAX);
+    let internals = crate::request::Internals {
+        is_internal_api_call: true,
+        skip_api_access_check: true,
+        skip_hook_execution: true,
+        ..crate::request::Internals::default()
+    };
+    let values: Vec<Bson> = if is_mongo {
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let pipeline = vec![doc! { "$group": { "_id": format!("${column}") } }, doc! { "$limit": limit }];
+        let request = crate::request::ApiRequest {
+            method: "POST".to_owned(),
+            url: format!("/api/gen/{api_path}/{instance}/{database}/{table}/aggregate"),
+            headers: doc! { crate::consts::header::REQUEST_ID: &request_id },
+            params: doc! { "apiPath": api_path, "instanceName": instance, "database": database, "collection": table },
+            query: Bson::Undefined,
+            body: Bson::Array(pipeline.into_iter().map(Bson::Document).collect()),
+            internals,
+            request_id,
+            request_time: 0,
+            remote_ip: "127.0.0.1".to_owned(),
+            there: None,
+            files: None,
+            secure: false,
+        };
+        let kind = InstanceApi { kind: InstanceApiKind::Aggregate, schema: false };
+        let envelope = crate::instance::call(app, request, kind).await?;
+        if let Some(errors) = envelope.get_array("errors").ok().filter(|errors| !errors.is_empty()) {
+            return Err(Thrown::Errors(errors.iter().filter_map(|error| error.as_document().cloned()).collect()));
+        }
+        let rows = envelope.get_array("data").map(Vec::as_slice).unwrap_or_default();
+        rows.iter().filter_map(|row| row.as_document()?.get("_id").cloned()).collect()
+    } else {
+        let of_table = doc! { "instanceName": instance, "databaseName": database, "collectionName": table, "user": user, "active": true };
+        let schema = app.find_one(collection::SCHEMAS, of_table).await?;
+        let body = doc! { "find": {}, "select": column, "groupBy": column, "limit": limit };
+        let asked = deep::Asked { headers: Document::new(), body, with_schema: schema.is_some(), internals };
+        let table = deep::Table { api_path, instance, database, collection: table };
+        let rows = deep::query_table(app, &table, asked).await?;
+        rows.iter().filter_map(|row| row.as_document()?.get(column).cloned()).collect()
+    };
+    if values.len() > MOST_GROUPS {
+        return Err(Thrown::exception(format!("\"{column}\" has more than {MOST_GROUPS} different values")));
+    }
+    let mut names = BTreeSet::new();
+    for value in &values {
+        match value {
+            Bson::Array(list) => names.extend(list.iter().map(to_text)),
+            Bson::String(list) => names.extend(list.split(',').map(|name| name.trim().to_owned())),
+            _ => {}
+        }
+    }
+    names.retain(|name| !name.is_empty() && name != "*");
+    Ok(names)
+}
+
 /// The groups as the snapshot has them (`ISecurityGroupInfo`), each with the API users which are in it and are
 /// not switched off, by their user names.
 fn groups_of(groups: &[Document], api_users: &[Document]) -> Vec<Bson> {
@@ -976,6 +1332,7 @@ fn groups_of(groups: &[Document], api_users: &[Document]) -> Vec<Bson> {
                 "active": !matches!(group.get("active"), Some(Bson::Boolean(false))),
                 "apisRegex": group.get("apisRegex").filter(|value| is_truthy(value)).cloned().unwrap_or_else(|| Bson::Document(Document::new())),
                 "queryParams": group.get("queryParams").filter(|value| is_truthy(value)).cloned().unwrap_or_else(|| Bson::Document(Document::new())),
+                "fields": group.get("fields").filter(|value| is_truthy(value)).cloned().unwrap_or_else(|| Bson::Document(Document::new())),
                 "apiUserNames": users,
             })
         })
@@ -1047,7 +1404,12 @@ fn api_settings_of(api_settings: &[Document]) -> Vec<Bson> {
     api_settings
         .iter()
         .map(|setting| {
-            Bson::Document(doc! {
+            // What a table says of its rows, and what a database is for : only where the settings say it.
+            let said = ["rowAccess", "rowOwner", "personsMayWrite", "databasePurpose"].iter().filter_map(|name| {
+                let value = setting.get(name).filter(|value| !matches!(value, Bson::Null | Bson::Undefined))?;
+                Some(((*name).to_owned(), value.clone()))
+            });
+            let mut out = doc! {
                 "_id": to_text(&lean(setting.get("_id").unwrap_or(&Bson::Null))),
                 "name": given(setting, "name"),
                 "instanceName": given(setting, "instanceName"),
@@ -1059,7 +1421,9 @@ fn api_settings_of(api_settings: &[Document]) -> Vec<Bson> {
                 "enableCaching": given(setting, "enableCaching"),
                 "acceptOnlyEncryptedData": given(setting, "acceptOnlyEncryptedData"),
                 "code": code_text(setting, "instanceApiSettingCode"),
-            })
+            };
+            out.extend(said);
+            Bson::Document(out)
         })
         .collect()
 }
@@ -1079,7 +1443,7 @@ fn custom_apis_of(custom_apis: &[Document]) -> Vec<Bson> {
             }
             let language =
                 api.get_str("codeLanguage").ok().filter(|language| !language.trim().is_empty()).unwrap_or("typescript");
-            Bson::Document(doc! {
+            let mut out = doc! {
                 "_id": to_text(&lean(api.get("_id").unwrap_or(&Bson::Null))),
                 "name": given(api, "name"),
                 "path": given(api, "path"),
@@ -1087,7 +1451,11 @@ fn custom_apis_of(custom_apis: &[Document]) -> Vec<Bson> {
                 "usesSysDb": uses_sys_db(&code.join("\n")),
                 "codeLanguage": language,
                 "basicInfo": code_text(api, "functionBasicInfo"),
-            })
+            };
+            if let Some(said) = api.get("publicAccess").filter(|said| matches!(said, Bson::Document(_))) {
+                out.insert("publicAccess", said.clone());
+            }
+            Bson::Document(out)
         })
         .collect()
 }
@@ -1479,11 +1847,17 @@ pub async fn snapshot(
     let live = settings.get("includeLiveCatalog").is_some_and(is_truthy);
     let am = crate::instance::context::of_account(app, Arc::clone(user)).await?;
     let mut instance_infos = instance_infos(app, &am, &read.instances, live, &mut collections, warnings).await;
+    if live {
+        let of_account = (read.instances.as_slice(), read.groups.as_slice());
+        read_catalogs(app, &am, of_account, &instance_infos, &mut collections, warnings).await;
+    }
     tie_to_instances(&mut instance_infos, &mut collections);
 
     let (hooks, hook_git_folders, hook_folders_taken) = hooks_of(&read.hooks, &read.hooks_all, warnings).await;
     let code_units = code_units_of(&read, &hook_git_folders);
     let default_secret_auth_providers = providers_of_default_secret(app, read.secret.as_ref(), warnings);
+    let asked = (read.providers.as_slice(), read.groups.as_slice(), read.api_users.as_slice());
+    let person_groups = groups_of_persons(app, &am, asked, false, warnings).await;
 
     let mut snapshot = doc! {
         "now": bson::DateTime::now(),
@@ -1505,7 +1879,15 @@ pub async fn snapshot(
         "hookGitFolders": hook_git_folders,
         "hookFoldersTaken": hook_folders_taken,
         "codeUnits": code_units,
+        "secretNames": names_of_secrets(app, read.secrets),
+        "testCases": read.test_cases.iter().map(|case| Bson::Document(doc! {
+            "codeLanguage": language_of(case, case),
+            "code": code_text(case, "testCaseCode"),
+        })).collect::<Vec<_>>(),
     };
+    if let Some(names) = person_groups {
+        snapshot.insert("personGroups", names.into_iter().map(Bson::String).collect::<Vec<_>>());
+    }
 
     // The columns of the reachable collections which have no schema, read from the database.
     if live {
@@ -1765,8 +2147,9 @@ mod tests {
         let yaml = String::from_utf8(files[3].1.clone()).expect("text");
         let keys: Vec<&str> =
             yaml.lines().filter(|line| !line.starts_with(' ')).filter_map(|line| line.split(':').next()).collect();
-        // Sorted, without what is local to the server or made by mongoose.
-        assert_eq!(keys, ["active", "findings", "formatVersion", "generatedAt", "name", "summary"]);
+        // Sorted, without what is local to the server or made by mongoose, what the files of the findings say, and the
+        // moment of the scan : a scan which finds nothing new changes no file.
+        assert_eq!(keys, ["active", "formatVersion", "name", "summary"]);
         let actions = String::from_utf8(files[2].1.clone()).expect("text");
         assert!(actions.contains("reason: fine"));
     }
@@ -2088,20 +2471,20 @@ mod tests {
             // Who is in the group and is not switched off, by the user name, else by the name.
             Bson::Document(doc! {
                 "_id": "g1", "name": "g", "active": true, "apisRegex": { "allFields": true },
-                "queryParams": { "instanceNames": ["m"] }, "apiUserNames": ["app", "Named only"],
+                "queryParams": { "instanceNames": ["m"] }, "fields": {}, "apiUserNames": ["app", "Named only"],
             })
         );
         assert_eq!(
             read[1],
             Bson::Document(
-                doc! { "_id": "g2", "name": "h", "active": false, "apisRegex": {}, "queryParams": {}, "apiUserNames": ["app"] }
+                doc! { "_id": "g2", "name": "h", "active": false, "apisRegex": {}, "queryParams": {}, "fields": {}, "apiUserNames": ["app"] }
             )
         );
         // A group is on unless it says it is off.
         assert_eq!(
             read[2],
             Bson::Document(
-                doc! { "_id": "null", "name": "nobody", "active": true, "apisRegex": {}, "queryParams": {}, "apiUserNames": [] }
+                doc! { "_id": "null", "name": "nobody", "active": true, "apisRegex": {}, "queryParams": {}, "fields": {}, "apiUserNames": [] }
             )
         );
         // A group without a name : nobody names it.
@@ -2251,6 +2634,7 @@ mod tests {
                 "versions": [{ "name": "Original", "version": "-1", "isActive": true, "apiCodeStr": "api", "preHooks": [{ "_id": "v1", "name": "check", "isActive": true, "hookCode": "hook" }], "postHooks": [] }],
             }],
             secret: None,
+            secrets: Vec::new(),
             system_api_hooks: vec![
                 doc! { "_id": "s1", "apiId": "GET_TOKEN", "active": true, "preHooks": [{ "_id": "y1", "name": "audit", "isActive": true, "hookCode": "on" }] },
                 doc! { "_id": "s2", "apiId": "EMIT_EVENT", "active": false, "preHooks": [{ "_id": "y2", "name": "audit", "isActive": true, "hookCode": "off" }] },
@@ -2267,6 +2651,7 @@ mod tests {
             database_migrations: vec![
                 doc! { "_id": "m1", "name": "add index", "codeLanguage": "typescript", "dbMigrationScriptCode": "m" },
             ],
+            test_cases: Vec::new(),
         };
         let units = code_units_of(&read, &doc! { "h1": "Row_scope-orders" });
         let files: Vec<(String, Option<String>)> = units

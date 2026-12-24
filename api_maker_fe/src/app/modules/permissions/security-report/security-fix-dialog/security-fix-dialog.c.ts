@@ -14,6 +14,7 @@ import {
     ESecuritySeverity,
     SECURITY_CODE_ACTIONS,
     SECURITY_CODE_LANGUAGES,
+    SECURITY_PUBLIC_CHECKS,
     getSecurityCodeLanguage,
 } from '../../../../enums/shared/security/ESecurityReport';
 import {
@@ -45,14 +46,25 @@ import IStandaloneEditorConstructionOptions = editor.IStandaloneEditorConstructi
 /** The flags a freeze can turn into explicit grants (the others can only be turned off). */
 const FREEZABLE_FLAGS = ['allInstances', 'allDatabases', 'allCollections', 'allInstanceApis'];
 
+/** The actions which write settings a person answers for first : whose the rows are, who calls a public API. */
+const SETTINGS_ACTIONS = [
+    ESecurityActionKind.SET_ROW_ACCESS,
+    ESecurityActionKind.MARK_WRITABLE_COLUMNS,
+    ESecurityActionKind.SET_PUBLIC_ACCESS,
+];
+
 /** The actions whose change of code is shown before and after, side by side, before it is made. */
 const DIFF_ACTIONS = [
+    ...SETTINGS_ACTIONS,
     ESecurityActionKind.REPLACE_HOOK_CODE,
     ESecurityActionKind.ADD_INTERNAL_GUARD,
     ESecurityActionKind.APPLY_CODE_FIX,
     ESecurityActionKind.REQUIRE_TOKEN_ACCESS,
     ESecurityActionKind.ADD_TOKEN_FIELD,
 ];
+
+/** Where a secret is kept in the default secret : common.apiToken. */
+const SECRET_KEY = /^\p{L}[\p{L}\p{N}_]*(\.\p{L}[\p{L}\p{N}_]*)+$/u;
 
 type TApply = (request: ISecurityActionRequest) => Promise<boolean>;
 
@@ -162,6 +174,9 @@ const DOCS_URL = 'https://docs.apimaker.dev/v4/docs/apis-security/api-security-r
         :host-context(html.LIGHT) .m-POST { color: var(--am-amber-35); background: rgba(var(--am-amber-35-rgb), .12); }
         :host-context(html.LIGHT) .m-PUT { color: var(--am-blue-39); background: rgba(var(--am-blue-39-rgb), .1); }
         :host-context(html.LIGHT) .m-DELETE { color: var(--am-red-46); background: rgba(var(--am-red-46-rgb), .1); }
+        /* MOVE_SECRET : the places which hold the secret */
+        .fx-places .dlg-list { max-height: 14rem; }
+        .fx-places .dlg-item { cursor: default; }
         /* SKIP : one click reasons under the reason */
         .fx-quick { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .6rem; }
         .fx-quick__label { font-size: .74rem; color: var(--dlg-text-3); margin-right: .1rem; }
@@ -192,6 +207,10 @@ export class SecurityFixDialogC {
     languageOptions: ISecurityLanguageChoice[] = [];
     /** The groups the hook can be limited to, each with its API users, the ones reaching the collection first. */
     groupOptions: { label: string; value: string; reaches: boolean }[] = [];
+    /** The columns the report found, for the ones persons decide themselves. */
+    columnOptions: { label: string; value: string }[] = [];
+    /** How a public custom API can know its callers. */
+    checkOptions: { label: string; value: string; hint: string }[] = [];
     /** The grants a revoke takes away, in words. */
     grantRows: { value: string; label: string; method: string; detail: string }[] = [];
     /** One click reasons for a skip. */
@@ -266,7 +285,14 @@ export class SecurityFixDialogC {
             groupNames: [...(action.params?.groupNames || [])],
             providerNames: [...(action.params?.providerNames || [])],
             grantValues: [...(action.params?.grantValues || [])],
+            ...(action.params?.columns ? { columns: [...action.params.columns] } : {}),
         };
+        this.columnOptions = (action.params?.columns || []).map(c => ({
+            label: c,
+            value: c,
+        }));
+        const checks = action.choices?.checks;
+        this.checkOptions = SECURITY_PUBLIC_CHECKS.filter(o => !checks || checks.indexOf(o.value) >= 0);
         if (this.isRowScope && !this.params.codeLanguage) this.params.codeLanguage = 'typescript';
         this.languageOptions = action.choices?.languages?.length ? action.choices.languages : SECURITY_CODE_LANGUAGES;
         const identities = action.choices?.identities || [];
@@ -353,6 +379,21 @@ export class SecurityFixDialogC {
         return this.action?.kind === ESecurityActionKind.REPLACE_HOOK_CODE;
     }
 
+    /** The settings of a table say whose its rows are : each person's own. */
+    get isRowOwner(): boolean {
+        return this.action?.kind === ESecurityActionKind.SET_ROW_ACCESS && this.params.rowAccess !== 'shared';
+    }
+
+    /** The settings need an answer first : there is no change to show until then. */
+    get waitsForAnswer(): boolean {
+        return !!this.action && SETTINGS_ACTIONS.indexOf(this.action.kind) >= 0 && !!this.footTodo;
+    }
+
+    /** The ways a public API knows its callers, in the help next to them. */
+    get checkHelp(): string {
+        return this.checkOptions.map(o => `${o.label} : ${o.hint}`).join('\n\n');
+    }
+
     get isSkip(): boolean {
         return this.action?.kind === ESecurityActionKind.SKIP;
     }
@@ -395,13 +436,26 @@ export class SecurityFixDialogC {
         switch (this.action.kind) {
         case ESecurityActionKind.ADD_ROW_SCOPE_HOOK:
             return this.missingFields.length ? `Fill in : ${this.missingFields.join(', ')}` : '';
+        case ESecurityActionKind.SET_ROW_ACCESS:
         case ESecurityActionKind.REPLACE_HOOK_CODE: {
+            if (!this.isReplace && !this.isRowOwner) return '';
             const missing = [
                 ...(this.params.ownerColumn ? [] : [this.through.length ? 'Link column' : 'Owner column']),
                 ...(this.params.identityField ? [] : ['Identity']),
             ];
             return missing.length ? `Fill in : ${missing.join(', ')}` : '';
         }
+        case ESecurityActionKind.MARK_WRITABLE_COLUMNS:
+            return (this.params.columns || []).length ? '' : 'Choose : Columns';
+        case ESecurityActionKind.SET_PUBLIC_ACCESS: {
+            const missing = [
+                ...(this.params.check ? [] : ['How it knows its callers']),
+                ...((this.params.reason || '').trim() ? [] : ['Who calls it']),
+            ];
+            return missing.length ? `Fill in : ${missing.join(', ')}` : '';
+        }
+        case ESecurityActionKind.MOVE_SECRET:
+            return SECRET_KEY.test((this.params.secretKey || '').trim()) ? '' : 'Fill in : Key, like common.apiToken';
         case ESecurityActionKind.REQUIRE_PERSON_TOKEN:
             return (this.params.providerNames || []).length ? '' : 'Choose : Auth providers';
         case ESecurityActionKind.REVOKE_GRANT:
@@ -567,6 +621,13 @@ export class SecurityFixDialogC {
     async refreshPreview() {
         if (!this.finding || !this.action || !this.changesCode) return;
         const count = ++this.previewCount;
+        if (this.waitsForAnswer) {
+            this.preview = null;
+            this.previewing = false;
+            this.showPreview();
+            this.cd.detectChanges();
+            return;
+        }
         this.previewing = true;
         this.cd.detectChanges();
         try {
@@ -581,6 +642,7 @@ export class SecurityFixDialogC {
         } catch (e: any) {
             if (count !== this.previewCount) return;
             this.preview = { refused: e?.error?.errors?.[0]?.message || e?.message || 'The change could not be prepared.' };
+            this.showPreview();
         } finally {
             if (count === this.previewCount) {
                 this.previewing = false;
@@ -593,7 +655,11 @@ export class SecurityFixDialogC {
      * the code before and after into the diff. */
     private showPreview() {
         const p = this.preview;
-        if (!p || p.refused || p.unchanged || p.after == null) return;
+        if (!p || p.refused || p.unchanged || p.after == null) {
+            // The editor of the two sides leaves the page with the change : the next one brings its own (diffReady).
+            this.diffEditor = null;
+            return;
+        }
         if (this.isRowScope && !this.codeEdited && this.monacoEditor) this.setHookCode(p.after);
         if (this.showsDiff && this.diffEditor) this.diffEditor.initDiffEditor(p.before || '', p.after, p.editor || 'typescript', false, !this.isReplace, true);
     }
@@ -658,6 +724,12 @@ export class SecurityFixDialogC {
         case ESecurityActionKind.REQUIRE_TOKEN_ACCESS:
         case ESecurityActionKind.ADD_TOKEN_FIELD:
             return this.previewReady();
+        case ESecurityActionKind.SET_ROW_ACCESS:
+        case ESecurityActionKind.MARK_WRITABLE_COLUMNS:
+        case ESecurityActionKind.SET_PUBLIC_ACCESS:
+            return !this.footTodo && this.previewReady();
+        case ESecurityActionKind.MOVE_SECRET:
+            return !this.footTodo;
         case ESecurityActionKind.REQUIRE_PERSON_TOKEN:
             return !!(this.params.providerNames || []).length;
         case ESecurityActionKind.SKIP:

@@ -4,11 +4,11 @@
 //! group lists columns for is closed beyond them : what the group does not list is not read and not written. A
 //! group which opens the whole table, database or instance (`apisRegex`) says nothing about its columns.
 //!
-//! On the way to the caller, what it may not read is taken out of the rows. On the way to the table, and in the
-//! conditions of a query, what it may not write (or use) is refused.
+//! On the way to the caller, what it may not read is taken out of the rows. On the way to the table, what it may not write is
+//! refused. The conditions of a query are looked at apart ([`super::asked`]) : they take the columns which may be read.
 
 use am_value::js::object;
-use am_value::js::value::{is_truthy, strict_equals, to_text, type_of};
+use am_value::js::value::{is_truthy, strict_equals, to_text};
 use bson::{Bson, Document, doc};
 
 use crate::consts::{AccessType, status};
@@ -20,10 +20,8 @@ use crate::request::{AmData, ApiUser};
 pub(crate) enum Sending {
     /// To the caller : rows which were read.
     User,
-    /// To the table : rows which are saved or changed.
+    /// To the table : rows which are saved or changed. (What a request asks by is held to what it may read : [`super::asked`].)
     Save,
-    /// To the table, as the conditions of a query.
-    Query,
 }
 
 /// Applies what the groups of the API user of a request allow of the columns of its table, unless the API is
@@ -107,6 +105,148 @@ pub(crate) fn of_table(
     Ok(())
 }
 
+/// What the groups of an API user list of the columns of a table : nothing for a group which says nothing of them, or opens
+/// the table whole.
+pub(super) fn rules_of<'u>(api_user: Option<&'u ApiUser>, instance: &str, schema: &Document) -> Vec<&'u Document> {
+    let database = schema.get_str("databaseName").unwrap_or_default();
+    let collection = schema.get_str("collectionName").unwrap_or_default();
+    groups_with_columns(api_user)
+        .filter_map(|group| {
+            let tables = group.get_document("fields").ok()?.get_document(instance).ok()?.get_document(database).ok()?;
+            Some((group, tables.get_document(collection).ok()?))
+        })
+        .filter(|(group, _)| !opens_all(group, instance, database, collection))
+        .map(|(_, columns)| columns)
+        .collect()
+}
+
+/// Whether the rules of a table let a column be read : the column as a whole, with everything below it. What they do not
+/// list is not there for the users of the group.
+pub(super) fn may_read(rules: &Document, path: &str) -> bool {
+    may(rules, path, "allowRead")
+}
+
+/// Whether the rules of a table let a column be written.
+pub(super) fn may_write(rules: &Document, path: &str) -> bool {
+    may(rules, path, "allowWrite")
+}
+
+/// Applies what the groups let a caller write to the changes of an update : columns as a row has them, or the operators of
+/// MongoDB, each with the columns it writes (`{ $set: { "address.city": … } }`).
+///
+/// # Errors
+///
+/// An error for the caller (403) : a column it may not write.
+pub(super) fn check_changes(am: &AmData, changes: &mut Bson) -> Outcome<()> {
+    let written: Vec<String> = match changes {
+        Bson::Document(operators) if operators.keys().any(|key| key.starts_with('$')) => operators
+            .iter()
+            .flat_map(|(operator, fields)| match (operator.starts_with('$'), fields) {
+                // `$rename` writes the column it takes, and the one it gives the value to.
+                (true, Bson::Document(fields)) => {
+                    let renamed =
+                        fields.values().filter_map(Bson::as_str).filter(|_| operator == "$rename").map(str::to_owned);
+                    fields.keys().cloned().chain(renamed).collect::<Vec<_>>()
+                }
+                (true, _) => Vec::new(),
+                (false, _) => vec![operator.clone()],
+            })
+            .collect(),
+        _ => return check(am, Sending::Save, changes),
+    };
+    check_written(am, written.iter().map(String::as_str))
+}
+
+/// Applies what the groups let a caller write to the columns an operation writes, by their paths.
+///
+/// # Errors
+///
+/// An error for the caller (403) : a column it may not write.
+pub(super) fn check_written<'p>(am: &AmData, paths: impl Iterator<Item = &'p str>) -> Outcome<()> {
+    check_each(am, paths, may_write)
+}
+
+/// Applies what the groups let a caller write to an operation on a list. What it sets, and what it adds to the list, are
+/// columns the caller may write. Items are taken out of a list it may write something of : an item goes as a whole, with
+/// the columns nobody shows the caller.
+///
+/// # Errors
+///
+/// An error for the caller (403) : a column it may not write.
+pub(super) fn check_operation(am: &AmData, operation: &Document) -> Outcome<()> {
+    let set = operation.get_document("dataToSet").into_iter().flat_map(Document::keys).map(String::as_str);
+    check_written(am, set)?;
+    let Some(path) = operation.get_str("path").ok().filter(|path| !path.trim().is_empty()) else { return Ok(()) };
+    let Some(added) = operation.get("dataToPush").filter(|added| is_truthy(added)) else {
+        return check_each(am, std::iter::once(path), may_write_some);
+    };
+    let mut written = Vec::new();
+    columns_of(added, path, &mut written);
+    check_written(am, written.iter().map(String::as_str))
+}
+
+/// The columns a value fills which goes to a path : the paths of what is in it, or the path itself for a plain value.
+fn columns_of(value: &Bson, path: &str, columns: &mut Vec<String>) {
+    match value {
+        Bson::Array(items) if !items.is_empty() => items.iter().for_each(|item| columns_of(item, path, columns)),
+        Bson::Document(fields) if !fields.is_empty() => {
+            fields.iter().for_each(|(key, value)| columns_of(value, &format!("{path}.{key}"), columns));
+        }
+        _ if columns.iter().any(|known| known == path) => {}
+        _ => columns.push(path.to_owned()),
+    }
+}
+
+/// Holds the columns at these paths to what every group with rules for the table says.
+fn check_each<'p>(
+    am: &AmData,
+    paths: impl Iterator<Item = &'p str>,
+    is_allowed: fn(&Document, &str) -> bool,
+) -> Outcome<()> {
+    let Some(schema) = am.schema.as_deref().filter(|_| am.common.api_access_type != AccessType::Public) else {
+        return Ok(());
+    };
+    let rules = rules_of(am.common.api_user.as_ref(), am.instance.get_str("name").unwrap_or_default(), schema);
+    if rules.is_empty() {
+        return Ok(());
+    }
+    for path in paths {
+        // `items.$[item].price`, `items.0.price` : a place in a list is no column.
+        let steps: Vec<&str> = path
+            .split('.')
+            .filter(|step| !step.starts_with('$') && !step.bytes().all(|byte| byte.is_ascii_digit()))
+            .collect();
+        let column = steps.join(".");
+        if let Some(rules) = rules.iter().find(|rules| !is_allowed(rules, &column)) {
+            let is_known = may_read(rules, &column);
+            let what = if is_known { format!("\"{column}\"") } else { "a column of this request".to_owned() };
+            return Err(Thrown::Errors(vec![doc! {
+                "message": format!("Your groups do not let you write {what}."),
+                "field": if is_known { Bson::String(column) } else { Bson::Null },
+                "code": status::FORBIDDEN,
+                "action": "Leave it out of the request, or let the group write it.",
+            }]));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the rules of a table let a column be written, or a part of it.
+fn may_write_some(rules: &Document, path: &str) -> bool {
+    rules.iter().any(|(listed, allowed)| {
+        let is_it_or_below = listed.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+        is_it_or_below && allowed.as_document().and_then(|allowed| allowed.get("allowWrite")).is_some_and(is_truthy)
+    })
+}
+
+fn may(rules: &Document, path: &str, what: &str) -> bool {
+    let is_it_or_below =
+        |listed: &str| listed.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+    let mut listed = rules.iter().filter(|(name, _)| is_it_or_below(name)).peekable();
+    listed.peek().is_some()
+        && listed.all(|(_, allowed)| allowed.as_document().and_then(|allowed| allowed.get(what)).is_some_and(is_truthy))
+}
+
 /// Puts what a group says about a column at its place in the tree of the columns (`makeFieldObjGen`).
 fn put(tree: &mut Document, path: &[&str], allowed: &Bson) {
     let Some((first, rest)) = path.split_first() else {
@@ -181,12 +321,6 @@ fn column(who: &Who<'_>, sending: Sending, allowed: &Bson, row: &mut Bson, path:
     let allows = |what: &str| allowed.as_document().and_then(|allowed| allowed.get(what)).is_some_and(is_truthy);
     let (username, group) = (who.username, &who.group);
     match sending {
-        Sending::Query if !allows("allowRead") || !allows("allowWrite") => Err(Thrown::Errors(vec![doc! {
-            "message": format!("API User [{username}] does not have access to field [{first}] in group [{group}]."),
-            "field": *first,
-            "code": status::FORBIDDEN,
-            "action": format!("You can give permission to this user [{username}] or you can remove it from find/query."),
-        }])),
         Sending::Save if !allows("allowWrite") => Err(Thrown::Errors(vec![doc! {
             "message": format!("API User [{username}] does not have write access to field [{first}] in group [{group}]."),
             "field": *first,
@@ -201,54 +335,30 @@ fn column(who: &Who<'_>, sending: Sending, allowed: &Bson, row: &mut Bson, path:
     }
 }
 
-/// What a group does not list is not there for its users (`removeDataPropertyNotInFieldObj`).
+/// What a group does not list is not there for its users (`removeDataPropertyNotInFieldObj`). A text in a list is a value of
+/// its column, and has no columns of its own. (The Node.js backend read it letter by letter, and a row with such a list was
+/// an error for these users.)
 fn not_listed(sending: Sending, data: &mut Bson, tree: &Document) -> Outcome<()> {
-    for key in object::keys(data) {
-        let listed = tree.get(&key).filter(|listed| is_truthy(listed));
-        let has = object::get(data, &key).is_some_and(|value| !matches!(*value, Bson::Undefined));
-        let Some(listed) = listed else {
-            if !has {
-                continue;
-            }
-            if sending != Sending::User {
-                return Err(Thrown::Errors(vec![doc! {
-                    "message": format!("Field '{key}' is not provided in schema."),
-                    "field": key.clone(),
-                    "code": status::FORBIDDEN,
-                    "action": format!("You can declare '{key}' field in schema or you can remove it from your query/save/update operation."),
-                }]));
-            }
-            match data {
-                Bson::Document(object) => {
-                    object.remove(&key);
-                }
-                // A letter of a text can not be taken out : JavaScript throws there.
-                Bson::String(_) => {
-                    return Err(Thrown::exception(format!("Cannot delete property '{key}' of [object String]")));
-                }
-                Bson::Array(items) => {
-                    if let Some(item) = key.parse::<usize>().ok().and_then(|index| items.get_mut(index)) {
-                        *item = Bson::Undefined;
-                    }
-                }
-                _ => {}
-            }
-            continue;
-        };
-        let below = match listed {
-            Bson::Document(below) => below.clone(),
-            _ => Document::new(),
-        };
-        let value = match data {
-            Bson::Document(object) => object.get_mut(&key),
-            Bson::Array(items) => key.parse::<usize>().ok().and_then(|index| items.get_mut(index)),
-            _ => None,
-        };
-        match value {
-            Some(Bson::ObjectId(_)) | None => {}
-            Some(Bson::Array(items)) => items.iter_mut().try_for_each(|item| not_listed(sending, item, &below))?,
-            Some(value) if type_of(value) == "object" => not_listed(sending, value, &below)?,
-            Some(_) => {}
+    let object = match data {
+        Bson::Document(object) => object,
+        Bson::Array(items) => return items.iter_mut().try_for_each(|item| not_listed(sending, item, tree)),
+        _ => return Ok(()),
+    };
+    let keys: Vec<String> = object.keys().cloned().collect();
+    for key in keys {
+        let Some(value) = object.get_mut(&key).filter(|value| !matches!(value, Bson::Undefined)) else { continue };
+        if let Some(listed) = tree.get(&key).filter(|listed| is_truthy(listed)) {
+            let none = Document::new();
+            not_listed(sending, value, listed.as_document().unwrap_or(&none))?;
+        } else if sending == Sending::User {
+            object.remove(&key);
+        } else {
+            return Err(Thrown::Errors(vec![doc! {
+                "message": format!("Field '{key}' is not provided in schema."),
+                "field": key.clone(),
+                "code": status::FORBIDDEN,
+                "action": format!("You can declare '{key}' field in schema or you can remove it from your query/save/update operation."),
+            }]));
         }
     }
     Ok(())
@@ -323,7 +433,50 @@ mod tests {
     }
 
     #[test]
-    fn what_may_not_be_written_or_asked_for_is_refused() {
+    fn a_column_is_read_with_all_there_is_below_it() {
+        let columns = doc! {
+            "name": { "allowRead": true, "allowWrite": false },
+            "secret": { "allowRead": false, "allowWrite": true },
+            "address.city": { "allowRead": true, "allowWrite": true },
+            "address.street": { "allowRead": false, "allowWrite": true },
+            "ages.age": { "allowRead": true, "allowWrite": true },
+        };
+        for (path, reads, writes) in [
+            ("name", true, false),
+            ("secret", false, true),
+            ("address", false, true),
+            ("address.city", true, true),
+            ("ages", true, true),
+            ("nam", false, false),
+            ("other", false, false),
+        ] {
+            assert_eq!((may_read(&columns, path), may_write(&columns, path)), (reads, writes), "{path}");
+        }
+        for (path, writes) in [("ages", true), ("ages.age", true), ("address", true), ("name", false), ("nam", false)] {
+            assert_eq!(may_write_some(&columns, path), writes, "{path}");
+        }
+        // What an operation adds to a list are the columns of its items.
+        let written = |value: Bson| {
+            let mut columns = Vec::new();
+            columns_of(&value, "ages", &mut columns);
+            columns
+        };
+        assert_eq!(
+            written(bson!([{ "age": 5, "of": { "who": "Ada", "when": [] } }, { "age": 6 }])),
+            ["ages.age", "ages.of.who", "ages.of.when"]
+        );
+        assert_eq!(written(bson!(["a", "b"])), ["ages"]);
+        assert_eq!(written(bson!({})), ["ages"]);
+        let schema = doc! { "databaseName": "inventory", "collectionName": "customers" };
+        let of = |opens: Document| user(vec![group(columns.clone(), opens)]);
+        assert_eq!(rules_of(Some(&of(doc! {})), "mongodb", &schema), [&columns]);
+        assert!(rules_of(Some(&of(doc! {})), "other", &schema).is_empty());
+        assert!(rules_of(Some(&of(doc! { "allFields": true })), "mongodb", &schema).is_empty());
+        assert!(rules_of(None, "mongodb", &schema).is_empty());
+    }
+
+    #[test]
+    fn what_may_not_be_written_is_refused() {
         let columns = doc! {
             "name": { "allowRead": true, "allowWrite": true },
             "phone": { "allowRead": true, "allowWrite": false },
@@ -341,12 +494,8 @@ mod tests {
             said(applied(columns.clone(), Sending::Save, bson!([{ "name": "Ada" }, { "other": 1 }]))),
             "Field 'other' is not provided in schema."
         );
-        // A query uses a column only when its users may read and write it.
-        assert_eq!(
-            said(applied(columns.clone(), Sending::Query, bson!({ "hidden": 1 }))),
-            "API User [reader] does not have access to field [hidden] in group [some columns]."
-        );
-        assert_eq!(applied(columns, Sending::Query, bson!({ "name": "Ada" })).ok(), Some(bson!({ "name": "Ada" })));
+        // A column which is not read may still be written.
+        assert_eq!(applied(columns, Sending::Save, bson!({ "hidden": 1 })).ok(), Some(bson!({ "hidden": 1 })));
     }
 
     #[test]
@@ -377,15 +526,11 @@ mod tests {
     }
 
     #[test]
-    fn texts_in_a_list_are_what_the_node_backend_stumbles_over() {
+    fn a_list_of_values_stays_whole() {
         let columns = doc! { "tags": { "allowRead": true, "allowWrite": true } };
-        let Err(Thrown::Exception(thrown)) = applied(columns.clone(), Sending::User, bson!({ "tags": ["a"] })) else {
-            panic!("an exception")
-        };
-        assert_eq!(thrown.message, "Cannot delete property '0' of [object String]");
-        assert_eq!(
-            applied(columns, Sending::User, bson!({ "tags": [1, null] })).ok(),
-            Some(bson!({ "tags": [1, null] }))
-        );
+        for row in [bson!({ "tags": ["a", "b"] }), bson!({ "tags": [1, null] }), bson!({ "tags": [["a"], []] })] {
+            assert_eq!(applied(columns.clone(), Sending::User, row.clone()).ok(), Some(row.clone()));
+            assert_eq!(applied(columns.clone(), Sending::Save, row.clone()).ok(), Some(row));
+        }
     }
 }

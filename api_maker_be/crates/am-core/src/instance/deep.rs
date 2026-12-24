@@ -1556,6 +1556,7 @@ async fn asking_of(
 
     let mut body = Document::new();
     body.insert("select", select);
+    super::asked::check_deep(app, am, item, target.schema.as_ref()).await?;
     let find = match item.get("find") {
         Some(Bson::Document(find)) => find.clone(),
         _ => Document::new(),

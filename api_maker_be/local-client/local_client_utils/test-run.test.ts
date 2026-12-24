@@ -9,6 +9,7 @@ describe('parseTestArgs', () => {
             sync: true,
             push: false,
             coverageDir: 'coverage',
+            verbose: false,
             help: false,
             errors: [],
         });
@@ -25,6 +26,7 @@ describe('parseTestArgs', () => {
             json: 'out/run.json',
             timeoutMS: 9000,
             coverageDir: 'cov',
+            verbose: false,
             help: false,
             errors: [],
         });

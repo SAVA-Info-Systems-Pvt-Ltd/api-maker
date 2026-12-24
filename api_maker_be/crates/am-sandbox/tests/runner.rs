@@ -412,6 +412,35 @@ async fn what_g_sys_is_asked_for_is_done_by_this_process(runner: Runner) {
     assert!(started.elapsed() < Duration::from_millis(20 * 5 + 400), "{:?}", started.elapsed());
 }
 
+/// A call which fails rejects with the list of its errors, which says its reason as any error does : `e.message`, and the
+/// text of it. The list stays the list : the same items, the same JSON, no key more.
+async fn a_call_which_fails_says_its_reason_as_an_error_does(runner: Runner) {
+    let text = concat!(
+        "module.exports = async g => {\n",
+        " try { await g.sys.db.count({ collection: 'x' }); } catch (e) {\n",
+        "  return { message: e.message, text: String(e), inText: `failed : ${e}`, first: e[0].message, keys: Object.keys(e), json: JSON.stringify(e), copy: [...e], length: e.length };\n",
+        " }\n",
+        "};",
+    );
+    let tables = Arc::new(Tables { calls: AtomicUsize::new(0) });
+    let ran = runner
+        .run(&job(vec![code(text)], doc! {}), tables.clone(), Some(Duration::from_secs(20)))
+        .await
+        .expect("a run");
+    assert_eq!(errors(&ran), []);
+    let said = r#"[{"code":400,"message":"no such table"}]"#;
+    let expected = doc! {
+        "message": "no such table", "text": "no such table", "inText": "failed : no such table", "first": "no such table",
+        "keys": ["0"], "json": said, "copy": [{ "code": 400, "message": "no such table" }], "length": 1,
+    };
+    assert_eq!(ran.res.get_document("output").ok(), Some(&expected));
+    // Thrown on, it is the errors of the answer as it always was.
+    let thrown = "module.exports = async g => { await g.sys.db.count({}); };";
+    let ran =
+        runner.run(&job(vec![code(thrown)], doc! {}), tables, Some(Duration::from_secs(20))).await.expect("a run");
+    assert_eq!(errors(&ran), [doc! { "code": 400, "message": "no such table" }]);
+}
+
 /// What a runner is asked to call a function of a schema with.
 fn function_call(code: &str, name: &str, value: Option<Bson>, row: Bson) -> Bson {
     let mut of = doc! { "code": code, "hash": "1", "file": "ConversionMain.ts", "name": name };
@@ -1343,6 +1372,7 @@ on_every_runtime!(
     what_is_thrown_becomes_the_errors_of_the_answer,
     the_logger_writes_to_the_logs_of_the_answer,
     what_g_sys_is_asked_for_is_done_by_this_process,
+    a_call_which_fails_says_its_reason_as_an_error_does,
     a_function_of_a_schema_is_called_with_a_value_and_its_row,
     a_request_of_http_the_backend_asks_for_leaves_from_the_runner,
     a_body_which_is_no_text_goes_and_comes_back_as_the_bytes_it_is,

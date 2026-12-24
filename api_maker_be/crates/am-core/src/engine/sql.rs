@@ -68,6 +68,18 @@ pub enum Inserted {
     Ids(Vec<Bson>),
 }
 
+/// Rows written as a JSON list of this form.
+#[must_use]
+pub fn rendered(rows: Vec<Bson>, form: am_value::json::raw::Form) -> Rendered {
+    let mut json = Vec::with_capacity(1024);
+    let count = rows.len();
+    match form {
+        am_value::json::raw::Form::Json => am_value::json::write_array(&mut json, &rows),
+        am_value::json::raw::Form::Tagged => am_sandbox::value::write(&mut json, &Bson::Array(rows)),
+    }
+    Rendered { json, rows: count, tagged: None }
+}
+
 /// A database which is asked in SQL.
 pub trait SqlDriver: std::fmt::Debug + Send + Sync {
     /// How the database writes its statements.
@@ -93,14 +105,20 @@ pub trait SqlDriver: std::fmt::Debug + Send + Sync {
         statement: &'a Built,
         form: am_value::json::raw::Form,
     ) -> BoxFuture<'a, Outcome<Rendered>> {
+        Box::pin(async move { Ok(rendered(self.rows(app, am, statement).await?, form)) })
+    }
+
+    /// Which of these columns, which hold free data by their schema (`EType.json`), come as the text of their JSON : the ones
+    /// which are no JSON column of the database (a `LONGTEXT` of MariaDB).
+    fn json_texts<'a>(
+        &'a self,
+        app: &'a App,
+        am: &'a AmData,
+        columns: Vec<String>,
+    ) -> BoxFuture<'a, Outcome<Vec<String>>> {
         Box::pin(async move {
-            let rows = self.rows(app, am, statement).await?;
-            let mut json = Vec::with_capacity(1024);
-            match form {
-                am_value::json::raw::Form::Json => am_value::json::write_array(&mut json, &rows),
-                am_value::json::raw::Form::Tagged => am_sandbox::value::write(&mut json, &Bson::Array(rows.clone())),
-            }
-            Ok(Rendered { json, rows: rows.len(), tagged: None })
+            let read = self.json_columns(app, am).await?;
+            Ok(columns.into_iter().filter(|column| !read.contains(column)).collect())
         })
     }
 

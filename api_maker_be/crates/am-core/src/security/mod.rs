@@ -8,12 +8,17 @@
 
 mod actions;
 pub mod auto_scan;
+pub mod causes;
 pub mod code;
+mod combine;
 pub mod fix_templates;
+mod held_secrets;
 pub mod hook_analyzer;
+mod live_catalog;
 pub mod owner_column;
 pub mod render;
 pub mod report;
+pub mod report_files;
 pub mod routes;
 pub mod rules;
 pub mod scan;
@@ -30,7 +35,7 @@ pub const ACTION_LOG_LIMIT: usize = 200;
 /// The severities from the worst to the mildest, the order the report lists them in.
 pub const SEVERITY_ORDER: [&str; 5] = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"];
 
-/// What each open finding takes away from the score.
+/// What an open finding takes away from the score ([`causes::score`] : the further ones of its cause and of its kind less).
 #[must_use]
 pub fn severity_weight(severity: &str) -> i64 {
     match severity {
@@ -41,6 +46,9 @@ pub fn severity_weight(severity: &str) -> i64 {
         _ => 0,
     }
 }
+
+/// How a custom API which asks for no token knows who calls it, as its settings say it (`publicAccess.check`).
+pub const PUBLIC_CHECKS: [&str; 3] = ["SIGNATURE", "SHARED_KEY", "NONE"];
 
 /// get-all, get-by-id, update-by-id ... : the filter is `g.req.query.find`. query, update-many, count ... : the
 /// filter is `g.req.body.find`. save and master-save : the owner has to be stamped on the rows. The lists live with
@@ -134,20 +142,10 @@ pub const OWNER_COLUMN_HINTS: [&str; 35] = [
     "submittedby",
 ];
 
-/// The open findings by severity : `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`.
-pub type Counts = [i64; 5];
-
 /// The place of a severity in [`SEVERITY_ORDER`].
 #[must_use]
 pub fn severity_index(severity: &str) -> Option<usize> {
     SEVERITY_ORDER.iter().position(|known| *known == severity)
-}
-
-/// 100 minus the weight of every open finding, never below 0 (`computeSecurityScore`).
-#[must_use]
-pub fn score(open: &Counts) -> i64 {
-    let penalty: i64 = SEVERITY_ORDER.iter().zip(open).map(|(severity, count)| count * severity_weight(severity)).sum();
-    (100 - penalty).max(0)
 }
 
 /// `A` to `F` (`getSecurityGrade`).
@@ -198,10 +196,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn score_grade_and_delay() {
-        assert_eq!(score(&[0, 0, 0, 0, 9]), 100);
-        assert_eq!(score(&[1, 2, 1, 3, 0]), 100 - 20 - 20 - 4 - 3);
-        assert_eq!(score(&[9, 0, 0, 0, 0]), 0);
+    fn grade_and_delay() {
         assert_eq!((grade(90), grade(89), grade(60), grade(40), grade(39)), ("A", "B", "C", "D", "F"));
         assert_eq!(grade_label("C"), "Needs attention");
         assert_eq!(

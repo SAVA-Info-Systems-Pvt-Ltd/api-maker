@@ -37,6 +37,28 @@ pub struct Writer<'a> {
     pub old_admin_user: Option<Bson>,
 }
 
+/// A writer of the files of an account into an empty tree : the parts are written from the database, nothing is cloned.
+///
+/// # Errors
+///
+/// What the database says.
+pub(crate) async fn writer_of<'a>(app: &'a Arc<App>, user: &Document) -> Result<Writer<'a>, Thrown> {
+    let account = Arc::new(user.clone());
+    let admin = crate::sites::hooks::local_client::admin_of(app, &account)
+        .await?
+        .map_or_else(|| user.clone(), |admin| Document::clone(&admin));
+    let mut writer = Writer {
+        app,
+        fs: MemFs::new(),
+        status: HashMap::new(),
+        user: lean_document(user.clone()),
+        admin: lean_document(admin),
+        old_admin_user: None,
+    };
+    writer.fs.mkdir_all(REPO);
+    Ok(writer)
+}
+
 /// A row as `lean({ getters: true })` reads it : the ids are texts.
 #[must_use]
 pub fn lean(value: Bson) -> Bson {
@@ -489,6 +511,7 @@ impl Writer<'_> {
                         "requestMethod",
                         "reqBodySchema",
                         "reqQueryParametersSchema",
+                        "publicAccess",
                         "apiDocs",
                     ],
                 );
@@ -585,6 +608,11 @@ impl Writer<'_> {
                         "enableCaching",
                         "apiAccessType",
                         "authProviders",
+                        // (They are in the code of the settings, and only there.)
+                        "rowAccess",
+                        "rowOwner",
+                        "personsMayWrite",
+                        "databasePurpose",
                     ],
                 );
             }
@@ -718,28 +746,18 @@ impl Writer<'_> {
                 }
             }
             Model::AmSecurityReports => {
-                use crate::security::render;
-                let readme = join(&[dir, render::README]);
-                self.write_and_add(
-                    status_of(clone, kind, Some("SECURITY_REPORT_README"), Bson::Null, ""),
-                    &readme,
-                    render::readme(),
-                );
-                let markdown = join(&[dir, render::REPORT_MD]);
-                self.write_and_add(
-                    status_of(clone, kind, Some("SECURITY_REPORT_MD"), Bson::Null, ""),
-                    &markdown,
-                    render::markdown(clone),
-                );
-                let actions =
-                    render::actions_yaml(clone).map_err(|_| Thrown::exception("Error while generating yaml."))?;
-                let actions_path = join(&[dir, render::ACTIONS_YAML]);
-                self.write_and_add(
-                    status_of(clone, kind, Some("SECURITY_REPORT_ACTIONS"), Bson::Null, ""),
-                    &actions_path,
-                    actions,
-                );
-                remove(row, &["actionLog", "skipped", "settings", "autoScan", "digest", "guid"]);
+                use crate::security::{render, report_files};
+                let files = report_files::of(clone).map_err(|_| Thrown::exception("Error while generating yaml."))?;
+                for (file, content) in files {
+                    let part = match file.as_str() {
+                        render::README => "SECURITY_REPORT_README",
+                        render::ACTIONS_YAML => "SECURITY_REPORT_ACTIONS",
+                        _ => "SECURITY_REPORT_MD",
+                    };
+                    let path = join(&[dir, &file]);
+                    self.write_and_add(status_of(clone, kind, Some(part), Bson::Null, ""), &path, content);
+                }
+                *row = report_files::yaml_row(clone);
             }
             Model::Users => self.process_user(kind, dir, row, clone)?,
             // Instances, API users, log profiles : the row is all there is.

@@ -24,6 +24,9 @@ export const SECURITY_REPORT_FILES = {
     REPORT_MD: 'report.md',
     REPORT_YAML: 'report.yaml',
     ACTIONS_YAML: 'actions.yaml',
+    /** One small file per open finding, and the code many of them share. */
+    FINDINGS: 'findings/',
+    TEMPLATES: 'templates/',
 };
 
 /** How many scans are remembered for the trend of the score. */
@@ -82,6 +85,8 @@ export enum ESecurityFindingType {
     GROUP_BULK_WRITE_APIS = 'GROUP_BULK_WRITE_APIS',
     GROUP_UNUSED = 'GROUP_UNUSED',
     API_USER_NO_GROUPS = 'API_USER_NO_GROUPS',
+    /** The settings of a database say that it is unused, and groups still open its tables. */
+    DATABASE_UNUSED_REACHABLE = 'DATABASE_UNUSED_REACHABLE',
 
     // Row gate
     ROW_SCOPE_MISSING = 'ROW_SCOPE_MISSING',
@@ -101,6 +106,14 @@ export enum ESecurityFindingType {
      * virtual fields go through its APIs too.
      */
     ROW_SCOPE_THROUGH_PARENT = 'ROW_SCOPE_THROUGH_PARENT',
+    /** Persons write a column only the system should decide : a balance, a role, the state of a payment. */
+    ROW_WRITE_TRUSTED_COLUMN = 'ROW_WRITE_TRUSTED_COLUMN',
+    /** A table everybody may read (rowAccess: 'shared') which persons may change too. */
+    SHARED_TABLE_WRITABLE = 'SHARED_TABLE_WRITABLE',
+    /** The settings which say whose the rows are name a column or an identity which is not there : the table answers nobody. */
+    ROW_OWNER_NOT_READY = 'ROW_OWNER_NOT_READY',
+    /** Persons can write the column which lets some of them see every row. */
+    ROW_SCOPE_EXCEPTION_WRITABLE = 'ROW_SCOPE_EXCEPTION_WRITABLE',
     USERS_TABLE_EXPOSED = 'USERS_TABLE_EXPOSED',
     /** The users table is scoped to the row of each person, but the groups may write it : a person changes their own groups or password. */
     USERS_TABLE_WRITABLE = 'USERS_TABLE_WRITABLE',
@@ -123,6 +136,8 @@ export enum ESecurityFindingType {
     // Public access
     INSTANCE_API_PUBLIC = 'INSTANCE_API_PUBLIC',
     CUSTOM_API_PUBLIC = 'CUSTOM_API_PUBLIC',
+    /** The settings of a public custom API say how it knows its callers, and its code does not check it. */
+    PUBLIC_CHECK_MISSING = 'PUBLIC_CHECK_MISSING',
     /** The settings of a system API make it public : anyone calls it, without a token. */
     SYSTEM_API_PUBLIC = 'SYSTEM_API_PUBLIC',
 
@@ -147,6 +162,8 @@ export enum ESecurityFindingType {
     CODE_INSECURE_RANDOM = 'CODE_INSECURE_RANDOM',
     CODE_HOOK_FORGES_IDENTITY = 'CODE_HOOK_FORGES_IDENTITY',
     CODE_HOOK_CALLER_BYPASS = 'CODE_HOOK_CALLER_BYPASS',
+    /** The caller says whose rows the code reads or writes : the person of the token is not looked at. */
+    CODE_OWNER_FROM_REQUEST = 'CODE_OWNER_FROM_REQUEST',
 }
 
 /** The rules of the scan of the code, in the order the report runs them. */
@@ -171,6 +188,7 @@ export const SECURITY_CODE_RULES: ESecurityFindingType[] = [
     ESecurityFindingType.CODE_INSECURE_RANDOM,
     ESecurityFindingType.CODE_HOOK_FORGES_IDENTITY,
     ESecurityFindingType.CODE_HOOK_CALLER_BYPASS,
+    ESecurityFindingType.CODE_OWNER_FROM_REQUEST,
 ];
 
 export enum ESecurityFindingStatus {
@@ -204,6 +222,20 @@ export enum ESecurityActionKind {
     REQUIRE_TOKEN_ACCESS = 'REQUIRE_TOKEN_ACCESS',
     /** Make the change of code a rule of the code scan found for an issue, where the code is kept. */
     APPLY_CODE_FIX = 'APPLY_CODE_FIX',
+    /** Say in the settings of a table whose its rows are (each person's own, or everybody's) : API Maker keeps to it, no hook is needed. */
+    SET_ROW_ACCESS = 'SET_ROW_ACCESS',
+    /** Note in the settings of a table which columns persons decide themselves. */
+    MARK_WRITABLE_COLUMNS = 'MARK_WRITABLE_COLUMNS',
+    /** Let a group read columns of a table without writing them. */
+    SET_COLUMN_RULES = 'SET_COLUMN_RULES',
+    /** Say in the settings of a database what it is for : production, test, unused. */
+    SET_DATABASE_PURPOSE = 'SET_DATABASE_PURPOSE',
+    /** Say in the Basic Info of a public custom API how it knows its callers, and why they send no token. */
+    SET_PUBLIC_ACCESS = 'SET_PUBLIC_ACCESS',
+    /** Delete a group nobody has. */
+    DELETE_GROUP = 'DELETE_GROUP',
+    /** Keep a secret of the code once in the default secret, and read it from there in every place. */
+    MOVE_SECRET = 'MOVE_SECRET',
     /** Nothing to automate : the page opens the place where the change is made and explains it. */
     OPEN_PAGE = 'OPEN_PAGE',
     /** Record that the finding is acceptable, with a reason. */
@@ -220,6 +252,48 @@ export const SECURITY_CODE_ACTIONS: ESecurityActionKind[] = [
     ESecurityActionKind.REQUIRE_TOKEN_ACCESS,
     ESecurityActionKind.APPLY_CODE_FIX,
     ESecurityActionKind.ADD_TOKEN_FIELD,
+    ESecurityActionKind.SET_ROW_ACCESS,
+    ESecurityActionKind.MARK_WRITABLE_COLUMNS,
+    ESecurityActionKind.SET_DATABASE_PURPOSE,
+    ESecurityActionKind.SET_PUBLIC_ACCESS,
+];
+
+/** What a database is for (databasePurpose of its settings), with what the report makes of it. */
+export const SECURITY_DATABASE_PURPOSES: { value: string; label: string; hint: string; }[] = [
+    {
+        value: 'production',
+        label: 'Production',
+        hint: 'The real data : its findings count in full.',
+    },
+    {
+        value: 'test',
+        label: 'Test',
+        hint: 'No real data : its findings weigh one step less.',
+    },
+    {
+        value: 'unused',
+        label: 'Unused',
+        hint: 'Nobody needs it : one finding, as long as a group still opens its tables.',
+    },
+];
+
+/** How a public custom API knows its callers (publicAccess.check of its Basic Info). */
+export const SECURITY_PUBLIC_CHECKS: { value: string; label: string; hint: string; }[] = [
+    {
+        value: 'SIGNATURE',
+        label: 'A signature',
+        hint: 'The caller signs the body (Stripe, GitHub) : the code checks it with g.sys.system.verifySignature.',
+    },
+    {
+        value: 'SHARED_KEY',
+        label: 'A shared key',
+        hint: 'The caller sends a key only both know : the code compares it with a secret of the account.',
+    },
+    {
+        value: 'NONE',
+        label: 'Nobody has to be known',
+        hint: 'A health check, a price list : anybody may call it.',
+    },
 ];
 
 /** The languages code is written in, as it is saved (codeLanguage), with their names and the language of the editor. */

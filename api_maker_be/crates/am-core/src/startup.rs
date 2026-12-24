@@ -82,6 +82,13 @@ pub fn warnings_of(settings: &am_settings::Settings) -> Vec<String> {
              and name its https:// address."
         ));
     }
+    let env_file = settings.env_path.as_ref().and_then(|path| std::fs::read_to_string(path).ok());
+    for name in env_file.iter().flat_map(|source| am_settings::names_with_escaped_quotes(source)) {
+        warnings.push(format!(
+            "The value of {name} in the .env file stands between \" and holds \\\" : a .env file has no escape for a quote, so \
+             the backslashes are a part of the value. Put a value with \" in it between ' instead, like {name}='{{\"a\":1}}'."
+        ));
+    }
     warnings
 }
 

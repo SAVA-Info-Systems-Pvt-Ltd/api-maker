@@ -204,6 +204,18 @@ impl Socket {
         }
     }
 
+    /// The next message which is not about the scan of the security report : it runs while a local client is there, whenever
+    /// it is due.
+    async fn next_but_the_scan(&mut self) -> Document {
+        loop {
+            let message = self.next().await;
+            let told = keys::js_json(&Bson::Document(message.clone()));
+            if !told.contains("LC_SECURITY_STATE") && !told.contains("\"am_security_reports\"") {
+                return message;
+            }
+        }
+    }
+
     /// Nothing comes for a while.
     async fn stays_quiet(&mut self) {
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -929,7 +941,7 @@ async fn the_local_client_and_the_tabs_register_for_what_they_are_told() {
     local.says(&app, doc! { "objType": "LC_DATA_REQ_RES", "localClientWSReqRes": { "eventType": "LC_RUN_TEST_CASES", "testRunOptions": { "runId": "run-of-the-test" } } }).await;
     let mut finished = None;
     while finished.is_none() {
-        let message = local.next().await;
+        let message = local.next_but_the_scan().await;
         assert_eq!(message.get_str("type").ok(), Some("LC_DATA_REQ_RES"), "{message}");
         let response = message.get_document("response").expect("a response").clone();
         match response.get_str("eventType").ok() {
@@ -945,7 +957,7 @@ async fn the_local_client_and_the_tabs_register_for_what_they_are_told() {
 
     // Taking a registration back, and leaving, removes what was kept.
     local.says(&app, doc! { "objType": "UNREGISTER", "onEvents": [local_event.as_str()] }).await;
-    assert_eq!(local.next().await.get_str("type").ok(), Some("UNREGISTER"));
+    assert_eq!(local.next_but_the_scan().await.get_str("type").ok(), Some("UNREGISTER"));
     assert_eq!(kept(&app, &local_key).await, None);
     assert!(registry::local_clients_of(&app, &shop.text()).await.is_empty());
     tab.leaves(&app).await;

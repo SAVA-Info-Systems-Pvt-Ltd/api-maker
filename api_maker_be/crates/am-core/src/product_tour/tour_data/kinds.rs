@@ -196,7 +196,8 @@ fn key_type(kind: Kind) -> &'static str {
 fn etype(kind: Kind, holds: Holds) -> &'static str {
     match holds {
         Holds::Key | Holds::Link(_) => key_type(kind),
-        Holds::Text(_) | Holds::Json(_) => "EType.string",
+        Holds::Text(_) => "EType.string",
+        Holds::Json(_) => "EType.json",
         Holds::Whole => "EType.number",
         Holds::Flag => "EType.boolean",
         Holds::Moment => "EType.date",
@@ -429,13 +430,17 @@ mod tests {
         assert_eq!(key(Kind::MySql), "id");
     }
 
-    /// A schema says of a column what Get Schema says of the column of the table (`am_ddl::sync::etype_of`).
+    /// A schema says of a column what Get Schema says of the column of the table (`am_ddl::sync::etype_of`). A column of JSON
+    /// holds free data also where its database keeps a text it checks (MariaDB).
     #[test]
     fn a_schema_types_each_column_as_its_table_does() {
         for kind in Kind::ALL.into_iter().filter(|kind| kind.is_sql()) {
             for table in &TABLES {
                 for column in table.columns {
-                    let made = am_ddl::sync::etype_of(kind, sql_type(kind, column.holds).name);
+                    let made = match column.holds {
+                        Holds::Json(_) => "json",
+                        holds => am_ddl::sync::etype_of(kind, sql_type(kind, holds).name),
+                    };
                     assert_eq!(
                         etype(kind, column.holds),
                         format!("EType.{made}"),
@@ -474,7 +479,7 @@ mod tests {
             code.contains("conversions: { trim: true, toUpperCase: true, defaults: { defaultValue: 'PENDING' } }"),
             "{code}"
         );
-        assert!(code.contains("shipping: <ISchemaProperty>{ __type: EType.string },"), "{code}");
+        assert!(code.contains("shipping: <ISchemaProperty>{ __type: EType.json },"), "{code}");
         assert!(
             code.contains("items: <ISchemaProperty>{ __type: EType.number, isVirtualField: true, database: 'tour_shop', collection: 'public.order_items', s_columnVirtualLinker: 'id', t_columnVirtualLinker: 'order_id' },"),
             "{code}"

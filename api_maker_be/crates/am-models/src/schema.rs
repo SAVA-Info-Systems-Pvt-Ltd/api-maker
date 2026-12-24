@@ -371,6 +371,12 @@ const SETTINGS_MODELS: [&str; 4] = ["am_instance_api_settings", "am_system_api_s
 /// - `mustChangePassword` of the users : the person still has the first password it was given (the default users a
 ///   file of the settings names) : the panel lets it do nothing but choose its own
 ///   (`am-core` `sites::users`).
+/// - `rowAccess`, `rowOwner`, `personsMayWrite` and `databasePurpose` of the settings of the APIs of tables : whose the
+///   rows of a table are, which columns persons may write themselves, what a database is for ; `publicAccess` of the custom
+///   APIs : how one without a token checks who calls it.
+/// - `calculated.jsonColumns` of the schemas : the columns which hold free data (`EType.json`), by their names.
+/// - `utilityClassFolderPath` of the test cases : the folder of the utility class one is for, which tells two classes of one
+///   name apart.
 /// - `codeLanguage` and `codeRuntime` of everything which holds code of an account which runs : the language the code
 ///   is written in and the runtime which runs it. Custom APIs, schedulers, web socket events, process initializers,
 ///   migration scripts, test cases, auth providers and utility classes name them for the item; the listeners of
@@ -402,12 +408,26 @@ fn rust_only(dump: &mut Json) {
     // The row level security of PostgreSQL for the APIs of an instance : each request runs as the role of the claims of
     // its token (`am-core` `engine::postgres::Caller`).
     if let Some(paths) = models["am_instances"]["paths"].as_object_mut() {
-        insert_before_id(paths, "rowLevelSecurity", anything);
+        insert_before_id(paths, "rowLevelSecurity", anything.clone());
     }
     // The secret of a provider of the users of a project moved from Supabase, where no project runs on the server :
     // the name of the value holding its JWT secret (`am-core` `instance::outside_tokens`).
     if let Some(paths) = models["am_auth_providers"]["paths"].as_object_mut() {
         insert_before_id(paths, "secretName", text.clone());
+    }
+    if let Some(paths) = models["am_instance_api_settings"]["paths"].as_object_mut() {
+        for name in ["rowAccess", "rowOwner", "personsMayWrite", "databasePurpose"] {
+            insert_before_id(paths, name, anything.clone());
+        }
+    }
+    if let Some(paths) = models["am_custom_apis"]["paths"].as_object_mut() {
+        insert_before_id(paths, "publicAccess", anything.clone());
+    }
+    if let Some(paths) = models["am_schemas"]["paths"].as_object_mut() {
+        insert_before_id(paths, "calculated.jsonColumns", anything);
+    }
+    if let Some(paths) = models["am_test_cases"]["paths"].as_object_mut() {
+        insert_before_id(paths, "utilityClassFolderPath", text.clone());
     }
     if let Some(paths) = models["am_schedulers"]["paths"].as_object_mut() {
         insert_before_id(paths, "runOn", text.clone());

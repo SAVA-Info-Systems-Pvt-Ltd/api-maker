@@ -488,6 +488,9 @@ static POSTGRESQL: &[DataType] = &[
     t("pg_snapshot", Other, "A snapshot of the ids of transactions").since("PostgreSQL 13").unkeyed(),
 ];
 
+/// The type of a field of MongoDB which holds free data : an object or a list (`bsonType: ["object", "array"]`).
+pub(crate) const MIXED: &str = "mixed";
+
 /// The types a field of MongoDB can be checked to have (`bsonType` of `$jsonSchema`).
 static MONGODB: &[DataType] = &[
     t("string", Text, "A text"),
@@ -503,6 +506,7 @@ static MONGODB: &[DataType] = &[
     t("binData", Binary, "Bytes, or a UUID"),
     t("object", Doc, "An embedded document"),
     t("array", Doc, "A list"),
+    t(MIXED, Doc, "An embedded document or a list, whatever is in it"),
     t("regex", Other, "A regular expression"),
     t("javascript", Other, "Code of JavaScript"),
     t("null", Other, "Only null"),

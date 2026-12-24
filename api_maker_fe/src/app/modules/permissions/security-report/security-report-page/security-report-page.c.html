@@ -102,6 +102,13 @@
                             <i class="dot"></i><b>{{ counts?.[sev] || 0 }}</b> {{ SECURITY_SEVERITIES[sev].label }}
                         </button>
                     </div>
+                    <!-- what was done, and the fewest fixes which bring the next grade -->
+                    <div class="sr-next" *ngIf="progressLine() || s.nextGrade">
+                        <span class="done" *ngIf="progressLine()"><i class="fas fa-check"></i> {{ progressLine() }}</span>
+                        <span *ngIf="s.nextGrade as n">Grade <b>{{ n.grade }}</b> is {{ n.fixes }} fix{{ n.fixes === 1 ? '' : 'es' }} away :
+                            <ng-container *ngFor="let f of n.first; let last = last"><a href="javascript:" (click)="showByKey(f.key)">{{ f.title }}</a>{{ last ? '' : ' · ' }}</ng-container>
+                        </span>
+                    </div>
                 </section>
 
                 <!-- where the risks are : one line per question -->
@@ -118,6 +125,28 @@
                             <span class="sr-cat-count" *ngIf="c.open">{{ c.open }}</span>
                             <span class="sr-cat-ok" *ngIf="!c.open"><i class="fas fa-check"></i> Clear</span>
                         </button>
+                    </div>
+                </section>
+
+                <!-- who is let past the scoping of the rows : so nobody has to read every hook to know it -->
+                <section class="sr-card sr-sees" *ngIf="report?.scope?.seesAllRows?.length">
+                    <div class="sr-card-head"><span class="t">Who sees all rows</span></div>
+                    <div class="sr-facts-list">
+                        <div class="sr-fact" *ngFor="let o of report.scope.seesAllRows"><b [title]="o.table">{{ o.table }}</b><span>{{ o.who }}</span><span class="by">{{ o.by }}</span></div>
+                    </div>
+                </section>
+
+                <!-- the databases, and what each is for -->
+                <section class="sr-card sr-dbs" *ngIf="report?.scope?.databaseList?.length">
+                    <div class="sr-card-head"><span class="t">Databases</span></div>
+                    <div class="sr-facts-list">
+                        <div class="sr-fact" *ngFor="let d of report.scope.databaseList">
+                            <b [title]="d.instanceName + ' / ' + d.databaseName">{{ d.databaseName }}</b>
+                            <span class="by">{{ d.instanceName }} · {{ d.reached ? 'groups open ' + d.reached + ' of ' + d.tables + ' tables' : 'no group opens it' }}</span>
+                            <p-dropdown [options]="SECURITY_DATABASE_PURPOSES" optionLabel="label" optionValue="value" [ngModel]="d.purpose" (ngModelChange)="setPurpose(d, $event)" [disabled]="loading.action"
+                                        [autoDisplayFirst]="false" placeholder="What is it for?" appendTo="body" styleClass="w-100" [ariaLabel]="'What ' + d.databaseName + ' is for'"
+                                        [pTooltip]="purposeHint(d)" tooltipPosition="left"></p-dropdown>
+                        </div>
                     </div>
                 </section>
 
@@ -192,25 +221,15 @@
                             <i class="fas fa-chevron-right sr-caret" [class.open]="!collapsed[g.key]"></i>
                             <span class="sr-group-icon"><i [class]="g.icon"></i></span>
                             <span class="sr-group-title">{{ g.title }}</span>
-                            <span class="sr-group-count" [ngClass]="'sev-' + g.worst">{{ g.rows.length }}</span>
+                            <span class="sr-group-count" [ngClass]="'sev-' + g.worst">{{ g.count }}</span>
                         </div>
                         <ng-container *ngIf="!collapsed[g.key]">
-                            <div *ngFor="let r of g.rows; trackBy: trackByRow" class="sr-row" [ngClass]="'sev-' + r.finding.severity" [attr.data-finding]="r.finding.key" [attr.data-severity]="r.finding.severity"
-                                 [class.selected]="selected?.key === r.finding.key"
-                                 [class.skipped]="r.finding.status === ESecurityFindingStatus.SKIPPED"
-                                 [class.fixed]="r.finding.status === ESecurityFindingStatus.FIXED"
-                                 (click)="select(r.finding)">
-                                <span class="sr-row-body">
-                                    <span class="sr-row-title">{{ r.finding.title }}</span>
-                                    <span class="sr-row-meta">
-                                        <span class="sr-pill">{{ SECURITY_SEVERITIES[r.finding.severity].label }}</span>
-                                        <span class="sr-row-target" *ngIf="r.primary"><i [class]="r.icon"></i><b>{{ r.primary }}</b><span *ngIf="r.secondary">{{ r.secondary }}</span></span>
-                                    </span>
-                                </span>
-                                <span class="sr-row-status" *ngIf="r.finding.status !== ESecurityFindingStatus.OPEN" [ngClass]="'st-' + r.finding.status">
-                                    <i class="fas" [ngClass]="r.finding.status === ESecurityFindingStatus.FIXED ? 'fa-check' : 'fa-forward'"></i>{{ r.finding.status | lowercase }}
-                                </span>
-                            </div>
+                            <ng-container *ngFor="let r of g.rows; trackBy: trackByRow">
+                                <ng-container *ngTemplateOutlet="rowTpl; context: { $implicit: r }"></ng-container>
+                                <ng-container *ngIf="unfolded[r.finding.key]">
+                                    <ng-container *ngFor="let b of r.below; trackBy: trackByRow"><ng-container *ngTemplateOutlet="rowTpl; context: { $implicit: b, sub: true }"></ng-container></ng-container>
+                                </ng-container>
+                            </ng-container>
                         </ng-container>
                     </div>
                 </div>
@@ -220,12 +239,35 @@
         <!-- the selected finding -->
         <div class="sr-right">
             <app-security-finding-detail class="h-100 d-flex flex-column" [finding]="selected" [report]="report" [busy]="loading.action"
-                                         (action)="onAction($event)" (openPage)="openPage($event)"></app-security-finding-detail>
+                                         (action)="onAction($event)" (openPage)="openPage(selected, $event)" (show)="showByKey($event)"></app-security-finding-detail>
         </div>
     </div>
 
     <p-progressSpinner *ngIf="loading.page || loading.scan" styleClass="w-4rem h-4rem" strokeWidth="4" animationDuration=".5s"></p-progressSpinner>
 </div>
+
+<!-- a finding of the list, or one which goes with it (sub) -->
+<ng-template #rowTpl let-r let-sub="sub">
+    <div class="sr-row" [ngClass]="'sev-' + r.finding.severity" [attr.data-finding]="r.finding.key" [attr.data-severity]="r.finding.severity"
+         [class.sub]="sub"
+         [class.selected]="selected?.key === r.finding.key"
+         [class.skipped]="r.finding.status === ESecurityFindingStatus.SKIPPED"
+         [class.fixed]="r.finding.status === ESecurityFindingStatus.FIXED"
+         (click)="select(r.finding)">
+        <span class="sr-row-body">
+            <span class="sr-row-title">{{ r.finding.title }}</span>
+            <span class="sr-row-meta">
+                <span class="sr-pill">{{ SECURITY_SEVERITIES[r.finding.severity].label }}</span>
+                <span class="sr-row-target" *ngIf="r.primary"><i [class]="r.icon"></i><b>{{ r.primary }}</b><span *ngIf="r.secondary">{{ r.secondary }}</span></span>
+            </span>
+        </span>
+        <button type="button" class="sr-closes" *ngIf="r.below.length" [class.open]="unfolded[r.finding.key]" [attr.aria-expanded]="!!unfolded[r.finding.key]" (click)="toggleBelow(r, $event)"
+                [pTooltip]="'Fixing it closes ' + r.below.length + ' more. Click to list them.'" tooltipPosition="left"><i class="fas fa-chevron-right"></i> +{{ r.below.length }}</button>
+        <span class="sr-row-status" *ngIf="r.finding.status !== ESecurityFindingStatus.OPEN" [ngClass]="'st-' + r.finding.status">
+            <i class="fas" [ngClass]="r.finding.status === ESecurityFindingStatus.FIXED ? 'fa-check' : 'fa-forward'"></i>{{ r.finding.status | lowercase }}
+        </span>
+    </div>
+</ng-template>
 
 <!-- the score ring : big on the overview, small in the folded summary -->
 <ng-template #ringTpl let-s let-small="small">
@@ -250,6 +292,9 @@
         <span class="sr-stat"><b>{{ sc.groups }}</b> group{{ sc.groups === 1 ? '' : 's' }}</span>
         <span class="sr-stat"><b>{{ sc.hooksAnalyzed }}</b> hook{{ sc.hooksAnalyzed === 1 ? '' : 's' }}</span>
         <span class="sr-stat sr-scope-code" *ngIf="sc.codeUnits" [pTooltip]="'Written in ' + (sc.codeLanguages || []).join(', ')" tooltipPosition="bottom"><b>{{ sc.codeUnits }}</b> piece{{ sc.codeUnits === 1 ? '' : 's' }} of code</span>
+        <span class="sr-scope-warn" *ngIf="sc.codeNotFollowed?.length" [pTooltip]="notFollowedTooltip()" tooltipPosition="bottom" tooltipStyleClass="sr-tooltip-wide">
+            <i class="fas fa-code-branch"></i> {{ sc.codeNotFollowed.length }} call{{ sc.codeNotFollowed.length === 1 ? '' : 's' }} not followed
+        </span>
         <span class="sr-scope-warn" *ngIf="sc.warnings?.length" [pTooltip]="sc.warnings.join('\n')" tooltipPosition="bottom" tooltipStyleClass="sr-tooltip-wide">
             <i class="fas fa-exclamation-triangle"></i> {{ sc.warnings.length }} not read
         </span>

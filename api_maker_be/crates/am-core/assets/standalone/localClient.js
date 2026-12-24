@@ -41,6 +41,9 @@ _export(exports, {
     },
     get PROTOCOL_VERSION () {
         return PROTOCOL_VERSION;
+    },
+    get runCommand () {
+        return runCommand;
     }
 });
 const _crypto = require("crypto");
@@ -50,7 +53,9 @@ const _path = require("path");
 const _chokidar = __lcRequire(1);
 const _syncmerge = __lcRequire(4);
 const _testrun = __lcRequire(5);
-const _channel = __lcRequire(6);
+const _cli = __lcRequire(6);
+const _securityrun = __lcRequire(7);
+const _channel = __lcRequire(8);
 function _define_property(obj, key, value) {
     if (key in obj) {
         Object.defineProperty(obj, key, {
@@ -72,7 +77,7 @@ const CONFIG_ENV = {
 const NAME_ENV = 'AM_LOCAL_CLIENT_NAME';
 const PROTOCOL_VERSION = '2';
 class LocalClient {
-    async start() {
+    async start(force = false) {
         this.addProcessHooks();
         if (!this.checkForNodeVersion()) return;
         if (!this.hasConfig()) {
@@ -84,6 +89,20 @@ class LocalClient {
             this.config = this.loadConfig();
         } catch (e) {
             this.printConfigError(e);
+            await this.shutdownAndExit(1);
+            return;
+        }
+        // Two of them in one folder would send each change twice, and answer each other's writes.
+        const another = force ? null : this.getAnotherClient();
+        if (another) {
+            const since = another.startedAt ? `, since ${new Date(another.startedAt).toLocaleString()}` : '';
+            const message = `Another local client keeps this folder in sync already (process ${another.pid}${since}) : nothing was started. Stop that one first, or start a second one with "npm run start -- --force".`;
+            console.error(`${this.orangeStart}✖ ${message}${this.colorEnd}`);
+            this.emit({
+                type: 'error',
+                message,
+                fatal: true
+            });
             await this.shutdownAndExit(1);
             return;
         }
@@ -141,7 +160,12 @@ class LocalClient {
         this.testMode = {
             args,
             runId: _crypto.randomUUID(),
-            reporter: new _testrun.TestRunReporter((line)=>console.log(line), !!process.stdout.isTTY && !process.env.NO_COLOR),
+            reporter: new _testrun.TestRunReporter((line)=>console.log(line), !!process.stdout.isTTY && !process.env.NO_COLOR, args.verbose),
+            words: {
+                command: 'npm run test',
+                run: 'the test cases run',
+                didNotRun: 'the test cases did not run'
+            },
             finished: false,
             sync: args.sync && !running,
             waitingForSync: false,
@@ -159,11 +183,136 @@ class LocalClient {
         } else {
             console.log(this.dimText('Nothing is synced (--no-sync) : the test cases saved on the server run.'));
         }
+        this.printRefusedItems();
         await this.connectToServerViaWS();
+    }
+    /**
+     * `npm run security [options]` : the account is scanned on the server and what is open is listed here. The folder is
+     * synced first, the way `npm run test` does it, so the scan is of the code of this folder. The exit code says whether
+     * something bad is open (a CI job).
+     */ async startSecurityMode(argv) {
+        const args = (0, _securityrun.parseSecurityArgs)(argv);
+        if (args.help) {
+            console.log((0, _securityrun.securityUsage)());
+            process.exit(0);
+            return;
+        }
+        if (args.errors.length) {
+            for (const error of args.errors)console.error(`${this.orangeStart}${error}${this.colorEnd}`);
+            console.log((0, _securityrun.securityUsage)());
+            process.exit(2);
+            return;
+        }
+        this.addProcessHooks();
+        if (!this.checkForNodeVersion()) return;
+        if (!this.hasConfig()) {
+            this.printNotesToProvideLocalClient();
+            await this.shutdownAndExit(2);
+            return;
+        }
+        try {
+            this.config = this.loadConfig();
+        } catch (e) {
+            this.printConfigError(e);
+            await this.shutdownAndExit(2);
+            return;
+        }
+        const running = args.sync && this.isAnotherClientRunning();
+        this.testMode = {
+            args: {
+                ...(0, _testrun.parseTestArgs)([]),
+                push: args.push
+            },
+            security: args,
+            runId: _crypto.randomUUID(),
+            reporter: null,
+            words: {
+                command: 'npm run security',
+                run: 'the scan runs',
+                didNotRun: 'nothing was scanned'
+            },
+            finished: false,
+            sync: args.sync && !running,
+            waitingForSync: false,
+            notApplied: [],
+            syncTimer: null,
+            syncAsked: false,
+            synced: false,
+            runSent: false
+        };
+        console.log(`${this.cyanStart}Security scan${this.colorEnd} ${this.dimText(`· ${this.config.webSocketURL} · ${this.config.adminUserPath}`)}`);
+        if (this.testMode.sync) console.log(this.dimText('The changes of this folder are sent to the server first, then the account is scanned (--no-sync : scan what the server has).'));
+        else if (running) console.log(this.dimText('"npm run start" runs in this folder : it keeps the files in sync, the account is scanned as the server has it.'));
+        this.printRefusedItems();
+        await this.connectToServerViaWS();
+    }
+    /** Asks for the scan of "npm run security", once. */ sendRunSecurityScan() {
+        console.log(this.dimText('Scanning…'));
+        this.testMode.syncTimer = setTimeout(()=>{
+            console.error(`${this.orangeStart}✖ The server did not answer the scan in time. A server of an older version of API Maker does not know "npm run security" : update it, or scan from the page of the report.${this.colorEnd}`);
+            this.testMode.finished = true;
+            this.shutdownAndExit(2).then();
+        }, this.securityScanWaitMs);
+        this.sendToServer({
+            objType: "LC_DATA_REQ_RES",
+            localClientWSReqRes: {
+                eventType: "LC_RUN_SECURITY_SCAN",
+                scanId: this.testMode.runId
+            }
+        });
+    }
+    /** What the scan of "npm run security" found : printed, written with "--json", and the process ends. */ async onSecurityScanned(serverResp) {
+        const scanned = serverResp.response.eventData || {};
+        if (scanned.scanId && scanned.scanId !== this.testMode.runId) return; // one started elsewhere.
+        this.testMode.finished = true;
+        const args = this.testMode.security;
+        console.log('');
+        for (const line of (0, _securityrun.scanLines)(scanned, !!process.stdout.isTTY && !process.env.NO_COLOR, `${this.C.src}/${this.C.securityReport}`))console.log(line);
+        let exitCode = (0, _securityrun.exitCodeOfScan)(scanned, args.failOn);
+        this.writeSecurityState(scanned);
+        if (args.json) {
+            try {
+                const jsonPath = _path.resolve(this.appRoot, args.json);
+                _fs.mkdirSync(_path.dirname(jsonPath), {
+                    recursive: true
+                });
+                _fs.writeFileSync(jsonPath, JSON.stringify(scanned, null, 4));
+                console.log(this.dimText(`Result written to ${_path.relative(this.appRoot, jsonPath) || jsonPath}`));
+            } catch (e) {
+                console.error(`${this.orangeStart}Unable to write ${args.json} : ${e?.message || e}${this.colorEnd}`);
+                if (exitCode === 0) exitCode = 2;
+            }
+        }
+        await this.shutdownAndExit(exitCode);
+    }
+    /** The server scanned the account on its own (after a save, or when the time came) : said, so nobody has to guess. */ onSecurityState(scanned) {
+        if (!scanned?.outcome) return;
+        this.writeSecurityState(scanned);
+        const line = (0, _securityrun.scanLine)(scanned);
+        this.emit({
+            type: 'security',
+            outcome: scanned.outcome,
+            message: `Security : ${line}`,
+            score: scanned.score,
+            grade: scanned.grade,
+            open: scanned.open,
+            counts: scanned.counts
+        }, this.testMode ? undefined : `🔒 Security : [${this.getCurrentTime()}] : ${line}`);
+    }
+    /** ".local-client/security-state.json" : when the report last looked, and what it found. Git ignores the folder. */ writeSecurityState(scanned) {
+        try {
+            const { findings, scanId, ...state } = scanned;
+            const statePath = _path.join(this.appRoot, this.C.localClientDir, this.C.securityStateFile);
+            _fs.mkdirSync(_path.dirname(statePath), {
+                recursive: true
+            });
+            _fs.writeFileSync(statePath, JSON.stringify(state, null, 4));
+        } catch (e) {}
     }
     /** The full sync of a run is done : the run starts once the server saved everything this folder sent. */ async onTestRunSynced(summary) {
         if (!summary) {
-            console.error(`${this.orangeStart}✖ The folder could not be synced with the server : the test cases did not run. "npm run test -- --no-sync" runs what the server has.${this.colorEnd}`);
+            const { command, didNotRun } = this.testMode.words;
+            console.error(`${this.orangeStart}✖ The folder could not be synced with the server : ${didNotRun}. "${command} -- --no-sync" takes what the server has.${this.colorEnd}`);
             this.testMode.finished = true;
             await this.shutdownAndExit(2);
             return;
@@ -175,14 +324,15 @@ class LocalClient {
         this.testMode.waitingForSync = true;
         console.log(this.dimText(`Waiting for the server to save ${summary.sent.length + summary.deleted.length} item${summary.sent.length + summary.deleted.length === 1 ? '' : 's'} of this folder…`));
         this.testMode.syncTimer = setTimeout(()=>{
-            this.warn('test-run-sync-timeout', 'The server did not say it saved every item of this folder in time : the test cases run with what it has.');
+            this.warn('test-run-sync-timeout', `The server did not say it saved every item of this folder in time : ${this.testMode.words.run} with what it has.`);
             this.startTestRunAfterSync();
         }, this.testRunSyncWaitMs);
     }
     /** The server did not send its files for the sync of a run : the run does not start, the process says why. */ async onTestRunSyncRefused(errors) {
         this.testMode.finished = true;
         const said = errors.map((error)=>error?.message || JSON.stringify(error)).join(' ; ');
-        console.error(`${this.orangeStart}✖ The server did not sync this folder (${said}) : the test cases did not run. The folder syncs with an account whose git repository is set (the Git page of the panel) ; "npm run test -- --no-sync" runs what the server has.${this.colorEnd}`);
+        const { command, didNotRun } = this.testMode.words;
+        console.error(`${this.orangeStart}✖ The server did not sync this folder (${said}) : ${didNotRun}. The folder syncs with an account whose git repository is set (the Git page of the panel) ; "${command} -- --no-sync" takes what the server has.${this.colorEnd}`);
         await this.shutdownAndExit(2);
     }
     /** The changes of the folder are on the server (or could not be saved there) : the run starts. */ startTestRunAfterSync() {
@@ -193,7 +343,7 @@ class LocalClient {
         testMode.syncTimer = null;
         if (testMode.notApplied.length) {
             const count = testMode.notApplied.length;
-            this.warn('test-run-not-applied', `${count} item${count === 1 ? '' : 's'} of this folder could not be saved on the server (see above) : the test cases run with what the server has for ${count === 1 ? 'it' : 'them'}.`, testMode.notApplied);
+            this.warn('test-run-not-applied', `${count} item${count === 1 ? '' : 's'} of this folder could not be saved on the server (see above) : ${testMode.words.run} with what the server has for ${count === 1 ? 'it' : 'them'}.`, testMode.notApplied);
         }
         this.sendRunTestCases();
     }
@@ -203,6 +353,10 @@ class LocalClient {
     /** The socket is connected (and synced) : the run starts, once. */ sendRunTestCases() {
         if (this.testMode.runSent) return;
         this.testMode.runSent = true;
+        if (this.testMode.security) {
+            this.sendRunSecurityScan();
+            return;
+        }
         const args = this.testMode.args;
         const testRunOptions = {
             runId: this.testMode.runId,
@@ -470,7 +624,9 @@ class LocalClient {
             const changedFolder = this.getChangedFolder(category, filePath);
             if (!changedFolder) return;
             const changedFolderAbs = _path.join(this.appRoot, changedFolder);
-            if (this.fsExistsSync(changedFolderAbs)) {
+            // "Orders" renamed to "orders" is gone, though macOS and Windows find it by its old name.
+            const isRemoval = eventType === 'unlink' || eventType === 'unlinkDir';
+            if (isRemoval ? this.fsExistsByName(changedFolderAbs) : this.fsExistsSync(changedFolderAbs)) {
                 // A file or a folder taken out of a website : the website is sent without it, the server takes it away.
                 if (!this.fsExistsSync(fullPath) && this.syncCategories?.looseFiles?.has(category)) {
                     this.emit({
@@ -542,9 +698,9 @@ class LocalClient {
                     isOwn = hashOfBytes(await _fs.promises.readFile(key)) === own.hash;
                 } catch (e) {}
             }
-        } else if (eventType === 'unlink') isOwn = own.kind === 'removed' && !this.fsExistsSync(key);
+        } else if (eventType === 'unlink') isOwn = own.kind === 'removed' && !this.fsExistsByName(key);
         else if (eventType === 'addDir') isOwn = own.kind === 'dir';
-        else if (eventType === 'unlinkDir') isOwn = own.kind === 'removedDir' && !this.fsExistsSync(key);
+        else if (eventType === 'unlinkDir') isOwn = own.kind === 'removedDir' && !this.fsExistsByName(key);
         if (!isOwn) this.ownChanges.delete(key);
         return isOwn;
     }
@@ -599,6 +755,11 @@ class LocalClient {
         const units = [
             ...this.deletedUnits.values()
         ].filter((unit)=>!this.fsExistsSync(this.getAbsPath(unit.unitPath)));
+        for (const unit of units){
+            this.syncState?.unsaved.delete(unit.unitPath);
+            this.unusedSettings.delete(unit.unitPath);
+        }
+        this.writeRefusedItems();
         let isFullSyncNeeded = false;
         this.deletedUnits.clear();
         if (units.length && (!this.serverSupportsMerge || !this.syncState.base)) {
@@ -727,7 +888,7 @@ class LocalClient {
             } : {},
             folder: _path.basename(this.appRoot),
             platform: process.platform,
-            mode: this.testMode ? 'test' : 'sync',
+            mode: this.testMode ? this.testMode.security ? 'security' : 'test' : 'sync',
             version: PROTOCOL_VERSION
         };
     }
@@ -863,7 +1024,7 @@ class LocalClient {
                     // what the server has.
                     if (this.testMode) {
                         this.testMode.sync = false;
-                        this.warn('test-run-not-synced', `${errorMessage} This folder is not synced : the test cases run as the server has them.`);
+                        this.warn('test-run-not-synced', `${errorMessage} This folder is not synced : ${this.testMode.words.run} with what the server has.`);
                         this.sendRunTestCases();
                         return;
                     }
@@ -922,9 +1083,17 @@ class LocalClient {
                 await this.onTestRunMessage(serverResp);
                 return;
             }
+            if (eventType === "LC_SECURITY_SCANNED") {
+                if (this.testMode?.security && !this.testMode.finished) await this.onSecurityScanned(serverResp);
+                return;
+            }
+            if (eventType === "LC_SECURITY_STATE") {
+                this.onSecurityState(serverResp.response.eventData);
+                return;
+            }
             // Before the errors below : they are the errors of the change it answers, & the rest of that change still went through.
             if (eventType === "LC_LOCAL_CHANGES_APPLIED") {
-                this.onLocalChangesApplied(serverResp);
+                await this.onLocalChangesApplied(serverResp);
                 return;
             }
             if (eventType === "LC_LOCAL_CLIENTS") {
@@ -1032,6 +1201,7 @@ class LocalClient {
                 ])),
             base,
             pushed: this.syncState.pushed,
+            unsaved: this.syncState.unsaved,
             clockOffsetMs,
             categories: this.syncCategories,
             maxUnitDeletions: this.maxUnitDeletions
@@ -1054,6 +1224,7 @@ class LocalClient {
         // Before anything is sent : the answers of the server update the state further (see "onLocalChangesApplied").
         this.syncState.base = plan.base;
         this.syncState.pushed = new Map();
+        this.forgetSettledItems(plan);
         this.saveSyncState();
         await this.sendUnitsToServer(plan.pushUnits);
         this.deleteUnitsOnServer(plan.deleteUnits);
@@ -1099,6 +1270,7 @@ class LocalClient {
         }
         const units = this.getUnitsOfPaths(incoming.keys());
         const removed = exact ? await this.removeFilesGoneFromUnits(units, incoming) : [];
+        removed.push(...await this.removeFilesGoneFromReport(incoming));
         const written = await this.writeMemfsJsonToDisk(repoFiles, this.appRoot);
         if (removed.length) this.removeEmptyDirsSync(_path.join(this.appRoot, this.C.src));
         // Both sides are the same now.
@@ -1140,6 +1312,25 @@ class LocalClient {
                 await this.fsRemoveFile(this.getAbsPath(localFiles.diskPaths.get(relPath) || relPath));
                 removed.push(relPath);
             }
+        }
+        return removed;
+    }
+    /**
+     * The security report is written by the server only, whole : a finding which is fixed is a file it does not send any
+     * more. A file somebody put there, or changed since, stays.
+     */ async removeFilesGoneFromReport(incoming) {
+        const folder = `${this.C.src}/${this.C.securityReport}`;
+        if (![
+            ...incoming.keys()
+        ].some((relPath)=>relPath.startsWith(`${folder}/`))) return [];
+        const removed = [];
+        const localFiles = await this.readLocalSyncFiles([
+            folder
+        ]);
+        for (const [relPath, state] of localFiles.states){
+            if (incoming.has(relPath) || this.syncState?.base?.get(relPath) !== state.hash) continue;
+            await this.fsRemoveFile(this.getAbsPath(localFiles.diskPaths.get(relPath) || relPath));
+            removed.push(relPath);
         }
         return removed;
     }
@@ -1192,7 +1383,7 @@ class LocalClient {
         const lines = [];
         if (!before && others.length) lines.push(`👥 Local clients : [${time}] : ${count} : ${others.map((client)=>this.describeClient(client)).join(', ')} and this one`);
         else if (before) {
-            for (const client of joined)lines.push(`👥 Joined : [${time}] : ${this.describeClient(client)}${client.mode === 'test' ? ' (npm run test)' : ''} · ${count}`);
+            for (const client of joined)lines.push(`👥 Joined : [${time}] : ${this.describeClient(client)}${client.mode === 'test' || client.mode === 'security' ? ` (npm run ${client.mode})` : ''} · ${count}`);
             for (const client of left)lines.push(`👥 Left : [${time}] : ${this.describeClient(client)} · ${count}`);
         }
         this.emit({
@@ -1347,10 +1538,19 @@ class LocalClient {
      */ sendChangedFoldersToServer(category, folderChangedObj, unitHashes) {
         const requestId = _crypto.randomUUID();
         if (unitHashes.size && this.serverSupportsMerge) {
+            const fileHashes = new Map();
+            for (const [repoKey, file] of Object.entries(folderChangedObj)){
+                const relPath = this.getRelPathOfRepoKey(repoKey);
+                if (relPath) fileHashes.set(relPath, (0, _syncmerge.hashContent)(Buffer.from(file.content, 'base64')));
+            }
             this.pendingChanges.set(requestId, {
                 isDeletion: false,
-                unitHashes
+                unitHashes,
+                fileHashes
             });
+            // Until the server says it saved them, the disk is the only place which has them.
+            for (const unitPath of unitHashes.keys())this.syncState?.unsaved.set(unitPath, '');
+            this.saveSyncStateSoon();
         }
         this.sendToServer({
             objType: "LC_DATA_REQ_RES",
@@ -1359,9 +1559,22 @@ class LocalClient {
                 folderChangedOnLocalSystem: folderChangedObj,
                 category,
                 shouldReplaceAllItemsOfCategory: false,
-                requestId
+                requestId,
+                foldersOnDisk: this.getFoldersOnDisk(category)
             }
         });
+    }
+    /**
+     * The folders of the items of a category which are on the disk now : the server tells a renamed folder (its old one is
+     * gone) from a copied one (both are there) by them.
+     */ getFoldersOnDisk(category) {
+        try {
+            return _fs.readdirSync(_path.join(this.appRoot, this.C.src, category), {
+                withFileTypes: true
+            }).filter((entry)=>entry.isDirectory() && !(0, _syncmerge.isIgnoredName)(entry.name)).map((entry)=>entry.name.normalize('NFC'));
+        } catch (e) {
+            return [];
+        }
     }
     /** Items the full sync found changed locally, one message per category, the way the server saves them. */ async sendUnitsToServer(units) {
         for (const [category, unitsOfCategory] of this.groupUnitsByCategory(units)){
@@ -1383,7 +1596,8 @@ class LocalClient {
                 unitHashes: new Map(unitsOfCategory.map((unit)=>[
                         unit.unitPath,
                         ''
-                    ]))
+                    ])),
+                fileHashes: new Map()
             });
             this.emit({
                 type: 'delete',
@@ -1396,7 +1610,8 @@ class LocalClient {
                     eventType: "LC_FOLDERS_DELETED_ON_LOCAL_SYSTEM",
                     category,
                     deletedFolders: unitsOfCategory.map((unit)=>this.getRepoKey(unit.unitPath)),
-                    requestId
+                    requestId,
+                    foldersOnDisk: this.getFoldersOnDisk(category)
                 }
             });
         }
@@ -1416,7 +1631,7 @@ class LocalClient {
      * again. An item it deleted leaves the base, and so does an item it refused to delete : with the base kept, every
      * full sync would ask for the deletion again, whereas the server sends all its data after a refusal so the item
      * comes back to the disk (the way "restoredUnits" of the plan does it).
-     */ onLocalChangesApplied(serverResp) {
+     */ async onLocalChangesApplied(serverResp) {
         const errors = (serverResp.errors || []).map((error)=>error?.message || JSON.stringify(error));
         if (!this.eventsMode) for (const error of errors)console.log(`${this.orangeStart}✗ Not applied on server : ${error}${this.colorEnd}`);
         const applied = serverResp.response?.eventData || {};
@@ -1438,29 +1653,58 @@ class LocalClient {
             return;
         }
         this.pendingChanges.delete(applied.requestId);
-        // A run of the test cases waits for the items its sync sent.
-        if (this.testMode?.waitingForSync) {
-            queueMicrotask(()=>{
-                if (this.testMode?.waitingForSync && !this.pendingChanges.size) this.startTestRunAfterSync();
-            });
-        }
         const failedFolders = new Set(applied.failedFolders || []);
+        const errorsOfFolder = new Map((applied.failures || []).map((failure)=>[
+                failure.folder,
+                failure.errors || []
+            ]));
         const appliedUnitPaths = [];
         const failedUnitPaths = [];
+        let isNewItemSaved = false;
         for (const [unitPath, unitHash] of pendingChange.unitHashes){
             const isFailed = applied.isFailed || failedFolders.has(unitPath);
             (isFailed ? failedUnitPaths : appliedUnitPaths).push(unitPath);
-            if (isFailed && this.testMode) this.testMode.notApplied.push(unitPath);
+            if (this.testMode) this.testMode.notApplied = [
+                ...this.testMode.notApplied.filter((kept)=>kept !== unitPath),
+                ...isFailed ? [
+                    unitPath
+                ] : []
+            ];
             if (pendingChange.isDeletion) {
+                this.syncState.unsaved.delete(unitPath);
                 if (!this.syncState.base) continue;
                 for (const relPath of [
                     ...this.syncState.base.keys()
                 ]){
                     if (relPath.startsWith(`${unitPath}/`)) this.syncState.base.delete(relPath);
                 }
-            } else if (isFailed) this.syncState.pushed.delete(unitPath);
-            else this.syncState.pushed.set(unitPath, unitHash);
+            } else if (isFailed) {
+                this.syncState.pushed.delete(unitPath);
+                this.syncState.unsaved.set(unitPath, (errorsOfFolder.get(unitPath) || errors).join(' ; ') || 'The server did not save it.');
+            } else {
+                isNewItemSaved ||= !this.isKnownItem(unitPath);
+                this.syncState.pushed.set(unitPath, unitHash);
+                this.syncState.unsaved.delete(unitPath);
+            }
         }
+        if (!pendingChange.isDeletion) {
+            try {
+                await this.takeWhatTheServerWrote(applied, pendingChange, appliedUnitPaths);
+            } catch (e) {
+                console.error('Unable to write what the server made of a change', e);
+            }
+        }
+        for (const unitPath of pendingChange.unitHashes.keys())this.unusedSettings.delete(unitPath);
+        for (const { folder, message } of applied.warnings || []){
+            this.unusedSettings.set(folder, [
+                ...this.unusedSettings.get(folder) || [],
+                message
+            ]);
+            this.warn('not-used', `${folder} : ${message}`, [
+                folder
+            ]);
+        }
+        this.writeRefusedItems();
         this.saveSyncStateSoon();
         const time = this.getCurrentTime();
         const lines = [
@@ -1477,7 +1721,148 @@ class LocalClient {
             isFailed: !!applied.isFailed,
             errors
         }, this.eventsMode || this.testMode || !lines.length ? undefined : lines.join('\n'));
+        if (isNewItemSaved) await this.sendRefusedItemsAgain();
+        // A run of the test cases waits for the items its sync sent.
+        if (this.testMode?.waitingForSync && !this.pendingChanges.size) this.startTestRunAfterSync();
     }
+    /**
+     * What the server made of the items it saved, in the files of the person : the "guid" of a new one, a new one for a copy
+     * ("written"), and the folder it is kept in when that is another one ("moved"). A file is written only while it still
+     * holds what was sent : what was typed in meanwhile stays, and is sent with its own save.
+     */ async takeWhatTheServerWrote(applied, sent, savedUnitPaths) {
+        const saved = new Set(savedUnitPaths);
+        const written = new Map();
+        for (const [repoKey, file] of Object.entries(applied.written || {})){
+            const relPath = this.getRelPathOfRepoKey(repoKey);
+            if (relPath && !(0, _syncmerge.isIgnoredPath)(relPath)) written.set(relPath, file);
+        }
+        const isAsSent = async (relPath)=>{
+            try {
+                return (0, _syncmerge.hashContent)(await _fs.promises.readFile(this.getAbsPath(relPath))) === sent.fileHashes.get(relPath);
+            } catch (e) {
+                return false;
+            }
+        };
+        for (const [from, to] of Object.entries(applied.moved || {})){
+            if (!saved.has(from) || !this.isSafeRelPath(`${to}/_`)) continue;
+            const files = new Map([
+                ...written
+            ].filter(([relPath])=>relPath.startsWith(`${to}/`)));
+            for (const relPath of files.keys())written.delete(relPath);
+            const local = await this.readLocalSyncFiles([
+                from
+            ]);
+            const ofFolder = [
+                ...sent.fileHashes
+            ].filter(([relPath])=>relPath.startsWith(`${from}/`));
+            const isWhole = local.states.size === ofFolder.length && ofFolder.every(([relPath, hash])=>local.states.get(relPath)?.hash === hash);
+            // Another item has the folder already, or something changed meanwhile : the next sync sorts it out.
+            const isTaken = this.getFoldersOnDisk(from.split('/')[1]).includes(to.split('/').pop());
+            if (!files.size || !isWhole || isTaken) continue;
+            for (const relPath of local.states.keys())await this.fsRemoveFile(this.getAbsPath(local.diskPaths.get(relPath) || relPath));
+            this.removeEmptyDirsSync(this.getAbsPath(from));
+            await this.writeMemfsJsonToDisk(Object.fromEntries([
+                ...files
+            ].map(([relPath, file])=>[
+                    this.getRepoKey(relPath),
+                    file
+                ])), this.appRoot);
+            this.syncState.pushed.delete(from);
+            if (this.syncState.base) {
+                for (const relPath of [
+                    ...this.syncState.base.keys()
+                ])if (relPath.startsWith(`${from}/`)) this.syncState.base.delete(relPath);
+                for (const [relPath, file] of files)this.syncState.base.set(relPath, (0, _syncmerge.hashContent)(Buffer.from(file.content, 'base64')));
+            }
+            if (!this.eventsMode && !this.testMode) console.log(`✓ Moved : [${this.getCurrentTime()}] : ${from} → ${to} (its name on the server)`);
+        }
+        const changedUnits = new Set();
+        for (const [relPath, file] of written){
+            const unitPath = (0, _syncmerge.getUnitOfPath)(relPath, this.syncCategories)?.unitPath;
+            if (!unitPath || !saved.has(unitPath) || !await isAsSent(relPath)) continue;
+            await this.writeMemfsJsonToDisk({
+                [this.getRepoKey(relPath)]: file
+            }, this.appRoot);
+            sent.fileHashes.set(relPath, (0, _syncmerge.hashContent)(Buffer.from(file.content, 'base64')));
+            changedUnits.add(unitPath);
+        }
+        for (const unitPath of changedUnits){
+            this.syncState.pushed.set(unitPath, (0, _syncmerge.hashUnit)(new Map([
+                ...sent.fileHashes
+            ].filter(([relPath])=>relPath.startsWith(`${unitPath}/`)))));
+        }
+    }
+    // <editor-fold desc="Items the server did not save">
+    /** After a full sync : the items it sends again stay noted until the server says it saved them, the others are settled. */ forgetSettledItems(plan) {
+        const sent = new Set(plan.pushUnits.map((unit)=>unit.unitPath));
+        for (const unitPath of [
+            ...this.syncState.unsaved.keys()
+        ])if (!sent.has(unitPath)) this.syncState.unsaved.delete(unitPath);
+        this.unusedSettings.clear();
+        this.writeRefusedItems();
+    }
+    getErrorsPath() {
+        return _path.join(this.appRoot, this.C.localClientDir, this.C.errorsFile);
+    }
+    /**
+     * ".local-client/errors.md" : the items the server refused, with what it said, and what it did not use of the ones it
+     * saved. A coding agent never sees the terminal "npm run start" runs in. The file is there only while it says something.
+     */ writeRefusedItems() {
+        if (!this.syncState) return;
+        const refused = [
+            ...this.syncState.unsaved
+        ].filter(([, message])=>!!message);
+        const errorsPath = this.getErrorsPath();
+        const line = (unitPath, message)=>`- \`${unitPath}\` : ${message.replace(/\s*\n\s*/g, ' ')}`;
+        try {
+            if (!refused.length && !this.unusedSettings.size) {
+                _fs.rmSync(errorsPath, {
+                    force: true
+                });
+                return;
+            }
+            const lines = [];
+            if (refused.length) {
+                lines.push('# Not saved on the server', '', 'The server refused these items of this folder : they are on this computer only. Fix what it says and save the file again.', '', ...refused.map(([unitPath, message])=>line(unitPath, message)), '');
+            }
+            if (this.unusedSettings.size) {
+                lines.push('# Saved, but not used', '', 'The server saved these items without the settings named here : another file gives them. The next full sync writes the file again as the server has it.', '', ...[
+                    ...this.unusedSettings
+                ].flatMap(([unitPath, messages])=>messages.map((message)=>line(unitPath, message))), '');
+            }
+            const text = lines.join('\n');
+            if (this.fsExistsSync(errorsPath) && _fs.readFileSync(errorsPath, 'utf8') === text) return;
+            _fs.mkdirSync(_path.dirname(errorsPath), {
+                recursive: true
+            });
+            _fs.writeFileSync(errorsPath, text);
+        } catch (e) {}
+    }
+    /** The items a local client of this folder could not save, before a run which takes what the server has. */ printRefusedItems() {
+        let text = '';
+        try {
+            text = _fs.readFileSync(this.getErrorsPath(), 'utf8');
+        } catch (e) {}
+        const items = text.split('\n').filter((line)=>line.startsWith('- '));
+        if (!items.length) return;
+        console.log(`${this.orangeStart}⚠ The last sync left something to fix (${this.C.localClientDir}/${this.C.errorsFile}) :${this.colorEnd}`);
+        for (const item of items)console.log(`${this.orangeStart}  ${item}${this.colorEnd}`);
+    }
+    /** An item the server had before this local client sent what is being answered now. */ isKnownItem(unitPath) {
+        if (this.syncState.pushed.has(unitPath)) return true;
+        for (const relPath of this.syncState.base?.keys() || [])if (relPath.startsWith(`${unitPath}/`)) return true;
+        return false;
+    }
+    /**
+     * An item can be refused because another one was not there yet (a test case before its class) : when the server has
+     * a new item, the refused ones are sent again.
+     */ async sendRefusedItemsAgain() {
+        const units = [
+            ...this.syncState.unsaved
+        ].filter(([unitPath, message])=>!!message && this.fsExistsSync(this.getAbsPath(unitPath))).map(([unitPath])=>(0, _syncmerge.getUnitOfPath)(`${unitPath}/_`, this.syncCategories)).filter((unit)=>!!unit);
+        if (units.length) await this.sendUnitsToServer(units);
+    }
+    // </editor-fold>
     /** True when at least one item of a merged category is still on the disk. */ hasAnyLocalUnit() {
         for (const category of this.syncCategories.mergeable){
             const categoryPath = _path.join(this.appRoot, this.C.src, category);
@@ -1502,11 +1887,20 @@ class LocalClient {
             });
             _fs.writeFileSync(this.getRunningPath(), JSON.stringify({
                 pid: process.pid,
-                startedAt: Date.now()
+                startedAt: Date.now(),
+                renewed: true
             }));
         } catch (e) {}
+        // A mark which is not renewed is one of a process which was killed : the system gives its number to another one.
+        clearInterval(this.runningTimer);
+        this.runningTimer = setInterval(()=>{
+            const now = new Date();
+            _fs.utimes(this.getRunningPath(), now, now, ()=>undefined);
+        }, this.runningMarkMs);
+        this.runningTimer.unref?.();
     }
     unmarkRunning() {
+        clearInterval(this.runningTimer);
         try {
             const running = JSON.parse(_fs.readFileSync(this.getRunningPath(), 'utf8'));
             if (running?.pid === process.pid) _fs.rmSync(this.getRunningPath(), {
@@ -1515,25 +1909,35 @@ class LocalClient {
         } catch (e) {}
     }
     /** Another process of "npm run start" runs in this folder (its mark names a process which is there). */ isAnotherClientRunning() {
-        let pid;
+        return !!this.getAnotherClient();
+    }
+    /** The process of "npm run start" which runs in this folder already. Null when there is none but this one. */ getAnotherClient() {
+        let running;
+        let renewedAt;
         try {
-            pid = JSON.parse(_fs.readFileSync(this.getRunningPath(), 'utf8'))?.pid;
+            running = JSON.parse(_fs.readFileSync(this.getRunningPath(), 'utf8'));
+            renewedAt = _fs.statSync(this.getRunningPath()).mtimeMs;
         } catch (e) {
-            return false;
+            return null;
         }
-        if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+        const pid = running?.pid;
+        if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return null;
+        // Left by a process which was killed : before the computer was started again, or not renewed any more.
+        if (running.startedAt < Date.now() - _os.uptime() * 1000 - 60_000) return null;
+        if (running.renewed && Date.now() - renewedAt > this.runningMarkMs * 6) return null;
         try {
             process.kill(pid, 0);
-            return true;
+            return running;
         } catch (e) {
-            return e?.code === 'EPERM'; // There, owned by somebody else.
+            return e?.code === 'EPERM' ? running : null; // There, owned by somebody else.
         }
     }
     loadSyncState() {
         this.syncState = {
             serverKey: this.getServerKey(),
             base: null,
-            pushed: new Map()
+            pushed: new Map(),
+            unsaved: new Map()
         };
         try {
             const stateFile = JSON.parse(_fs.readFileSync(this.getSyncStatePath(), {
@@ -1542,6 +1946,7 @@ class LocalClient {
             if (stateFile?.version === 1 && stateFile.serverKey === this.syncState.serverKey && stateFile.base && typeof stateFile.base === 'object') {
                 this.syncState.base = new Map(Object.entries(stateFile.base));
                 this.syncState.pushed = new Map(Object.entries(stateFile.pushed || {}));
+                this.syncState.unsaved = new Map(Object.entries(stateFile.unsaved || {}));
             }
         } catch (e) {}
     }
@@ -1553,7 +1958,8 @@ class LocalClient {
             version: 1,
             serverKey: this.syncState.serverKey,
             base: Object.fromEntries(this.syncState.base),
-            pushed: Object.fromEntries(this.syncState.pushed)
+            pushed: Object.fromEntries(this.syncState.pushed),
+            unsaved: Object.fromEntries(this.syncState.unsaved)
         };
         const statePath = this.getSyncStatePath();
         try {
@@ -1798,6 +2204,22 @@ class LocalClient {
         const normalPath = _path.normalize(pathParam);
         return await _fs.promises.writeFile(normalPath, data, options);
     }
+    /**
+     * Whether a file or a folder of this folder is on the disk by exactly this name : the disks of macOS and Windows find
+     * "orders" when it is called "Orders".
+     */ fsExistsByName(absPath) {
+        if (!this.fsExistsSync(absPath)) return false;
+        const root = _path.normalize(this.appRoot);
+        for(let at = _path.normalize(absPath); at.startsWith(root + _path.sep); at = _path.dirname(at)){
+            const name = _path.basename(at).normalize('NFC');
+            try {
+                if (!_fs.readdirSync(_path.dirname(at)).some((entry)=>entry.normalize('NFC') === name)) return false;
+            } catch (e) {
+                return false;
+            }
+        }
+        return true;
+    }
     async fsRemoveFile(filePath) {
         const normalPath = _path.normalize(filePath);
         this.rememberOwnChange(normalPath, {
@@ -1968,7 +2390,11 @@ class LocalClient {
             tsConfigJson: 'tsconfig.json',
             localClientDir: '.local-client',
             syncStateFile: 'sync-state.json',
-            backups: 'backups'
+            backups: 'backups',
+            errorsFile: 'errors.md',
+            securityStateFile: 'security-state.json',
+            // Written by the server only, whole : a file which is not sent any more is gone.
+            securityReport: 'api_security_report'
         });
         _define_property(this, "ws", void 0);
         /**
@@ -2001,6 +2427,7 @@ class LocalClient {
         _define_property(this, "syncState", void 0);
         _define_property(this, "saveSyncStateTimer", void 0);
         /** Changes sent to the server which it did not answer yet, by "requestId". See "onLocalChangesApplied". */ _define_property(this, "pendingChanges", new Map());
+        /** Saved items whose files hold something nobody reads, with what the server says of it, by their folders. */ _define_property(this, "unusedSettings", new Map());
         /** Items whose folder was deleted locally, sent to the server together once the deletions stop coming. */ _define_property(this, "deletedUnits", new Map());
         /** Websites files were taken out of, by their folders : sent without them once the removals stop coming. */ _define_property(this, "unitsToSend", new Map());
         /** Messages of the server are processed one after the other, in the order they came. See "queueServerMessage". */ _define_property(this, "serverMessages", Promise.resolve());
@@ -2022,6 +2449,9 @@ class LocalClient {
         /** The sync state is saved this long after it changed. */ _define_property(this, "saveStateDelayMs", 500);
         /** The process leaves this long after the shutdown started, whatever hangs. */ _define_property(this, "exitDelayMs", 200);
         /** A run of the test cases waits this long at most for the server to save what its sync sent. */ _define_property(this, "testRunSyncWaitMs", 120_000);
+        /** A scan somebody asked for ("npm run security") is waited for this long at most. */ _define_property(this, "securityScanWaitMs", 10 * 60_000);
+        /** ".local-client/running.json" is renewed this often while "npm run start" runs. */ _define_property(this, "runningMarkMs", 5000);
+        _define_property(this, "runningTimer", void 0);
         /** See "EVENTS_ENV". Read once, when the local client is created. */ _define_property(this, "eventsMode", process.env[EVENTS_ENV] === 'json');
         /** The handlers of "addProcessHooks", so they can be removed again (the tests create many local clients). */ _define_property(this, "processHandlers", []);
         _define_property(this, "sendDeletedUnitsToServerDebounce", this.debounce(this.sendDeletedUnitsToServer));
@@ -2029,11 +2459,34 @@ class LocalClient {
         _define_property(this, "syncAllDataWithServerDebounce", this.debounce(this.syncAllDataWithServer));
     }
 }
-// Started when this file is the script of the process ("node localClient.js [test]"), not when it is imported (the tests).
-if (require.main === module) {
-    if (process.argv[2] === 'test') new LocalClient().startTestMode(process.argv.slice(3)).then();
-    else new LocalClient().start().then();
+function runCommand(argv) {
+    const command = (0, _cli.parseCommand)(argv);
+    switch(command.job){
+        case 'test':
+            new LocalClient().startTestMode(command.args).then();
+            return;
+        case 'security':
+            new LocalClient().startSecurityMode(command.args).then();
+            return;
+        case 'help':
+            console.log((0, _cli.cliUsage)());
+            process.exit(0);
+            return;
+        case 'version':
+            console.log(_cli.CLIENT_VERSION);
+            process.exit(0);
+            return;
+        case 'unknown':
+            for (const error of command.errors)console.error(error);
+            console.log((0, _cli.cliUsage)());
+            process.exit(2);
+            return;
+        default:
+            new LocalClient().start(command.force).then();
+    }
 }
+// Started when this file is the script of the process ("node localClient.js [test]"), not when it is imported (the tests).
+if (require.main === module) runCommand(process.argv.slice(2));
 var EWSObjectType = /*#__PURE__*/ function(EWSObjectType) {
     EWSObjectType["REGISTER"] = "REGISTER";
     EWSObjectType["UNREGISTER"] = "UNREGISTER";
@@ -2056,6 +2509,9 @@ var ELocalClientSubEventType = /*#__PURE__*/ function(ELocalClientSubEventType) 
     ELocalClientSubEventType["LC_TEST_RUN_PROGRESS"] = "LC_TEST_RUN_PROGRESS";
     ELocalClientSubEventType["LC_TEST_RUN_FINISHED"] = "LC_TEST_RUN_FINISHED";
     ELocalClientSubEventType["LC_LOCAL_CLIENTS"] = "LC_LOCAL_CLIENTS";
+    ELocalClientSubEventType["LC_RUN_SECURITY_SCAN"] = "LC_RUN_SECURITY_SCAN";
+    ELocalClientSubEventType["LC_SECURITY_SCANNED"] = "LC_SECURITY_SCANNED";
+    ELocalClientSubEventType["LC_SECURITY_STATE"] = "LC_SECURITY_STATE";
     return ELocalClientSubEventType;
 }({});
 var EMongooseHookMethods = /*#__PURE__*/ function(EMongooseHookMethods) {
@@ -4407,6 +4863,11 @@ function getFileDecision(relPath, local, server, base, isFirstSync) {
     }
     const hasLocal = files.some((file)=>file.localHash !== undefined);
     const isServerChanged = files.some((file)=>file.serverHash !== file.baseHash);
+    // The server lost it, or never had it : sent again, whatever the last sync knew of it.
+    if (hasLocal && input.unsaved?.has(unit.unitPath) && files.every((file)=>file.serverHash === undefined)) {
+        plan.pushUnits.push(unit);
+        return false;
+    }
     // What is on the disk is exactly what the server confirmed receiving, so the server version is its outcome : the
     // server may have tidied it (trimmed the code, written the yaml its own way) or somebody changed it after that.
     // Either way it is taken as it is, & it is no loss of a local change, so nothing is backed up.
@@ -4529,6 +4990,9 @@ _export(exports, {
     get makeColors () {
         return makeColors;
     },
+    get messageLines () {
+        return messageLines;
+    },
     get parseTestArgs () {
         return parseTestArgs;
     },
@@ -4567,6 +5031,7 @@ function parseTestArgs(argv) {
         sync: true,
         push: false,
         coverageDir: 'coverage',
+        verbose: false,
         help: false,
         errors: []
     };
@@ -4603,6 +5068,9 @@ function parseTestArgs(argv) {
             case '--bail':
             case '-b':
                 args.bail = true;
+                break;
+            case '--verbose':
+                args.verbose = true;
                 break;
             case '--no-sync':
                 args.sync = false;
@@ -4659,6 +5127,7 @@ function usage() {
         '  --push                    this folder wins where it differs from the server, also in its first sync (a CI job)',
         '  --no-coverage             do not collect the code coverage',
         '  --bail                    stop after the first test case file which fails',
+        '  --verbose                 print the messages and the logs of failed tests whole (else their first lines)',
         '  --timeout <ms>            how long one test case file may run (default 60000)',
         '  --json <file>             write the whole result of the run to <file>',
         '  --coverage-dir <folder>   where the coverage files go (default "coverage")',
@@ -4753,6 +5222,15 @@ function coverageTableLines(coverage, colors) {
     if (text.length > 40) text = text.slice(0, 37) + '...';
     return `  ${colors.dim('missed ' + text)}`;
 }
+/** The most lines of a message which are printed without `--verbose`. */ const MESSAGE_LINES = 10;
+function messageLines(message, verbose) {
+    const lines = String(message ?? '').replace(/\r\n?/g, '\n').replace(/^\s*\n/, '').trimEnd().split('\n');
+    if (verbose || lines.length <= MESSAGE_LINES) return lines;
+    return [
+        ...lines.slice(0, MESSAGE_LINES),
+        `… ${lines.length - MESSAGE_LINES} more line${lines.length - MESSAGE_LINES === 1 ? '' : 's'} (--verbose prints them)`
+    ];
+}
 function makeColors(enabled) {
     const wrap = (open, close)=>(text)=>enabled ? `\x1b[${open}m${text}\x1b[${close}m` : text;
     return {
@@ -4765,6 +5243,10 @@ function makeColors(enabled) {
     };
 }
 class TestRunReporter {
+    /** A message of an error, line by line : a database and generated code often say the important part later on. */ printMessage(message, indent) {
+        const lines = messageLines(message, this.verbose);
+        for (const line of lines)this.out(`${indent}${this.colors.red(line)}`);
+    }
     onProgress(progress) {
         const c = this.colors;
         if (progress.eventType === TEST_RUN_EVENT.PLAN) {
@@ -4790,14 +5272,14 @@ class TestRunReporter {
         const counts = result.testCasePass ? c.dim(`${total} test${total === 1 ? '' : 's'}, ${formatDuration(result.durationMS)}`) : c.red(`${total - passed} of ${total} failed`) + c.dim(`, ${formatDuration(result.durationMS)}`);
         this.out(`${mark} ${c.bold(result.name)}${target}  ${counts}`);
         if (result.message && !result.smallTestCases.length) {
-            this.out(`      ${c.red(result.message)}`);
+            this.printMessage(result.message, '      ');
             this.printStack(result.stack);
         }
         for (const test of result.smallTestCases){
             if (test.testCasePass) this.out(`    ${c.green('✔')} ${c.dim(test.name)}${test.durationMS > 250 ? c.yellow(` (${formatDuration(test.durationMS)})`) : ''}`);
             else {
                 this.out(`    ${c.red('✖')} ${test.name}`);
-                if (test.message) this.out(`        ${c.red(String(test.message).split('\n')[0])}`);
+                if (test.message) this.printMessage(test.message, '        ');
                 if (test.expected !== undefined || test.actual !== undefined) {
                     this.out(`        ${c.green('expected')} : ${this.oneLine(test.expected)}`);
                     this.out(`        ${c.red('actual  ')} : ${this.oneLine(test.actual)}`);
@@ -4805,13 +5287,16 @@ class TestRunReporter {
                 this.printStack(test.stack);
             }
         }
-        if (result.logs?.length) for (const log of result.logs.slice(0, 20))this.out(`      ${c.dim('log')} ${this.oneLine(log)}`);
+        const logs = result.logs || [];
+        for (const log of this.verbose ? logs : logs.slice(0, 20))this.out(`      ${c.dim('log')} ${this.verbose ? String(log) : this.oneLine(log)}`);
+        if (!this.verbose && logs.length > 20) this.out(`      ${c.dim(`… and ${logs.length - 20} more logs (--verbose prints them)`)}`);
         if (!result.testCasePass) this.failures.push(result);
     }
     /** The frames of the code of the account : a test file (MainSandbox.ts), a utility class or a custom API, never the ones of the server. */ printStack(stack) {
         const lines = Array.isArray(stack) ? stack : typeof stack === 'string' ? stack.split('\n') : [];
         const internal = /[\\/](src|node_modules|bundle_am|bundle_store)[\\/]|node:internal|EvalUtils|SandboxUtils|OverrideRequire/;
-        const at = lines.map((line)=>String(line).trim()).filter((line)=>line.startsWith('at ') && !internal.test(line)).slice(0, 3);
+        const all = lines.map((line)=>String(line).trim()).filter((line)=>line.startsWith('at '));
+        const at = this.verbose ? all : all.filter((line)=>!internal.test(line)).slice(0, 3);
         for (const line of at)this.out(`        ${this.colors.dim(line)}`);
     }
     oneLine(value) {
@@ -4839,13 +5324,15 @@ class TestRunReporter {
         if (result.status === TEST_RUN_STATUS.CANCELLED) return 2;
         return result.status === TEST_RUN_STATUS.PASSED ? 0 : 1;
     }
-    constructor(out, colorsEnabled){
+    constructor(out, colorsEnabled, verbose = false){
         _define_property(this, "out", void 0);
+        _define_property(this, "verbose", void 0);
         _define_property(this, "colors", void 0);
         _define_property(this, "plan", void 0);
         _define_property(this, "failures", void 0);
         _define_property(this, "startedAt", void 0);
         this.out = out;
+        this.verbose = verbose;
         this.plan = new Map();
         this.failures = [];
         this.startedAt = Date.now();
@@ -4857,6 +5344,244 @@ function exitCodeOf(result) {
     if (result.status === TEST_RUN_STATUS.PASSED) return 0;
     if (result.status === TEST_RUN_STATUS.FAILED) return 1;
     return 2;
+}
+
+},
+function (module, exports) {
+/**
+ * The arguments of `node localClient.js` : which of its jobs a process is for. Everything it does not know prints the
+ * help text and ends : a word which is not understood never starts a second local client for the folder.
+ */ /** The version of API Maker this local client came with : the server writes it here when it writes the file. */ "use strict";
+function _export(target, all) {
+    for(var name in all)Object.defineProperty(target, name, {
+        enumerable: true,
+        get: Object.getOwnPropertyDescriptor(all, name).get
+    });
+}
+_export(exports, {
+    get CLIENT_VERSION () {
+        return CLIENT_VERSION;
+    },
+    get cliUsage () {
+        return cliUsage;
+    },
+    get parseCommand () {
+        return parseCommand;
+    }
+});
+const CLIENT_VERSION = '__AM_VERSION__';
+function parseCommand(argv) {
+    const [first, ...rest] = argv || [];
+    const command = (job, more = {})=>({
+            job,
+            args: [],
+            force: false,
+            errors: [],
+            ...more
+        });
+    if (first === 'test' || first === 'security') return command(first, {
+        args: rest
+    });
+    let force = false;
+    const errors = [];
+    for (const arg of argv || []){
+        switch(arg){
+            case '--help':
+            case '-h':
+            case 'help':
+                return command('help');
+            case '--version':
+            case '-v':
+            case 'version':
+                return command('version');
+            case '--force':
+                force = true;
+                break;
+            case 'start':
+                break;
+            default:
+                errors.push(arg.startsWith('-') ? `Unknown option '${arg}'.` : `Unknown command '${arg}'.`);
+        }
+    }
+    return errors.length ? command('unknown', {
+        errors
+    }) : command('start', {
+        force
+    });
+}
+function cliUsage() {
+    return [
+        'Usage : node localClient.js [command] [options]',
+        '',
+        'Keeps this folder in sync with your account on the server, and runs its tests and its security scan there.',
+        '',
+        '  (no command)     npm run start : syncs this folder, until you stop it',
+        '  test             npm run test : runs the test cases of the account ("npm run test -- --help")',
+        '  security         npm run security : scans the account and lists what is open ("npm run security -- --help")',
+        '',
+        '  --force          starts also when another local client runs in this folder',
+        '  --version        the version of this local client',
+        '  --help           this text',
+        '',
+        'Settings : local-client.config.js, or the variables AM_WEB_SOCKET_URL, AM_SYNC_TOKEN and AM_ADMIN_USER_PATH (a CI job).'
+    ].join('\n');
+}
+
+},
+function (module, exports) {
+/**
+ * `npm run security` of the local client (see "startSecurityMode" in local-client.ts) : the arguments, what is printed of
+ * a scan, and the exit code. Everything here is pure, the local client does the socket work around it.
+ */ "use strict";
+function _export(target, all) {
+    for(var name in all)Object.defineProperty(target, name, {
+        enumerable: true,
+        get: Object.getOwnPropertyDescriptor(all, name).get
+    });
+}
+_export(exports, {
+    get SEVERITIES () {
+        return SEVERITIES;
+    },
+    get exitCodeOfScan () {
+        return exitCodeOfScan;
+    },
+    get parseSecurityArgs () {
+        return parseSecurityArgs;
+    },
+    get scanLine () {
+        return scanLine;
+    },
+    get scanLines () {
+        return scanLines;
+    },
+    get securityUsage () {
+        return securityUsage;
+    }
+});
+const _testrun = __lcRequire(5);
+const SEVERITIES = [
+    'CRITICAL',
+    'HIGH',
+    'MEDIUM',
+    'LOW',
+    'INFO'
+];
+function parseSecurityArgs(argv) {
+    const args = {
+        sync: true,
+        push: false,
+        failOn: 'HIGH',
+        help: false,
+        errors: []
+    };
+    const list = [
+        ...argv || []
+    ];
+    while(list.length){
+        const arg = list.shift();
+        const eq = arg.indexOf('=');
+        const name = arg.startsWith('--') && eq > 0 ? arg.slice(0, eq) : arg;
+        const inline = arg.startsWith('--') && eq > 0 ? arg.slice(eq + 1) : undefined;
+        const value = ()=>{
+            const given = inline !== undefined ? inline : list.shift();
+            if (given === undefined) args.errors.push(`${name} needs a value.`);
+            return given;
+        };
+        switch(name){
+            case '--no-sync':
+                args.sync = false;
+                break;
+            case '--push':
+                args.push = true;
+                args.sync = true;
+                break;
+            case '--fail-on':
+                {
+                    const given = value();
+                    if (given === undefined) break;
+                    const severity = given.toUpperCase();
+                    if (severity === 'NONE' || SEVERITIES.includes(severity)) args.failOn = severity;
+                    else args.errors.push(`--fail-on is one of ${[
+                        ...SEVERITIES,
+                        'NONE'
+                    ].join(', ').toLowerCase()}, not '${given}'.`);
+                    break;
+                }
+            case '--json':
+                {
+                    const given = value();
+                    if (given !== undefined) args.json = given;
+                    break;
+                }
+            case '--help':
+            case '-h':
+                args.help = true;
+                break;
+            default:
+                args.errors.push(`Unknown option '${arg}'.`);
+        }
+    }
+    return args;
+}
+function securityUsage() {
+    return [
+        'Usage : npm run security -- [options]',
+        '',
+        'Scans this account on the server and lists the open findings here. The changes of this folder are sent to the server',
+        'first (unless "npm run start" runs here : it keeps the folder in sync).',
+        '',
+        '  --fail-on <severity>   exit code 1 when a finding this bad is open : critical, high (the default), medium, low, info, none',
+        '  --json <file>          write what the scan found to <file>',
+        '  --no-sync              scan what the server has, without sending the changes of this folder first',
+        '  --push                 this folder wins where it differs from the server, also in its first sync (a CI job)',
+        '  --help                 this text',
+        '',
+        'Exit code : 0 nothing this bad is open, 1 something is, 2 the scan did not complete.',
+        'Each finding has a file with its proof and its fixes in src/api_security_report/findings/.'
+    ].join('\n');
+}
+function exitCodeOfScan(scanned, failOn) {
+    if (!scanned || scanned.outcome === 'FAILED' || scanned.outcome === 'BUSY' || !Array.isArray(scanned.findings)) return 2;
+    if (failOn === 'NONE') return 0;
+    const limit = SEVERITIES.indexOf(failOn);
+    // A severity nobody knows is taken for a bad one.
+    const counts = scanned.counts || {};
+    const isOpen = Object.keys(counts).some((severity)=>counts[severity] > 0 && SEVERITIES.indexOf(severity) <= limit);
+    return isOpen || scanned.findings.some((finding)=>SEVERITIES.indexOf(finding.severity) <= limit) ? 1 : 0;
+}
+function scanLine(scanned) {
+    if (scanned.outcome === 'FAILED') return `the scan failed : ${scanned.message}`;
+    const score = scanned.score === undefined ? '' : ` (score ${scanned.score}${scanned.grade ? `, ${scanned.grade}` : ''})`;
+    return `scanned, ${scanned.open ?? 0} open${score}${scanned.outcome === 'UNCHANGED' ? ', nothing new' : ''}`;
+}
+function scanLines(scanned, colorsEnabled, reportFolder) {
+    const c = (0, _testrun.makeColors)(colorsEnabled);
+    const tone = (severity)=>severity === 'CRITICAL' || severity === 'HIGH' ? c.red : severity === 'MEDIUM' ? c.yellow : c.dim;
+    const lines = [];
+    if (scanned.outcome === 'FAILED' || scanned.outcome === 'BUSY') return [
+        c.red(`✖ ${scanned.message}`)
+    ];
+    const findings = scanned.findings || [];
+    const keys = new Set(findings.map((finding)=>finding.key));
+    const below = new Map();
+    for (const finding of findings){
+        if (!finding.cause || !keys.has(finding.cause)) continue;
+        if (!below.has(finding.cause)) below.set(finding.cause, []);
+        below.get(finding.cause).push(finding);
+    }
+    for (const finding of findings){
+        if (finding.cause && keys.has(finding.cause)) continue;
+        const others = below.get(finding.key) || [];
+        lines.push(`${tone(finding.severity)(finding.severity.padEnd(8))} ${finding.title}${others.length ? c.dim(`  (closes ${others.length} more)`) : ''}`);
+        if (finding.file) lines.push(`         ${c.dim(`${reportFolder}/${finding.file}`)}`);
+    }
+    if (!findings.length) lines.push(c.green('✔ No open finding.'));
+    lines.push('');
+    const counts = SEVERITIES.filter((severity)=>scanned.counts?.[severity] > 0).map((severity)=>`${scanned.counts[severity]} ${severity.toLowerCase()}`).join(', ');
+    const took = scanned.durationMs === undefined || scanned.durationMs === null ? '' : c.dim(` · scanned in ${(0, _testrun.formatDuration)(scanned.durationMs)}`);
+    lines.push(`${c.bold(`Score ${scanned.score ?? 0} / 100${scanned.grade ? `, grade ${scanned.grade}` : ''}`)} : ${scanned.open ?? findings.length} open${counts ? ` (${counts})` : ''}, ${scanned.skipped ?? 0} skipped${took}`);
+    return lines;
 }
 
 },

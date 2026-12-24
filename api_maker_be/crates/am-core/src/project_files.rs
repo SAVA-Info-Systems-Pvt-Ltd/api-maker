@@ -912,7 +912,7 @@ fn same_yaml(mine: &[u8], theirs: &[u8]) -> bool {
 
 /// The row each item folder of the account was written from (`itemObjectIdMain` of its files), by the folder (paths
 /// from the folder).
-fn rows_of(status: &HashMap<String, Document>) -> BTreeMap<String, Bson> {
+pub(crate) fn rows_of(status: &HashMap<String, Document>) -> BTreeMap<String, Bson> {
     let mut rows = BTreeMap::new();
     for (path, status) in status {
         let Some(folder) = path.strip_prefix(&format!("{REPO}/")).and_then(item_folder) else { continue };

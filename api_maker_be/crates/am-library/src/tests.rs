@@ -167,9 +167,11 @@ fn a_function_of_the_app_is_handed_the_answer_on_a_thread_of_the_engine() {
         let _ = sender.send((id, answer.to_vec()));
     }
     let (sender, answers) = mpsc::channel::<(u64, Vec<u8>)>();
-    let context = std::ptr::from_ref(&sender).cast_mut().cast::<c_void>();
+    // Kept for good : the function can still be inside `send` when its answer is here and this test ends.
+    let sender: &'static mpsc::Sender<(u64, Vec<u8>)> = Box::leak(Box::new(sender));
+    let context = std::ptr::from_ref(sender).cast_mut().cast::<c_void>();
     let call = "db.getAll";
-    // SAFETY: bytes of this test, the function above and its context, alive until the answer came.
+    // SAFETY: bytes of this test, the function above and its context, which nothing frees.
     let sent = unsafe {
         c::am_engine_sys(u64::MAX - 1, call.as_ptr(), call.len(), b"[]".as_ptr(), 2, 0, 0, Some(done), context, 77)
     };

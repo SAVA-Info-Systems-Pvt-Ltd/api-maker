@@ -43,7 +43,11 @@ const GRANT_FIELDS: [&str; 8] = [
     "webSocketEventNames",
 ];
 /// The actions which change code : the page shows the change before it is made ([`preview`]).
-const CODE_ACTIONS: [&str; 6] = [
+const CODE_ACTIONS: [&str; 10] = [
+    "SET_ROW_ACCESS",
+    "MARK_WRITABLE_COLUMNS",
+    "SET_DATABASE_PURPOSE",
+    "SET_PUBLIC_ACCESS",
     "ADD_ROW_SCOPE_HOOK",
     "REPLACE_HOOK_CODE",
     "ADD_INTERNAL_GUARD",
@@ -204,13 +208,32 @@ struct Requested {
 async fn requested(app: &Arc<App>, user: &Arc<Document>, body: &Document) -> Outcome<Requested> {
     let finding_key = body.get("findingKey").filter(|key| is_truthy(key)).map(to_text);
     let kind = body.get("kind").filter(|kind| is_truthy(kind)).map(to_text);
-    let (Some(finding_key), Some(kind)) = (finding_key, kind) else {
+    let is_of_a_database = kind.as_deref() == Some("SET_DATABASE_PURPOSE");
+    let (finding_key, Some(kind)) = (finding_key.or_else(|| is_of_a_database.then(String::new)), kind) else {
+        return Err(Thrown::exception("Please provide the finding and the action to apply."));
+    };
+    let Some(finding_key) = finding_key else {
         return Err(Thrown::exception("Please provide the finding and the action to apply."));
     };
     let user_id = user.get_object_id("_id").map_err(|_| Thrown::exception("The account has no id."))?;
     let Some(report) = scan::get_report(app, user_id).await? else {
         return Err(Thrown::exception("Run a scan first."));
     };
+    // What a database is for is said of the database : there is no finding about it.
+    if let (true, Ok(params)) = (is_of_a_database && finding_key.is_empty(), body.get_document("params")) {
+        let database = text_of(params, "databaseName");
+        let target = doc! { "instanceName": text_of(params, "instanceName"), "databaseName": &database };
+        let finding = doc! { "key": format!("DATABASE|{database}"), "title": format!("What \"{database}\" is for"), "target": target };
+        return Ok(Requested {
+            user_id,
+            report,
+            findings: Vec::new(),
+            finding,
+            option: None,
+            params: params.clone(),
+            kind,
+        });
+    }
     let findings: Vec<Document> = report
         .get_array("findings")
         .map(|items| items.iter().filter_map(Bson::as_document).cloned().collect())
@@ -309,14 +332,7 @@ pub(super) async fn apply(
     let applied = match kind.as_str() {
         "SKIP" => action.skip(findings, &mut record).await,
         "UNSKIP" => action.unskip(findings, &mut record).await,
-        "ACTIVATE_HOOK" => action.activate_hook().await.map(Applied::Message),
-        "SET_HOOK_GROUPS" => action.set_hook_groups().await.map(Applied::Message),
-        "REQUIRE_PERSON_TOKEN" => action.require_person_token().await.map(Applied::Message),
-        "NARROW_GROUP" => action.narrow_group().await.map(Applied::Message),
-        "REVOKE_GRANT" => action.revoke_grant().await.map(Applied::Message),
-        "OPEN_PAGE" => Err("Opening a page is done by the admin panel, there is nothing to apply.".to_owned()),
-        code if CODE_ACTIONS.contains(&code) => action.change_code(code).await.map(Applied::Message),
-        other => Err(format!("Unknown action \"{other}\".")),
+        _ => action.done_everywhere(&kind, body.get_document("params").ok()).await.map(Applied::Message),
     };
     let message = match applied {
         Ok(Applied::Answer(answer)) => return Ok(answer),
@@ -532,6 +548,17 @@ fn verdict_note(analysis: &hook_analyzer::Analysis) -> &'static str {
     }
 }
 
+/// Code which holds a secret : the document it is in and where, the places of the secret in it, and what a person knows
+/// it as.
+struct Holder {
+    model: Model,
+    id: String,
+    place: Place,
+    stored: Document,
+    spans: Vec<(usize, usize)>,
+    what: String,
+}
+
 /// One action on one finding.
 struct Action<'a> {
     app: &'a Arc<App>,
@@ -549,6 +576,59 @@ impl Action<'_> {
     /// The id of the account, as the bodies of the routes carry it.
     fn account(&self) -> String {
         self.user_id.to_hex()
+    }
+
+    /// An action of a finding made, in words.
+    async fn done(&self, kind: &str) -> Done<String> {
+        match kind {
+            "ACTIVATE_HOOK" => self.activate_hook().await,
+            "SET_HOOK_GROUPS" => self.set_hook_groups().await,
+            "REQUIRE_PERSON_TOKEN" => self.require_person_token().await,
+            "NARROW_GROUP" => self.narrow_group().await,
+            "REVOKE_GRANT" => self.revoke_grant().await,
+            "SET_COLUMN_RULES" => self.set_column_rules().await,
+            "DELETE_GROUP" => self.delete_group().await,
+            "MOVE_SECRET" => self.move_secret().await,
+            "OPEN_PAGE" => Err("Opening a page is done by the admin panel, there is nothing to apply.".to_owned()),
+            code if CODE_ACTIONS.contains(&code) => self.change_code(code).await,
+            other => Err(format!("Unknown action \"{other}\".")),
+        }
+    }
+
+    /// An action made for the table of the finding, and for the same table of the other databases the finding is about
+    /// (`also` : [`super::combine`]), each with its own parameters and what the person chose (`given`).
+    async fn done_everywhere(&self, kind: &str, given: Option<&Document>) -> Done<String> {
+        let mut said = self.done(kind).await?;
+        let also = self
+            .option
+            .and_then(|option| option.get_array("also").ok())
+            .into_iter()
+            .flatten()
+            .filter_map(Bson::as_document);
+        let own = self.option.and_then(|option| option.get_document("params").ok()).cloned().unwrap_or_default();
+        for other in also {
+            let mut finding = self.finding.clone();
+            finding.insert("target", other.get_document("target").cloned().unwrap_or_default());
+            let mut params = other.get_document("params").cloned().unwrap_or_default();
+            let chosen = given.into_iter().flatten().filter(|(name, value)| own.get(*name) != Some(*value));
+            params.extend(chosen.map(|(name, value)| (name.clone(), value.clone())));
+            let there = Action {
+                app: self.app,
+                user: self.user,
+                user_id: self.user_id,
+                report: self.report,
+                finding: &finding,
+                params: &params,
+                option: self.option,
+            };
+            let database =
+                finding.get_document("target").map(|target| text_of(target, "databaseName")).unwrap_or_default();
+            match there.done(kind).await {
+                Ok(more) => said.push_str(&format!(" In \"{database}\" : {more}")),
+                Err(refused) => return Err(format!("{said} In \"{database}\" it was refused : {refused}")),
+            }
+        }
+        Ok(said)
     }
 
     /// The instance, database and collection the finding is about.
@@ -582,18 +662,21 @@ impl Action<'_> {
         let (at, by) =
             (record.get("at").cloned().unwrap_or(Bson::Null), record.get("by").cloned().unwrap_or(Bson::Null));
         let mut skipped = self.report.get_document("skipped").cloned().unwrap_or_default();
-        skipped.insert(
-            key.clone(),
-            doc! {
-                "key": &key,
-                "type": self.finding.get("type").cloned().unwrap_or(Bson::Undefined),
-                "title": self.finding.get("title").cloned().unwrap_or(Bson::Undefined),
-                "target": self.finding.get("target").cloned().unwrap_or(Bson::Undefined),
-                "reason": &reason,
-                "at": at.clone(),
-                "by": by.clone(),
-            },
-        );
+        // A finding of several databases is accepted for each of them.
+        for of in std::iter::once(key.clone()).chain(texts_of(self.finding, "alsoKeys")) {
+            skipped.insert(
+                of.clone(),
+                doc! {
+                    "key": of,
+                    "type": self.finding.get("type").cloned().unwrap_or(Bson::Undefined),
+                    "title": self.finding.get("title").cloned().unwrap_or(Bson::Undefined),
+                    "target": self.finding.get("target").cloned().unwrap_or(Bson::Undefined),
+                    "reason": &reason,
+                    "at": at.clone(),
+                    "by": by.clone(),
+                },
+            );
+        }
         let findings: Vec<Document> = findings
             .into_iter()
             .map(|mut each| {
@@ -633,10 +716,16 @@ impl Action<'_> {
 
     /// The report saved with the findings as a decision of the page left them.
     async fn decided(&self, findings: Vec<Document>, skipped: Document, record: &Document) -> Done<Applied> {
+        let mut summary = report::summary(&findings);
+        // How far the work is stays with it, as a scan tells it.
+        let history = self.report.get_array("history").map(Vec::as_slice).unwrap_or_default();
+        if let Some(progress) = super::causes::progress(history, &summary) {
+            summary.insert("progress", progress);
+        }
         let changes = doc! {
             "findings": findings.iter().cloned().map(Bson::Document).collect::<Vec<_>>(),
             "skipped": skipped,
-            "summary": report::summary(&findings),
+            "summary": summary,
         };
         let saved = self.save_with_record(changes, record).await?;
         Ok(Applied::Answer(doc! { "report": saved, "record": record.clone() }))
@@ -645,6 +734,8 @@ impl Action<'_> {
     /// What an action which changes code would change ([`CODE_ACTIONS`]).
     async fn plan(&self, kind: &str) -> Done<Planned> {
         match kind {
+            "SET_ROW_ACCESS" | "MARK_WRITABLE_COLUMNS" | "SET_DATABASE_PURPOSE" => self.plan_settings(kind).await,
+            "SET_PUBLIC_ACCESS" => self.plan_public_access().await,
             "ADD_ROW_SCOPE_HOOK" => self.plan_row_scope_hook().await,
             "REPLACE_HOOK_CODE" => self.plan_replace_hook_code().await,
             "ADD_INTERNAL_GUARD" => self.plan_internal_guard().await,
@@ -1089,40 +1180,35 @@ impl Action<'_> {
             return Err(format!("Unknown auth provider(s) : {}.", unknown.join(", ")));
         }
 
-        let settings = doc! {
-            "user": self.account(), "instanceName": &instance, "databaseName": &database, "collectionName": &collection,
-            "apiId": crate::consts::text::COLLECTION_SETTINGS,
+        let place = (instance.as_str(), database.as_str());
+        let (existing, name) = self.settings_at(place, &collection).await?;
+        // A collection without settings goes by the ones of its database : its own settings say the same.
+        let of_database = match &existing {
+            Some(_) => None,
+            None => self.settings_at(place, crate::consts::text::DATABASE_SETTINGS).await?.0,
         };
-        let existing = found(self.app, Model::InstanceApiSettings, settings).await?;
-        let name = match existing.as_ref().map(|existing| text_of(existing, "name")).filter(|name| !name.is_empty()) {
-            Some(name) => name,
-            None => {
-                let wanted = fix_templates::settings_name_of(&collection);
-                let mut name = wanted.clone();
-                let mut counter = 2;
-                while found(self.app, Model::InstanceApiSettings, doc! { "user": self.account(), "name": &name })
-                    .await?
-                    .is_some()
-                {
-                    name = format!("{wanted} {counter}");
-                    counter += 1;
-                }
-                name
-            }
-        };
-        let flag = |name: &str| existing.as_ref().is_some_and(|existing| existing.get(name).is_some_and(is_truthy));
+        let now = existing.as_ref().or(of_database.as_ref());
+        let flag = |name: &str| now.is_some_and(|now| now.get(name).is_some_and(is_truthy));
         // Settings which keep everybody out (`NO_ACCESS`) go on doing so : requiring a person never opens a collection.
         // Any other access becomes TOKEN_ACCESS, the only one which asks for the token of a person (a public collection
         // asks for no token at all).
-        let was = existing.as_ref().and_then(|existing| existing.get_str("apiAccessType").ok()).unwrap_or_default();
+        let was = now.and_then(|now| now.get_str("apiAccessType").ok()).unwrap_or_default();
         let access = if was == "NO_ACCESS" { "NO_ACCESS" } else { "TOKEN_ACCESS" };
-        let code = fix_templates::collection_settings_code(
-            &name,
-            &providers,
-            flag("enableCaching"),
-            flag("acceptOnlyEncryptedData"),
-            access,
-        );
+        // The settings which are there keep everything else they say (whose the rows are, their comments).
+        let given = existing.as_ref().map(|existing| raw_text(existing, "instanceApiSettingCode"));
+        let patched = given.filter(|code| !code.trim().is_empty()).and_then(|code| {
+            let changes = [("apiAccessType", Bson::from(access)), ("authProviders", Bson::from(providers.clone()))];
+            fix_templates::table_settings_code(&name, Some(&code), None, &changes)
+        });
+        let code = patched.unwrap_or_else(|| {
+            fix_templates::collection_settings_code(
+                &name,
+                &providers,
+                flag("enableCaching"),
+                flag("acceptOnlyEncryptedData"),
+                access,
+            )
+        });
         let listed = providers.join(", ");
         if let Some(existing) = &existing {
             model_call(
@@ -1154,6 +1240,146 @@ impl Action<'_> {
         Ok(format!(
             "Collection settings \"{name}\" created : the token of {listed} is required on every API of \"{collection}\"."
         ))
+    }
+
+    /// The settings of a table, or of a database (`DATABASE_SETTINGS`), and their name : the one they have, or a free one.
+    async fn settings_at(&self, (instance, database): (&str, &str), of: &str) -> Done<(Option<Document>, String)> {
+        use crate::consts::text::{COLLECTION_SETTINGS, DATABASE_SETTINGS};
+        let of_database = of == DATABASE_SETTINGS;
+        let filter = doc! {
+            "user": self.account(), "instanceName": instance, "databaseName": database, "collectionName": of,
+            "apiId": if of_database { DATABASE_SETTINGS } else { COLLECTION_SETTINGS },
+        };
+        let existing = found(self.app, Model::InstanceApiSettings, filter).await?;
+        if let Some(name) = existing.as_ref().map(|existing| text_of(existing, "name")).filter(|name| !name.is_empty())
+        {
+            return Ok((existing, name));
+        }
+        let wanted = fix_templates::settings_name_of(if of_database { database } else { of });
+        let mut name = wanted.clone();
+        let mut counter = 2;
+        let named = |name: &str| doc! { "user": self.account(), "name": name };
+        while found(self.app, Model::InstanceApiSettings, named(&name)).await?.is_some() {
+            name = format!("{wanted} {counter}");
+            counter += 1;
+        }
+        Ok((existing, name))
+    }
+
+    /// `SET_ROW_ACCESS`, `MARK_WRITABLE_COLUMNS`, `SET_DATABASE_PURPOSE` : what the settings of the table (or of its
+    /// database) say, written into the ones which are there, else into new ones.
+    async fn plan_settings(&self, kind: &str) -> Done<Planned> {
+        use crate::consts::text::{COLLECTION_SETTINGS, DATABASE_SETTINGS};
+        let target = self.finding.get_document("target").cloned().unwrap_or_default();
+        let (instance, database) = (text_of(&target, "instanceName"), text_of(&target, "databaseName"));
+        let of_database = kind == "SET_DATABASE_PURPOSE";
+        let of = if of_database { DATABASE_SETTINGS.to_owned() } else { self.target()?.2 };
+        if instance.is_empty() || database.is_empty() {
+            return Err("The finding names no database.".to_owned());
+        }
+        let place = (instance.as_str(), database.as_str());
+        let (existing, name) = self.settings_at(place, &of).await?;
+        let changes = fix_templates::settings_of_action(kind, self.params, existing.as_ref())?;
+        let parent = match &existing {
+            None if !of_database => self.settings_at(place, DATABASE_SETTINGS).await?.0,
+            _ => None,
+        };
+        let before = existing.as_ref().map(|existing| raw_text(existing, "instanceApiSettingCode")).unwrap_or_default();
+        let given = Some(before.as_str());
+        let what = format!(
+            "Settings \"{name}\" of {}",
+            if of_database { format!("the database \"{database}\"") } else { format!("the collection \"{of}\"") }
+        );
+        let Some(after) = fix_templates::table_settings_code(&name, given, parent.as_ref(), &changes) else {
+            return Err(format!(
+                "The code of \"{name}\" exports no object the report can write into : add {} by hand.",
+                fix_templates::said_settings(given, &changes)
+            ));
+        };
+        if after == before {
+            return Ok(Planned::Already(format!("{what} say it already.")));
+        }
+        let done = match kind {
+            "SET_ROW_ACCESS" if changes.len() > 1 => {
+                format!("{what} limit persons to their own rows, through every API.")
+            }
+            "SET_ROW_ACCESS" => format!("{what} say that everybody may read its rows."),
+            "MARK_WRITABLE_COLUMNS" => {
+                format!("{what} say that persons may write {}.", texts_of(self.params, "columns").join(", "))
+            }
+            _ => format!("{what} say what it is for : {}.", text_of(self.params, "databasePurpose")),
+        };
+        let (id, body) = match &existing {
+            Some(existing) => (Some(shown(existing, "_id")), doc! { "instanceApiSettingCode": &after }),
+            None => {
+                let body = doc! {
+                    "name": &name,
+                    "instanceName": &instance,
+                    "databaseName": &database,
+                    "collectionName": &of,
+                    "apiId": if of_database { DATABASE_SETTINGS } else { COLLECTION_SETTINGS },
+                    "instanceApiSettingCode": &after,
+                    "user": self.account(),
+                    "active": true,
+                };
+                (None, body)
+            }
+        };
+        Ok(Planned::Change(Box::new(Plan {
+            family: Family::JavaScript,
+            what,
+            before,
+            after,
+            model: Model::InstanceApiSettings,
+            read_back: id.is_some().then(|| Place::field("instanceApiSettingCode")),
+            id,
+            body,
+            analysis: None,
+            done,
+        })))
+    }
+
+    /// `SET_PUBLIC_ACCESS` : who calls a public custom API, written into its Basic Info.
+    async fn plan_public_access(&self) -> Done<Planned> {
+        let id = text_of(self.params, "customApiId");
+        if id.is_empty() {
+            return Err("The custom API is not named.".to_owned());
+        }
+        let Some(stored) = found(self.app, Model::CustomApis, doc! { "_id": &id, "user": self.account() }).await?
+        else {
+            return Err("The custom API was not found. It may have been deleted since the scan.".to_owned());
+        };
+        let changes = fix_templates::settings_of_action("SET_PUBLIC_ACCESS", self.params, Some(&stored))?;
+        let place = Place::field("functionBasicInfo");
+        let before = place::code_at(&stored, &place).unwrap_or_default();
+        let what = format!("Custom API \"{}\"", shown(&stored, "name"));
+        let Some(after) =
+            fix_templates::table_settings_code("", Some(&before), None, &changes).filter(|_| !before.trim().is_empty())
+        else {
+            return Err(format!(
+                "The Basic Info of {what} exports no object the report can write into : add {} by hand.",
+                fix_templates::said_settings(Some(&before), &changes)
+            ));
+        };
+        if after == before {
+            return Ok(Planned::Already(format!("{what} says it already.")));
+        }
+        let done = format!("{what} says who calls it (check: '{}').", text_of(self.params, "check"));
+        // Saved whole, as the panel saves it.
+        let mut body = stored;
+        body.insert("functionBasicInfo", &after);
+        Ok(Planned::Change(Box::new(Plan {
+            family: Family::JavaScript,
+            what,
+            before,
+            after,
+            model: Model::CustomApis,
+            id: Some(id),
+            body,
+            read_back: Some(place),
+            analysis: None,
+            done,
+        })))
     }
 
     /// `ADD_TOKEN_FIELD` : a column of the table of the persons goes into the `select` of a DB token provider, by a
@@ -1292,6 +1518,251 @@ impl Action<'_> {
         grants.insert(field, kept);
         change_group(self.app, &group, doc! { "queryParams": grants }).await?;
         Ok(format!("{removed} grant(s) revoked from group \"{name}\" : {listed}."))
+    }
+
+    /// `SET_COLUMN_RULES` : the users of a group read the columns of a table and do not write them (`allowWrite`). A group
+    /// without rules for the table gets one for each of its columns, as what it does not list is closed.
+    async fn set_column_rules(&self) -> Done<String> {
+        let (instance, database, collection) = self.target()?;
+        let columns = texts_of(self.params, "columns");
+        if columns.is_empty() {
+            return Err("Please choose the columns which are only read.".to_owned());
+        }
+        let group = self.group().await?;
+        let name = shown(&group, "name");
+        let of_table = doc! {
+            "user": self.account(), "instanceName": &instance, "databaseName": &database, "collectionName": &collection,
+        };
+        let Some(schema) = found(self.app, Model::Schemas, of_table).await? else {
+            return Err(format!(
+                "\"{collection}\" has no schema : the rules of the columns count for the APIs which follow one."
+            ));
+        };
+        let paths = crate::instance::column_paths(&schema);
+        let mut fields = group.get_document("fields").cloned().unwrap_or_default();
+        let of_schema = [&instance, &database, &collection]
+            .into_iter()
+            .try_fold(&fields, |fields, name| fields.get_document(name).ok());
+        let rules = fix_templates::column_rules(of_schema, &paths, &columns);
+        let table = document_at(document_at(&mut fields, &instance), &database);
+        table.insert(collection.clone(), rules.clone());
+        // The panel shows the columns a group lists by their ids.
+        let mut grants = grants_of(&group);
+        for path in rules.keys() {
+            grant(&mut grants, "fields", &format!("{instance}:{database}:{collection}:{path}"));
+        }
+        // The writes which ask for no rules of columns go from the group : of this table only.
+        let table = format!("{instance}:{database}:{collection}:");
+        let revokes: Vec<String> =
+            texts_of(self.params, "revokes").into_iter().filter(|value| value.starts_with(&table)).collect();
+        if let Ok(apis) = grants.get_array_mut("supportedApiNames") {
+            apis.retain(|api| !api.as_str().is_some_and(|api| revokes.iter().any(|value| value == api)));
+        }
+        let mut flags = group.get_document("apisRegex").cloned().unwrap_or_default();
+        flags.insert("allFields", false);
+        change_group(self.app, &group, doc! { "fields": fields, "apisRegex": flags, "queryParams": grants }).await?;
+        let taken = if revokes.is_empty() {
+            String::new()
+        } else {
+            format!(", and lost {} APIs which follow no schema", revokes.len())
+        };
+        Ok(format!("Group \"{name}\" only reads {} of \"{collection}\"{taken}.", columns.join(", ")))
+    }
+
+    /// `MOVE_SECRET` : a secret which is written in the code is kept once in the default secret of the account, and every
+    /// place reads it from there. Where the code can not ask for it (a constant outside `main`), it is said.
+    async fn move_secret(&self) -> Done<String> {
+        let places: Vec<Document> =
+            self.params.get_array("places").into_iter().flatten().filter_map(Bson::as_document).cloned().collect();
+        if places.is_empty() {
+            return Err("The places which hold the secret are not named.".to_owned());
+        }
+        let wanted = text_of(self.params, "secretKey");
+        let Some((parent, name)) = wanted.rsplit_once('.').filter(|(parent, name)| {
+            let is_word = |word: &str| {
+                word.starts_with(char::is_alphabetic)
+                    && word.chars().all(|letter| letter.is_alphanumeric() || letter == '_')
+            };
+            is_word(name) && parent.split('.').all(is_word)
+        }) else {
+            return Err("Please name the key the secret is kept under, like common.apiToken.".to_owned());
+        };
+        let changed = "The code changed since the scan. Run a scan and try again.";
+        // Every place is read before anything is written : the same value everywhere, where the scan found it.
+        let mut value: Option<String> = None;
+        let mut holders: Vec<Holder> = Vec::new();
+        for at in &places {
+            let collection = text_of(at, "codeCollection");
+            let model =
+                CODE_COLLECTIONS.contains(&collection.as_str()).then(|| Model::of_collection(&collection)).flatten();
+            let (Some(model), Some(place)) = (model, at.get_document("codePlace").ok().and_then(Place::of)) else {
+                return Err("The code which holds the secret is not named.".to_owned());
+            };
+            let (id, Some(start), Some(end)) = (text_of(at, "codeDocId"), offset_of(at, "start"), offset_of(at, "end"))
+            else {
+                return Err("The place of the secret is not named.".to_owned());
+            };
+            let Some(stored) = found(self.app, model, doc! { "_id": &id, "user": self.account() }).await? else {
+                return Err(
+                    "Code which held the secret was deleted since the scan. Run a scan and try again.".to_owned()
+                );
+            };
+            let code = place::code_at(&stored, &place).unwrap_or_default();
+            if am_crypto::hash::sha1_hex(code.as_bytes()) != text_of(at, "codeHash") {
+                return Err(changed.to_owned());
+            }
+            let family = family_named(&place::language_at(&stored, &place))?;
+            let literal =
+                lexer::lex(&code, family).tokens.into_iter().find(|token| token.start == start && token.end == end);
+            let Some(literal) = literal.filter(lexer::Token::is_literal) else { return Err(changed.to_owned()) };
+            if value.get_or_insert_with(|| literal.value.clone()) != &literal.value {
+                return Err("The places do not hold the same secret any more. Run a scan and try again.".to_owned());
+            }
+            let is_same = |known: &&mut Holder| known.model == model && known.id == id && known.place == place;
+            match holders.iter_mut().find(is_same) {
+                Some(known) => known.spans.push((start, end)),
+                None => {
+                    let (spans, what) = (vec![(start, end)], text_of(at, "what"));
+                    holders.push(Holder { model, id, place, stored, spans, what });
+                }
+            }
+        }
+        let value = value.unwrap_or_default();
+        let key = self.keep_secret(&parent.split('.').collect::<Vec<_>>(), name, &value).await?;
+
+        let (mut moved, mut left): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        for Holder { model, id, place, stored, mut spans, what } in holders {
+            let before = place::code_at(&stored, &place).unwrap_or_default();
+            let family = family_named(&place::language_at(&stored, &place))?;
+            // From the end : a change moves only what comes after it.
+            spans.sort_unstable_by(|a, b| b.cmp(a));
+            let mut after = before.clone();
+            let mut is_whole = true;
+            for (start, end) in spans {
+                match place::replaced(&after, start, end, &fix_templates::secret_lookup(family, &key)) {
+                    Some(changed) if patch::can_ask_there(&before, family, start) => after = changed,
+                    _ => is_whole = false,
+                }
+            }
+            if after != before {
+                let mut document = stored.clone();
+                if !place::set_code_at(&mut document, &place, &after) {
+                    return Err(changed.to_owned());
+                }
+                model_call(self.app, model, Operation::Change, Some(id), body_for(model, &place, document))
+                    .await
+                    .map_err(|refused| {
+                        format!("The secret is kept as {key}, and {what} could not be changed : {refused}")
+                    })?;
+            }
+            (if is_whole { &mut moved } else { &mut left }).push(what);
+        }
+        let mut said = format!("The secret is kept as {key} in the default secret");
+        if !moved.is_empty() {
+            said.push_str(&format!(
+                ", and {} read{} it from there",
+                moved.join(", "),
+                if moved.len() == 1 { "s" } else { "" }
+            ));
+        }
+        said.push('.');
+        if !left.is_empty() {
+            said.push_str(&format!(
+                " Change {} by hand : the code has to ask for it inside main ({}).",
+                left.join(", "),
+                fix_templates::secret_lookup(Family::JavaScript, &key)
+            ));
+        }
+        said.push_str(" Now change the secret itself : the old value has been in the code.");
+        Ok(said)
+    }
+
+    /// Keeps a value in the default secret of the account, below `parent`, under `name` or the next free name after it. Gives
+    /// its path. A key which has the value already is the one.
+    async fn keep_secret(&self, parent: &[&str], name: &str, value: &str) -> Done<String> {
+        let filter = doc! { "user": self.account(), "isDefault": true, "active": true };
+        let Some(secret) = found(self.app, Model::Secrets, filter).await? else {
+            return Err("The account has no default secret : make one on the Secrets page first.".to_owned());
+        };
+        let key = &self.app.settings.am.pass_db_encrypt_decrypt;
+        let read = |field: &str| am_crypto::fixed_iv::decrypt(&text_of(&secret, field), key).unwrap_or_default();
+        let keys = am_value::json5::parse(&read("keys")).unwrap_or(Bson::Null);
+        let code = read("keysCode");
+        for counter in 1..100 {
+            let name = if counter == 1 { name.to_owned() } else { format!("{name}{counter}") };
+            let path = format!("{}.{name}", parent.join("."));
+            match am_value::js::value::get_path(&keys, &path) {
+                Some(Bson::String(known)) if known == value => return Ok(path),
+                Some(known) if !matches!(known, Bson::Undefined) => continue,
+                _ => {}
+            }
+            let Some(changed) = patch::with_key(&code, parent, &name, &patch::literal(&Bson::from(value), 0)) else {
+                continue;
+            };
+            let body = doc! {
+                "user": self.account(),
+                "keysCode": crate::local_run::for_transfer(self.app, &changed).map_err(said)?,
+            };
+            model_call(self.app, Model::Secrets, Operation::Change, Some(shown(&secret, "_id")), body).await?;
+            return Ok(path);
+        }
+        Err(format!(
+            "The code of the default secret has no object \"{}\" the report can write into : add the key on the Secrets page.",
+            parent.join(".")
+        ))
+    }
+
+    /// `DELETE_GROUP` : a group nobody has goes. Whoever got it since the scan keeps it : nothing is deleted then.
+    async fn delete_group(&self) -> Done<String> {
+        let group = self.group().await?;
+        let name = shown(&group, "name");
+        let all = doc! { "user": self.account() };
+        let read = |model| generic::find(self.app, model, &all, None, None, None, None);
+        let api_users = read(Model::ApiUsers).await.map_err(said)?;
+        let is_active = |user: &&Document| !matches!(user.get("active"), Some(Bson::Boolean(false)));
+        let users: Vec<String> = api_users
+            .iter()
+            .filter(is_active)
+            .filter(|user| texts_of(user, "groupNames").contains(&name))
+            .map(|user| shown(user, "username"))
+            .collect();
+        if !users.is_empty() {
+            return Err(format!(
+                "The API user {} is in the group \"{name}\" now : it was not deleted.",
+                users.join(", ")
+            ));
+        }
+        let providers = read(Model::TokenGenerators).await.map_err(said)?;
+        let am = crate::request::Common::of_account(Arc::clone(self.user));
+        let mut warnings = Vec::new();
+        let asked = (providers.as_slice(), std::slice::from_ref(&group), api_users.as_slice());
+        match scan::groups_of_persons(self.app, &am, asked, true, &mut warnings).await {
+            Some(of_persons) if of_persons.contains(&name) => {
+                return Err(format!("A person has the group \"{name}\" now : it was not deleted."));
+            }
+            Some(_) => {}
+            None => {
+                return Err(format!(
+                    "Whether a person has the group could not be read, it was not deleted. {}",
+                    warnings.join(" ")
+                )
+                .trim_end()
+                .to_owned());
+            }
+        }
+        model_call(self.app, Model::Groups, Operation::Remove, Some(shown(&group, "_id")), Document::new()).await?;
+        Ok(format!("Group \"{name}\" is deleted : nobody had it."))
+    }
+}
+
+/// The document below a name, made when there is none.
+fn document_at<'d>(document: &'d mut Document, name: &str) -> &'d mut Document {
+    if !matches!(document.get(name), Some(Bson::Document(_))) {
+        document.insert(name, Document::new());
+    }
+    match document.get_mut(name) {
+        Some(Bson::Document(below)) => below,
+        _ => unreachable!("a document was put there"),
     }
 }
 
@@ -1775,6 +2246,121 @@ mod tests {
         crate::testing::drop_database(&app).await;
     }
 
+    /// One secret in the code of a custom API and of a utility class, and in a saved request of the API testing page : one
+    /// group with two places, which says where else it is. The button keeps it once in the default secret, changes the code
+    /// which can ask for it, and says what is left to do by hand.
+    #[tokio::test]
+    async fn a_secret_in_several_places_moves_to_one_key() {
+        const SECRET: &str = "tok_live_9f8e7d6c5b4a3210";
+        let Some((app, _root)) = crate::testing::installation("security_actions_secret").await else { return };
+        let person = crate::testing::person(&app, "ADMIN", "owner@shop.io", "secret-1").await;
+        let account = person.get_str("_id").expect("an id").to_owned();
+        let user_id = bson::oid::ObjectId::parse_str(&account).expect("an id");
+        let kept = |name: &str| app.meta.database().collection::<Document>(name);
+        let user = Arc::new(
+            kept(collection::USERS).find_one(doc! { "_id": user_id }).await.expect("read").expect("the person"),
+        );
+        // The default secret has a key of that name with another value.
+        let keys = "const secret = {\n    common: {\n        apiToken: 'another one', // of the shop\n    },\n};\nmodule.exports = secret;";
+        let secret = doc! { "user": &account, "name": "Default", "isDefault": true, "active": true, "keysCode": crate::local_run::for_transfer(&app, keys).expect("encrypted") };
+        model_call(&app, Model::Secrets, Operation::Create, None, secret).await.expect("the default secret");
+        let info = |name: &str| {
+            format!(
+                "import * as T from 'types';\n\nlet customApi: T.ICustomApiSettingsTypes = {{\n    name: '{name}',\n    requestMethod: T.ERequestMethod.POST,\n    path: '/{name}',\n}};\nmodule.exports = customApi;"
+            )
+        };
+        let code = format!(
+            "import * as T from 'types';\n\nasync function main(g: T.IAMGlobal) {{\n    const apiToken = '{SECRET}';\n    return g.sys.system.callExternalApi({{ url: 'https://partner.example/orders', headers: {{ authorization: `Bearer ${{apiToken}}` }} }});\n}}\nmodule.exports = main;"
+        );
+        let api = doc! { "name": "orders", "functionBasicInfo": info("orders"), "functionCode": &code, "codeLanguage": "typescript", "user": &account, "active": true };
+        model_call(&app, Model::CustomApis, Operation::Create, None, api).await.expect("the custom API");
+        let class = format!(
+            "const PARTNER_TOKEN = '{SECRET}';\n\nexport default class Partner {{\n    static header() {{ return {{ authorization: `Bearer ${{PARTNER_TOKEN}}` }}; }}\n}}"
+        );
+        let class = doc! { "name": "Partner", "folderPath": "/", "utilityClassCode": &class, "versions": [{ "name": "Original", "version": "-1", "isActive": true, "apiCodeStr": &class }], "codeLanguage": "typescript", "user": &account, "active": true };
+        model_call(&app, Model::UtilityClasses, Operation::Create, None, class).await.expect("the class");
+        let state =
+            doc! { "user": user_id, "name": "Call the partner", "code": format!("Bearer {SECRET}"), "active": true };
+        kept(Model::AmApiTestingStates.spec().collection).insert_one(state).await.expect("kept");
+
+        let report = scan::scan(&app, &user, "tester", None, Vec::new(), &doc! {}).await.expect("a scan").report;
+        let of_the_secret = |report: &Document| -> Vec<Document> {
+            let findings = report.get_array("findings").expect("findings").iter().filter_map(Bson::as_document);
+            findings
+                .filter(|finding| {
+                    finding.get_str("type").ok() == Some("CODE_HARDCODED_SECRET")
+                        && finding.get_str("status").ok() == Some("OPEN")
+                })
+                .cloned()
+                .collect()
+        };
+        let found = of_the_secret(&report);
+        assert_eq!(found.len(), 2, "{found:?}");
+        let says = |report: &Document| {
+            let findings = report.get_array("findings").expect("findings").iter().filter_map(Bson::as_document);
+            let says = findings.filter(|finding| am_value::json::document_to_string(finding).contains(SECRET));
+            says.map(ToString::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(says(&report), Vec::<String>::new(), "the report never says the secret");
+        assert!(!am_value::json::document_to_string(&report).contains(SECRET), "nor does the rest of it");
+        let line = |finding: &Document, label: &str| {
+            let evidence = finding.get_array("evidence").expect("evidence").iter().filter_map(Bson::as_document);
+            let line = evidence.into_iter().find(|line| line.get_str("label").ok() == Some(label)).cloned();
+            line.and_then(|line| line.get_str("value").ok().map(str::to_owned)).unwrap_or_default()
+        };
+        for finding in &found {
+            assert_eq!(
+                line(finding, "The same secret in"),
+                "2 places : Custom API \"orders\", line 4 ; Utility class \"Partner\", line 1"
+            );
+            assert_eq!(line(finding, "Also written in"), "API testing states \"Call the partner\"");
+        }
+        assert_eq!(
+            found[1].get_document("cause").and_then(|cause| cause.get_str("key")).ok(),
+            found[0].get_str("key").ok()
+        );
+
+        let asked = doc! { "findingKey": shown(&found[0], "key"), "kind": "MOVE_SECRET" };
+        let answer = apply(&app, &user, "tester", &asked).await.expect("applied");
+        let record = answer.get_document("record").expect("a record");
+        assert_eq!(record.get_bool("success").ok(), Some(true), "{record}");
+        assert_eq!(
+            record.get_str("message").ok(),
+            Some(
+                "The secret is kept as common.apiToken2 in the default secret, and Custom API \"orders\" reads it from there. Change Utility class \"Partner\" by hand : the code has to ask for it inside main (await g.sys.system.getSecret('common.apiToken2')). Now change the secret itself : the old value has been in the code."
+            )
+        );
+        assert!(!am_value::json::document_to_string(record).contains(SECRET));
+        let stored =
+            kept(collection::CUSTOM_APIS).find_one(doc! { "name": "orders" }).await.expect("read").expect("the API");
+        assert_eq!(
+            stored.get_str("functionCode").ok(),
+            Some(code.replace(&format!("'{SECRET}'"), "await g.sys.system.getSecret('common.apiToken2')").as_str())
+        );
+        let secret =
+            kept(collection::SECRETS).find_one(doc! { "user": user_id }).await.expect("read").expect("the secret");
+        let read = |field: &str| {
+            am_crypto::fixed_iv::decrypt(secret.get_str(field).expect("kept"), &app.settings.am.pass_db_encrypt_decrypt)
+                .expect("read")
+        };
+        assert!(read("keysCode").contains("apiToken: 'another one', // of the shop"), "{}", read("keysCode"));
+        let keys = am_value::json5::parse(&read("keys")).expect("the keys");
+        assert_eq!(am_value::js::value::get_path(&keys, "common.apiToken2"), Some(&Bson::from(SECRET)));
+        assert_eq!(am_value::js::value::get_path(&keys, "common.apiToken"), Some(&Bson::from("another one")));
+        // One place is left, and the scan after it says so. Moved once more, the key which has the value is taken.
+        let left = of_the_secret(answer.get_document("report").expect("the report"));
+        assert_eq!(left.len(), 1, "{left:?}");
+        let asked = doc! { "findingKey": shown(&left[0], "key"), "kind": "MOVE_SECRET", "params": { "secretKey": "common.apiToken2" } };
+        let answer = apply(&app, &user, "tester", &asked).await.expect("applied");
+        let message =
+            answer.get_document("record").and_then(|record| record.get_str("message")).expect("a message").to_owned();
+        assert!(
+            message.starts_with("The secret is kept as common.apiToken2 in the default secret. Change Utility class"),
+            "{message}"
+        );
+        crate::testing::drop_database(&app).await;
+    }
+
     /// The fixes which change a group, a hook or the settings of a system API, applied as the page applies them, on a
     /// real MongoDB (`AM_TEST_MONGODB` and `AM_TEST_REDIS`) : a group switched off still grants, so the report finds
     /// it ; its sensitive system APIs are revoked, a broad flag is turned off, another is frozen to the grants it
@@ -1807,6 +2393,10 @@ mod tests {
             },
         };
         model_call(&app, Model::Groups, Operation::Create, None, group).await.expect("the group is saved");
+        // Somebody has it : a group of nobody is one finding, whatever it would open.
+        let api_user =
+            doc! { "user": user_id, "active": true, "name": "shop", "username": "shop", "groupNames": ["shop_app"] };
+        kept(collection::API_USERS).insert_one(api_user).await.expect("kept");
         let stored_group = || async {
             kept(collection::GROUPS).find_one(doc! { "name": "shop_app" }).await.expect("read").expect("the group")
         };

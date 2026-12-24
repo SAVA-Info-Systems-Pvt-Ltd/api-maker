@@ -24,6 +24,7 @@ use futures_util::future::BoxFuture;
 
 use super::catalog::{self, Catalog, SqlField};
 use super::columns::{self, Columns, Holds, Remembered};
+use super::index_condition::{Values, quoted_text};
 use super::indexes::{self, Index, Wanted};
 use super::mongo::encode_password;
 use super::mysql_places::{Databases, Goes, Going};
@@ -377,7 +378,42 @@ impl Catalog for MySql {
     fn make_index<'a>(&'a self, app: &'a App, am: &'a AmData, request: &'a Document) -> BoxFuture<'a, Outcome<Bson>> {
         Box::pin(async move {
             let pool = self.pool(app, am).await?;
-            Ok(header_of(&write(&pool, &create_statement(request)?).await?))
+            let statement = create_statement(request)?;
+            let Some(condition) = indexes::condition_of_request(request)? else {
+                return Ok(header_of(&write(&pool, &statement).await?));
+            };
+            // The condition is a part more of the key : a value where it holds, nothing where it does not, and two rows with
+            // nothing in their key are not the same. MySQL 8 takes it as an expression.
+            if self.kind.name != MARIADB.name {
+                match write(&pool, &statement).await {
+                    Err(Thrown::Exception(exception))
+                        if NO_EXPRESSIONS.contains(&exception.fields.get_i32("errno").unwrap_or(0)) => {}
+                    made => return Ok(header_of(&made?)),
+                }
+            }
+            // MariaDB, TiDB and MySQL 5.7 take it as a column which is worked out ; MariaDB keeps it out of `SELECT *`.
+            let [table, column] = [
+                format!(
+                    "{}.{}",
+                    ticked(request.get_str("databaseNameEnv").unwrap_or_default()),
+                    ticked(request.get_str("collectionName").unwrap_or_default())
+                ),
+                ticked(&column_of_condition(request.get_str("name").unwrap_or_default())),
+            ];
+            let hidden = if self.kind.name == MARIADB.name { " INVISIBLE" } else { "" };
+            let add = format!(
+                "ALTER TABLE {table} ADD COLUMN {column} TINYINT GENERATED ALWAYS AS (CASE WHEN {} THEN 1 END) VIRTUAL{hidden};",
+                condition.sql(ticked, VALUES_OF_A_CONDITION)
+            );
+            write(&pool, &add).await?;
+            match write(&pool, &statement_with(request, &column)?).await {
+                Ok(made) => Ok(header_of(&made)),
+                Err(thrown) => {
+                    // The rows there are have a value twice : nothing is left of it.
+                    let _ = write(&pool, &format!("ALTER TABLE {table} DROP COLUMN {column};")).await;
+                    Err(thrown)
+                }
+            }
         })
     }
 
@@ -391,9 +427,27 @@ impl Catalog for MySql {
     ) -> BoxFuture<'a, Outcome<Bson>> {
         Box::pin(async move {
             let pool = self.pool(app, am).await?;
+            // The column of its condition goes with it ([`column_of_condition`]).
+            let column = column_of_condition(name);
+            let listed = rows(&pool, &format!("SHOW INDEX FROM {}.{};", ticked(database), ticked(table))).await?;
+            let has_it = listed
+                .iter()
+                .any(|row| catalog::text(row, "Key_name") == name && catalog::text(row, "Column_name") == column);
             let statement = format!("DROP INDEX {} ON {}.{};", ticked(name), ticked(database), ticked(table));
-            Ok(header_of(&write(&pool, &statement).await?))
+            let dropped = write(&pool, &statement).await?;
+            if has_it {
+                write(
+                    &pool,
+                    &format!("ALTER TABLE {}.{} DROP COLUMN {};", ticked(database), ticked(table), ticked(&column)),
+                )
+                .await?;
+            }
+            Ok(header_of(&dropped))
         })
+    }
+
+    fn keeps_part_of_the_rows(&self) -> bool {
+        false
     }
 
     fn longest_index_name(&self) -> usize {
@@ -662,12 +716,33 @@ fn indexes_of(mut listed: Vec<Bson>) -> Vec<Index> {
 ///
 /// The names of the request stand between backticks. Its words of SQL (the order of a field, the kind of the index,
 /// the way it is kept) are written when they are words there are, and refused otherwise : they went into the
-/// statement as the request wrote them.
+/// statement as the request wrote them. The condition of the index is a part of its key, as an expression.
 ///
 /// # Errors
 ///
 /// A word of the request which is none of the words of an index.
 fn create_statement(request: &Document) -> Outcome<String> {
+    let condition = indexes::condition_of_request(request)?;
+    let part =
+        condition.map(|condition| format!("((CASE WHEN {} THEN 1 END))", condition.sql(ticked, VALUES_OF_A_CONDITION)));
+    statement_with(request, &part.unwrap_or_default())
+}
+
+/// What MySQL answers an index on an expression with when it knows none : a syntax error (before 8.0.13), what TiDB says of
+/// one it does not take.
+const NO_EXPRESSIONS: [i32; 3] = [1064, 1235, 8200];
+
+/// How a condition of an index is written : a backslash in a text is one.
+const VALUES_OF_A_CONDITION: Values =
+    Values { text: |text| quoted_text(&text.replace('\\', "\\\\")), flags: ["TRUE", "FALSE"] };
+
+/// The column which holds whether the condition of an index holds, where an index takes no expression.
+fn column_of_condition(index: &str) -> String {
+    format!("am_if_{}", indexes::hash(index))
+}
+
+/// [`create_statement`], with a part more of the key after the fields of the request.
+fn statement_with(request: &Document, part: &str) -> Outcome<String> {
     let text = |name: &str| request.get_str(name).unwrap_or_default();
     let mut fields: Vec<String> = Vec::new();
     for field in request.get_array("fields").into_iter().flatten().filter_map(Bson::as_document) {
@@ -676,6 +751,9 @@ fn create_statement(request: &Document) -> Outcome<String> {
             Some(order) => format!("{name} {order}"),
             None => name,
         });
+    }
+    if !part.is_empty() {
+        fields.push(part.to_owned());
     }
     let mut parts = vec![
         "ALTER TABLE".to_owned(),
@@ -809,6 +887,22 @@ impl SqlDriver for MySql {
 
     fn json_columns<'a>(&'a self, app: &'a App, am: &'a AmData) -> BoxFuture<'a, Outcome<Vec<String>>> {
         Box::pin(async move { Ok(columns::json_of(&*self.columns_of(app, am).await?)) })
+    }
+
+    fn json_texts<'a>(
+        &'a self,
+        app: &'a App,
+        am: &'a AmData,
+        columns: Vec<String>,
+    ) -> BoxFuture<'a, Outcome<Vec<String>>> {
+        Box::pin(async move {
+            // JSON of MariaDB is a `LONGTEXT`, whatever its catalog says of it.
+            if self.kind.name == MARIADB.name {
+                return Ok(columns);
+            }
+            let read = self.json_columns(app, am).await?;
+            Ok(columns.into_iter().filter(|column| !read.contains(column)).collect())
+        })
     }
 
     fn adapt<'a>(&'a self, app: &'a App, am: &'a AmData, rows: Vec<&'a mut Document>) -> BoxFuture<'a, Outcome<()>> {
@@ -2268,6 +2362,7 @@ mod tests {
             unique,
             kind: kind.to_owned(),
             method: method.to_owned(),
+            condition: None,
         };
         assert_eq!(engine.index_kind(&wanted(false, "", ""), &mut request), Ok(()));
         assert_eq!(
@@ -2290,6 +2385,23 @@ mod tests {
             engine.index_kind(&wanted(false, "", "skip"), &mut other),
             Err("Index method 'skip' is not one of BTREE, HASH, RTREE.".to_owned())
         );
+        // A unique index of some rows : a part more of its key, an expression where the server takes one, else a column.
+        request.insert("where", doc! { "status": r"a\b" });
+        assert_eq!(
+            create_statement(&request).ok().as_deref(),
+            Some(
+                r"ALTER TABLE `inventory`.`orders` ADD  UNIQUE INDEX `ix_one`(`status` ASC,`at` DESC,((CASE WHEN `status` = 'a\\b' THEN 1 END))) USING BTREE;"
+            )
+        );
+        let column = column_of_condition("ix_one");
+        assert!(column.starts_with("am_if_") && column != column_of_condition("ix_two"), "{column}");
+        assert_eq!(
+            statement_with(&request, &ticked(&column)).ok(),
+            Some(format!(
+                "ALTER TABLE `inventory`.`orders` ADD  UNIQUE INDEX `ix_one`(`status` ASC,`at` DESC,`{column}`) USING BTREE;"
+            ))
+        );
+        assert!(!engine.keeps_part_of_the_rows());
         assert_eq!(ticked("a`b"), "`a``b`");
     }
 

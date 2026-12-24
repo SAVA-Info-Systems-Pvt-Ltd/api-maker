@@ -106,6 +106,12 @@ pub trait Catalog: Send + Sync {
     /// When the definition names a kind this database does not have, in words for the caller.
     fn index_kind(&self, wanted: &Wanted, request: &mut Document) -> Result<(), String>;
 
+    /// Whether an index which is not unique can hold a part of the rows of its table (`where`) : not in the databases which
+    /// keep the condition as a part of the key.
+    fn keeps_part_of_the_rows(&self) -> bool {
+        true
+    }
+
     /// Why a plain index can not hold a column of this database, when it can not. The primary key is refused
     /// before this is asked.
     fn unindexable(&self, column: &Column) -> Option<String>;
@@ -463,6 +469,12 @@ pub fn counts_characters(db_type: &str) -> bool {
     let other = matches!(base, "binary" | "varbinary" | "tinyblob" | "blob" | "mediumblob" | "longblob" | "json")
         || base.starts_with("interval");
     !other
+}
+
+/// Whether a type is the one a database keeps JSON in (`json`, `jsonb`) : free data of a schema (`EType.json`).
+#[must_use]
+pub fn is_json(db_type: &str) -> bool {
+    ["json", "jsonb"].iter().any(|name| db_type.trim().eq_ignore_ascii_case(name))
 }
 
 /// Whether a type is the one of vectors (`VECTOR` of MySQL 9, MariaDB 11.7) : a list of numbers.

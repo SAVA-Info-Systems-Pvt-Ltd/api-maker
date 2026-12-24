@@ -445,6 +445,7 @@ fn value_of_type(
         Some("objectId") => Bson::ObjectId(ObjectId::new()),
         Some("date") => faker_value(&["date"], &lower, validations, generator, Wanted::Date)?,
         Some("file" | "files") => Bson::Null,
+        Some("json") => Bson::Document(doc! { "color": "red", "sizes": [1, 2] }),
         _ => Bson::Undefined,
     })
 }

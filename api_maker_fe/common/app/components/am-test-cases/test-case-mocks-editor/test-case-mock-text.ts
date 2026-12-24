@@ -416,7 +416,7 @@ export function codeMockText(methodName: string, conditions: IMockValue[], answe
 
 /** A g.sys call a test case can mock. */
 export interface IMockMethod {
-    id: EAPIId;
+    id: EAPIId | string;
     /** g.sys.db.getAll */
     name: string;
     /** db.getAll : the name a test uses (`method: 'db.getAll'`), and the one the list shows. */
@@ -438,7 +438,7 @@ export interface IMockMethodGroup {
     items: IMockMethod[];
 }
 
-const STREAMS = [EAPIId.SCHEMA_GET_ALL_STREAM, EAPIId.SCHEMA_POST_QUERY_STREAM, EAPIId.GEN_GET_ALL_STREAM, EAPIId.GEN_POST_QUERY_STREAM];
+const STREAMS: string[] = [EAPIId.SCHEMA_GET_ALL_STREAM, EAPIId.SCHEMA_POST_QUERY_STREAM, EAPIId.GEN_GET_ALL_STREAM, EAPIId.GEN_POST_QUERY_STREAM];
 
 /** The calls whose `args` are not `[query, getFullResponse]` (database) or `[data, getFullResponse]` (system), see SysGlobal. */
 const ARGS: { [id: string]: string[] } = {
@@ -454,6 +454,7 @@ const ARGS: { [id: string]: string[] } = {
     [EAPIId.RESET_REDIS_CACHE_DB]: ['params', 'getFullResponse'],
     [EAPIId.RESET_REDIS_CACHE_CUSTOM_APIS]: ['name', 'getFullResponse'],
     [EAPIId.RESET_REDIS_CACHE_SYSTEM_APIS]: ['name', 'getFullResponse'],
+    RELEASE_LOCK: ['token', 'getFullResponse'],
 };
 
 const ROWS = '[\n    { "_id": 1, "name": "First" },\n    { "_id": 2, "name": "Second" }\n]';
@@ -474,6 +475,9 @@ ANSWERS[EAPIId.ENCRYPT_DATA] = ['the encrypted text', '"encrypted-text"'];
 ANSWERS[EAPIId.DECRYPT_DATA] = ['the data which was encrypted', '{ "card": "4242" }'];
 ANSWERS[EAPIId.GET_SECRET] = ['the value of the secret', '"sk_test_123"'];
 ANSWERS[EAPIId.GET_REDIS_KEY] = ['the cached value', '{ "theme": "dark" }'];
+ANSWERS.VERIFY_SIGNATURE = ['true when the signature is right', 'true'];
+ANSWERS.GET_LOCK = ['the lock : acquired says whether it was taken', '{ "acquired": true, "name": "invoice-7", "token": "token-1" }'];
+ANSWERS.RELEASE_LOCK = ['true when the lock was held until now', 'true'];
 
 /** The areas of the picker, in the order it lists them. A call belongs to the area with the longest prefix of its name. */
 const GROUPS: { prefix: string; label: string; icon: string }[] = [

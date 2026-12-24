@@ -212,6 +212,10 @@ async fn model_data_change(app: &Arc<App>, call: &mut Call) -> Result<(), Thrown
     let has_super_key = matches!(body.get("validations"), Some(Bson::Array(validations))
         if validations.iter().any(|validation| validation.as_document().and_then(|validation| validation.get("type")).is_some_and(|kind| strict_equals(kind, &Bson::String("SUPER_KEY".to_owned())))));
     calculated.insert("hasSuperKey", has_super_key);
+    let json = crate::instance::json_columns(&properties);
+    if !json.is_empty() {
+        calculated.insert("jsonColumns", json);
+    }
     body.insert("calculated", calculated);
     // New fields of a test : `_.set(body.properties, path, value)`.
     if let Some(Bson::Array(overrides)) = body.get("overrides").cloned()

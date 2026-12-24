@@ -257,11 +257,24 @@ impl Writer<'_> {
         let mut package = doc! {
             "name": "am-migration",
             "___gitFramework": "1.0.0",
-            "scripts": { "start": "node localClient.js", "test": "node localClient.js test" },
+            // `npm run check` : the types of the whole project, without the server. The compiler is one of the packages
+            // below : `npx tsc` in a project without it installs another package of that name.
+            "scripts": {
+                "start": "node localClient.js",
+                "test": "node localClient.js test",
+                "security": "node localClient.js security",
+                "check": "tsc --noEmit -p tsconfig.json",
+            },
             "dependencies": dependencies,
         };
-        let (types, version) = NODE_TYPES;
-        package.insert("devDependencies", doc! { types: version });
+        let mut tools = Document::new();
+        for (name, version) in [NODE_TYPES, TYPESCRIPT] {
+            // An account which has the package for its code has one version of it.
+            if !package.get_document("dependencies").is_ok_and(|packages| packages.contains_key(name)) {
+                tools.insert(name, version);
+            }
+        }
+        package.insert("devDependencies", tools);
         let text = am_value::json::to_string_pretty(&Bson::Document(package), 4);
         self.write_and_add(status_of_kind(SyncType::PackageJson), SyncType::PackageJson.name(), text);
         Ok(())
@@ -415,6 +428,9 @@ impl Writer<'_> {
 
 /// The declarations of Node.js for the editors, at the version of Node.js the sandboxes run by default.
 const NODE_TYPES: (&str, &str) = ("@types/node", "^22.0.0");
+
+/// The compiler of `npm run check`, at the version `tsconfig.json` is written for.
+const TYPESCRIPT: (&str, &str) = ("typescript", "^6.0.0");
 
 /// The version of a package which names none, in `package.json`.
 const ANY_VERSION: &str = "*";

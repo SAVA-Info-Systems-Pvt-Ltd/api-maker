@@ -38,10 +38,10 @@ pub enum Joined {
 }
 
 /// A part of the path of a column : the columns of one table on the way.
-struct Division {
-    schema: Arc<Document>,
-    instance_name: String,
-    path: String,
+pub(super) struct Division {
+    pub(super) schema: Arc<Document>,
+    pub(super) instance_name: String,
+    pub(super) path: String,
     /// The column of this table the rows before it refer to, when the schema of that reference names one.
     source_primary_key: Option<String>,
 }
@@ -185,7 +185,7 @@ fn add(
 }
 
 /// The tables the path of a column goes through, with the columns of each (`getSuccessfulSchemaPath`).
-async fn divide(app: &Arc<App>, am: &AmData, keys: &[&str], root: Arc<Document>) -> Outcome<Vec<Division>> {
+pub(super) async fn divide(app: &App, am: &AmData, keys: &[&str], root: Arc<Document>) -> Outcome<Vec<Division>> {
     let mut divisions = Vec::new();
     let mut table = root;
     let mut keys: Vec<&str> = keys.to_vec();
@@ -193,7 +193,7 @@ async fn divide(app: &Arc<App>, am: &AmData, keys: &[&str], root: Arc<Document>)
 
     loop {
         // As far as the columns of this table go.
-        let Own { found, property, last_column } = match own_steps(table.get("properties"), &keys) {
+        let Own { mut found, property, last_column } = match own_steps(table.get("properties"), &keys) {
             Ok(own) => own,
             Err(key) => {
                 // A virtual column is no column of the table : it can not be searched.
@@ -207,6 +207,17 @@ async fn divide(app: &Arc<App>, am: &AmData, keys: &[&str], root: Arc<Document>)
         let instance = instance_of(app, am, table.get_str("instanceName").unwrap_or_default()).await?;
         let instance_name = instance.get_str("name").unwrap_or_default().to_owned();
         let name = |field: &str| table.get(field).cloned().unwrap_or(Bson::Undefined);
+        // What is inside a column of free data (`meta.color`) belongs to it : the schema says nothing of it.
+        if found.len() < keys.len() && property.as_ref().is_some_and(schema::is_json) {
+            if instance.get_str("type").ok() != Some("MONGO_DB") {
+                let column = found.join(".");
+                return Err(Thrown::Errors(vec![doc! {
+                    "message": format!("'{column}' holds free data : a request can not ask for what is in it on this database."),
+                    "field": keys.join("."), "code": status::BAD_REQUEST, "type": "freeDataUsedInFind",
+                }]));
+            }
+            found.clone_from(&keys);
+        }
         if found.is_empty() {
             let field = keys.join(".");
             if !is_operator(&field) {

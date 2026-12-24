@@ -85,7 +85,16 @@ pub async fn local_client(app_root: &std::path::Path) -> Result<String, crate::e
         Some(entry) => crate::git::common::bundled(&entry).await?,
         None => LOCAL_CLIENT_JS.to_owned(),
     };
-    Ok(with_folders_of_today(&script))
+    Ok(for_this_server(&script))
+}
+
+/// Where the source of the local client keeps the version of the server which writes it (`node localClient.js --version`).
+const PLACE_OF_THE_VERSION: &str = "__AM_VERSION__";
+
+/// The local client as this server writes it into a repository : its folders of today, and its version.
+#[must_use]
+pub fn for_this_server(script: &str) -> String {
+    with_folders_of_today(script).replace(PLACE_OF_THE_VERSION, am_version::VERSION)
 }
 
 /// The local client with the folders of today.
@@ -209,7 +218,11 @@ mod tests {
     #[tokio::test]
     async fn a_server_uses_its_copies_unless_its_folder_has_files_of_its_own() {
         let root = tempfile::tempdir().expect("a folder");
-        assert_eq!(local_client(root.path()).await.expect("the local client"), with_folders_of_today(LOCAL_CLIENT_JS));
+        let written = local_client(root.path()).await.expect("the local client");
+        assert_eq!(written, for_this_server(LOCAL_CLIENT_JS));
+        // "node localClient.js --version" says the version of the server which wrote it.
+        assert_eq!(LOCAL_CLIENT_JS.matches(PLACE_OF_THE_VERSION).count(), 1);
+        assert!(!written.contains(PLACE_OF_THE_VERSION) && written.contains(&format!("'{}'", am_version::VERSION)));
         assert_eq!(local_client_sample(root.path()).await, LOCAL_CLIENT_SAMPLE_CONFIG);
         // The folder the server runs in wins.
         let tools = root.path().join("src").join("tools");

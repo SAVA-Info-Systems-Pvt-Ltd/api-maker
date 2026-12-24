@@ -164,6 +164,16 @@
                                         <i class="fas" [ngClass]="copied === 'test' ? 'fa-check' : 'fa-copy'"></i>
                                     </button>
                                 </div>
+                                <div class="lcs-cmd">
+                                    <div class="lcs-cmd__body">
+                                        <code class="lcs-cmd__code">npm run security</code>
+                                        <div class="lcs-cmd__why">Scans the APIs for security problems and lists them.</div>
+                                    </div>
+                                    <button class="dm-btn" [class.is-copied]="copied === 'security'" (click)="copyText('npm run security', 'security')" type="button"
+                                            pTooltip="Copy" tooltipPosition="left">
+                                        <i class="fas" [ngClass]="copied === 'security' ? 'fa-check' : 'fa-copy'"></i>
+                                    </button>
+                                </div>
                             </div>
                         </li>
                     </ol>

@@ -318,6 +318,20 @@ public final class SystemApisFull {
     }
 
     /**
+     * Whether what a caller sent was signed with a secret only you two know : the webhooks of Stripe,
+     * GitHub, Shopify. The comparison takes as long for a wrong signature as for a right one, so nobody
+     * finds the right one by its time. {@code true} or {@code false}, never an error for a wrong
+     * signature. Without {@code payload} the {@code signature} is compared with the secret itself : a
+     * shared key. Code only : no system API answers it over HTTP.
+     *
+     * <p>Gives the whole answer : {@code success}, {@code statusCode}, {@code data}, {@code errors}… The
+     * errors of the API are in it, they are not thrown.
+     */
+    public ApiResponse<Boolean> verifySignature(VerifySignature data) {
+        return new ApiResponse<>(run.full("system.verifySignature", data), Read::flag);
+    }
+
+    /**
      * Emits an event of your account : its listeners run with {@code eventData} (their {@code
      * g.req.eventData}), every one of them or only the ones named in {@code executeListeners}. Returns
      * the event with {@code outputArr}, what each listener returned.

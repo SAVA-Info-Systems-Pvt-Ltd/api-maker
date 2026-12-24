@@ -18,6 +18,7 @@ import {
     initialsOf,
     nameOf,
     newcomers,
+    runOfClient,
     sinceOf,
     summaryOf,
 } from '../../../../../common/app/services/local-clients';
@@ -369,6 +370,7 @@ export class HeaderC implements OnInit, AfterViewInit, OnDestroy {
     nameOfClient = nameOf;
     initialsOfClient = initialsOf;
     detailOfClient = detailOf;
+    runOfClient = runOfClient;
 
     sinceOfClient(client: ILocalClientPresence): string {
         return sinceOf(client, this.localClientsNow);

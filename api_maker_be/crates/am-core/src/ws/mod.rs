@@ -11,6 +11,7 @@
 
 pub mod hub;
 pub mod keys;
+mod local_changes;
 pub(crate) mod local_client;
 pub mod notify;
 pub mod qs;

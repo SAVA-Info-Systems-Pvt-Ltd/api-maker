@@ -26,6 +26,7 @@ import { EAPICategory } from '../../../../enums/shared/EAPICategory';
 import { ECoverageFileKind, ETestRunEventType, ETestRunStatus } from '../../../../enums/shared/ETestRun';
 import { ETestCaseType } from '../../../../enums/shared/ETestCaseType';
 import { EGitSyncType } from '../../../../enums/shared/git/EGitSyncType';
+import { targetOfTestCase } from '../../../../../../common/app/components/am-test-cases/test-item';
 import { IAmTestCase, IAmTestCase_P } from '../../../../interfaces/shared/models/IAmTestCase';
 import { IUser } from '../../../../interfaces/shared/models/IUser';
 import { ICoverageFile, ITestRunTestCaseResult } from '../../../../interfaces/shared/test-run/ITestRun';
@@ -321,6 +322,7 @@ export class TestCasesPageC implements OnInit, OnDestroy {
                     testCaseType: 1,
                     customApiName: 1,
                     utilityClassName: 1,
+                    utilityClassFolderPath: 1,
                     updatedAt: 1,
                     codeLanguage: 1,
                     codeRuntime: 1,
@@ -432,7 +434,7 @@ export class TestCasesPageC implements OnInit, OnDestroy {
     }
 
     targetOf(testCase: IAmTestCase): string {
-        return testCase.customApiName || testCase.utilityClassName || '';
+        return targetOfTestCase(testCase);
     }
 
     trackByRow(_index: number, row: ITestCaseRow) {

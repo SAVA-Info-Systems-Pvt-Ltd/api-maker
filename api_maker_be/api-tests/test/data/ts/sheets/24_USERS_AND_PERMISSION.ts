@@ -1206,7 +1206,7 @@ const data: ISheetFileFormat = {
                 {
                     No: 1832,
                     Id: '53',
-                    TestName: 'PULL array operation, and check the \'customer_id\' error',
+                    TestName: 'PULL array operation, found by \'customer_id\' : a column which may be read, although it may not be written',
                     Collection: 'array_operation_tests',
                     Method: 'put',
                     Params: '/array-operations',
@@ -1214,6 +1214,37 @@ const data: ISheetFileFormat = {
                     // language=JavaScript
                     Body: `require('../data/ts/Body5').default['5024']();`,
                     // @formatter:on
+                    Headers: {
+                        'x-am-authorization': '',
+                    },
+                    StatusCode: 200,
+                    Success: true,
+                    // @formatter:off
+                    // language=JavaScript
+                    PreHook: `testGlobals.token = this.temp['pako-token'];`,
+                    // @formatter:on
+                    // @formatter:off
+                    // language=JavaScript
+                    Validate: `
+                        expect(resp.data[0].length).greaterThan(0);
+                        for (const row of resp.data[0]) {
+                            expect(row.ages.length).greaterThan(0);
+                            for (const item of row.ages) expect(item).to.not.have.any.keys('country_id');
+                        }
+                    `,
+                    // @formatter:on
+                },
+                {
+                    No: 6654,
+                    Id: '53A',
+                    TestName: 'The items of a list can not be asked for by a column the group hides',
+                    Collection: 'array_operation_tests',
+                    Method: 'put',
+                    Params: '/array-operations',
+                    Body: {
+                        find: { 'ages.country_id': 1 },
+                        operations: [{ operation: 'pull', path: 'ages', queryToRemove: { age: 9800 } }],
+                    },
                     Headers: {
                         'x-am-authorization': '',
                     },
@@ -1226,10 +1257,67 @@ const data: ISheetFileFormat = {
                     // @formatter:off
                     // language=JavaScript
                     Validate: `
-                        expect(resp.errors[0].message).eql("API User [pako] does not have access to field [customer_id] in group [group_permission].");
                         expect(resp.errors[0].code).eql(403);
-                        expect(resp.errors[0].field).eql("customer_id");
-                        expect(resp.errors[0].action).eql("You can give permission to this user [pako] or you can remove it from find/query.");
+                        expect(resp.errors[0].type).eql('columnNotReadable');
+                        expect(JSON.stringify(resp), 'the name of a hidden column is not told').not.contain('country_id');
+                    `,
+                    // @formatter:on
+                },
+                {
+                    No: 6655,
+                    Id: '53B',
+                    TestName: 'Nor can they be taken out by one',
+                    Collection: 'array_operation_tests',
+                    Method: 'put',
+                    Params: '/array-operations',
+                    Body: {
+                        find: { customer_id: 4 },
+                        operations: [{ operation: 'pull', path: 'ages', queryToRemove: { country_id: 1 } }],
+                    },
+                    Headers: {
+                        'x-am-authorization': '',
+                    },
+                    StatusCode: 403,
+                    Success: false,
+                    // @formatter:off
+                    // language=JavaScript
+                    PreHook: `testGlobals.token = this.temp['pako-token'];`,
+                    // @formatter:on
+                    // @formatter:off
+                    // language=JavaScript
+                    Validate: `
+                        expect(resp.errors[0].code).eql(403);
+                        expect(resp.errors[0].type).eql('columnNotReadable');
+                        expect(JSON.stringify(resp), 'the name of a hidden column is not told').not.contain('country_id');
+                    `,
+                    // @formatter:on
+                },
+                {
+                    No: 6656,
+                    Id: '53C',
+                    TestName: 'A column which may be read only is not written',
+                    Collection: 'array_operation_tests',
+                    Method: 'put',
+                    Params: '/array-operations',
+                    Body: {
+                        find: { customer_id: 4 },
+                        operations: [{ operation: 'set', path: 'ages', dataToSet: { customer_id: 5 }, arrayFilters: [{ 'item.age': 9800 }] }],
+                    },
+                    Headers: {
+                        'x-am-authorization': '',
+                    },
+                    StatusCode: 403,
+                    Success: false,
+                    // @formatter:off
+                    // language=JavaScript
+                    PreHook: `testGlobals.token = this.temp['pako-token'];`,
+                    // @formatter:on
+                    // @formatter:off
+                    // language=JavaScript
+                    Validate: `
+                        expect(resp.errors[0].code).eql(403);
+                        expect(resp.errors[0].field).eql('customer_id');
+                        expect(resp.errors[0].message).eql('Your groups do not let you write "customer_id".');
                     `,
                     // @formatter:on
                 },

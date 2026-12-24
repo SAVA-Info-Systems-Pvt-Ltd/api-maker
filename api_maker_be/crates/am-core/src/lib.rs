@@ -121,6 +121,7 @@ pub mod security;
 pub mod self_update;
 pub mod server_ops;
 pub mod servers;
+pub mod signatures;
 pub mod sites;
 pub mod skills;
 pub mod sorting;

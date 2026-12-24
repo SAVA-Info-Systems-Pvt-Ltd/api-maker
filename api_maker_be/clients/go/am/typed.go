@@ -1678,6 +1678,11 @@ type IndexDefinition struct {
 	Fields []IndexField
 	// true : no two rows may hold the same values in the columns of the index.
 	Unique bool
+	// The rows the index holds, when it does not hold them all : columns with the values they have, joined by and.
+	// "One open operation per environment" is a unique index on the environment with { state: 'OPEN' }. Compared with
+	// $eq, $ne, $gt, $gte, $lt, $lte, $in and $exists ; null is a column without a value. MongoDB and PostgreSQL keep
+	// it for every index, MySQL and MariaDB for a unique one.
+	Where any
 	// Kind of index of the database : MySQL and MariaDB FULLTEXT or SPATIAL, PostgreSQL btree, hash, gist, gin, spgist
 	// or brin. A plain index when missing.
 	Type string
@@ -1710,6 +1715,9 @@ func (q IndexDefinition) JSON() M {
 	}
 	if q.Unique {
 		out["unique"] = true
+	}
+	if q.Where != nil {
+		out["where"] = q.Where
 	}
 	if q.Type != "" {
 		out["type"] = q.Type
@@ -1985,6 +1993,69 @@ func (q GetLock) JSON() M {
 
 // MarshalJSON writes what is sent.
 func (q GetLock) MarshalJSON() ([]byte, error) {
+	return Marshal(q.JSON())
+}
+
+// VerifySignature is what `verifySignature` takes : the secret, what the caller signed, and the signature it sent.
+//
+//	am.VerifySignature{Secret: "…", Signature: "…"}
+type VerifySignature struct {
+	// The secret you share with the caller. An empty one is an error : it would let everybody in.
+	//
+	// Required.
+	Secret string
+	// What the caller signed : the body as it came, often with a time before it. Without it, `signature` is a shared
+	// key : compared with the secret itself.
+	Payload string
+	// 'utf8' (the default), or 'base64' for a payload like `g.req.rawBody`.
+	PayloadEncoding string
+	// The signature as the caller sent it, in hex or in Base64. What stands before it (`sha256=`) is left out.
+	//
+	// Required.
+	Signature string
+	// The hash of the HMAC : 'sha256' by default.
+	Algorithm string
+	// When the caller signed it (seconds or milliseconds since 1970, or a date), for a signature which counts for a
+	// while only. Sign it with the payload, else anybody can change it.
+	Timestamp any
+	// With `timestamp` : how old a signature may be. 300 by default.
+	ToleranceSeconds int
+	// Other keys the API takes, which the struct has no field for.
+	Other M
+}
+
+// JSON is the object of JSON which is sent : the fields of the VerifySignature which are set.
+func (q VerifySignature) JSON() M {
+	out := M{}
+	if q.Secret != "" {
+		out["secret"] = q.Secret
+	}
+	if q.Payload != "" {
+		out["payload"] = q.Payload
+	}
+	if q.PayloadEncoding != "" {
+		out["payloadEncoding"] = q.PayloadEncoding
+	}
+	if q.Signature != "" {
+		out["signature"] = q.Signature
+	}
+	if q.Algorithm != "" {
+		out["algorithm"] = q.Algorithm
+	}
+	if q.Timestamp != nil {
+		out["timestamp"] = q.Timestamp
+	}
+	if q.ToleranceSeconds != 0 {
+		out["toleranceSeconds"] = q.ToleranceSeconds
+	}
+	for key, value := range q.Other {
+		out[key] = value
+	}
+	return out
+}
+
+// MarshalJSON writes what is sent.
+func (q VerifySignature) MarshalJSON() ([]byte, error) {
 	return Marshal(q.JSON())
 }
 
@@ -3915,6 +3986,15 @@ func (m *System) ReleaseLock(token string) (bool, error) {
 	return read(answered, err, asBool)
 }
 
+// VerifySignature : whether what a caller sent was signed with a secret only you two know : the webhooks of Stripe,
+// GitHub, Shopify. The comparison takes as long for a wrong signature as for a right one, so nobody finds the right
+// one by its time. `true` or `false`, never an error for a wrong signature. Without `payload` the `signature` is
+// compared with the secret itself : a shared key. Code only : no system API answers it over HTTP.
+func (m *System) VerifySignature(data VerifySignature) (bool, error) {
+	answered, err := m.run.call("system.verifySignature", given(data))
+	return read(answered, err, asBool)
+}
+
 // EmitEvent : emits an event of your account : its listeners run with `eventData` (their `g.req.eventData`), every
 // one of them or only the ones named in `executeListeners`. Returns the event with `outputArr`, what each listener
 // returned.
@@ -4263,6 +4343,21 @@ func (m *SystemFull) GetLock(data GetLock) (ApiResponse[Lock], error) {
 // error it returns is nil for them.
 func (m *SystemFull) ReleaseLock(token string) (ApiResponse[bool], error) {
 	answered, err := m.run.full("system.releaseLock", given(token))
+	if err != nil {
+		return ApiResponse[bool]{}, err
+	}
+	return apiResponseOf(answered, asBool), nil
+}
+
+// VerifySignature : whether what a caller sent was signed with a secret only you two know : the webhooks of Stripe,
+// GitHub, Shopify. The comparison takes as long for a wrong signature as for a right one, so nobody finds the right
+// one by its time. `true` or `false`, never an error for a wrong signature. Without `payload` the `signature` is
+// compared with the secret itself : a shared key. Code only : no system API answers it over HTTP.
+//
+// It gives the whole answer : `Success`, `StatusCode`, `Data`, `Errors`… The errors of the API are in it : the
+// error it returns is nil for them.
+func (m *SystemFull) VerifySignature(data VerifySignature) (ApiResponse[bool], error) {
+	answered, err := m.run.full("system.verifySignature", given(data))
 	if err != nil {
 		return ApiResponse[bool]{}, err
 	}

@@ -53,6 +53,13 @@ const { HeaderC } = load(path.join(ROOT, 'src/app/shared/c/header/header.c'));
 const alice = { id: 'a', name: 'Alice', host: 'Alices-MacBook.local', user: 'alice', folder: 'shop-api', platform: 'darwin', mode: 'sync', address: '203.0.113.5', encrypted: true, since: 1_000 };
 const jane = { id: 'j', host: 'ThinkPad', user: 'jane', folder: 'api', platform: 'linux', mode: 'test', address: '198.51.100.7', encrypted: false, since: 2_000 };
 
+test('a client which runs once says its command : the test cases, the security scan', () => {
+    assert.equal(lc.runOfClient(alice), '');
+    assert.equal(lc.runOfClient(jane), 'npm run test');
+    assert.equal(lc.runOfClient({ ...jane, mode: 'security' }), 'npm run security');
+    assert.equal(lc.runOfClient({ id: 'x' }), '');
+});
+
 test('a local client is named by its name, else by its user and machine ; its letters, its details, its time', () => {
     assert.equal(lc.nameOf(alice), 'Alice');
     assert.equal(lc.nameOf(jane), 'jane@ThinkPad');

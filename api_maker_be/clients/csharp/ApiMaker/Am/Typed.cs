@@ -1636,6 +1636,14 @@ public sealed class IndexDefinition : Params
     public bool? Unique { get; set; }
 
     /// <summary>
+    /// The rows the index holds, when it does not hold them all : columns with the values they have, joined by and.
+    /// "One open operation per environment" is a unique index on the environment with { state: 'OPEN' }. Compared
+    /// with $eq, $ne, $gt, $gte, $lt, $lte, $in and $exists ; null is a column without a value. MongoDB and
+    /// PostgreSQL keep it for every index, MySQL and MariaDB for a unique one.
+    /// </summary>
+    public object? Where { get; set; }
+
+    /// <summary>
     /// Kind of index of the database : MySQL and MariaDB FULLTEXT or SPATIAL, PostgreSQL btree, hash, gist, gin,
     /// spgist or brin. A plain index when missing.
     /// </summary>
@@ -1654,6 +1662,7 @@ public sealed class IndexDefinition : Params
         Put(json, "name", Name);
         Put(json, "fields", Fields);
         Put(json, "unique", Unique);
+        Put(json, "where", Where);
         Put(json, "type", Type);
         Put(json, "method", Method);
     }
@@ -1904,6 +1913,69 @@ public sealed class GetLock : Params
         Put(json, "maxHolders", MaxHolders);
         Put(json, "token", Token);
         Put(json, "throwIfNotAcquired", ThrowIfNotAcquired);
+    }
+}
+
+/// <summary>
+/// <para>What <c>verifySignature</c> takes : the secret, what the caller signed, and the signature it sent.</para>
+/// <para><c>new VerifySignature("…", "…")</c></para>
+/// </summary>
+public sealed class VerifySignature : Params
+{
+    /// <summary>Nothing is set yet : each key is a property of its name.</summary>
+    public VerifySignature() { }
+
+    /// <summary>Made with what it is about : <c>secret</c>, <c>signature</c>.</summary>
+    public VerifySignature(string secret, string? signature = null)
+    {
+        Secret = secret;
+        Signature = signature;
+    }
+
+    /// <summary>
+    /// <para>The secret you share with the caller. An empty one is an error : it would let everybody in.</para>
+    /// <para>Required.</para>
+    /// </summary>
+    public string? Secret { get; set; }
+
+    /// <summary>
+    /// What the caller signed : the body as it came, often with a time before it. Without it, <c>signature</c> is a
+    /// shared key : compared with the secret itself.
+    /// </summary>
+    public string? Payload { get; set; }
+
+    /// <summary>'utf8' (the default), or 'base64' for a payload like <c>g.req.rawBody</c>.</summary>
+    public string? PayloadEncoding { get; set; }
+
+    /// <summary>
+    /// <para>The signature as the caller sent it, in hex or in Base64. What stands before it (<c>sha256=</c>) is
+    /// left out.</para>
+    /// <para>Required.</para>
+    /// </summary>
+    public string? Signature { get; set; }
+
+    /// <summary>The hash of the HMAC : 'sha256' by default.</summary>
+    public string? Algorithm { get; set; }
+
+    /// <summary>
+    /// When the caller signed it (seconds or milliseconds since 1970, or a date), for a signature which counts for
+    /// a while only. Sign it with the payload, else anybody can change it.
+    /// </summary>
+    public object? Timestamp { get; set; }
+
+    /// <summary>With <c>timestamp</c> : how old a signature may be. 300 by default.</summary>
+    public long? ToleranceSeconds { get; set; }
+
+    /// <inheritdoc/>
+    protected internal override void Write(JsonObject json)
+    {
+        Put(json, "secret", Secret);
+        Put(json, "payload", Payload);
+        Put(json, "payloadEncoding", PayloadEncoding);
+        Put(json, "signature", Signature);
+        Put(json, "algorithm", Algorithm);
+        Put(json, "timestamp", Timestamp);
+        Put(json, "toleranceSeconds", ToleranceSeconds);
     }
 }
 
@@ -3679,6 +3751,15 @@ public sealed class SystemApis
     public async Task<bool> ReleaseLock(string token) => Json.Flag(await run.Call("system.releaseLock", token));
 
     /// <summary>
+    /// Whether what a caller sent was signed with a secret only you two know : the webhooks of Stripe, GitHub,
+    /// Shopify. The comparison takes as long for a wrong signature as for a right one, so nobody finds the right
+    /// one by its time. <c>true</c> or <c>false</c>, never an error for a wrong signature. Without <c>payload</c>
+    /// the <c>signature</c> is compared with the secret itself : a shared key. Code only : no system API answers it
+    /// over HTTP.
+    /// </summary>
+    public async Task<bool> VerifySignature(VerifySignature data) => Json.Flag(await run.Call("system.verifySignature", data));
+
+    /// <summary>
     /// Emits an event of your account : its listeners run with <c>eventData</c> (their <c>g.req.eventData</c>),
     /// every one of them or only the ones named in <c>executeListeners</c>. Returns the event with
     /// <c>outputArr</c>, what each listener returned.
@@ -3922,6 +4003,17 @@ public sealed class SystemApisFull
     /// the API are in it, they are not thrown.</para>
     /// </summary>
     public async Task<ApiResponse<bool>> ReleaseLock(string token) => new(await run.Full("system.releaseLock", token), Json.Flag);
+
+    /// <summary>
+    /// <para>Whether what a caller sent was signed with a secret only you two know : the webhooks of Stripe,
+    /// GitHub, Shopify. The comparison takes as long for a wrong signature as for a right one, so nobody finds the
+    /// right one by its time. <c>true</c> or <c>false</c>, never an error for a wrong signature. Without
+    /// <c>payload</c> the <c>signature</c> is compared with the secret itself : a shared key. Code only : no system
+    /// API answers it over HTTP.</para>
+    /// <para>Gives the whole answer : <c>Success</c>, <c>StatusCode</c>, <c>Data</c>, <c>Errors</c>… The errors of
+    /// the API are in it, they are not thrown.</para>
+    /// </summary>
+    public async Task<ApiResponse<bool>> VerifySignature(VerifySignature data) => new(await run.Full("system.verifySignature", data), Json.Flag);
 
     /// <summary>
     /// <para>Emits an event of your account : its listeners run with <c>eventData</c> (their

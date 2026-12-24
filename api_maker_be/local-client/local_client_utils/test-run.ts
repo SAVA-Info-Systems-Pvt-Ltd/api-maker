@@ -36,6 +36,8 @@ export interface ITestRunCliArgs {
     timeoutMS?: number;
     /** Where the coverage files go, "coverage" by default. */
     coverageDir: string;
+    /** Print the messages, the stacks and the logs of failed tests whole. */
+    verbose: boolean;
     help: boolean;
     /** What could not be understood. */
     errors: string[];
@@ -49,6 +51,7 @@ export function parseTestArgs(argv: string[]): ITestRunCliArgs {
         sync: true,
         push: false,
         coverageDir: 'coverage',
+        verbose: false,
         help: false,
         errors: [],
     };
@@ -82,6 +85,9 @@ export function parseTestArgs(argv: string[]): ITestRunCliArgs {
         case '--bail':
         case '-b':
             args.bail = true;
+            break;
+        case '--verbose':
+            args.verbose = true;
             break;
         case '--no-sync':
             args.sync = false;
@@ -136,6 +142,7 @@ export function usage(): string {
         '  --push                    this folder wins where it differs from the server, also in its first sync (a CI job)',
         '  --no-coverage             do not collect the code coverage',
         '  --bail                    stop after the first test case file which fails',
+        '  --verbose                 print the messages and the logs of failed tests whole (else their first lines)',
         '  --timeout <ms>            how long one test case file may run (default 60000)',
         '  --json <file>             write the whole result of the run to <file>',
         '  --coverage-dir <folder>   where the coverage files go (default "coverage")',
@@ -247,6 +254,16 @@ function uncoveredLines(file: ICoverageFile, colors: IColors): string {
     return `  ${colors.dim('missed ' + text)}`;
 }
 
+/** The most lines of a message which are printed without `--verbose`. */
+const MESSAGE_LINES = 10;
+
+/** The lines of a message : up to ten of them, everything with `--verbose`. Blank lines at its ends are left out. */
+export function messageLines(message: any, verbose: boolean): string[] {
+    const lines = String(message ?? '').replace(/\r\n?/g, '\n').replace(/^\s*\n/, '').trimEnd().split('\n');
+    if (verbose || lines.length <= MESSAGE_LINES) return lines;
+    return [...lines.slice(0, MESSAGE_LINES), `… ${lines.length - MESSAGE_LINES} more line${lines.length - MESSAGE_LINES === 1 ? '' : 's'} (--verbose prints them)`];
+}
+
 export interface IColors {
     green(text: string): string;
     red(text: string): string;
@@ -279,8 +296,14 @@ export class TestRunReporter {
     private failures: ITestRunTestCaseResult[] = [];
     private startedAt = Date.now();
 
-    constructor(private out: (line: string) => void, colorsEnabled: boolean) {
+    constructor(private out: (line: string) => void, colorsEnabled: boolean, private verbose = false) {
         this.colors = makeColors(colorsEnabled);
+    }
+
+    /** A message of an error, line by line : a database and generated code often say the important part later on. */
+    private printMessage(message: any, indent: string) {
+        const lines = messageLines(message, this.verbose);
+        for (const line of lines) this.out(`${indent}${this.colors.red(line)}`);
     }
 
     onProgress(progress: ITestRunProgress) {
@@ -309,14 +332,14 @@ export class TestRunReporter {
         const counts = result.testCasePass ? c.dim(`${total} test${total === 1 ? '' : 's'}, ${formatDuration(result.durationMS)}`) : c.red(`${total - passed} of ${total} failed`) + c.dim(`, ${formatDuration(result.durationMS)}`);
         this.out(`${mark} ${c.bold(result.name)}${target}  ${counts}`);
         if (result.message && !result.smallTestCases.length) {
-            this.out(`      ${c.red(result.message)}`);
+            this.printMessage(result.message, '      ');
             this.printStack(result.stack);
         }
         for (const test of result.smallTestCases) {
             if (test.testCasePass) this.out(`    ${c.green('✔')} ${c.dim(test.name)}${test.durationMS > 250 ? c.yellow(` (${formatDuration(test.durationMS)})`) : ''}`);
             else {
                 this.out(`    ${c.red('✖')} ${test.name}`);
-                if (test.message) this.out(`        ${c.red(String(test.message).split('\n')[0])}`);
+                if (test.message) this.printMessage(test.message, '        ');
                 if (test.expected !== undefined || test.actual !== undefined) {
                     this.out(`        ${c.green('expected')} : ${this.oneLine(test.expected)}`);
                     this.out(`        ${c.red('actual  ')} : ${this.oneLine(test.actual)}`);
@@ -324,7 +347,9 @@ export class TestRunReporter {
                 this.printStack(test.stack);
             }
         }
-        if (result.logs?.length) for (const log of result.logs.slice(0, 20)) this.out(`      ${c.dim('log')} ${this.oneLine(log)}`);
+        const logs = result.logs || [];
+        for (const log of this.verbose ? logs : logs.slice(0, 20)) this.out(`      ${c.dim('log')} ${this.verbose ? String(log) : this.oneLine(log)}`);
+        if (!this.verbose && logs.length > 20) this.out(`      ${c.dim(`… and ${logs.length - 20} more logs (--verbose prints them)`)}`);
         if (!result.testCasePass) this.failures.push(result);
     }
 
@@ -332,7 +357,8 @@ export class TestRunReporter {
     private printStack(stack: any) {
         const lines: string[] = Array.isArray(stack) ? stack : (typeof stack === 'string' ? stack.split('\n') : []);
         const internal = /[\\/](src|node_modules|bundle_am|bundle_store)[\\/]|node:internal|EvalUtils|SandboxUtils|OverrideRequire/;
-        const at = lines.map(line => String(line).trim()).filter(line => line.startsWith('at ') && !internal.test(line)).slice(0, 3);
+        const all = lines.map(line => String(line).trim()).filter(line => line.startsWith('at '));
+        const at = this.verbose ? all : all.filter(line => !internal.test(line)).slice(0, 3);
         for (const line of at) this.out(`        ${this.colors.dim(line)}`);
     }
 

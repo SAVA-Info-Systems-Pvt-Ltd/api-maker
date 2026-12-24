@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use am_sandbox::Family;
 
@@ -24,7 +25,7 @@ pub fn norm(name: &str) -> String {
 }
 
 /// Methods which give back what they are called on, or a copy of it : a path goes through them.
-const TRANSPARENT: [&str; 26] = [
+pub(super) const TRANSPARENT: [&str; 26] = [
     "clone",
     "toowned",
     "tostring",
@@ -55,7 +56,7 @@ const TRANSPARENT: [&str; 26] = [
 
 /// Methods which read the key they are given : `get("find")`, `GetObject("authAMDB")`, `Map("authAMDB")` ; also the
 /// ones which put a default there first : `setdefault('find', {})`, `getOrPut("find") { … }`, `computeIfAbsent(…)`.
-const ACCESSORS: [&str; 37] = [
+pub(super) const ACCESSORS: [&str; 37] = [
     "get",
     "setdefault",
     "getorput",
@@ -103,6 +104,10 @@ const ASSIGNMENTS: [&str; 5] = ["=", ":=", "??=", "||=", "&&="];
 
 /// The words which declare a name : `let x = …`, `val x = …`.
 const DECLARATIONS: [&str; 9] = ["let", "const", "var", "val", "auto", "final", "mut", "readonly", "static"];
+
+/// The words before the name of a method of a class of TypeScript.
+const MODIFIERS: [&str; 10] =
+    ["public", "private", "protected", "static", "async", "abstract", "override", "get", "set", "declare"];
 
 /// How a chain of accesses ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +200,8 @@ pub struct Call {
     pub args: Vec<Range<usize>>,
     /// The tokens of the whole call.
     pub tokens: Range<usize>,
+    /// The name it is called on, as written : `Wallets` of `Wallets.give(…)`, `wallets` of `this.wallets.give(…)`.
+    pub holder: Option<String>,
 }
 
 impl Call {
@@ -215,6 +222,18 @@ impl Call {
     }
 }
 
+/// A name the code takes from a module : `import { exec as run } from 'child_process'`, `const { exec } =
+/// require('child_process')`, `import * as cp from 'child_process'`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Import {
+    /// The name in the code, as written.
+    pub local: String,
+    /// What it is in the module, `None` for the module itself.
+    pub name: Option<String>,
+    /// The module, as written.
+    pub module: String,
+}
+
 /// A piece of code, read.
 #[derive(Debug, Clone)]
 pub struct Source<'c> {
@@ -223,17 +242,29 @@ pub struct Source<'c> {
     /// The code itself.
     pub code: &'c str,
     /// Its tokens, the ones of the code inside its strings apart ([`Source::all_tokens`]).
-    pub tokens: Vec<Token>,
+    pub tokens: Arc<Vec<Token>>,
     /// What did not lex.
     pub error: Option<String>,
     /// Where its lines start.
-    pub lines: Lines,
+    pub lines: Arc<Lines>,
     /// The name `g` has in it : the first parameter of `main`, as [`norm`] has it.
     pub root: String,
     /// The names which stand for a path : `person` → `g.req.auth.authamdb`.
     pub aliases: HashMap<String, Vec<String>>,
     /// The functions of the code by their names ([`norm`]), with the names of their parameters.
-    pub functions: HashMap<String, Vec<String>>,
+    pub functions: Arc<HashMap<String, Vec<String>>>,
+    /// The paths of two names and more which stand for another one, as the caller of a method says what is in an object it
+    /// hands over : `options.find` → `g.req.body.find`, `this.userid` → `g.req.auth.authamdb.id`.
+    pub given: Vec<(Vec<String>, Vec<String>)>,
+}
+
+/// A key of an object with the value it is given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// The key, as [`norm`] has it. `None` for an object which is put in whole : `...filter`.
+    pub key: Option<String>,
+    /// The tokens of the value.
+    pub value: Range<usize>,
 }
 
 impl<'c> Source<'c> {
@@ -244,12 +275,13 @@ impl<'c> Source<'c> {
         let mut source = Self {
             family,
             code,
-            tokens,
+            tokens: Arc::new(tokens),
             error,
-            lines: Lines::of(code),
+            lines: Arc::new(Lines::of(code)),
             root: "g".to_owned(),
             aliases: HashMap::new(),
-            functions: HashMap::new(),
+            functions: Arc::default(),
+            given: Vec::new(),
         };
         if let Some(root) = source.main_parameter() {
             source.root = root;
@@ -275,8 +307,14 @@ impl<'c> Source<'c> {
         at
     }
 
+    /// The index of the last token before `index` which is no line break.
+    #[must_use]
+    pub fn significant_before(&self, index: usize) -> Option<usize> {
+        (0..index.min(self.tokens.len())).rev().find(|at| self.tokens[*at].kind != Kind::Newline)
+    }
+
     /// Whether the token at `index` is this operator.
-    fn is_punct(&self, index: usize, punct: &str) -> bool {
+    pub(super) fn is_punct(&self, index: usize, punct: &str) -> bool {
         self.tokens.get(index).is_some_and(|token| token.is(punct))
     }
 
@@ -364,6 +402,39 @@ impl<'c> Source<'c> {
         before.is_none_or(|before| !is_link(&self.tokens[before]))
     }
 
+    /// The `(` of a call whose name ends before `at` : there, or after the types it is given (`getAll<Order[]>(…)`). `None`
+    /// for a name which is not called, `a < b` compares.
+    #[must_use]
+    pub fn open_of_call(&self, at: usize) -> Option<usize> {
+        /// How long the types of a call are at most.
+        const MOST: usize = 200;
+        if self.is_punct(at, "(") {
+            return Some(at);
+        }
+        let start = at;
+        let depth = self.tokens.get(start).filter(|token| token.is("<"))?.depth;
+        let mut open = 0_usize;
+        let mut at = start;
+        while let Some(token) = self.tokens.get(at).filter(|token| token.depth == depth && at < start + MOST) {
+            match token.text.as_str() {
+                _ if token.kind != Kind::Punct => {}
+                "<" => open += 1,
+                ">" | ">>" | ">>>" => {
+                    open = open.saturating_sub(token.text.len());
+                    if open == 0 {
+                        return self.is_punct(at + 1, "(").then_some(at + 1);
+                    }
+                }
+                // A type written there : `{ id: number }`, `[string, number]`, `(row: Row) => boolean`.
+                "{" | "[" | "(" => at = self.closing(at),
+                "," | "." | "|" | "&" | "?" | "=>" => {}
+                _ => return None,
+            }
+            at += 1;
+        }
+        None
+    }
+
     /// The chain which starts at a name, its first name read through the names which stand for a path.
     #[must_use]
     pub fn chain_at(&self, start: usize) -> Option<Chain> {
@@ -382,9 +453,9 @@ impl<'c> Source<'c> {
         let mut tail = Tail::Path;
         let mut bare_calls: Vec<(usize, usize)> = Vec::new();
         // `eval(…)`, `exec(…)` : a function called by its name.
-        if self.is_punct(at, "(") {
-            let close = self.closing(at);
-            let args = self.arguments(at);
+        if let Some(open) = self.open_of_call(at) {
+            let close = self.closing(open);
+            let args = self.arguments(open);
             let method = path.remove(0);
             let written_method = written.remove(0);
             return Some(Chain {
@@ -435,18 +506,19 @@ impl<'c> Source<'c> {
                 break;
             }
             at = name_at + 1;
-            if !self.is_punct(at, "(") {
+            let Some(open) = self.open_of_call(at) else {
                 path.push(norm(&name.text));
                 written.push(name.text.trim_start_matches('$').to_owned());
                 continue;
-            }
+            };
             // A method.
-            let open = at;
             let close = self.closing(open);
             let args = self.arguments(open);
             let method = norm(&name.text);
             at = close + 1;
-            if TRANSPARENT.contains(&method.as_str()) {
+            // `Orders.all(g, find)` is a method of the code : what gives a value back whole is asked for nothing.
+            let is_of_the_code = !args.is_empty() && ["all", "copy", "clone", "deepclone"].contains(&method.as_str());
+            if TRANSPARENT.contains(&method.as_str()) && !is_of_the_code {
                 continue;
             }
             if args.is_empty() {
@@ -482,16 +554,66 @@ impl<'c> Source<'c> {
             break;
         }
         let mut chain = Chain { tokens: start..at.min(self.tokens.len()), path, written, tail, bare_calls };
-        if let Some(alias) = chain.path.first().filter(|_| resolve).and_then(|first| self.aliases.get(first)) {
-            let mut resolved = alias.clone();
-            resolved.extend(chain.path.drain(1..));
-            let shift = alias.len().saturating_sub(1);
+        // `this.g.req` is `g.req`.
+        if chain.path.len() > 1 && chain.path[1] == self.root && chain.path[0] == "this" {
+            chain.path.remove(0);
             for (before, _) in &mut chain.bare_calls {
-                *before += shift;
+                *before = before.saturating_sub(1);
+            }
+        }
+        if resolve && let Some((alias, parts)) = self.alias_of(&chain.path) {
+            let mut resolved = alias.clone();
+            resolved.extend(chain.path.drain(parts..));
+            for (before, _) in &mut chain.bare_calls {
+                *before = (*before + alias.len()).saturating_sub(parts);
             }
             chain.path = resolved;
         }
         Some(chain)
+    }
+
+    /// The path the first parts of a path stand for, and how many they are : one name (`person`), or a name and its keys
+    /// (`options.find`) where the caller of a method says what is in what it hands over.
+    fn alias_of(&self, path: &[String]) -> Option<(&Vec<String>, usize)> {
+        self.given
+            .iter()
+            .filter(|(name, _)| path.starts_with(name))
+            .max_by_key(|(name, _)| name.len())
+            .map(|(name, stands_for)| (stands_for, name.len()))
+            .or_else(|| Some((self.aliases.get(path.first()?)?, 1)))
+    }
+
+    /// The object a value makes, key by key : `{ a: x, b, ...c }`. `None` for a value which makes none.
+    #[must_use]
+    pub fn entries(&self, value: &Range<usize>) -> Option<Vec<Entry>> {
+        let value = self.skip_casts(value);
+        self.tokens.get(value.start).filter(|open| !value.is_empty() && open.is("{"))?;
+        Some(self.arguments(value.start).into_iter().filter_map(|part| self.entry(part)).collect())
+    }
+
+    /// A key and its value between the commas of an object.
+    fn entry(&self, part: Range<usize>) -> Option<Entry> {
+        let first = self.tokens.get(part.start)?;
+        if first.is("...") {
+            return Some(Entry { key: None, value: self.trimmed(part.start + 1..part.end) });
+        }
+        let (key, after) = if first.is("[") {
+            let close = self.closing(part.start);
+            (self.literal(&(part.start + 1..close)).map(norm)?, close + 1)
+        } else if first.is_literal() {
+            (norm(&first.value), part.start + 1)
+        } else if first.kind == Kind::Ident {
+            (norm(&first.text), part.start + 1)
+        } else {
+            return None;
+        };
+        let after = self.significant(after);
+        if self.is_punct(after, ":") && after < part.end {
+            return Some(Entry { key: Some(key), value: self.trimmed(after + 1..part.end) });
+        }
+        // `{ find }` : the key is the name of its value.
+        let is_short = part.len() == 1 && first.kind == Kind::Ident;
+        is_short.then_some(Entry { key: Some(key), value: part })
     }
 
     /// Every chain of the code, the ones of the code inside its strings too, each once : from the start of each
@@ -507,22 +629,29 @@ impl<'c> Source<'c> {
         range.clone().filter(|at| self.starts_a_chain(*at)).filter_map(|at| self.chain_at(at)).collect()
     }
 
+    /// The code inside a string (`${g.req.body.id}`), as code of its own.
+    #[must_use]
+    pub fn of_hole(&self, hole: &[Token]) -> Self {
+        Source {
+            family: self.family,
+            code: self.code,
+            tokens: Arc::new(hole.to_vec()),
+            error: None,
+            lines: Arc::clone(&self.lines),
+            root: self.root.clone(),
+            aliases: self.aliases.clone(),
+            functions: Arc::default(),
+            given: self.given.clone(),
+        }
+    }
+
     /// The chains of the code inside the strings of a range (`${g.req.body.id}`), read as code of their own.
     #[must_use]
     pub fn chains_in_strings(&self, range: &Range<usize>) -> Vec<Vec<String>> {
         let mut found = Vec::new();
         for at in range.clone() {
             for hole in &self.tokens[at].holes {
-                let inner = Source {
-                    family: self.family,
-                    code: self.code,
-                    tokens: hole.clone(),
-                    error: None,
-                    lines: self.lines.clone(),
-                    root: self.root.clone(),
-                    aliases: self.aliases.clone(),
-                    functions: HashMap::new(),
-                };
+                let inner = self.of_hole(hole);
                 let all = 0..inner.tokens.len();
                 found.extend(inner.chains_in(&all).into_iter().map(|chain| chain.path));
                 found.extend(inner.chains_in_strings(&all));
@@ -549,6 +678,37 @@ impl<'c> Source<'c> {
         })
     }
 
+    /// The names which are given a text and nothing else, by their names ([`norm`]), and the keys of an object of texts :
+    /// `USERS = 'erp_users'`, `TABLES = { users: 'erp_users' }`.
+    #[must_use]
+    pub fn constants(&self) -> HashMap<String, String> {
+        let mut found = HashMap::new();
+        let mut keys = Vec::new();
+        for assignment in self.assignments() {
+            let name = assignment.name.clone().or_else(|| {
+                assignment.chain.as_ref().filter(|chain| chain.path.len() == 1).map(|chain| chain.path[0].clone())
+            });
+            let Some(name) = name else { continue };
+            if let Some(text) = self.literal(&assignment.value) {
+                found.insert(name, text.to_owned());
+                continue;
+            }
+            // An object with nothing but texts names things ; one with other values is a row or the query of a call.
+            let texts: Option<Vec<(String, String)>> =
+                self.entries(&assignment.value).filter(|entries| !entries.is_empty()).and_then(|entries| {
+                    entries
+                        .into_iter()
+                        .map(|entry| Some((entry.key?, self.literal(&entry.value)?.to_owned())))
+                        .collect()
+                });
+            keys.extend(texts.into_iter().flatten());
+        }
+        for (key, text) in keys {
+            found.entry(key).or_insert(text);
+        }
+        found
+    }
+
     /// The path a root of a request starts with : `g.req`.
     #[must_use]
     pub fn request(&self) -> [&str; 2] {
@@ -558,14 +718,21 @@ impl<'c> Source<'c> {
     /// Every value given to a name or to a path, in the order of the code.
     #[must_use]
     pub fn assignments(&self) -> Vec<Assignment> {
+        self.assignments_in(&(0..self.tokens.len()))
+    }
+
+    /// Every value given to a name or to a path in a range of the tokens.
+    #[must_use]
+    pub fn assignments_in(&self, range: &Range<usize>) -> Vec<Assignment> {
         let mut found = Vec::new();
-        for (at, token) in self.tokens.iter().enumerate() {
+        for at in range.clone() {
+            let token = &self.tokens[at];
             if token.kind == Kind::Punct && ASSIGNMENTS.contains(&token.text.as_str()) {
                 found.push(self.assignment_at(at));
             }
         }
         // The writes by a method : `query.put("find", …)`, `res.setStatusCode(403)`.
-        for chain in self.chains() {
+        for chain in self.chains_in(range) {
             if let Tail::Put { value } | Tail::Set { value } = &chain.tail {
                 let value = value.clone();
                 found.push(Assignment {
@@ -581,8 +748,129 @@ impl<'c> Source<'c> {
         found
     }
 
+    /// The names which get the values of a list one after the other : the one of a loop (`for (const row of rows)`), and the
+    /// parameter of a function which is called for each of them (`rows.map((row) => …)`).
+    #[must_use]
+    pub fn handed_on_in(&self, range: &Range<usize>) -> Vec<Assignment> {
+        let mut found = Vec::new();
+        for at in range.clone() {
+            if self.tokens[at].is_name("for") {
+                self.loop_at(at, &mut found);
+            }
+        }
+        for chain in self.chains_in(range) {
+            self.callback_of(&chain, &mut found);
+        }
+        found
+    }
+
+    fn loop_at(&self, at: usize, found: &mut Vec<Assignment>) {
+        let tokens = &self.tokens;
+        let mut open = self.significant(at + 1);
+        if tokens.get(open).is_some_and(|token| token.is_name("await")) {
+            open = self.significant(open + 1);
+        }
+        if !self.is_punct(open, "(") {
+            return;
+        }
+        let (depth, end) = (tokens[open].depth + 1, self.closing(open));
+        let parts = |index: &usize| {
+            let token = &tokens[*index];
+            token.depth == depth && (token.is_name("of") || token.is_name("in"))
+        };
+        let Some(middle) = (open + 1..end).find(parts) else { return };
+        let target = open + 1..middle;
+        for name in tokens[target.clone()].iter().filter(|token| {
+            token.kind == Kind::Ident && token.text != "_" && !DECLARATIONS.contains(&token.text.as_str())
+        }) {
+            found.push(Assignment {
+                operator: None,
+                target: target.clone(),
+                value: middle + 1..end,
+                chain: None,
+                name: Some(norm(&name.text)),
+            });
+        }
+    }
+
+    fn callback_of(&self, chain: &Chain, found: &mut Vec<Assignment>) {
+        /// Methods which call a function with each value of a list.
+        const FOR_EACH: [&str; 11] = [
+            "every",
+            "filter",
+            "find",
+            "findindex",
+            "findlast",
+            "findlastindex",
+            "flatmap",
+            "foreach",
+            "groupby",
+            "map",
+            "some",
+        ];
+        /// The ones which hand the value over as the second one, after what they gathered.
+        const AS_THE_SECOND: [&str; 2] = ["reduce", "reduceright"];
+        let Tail::Call { method, args, .. } = &chain.tail else { return };
+        let is_the_second = AS_THE_SECOND.contains(&method.as_str());
+        if chain.path.is_empty() || !(is_the_second || FOR_EACH.contains(&method.as_str())) {
+            return;
+        }
+        let Some(parameters) = args.iter().find_map(|arg| self.parameters_of_a_function(arg)) else { return };
+        // Up to the link before the name of the method.
+        let first = args.first().map_or(chain.tokens.end, |first| first.start);
+        let name = (chain.tokens.start..first)
+            .rev()
+            .find(|at| self.tokens[*at].kind == Kind::Ident && norm(&self.tokens[*at].text) == *method);
+        let end = name.and_then(|name| self.significant_before(name)).unwrap_or(first);
+        for name in parameters.get(usize::from(is_the_second)).into_iter().flatten() {
+            found.push(Assignment {
+                operator: None,
+                target: end..end,
+                value: chain.tokens.start..end,
+                chain: None,
+                name: Some(name.clone()),
+            });
+        }
+    }
+
+    /// The names of the parameters of a function written as a value : `(row) => …`, `row => …`, `function (row) { … }`.
+    fn parameters_of_a_function(&self, value: &Range<usize>) -> Option<Vec<Vec<String>>> {
+        let mut start = self.significant(value.start);
+        if self.tokens.get(start).is_some_and(|token| token.is_name("async")) {
+            start = self.significant(start + 1);
+        }
+        let first = self.tokens.get(start).filter(|_| start < value.end)?;
+        let is_arrow = |at: usize| self.is_punct(at, "=>");
+        if first.is_name("function") {
+            let open = (start + 1..value.end.min(start + 3)).find(|at| self.is_punct(*at, "("))?;
+            return Some(self.names_of_parameters(open + 1..self.closing(open)));
+        }
+        if first.kind == Kind::Ident && is_arrow(self.significant(start + 1)) {
+            return Some(vec![vec![norm(&first.text)]]);
+        }
+        let close = first.is("(").then(|| self.closing(start))?;
+        // `(row: Row): string => …`
+        let has_an_arrow = (close + 1..value.end.min(close + 12)).any(is_arrow);
+        has_an_arrow.then(|| self.names_of_parameters(start + 1..close))
+    }
+
+    /// The names between the brackets of parameters, for each of them : more than one for an object or a pair which is taken
+    /// apart (`({ id, name }) => …`).
+    fn names_of_parameters(&self, between: Range<usize>) -> Vec<Vec<String>> {
+        let Some(depth) = self.tokens[between.clone()].iter().map(|token| token.depth).min() else { return Vec::new() };
+        self.tokens[between]
+            .split(|token| token.depth == depth && token.is(","))
+            .map(|part| {
+                // Without its type and its default : `row: Row`, `row = {}`.
+                let end = part.iter().position(|token| token.depth == depth && (token.is(":") || token.is("=")));
+                let names = part[..end.unwrap_or(part.len())].iter().filter(|token| token.kind == Kind::Ident);
+                names.map(|token| norm(&token.text)).collect()
+            })
+            .collect()
+    }
+
     /// The value given by the operator at `at`.
-    fn assignment_at(&self, at: usize) -> Assignment {
+    pub(super) fn assignment_at(&self, at: usize) -> Assignment {
         let depth = self.tokens[at].depth;
         // The statement starts after the last boundary of its level.
         let mut start = at;
@@ -644,6 +932,57 @@ impl<'c> Source<'c> {
                 }
             });
         Assignment { operator: Some(at), target, value, chain, name }
+    }
+
+    /// The names a value is given : `x = …`, `const { a, b: c } = …`, `const [a, b] = …`, `val (a, b) = …`.
+    #[must_use]
+    pub fn names_given(&self, assignment: &Assignment) -> Vec<String> {
+        let one = assignment.name.clone().or_else(|| {
+            assignment.chain.as_ref().filter(|chain| chain.path.len() == 1).map(|chain| chain.path[0].clone())
+        });
+        if let Some(one) = one {
+            return vec![one];
+        }
+        assignment
+            .operator
+            .map(|at| self.destructured(at).into_iter().map(|(_, name)| norm(&name)).collect())
+            .unwrap_or_default()
+    }
+
+    /// The names the pattern before the operator at `at` declares, each with the key it takes, as written : `{ auth,
+    /// query: q }` gives `auth` and `query` as `q`. Nothing when no name is declared.
+    pub(super) fn destructured(&self, at: usize) -> Vec<(String, String)> {
+        let Some(close) =
+            at.checked_sub(1).filter(|close| ["}", "]", ")"].iter().any(|end| self.is_punct(*close, end)))
+        else {
+            return Vec::new();
+        };
+        let depth = self.tokens[close].depth;
+        let opener = |index: &usize| {
+            self.tokens[*index].depth == depth && ["{", "[", "("].iter().any(|start| self.is_punct(*index, start))
+        };
+        let Some(open) = (0..close).rev().find(opener) else { return Vec::new() };
+        let is_declared = open
+            .checked_sub(1)
+            .and_then(|index| self.tokens.get(index))
+            .is_some_and(|token| DECLARATIONS.contains(&token.text.as_str()));
+        if !is_declared {
+            return Vec::new();
+        }
+        let is_name = |token: &&Token| token.kind == Kind::Ident && !DECLARATIONS.contains(&token.text.as_str());
+        self.arguments(open)
+            .into_iter()
+            .filter(|part| !self.is_punct(part.start, "..."))
+            .filter_map(|part| {
+                let key = self.tokens[part.clone()].iter().position(|token| is_name(&token))? + part.start;
+                let local = if self.is_punct(key + 1, ":") {
+                    self.tokens[key + 2..part.end.max(key + 2)].iter().find(is_name)?
+                } else {
+                    &self.tokens[key]
+                };
+                Some((self.tokens[key].text.clone(), local.text.clone()))
+            })
+            .collect()
     }
 
     /// The tokens of a value, after the operator at `at` : up to the end of its statement.
@@ -797,12 +1136,144 @@ impl<'c> Source<'c> {
         self.tokens.get(at).map_or(1, |token| self.lines.line(token.start))
     }
 
+    /// The names the code takes from modules.
+    #[must_use]
+    pub fn imports(&self) -> Vec<Import> {
+        self.imports_of_typescript()
+    }
+
+    fn imports_of_typescript(&self) -> Vec<Import> {
+        let mut found = Vec::new();
+        for (at, token) in self.tokens.iter().enumerate() {
+            if !token.is_name("import") {
+                continue;
+            }
+            // `import a, { b as c } from 'm'` : names and brackets up to the module.
+            let depth = token.depth;
+            let is_part = |token: &Token| {
+                token.kind == Kind::Ident
+                    || token.kind == Kind::Newline
+                    || ["{", "}", ",", "*"].iter().any(|punct| token.is(punct))
+            };
+            let Some(end) = (at + 1..self.tokens.len()).find(|index| !is_part(&self.tokens[*index])) else { continue };
+            if self.tokens[end].kind != Kind::Str || self.tokens[end].depth != depth {
+                continue;
+            }
+            let module = self.tokens[end].value.clone();
+            let mut add = |local: &Token, name: Option<&Token>| {
+                found.push(Import {
+                    local: local.text.clone(),
+                    name: name.map(|name| name.text.clone()),
+                    module: module.clone(),
+                });
+            };
+            for index in at + 1..end {
+                let token = &self.tokens[index];
+                if token.is("{") {
+                    for part in self.arguments(index) {
+                        let names: Vec<&Token> = self.tokens[part]
+                            .iter()
+                            .filter(|token| token.kind == Kind::Ident && !token.is_name("type"))
+                            .collect();
+                        match names.as_slice() {
+                            [name] => add(name, Some(name)),
+                            [name, .., local] => add(local, Some(name)),
+                            [] => {}
+                        }
+                    }
+                } else if token.kind == Kind::Ident
+                    && token.depth == depth
+                    && !["type", "from", "as"].contains(&token.text.as_str())
+                {
+                    add(token, None);
+                }
+            }
+        }
+        for mut assignment in self.assignments() {
+            let value = self.skip_casts(&assignment.value);
+            let Some(chain) = self.chain_at(value.start) else { continue };
+            let Tail::Call { method, args, .. } = &chain.tail else { continue };
+            if !chain.path.is_empty() || !["require", "import"].contains(&method.as_str()) {
+                continue;
+            }
+            let Some(module) = args.first().and_then(|module| self.literal(module)).map(str::to_owned) else {
+                continue;
+            };
+            // `require('child_process').exec`
+            let after = chain.tokens.end;
+            let of = self.tokens.get(after).filter(|token| is_link(token));
+            let of = of.and_then(|_| self.tokens.get(after + 1)).map(|name| name.text.clone());
+            let names = assignment.operator.map(|at| self.destructured(at)).unwrap_or_default();
+            if names.is_empty() {
+                // `const shell = …` : the name as it is written before the operator.
+                let given = self.names_given(&assignment);
+                let local = assignment
+                    .target
+                    .find(|at| self.tokens[*at].kind == Kind::Ident && given.contains(&norm(&self.tokens[*at].text)));
+                found.extend(local.map(|local| Import { local: self.tokens[local].text.clone(), name: of, module }));
+            } else {
+                found.extend(names.into_iter().map(|(name, local)| Import {
+                    local,
+                    name: Some(name),
+                    module: module.clone(),
+                }));
+            }
+        }
+        found
+    }
+
+    /// Whether the name at `at`, followed by `(`, is the one a method of a class, of an interface or of an object of
+    /// TypeScript is declared with : `exec(command: string): Promise<string> {`, `exec(command: string): void;`.
+    pub(super) fn declares_method(&self, at: usize) -> bool {
+        // `if (…) {` : a word of the language is no name of a method.
+        const WORDS: [&str; 8] = ["if", "for", "while", "switch", "catch", "with", "function", "return"];
+        let is_word = |token: &Token| WORDS.contains(&token.text.as_str());
+        let open = self.after_type_parameters(at + 1);
+        if !self.is_punct(open, "(") || self.tokens.get(at).is_none_or(is_word) {
+            return false;
+        }
+        let close = self.closing(open);
+        // A block, or a type.
+        if !(self.is_punct(self.significant(close + 1), "{") || self.is_punct(close + 1, ":")) {
+            return false;
+        }
+        // At the start of its statement, or after a word such as `static` : what follows a `?` is a value.
+        let Some(before) = self.significant_before(at) else { return true };
+        let token = &self.tokens[before];
+        let starts = ["{", "}", ";", ","].iter().any(|punct| token.is(punct));
+        let is_new_line = before + 1 < at && !self.goes_on(before + 1);
+        let is_modified = token.is("*") || (token.kind == Kind::Ident && MODIFIERS.contains(&token.text.as_str()));
+        starts || is_new_line || is_modified
+    }
+
+    /// Whether the name at `at` is the one of a function or a method the code declares there, and no call of one.
+    #[must_use]
+    pub fn declares(&self, at: usize) -> bool {
+        self.parameters_of_declared(at).is_some()
+    }
+
     /// Every call of the code, the ones of the code inside its strings too : the methods and functions called with
-    /// arguments, and the macros of Rust.
+    /// arguments. What the code declares is no call.
     #[must_use]
     pub fn calls(&self) -> Vec<Call> {
+        self.calls_in(&(0..self.tokens.len()))
+    }
+
+    /// Every call of a range of the tokens.
+    #[must_use]
+    pub fn calls_in(&self, range: &Range<usize>) -> Vec<Call> {
         let mut found: Vec<Call> = Vec::new();
-        for chain in self.chains() {
+        for chain in self.chains_in(range) {
+            if self.declares(chain.tokens.start) {
+                continue;
+            }
+            // The name before the one of the method at `name_at`.
+            let holder_before = |name_at: usize| {
+                let link = self.significant_before(name_at).filter(|link| is_link(&self.tokens[*link]))?;
+                let before = self.significant_before(link)?;
+                (self.tokens[before].kind == Kind::Ident)
+                    .then(|| self.tokens[before].text.trim_start_matches('$').to_owned())
+            };
             // `Math.random()`, `MD5.Create()` : the calls without arguments the path went through.
             for (before, name_at) in &chain.bare_calls {
                 let name = &self.tokens[*name_at];
@@ -811,15 +1282,43 @@ impl<'c> Source<'c> {
                     method: norm(&name.text),
                     written: name.text.clone(),
                     args: Vec::new(),
-                    tokens: chain.tokens.start..self.closing(name_at + 1) + 1,
+                    tokens: chain.tokens.start..self.closing(self.open_of_call(name_at + 1).unwrap_or(name_at + 1)) + 1,
+                    holder: holder_before(*name_at),
                 });
             }
             if let Tail::Call { method, written, args } = chain.tail {
-                found.push(Call { path: chain.path, method, written, args, tokens: chain.tokens });
+                // The `(` of the call is the one which is closed where the chain ends.
+                let depth = self.tokens[chain.tokens.start].depth;
+                let open =
+                    (chain.tokens.clone()).rev().find(|at| self.tokens[*at].depth == depth && self.is_punct(*at, "("));
+                let name = open.and_then(|open| {
+                    let is_its_name =
+                        |at: &usize| self.tokens[*at].kind == Kind::Ident && self.open_of_call(*at + 1) == Some(open);
+                    (chain.tokens.start..open).rev().find(is_its_name)
+                });
+                let holder = name.and_then(holder_before);
+                found.push(Call { path: chain.path, method, written, args, tokens: chain.tokens, holder });
             }
         }
         found.sort_by_key(|call| call.tokens.start);
         found
+    }
+
+    /// The method called on what the tokens before `at` give : `require('child_process').exec(…)`, `new Orders(g).pay(…)`.
+    #[must_use]
+    pub fn call_after(&self, at: usize) -> Option<Call> {
+        let link = self.significant(at);
+        let name_at = link + 1;
+        let name = self.tokens.get(link).filter(|token| is_link(token)).and(self.tokens.get(name_at))?;
+        let open = self.open_of_call(name_at + 1).filter(|_| name.kind == Kind::Ident)?;
+        Some(Call {
+            path: Vec::new(),
+            method: norm(&name.text),
+            written: name.text.clone(),
+            args: self.arguments(open),
+            tokens: name_at..self.closing(open) + 1,
+            holder: None,
+        })
     }
 
     /// Where the statement of the token at `at` starts : after the last line break, `;` or brace of its level.
@@ -838,6 +1337,47 @@ impl<'c> Source<'c> {
             start -= 1;
         }
         start
+    }
+
+    /// The tokens of the condition of the `if` at `at`.
+    #[must_use]
+    pub fn condition_after(&self, at: usize) -> Option<Range<usize>> {
+        let tokens = &self.tokens;
+        if tokens.get(at + 1).is_some_and(|open| open.is("(")) {
+            return Some(at + 2..self.closing(at + 1));
+        }
+        let depth = tokens[at].depth;
+        let end = (at + 1..tokens.len())
+            .find(|index| tokens[*index].depth == depth && (tokens[*index].is("{") || tokens[*index].is(":")))?;
+        Some(at + 1..end)
+    }
+
+    /// Whether the branch after a condition (which ends before `after`) returns at once, with nothing : `return;`,
+    /// `return null`, `return nil, nil`, `return Ok(Value::Null)`.
+    #[must_use]
+    pub fn returns_early(&self, after: usize) -> bool {
+        let tokens = &self.tokens;
+        let mut at = after;
+        // `)` of the condition, `{`, `:`, a line break.
+        while tokens
+            .get(at)
+            .is_some_and(|token| token.is(")") || token.is("{") || token.is(":") || token.kind == Kind::Newline)
+        {
+            at += 1;
+        }
+        let Some(first) = tokens.get(at) else { return false };
+        if !first.is_name("return") {
+            return false;
+        }
+        let end = self.statement_end(at);
+        tokens[at + 1..end.max(at + 1)].iter().all(|token| {
+            token.is(";")
+                || token.is(",")
+                || token.is("(")
+                || token.is(")")
+                || token.is("::")
+                || ["null", "None", "nil", "Ok", "Value", "Null", "undefined"].contains(&token.text.as_str())
+        })
     }
 
     /// Where the statement of the token at `at` ends (the index after its last token).
@@ -869,8 +1409,15 @@ impl<'c> Source<'c> {
     /// `g.res.output`.
     #[must_use]
     pub fn returned(&self) -> Vec<Range<usize>> {
+        self.returned_in(&(0..self.tokens.len()))
+    }
+
+    /// What the code of a range of the tokens gives back.
+    #[must_use]
+    pub fn returned_in(&self, range: &Range<usize>) -> Vec<Range<usize>> {
         let mut found = Vec::new();
-        for (at, token) in self.tokens.iter().enumerate() {
+        for at in range.clone() {
+            let token = &self.tokens[at];
             if token.is_name("return") {
                 let end = self.statement_end(at);
                 if at + 1 < end {
@@ -878,7 +1425,7 @@ impl<'c> Source<'c> {
                 }
             }
         }
-        for assignment in self.assignments() {
+        for assignment in self.assignments_in(range) {
             let output = assignment.chain.as_ref().is_some_and(|chain| {
                 chain.path.len() == 3
                     && chain.path[0] == self.root
@@ -895,9 +1442,14 @@ impl<'c> Source<'c> {
     /// The names which stand for a path : `person = g.req.auth.authAMDB`, `query := g.Req.Query()`. Twice, so a name
     /// given another name is followed whichever comes first.
     fn collect_aliases(&mut self) {
+        self.add_aliases_of(&(0..self.tokens.len()));
+    }
+
+    /// Adds the names which stand for a path in a range of the tokens.
+    pub(super) fn add_aliases_of(&mut self, range: &Range<usize>) {
         for _ in 0..2 {
-            let mut found: HashMap<String, Vec<String>> = HashMap::new();
-            for assignment in self.assignments() {
+            let mut found: HashMap<String, Vec<String>> = self.aliases.clone();
+            for assignment in self.assignments_in(range) {
                 let Some(name) = assignment.name.clone().or_else(|| {
                     assignment.chain.as_ref().filter(|chain| chain.path.len() == 1).map(|chain| chain.path[0].clone())
                 }) else {
@@ -920,21 +1472,10 @@ impl<'c> Source<'c> {
                 }
             }
             // `const { auth, query: q } = g.req` of TypeScript : each name stands for its key.
-            for at in 0..self.tokens.len() {
-                if !self.is_punct(at, "=") || !self.tokens.get(at.wrapping_sub(1)).is_some_and(|token| token.is("}")) {
+            for at in range.clone() {
+                if !self.is_punct(at, "=") || !at.checked_sub(1).is_some_and(|before| self.is_punct(before, "}")) {
                     continue;
                 }
-                let close = at - 1;
-                let depth = self.tokens[close].depth;
-                let Some(open) =
-                    (0..close).rev().find(|index| self.tokens[*index].depth == depth && self.is_punct(*index, "{"))
-                else {
-                    continue;
-                };
-                let declared = open
-                    .checked_sub(1)
-                    .and_then(|index| self.tokens.get(index))
-                    .is_some_and(|token| DECLARATIONS.contains(&token.text.as_str()));
                 let value = self.skip_casts(&self.value_after(at));
                 let Some(chain) = self
                     .chain_at(value.start)
@@ -942,23 +1483,10 @@ impl<'c> Source<'c> {
                 else {
                     continue;
                 };
-                if !declared {
-                    continue;
-                }
-                for part in self.arguments(open) {
-                    let names: Vec<&Token> =
-                        self.tokens[part.clone()].iter().filter(|token| token.kind == Kind::Ident).collect();
-                    if self.tokens.get(part.start).is_some_and(|token| token.is("...")) {
-                        continue;
-                    }
-                    let (key, local) = match names.as_slice() {
-                        [one] => (one, one),
-                        [key, local, ..] => (key, local),
-                        [] => continue,
-                    };
+                for (key, local) in self.destructured(at) {
                     let mut path = chain.path.clone();
-                    path.push(norm(&key.text));
-                    found.insert(norm(&local.text), path);
+                    path.push(norm(&key));
+                    found.insert(norm(&local), path);
                 }
             }
             self.aliases = found;
@@ -971,8 +1499,8 @@ impl<'c> Source<'c> {
         let mut found: HashMap<String, Vec<String>> = HashMap::new();
         let tokens = &self.tokens;
         for (at, token) in tokens.iter().enumerate() {
-            if self.declares_function(at) {
-                found.insert(norm(&token.text), self.parameters(at + 1));
+            if let Some(open) = self.parameters_of_function(at) {
+                found.insert(norm(&token.text), self.parameters(open));
             }
         }
         // A function given to a name : `const stamp = (row) => …`, `$stamp = fn ($row) => …`, `stamp := func(row am.M)`,
@@ -1023,29 +1551,18 @@ impl<'c> Source<'c> {
                 found.insert(name, parameters);
             }
         }
-        self.functions = found;
+        self.functions = Arc::new(found);
     }
 
-    /// Whether the name at `at`, followed by `(`, is the one a function is declared with : after a keyword (`function`,
-    /// `def`, `fn`, `fun`, `func`), or a method of Java and C# (`Type name(…) {` : a type before, a block or `=>` after).
-    fn declares_function(&self, at: usize) -> bool {
-        let tokens = &self.tokens;
-        let Some(token) = tokens.get(at) else { return false };
-        if token.kind != Kind::Ident || !self.is_punct(at + 1, "(") {
-            return false;
-        }
-        let before = at.checked_sub(1).and_then(|index| tokens.get(index));
-        let keyword =
-            before.is_some_and(|before| ["function", "def", "fn", "fun", "func"].contains(&before.text.as_str()));
-        let close = self.closing(at + 1);
-        let after = tokens.get(close + 1);
-        let method = false
-            && before
-                .is_some_and(|before| before.kind == Kind::Ident || before.is(">") || before.is("]") || before.is("?"))
-            && before
-                .is_some_and(|before| !["return", "new", "await", "throw", "else"].contains(&before.text.as_str()))
-            && after.is_some_and(|after| after.is("{") || after.is("=>"));
-        keyword || method
+    /// The `(` of the parameters when the name at `at` is the one a function is declared with : after `function`.
+    pub(super) fn parameters_of_function(&self, at: usize) -> Option<usize> {
+        let open = self.after_type_parameters(at + 1);
+        let is_declared = self.tokens.get(at)?.kind == Kind::Ident
+            && at
+                .checked_sub(1)
+                .and_then(|before| self.tokens.get(before))
+                .is_some_and(|before| before.is_name("function"));
+        (is_declared && self.is_punct(open, "(")).then_some(open)
     }
 
     /// The functions the code declares by a name (`def merge(…):`, `function merge(…) {`, `fun merge(…) = …`,
@@ -1054,35 +1571,11 @@ impl<'c> Source<'c> {
     #[must_use]
     pub fn function_bodies(&self) -> Vec<(String, Range<usize>)> {
         (0..self.tokens.len())
-            .filter(|at| self.declares_function(*at))
-            .filter_map(|at| Some((norm(&self.tokens[at].text), self.body_of(at)?)))
+            .filter_map(|at| {
+                let (body, _) = self.body_after(at, self.parameters_of_function(at)?)?;
+                Some((norm(&self.tokens[at].text), body))
+            })
             .collect()
-    }
-
-    /// The body of the function declared by the name at `at` : the lines below `def name(…):` indented more than it in
-    /// Python ; the block after the parameters, or the value after `=>` or `=`, in the other languages.
-    fn body_of(&self, at: usize) -> Option<Range<usize>> {
-        let tokens = &self.tokens;
-        let depth = tokens.get(at)?.depth;
-        let close = self.closing(at + 1);
-        for (index, token) in tokens.iter().enumerate().skip(close + 1) {
-            if token.depth < depth {
-                return None;
-            }
-            if token.depth > depth {
-                continue;
-            }
-            if token.is("{") {
-                return Some(index + 1..self.closing(index));
-            }
-            if token.is("=>") || token.is("=") {
-                return Some(self.value_after(index));
-            }
-            if token.is(";") {
-                return None;
-            }
-        }
-        None
     }
 
     /// Whether the token after the `)` at `close` makes what came before the parameters of a lambda.
@@ -1183,7 +1676,7 @@ impl<'c> Source<'c> {
 }
 
 /// Whether a token is an operator of access : `.`, `?.`, `!!.`.
-fn is_link(token: &Token) -> bool {
+pub(super) fn is_link(token: &Token) -> bool {
     token.kind == Kind::Punct && matches!(token.text.as_str(), "." | "?." | "!!.")
 }
 

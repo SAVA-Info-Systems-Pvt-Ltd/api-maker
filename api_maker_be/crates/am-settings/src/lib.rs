@@ -22,6 +22,7 @@
 mod args;
 pub mod catalog;
 mod env_file;
+pub use env_file::names_with_escaped_quotes;
 mod model;
 mod overrides;
 

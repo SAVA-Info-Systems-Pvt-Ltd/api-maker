@@ -13,7 +13,7 @@ use am_value::js::value::is_truthy;
 use bson::{Bson, Document, doc};
 use parking_lot::RwLock;
 
-use super::{Api, Failure};
+use super::{Api, Failure, row_owner};
 use crate::app::App;
 use crate::code::{self, CodeToRun};
 use crate::consts::ApiCategory;
@@ -32,6 +32,8 @@ pub struct Hooks {
     pub collection: Option<Arc<Document>>,
     #[allow(missing_docs, reason = "see the type")]
     pub api: Option<Arc<Document>>,
+    /// Whose the rows of the table are, when its settings say it : done before the hooks run ([`row_owner`]).
+    pub(crate) row_owner: Option<Arc<row_owner::Declared>>,
 }
 
 impl Hooks {
@@ -184,6 +186,38 @@ pub(crate) async fn before(
     am: &mut Common,
     mut query: Query<'_>,
 ) -> Api<Option<Bson>> {
+    let Some(scope) = scope_of(app, am).await? else { return run_before(app, request, am, query).await };
+    let api = am.api.id.clone();
+    scope.on(request, &api, &mut query)?;
+    let answer = match &mut query {
+        Query::Read(read) => run_before(app, request, am, Query::Read(read)).await?,
+        Query::Sent => run_before(app, request, am, Query::Sent).await?,
+    };
+    if answer.is_none() && am.code.ran_code {
+        // A hook adds conditions, it takes this one not away.
+        scope.on(request, &api, &mut query)?;
+        note_query(am, &query);
+    }
+    Ok(answer)
+}
+
+/// What the settings of the table limit the request to, for a request whose hooks run too. Nothing is looked for where the
+/// settings say nothing.
+async fn scope_of(app: &Arc<App>, am: &Common) -> Outcome<Option<row_owner::Scope>> {
+    if am.hooks.row_owner.is_none() || !run_for(am) {
+        return Ok(None);
+    }
+    // (On its own : the requests of the other tables carry nothing of it.)
+    crate::boxed(row_owner::scope(app, am)).await
+}
+
+/// [`before`] without what the settings of the table say of its owner.
+async fn run_before(
+    app: &Arc<App>,
+    request: &mut ApiRequest,
+    am: &mut Common,
+    mut query: Query<'_>,
+) -> Api<Option<Bson>> {
     note_query(am, &query);
     if !run_for(am) || !am.hooks.any() {
         return Ok(None);
@@ -238,7 +272,8 @@ pub(crate) async fn run_codes(
     let kept_by_caller = am.internals.is_fe_request || am.internals.caller_keeps_logs;
     let quiet = !kept_by_caller && crate::logs::profile_of(app, am).await.is_none();
     // The parts of the request go to the run as they are, and come back from it : nothing of them is copied.
-    let (req, kept) = sandbox_request(request, am, query);
+    let client_ip = crate::throttle::address_of(request);
+    let (req, kept) = sandbox_request(client_ip, request, am, query);
     let mut res = std::mem::take(&mut am.code.res);
     if am.api_category != ApiCategory::CustomApis && !res.contains_key("errors") {
         res.insert("errors", Vec::<Bson>::new());
@@ -322,14 +357,21 @@ pub(super) async fn before_on_body(
     am: &mut Common,
     body: &mut Document,
 ) -> Api<Option<Bson>> {
+    let scope = scope_of(app, am).await?;
+    if let Some(scope) = &scope {
+        scope.on_body(&am.api.id, body)?;
+    }
     note_body(am, body);
     if !run_for(am) || !am.hooks.any() {
         return Ok(None);
     }
     request.body = Bson::Document(std::mem::take(body));
-    let answer = before(app, request, am, Query::Sent).await;
+    let answer = run_before(app, request, am, Query::Sent).await;
     if let Bson::Document(left) = &request.body {
         body.clone_from(left);
+    }
+    if let (Some(scope), Ok(None)) = (&scope, &answer) {
+        scope.on_body(&am.api.id, body)?;
     }
     note_body(am, body);
     answer
@@ -434,14 +476,20 @@ pub(crate) fn codes_of<'a>(am: &Common, hooks: impl Iterator<Item = &'a Document
         .collect()
 }
 
-/// What a request is about, as code is told (`reqInfo`, `getRequestInfoObject`).
+/// What a request is about, as code is told (`reqInfo`, `getRequestInfoObject`), with the address of its caller
+/// ([`crate::throttle::address_of`]) : the one a login or a public API counts the tries of.
 pub(crate) fn request_info(request: &ApiRequest, am: &Common) -> Document {
+    info_of(request, am, crate::throttle::address_of(request))
+}
+
+fn info_of(request: &ApiRequest, am: &Common, client_ip: String) -> Document {
     let schema_type = if am.api.schema_type.is_empty() { Bson::Undefined } else { Bson::from(am.api.schema_type) };
     doc! {
         "apiCategory": am.api_category.name(),
         "apiInfo": { "id": &am.api.id, "name": &am.api.name, "url": &am.api.url, "schemaType": schema_type },
         "reqMethod": request.method.to_uppercase(),
         "url": &request.url,
+        "clientIp": client_ip,
     }
 }
 
@@ -452,8 +500,9 @@ pub(crate) fn request_info(request: &ApiRequest, am: &Common) -> Document {
 /// left them. Nothing reads them from the request meanwhile.
 ///
 /// Who calls (`apiUser`) is the same for every request of its token : it is kept ([`caller_part`]), and `g.req`
-/// holds its place only.
+/// holds its place only. `client_ip` : the address of the caller, read while the headers are the request's.
 fn sandbox_request(
+    client_ip: String,
     request: &mut ApiRequest,
     am: &mut Common,
     query: &mut Query<'_>,
@@ -491,7 +540,7 @@ fn sandbox_request(
     req.insert("auth", auth);
     let from_user = category == ApiCategory::CustomApis || am.internals.is_api_request_from_user.unwrap_or(true);
     req.insert("isApiRequestFromUser", from_user);
-    let info = || request_info(request, am);
+    let info = || info_of(request, am, client_ip);
     match category {
         // The hooks of a system API get neither the id of the request nor what it is about.
         ApiCategory::SystemApis => {}
@@ -749,7 +798,9 @@ mod tests {
         ] {
             // What the code changed is changed.
             let (mut request, mut am) = sent(category);
-            let (mut req, _) = sandbox_request(&mut request, &mut am, &mut Query::Sent);
+            let (mut req, _) = sandbox_request("192.0.2.7".to_owned(), &mut request, &mut am, &mut Query::Sent);
+            let told = req.get_document("reqInfo").ok().and_then(|info| info.get_str("clientIp").ok());
+            assert_eq!(told, (category != ApiCategory::SystemApis).then_some("192.0.2.7"), "{category:?}");
             assert!(request.headers.is_empty() && am.base_params.is_empty() && am.auth.is_empty(), "{category:?}");
             for (name, value) in [
                 ("body", bson::bson!({ "name": "changed" })),
@@ -774,7 +825,7 @@ mod tests {
 
             // The next code finds it, and a part which must be an object is what it was before code left something else there.
             let mut read = doc! { "limit": 5 };
-            let (mut req, _) = sandbox_request(&mut request, &mut am, &mut Query::Read(&mut read));
+            let (mut req, _) = sandbox_request(String::new(), &mut request, &mut am, &mut Query::Read(&mut read));
             assert_eq!(req.get("more"), Some(&Bson::Int32(3)));
             assert!(read.is_empty());
             let was = ["params", "query", "headers", "auth"].map(|part| (part.to_owned(), req[part].clone()));

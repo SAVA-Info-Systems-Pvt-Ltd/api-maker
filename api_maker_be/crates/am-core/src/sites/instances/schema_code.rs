@@ -106,7 +106,9 @@ fn process(kind: &str, object: &Bson, schema: &mut Document, tables: &[Bson]) ->
     }
     let name = key_of(get(object, "name"));
     let field_type = get(object, "type");
-    if is_type(field_type, "Array") {
+    if get(object, "originalDBType").and_then(Bson::as_str).is_some_and(crate::engine::catalog::is_json) {
+        schema.insert(name, "EType.json");
+    } else if is_type(field_type, "Array") {
         // A field may be a list in some documents only ([Undefined, Array]) : it is still a list. A list of SQL
         // (int4[]) has no types : texts.
         let types = get(object, "types");
@@ -130,7 +132,7 @@ fn process(kind: &str, object: &Bson, schema: &mut Document, tables: &[Bson]) ->
             schema.insert(name, vec![Bson::String(format!("EType.{of_items}"))]);
         }
     } else if is_type(field_type, "Document") {
-        // A json column of SQL has no types.
+        // A document nothing is known of has no types : free data.
         let inner = match field_type {
             Some(Bson::String(_)) => item(get(object, "types"), 0),
             _ => match get(object, "types") {
@@ -147,9 +149,7 @@ fn process(kind: &str, object: &Bson, schema: &mut Document, tables: &[Bson]) ->
             process(kind, inner, &mut nested, tables)?;
             schema.insert(name, nested);
         } else {
-            let of_items =
-                inner.filter(|inner| is_truthy(inner)).map_or("string", |inner| e_type(get(inner, "bsonType")));
-            schema.insert(name, vec![Bson::String(format!("EType.{of_items}"))]);
+            schema.insert(name, "EType.json");
         }
     } else {
         let Some(field_type) = field_type

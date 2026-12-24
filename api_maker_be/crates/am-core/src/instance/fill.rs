@@ -159,6 +159,7 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
         database: context.database_hooks.clone(),
         collection: context.collection_hooks.clone(),
         api: context.api_hooks.clone(),
+        row_owner: context.row_owner.clone(),
     };
     let truthy = |name: &str| context.api_settings.get(name).is_some_and(is_truthy);
     // The answers of the API are kept for a while : also the ones of a call API Maker makes itself. Rows as they
@@ -468,5 +469,10 @@ fn may_hold_others(request: &ApiRequest, am: &AmData) -> bool {
     let asks = |of: &Bson| {
         of.as_document().is_some_and(|of| of.contains_key("deep") || of.get("find").is_some_and(by_another))
     };
-    am.kind.kind == InstanceApiKind::Aggregate || am.common.hooks.any() || asks(&request.query) || asks(&request.body)
+    // (The rows of a table whose settings say that they hang on the rows of another one go by that one.)
+    am.kind.kind == InstanceApiKind::Aggregate
+        || am.common.hooks.any()
+        || am.common.hooks.row_owner.is_some()
+        || asks(&request.query)
+        || asks(&request.body)
 }

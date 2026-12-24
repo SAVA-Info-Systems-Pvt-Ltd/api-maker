@@ -81,11 +81,7 @@ pub async fn get_by_id(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData
 
     let collection = collection_of(app, am).await?;
     let select = selection(app, am, &mut query).await?;
-    let mut filter = Document::new();
-    filter.insert(primary_key.as_deref().unwrap_or("_id"), id);
-    if let Some(Bson::Document(find)) = query.get("find") {
-        filter.extend(find.clone());
-    }
+    let mut filter = filter_by_id(am, primary_key.as_deref().unwrap_or("_id"), id, query.get("find"), false);
     mongo::as_the_driver_sends(&mut filter);
 
     let started = now_millis();
@@ -179,15 +175,6 @@ pub async fn query(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData) ->
 pub async fn count(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData) -> Api<Envelope> {
     let mut body = query_body(request, am, Asks::Find)?;
     request.headers.insert(header::REQUEST_ID, am.common.request_id.clone());
-    // The body as the groups of the API user let it be seen has to be the whole body.
-    if am.common.api_access_type != AccessType::Public && columns::are_set(am.common.api_user.as_ref()) {
-        let mut seen = Bson::Document(body.clone());
-        columns::check(am, Sending::User, &mut seen)?;
-        let left: Vec<String> = seen.as_document().map(|seen| seen.keys().cloned().collect()).unwrap_or_default();
-        if left.len() != body.len() {
-            return Err(not_seen(am, &left.join(", "), status::NOT_FOUND).into());
-        }
-    }
     if let Some(answer) = hooks::before_on_body(app, request, &mut am.common, &mut body).await? {
         return finish(app, request, am, answer, Slot::Absent);
     }
@@ -500,6 +487,63 @@ pub(super) fn convert_find(am: &AmData, query: &mut Document) -> Outcome<()> {
         (None, _) => {}
     }
     Ok(())
+}
+
+/// The filter of an API which reaches one document of MongoDB by its id : the id, and the condition a hook (or the owner of
+/// the rows) put beside it. An id a hook takes from a token is a text : it gets the type of its column, as in the APIs
+/// which take a `find`, or it would match no row. Without a schema nobody knows the type : a text which reads as an id
+/// stands for both. (An `upsert` makes its row of the values of the filter : they stay as they are then.) A condition on
+/// the key itself is asked for beside the id, and never takes its place.
+pub(super) fn filter_by_id(am: &AmData, primary_key: &str, id: Bson, find: Option<&Bson>, upsert: bool) -> Document {
+    let mut filter = Document::new();
+    filter.insert(primary_key, id);
+    let Some(Bson::Document(asked)) = find.filter(|find| is_truthy(find)) else { return filter };
+    let mut find = asked.clone();
+    match am.schema.as_deref() {
+        Some(schema) => {
+            let table = Table { schema, family: am.family() };
+            let mut typed = Bson::Document(asked.clone());
+            // A column the schema does not have : the condition goes as the hook wrote it.
+            if let (Ok(()), Bson::Document(typed)) = (to_schema::query(table, &mut typed), typed) {
+                find = typed;
+            }
+        }
+        None if !upsert => ids_as_both(&mut find),
+        None => {}
+    }
+    if find.is_empty() {
+        return filter;
+    }
+    if find.contains_key(primary_key) {
+        return doc! { "$and": [filter, find] };
+    }
+    filter.extend(find);
+    filter
+}
+
+/// The texts of a condition which read as ids of MongoDB : the id and the text both match.
+fn ids_as_both(find: &mut Document) {
+    let both = |text: &str| schema::object_id(text).map(|id| [Bson::from(text), Bson::ObjectId(id)]);
+    for (key, value) in find.iter_mut() {
+        match value {
+            Bson::String(text) if !key.starts_with('$') => {
+                if let Some(both) = both(text) {
+                    *value = bson::bson!({ "$in": both.to_vec() });
+                }
+            }
+            Bson::Array(items) if matches!(key.as_str(), "$and" | "$or" | "$nor") => {
+                items.iter_mut().filter_map(Bson::as_document_mut).for_each(ids_as_both);
+            }
+            Bson::Document(operators) if !key.starts_with('$') => {
+                if let Ok(items) = operators.get_array_mut("$in") {
+                    let ids: Vec<Bson> =
+                        items.iter().filter_map(|item| item.as_str().and_then(both)).map(|[_, id]| id).collect();
+                    items.extend(ids);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Whether the rows of a read can be written as JSON straight from what the database sends : the answer goes to

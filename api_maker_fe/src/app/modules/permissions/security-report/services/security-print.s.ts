@@ -104,14 +104,22 @@ export class SecurityPrintS {
     <ul class="warns">${warnings.map(w => `<li>${this.esc(w)}</li>`).join('')}</ul>`
             : '';
 
+        const seesAll = report.scope?.seesAllRows || [];
+        const seesPart = seesAll.length
+            ? `<h2>Who sees all rows <span class="count">${seesAll.length}</span></h2>
+    <p class="muted">These tables limit each person to their own rows. These callers get every row.</p>
+    <ul class="fixed">${seesAll.map(o => `<li><b>${this.esc(o.table)}</b> ${this.esc(o.who)} <span class="muted">${this.esc(o.by)}</span></li>`).join('')}</ul>`
+            : '';
+
         // Nothing to list after the summary : the report is that one page, no second page saying "no open finding".
-        const onePage = !open.length && !skippedPart && !fixedPart && !notesPart;
+        const onePage = !open.length && !skippedPart && !fixedPart && !notesPart && !seesPart;
         const main = onePage
             ? ''
             : `<main>
     ${open.length ? sections : '<p class="clean">No open finding. Nice work : rescan after every change to keep it that way.</p>'}
     ${skippedPart}
     ${fixedPart}
+    ${seesPart}
     ${notesPart}
 </main>`;
 
@@ -256,7 +264,9 @@ ${main}
     }
 
     private priorityList(open: ISecurityFinding[]): string {
-        const actionable = this.sorted(open.filter(f => f.severity !== ESecuritySeverity.INFO));
+        // One which goes with another open one is closed by its fix : it is no fix of its own.
+        const openKeys = new Set(open.map(f => f.key));
+        const actionable = this.sorted(open.filter(f => f.severity !== ESecuritySeverity.INFO && !(f.cause && f.cause.key !== f.key && openKeys.has(f.cause.key))));
         if (!actionable.length) {
             return `<div class="all-clear"><b>&#10003; Nothing to fix first.</b><span>${open.length ? 'Only informational findings are open.' : 'No open finding : rescan after every change to keep it that way.'}</span></div>`;
         }
@@ -264,7 +274,7 @@ ${main}
         const rest = open.length - top.length;
         return `<ol class="prio">${top.map((f, i) => {
             const target = this.targetLine(f);
-            return `<li><span class="prio-n">${i + 1}</span><div class="prio-body"><div class="prio-title"><span class="sev sev-${f.severity.toLowerCase()}">${f.severity}</span> ${this.esc(f.title)}</div>${target ? `<div class="prio-target">${this.esc(target)}</div>` : ''}</div></li>`;
+            return `<li><span class="prio-n">${i + 1}</span><div class="prio-body"><div class="prio-title"><span class="sev sev-${f.severity.toLowerCase()}">${f.severity}</span> ${this.esc(f.title)}</div>${target || f.closes ? `<div class="prio-target">${this.esc([target, f.closes ? `closes ${f.closes} more` : ''].filter(Boolean).join(' · '))}</div>` : ''}</div></li>`;
         }).join('')}</ol>${rest > 0 ? `<div class="prio-more">and ${rest} more open finding${rest === 1 ? '' : 's'} in the pages that follow</div>` : ''}`;
     }
 
@@ -356,6 +366,8 @@ ${shownWarnings.length ? `<ul class="warns">${shownWarnings.map(w => `<li>${this
         <div class="f-intro">
             ${targetParts.length ? `<div class="target">${targetParts.join(' &middot; ')}</div>` : ''}
             ${apiLine ? `<div class="target">APIs : ${this.esc(apiLine)}</div>` : ''}
+            ${f.cause && f.cause.key !== f.key ? `<div class="target">Goes with : ${this.esc(f.cause.title)}. Fix that one first.</div>` : ''}
+            ${f.closes ? `<div class="target">Fixing this closes ${f.closes} more.</div>` : ''}
             <p>${this.esc(f.description)}</p>
         </div>
         ${evidence.length ? `<table class="evidence">${evidence.map(e => `<tr><th>${this.esc(e.label)}</th><td>${this.esc(e.value)}</td></tr>`).join('')}</table>` : ''}
@@ -394,6 +406,10 @@ ${shownWarnings.length ? `<ul class="warns">${shownWarnings.map(w => `<li>${this
                 label: 'collection',
                 value: t.collectionName,
                 isPath: true,
+            },
+            {
+                label: 'also in',
+                value: (t.alsoIn || []).join(', ') || undefined,
             },
             {
                 label: 'group',
@@ -455,11 +471,11 @@ ${shownWarnings.length ? `<ul class="warns">${shownWarnings.map(w => `<li>${this
 
     // ------------------------------------------------------------------------------------------------ helpers
 
-    /** Worst severity first, then in the order of the categories, then by title. */
+    /** Worst severity first, then the ones whose fix closes the most, then in the order of the categories, then by title. */
     private sorted(list: ISecurityFinding[]): ISecurityFinding[] {
         const rank = (f: ISecurityFinding) => SECURITY_SEVERITY_ORDER.indexOf(f.severity);
         const categoryRank = (f: ISecurityFinding) => SECURITY_CATEGORIES.findIndex(o => o.key === f.category);
-        return [...list].sort((a, b) => rank(a) - rank(b) || categoryRank(a) - categoryRank(b) || a.title.localeCompare(b.title));
+        return [...list].sort((a, b) => rank(a) - rank(b) || (b.closes || 0) - (a.closes || 0) || categoryRank(a) - categoryRank(b) || a.title.localeCompare(b.title));
     }
 
     private css(generatedFor: string): string {

@@ -61,6 +61,11 @@ export interface ISyncPlanInput {
     base: Map<string, string> | null;
     /** Items the server confirmed receiving after the last full sync, with the hash of what was sent. See "hashUnit". */
     pushed: Map<string, string>;
+    /**
+     * Items which were sent and which the server did not say it saved (it refused them, or the answer never came), by their
+     * folders. The disk is the only place which has them : they are sent again, never taken away.
+     */
+    unsaved?: Map<string, string>;
     /** Server clock minus local clock, to compare the time of a local change with the time of a server change. */
     clockOffsetMs: number;
     categories: ISyncCategories;
@@ -371,6 +376,12 @@ function planUnit(plan: ISyncPlan, input: ISyncPlanInput, unit: IUnitRef, files:
 
     const hasLocal = files.some(file => file.localHash !== undefined);
     const isServerChanged = files.some(file => file.serverHash !== file.baseHash);
+
+    // The server lost it, or never had it : sent again, whatever the last sync knew of it.
+    if (hasLocal && input.unsaved?.has(unit.unitPath) && files.every(file => file.serverHash === undefined)) {
+        plan.pushUnits.push(unit);
+        return false;
+    }
 
     // What is on the disk is exactly what the server confirmed receiving, so the server version is its outcome : the
     // server may have tidied it (trimmed the code, written the yaml its own way) or somebody changed it after that.

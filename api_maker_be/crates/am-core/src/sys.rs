@@ -313,6 +313,13 @@ impl Sys {
             let full = args.get(1).is_some_and(is_truthy);
             return self.code_lock(api, args.first(), full).await.map(Gives::Value);
         }
+        if api == crate::signatures::VERIFY {
+            let full = args.get(1).is_some_and(is_truthy);
+            let answered = crate::signatures::Asked::of(args.first().unwrap_or(&Bson::Undefined))
+                .map(|asked| Bson::Boolean(asked.holds(crate::instance::now_millis())))
+                .map_err(|said| Thrown::Errors(vec![doc! { "code": status::BAD_REQUEST, "message": said }]));
+            return whole(answered, full).map(Gives::Value);
+        }
         if let Some(system) = SystemApi::of_call(api) {
             let (body, full) = self.system_body(system, args);
             // The value is made at once when the whole way of a system API would do nothing more for the call.

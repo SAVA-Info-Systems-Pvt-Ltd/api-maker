@@ -111,16 +111,21 @@ pub fn readme() -> String {
         "- **Read only.** Do not edit these files. They are never read back, except the `skipped` section of",
         &format!("  `{ACTIONS_YAML}` (the findings the user marked as acceptable), which a git pull restores."),
         "  Any other change is overwritten by the next scan or commit.",
-        &format!("- **Work on the findings, not on the report.** `{REPORT_MD}` and `{REPORT_YAML}` describe"),
-        "  what is wrong and where. Each finding names its target (instance / database / collection, group, auth",
-        "  provider ...), the reachable APIs, the pre-hooks which were reviewed, an example of the attack, what to",
-        "  do about it and, when one exists, the code to install (`suggestedCode`) and the file of the repository",
-        "  which holds the thing to change (`target.gitPath`).",
+        &format!(
+            "- **Work on the findings, not on the report.** `{REPORT_MD}` is the list : the score, what closes the"
+        ),
+        "  most first, one line per finding with a link. `findings/<type>/` has a file for each open finding : its",
+        "  target (instance / database / collection, group, auth provider ...), the reachable APIs, the hooks which",
+        "  were reviewed, an example of the attack, what to do about it, and the file of the repository which holds",
+        "  the thing to change. A finding which is fixed is a file which is gone. `templates/` has the code several",
+        &format!(
+            "  findings share : each says the lines which are its own. `{REPORT_YAML}` has the counts, for programs."
+        ),
         &format!("- **Fix through the repository or the admin panel.** `{HOW_TO_FIX}` lists the fixes of a finding :"),
         "  each is a button of the page, written as the change of the repository it makes (the files to create, the",
-        "  lines to change, the keys of the YAML to set ; `actions[].repository` of `report.yaml`). Making that change",
-        "  in the files fixes the finding as the button does. Commit, push and Pull on the Git page (or save with the",
-        "  local client running), then run the scan again from the admin panel to see the finding disappear.",
+        "  lines to change, the keys of the YAML to set). Making that change in the files fixes the finding as the",
+        "  button does. With the local client running, save the files and run `npm run security` : it scans again and",
+        "  lists what is left. Else commit, push and Pull on the Git page, then scan from the admin panel.",
         "  Secrets are not in the repository : a fix which changes one is made on the Secrets page.",
         "- **Skipped findings** carry the reason the user gave. Respect them unless the reason no longer holds.",
         "",
@@ -227,6 +232,14 @@ pub fn markdown(report: &Document) -> String {
             text_of(scope, "customApis"),
             text_of(scope, "hooksAnalyzed")
         ));
+        // What the scan of the code could not look at : said, so nobody takes silence for a clean bill.
+        let not_followed = scope.get_array("codeNotFollowed").map(Vec::as_slice).unwrap_or_default();
+        if !not_followed.is_empty() {
+            push("- This code passes request data to utility classes in a way this report does not follow, look at it yourself :".to_owned());
+            for one in not_followed {
+                push(format!("  - {}", to_text(one)));
+            }
+        }
         let warnings = scope.get_array("warnings").map(Vec::as_slice).unwrap_or_default();
         if !warnings.is_empty() {
             push("- Warnings :".to_owned());
@@ -488,6 +501,10 @@ pub fn render_finding(finding: &Document) -> Vec<String> {
             .unwrap_or_else(|| "typescript".to_owned());
         lines.extend(code_block(&language, suggested.trim_end_matches('\n')));
     }
+    if truthy(finding, "suggestedTemplate") {
+        lines.push(format!("Suggested code : {}", text_of(finding, "suggestedTemplate")));
+        lines.push(String::new());
+    }
     if actions.iter().any(|action| action.contains_key("repository")) {
         render_fixes(&actions, &mut lines);
     } else if !actions.is_empty() {
@@ -625,6 +642,13 @@ fn render_changes(repository: &Document, number: usize, shown: &mut Vec<(String,
                 } else {
                     format!("Replace the whole content of `{file}`")
                 };
+                if truthy(change, "isTemplate") {
+                    // The code is kept once for many findings : its file, and the lines which are its own.
+                    lines.push(format!("{what} with {content}"));
+                    lines.push(String::new());
+                    at += 1;
+                    continue;
+                }
                 match shown.iter().find(|(code, _)| code.trim() == content.trim()) {
                     Some((_, fix)) => {
                         lines.push(format!("{what} with the code of fix {fix} above."));

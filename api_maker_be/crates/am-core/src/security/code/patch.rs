@@ -2,11 +2,14 @@
 //! the top of `main` of a hook, in the words of its language, and the access of an API turned to a token in its
 //! settings. Each is the smallest change which does it : the rest of the code stays as it was written.
 
+use std::ops::Range;
+
 use am_sandbox::Family;
 use am_value::js::value::is_truthy;
+use bson::Bson;
 
 use super::lexer::Kind;
-use super::reader::Source;
+use super::reader::{Source, norm};
 use crate::security::fix_templates;
 
 /// The code of a hook with the guard of the internal calls at the top of its `main` : custom APIs, schedulers and
@@ -77,6 +80,202 @@ pub fn token_access(code: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// How wide a value of a setting may be on its line.
+const WIDTH: usize = 116;
+
+/// A value as the settings (TypeScript) write it, `indent` blanks from the left : `{ column: 'user_id' }`, each key on its
+/// own line when it is a long one.
+#[must_use]
+pub fn literal(value: &Bson, indent: usize) -> String {
+    let quoted = |text: &str| {
+        let text = text.replace('\\', "\\\\").replace('\'', "\\'").replace('\n', "\\n").replace('\r', "\\r");
+        format!("'{text}'")
+    };
+    let is_name = |key: &str| {
+        !key.is_empty()
+            && !key.starts_with(|letter: char| letter.is_ascii_digit())
+            && key.chars().all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '$'))
+    };
+    match value {
+        Bson::String(text) => quoted(text),
+        Bson::Array(items) => {
+            format!("[{}]", items.iter().map(|item| literal(item, indent)).collect::<Vec<_>>().join(", "))
+        }
+        Bson::Document(fields) if !fields.is_empty() => {
+            let field = |indent: usize| {
+                fields
+                    .iter()
+                    .map(|(key, value)| {
+                        format!("{}: {}", if is_name(key) { key.clone() } else { quoted(key) }, literal(value, indent))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let on_a_line = format!("{{ {} }}", field(0).join(", "));
+            if indent + on_a_line.len() <= WIDTH && !on_a_line.contains('\n') {
+                return on_a_line;
+            }
+            let inner = " ".repeat(indent + 4);
+            let lines: Vec<String> = field(indent + 4).iter().map(|field| format!("{inner}{field},\n")).collect();
+            format!("{{\n{}{}}}", lines.concat(), " ".repeat(indent))
+        }
+        Bson::Document(_) => "{}".to_owned(),
+        other => am_value::json::to_string(other),
+    }
+}
+
+/// A value of a setting as code : an access by its enum, with the types as the code of the settings imports them
+/// (`T.EAPIAccessType.TOKEN_ACCESS`), anything else as [`literal`].
+#[must_use]
+pub fn setting_value(code: Option<&str>, key: &str, value: &Bson) -> String {
+    if let (true, Some(access)) = (key == "apiAccessType", value.as_str()) {
+        // `import * as T from 'types'` : the name before `from`.
+        let module = code.map_or(Some("T".to_owned()), |code| {
+            let source = Source::read(code, Family::JavaScript);
+            let from = (2..source.tokens.len()).find(|at| {
+                source.tokens[*at].is_name("from") && source.at(at + 1).is_some_and(|module| module.value == "types")
+            })?;
+            let is_whole = source.tokens[from - 2].is_name("as");
+            is_whole.then(|| source.tokens[from - 1].text.clone())
+        });
+        return match module {
+            Some(types) => format!("{types}.EAPIAccessType.{access}"),
+            None => format!("<any>{}", literal(value, 0)),
+        };
+    }
+    literal(value, 4)
+}
+
+/// The object the code of settings exports : `module.exports = { … }`, or the object of the name it exports.
+fn exported_object(source: &Source<'_>) -> Option<Range<usize>> {
+    let assignments = source.assignments();
+    let exported = assignments
+        .iter()
+        .find(|assignment| {
+            assignment
+                .chain
+                .as_ref()
+                .is_some_and(|chain| chain.path.len() == 2 && chain.path[0] == "module" && chain.path[1] == "exports")
+        })
+        .map(|assignment| source.skip_casts(&assignment.value))?;
+    // `module.exports = <T.IInstanceApiSettingsTypes>{ … }` : the cast of TypeScript before the value.
+    let after_cast = |exported: Range<usize>| match source.tokens.get(exported.start) {
+        Some(cast) if cast.is("<") => {
+            let after =
+                exported.clone().find(|at| source.tokens[*at].is(">") && source.tokens[*at].depth == cast.depth);
+            after.map_or(exported.start, |at| source.significant(at + 1))..exported.end
+        }
+        _ => exported,
+    };
+    let exported = after_cast(exported);
+    let first = source.tokens.get(exported.start)?;
+    if first.is("{") {
+        return Some(exported);
+    }
+    let name = (first.kind == Kind::Ident).then(|| norm(&first.text))?;
+    assignments
+        .iter()
+        .filter(|assignment| {
+            assignment.name.as_ref() == Some(&name)
+                || assignment.chain.as_ref().is_some_and(|chain| chain.path.len() == 1 && chain.path[0] == name)
+        })
+        .map(|assignment| source.skip_casts(&assignment.value))
+        .find(|value| source.tokens.get(value.start).is_some_and(|open| open.is("{")))
+}
+
+/// The code of settings with some of them written, each with its value as code ([`literal`]) : in the place of the value the
+/// code has, else after the last setting. The rest of the code stays as it is. `None` for code which exports no object
+/// that can be seen.
+#[must_use]
+pub fn with_settings(code: &str, settings: &[(&str, String)]) -> Option<String> {
+    settings.iter().try_fold(code.to_owned(), |code, (name, value)| with_setting(&code, name, value))
+}
+
+fn with_setting(code: &str, name: &str, value: &str) -> Option<String> {
+    let source = Source::read(code, Family::JavaScript);
+    let object = exported_object(&source)?;
+    set_in(code, &source, &object, name, value)
+}
+
+/// The code of an object (the keys of a secret) with one key more, below the objects `path` names, which are made when
+/// they are not there. `None` when there is such a key already, or no object that can be seen.
+#[must_use]
+pub fn with_key(code: &str, path: &[&str], name: &str, value: &str) -> Option<String> {
+    let source = Source::read(code, Family::JavaScript);
+    let mut object = exported_object(&source)?;
+    for (at, step) in path.iter().enumerate() {
+        let entries = source.entries(&object)?;
+        let Some(below) = entries.into_iter().find(|entry| entry.key.as_ref() == Some(&norm(step))) else {
+            // `common: { apiToken: '…' }`
+            let made = path[at + 1..]
+                .iter()
+                .rev()
+                .fold(format!("{{ {name}: {value} }}"), |inner, step| format!("{{ {step}: {inner} }}"));
+            return set_in(code, &source, &object, step, &made);
+        };
+        object = source.skip_casts(&below.value);
+        if !source.tokens.get(object.start).is_some_and(|open| open.is("{")) {
+            return None;
+        }
+    }
+    let is_there = source.entries(&object)?.iter().any(|entry| entry.key.as_ref() == Some(&norm(name)));
+    if is_there { None } else { set_in(code, &source, &object, name, value) }
+}
+
+/// The code with a key of one of its objects set : its value written in the place of the one it has, or after the last
+/// key.
+fn set_in(code: &str, source: &Source<'_>, object: &Range<usize>, name: &str, value: &str) -> Option<String> {
+    let tokens = &source.tokens;
+    let wanted = norm(name);
+    if let Some(entry) = source.entries(object)?.into_iter().find(|entry| entry.key.as_ref() == Some(&wanted)) {
+        let (first, last) = (tokens.get(entry.value.start)?, tokens.get(entry.value.end.checked_sub(1)?)?);
+        return Some(format!("{}{value}{}", &code[..first.start], &code[last.end..]));
+    }
+    let close = tokens.get(source.closing(object.start)).filter(|close| close.is("}"))?;
+    let last = tokens.get(source.significant_before(source.closing(object.start))?)?;
+    let comma = if last.is(",") || last.is("{") { "" } else { "," };
+    let line_start = code[..close.start].rfind('\n').map_or(0, |at| at + 1);
+    if code[line_start..close.start].trim().is_empty() && line_start > last.end {
+        // As deep as the first setting is, else one step into the object.
+        let first = tokens.get(source.significant(object.start + 1)).filter(|first| first.start < close.start);
+        let indent = first
+            .map(|first| (code[..first.start].rfind('\n').map_or(0, |at| at + 1), first.start))
+            .map(|(from, to)| &code[from..to])
+            .filter(|indent| indent.trim().is_empty())
+            .map_or_else(|| format!("{}    ", &code[line_start..close.start]), str::to_owned);
+        return Some(format!(
+            "{}{comma}{}{indent}{name}: {value},\n{}",
+            &code[..last.end],
+            &code[last.end..line_start],
+            &code[line_start..]
+        ));
+    }
+    let end = if code[..close.start].ends_with(' ') { "" } else { " " };
+    Some(format!("{}{comma} {name}: {value}{end}{}", &code[..last.end], code[last.end..].trim_start_matches(',')))
+}
+
+/// Whether the code can ask for a secret of the account in the place of the literal which starts at `start` (in bytes) : it
+/// is in `main` (or another function which is given `g`), which waits for its calls. Elsewhere (a constant of the file) it
+/// is moved by hand.
+#[must_use]
+pub fn can_ask_there(code: &str, family: Family, start: usize) -> bool {
+    let source = Source::read(code, family);
+    let tokens = &source.tokens;
+    let Some(at) = tokens.iter().position(|token| token.start == start && token.is_literal()) else { return false };
+    let methods = source.methods();
+    let Some(function) = methods.iter().find(|method| method.body.contains(&at)) else { return false };
+    let has_root = function
+        .parameters
+        .iter()
+        .any(|parameter| matches!(parameter, super::methods::Parameter::Name(name) if *name == source.root));
+    // `async` stands in the statement which declares the function, before its body.
+    let mut declared = source.statement_start(function.at)..function.body.start;
+    let waits = declared.any(|at| tokens[at].is_name("async"));
+    // A function inside the function (a callback) has its own way to wait : nothing is guessed there.
+    let is_inside_another =
+        (function.body.start..at).any(|before| tokens[before].is("=>") || tokens[before].is_name("function"));
+    has_root && waits && !is_inside_another
 }
 
 /// Whether a text can name a column carried in a token (`/^[a-zA-Z0-9_.$-]+$/`).
@@ -248,6 +447,89 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_is_written_into_the_settings_which_are_there() {
+        let owner = literal(&Bson::Document(doc! { "column": "user_id", "identity": "authAMDB._id" }), 4);
+        assert_eq!(owner, "{ column: 'user_id', identity: 'authAMDB._id' }");
+        let settings = "import * as T from 'types';\n\nlet settings: T.IInstanceApiSettingsTypes = {\n    name: 'orders', // kept\n    acceptOnlyEncryptedData: true,\n    // more\n};\nmodule.exports = settings;\n";
+        let changes = [("rowAccess", literal(&Bson::from("owner"), 4)), ("rowOwner", owner)];
+        let changed = with_settings(settings, &changes).expect("changed");
+        assert_eq!(
+            changed,
+            "import * as T from 'types';\n\nlet settings: T.IInstanceApiSettingsTypes = {\n    name: 'orders', // kept\n    acceptOnlyEncryptedData: true,\n    // more\n    rowAccess: 'owner',\n    rowOwner: { column: 'user_id', identity: 'authAMDB._id' },\n};\nmodule.exports = settings;\n"
+        );
+        // Once more with another value : in its place.
+        let again = with_settings(&changed, &[("rowAccess", "'shared'".to_owned())]).expect("changed");
+        assert_eq!(again, changed.replace("rowAccess: 'owner'", "rowAccess: 'shared'"));
+        // The last setting without a comma, an object on one line, one which is exported as it is, an empty one.
+        for (before, after) in [
+            ("const s = {\n  a: 1\n};\nmodule.exports = s;", "const s = {\n  a: 1,\n  b: 2,\n};\nmodule.exports = s;"),
+            ("module.exports = { a: 1 };", "module.exports = { a: 1, b: 2 };"),
+            ("module.exports = {\n};", "module.exports = {\n    b: 2,\n};"),
+            ("module.exports = <any>{ a: { b: 1 } };", "module.exports = <any>{ a: { b: 1 }, b: 2 };"),
+        ] {
+            assert_eq!(with_settings(before, &[("b", "2".to_owned())]).as_deref(), Some(after), "{before}");
+        }
+        assert_eq!(with_settings("module.exports = make();", &[("b", "2".to_owned())]), None);
+        // An access is written by its enum, as the code imports the types.
+        let access = Bson::from("TOKEN_ACCESS");
+        for (code, expected) in [
+            (None, "T.EAPIAccessType.TOKEN_ACCESS"),
+            (Some("import * as T from 'types';"), "T.EAPIAccessType.TOKEN_ACCESS"),
+            (Some("import * as Types from \"types\";\nmodule.exports = {};"), "Types.EAPIAccessType.TOKEN_ACCESS"),
+            (Some("module.exports = {};"), "<any>'TOKEN_ACCESS'"),
+        ] {
+            assert_eq!(setting_value(code, "apiAccessType", &access), expected, "{code:?}");
+        }
+        assert_eq!(setting_value(None, "authProviders", &Bson::Array(vec![Bson::from("people")])), "['people']");
+        // A long value takes lines of its own.
+        let long = literal(
+            &Bson::Document(doc! { "through": { "column": "a".repeat(60), "table": "b".repeat(60) }, "it's": 1 }),
+            4,
+        );
+        assert!(
+            long.starts_with("{\n        through: {\n            column: 'aaa")
+                && long.ends_with("\n        'it\\'s': 1,\n    }"),
+            "{long}"
+        );
+    }
+
+    #[test]
+    fn a_key_is_added_to_the_keys_of_a_secret() {
+        let code = "const secret = {\n    common: {\n        mysql: 'mysql://x',\n    },\n};\nmodule.exports = secret;";
+        assert_eq!(
+            with_key(code, &["common"], "apiToken", "'t'").as_deref(),
+            Some(
+                "const secret = {\n    common: {\n        mysql: 'mysql://x',\n        apiToken: 't',\n    },\n};\nmodule.exports = secret;"
+            )
+        );
+        // Not there, there under a name which reads the same, and no object.
+        assert_eq!(
+            with_key("module.exports = { a: 1 };", &["common"], "apiToken", "'t'").as_deref(),
+            Some("module.exports = { a: 1, common: { apiToken: 't' } };")
+        );
+        assert_eq!(with_key(code, &["common"], "my_sql", "'t'"), None);
+        assert_eq!(with_key("module.exports = { common: 5 };", &["common"], "a", "'t'"), None);
+    }
+
+    #[test]
+    fn a_secret_is_asked_for_only_where_the_code_can_wait_for_it() {
+        for (family, code, expected) in [
+            (Family::JavaScript, "async function main(g) {\n  const key = 'S3CR3T';\n}", true),
+            (Family::JavaScript, "const main = async (g) => {\n  call('S3CR3T');\n};", true),
+            (Family::JavaScript, "const key = 'S3CR3T';\nasync function main(g) {}", false),
+            (Family::JavaScript, "function main(g) {\n  const key = 'S3CR3T';\n}", false),
+            (Family::JavaScript, "async function main(g) {\n  rows.map(row => sign(row, 'S3CR3T'));\n}", false),
+            (
+                Family::JavaScript,
+                "async function sign(row) {\n  return hash(row, 'S3CR3T');\n}\nasync function main(g) {}",
+                false,
+            ),
+        ] {
+            assert_eq!(can_ask_there(code, family, code.find("'S3CR3T'").expect("the literal")), expected, "{code}");
+        }
+    }
+
+    #[test]
     fn a_column_of_a_token_is_a_plain_name() {
         for field in ["customer_id", "a.b", "$id", "x-y", "A1"] {
             assert!(is_token_field(field), "{field}");
@@ -270,7 +552,6 @@ mod tests {
     /// The `select` the route of the generator takes from the code the fix writes : what its YAML then says.
     #[test]
     fn the_select_of_a_generator_is_the_one_its_changed_code_says() {
-        use bson::Bson;
         let object = "let g = {\n  select: { id: 1 },\n};";
         assert_eq!(
             token_field_select(object, "customer_id", Some(&Bson::Document(doc! { "id": 1 }))),

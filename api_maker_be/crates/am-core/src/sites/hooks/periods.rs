@@ -8,6 +8,7 @@ use bson::{Bson, Document, doc};
 use am_value::js::value::{is_truthy, to_text};
 
 use super::common::{self, list_of};
+use super::utility_classes::{CLASS_FOLDER, folder_of, folders_named};
 use crate::app::App;
 use crate::error::Thrown;
 use crate::response::Envelope;
@@ -43,13 +44,15 @@ pub(crate) async fn pre(app: &Arc<App>, call: &mut Call) -> Hooked {
     if let Some(validation) = call.spec().validation {
         common::validate(app, call, validation).await?;
     }
+    if call.model == Model::AmTestCases {
+        test_case_names(app, call).await?;
+        return Ok(None);
+    }
     let body = call.body.as_document().cloned();
     let body = body.as_ref();
     let user = body.and_then(|body| body.get("user"));
-    match call.model {
-        Model::LogProfiles => log_profile_names(app, body, user).await?,
-        Model::AmTestCases => test_case_names(app, body, user).await?,
-        _ => {}
+    if call.model == Model::LogProfiles {
+        log_profile_names(app, body, user).await?;
     }
     Ok(None)
 }
@@ -160,16 +163,71 @@ async fn web_socket_event_target(app: &App, event: &str, user: Option<&Bson>) ->
 }
 
 /// The custom API or the utility class a test case tests has to be there (`TestCaseSaveUtils`).
-async fn test_case_names(app: &App, body: Option<&Document>, user: Option<&Bson>) -> Result<(), Thrown> {
-    match body.and_then(|body| body.get_str("testCaseType").ok()) {
-        Some("CUSTOM_APIS") => {
-            common::custom_api_named(app, body.and_then(|body| body.get("customApiName")), user).await
-        }
-        Some("UTILITY_CLASS") => {
-            common::utility_class_named(app, body.and_then(|body| body.get("utilityClassName")), user).await
-        }
+async fn test_case_names(app: &App, call: &mut Call) -> Result<(), Thrown> {
+    let of_a_pull = common::of_a_pull(call);
+    let Some(body) = call.body.as_document_mut() else { return Ok(()) };
+    match body.get_str("testCaseType").ok() {
+        Some("CUSTOM_APIS") => common::custom_api_named(app, body.get("customApiName"), body.get("user")).await,
+        Some("UTILITY_CLASS") => class_of_test_case(app, body, call.old.as_ref(), of_a_pull).await,
         _ => Ok(()),
     }
+}
+
+/// The utility class a test case tests, by its name, or as code imports it (`cloud/AccessUtils`) : its name and its folder
+/// ([`CLASS_FOLDER`]) are kept. Two classes of one name need the folder : a new test case, and one which gets another class,
+/// says which one it is for (a pull takes what the repository holds, `of_a_pull`). `old` : the test case as it was.
+async fn class_of_test_case(
+    app: &App,
+    body: &mut Document,
+    old: Option<&Document>,
+    of_a_pull: bool,
+) -> Result<(), Thrown> {
+    let given = body.get("utilityClassName").cloned().unwrap_or(Bson::Undefined);
+    let said = given.as_str().unwrap_or_default().trim().trim_matches('/').to_owned();
+    let (mut folder, name) = match said.rsplit_once('/') {
+        Some((folder, name)) => (Some(folder_of(Some(&Bson::from(folder)))), Bson::from(name)),
+        None => {
+            (body.get(CLASS_FOLDER).filter(|said| is_truthy(said)).map(|said| folder_of(Some(said))), given.clone())
+        }
+    };
+    let there = folders_named(app, body.get("user").cloned().unwrap_or(Bson::Undefined), name.clone()).await?;
+    // The folder of another class than the one it names now : the panel sends the name alone.
+    let is_of_old = |key: &str, value: &str| old.and_then(|old| old.get_str(key).ok()) == Some(value);
+    let is_same = name.as_str().is_some_and(|name| is_of_old("utilityClassName", name));
+    if folder.is_none() && is_same {
+        folder = there.iter().find(|folder| is_of_old(CLASS_FOLDER, folder)).cloned();
+    }
+    let full = |folder: &String| format!("{folder}{}", to_text(&name));
+    let not_found = || format!("Unable to find utility class with name [{}].", common::js_text(Some(&given)));
+    match &folder {
+        _ if there.is_empty() => return Err(common::js_error("Error", not_found())),
+        Some(folder) if !there.contains(folder) => {
+            let others = there.iter().map(full).collect::<Vec<_>>().join(", ");
+            return Err(common::js_error("Error", format!("{} There is : {others}.", not_found())));
+        }
+        None if there.len() > 1 && !is_same && !of_a_pull => {
+            let names = there.iter().map(full).collect::<Vec<_>>().join(" or ");
+            return Err(common::bad_request(format!(
+                "{} utility classes are named {} : say which one this test case is for with its folder, utilityClassName: {names}.",
+                there.len(),
+                to_text(&name)
+            )));
+        }
+        _ => {}
+    }
+    body.insert("utilityClassName", name);
+    match folder {
+        Some(folder) => {
+            body.insert(CLASS_FOLDER, folder);
+        }
+        None if old.is_some_and(|old| old.get(CLASS_FOLDER).is_some_and(is_truthy)) => {
+            body.insert(CLASS_FOLDER, Bson::Null);
+        }
+        None => {
+            body.remove(CLASS_FOLDER);
+        }
+    }
+    Ok(())
 }
 
 /// The steps after a route.

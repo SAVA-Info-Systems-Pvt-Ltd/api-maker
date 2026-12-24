@@ -181,6 +181,7 @@ export const EType = Object.freeze({
     "boolean": "boolean",
     "date": "date",
     "objectId": "objectId",
+    "json": "json",
     "file": "file",
     "files": "files",
 })

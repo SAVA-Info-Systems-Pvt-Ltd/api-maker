@@ -6,7 +6,8 @@ import { EAPIId } from './EAPIId';
  * `g.sys.db.getAll`) and the documentation.
  */
 export interface ITestCaseMockMethod {
-    id: EAPIId;
+    /** The id of its API. A call which only code makes (a lock, a limit code counts itself) has a name of its own. */
+    id: EAPIId | string;
     name: string;
 }
 
@@ -192,6 +193,22 @@ export const TEST_CASE_MOCK_METHODS: ITestCaseMockMethod[] = [
     {
         id: EAPIId.GET_INDEXES,
         name: 'g.sys.system.getIndexes',
+    },
+    {
+        id: 'APPLY_RECORDED_CHANGES',
+        name: 'g.sys.system.applyRecordedChanges',
+    },
+    {
+        id: 'GET_LOCK',
+        name: 'g.sys.system.getLock',
+    },
+    {
+        id: 'RELEASE_LOCK',
+        name: 'g.sys.system.releaseLock',
+    },
+    {
+        id: 'VERIFY_SIGNATURE',
+        name: 'g.sys.system.verifySignature',
     },
     {
         id: EAPIId.EMIT_EVENT,

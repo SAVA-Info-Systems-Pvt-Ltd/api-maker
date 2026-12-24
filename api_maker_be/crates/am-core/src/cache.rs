@@ -1787,8 +1787,14 @@ fn made_with(asked: &mut String, am: &Common, table: Option<&AmData>) {
     for group in crate::instance::columns::groups_with_columns(am.api_user.as_ref()) {
         version('g', group);
     }
-    // Code can answer by anything it is told of who asks : the row of a user, the names of its groups.
-    if (is_custom || am.hooks.any()) && !am.auth.is_empty() {
+    // Whose the rows are, by the settings of the table : who changes them is answered anew.
+    if let Some(owner) = &am.hooks.row_owner {
+        asked.push('o');
+        question::text(asked, &format!("{owner:?}"));
+    }
+    // Code can answer by anything it is told of who asks : the row of a user, the names of its groups. So can the settings of
+    // a table, which name the field of the token its rows go by.
+    if (is_custom || am.hooks.any() || am.hooks.row_owner.is_some()) && !am.auth.is_empty() {
         asked.push('a');
         question::write_named(asked, &am.auth);
     }

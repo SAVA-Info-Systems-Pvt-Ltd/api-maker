@@ -4,8 +4,12 @@
 //! Hooks are read by the compiler's own tree ([`super::hook_analyzer`]) ; the rules which look for leaks in any piece
 //! of code read the tokens of [`lexer`] through [`reader`].
 
+pub mod exceptions;
+mod flow;
 pub mod hooks;
 pub mod lexer;
+pub mod library;
+pub mod methods;
 pub mod patch;
 pub mod place;
 pub mod reader;

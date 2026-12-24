@@ -339,6 +339,11 @@ var EType = /*#__PURE__*/ function(EType) {
     /** Boolean data type (true/false). */ EType["boolean"] = "boolean";
     /** Date/DateTime data type. */ EType["date"] = "date";
     /** MongoDB ObjectId data type. */ EType["objectId"] = "objectId";
+    /**
+     * Free data : an object or a list, whatever is in it. The schema says nothing of what is inside, and nothing of it is
+     * checked or converted. A document in MongoDB, JSONB in PostgreSQL, JSON in MySQL and MariaDB : every API answers the
+     * object or the list, on every database.
+     */ EType["json"] = "json";
     // File upload types (used in a request body)
     /** Single file upload. */ EType["file"] = "file";
     /** Multiple file uploads. */ EType["files"] = "files";

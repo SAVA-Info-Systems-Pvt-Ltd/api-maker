@@ -24,7 +24,10 @@ use am_sandbox::Family;
 use am_value::js::value::{is_truthy, to_text};
 use bson::{Bson, Document, doc};
 
-use super::{COLLECTION_SETTINGS, Hook, PAGE_SECRETS, Snapshot, custom_api_settings_path, git_path, hook_git_folder};
+use super::{
+    ApiSetting, COLLECTION_SETTINGS, DATABASE_SETTINGS, Hook, PAGE_SECRETS, Snapshot, custom_api_settings_path,
+    git_path, hook_git_folder,
+};
 use crate::git::code_files;
 use crate::git::kinds::SyncType;
 use crate::security::code::{patch, place};
@@ -225,6 +228,13 @@ impl<'a> Fixes<'a> {
         match action.get_str("kind").unwrap_or_default() {
             "NARROW_GROUP" => self.narrow_group(&params),
             "REVOKE_GRANT" => self.revoke_grant(&params),
+            "DELETE_GROUP" => self.delete_group(&params),
+            "SET_COLUMN_RULES" => self.column_rules(target, &params),
+            "MOVE_SECRET" => self.move_secret(&params),
+            kind @ ("SET_ROW_ACCESS" | "MARK_WRITABLE_COLUMNS" | "SET_DATABASE_PURPOSE") => {
+                self.settings(kind, target, &params)
+            }
+            "SET_PUBLIC_ACCESS" => self.public_access(&params),
             "ADD_ROW_SCOPE_HOOK" => self.row_scope_hook(target, &params),
             "REPLACE_HOOK_CODE" => self.replace_hook_code(target, &params),
             "ADD_INTERNAL_GUARD" => self.internal_guard(&params),
@@ -310,6 +320,87 @@ impl<'a> Fixes<'a> {
             texts_of(params, "grantValues").into_iter().filter(|value| granted.contains(value)).collect();
         let mut changes = Changes::default();
         changes.values("REMOVE", &file, &format!("queryParams.{field}"), revoked);
+        changes.done()
+    }
+
+    /// `MOVE_SECRET` : each place which holds the secret reads it from Secret Management. The value goes there first, on the
+    /// Secrets page : it is not in the repository, nor said here.
+    fn move_secret(&self, params: &Document) -> Option<Document> {
+        let key = text_of(params, "secretKey");
+        let places: Vec<&Document> = params.get_array("places").ok()?.iter().filter_map(Bson::as_document).collect();
+        let mut changes = Changes::default();
+        let mut by_hand: Vec<String> = Vec::new();
+        // The code of each file, changed place by place from its end.
+        let mut files: Vec<(&super::CodeUnit, String, String)> = Vec::new();
+        let mut spans: Vec<(usize, usize, &Document)> =
+            places.iter().filter_map(|at| Some((offset_of(at, "start")?, offset_of(at, "end")?, *at))).collect();
+        spans.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+        for (start, end, at) in spans {
+            let (collection, document) = (text_of(at, "codeCollection"), text_of(at, "codeDocId"));
+            let place = at.get_document("codePlace").ok()?;
+            let unit = self
+                .snapshot
+                .code_units
+                .iter()
+                .find(|unit| unit.collection == collection && unit.doc_id == document && unit.place == *place)?;
+            let family = Family::of_language(Some(unit.language.as_str()))?;
+            if !patch::can_ask_there(&unit.code, family, start) {
+                by_hand.push(text_of(at, "what"));
+                continue;
+            }
+            let at = match files.iter().position(|(known, ..)| std::ptr::eq(*known, unit)) {
+                Some(at) => at,
+                None => {
+                    files.push((unit, unit.code.clone(), family.language().1.to_owned()));
+                    files.len() - 1
+                }
+            };
+            files[at].1 = place::replaced(&files[at].1, start, end, &fix_templates::secret_lookup(family, &key))?;
+        }
+        for (unit, after, language) in &files {
+            let what = format!("the code of {} \"{}\"", super::code_kind_label(&unit.kind), unit.name);
+            changes.edit(unit.git_path.as_deref(), &what, language, &unit.code, after);
+            // The report never says a secret : the files of it stay in git after the secret left the code.
+            let is_here = |at: &&Document| {
+                text_of(at, "codeDocId") == unit.doc_id && at.get_document("codePlace").ok() == Some(&unit.place)
+            };
+            let Some(change) = changes.list.last_mut().and_then(Bson::as_document_mut) else { continue };
+            for at in places.iter().copied().filter(is_here) {
+                let written =
+                    offset_of(at, "start").zip(offset_of(at, "end")).and_then(|(start, end)| unit.code.get(start..end));
+                let Some(secret) =
+                    written.map(|text| text.trim_matches(['\'', '"', '`'])).filter(|text| !text.is_empty())
+                else {
+                    continue;
+                };
+                for name in ["before", "after"] {
+                    let masked = change
+                        .get_str(name)
+                        .ok()
+                        .map(|text| text.replace(secret, &super::super::code::scanner::mask(secret)));
+                    if let Some(masked) = masked {
+                        change.insert(name, masked);
+                    }
+                }
+            }
+        }
+        let mut note = format!(
+            "Add the key \"{key}\" with the value to the default secret first (the Secrets page of the admin panel : secrets are not in the repository), then change the code."
+        );
+        if !by_hand.is_empty() {
+            note.push_str(&format!(
+                " In {} the code can not ask for it where the value stands : read it inside main, and hand it on.",
+                by_hand.join(", ")
+            ));
+        }
+        changes.noted(note).done()
+    }
+
+    /// `DELETE_GROUP` : the YAML of the group goes, and its folder with it.
+    fn delete_group(&self, params: &Document) -> Option<Document> {
+        let (_, file) = self.group(params)?;
+        let mut changes = Changes::default();
+        changes.delete(&file);
         changes.done()
     }
 
@@ -476,8 +567,64 @@ impl<'a> Fixes<'a> {
         changes.done()
     }
 
-    /// `REQUIRE_PERSON_TOKEN` : the settings of the collection written again with the auth providers, or made when
-    /// it has none, with the name the button gives them.
+    /// The settings of a table, or of a database (`DATABASE_SETTINGS`), and their name : the one they have, or a free one.
+    fn settings_at(&self, (instance, database): (&str, &str), of: &str) -> (Option<&'a ApiSetting>, String) {
+        let settings = &self.snapshot.api_settings;
+        let of_database = of == DATABASE_SETTINGS;
+        let existing = settings.iter().find(|setting| {
+            setting.instance_name == instance
+                && setting.database_name == database
+                && (of_database || setting.collection_name == of)
+                && setting.api_id == if of_database { DATABASE_SETTINGS } else { COLLECTION_SETTINGS }
+        });
+        let name = existing.and_then(|existing| existing.name.clone()).unwrap_or_else(|| {
+            let wanted = fix_templates::settings_name_of(if of_database { database } else { of });
+            let taken = |name: &str| settings.iter().any(|setting| setting.name.as_deref() == Some(name));
+            let mut name = wanted.clone();
+            let mut counter = 2;
+            while taken(&name) {
+                name = format!("{wanted} {counter}");
+                counter += 1;
+            }
+            name
+        });
+        (existing, name)
+    }
+
+    /// The files of settings written with `code` : the code they have, changed, or new ones with their YAML.
+    fn settings_files(
+        (instance, database): (&str, &str),
+        of: &str,
+        (existing, name): (Option<&ApiSetting>, &str),
+        code: &str,
+        encrypted: Option<bool>,
+    ) -> Changes {
+        // The route keeps the code without the line break at its end.
+        let code = code.trim_end();
+        let file = git_path(SyncType::InstanceApiSettings, name, crate::git::kinds::CONFIG_TS);
+        let mut changes = Changes::default();
+        if let Some(existing) = existing {
+            changes.rewrite(&file, "typescript", Some(existing.code.trim_end()), code);
+            return changes;
+        }
+        // What the route keeps of the code in the YAML too : whether the data has to come encrypted, null when the code
+        // says nothing of it.
+        let yaml = doc! {
+            "name": name,
+            "instanceName": instance,
+            "databaseName": database,
+            "collectionName": of,
+            "apiId": if of == DATABASE_SETTINGS { DATABASE_SETTINGS } else { COLLECTION_SETTINGS },
+            "active": true,
+            "acceptOnlyEncryptedData": encrypted,
+        };
+        changes.create(&git_path(SyncType::InstanceApiSettings, name, crate::git::kinds::YAML), YAML, &yaml_of(yaml));
+        changes.create(&file, "typescript", code);
+        changes
+    }
+
+    /// `REQUIRE_PERSON_TOKEN` : the settings of the collection with the auth providers, or made when it has none, with the
+    /// name the button gives them.
     fn person_token(&self, target: &Document, params: &Document) -> Option<Document> {
         let (instance, database, collection) = Self::collection_of(target)?;
         let providers: Vec<String> = texts_of(params, "providerNames")
@@ -488,58 +635,111 @@ impl<'a> Fixes<'a> {
         if providers.is_empty() {
             return None;
         }
-        let settings = &self.snapshot.api_settings;
-        let existing = settings.iter().find(|setting| {
-            setting.instance_name == instance
-                && setting.database_name == database
-                && setting.collection_name == collection
-                && setting.api_id == COLLECTION_SETTINGS
+        let place = (instance.as_str(), database.as_str());
+        let (existing, name) = self.settings_at(place, &collection);
+        // A collection without settings goes by the ones of its database : its own settings say the same.
+        let now = existing.or_else(|| self.snapshot.database_settings(&instance, &database));
+        let closed = now.and_then(|now| now.api_access_type.as_deref()) == Some("NO_ACCESS");
+        let access = if closed { "NO_ACCESS" } else { "TOKEN_ACCESS" };
+        let encrypted = now.is_some_and(|now| now.accept_only_encrypted_data);
+        // The settings which are there keep everything else they say.
+        let patched = existing.filter(|existing| !existing.code.trim().is_empty()).and_then(|existing| {
+            let changes = [("apiAccessType", Bson::from(access)), ("authProviders", Bson::from(providers.clone()))];
+            fix_templates::table_settings_code(&name, Some(&existing.code), None, &changes)
         });
-        let name = existing.and_then(|existing| existing.name.clone()).unwrap_or_else(|| {
-            let wanted = fix_templates::settings_name_of(&collection);
-            let taken = |name: &str| settings.iter().any(|setting| setting.name.as_deref() == Some(name));
-            let mut name = wanted.clone();
-            let mut counter = 2;
-            while taken(&name) {
-                name = format!("{wanted} {counter}");
-                counter += 1;
+        let code = patched.unwrap_or_else(|| {
+            let caching = now.is_some_and(|now| now.enable_caching);
+            fix_templates::collection_settings_code(&name, &providers, caching, encrypted, access)
+        });
+        Self::settings_files(place, &collection, (existing, &name), &code, Some(encrypted)).done()
+    }
+
+    /// `SET_ROW_ACCESS`, `MARK_WRITABLE_COLUMNS`, `SET_DATABASE_PURPOSE` : what the settings of the table (or of its
+    /// database) say, written into the ones which are there, else into new ones.
+    fn settings(&self, kind: &str, target: &Document, params: &Document) -> Option<Document> {
+        let text = |name: &str| target.get_str(name).ok().filter(|text| !text.is_empty());
+        let place = (text("instanceName")?, text("databaseName")?);
+        let of = if kind == "SET_DATABASE_PURPOSE" { DATABASE_SETTINGS } else { text("collectionName")? };
+        let (existing, name) = self.settings_at(place, of);
+        let changes = match fix_templates::settings_of_action(kind, params, existing.map(|existing| &existing.given)) {
+            Ok(changes) => changes,
+            Err(asked) => {
+                return only_note(format!("{asked} The dialog of this fix asks for it, then writes the settings."));
             }
-            name
-        });
-        let closed = existing.and_then(|existing| existing.api_access_type.as_deref()) == Some("NO_ACCESS");
-        // The route keeps the code without the line break at its end.
-        let code = fix_templates::collection_settings_code(
-            &name,
-            &providers,
-            existing.is_some_and(|existing| existing.enable_caching),
-            existing.is_some_and(|existing| existing.accept_only_encrypted_data),
-            if closed { "NO_ACCESS" } else { "TOKEN_ACCESS" },
-        )
-        .trim_end()
-        .to_owned();
-        let file = git_path(SyncType::InstanceApiSettings, &name, crate::git::kinds::CONFIG_TS);
+        };
+        let parent = existing.is_none().then(|| self.snapshot.database_settings(place.0, place.1)).flatten();
+        let given = existing.map(|existing| existing.code.as_str());
+        let Some(code) = fix_templates::table_settings_code(&name, given, parent.map(|parent| &parent.given), &changes)
+        else {
+            return only_note(format!(
+                "The code of the settings \"{name}\" exports no object the report can write into : add {} by hand.",
+                fix_templates::said_settings(given, &changes)
+            ));
+        };
+        let encrypted = parent.is_some_and(|parent| parent.accept_only_encrypted_data).then_some(true);
+        Self::settings_files(place, of, (existing, &name), &code, encrypted).done()
+    }
+
+    /// `SET_PUBLIC_ACCESS` : who calls a public custom API, in the file of its settings.
+    fn public_access(&self, params: &Document) -> Option<Document> {
+        let id = text_of(params, "customApiId");
+        let api = self.snapshot.custom_apis.iter().find(|api| !id.is_empty() && api.id == id)?;
+        let changes = match fix_templates::settings_of_action("SET_PUBLIC_ACCESS", params, Some(&api.given)) {
+            Ok(changes) => changes,
+            Err(asked) => {
+                return only_note(format!("{asked} The dialog of this fix asks for it, then writes the settings."));
+            }
+        };
+        let file = custom_api_settings_path(&api.name);
+        let given = Some(api.basic_info.as_str()).filter(|code| !code.trim().is_empty());
+        let Some(after) = given.and_then(|code| fix_templates::table_settings_code("", Some(code), None, &changes))
+        else {
+            return only_note(format!(
+                "The code of `{file}` exports no object the report can write into : add {} by hand.",
+                fix_templates::said_settings(given, &changes)
+            ));
+        };
+        let mut done = Changes::default();
+        done.edit(Some(&file), "", "typescript", &api.basic_info, &after);
+        done.done()
+    }
+
+    /// `SET_COLUMN_RULES` : the rules of the columns of the table in the YAML of the group (`fields`), with the columns
+    /// which are only read.
+    fn column_rules(&self, target: &Document, params: &Document) -> Option<Document> {
+        let (instance, database, collection) = Self::collection_of(target)?;
+        let columns = texts_of(params, "columns");
+        let (group, file) = self.group(params)?;
+        let table = self.snapshot.collections.iter().find(|table| {
+            table.instance_name == instance && table.database_name == database && table.collection_name == collection
+        })?;
+        let below = |fields: &Document, name: &str| fields.get_document(name).cloned().unwrap_or_default();
+        let (of_instance, of_database, given) = {
+            let of_instance = below(&group.fields, &instance);
+            let of_database = below(&of_instance, &database);
+            let given = below(&of_database, &collection);
+            (of_instance, of_database, given)
+        };
+        let paths = if table.paths.is_empty() { &table.columns } else { &table.paths };
+        let rules = fix_templates::column_rules(Some(&given), paths, &columns);
+        let listed: HashSet<String> = group.granted("fields").into_iter().collect();
+        let ids: Vec<String> = rules
+            .keys()
+            .map(|path| format!("{instance}:{database}:{collection}:{path}"))
+            .filter(|id| !listed.contains(id))
+            .collect();
+        // The whole of `fields` : the name of a table may have a dot in it.
+        let (mut fields, mut databases, mut tables) = (group.fields.clone(), of_instance, of_database);
+        tables.insert(collection, rules);
+        databases.insert(database, tables);
+        fields.insert(instance, databases);
         let mut changes = Changes::default();
-        match existing {
-            Some(existing) => changes.rewrite(&file, "typescript", Some(existing.code.as_str()), &code),
-            None => {
-                // What the route keeps of the code in the YAML too : whether the data has to come encrypted.
-                let yaml = doc! {
-                    "name": &name,
-                    "instanceName": &instance,
-                    "databaseName": &database,
-                    "collectionName": &collection,
-                    "apiId": COLLECTION_SETTINGS,
-                    "active": true,
-                    "acceptOnlyEncryptedData": false,
-                };
-                changes.create(
-                    &git_path(SyncType::InstanceApiSettings, &name, crate::git::kinds::YAML),
-                    YAML,
-                    &yaml_of(yaml),
-                );
-                changes.create(&file, "typescript", &code);
-            }
+        if group.flag("allFields") {
+            changes.set(&file, "apisRegex.allFields", false);
         }
+        changes.set(&file, "fields", fields);
+        changes.values("ADD", &file, "queryParams.fields", ids);
+        changes.values("REMOVE", &file, "queryParams.supportedApiNames", texts_of(params, "revokes"));
         changes.done()
     }
 

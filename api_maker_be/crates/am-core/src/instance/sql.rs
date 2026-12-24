@@ -82,7 +82,49 @@ pub async fn rendered_rows(
     let driver = driver_of(&engine)?;
     let object = find_object(driver, am, query, select, from_body)?;
     let statement = select_statement(driver, &object)?;
-    driver.rendered_rows(app, am, &statement, form).await
+    let texts = json_texts(driver, app, am).await?;
+    if texts.is_empty() {
+        return driver.rendered_rows(app, am, &statement, form).await;
+    }
+    let mut rows = driver.rows(app, am, &statement).await?;
+    read_json(&mut rows, &texts);
+    Ok(crate::engine::sql::rendered(rows, form))
+}
+
+/// The columns of free data of the table (`EType.json`) which come from this database as the text of their JSON
+/// ([`SqlDriver::json_texts`]). A table without such a column asks nothing.
+async fn json_texts(driver: &dyn SqlDriver, app: &App, am: &AmData) -> Outcome<Vec<String>> {
+    let calculated = am.schema.as_deref().and_then(|schema| schema.get_document("calculated").ok());
+    let Some(columns) = calculated.and_then(|calculated| calculated.get_array("jsonColumns").ok()) else {
+        return Ok(Vec::new());
+    };
+    driver.json_texts(app, am, columns.iter().filter_map(Bson::as_str).map(str::to_owned).collect()).await
+}
+
+/// The values of the columns of free data out of their texts. A text which is no object and no list stays as it is.
+fn read_json(rows: &mut [Bson], columns: &[String]) {
+    for row in rows.iter_mut().filter_map(Bson::as_document_mut) {
+        for column in columns {
+            let Some(value) = row.get_mut(column) else { continue };
+            let read = value.as_str().and_then(|text| am_value::json::parse(text).ok());
+            if let Some(read @ (Bson::Document(_) | Bson::Array(_))) = read {
+                *value = read;
+            }
+        }
+    }
+}
+
+/// [`read_json`] of what a statement which writes gave back : the row, or the rows. The write is done : a catalog which can
+/// not be asked now leaves the texts.
+async fn read_json_of_answer(driver: &dyn SqlDriver, app: &App, am: &AmData, answer: &mut Bson) {
+    let texts = json_texts(driver, app, am).await.unwrap_or_default();
+    if texts.is_empty() {
+        return;
+    }
+    match answer {
+        Bson::Array(rows) => read_json(rows, &texts),
+        row => read_json(std::slice::from_mut(row), &texts),
+    }
 }
 
 /// The rows a query asks for, handed over as they arrive (`getAllStream` and `queryStream` of the SQL kinds) :
@@ -103,7 +145,9 @@ pub async fn stream_rows(
     let driver = driver_of(&engine)?;
     let object = find_object(driver, am, query, select, from_body)?;
     let statement = select_statement(driver, &object)?;
-    driver.stream(app, am, statement).await
+    let texts = json_texts(driver, app, am).await?;
+    let rows = driver.stream(app, am, statement).await?;
+    Ok(if texts.is_empty() { rows } else { rows.each(Box::new(move |rows| read_json(rows, &texts))) })
 }
 
 /// The query object of the builder for the rows a query asks for (`generateSelectQuery`,
@@ -277,8 +321,13 @@ async fn adapted<'r>(
 /// What the database answers.
 pub async fn insert_rows(app: &App, am: &mut AmData, insert: &Insert, rows: &Bson) -> Outcome<Inserted> {
     let engine = engine_of(am);
+    let driver = driver_of(&engine)?;
     am.common.rows.insert();
-    driver_of(&engine)?.insert_rows(app, am, insert, rows).await
+    let mut inserted = driver.insert_rows(app, am, insert, rows).await?;
+    if let Inserted::Answer(answer) = &mut inserted {
+        read_json_of_answer(driver, app, am, answer).await;
+    }
+    Ok(inserted)
 }
 
 /// The rows with one of the values of the primary key (`generateSelectQuery` after an insert), with what the
@@ -348,7 +397,9 @@ pub async fn update_row(app: &App, am: &mut AmData, statement: &Built) -> Outcom
     let engine = engine_of(am);
     let driver = driver_of(&engine)?;
     let written = driver.write(app, am, statement, driver.reads_what_it_wrote()).await?;
-    Ok(driver.answer_of_write(Write::UpdateOne, written))
+    let mut answer = driver.answer_of_write(Write::UpdateOne, written);
+    read_json_of_answer(driver, app, am, &mut answer).await;
+    Ok(answer)
 }
 
 /// The rows whose column `key` has a value (`generateSelectQuery` after an update), with what the request
@@ -496,5 +547,10 @@ fn select_statement(driver: &dyn SqlDriver, object: &Document) -> Outcome<Built>
 /// Builds the statement of a query object and runs it on the database of the request.
 async fn run(driver: &dyn SqlDriver, app: &App, am: &AmData, object: &Document) -> Outcome<Vec<Bson>> {
     let statement = select_statement(driver, object)?;
-    driver.rows(app, am, &statement).await
+    let texts = json_texts(driver, app, am).await?;
+    let mut rows = driver.rows(app, am, &statement).await?;
+    if !texts.is_empty() {
+        read_json(&mut rows, &texts);
+    }
+    Ok(rows)
 }

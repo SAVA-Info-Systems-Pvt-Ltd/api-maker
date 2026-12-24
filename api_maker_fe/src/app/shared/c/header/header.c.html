@@ -157,7 +157,7 @@
                         <span class="hdr-peer__text">
                             <span class="hdr-peer__top">
                                 <span class="hdr-peer__name">{{ nameOfClient(client) }}</span>
-                                <span *ngIf="client.mode === 'test'" class="hdr-peer__chip">npm run test</span>
+                                <span *ngIf="runOfClient(client)" class="hdr-peer__chip">{{ runOfClient(client) }}</span>
                             </span>
                             <span class="hdr-peer__sub" *ngIf="detailOfClient(client)" [attr.title]="detailOfClient(client)">{{ detailOfClient(client) }}</span>
                             <span class="hdr-peer__meta">

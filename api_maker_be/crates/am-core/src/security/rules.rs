@@ -10,9 +10,12 @@ use am_sandbox::Family;
 use am_value::js::value::{is_truthy, to_text};
 use bson::{Bson, Document, doc};
 
+use super::causes::{self, Shared};
+use super::held_secrets::{self, Held};
 use super::hook_analyzer::{Analysis, Stored as _};
 use super::owner_column::{self, Choice};
 use super::{BULK_WRITE_API_IDS, DANGEROUS_SYSTEM_API_IDS, MAX_TOKEN_EXPIRY_SECONDS, api_family, fix_templates};
+use crate::instance::row_owner;
 use crate::sorting::locale_compare;
 
 const DATABASE_SETTINGS: &str = "__DATABASE_SETTINGS__";
@@ -39,6 +42,7 @@ const DOCS_SECRETS: &str = "https://docs.apimaker.dev/v4/docs/secrets/secrets.ht
 const DOCS_COLLECTION_SETTINGS: &str = "https://docs.apimaker.dev/v4/docs/settings/collectionSettings.html";
 const DOCS_CODE_SCAN: &str = "https://docs.apimaker.dev/v4/docs/apis-security/api-security-report.html#the-code-scan";
 const DOCS_SYSTEM_API_SETTINGS: &str = "https://docs.apimaker.dev/v4/docs/settings/systemApiSettings.html";
+const DOCS_CUSTOM_API_SETTINGS: &str = "https://docs.apimaker.dev/v4/docs/settings/customApiSettings.html";
 const DOCS_GOOGLE: &str = "https://docs.apimaker.dev/v4/docs/authorization/Google.html";
 const DOCS_AZURE: &str = "https://docs.apimaker.dev/v4/docs/authorization/Azure.html";
 
@@ -125,6 +129,17 @@ pub struct Collection {
     pub hashed_columns: Vec<String>,
     /// Columns the schema encrypts.
     pub encrypted_columns: Vec<String>,
+    /// Every column as the groups list them, the ones below an object by their path (`address.city`) : where they are
+    /// not `columns`.
+    pub paths: Vec<String>,
+    /// The types of its columns, as the schema or the database names them, where they are known.
+    pub types: HashMap<String, String>,
+    /// Columns which always have a value : `required` in the schema, `NOT NULL` in the database.
+    pub required: Vec<String>,
+    /// Columns an index starts with, and the ones whose values are unique.
+    pub indexed: Vec<String>,
+    #[allow(missing_docs, reason = "see indexed")]
+    pub unique: Vec<String>,
     /// Read from the live database.
     pub from_live_catalog: bool,
 }
@@ -158,6 +173,16 @@ impl Collection {
                 .unwrap_or_default(),
             hashed_columns: texts_at(given, "hashedColumns"),
             encrypted_columns: texts_at(given, "encryptedColumns"),
+            paths: texts_at(given, "columnPaths"),
+            types: given
+                .get_document("columnTypes")
+                .map(|types| {
+                    types.iter().map(|(column, kind)| (column.clone(), to_text(kind).to_lowercase())).collect()
+                })
+                .unwrap_or_default(),
+            required: texts_at(given, "requiredColumns"),
+            indexed: texts_at(given, "indexedColumns"),
+            unique: texts_at(given, "uniqueColumns"),
             from_live_catalog: truthy_at(given, "fromLiveCatalog"),
         }
     }
@@ -202,6 +227,13 @@ impl Collection {
         out.insert("links", self.links.iter().map(|link| Bson::Document(link.to_document())).collect::<Vec<_>>());
         out.insert("hashedColumns", self.hashed_columns.clone());
         out.insert("encryptedColumns", self.encrypted_columns.clone());
+        for (key, columns) in
+            [("requiredColumns", &self.required), ("indexedColumns", &self.indexed), ("uniqueColumns", &self.unique)]
+        {
+            if !columns.is_empty() {
+                out.insert(key, columns.clone());
+            }
+        }
         out.insert("fromLiveCatalog", self.from_live_catalog);
         out
     }
@@ -289,6 +321,8 @@ pub struct Group {
     pub flags: Document,
     /// `queryParams` : the explicit grants.
     pub grants: Document,
+    /// `fields` : what its users may do with the columns of a table, by instance, database and table.
+    pub fields: Document,
     /// Its API users.
     pub api_user_names: Vec<String>,
 }
@@ -301,6 +335,7 @@ impl Group {
             active: truthy_at(given, "active"),
             flags: given.get_document("apisRegex").cloned().unwrap_or_default(),
             grants: given.get_document("queryParams").cloned().unwrap_or_default(),
+            fields: given.get_document("fields").cloned().unwrap_or_default(),
             api_user_names: texts_at(given, "apiUserNames"),
         }
     }
@@ -490,9 +525,22 @@ pub struct ApiSetting {
     code: String,
     enable_caching: bool,
     accept_only_encrypted_data: bool,
+    /// The settings as the snapshot has them : what a table says of its rows (`rowAccess`, `rowOwner`, `personsMayWrite`),
+    /// what a database is for.
+    pub(super) given: Document,
 }
 
 impl ApiSetting {
+    /// Who reaches the rows of the table : `shared`, `owner`, or nothing said.
+    fn row_access(&self) -> Option<&str> {
+        self.given.get_str("rowAccess").ok()
+    }
+
+    /// The columns persons may write themselves.
+    fn persons_may_write(&self) -> Vec<String> {
+        texts_at(&self.given, "personsMayWrite")
+    }
+
     fn of(given: &Document) -> Self {
         Self {
             id: id_at(given),
@@ -507,6 +555,7 @@ impl ApiSetting {
             code: text_at(given, "code"),
             enable_caching: truthy_at(given, "enableCaching"),
             accept_only_encrypted_data: truthy_at(given, "acceptOnlyEncryptedData"),
+            given: given.clone(),
         }
     }
 }
@@ -664,6 +713,10 @@ pub struct CustomApi {
     language: String,
     /// Its Basic Info (`functionBasicInfo`), TypeScript : where its access is written.
     basic_info: String,
+    /// What its settings say of its callers.
+    public_access: Option<public::PublicAccess>,
+    /// The settings themselves, as far as the fixes write them (`publicAccess`).
+    given: Document,
 }
 
 /// A piece of code of the account the rules of the code read (`codeUnits` of the snapshot).
@@ -696,6 +749,21 @@ pub struct CodeUnit {
 }
 
 impl CodeUnit {
+    fn is_utility_class(&self) -> bool {
+        self.kind == "UTILITY_CLASS"
+    }
+
+    /// The name of a utility class after the folders it is in, as code imports it : `utils/Tax` of the file
+    /// `src/utility_classes/utils---Tax/Tax.ts`.
+    fn module_path(&self) -> String {
+        let folder = self
+            .git_path
+            .as_deref()
+            .and_then(|path| path.strip_prefix("src/utility_classes/"))
+            .and_then(|path| path.split('/').next());
+        folder.map_or_else(|| self.name.clone(), |folder| folder.replace("---", "/"))
+    }
+
     fn of(given: &Document) -> Self {
         Self {
             kind: text_at(given, "kind"),
@@ -745,6 +813,13 @@ pub struct Snapshot {
     pub hook_folders_taken: HashMap<String, HashSet<String>>,
     /// Every piece of code of the account which runs.
     pub code_units: Vec<CodeUnit>,
+    /// The names of the secrets of the account and of the keys in them, never a value of them.
+    pub secret_names: Vec<String>,
+    /// The code of the test cases which are in use, with its language : a class only they name reaches no request.
+    pub test_codes: Vec<(String, String)>,
+    /// The groups the persons of the auth providers have, read from the rows of the persons. `None` when they could not
+    /// be read : a group may be the one of a person then.
+    pub person_groups: Option<HashSet<String>>,
 }
 
 impl Snapshot {
@@ -787,6 +862,11 @@ impl Snapshot {
                     uses_sys_db: truthy_at(item, "usesSysDb"),
                     language: optional_text(item, "codeLanguage").unwrap_or_else(|| "typescript".to_owned()),
                     basic_info: text_at(item, "basicInfo"),
+                    public_access: public::PublicAccess::of(item),
+                    given: item
+                        .get("publicAccess")
+                        .map(|said| doc! { "publicAccess": said.clone() })
+                        .unwrap_or_default(),
                 })
                 .collect(),
             hook_git_folders: given
@@ -806,7 +886,45 @@ impl Snapshot {
                 })
                 .unwrap_or_default(),
             code_units: each("codeUnits").iter().map(CodeUnit::of).collect(),
+            secret_names: texts_at(given, "secretNames"),
+            test_codes: each("testCases")
+                .iter()
+                .map(|item| {
+                    let language = optional_text(item, "codeLanguage").unwrap_or_else(|| "typescript".to_owned());
+                    (language, text_at(item, "code"))
+                })
+                .collect(),
+            person_groups: given
+                .get_array("personGroups")
+                .ok()
+                .map(|names| names.iter().map(to_text).filter(|name| !name.is_empty()).collect()),
         }
+    }
+
+    /// The settings of a table.
+    fn table_settings(&self, collection: &Collection) -> Option<&ApiSetting> {
+        self.api_settings.iter().find(|setting| {
+            setting.api_id == COLLECTION_SETTINGS
+                && setting.instance_name == collection.instance_name
+                && setting.database_name == collection.database_name
+                && same_collection(&setting.collection_name, &collection.collection_name)
+        })
+    }
+
+    /// The settings of a database.
+    fn database_settings(&self, instance: &str, database: &str) -> Option<&ApiSetting> {
+        self.api_settings.iter().find(|setting| {
+            setting.api_id == DATABASE_SETTINGS
+                && setting.instance_name == instance
+                && setting.database_name == database
+        })
+    }
+
+    /// Whether nobody has a group : no API user which is active is in it, and no person has it. A group is somebody's when
+    /// that is not known.
+    fn is_unused(&self, group: &Group) -> bool {
+        let of_a_user = self.api_users.iter().any(|user| user.active && user.group_names.contains(&group.name));
+        !of_a_user && self.person_groups.as_ref().is_some_and(|names| !names.contains(&group.name))
     }
 
     fn active_providers(&self) -> Vec<&Provider> {
@@ -1118,16 +1236,53 @@ fn open_page(label: &str, page_route: &str) -> Document {
     doc! { "kind": "OPEN_PAGE", "label": label, "description": page_route }
 }
 
+/// What the rules say of an account.
+#[derive(Debug, Clone, Default)]
+pub struct Evaluated {
+    /// What they found.
+    pub findings: Vec<Document>,
+    /// The code which hands what a caller sent to a method of a utility class the scan could not read, each with those
+    /// methods : `Custom API "Orders" : Mails.send, Mails.queue`.
+    pub not_followed: Vec<String>,
+    /// Who sees every row of the tables which are limited to the rows of each person, and what says so.
+    pub sees_all_rows: Vec<Document>,
+    /// The secrets written in the code, with their findings : never written anywhere, looked for in the rest of the account.
+    pub secrets: Vec<held_secrets::Found>,
+    /// The databases the report looks at : how many tables each has, how many a group reaches, and what it is for.
+    pub databases: Vec<Bson>,
+    /// What the databases are for, where their settings say it : `(instance, database, purpose)`.
+    pub purposes: Vec<(String, String, String)>,
+}
+
 /// The findings of a snapshot (`evaluate`).
 #[must_use]
 pub fn evaluate(snapshot: &Snapshot) -> Vec<Document> {
-    let exposures = exposures(snapshot);
+    evaluated(snapshot).findings
+}
+
+/// The findings of a snapshot, and what the rules could not look at.
+#[must_use]
+pub fn evaluated(snapshot: &Snapshot) -> Evaluated {
+    // What a group nobody has would open is told once, with the group : nobody reaches it today.
+    let used: Vec<&Group> = snapshot.groups.iter().filter(|group| !snapshot.is_unused(group)).collect();
+    let exposures = exposures_through(snapshot, &used);
     let mut findings = group_rules(snapshot);
     findings.extend(api_user_rules(snapshot));
-    findings.extend(row_gate_rules(snapshot, &exposures));
+    let (of_the_rows, sees_all_rows) = row_gate_rules(snapshot, &exposures);
+    findings.extend(of_the_rows);
     findings.extend(provider_rules(snapshot));
-    findings.extend(public_access_rules(snapshot));
-    findings.extend(code_rules(snapshot));
+    let scanned = scan_code(snapshot);
+    findings.extend(public_access_rules(snapshot, &public::checks_of(&scanned)));
+    let (of_code, held) = code_rules(snapshot, &scanned);
+    let first_of_code = findings.len();
+    findings.extend(of_code);
+    let mut shared = Shared::default();
+    let secrets = held_secrets::link(&mut findings, first_of_code, held, &mut shared);
+    let purposes = purposes_of(snapshot);
+    of_the_purposes(snapshot, &exposures, &purposes, &mut findings, &mut shared);
+    causes_of_groups(snapshot, &exposures, &findings, &mut shared);
+    causes::of_the_findings(&findings, &mut shared);
+    shared.write(&mut findings);
     // Every fix of the page, said as the change of the repository it makes.
     fixes::attach(snapshot, &mut findings);
     let now = bson::DateTime::from_millis(snapshot.now);
@@ -1135,7 +1290,174 @@ pub fn evaluate(snapshot: &Snapshot) -> Vec<Document> {
         finding.insert("firstSeenAt", now);
         finding.insert("lastSeenAt", now);
     }
-    findings
+    let not_followed = scanned
+        .units
+        .iter()
+        .filter(|(_, found)| !found.not_followed.is_empty())
+        .map(|(unit, found)| {
+            format!("{} \"{}\" : {}", code_kind_label(&unit.kind), unit.name, found.not_followed.join(", "))
+        })
+        .collect();
+    let databases = databases_of(snapshot, &exposures, &purposes);
+    Evaluated { findings, not_followed, sees_all_rows, secrets, databases, purposes }
+}
+
+/// What the databases are for, as their settings say it (`databasePurpose`).
+fn purposes_of(snapshot: &Snapshot) -> Vec<(String, String, String)> {
+    let of_databases = snapshot.api_settings.iter().filter(|setting| setting.api_id == DATABASE_SETTINGS);
+    of_databases
+        .filter_map(|setting| {
+            let purpose = setting.given.get_str("databasePurpose").ok()?;
+            Some((setting.instance_name.clone(), setting.database_name.clone(), purpose.to_owned()))
+        })
+        .collect()
+}
+
+/// The databases with how many of their tables a group reaches.
+fn databases_of(
+    snapshot: &Snapshot,
+    exposures: &[(String, Exposure)],
+    purposes: &[(String, String, String)],
+) -> Vec<Bson> {
+    let mut found: Vec<(&str, &str, i64, i64)> = Vec::new();
+    let reached: HashSet<&str> =
+        exposures.iter().filter(|(_, exposure)| !exposure.apis.is_empty()).map(|(id, _)| id.as_str()).collect();
+    for table in &snapshot.collections {
+        let id = collection_id(&table.instance_name, &table.database_name, &table.collection_name);
+        let is_reached = i64::from(reached.contains(id.as_str()));
+        match found
+            .iter_mut()
+            .find(|(instance, database, ..)| *instance == table.instance_name && *database == table.database_name)
+        {
+            Some((.., tables, open)) => {
+                *tables += 1;
+                *open += is_reached;
+            }
+            None => found.push((&table.instance_name, &table.database_name, 1, is_reached)),
+        }
+    }
+    found
+        .into_iter()
+        .map(|(instance, database, tables, reached)| {
+            let mut out =
+                doc! { "instanceName": instance, "databaseName": database, "tables": tables, "reached": reached };
+            if let Some((.., purpose)) = purposes.iter().find(|(of, name, _)| of == instance && name == database) {
+                out.insert("purpose", purpose);
+            }
+            Bson::Document(out)
+        })
+        .collect()
+}
+
+/// What a database is for says how much its findings weigh : one for tests less, and one nobody needs is one finding, as
+/// long as a group still reaches it.
+fn of_the_purposes(
+    snapshot: &Snapshot,
+    exposures: &[(String, Exposure)],
+    purposes: &[(String, String, String)],
+    findings: &mut Vec<Document>,
+    shared: &mut Shared,
+) {
+    let is_of = |finding: &Document, instance: &str, database: &str| {
+        finding.get_document("target").is_ok_and(|target| {
+            text_at(target, "instanceName") == instance && text_at(target, "databaseName") == database
+        })
+    };
+    for (instance, database, purpose) in purposes {
+        match purpose.as_str() {
+            "test" => {
+                for finding in findings.iter_mut().filter(|finding| is_of(finding, instance, database)) {
+                    let severity = match finding.get_str("severity").unwrap_or_default() {
+                        "CRITICAL" => "HIGH",
+                        "HIGH" => "MEDIUM",
+                        "MEDIUM" => "LOW",
+                        _ => continue,
+                    };
+                    finding.insert("severity", severity);
+                    if let Ok(proof) = finding.get_array_mut("evidence") {
+                        proof.push(evidence(
+                            "Weighs less",
+                            format!("\"{database}\" is a database for tests, as its settings say"),
+                        ));
+                    }
+                }
+            }
+            "unused" => {
+                let below: Vec<usize> =
+                    (0..findings.len()).filter(|at| is_of(&findings[*at], instance, database)).collect();
+                let tables: Vec<&(String, Exposure)> = exposures
+                    .iter()
+                    .filter(|(_, exposure)| {
+                        exposure.collection.instance_name == *instance
+                            && exposure.collection.database_name == *database
+                            && !exposure.apis.is_empty()
+                    })
+                    .collect();
+                if tables.is_empty() {
+                    continue;
+                }
+                findings.push(unused_database(snapshot, (instance, database), &tables).into_document());
+                let cause = findings.len() - 1;
+                for finding in below {
+                    shared.add(finding, cause);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `DATABASE_UNUSED_REACHABLE` : a database its settings call unused, which groups still open.
+fn unused_database(
+    snapshot: &Snapshot,
+    (instance, database): (&str, &str),
+    tables: &[&(String, Exposure)],
+) -> Finding<'static> {
+    let id = format!("{instance}:{database}");
+    let mut groups: Vec<&str> = Vec::new();
+    for group in tables.iter().flat_map(|(_, exposure)| exposure.apis.iter().flat_map(|(_, groups)| groups)) {
+        if !groups.contains(&group.as_str()) {
+            groups.push(group);
+        }
+    }
+    let mut actions: Vec<Document> = snapshot
+        .groups
+        .iter()
+        .filter(|group| group.granted("databaseNames").contains(&id))
+        .map(|group| {
+            doc! {
+                "kind": "REVOKE_GRANT",
+                "label": format!("Take the database from \"{}\"", group.name),
+                "description": "The group reaches no table of the database without it.",
+                "isRecommended": true,
+                "params": { "groupId": &group.id, "grantField": "databaseNames", "grantValues": [&id] },
+            }
+        })
+        .collect();
+    actions.push(open_page("Open the groups", PAGE_GROUPS));
+    let names: Vec<&str> =
+        tables.iter().take(30).map(|(_, exposure)| exposure.collection.collection_name.as_str()).collect();
+    Finding {
+        kind: "DATABASE_UNUSED_REACHABLE",
+        category: "API_GATE",
+        severity: "MEDIUM",
+        title: format!("Nobody needs the database \"{database}\", and groups open {} of its tables", tables.len()),
+        description: format!(
+            "The settings of \"{database}\" say that it is unused (databasePurpose: 'unused'), and the groups below still open its tables : old data nobody looks after is read as easily as the data of today."
+        ),
+        target: doc! { "instanceName": instance, "databaseName": database, "pageRoute": PAGE_GROUPS },
+        evidence: vec![
+            evidence("Tables", format!("{}{}", names.join(", "), if tables.len() > names.len() { " …" } else { "" })),
+            evidence("Groups", groups.join(", ")),
+        ],
+        remediation: "Take the database from the groups (queryParams.databaseNames), or say what it is for in its settings.",
+        actions,
+        key: vec!["DATABASE_UNUSED_REACHABLE".to_owned(), id],
+        docs: Some(DOCS_GROUPS),
+        attack: None,
+        code: None,
+        reviews: None,
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------- API gate
@@ -1389,7 +1711,126 @@ fn bulk_write_apis(granting: &Granting<'_>) -> Vec<Finding<'static>> {
     }]
 }
 
-/// No active API user is in the group (`GROUP_UNUSED`).
+/// The findings about the rows of a table which are there for one reason only : a flag of the one group which reaches the
+/// table, or that no API asks for the token of a person.
+fn causes_of_groups(snapshot: &Snapshot, exposures: &[(String, Exposure)], findings: &[Document], shared: &mut Shared) {
+    const FLAGS: [&str; 4] =
+        ["GROUP_ALL_INSTANCES", "GROUP_ALL_DATABASES", "GROUP_ALL_COLLECTIONS", "GROUP_ALL_INSTANCE_APIS"];
+    let of = |finding: &Document, name: &str| {
+        finding.get_document("target").ok().map(|target| text_at(target, name)).unwrap_or_default()
+    };
+    let is_a = |finding: &Document, kind: &str| finding.get_str("type").ok() == Some(kind);
+    // The findings of the row gate, by the table they are about.
+    let mut of_table: HashMap<String, Vec<usize>> = HashMap::new();
+    for (at, finding) in findings.iter().enumerate() {
+        if finding.get_str("category").ok() == Some("ROW_GATE") && !of(finding, "collectionName").is_empty() {
+            let id = collection_id(
+                &of(finding, "instanceName"),
+                &of(finding, "databaseName"),
+                &of(finding, "collectionName"),
+            );
+            of_table.entry(id).or_default().push(at);
+        }
+    }
+    let mut told: HashSet<String> = HashSet::new();
+    for (at, finding) in findings.iter().enumerate() {
+        let is_flag = FLAGS.iter().any(|kind| is_a(finding, kind));
+        let name = of(finding, "groupName");
+        // The widest flag of a group is told first : the tables are its.
+        if !is_flag || !told.insert(name.clone()) {
+            continue;
+        }
+        let Some(group) = snapshot.groups.iter().find(|group| group.name == name) else { continue };
+        let mut narrowed = group.clone();
+        for flag in ["allInstances", "allDatabases", "allCollections", "allInstanceApis"] {
+            narrowed.flags.insert(flag, false);
+        }
+        let still: HashSet<String> = exposures_through(snapshot, &[&narrowed]).into_iter().map(|(id, _)| id).collect();
+        for (id, exposure) in exposures {
+            if exposure.groups() == [name.as_str()] && !still.contains(id) {
+                for finding in of_table.get(id).into_iter().flatten() {
+                    shared.add(*finding, at);
+                }
+            }
+        }
+    }
+    let Some(anywhere) = findings.iter().position(|finding| is_a(finding, "NO_PERSON_TOKEN_ANYWHERE")) else { return };
+    for (at, finding) in findings.iter().enumerate() {
+        if is_a(finding, "ROW_SCOPE_NO_PERSON_TOKEN") {
+            shared.add(at, anywhere);
+        }
+    }
+}
+
+/// A group nobody has, no API user and no person (`GROUP_UNUSED`) : one finding which says what the group would open, in
+/// the place of the findings of each table. Whoever gets the group one day gets all of it.
+fn unused_group(snapshot: &Snapshot, granting: &Granting<'_>) -> Finding<'static> {
+    const NAMED: usize = 50;
+    let group = granting.group;
+    let tables: Vec<String> = exposures_through(snapshot, &[group]).into_iter().map(|(id, _)| id).collect();
+    let system_apis = group.granted("systemApiNames").len();
+    let mut opens: Vec<String> = Vec::new();
+    if !tables.is_empty() {
+        opens.push(format!("{} {}", tables.len(), if tables.len() == 1 { "table" } else { "tables" }));
+    }
+    if group.flag("allSystemApis") {
+        opens.push("every system API".to_owned());
+    } else if system_apis > 0 {
+        opens.push(format!("{system_apis} system {}", if system_apis == 1 { "API" } else { "APIs" }));
+    }
+    if group.flag("allCustomApis") {
+        opens.push("every custom API".to_owned());
+    }
+    let opened = opens.join(", ");
+    let mut proof = vec![granting.users.clone(), evidence("Persons with this group", "none")];
+    if !tables.is_empty() {
+        let mut listed = tables.iter().take(NAMED).map(String::as_str).collect::<Vec<_>>().join(", ");
+        if tables.len() > NAMED {
+            listed.push_str(&format!(" and {} more", tables.len() - NAMED));
+        }
+        proof.push(evidence("Tables it would open", listed));
+    }
+    let asleep: Vec<&str> = snapshot
+        .api_users
+        .iter()
+        .filter(|user| !user.active && user.group_names.contains(&group.name))
+        .map(ApiUser::shown_name)
+        .collect();
+    if !asleep.is_empty() {
+        proof.push(evidence("API users in it which are switched off", asleep.join(", ")));
+    }
+    let title = if opened.is_empty() {
+        format!("Nobody uses the group \"{}\"", group.name)
+    } else {
+        format!("Nobody uses the group \"{}\", which would open {opened}", group.name)
+    };
+    Finding {
+        title,
+        description: format!(
+            "No active API user is in this group, and no person has it. {}What it opens is no finding of its own as long as nobody has it : the report looks at each table again on the day somebody does.",
+            if opened.is_empty() {
+                ""
+            } else {
+                "The next API user or person who gets it gets all of it, whatever the reason they were given it for. "
+            }
+        ),
+        evidence: proof,
+        remediation: "Delete the group. When it is kept for later, take out of it what the ones who get it will not need.",
+        actions: vec![
+            doc! {
+                "kind": "DELETE_GROUP",
+                "label": "Delete the group",
+                "description": "Deletes the group. It is refused when an API user or a person got it since the scan.",
+                "isRecommended": true,
+                "params": { "groupId": &group.id, "groupName": &group.name },
+            },
+            open_page("Open the group", PAGE_GROUPS),
+        ],
+        ..granting.finding("GROUP_UNUSED", "HYGIENE", if opens.is_empty() { "INFO" } else { "LOW" })
+    }
+}
+
+/// No active API user is in the group (`GROUP_UNUSED`), and whether a person has it is not known.
 fn unused(granting: &Granting<'_>) -> Vec<Finding<'static>> {
     if granting.used {
         return Vec::new();
@@ -1418,7 +1859,12 @@ fn group_rules(snapshot: &Snapshot) -> Vec<Document> {
     for group in &snapshot.groups {
         let users = active_users.get(group.name.as_str()).map_or(&[][..], Vec::as_slice);
         let granting = Granting::of(group, users);
-        for mut finding in GROUP_RULES.iter().flat_map(|rule| rule(&granting)) {
+        let found = if snapshot.is_unused(group) {
+            vec![unused_group(snapshot, &granting)]
+        } else {
+            GROUP_RULES.iter().flat_map(|rule| rule(&granting)).collect()
+        };
+        for mut finding in found {
             if !group.active {
                 finding.evidence.push(evidence(
                     "State",
@@ -1757,7 +2203,7 @@ fn suggested_hook(
 fn suggested_through_hook(
     collection: &Collection,
     through: &Through,
-    link: &str,
+    (link, author): (&str, Option<&str>),
     identity_field: &str,
     token: &PersonToken<'_>,
     now: i64,
@@ -1778,6 +2224,7 @@ fn suggested_through_hook(
         )),
         generated_at: Some(now),
         through: through.steps()?,
+        author_column: author.map(str::to_owned),
         ..fix_templates::RowScopeHook::default()
     }))
 }
@@ -1839,9 +2286,13 @@ struct RowScope<'a> {
     token_field_missing: bool,
     /// The language of the hook.
     language: &'a HookLanguage,
-    /// For a collection whose rows hang on rows persons own, nothing of its own saying whose a row is : the way to
-    /// them, when the hook can be written for it ([`Through::steps`]).
+    /// For a collection whose rows hang on rows persons own : the way to them, when the hook can be written for it
+    /// ([`Through::steps`]).
     through: Option<&'a Through>,
+    /// With `through` : the column of the collection which says who wrote a row, stamped on every write.
+    author: Option<&'a str>,
+    /// Whose a row is, said in a sentence, where there is more than one answer.
+    whose: Option<String>,
 }
 
 /// The languages a hook can be written in, as the page offers them.
@@ -1861,7 +2312,9 @@ fn row_scope_action(
 ) -> Document {
     let identity = token.identities.first().copied().unwrap_or("authAMDB");
     let through = options.through.and_then(|through| Some((through, through.steps()?)));
-    let owner = options.owner.or(through.as_ref().map(|(through, _)| &through.owner));
+    // The column the person is looked for by : the one of the way, when the hook goes a way.
+    let owner = through.as_ref().map(|(through, _)| &through.owner).or(options.owner);
+    let whose = options.whose.as_ref().map(|whose| format!("{whose} ")).unwrap_or_default();
     let missing = if options.token_field_missing {
         format!(
             "The token does not carry \"{}\" yet : add it to the provider first, or pick a field of the token which holds the same value as the owner column. ",
@@ -1876,6 +2329,9 @@ fn row_scope_action(
         Some((through, steps)) => {
             params.insert("ownerColumn", through.link.clone().map_or(Bson::Undefined, Bson::String));
             params.insert("through", steps.iter().map(|step| Bson::Document(step.to_document())).collect::<Vec<_>>());
+            if let Some(author) = options.author {
+                params.insert("authorColumn", author);
+            }
         }
         None => {
             params
@@ -1903,16 +2359,22 @@ fn row_scope_action(
                 .label
                 .map_or_else(|| format!("Add a pre-hook which scopes through \"{}\"", through.owned()), str::to_owned),
             format!(
-                "{missing}Installs a collection level pre-hook which reads the keys of the rows of the person in {} (g.sys.db, without the hooks of {}), keeps every request to the rows which hang on them ($and), checks the row each write names and refuses aggregate / distinct. You can edit the code before it is saved.",
+                "{whose}{missing}Installs a collection level pre-hook which reads the keys of the rows of the person in {} (g.sys.db, without the hooks of {}), keeps every request to the rows which hang on them ($and), checks the row each write names{} and refuses aggregate / distinct. You can edit the code before it is saved.",
                 steps.iter().map(|step| format!("\"{}\"", step.collection)).collect::<Vec<_>>().join(" then "),
-                if steps.len() == 1 { "that table" } else { "those tables" }
+                if steps.len() == 1 { "that table" } else { "those tables" },
+                options
+                    .author
+                    .map(|author| format!(
+                        ", writes the person into \"{author}\" (nobody writes in the name of somebody else)"
+                    ))
+                    .unwrap_or_default()
             ),
             through.link_choices().iter().map(Choice::to_document).collect::<Vec<_>>(),
         ),
         None => (
             options.label.unwrap_or("Add a row scoping pre-hook").to_owned(),
             format!(
-                "{missing}Installs a collection level pre-hook which merges the owner into every filter ($and), stamps it on every write and refuses aggregate / distinct. You can edit the code before it is saved."
+                "{whose}{missing}Installs a collection level pre-hook which merges the owner into every filter ($and), stamps it on every write and refuses aggregate / distinct. You can edit the code before it is saved."
             ),
             options.owner_choices.iter().map(Choice::to_document).collect::<Vec<_>>(),
         ),
@@ -2173,8 +2635,10 @@ struct RowGate<'a> {
     active: Vec<&'a Provider>,
     /// The users tables of the DB token generators,
     users_collections: Vec<String>,
-    /// and their columns.
+    /// their columns,
     users_columns: HashMap<String, Vec<String>>,
+    /// and the ones of them which name one person : unique, or the one persons sign in with.
+    users_keys: HashMap<String, Vec<String>>,
 }
 
 impl<'a> RowGate<'a> {
@@ -2190,7 +2654,41 @@ impl<'a> RowGate<'a> {
             .filter_map(|provider| provider.users_table().map(str::to_owned))
             .collect();
         let users_columns = users_columns_of(snapshot, &users_collections);
-        Self { snapshot, group_named, active, users_collections, users_columns }
+        let mut users_keys: HashMap<String, Vec<String>> = HashMap::new();
+        for collection in &snapshot.collections {
+            if users_columns.contains_key(&collection.collection_name) {
+                users_keys.entry(collection.collection_name.clone()).or_default().extend(collection.unique.clone());
+            }
+        }
+        for provider in active.iter().filter(|provider| provider.is_db_token_generator()) {
+            if let (Some(table), Some(column)) = (provider.users_table(), &provider.username_column) {
+                users_keys.entry(table.to_owned()).or_default().push(column.clone());
+            }
+        }
+        Self { snapshot, group_named, active, users_collections, users_columns, users_keys }
+    }
+
+    /// The users tables the persons of a token come from : the ones of the auth providers which are asked for, else of
+    /// every provider of the account.
+    fn users_tables_of(&self, token: &PersonToken<'_>) -> Vec<String> {
+        let asked = token.providers.iter().filter(|provider| provider.is_db_token_generator());
+        let asked: Vec<String> = asked.filter_map(|provider| provider.users_table().map(str::to_owned)).collect();
+        if asked.is_empty() { self.users_collections.clone() } else { asked }
+    }
+
+    /// The columns of a collection which may say who owns its rows, the likeliest first, for the persons of these users
+    /// tables ([`Self::users_tables_of`]) : where customers sign in, a column which refers to the drivers, who sign in
+    /// elsewhere, says nothing of whose a row is.
+    fn owners(&self, collection: &Collection, users_tables: &[String]) -> Vec<Choice> {
+        owner_column::suggest(&owner_column::Context {
+            columns: collection.columns.clone(),
+            relations: collection.relations.clone(),
+            users_collections: users_tables.to_vec(),
+            users_columns: self.users_columns.clone(),
+            users_keys: self.users_keys.clone(),
+            required: collection.required.clone(),
+            indexed: collection.indexed.clone(),
+        })
     }
 
     /// The fix of an account which has an auth provider, or has none : the page it is made on, and what opens it.
@@ -2211,16 +2709,8 @@ impl<'a> RowGate<'a> {
 }
 
 /// The column of a collection which says who owns its rows, when one is likely enough (see [`Reached::owner`]).
-fn owner_of(gate: &RowGate<'_>, collection: &Collection) -> Option<Choice> {
-    owner_column::suggest(&owner_column::Context {
-        columns: collection.columns.clone(),
-        relations: collection.relations.clone(),
-        users_collections: gate.users_collections.clone(),
-        users_columns: gate.users_columns.clone(),
-    })
-    .into_iter()
-    .next()
-    .filter(|choice| choice.score >= 50)
+fn owner_of(gate: &RowGate<'_>, collection: &Collection, users_tables: &[String]) -> Option<Choice> {
+    gate.owners(collection, users_tables).into_iter().next().filter(|choice| choice.score >= owner_column::LIKELY)
 }
 
 /// A parent of a collection : a collection its rows hang on, through a column of the collection which refers to it, or
@@ -2285,6 +2775,8 @@ struct Through {
     way: String,
     /// The virtual fields of the first parent whose rows are rows of the collection (`orders.items`).
     virtual_fields: Vec<String>,
+    /// Whether every row of the collection hangs on a row of the first parent : its link always has a value.
+    required: bool,
 }
 
 /// A collection on the way from a collection to the rows persons own.
@@ -2356,8 +2848,8 @@ impl Through {
 }
 
 /// The collection persons own which the rows of `child` belong to, through at most three collections : the closest
-/// first.
-fn owned_through(gate: &RowGate<'_>, child: &Collection) -> Option<Through> {
+/// first. `users_tables` : where the persons who reach the child come from ([`RowGate::users_tables_of`]).
+fn owned_through(gate: &RowGate<'_>, child: &Collection, users_tables: &[String]) -> Option<Through> {
     struct Step<'s> {
         at: &'s Collection,
         said: Vec<String>,
@@ -2391,7 +2883,13 @@ fn owned_through(gate: &RowGate<'_>, child: &Collection) -> Option<Through> {
         for step in &steps {
             seen.push(step.at);
             for parent in parents_of(snapshot, step.at) {
-                if seen.iter().any(|known| known.is(parent.collection)) {
+                // A row which names a person hangs on no row of the users table : the column says who the person is, of
+                // whatever kind.
+                let is_users_table = gate
+                    .users_collections
+                    .iter()
+                    .any(|table| same_collection(table, &parent.collection.collection_name));
+                if is_users_table || seen.iter().any(|known| known.is(parent.collection)) {
                     continue;
                 }
                 let mut said = step.said.clone();
@@ -2418,8 +2916,13 @@ fn owned_through(gate: &RowGate<'_>, child: &Collection) -> Option<Through> {
                 } else {
                     step.virtual_fields.clone()
                 };
-                if let Some(owner) = owner_of(gate, parent.collection) {
-                    return Some(Through { parents, hops, owner, link, way: said.join(", "), virtual_fields });
+                if let Some(owner) = owner_of(gate, parent.collection, users_tables) {
+                    let known = snapshot.collections.iter().find(|known| known.is(child));
+                    let required = link.as_ref().is_some_and(|link| {
+                        known.is_some_and(|known| known.required.iter().any(|column| column == link))
+                    });
+                    let way = said.join(", ");
+                    return Some(Through { parents, hops, owner, link, way, virtual_fields, required });
                 }
                 next.push(Step { at: parent.collection, said, parents, hops, link, virtual_fields });
             }
@@ -2464,6 +2967,9 @@ struct Reached<'a> {
     evidence: Vec<Bson>,
     /// Without an owner column of its own : the collection persons own which its rows belong to, when there is one.
     through: Option<Through>,
+    /// With an owner column of its own, on a row which always hangs on a row persons own : the way to that one. The
+    /// column may say who wrote the row (a message of a ticket), and the other row whose it is.
+    parent: Option<Through>,
 }
 
 impl<'a> Reached<'a> {
@@ -2471,12 +2977,9 @@ impl<'a> Reached<'a> {
         let collection = &exposure.collection;
         let name = &collection.collection_name;
         let exposed: Vec<String> = exposure.apis.iter().map(|(api, _)| api.clone()).collect();
-        let owner_choices = owner_column::suggest(&owner_column::Context {
-            columns: collection.columns.clone(),
-            relations: collection.relations.clone(),
-            users_collections: gate.users_collections.clone(),
-            users_columns: gate.users_columns.clone(),
-        });
+        let token = person_token(gate.snapshot, collection, &gate.active);
+        let users_tables = gate.users_tables_of(&token);
+        let owner_choices = gate.owners(collection, &users_tables);
         let is_users_provider = |provider: &&Provider| {
             provider.is_db_token_generator()
                 && provider.instance.as_deref() == Some(collection.instance_name.as_str())
@@ -2484,9 +2987,14 @@ impl<'a> Reached<'a> {
                 && same_optional_collection(provider.collection.as_deref(), name)
         };
         let users_provider = gate.active.iter().copied().find(|provider| is_users_provider(provider));
-        let token = person_token(gate.snapshot, collection, &gate.active);
-        let owned_itself = owner_choices.first().is_some_and(|choice| choice.score >= 50);
-        let through = if owned_itself || users_provider.is_some() { None } else { owned_through(gate, collection) };
+        let owned_itself = owner_choices.first().is_some_and(|choice| choice.score >= owner_column::LIKELY);
+        let through = if users_provider.is_some() { None } else { owned_through(gate, collection, &users_tables) };
+        let (through, parent) = if owned_itself {
+            let is_sure = |through: &Through| through.required && !through.owner.is_a_shared_value();
+            (None, through.filter(|through| is_sure(through) && through.steps().is_some()))
+        } else {
+            (through, None)
+        };
         let mut evidence = vec![
             evidence("Reachable APIs", exposed.join(", ")),
             evidence("Granted through groups", exposure.groups().join(", ")),
@@ -2517,27 +3025,47 @@ impl<'a> Reached<'a> {
             "pageRoute": PAGE_DB_API,
             "pageQuery": db_api_page_query(collection),
         };
-        Self { gate, id, exposure, collection, target, owner_choices, users_provider, token, evidence, through }
+        Self { gate, id, exposure, collection, target, owner_choices, users_provider, token, evidence, through, parent }
+    }
+
+    /// The columns of the collection the report can not choose between, the likelier first : who asks for a fix says
+    /// which one it is.
+    fn doubt(&self) -> Vec<&Choice> {
+        owner_column::doubt(&self.owner_choices)
+    }
+
+    /// The owner column, when the report is sure enough of it to write a fix with it.
+    fn sure_owner(&self) -> Option<&Choice> {
+        self.owner().filter(|_| self.doubt().is_empty())
     }
 
     /// The column which says whose a row is, when one is likely enough.
     fn owner(&self) -> Option<&Choice> {
-        self.owner_choices.first().filter(|choice| choice.score >= 50)
+        self.owner_choices.first().filter(|choice| choice.score >= owner_column::LIKELY)
     }
 
     /// Without an owner column of its own : the way to the rows persons own its rows hang on, when the hook of the
     /// report can be written for it ([`Through::steps`]).
     fn hook_way(&self) -> Option<&Through> {
         if self.owner().is_some() {
-            return None;
+            return self.parent.as_ref();
         }
         self.through.as_ref().filter(|through| through.steps().is_some())
+    }
+
+    /// The column which says who wrote a row, where another row says whose it is.
+    fn author(&self) -> Option<&str> {
+        self.parent.as_ref().and(self.owner()).map(|owner| owner.name.as_str())
     }
 
     /// The column whose value says which person a row is of, where the token is looked at for it : the owner column of
     /// the collection, else the one of the collection persons own, which its rows hang on.
     fn person_column(&self) -> Option<&Choice> {
-        self.owner().or_else(|| self.through.as_ref().map(|through| &through.owner))
+        self.parent
+            .as_ref()
+            .map(|parent| &parent.owner)
+            .or_else(|| self.owner())
+            .or_else(|| self.through.as_ref().map(|through| &through.owner))
     }
 
     /// The key of a finding of the collection.
@@ -2598,6 +3126,8 @@ fn users_table_exposed(reached: &Reached<'_>, provider: &Provider) -> Finding<'s
             token_field_missing: false,
             language: &language,
             through: None,
+            author: None,
+            whose: None,
         },
     );
     if identity_field.is_none() {
@@ -2611,6 +3141,8 @@ fn users_table_exposed(reached: &Reached<'_>, provider: &Provider) -> Finding<'s
             choices.insert("ownerColumns", vec![owner_choice]);
         }
     }
+    actions.push(access::owner_action(collection, &action, None, action.get_bool("isRecommended").unwrap_or(false)));
+    action.insert("isRecommended", false);
     actions.push(action);
     actions.push(open_page("Open the collection", PAGE_DB_API));
     let password = provider.password_column.as_ref().map(|column| format!("\"{column}\" column, ")).unwrap_or_default();
@@ -2822,10 +3354,26 @@ impl<'a> Scoping<'a> {
 
         let choices = identity_choices(collection, token);
         let mut evidence_of_all = reached.evidence.clone();
-        if let Some(owner) = owner {
+        let doubt = reached.doubt();
+        if !doubt.is_empty() {
+            evidence_of_all.push(evidence(
+                "Columns which may say whose a row is",
+                doubt
+                    .iter()
+                    .map(|choice| format!("{} ({}%, {})", choice.name, choice.score, choice.reason.to_lowercase()))
+                    .collect::<Vec<_>>()
+                    .join(" ; "),
+            ));
+        } else if let Some(owner) = owner {
             evidence_of_all.push(evidence(
                 "Owner column",
                 format!("{} ({}%, {})", owner.name, owner.score, owner.reason.to_lowercase()),
+            ));
+        }
+        if let Some(parent) = &reached.parent {
+            evidence_of_all.push(evidence(
+                "Its rows always hang on",
+                format!("{}, owned by \"{}\" ({}%)", parent.way, parent.owner.name, parent.owner.score),
             ));
         }
         evidence_of_all.push(evidence(
@@ -2865,15 +3413,19 @@ impl<'a> Scoping<'a> {
         }
         let person = reached.person_column();
         let identity_field = default_identity_field(collection, person, &choices);
+        let author = reached.author();
         let language = hook_language(snapshot, &applicable);
         let through_code = || {
             let through = reached.hook_way()?;
-            let link = through.link.as_deref()?;
+            let link = (through.link.as_deref()?, author);
             suggested_through_hook(collection, through, link, &identity_field, token, snapshot.now, &language)
         };
-        let code = owner
-            .map(|owner| suggested_hook(collection, &owner.name, &identity_field, token, snapshot.now, &language))
-            .or_else(through_code)
+        // Where the report is not sure whose the rows are, it asks before it writes a hook.
+        let code = through_code()
+            .or_else(|| {
+                let owner = reached.sure_owner().filter(|_| reached.hook_way().is_none())?;
+                Some(suggested_hook(collection, &owner.name, &identity_field, token, snapshot.now, &language))
+            })
             .map(|code| (code, language.editor()));
         Self {
             reviews,
@@ -2891,6 +3443,17 @@ impl<'a> Scoping<'a> {
 
     /// The action which installs a hook scoping the rows of the collection.
     fn action(&self, reached: &Reached<'_>, recommended: bool, label: Option<&str>) -> Document {
+        self.action_through(reached, reached.hook_way(), recommended, label)
+    }
+
+    /// The same by the way `through`, or by the owner column of the collection itself.
+    fn action_through(
+        &self,
+        reached: &Reached<'_>,
+        through: Option<&Through>,
+        recommended: bool,
+        label: Option<&str>,
+    ) -> Document {
         row_scope_action(
             reached.gate.snapshot,
             reached.collection,
@@ -2898,14 +3461,19 @@ impl<'a> Scoping<'a> {
             &reached.token,
             &RowScope {
                 identity_field: Some(self.identity_field.clone()),
-                owner: reached.owner(),
+                owner: reached.sure_owner(),
                 owner_choices: &reached.owner_choices,
                 recommended,
                 identity_choices: Some(&self.choices),
                 label,
                 token_field_missing: self.token_field_action.is_some(),
                 language: &self.language,
-                through: reached.hook_way(),
+                through,
+                author: reached.author().filter(|_| through.is_some()),
+                whose: reached.parent.as_ref().map(|parent| match through {
+                    Some(_) => format!("A row belongs to the owner of its row in \"{}\".", parent.parents[0]),
+                    None => "A row belongs to the person who wrote it.".to_owned(),
+                }),
             },
         )
     }
@@ -2918,7 +3486,7 @@ impl<'a> Scoping<'a> {
             return None;
         }
         let family = hook.family()?;
-        let owner = reached.owner();
+        let owner = reached.sure_owner();
         let identity = hook
             .analysis
             .identities
@@ -2945,6 +3513,9 @@ impl<'a> Scoping<'a> {
                 params.insert("ownerColumn", through.link.clone().map_or(Bson::Undefined, Bson::String));
                 params
                     .insert("through", steps.iter().map(|step| Bson::Document(step.to_document())).collect::<Vec<_>>());
+                if let Some(author) = reached.author() {
+                    params.insert("authorColumn", author);
+                }
                 (
                     format!(
                         "every request kept to the rows which hang on the rows of the person in \"{}\" ($and), the row each write names checked",
@@ -3019,7 +3590,17 @@ fn not_scoped(reached: &Reached<'_>, scoping: Scoping<'_>) -> Finding<'static> {
             "params": { "hookLevel": &hook.level, "hookDocId": &hook.doc_id, "hookId": &hook.hook_id },
         });
     }
-    actions.push(scoping.action(reached, !inactive, None));
+    match &reached.parent {
+        // Two answers to whose a row is : both are offered, the way through the row it always hangs on first.
+        Some(parent) => {
+            let through = format!("Scope by the owner of \"{}\"", parent.parents[0]);
+            actions.push(scoping.action_through(reached, Some(parent), !inactive, Some(through.as_str())));
+            let own = reached.sure_owner().map(|owner| format!("Scope by \"{}\"", owner.name));
+            actions.push(scoping.action_through(reached, None, false, own.as_deref()));
+        }
+        None => actions.push(scoping.action(reached, !inactive, None)),
+    }
+    let mut actions = access::offer_settings(reached, actions, true);
     actions.push(open_page("Open the collection", PAGE_DB_API));
     let kind = if inactive { "ROW_SCOPE_HOOK_INACTIVE" } else { "ROW_SCOPE_MISSING" };
     let severity = match owner {
@@ -3042,6 +3623,18 @@ fn not_scoped(reached: &Reached<'_>, scoping: Scoping<'_>) -> Finding<'static> {
             "No active pre-hook limits \"{name}\" to the rows of the person behind the request. If its rows belong to persons (orders, invoices, messages ...), every person allowed on it can read every row. If it is reference data (countries, products ...), skip this finding with that reason."
         ),
     };
+    let doubt: Vec<String> = reached.doubt().iter().map(|choice| format!("\"{}\"", choice.name)).collect();
+    if !doubt.is_empty() {
+        description = format!(
+            "The columns {} may each say who owns a row, and the report can not tell which one does : say it in the fix, a hook which scopes by the wrong one hides the rows of a person from them. No active pre-hook puts the id of the person behind the request into the filter : every person allowed on \"{name}\" can read, change or delete the rows of every other person by sending their own filter or id from Postman.",
+            doubt.join(" and ")
+        );
+    } else if let (Some(parent), Some(owner)) = (&reached.parent, owner) {
+        description.push_str(&format!(
+            " Whose a row is has two answers here : each row always hangs on a row of \"{0}\" ({1}), whose \"{2}\" is a person, and \"{3}\" may only say who wrote it. When persons of both sides write into one \"{0}\" (a customer and the support), a hook by \"{3}\" hides the answers of the others : scope by the owner of \"{0}\".",
+            parent.parents[0], parent.way, parent.owner.name, owner.name
+        ));
+    }
     // A hook which reads the person and writes a filter which lets the rows of others through : said as it is.
     let mut proof = scoping.evidence;
     let widening: Vec<&Hook> = scoping
@@ -3147,6 +3740,7 @@ fn not_scoped_through(reached: &Reached<'_>, scoping: Scoping<'_>, through: &Thr
     if reached.hook_way().is_some() {
         actions.extend(scoping.token_field_action.clone());
         actions.push(scoping.action(reached, true, None));
+        actions = access::offer_settings(reached, actions, false);
     }
     let mut proof = scoping.evidence;
     proof.push(evidence(
@@ -3429,7 +4023,14 @@ fn partial(scoped: &Scoped<'_>) -> Vec<Finding<'static>> {
     let rewrite = scoping.replace_action(reached, scoped.first, "Rewrite the hook to cover every API", true);
     let rewrites = rewrite.is_some();
     actions.extend(rewrite);
-    actions.push(scoping.action(reached, !rewrites, Some("Replace with a hook covering every API")));
+    let hook = scoping.action(reached, !rewrites, Some("Replace with a hook covering every API"));
+    actions.push(hook.clone());
+    actions.push(access::owner_action(
+        reached.collection,
+        &hook,
+        Some("Say it in the settings instead, for every API".to_owned()),
+        false,
+    ));
     actions.push(open_page("Open the collection", PAGE_DB_API));
     vec![Finding {
         kind: "ROW_SCOPE_PARTIAL",
@@ -3709,9 +4310,16 @@ fn called_with_tokens(snapshot: &Snapshot, exposures: &[(String, Exposure)]) -> 
 /// 4. where one does, what it leaves open is found ([`SCOPED_RULES`]).
 ///
 /// And once for the account : no API of it asks for a person token ([`no_person_token_anywhere`]).
-fn row_gate_rules(snapshot: &Snapshot, exposures: &[(String, Exposure)]) -> Vec<Document> {
+///
+/// A table whose settings say who reaches its rows (`rowAccess`) is not asked for a hook : API Maker does it
+/// ([`crate::instance::row_owner`]), and what is found is what the settings leave open ([`access`]). Whatever limits the rows,
+/// the columns only the system should decide are looked at ([`writes`]).
+///
+/// Gives the findings, and who sees every row of the tables which are limited.
+fn row_gate_rules(snapshot: &Snapshot, exposures: &[(String, Exposure)]) -> (Vec<Document>, Vec<Document>) {
     let gate = RowGate::of(snapshot);
     let mut findings: Vec<Finding<'static>> = Vec::new();
+    let mut sees_all: Vec<access::SeesAll> = Vec::new();
     let mut any_person_token_required = false;
     let mut app_token_only_owned: Vec<String> = Vec::new();
     let exposures = called_with_tokens(snapshot, exposures);
@@ -3720,6 +4328,29 @@ fn row_gate_rules(snapshot: &Snapshot, exposures: &[(String, Exposure)]) -> Vec<
         let reached = Reached::of(&gate, id, exposure);
         any_person_token_required |= reached.token.required;
         let is_users_table = reached.users_provider.is_some();
+        let hooks: Vec<&Hook> = snapshot
+            .hooks
+            .iter()
+            .filter(|hook| hook.is_active && hook_applies(hook, &exposure.collection, snapshot))
+            .collect();
+        if let Some(settings) = snapshot.table_settings(&exposure.collection) {
+            match settings.row_access() {
+                Some(row_owner::SHARED) if !is_users_table => {
+                    findings.extend(access::shared_table_writable(&reached));
+                    continue;
+                }
+                Some(row_owner::SHARED) | None => {}
+                // `owner`, and what can not be read : the APIs answer nobody then.
+                Some(_) => {
+                    findings.extend(access::of_the_settings(&reached, settings));
+                    sees_all.extend(access::of_the_owner(&reached, settings));
+                    findings
+                        .extend(reached.users_provider.and_then(|provider| users_table_writable(&reached, provider)));
+                    findings.extend(writes::trusted_columns(&reached, &hooks));
+                    continue;
+                }
+            }
+        }
 
         if !reached.token.required {
             findings.extend(reached.users_provider.map(|provider| users_table_exposed(&reached, provider)));
@@ -3731,6 +4362,7 @@ fn row_gate_rules(snapshot: &Snapshot, exposures: &[(String, Exposure)]) -> Vec<
             }
             continue;
         }
+        findings.extend(writes::trusted_columns(&reached, &hooks));
 
         let scoping = Scoping::of(&reached);
         let Some(first) = scoping.active.first().copied() else {
@@ -3746,6 +4378,7 @@ fn row_gate_rules(snapshot: &Snapshot, exposures: &[(String, Exposure)]) -> Vec<
             continue;
         };
         let open = LeftOpen::of(exposure, &scoping.active);
+        sees_all.extend(access::of_the_hooks(&reached, &scoping.active, &open.ungated));
         // A users table whose hooks leave nothing open gives every person their own row only : what is left is that a
         // person can change it, where the groups may write it.
         if let Some(provider) = reached.users_provider {
@@ -3763,7 +4396,11 @@ fn row_gate_rules(snapshot: &Snapshot, exposures: &[(String, Exposure)]) -> Vec<
     {
         findings.push(no_person_token_anywhere(&gate, &app_token_only_owned));
     }
-    findings.into_iter().map(Finding::into_document).collect()
+    findings.extend(access::exceptions_writable(&gate, &exposures, &sees_all));
+    (
+        findings.into_iter().map(Finding::into_document).collect(),
+        sees_all.iter().map(access::SeesAll::to_document).collect(),
+    )
 }
 
 // ---------------------------------------------------------------------------------------------------- providers
@@ -3991,7 +4628,10 @@ fn provider_rules(snapshot: &Snapshot) -> Vec<Document> {
 
 // ---------------------------------------------------------------------------------------------------- public access
 
-fn public_access_rules(snapshot: &Snapshot) -> Vec<Document> {
+fn public_access_rules(
+    snapshot: &Snapshot,
+    checks: &HashMap<&str, super::code::scanner::CallerCheck>,
+) -> Vec<Document> {
     let mut findings = Vec::new();
     for setting in snapshot.api_settings.iter().filter(|setting| setting.api_access_type.as_deref() == Some(IS_PUBLIC))
     {
@@ -4052,47 +4692,7 @@ fn public_access_rules(snapshot: &Snapshot) -> Vec<Document> {
             .into_document(),
         );
     }
-    for api in snapshot.custom_apis.iter().filter(|api| api.api_access_type.as_deref() == Some(IS_PUBLIC)) {
-        let name = &api.name;
-        findings.push(
-            Finding {
-                kind: "CUSTOM_API_PUBLIC",
-                category: "PUBLIC_ACCESS",
-                severity: if api.uses_sys_db { "MEDIUM" } else { "LOW" },
-                title: format!("Custom API \"{name}\" is public{}", if api.uses_sys_db { " and reads the database" } else { "" }),
-                description: if api.uses_sys_db {
-                    "The API needs no token and its code calls g.sys.db. Make sure it only returns what anyone may see, and that its inputs cannot widen the query (a find or an id taken from the request).".to_owned()
-                } else {
-                    "The API needs no token. Fine for a login or a health check, worth a look for anything else.".to_owned()
-                },
-                target: doc! {
-                    "customApiName": name,
-                    "customApiId": &api.id,
-                    "pageRoute": PAGE_CUSTOM_APIS,
-                    "pageQuery": { "custom_api": &api.id },
-                    "gitPath": custom_api_settings_path(name),
-                },
-                evidence: vec![evidence("Path", api.path.clone().unwrap_or_default())],
-                remediation: "Keep public custom APIs few, small and explicit about what they return. Everything else should be TOKEN_ACCESS.",
-                actions: vec![
-                    doc! {
-                        "kind": "REQUIRE_TOKEN_ACCESS",
-                        "label": "Require a token",
-                        "description": "Writes apiAccessType TOKEN_ACCESS into the Basic Info of the custom API : every caller needs the token of an API user.",
-                        "isRecommended": api.uses_sys_db,
-                        "params": { "customApiId": &api.id, "customApiName": name },
-                    },
-                    open_page("Open the custom API", PAGE_CUSTOM_APIS),
-                ],
-                key: vec!["CUSTOM_API_PUBLIC".to_owned(), name.clone()],
-                docs: None,
-                attack: None,
-                code: None,
-                reviews: None,
-            }
-            .into_document(),
-        );
-    }
+    findings.extend(public::custom_apis(snapshot, checks).into_iter().map(Finding::into_document));
     findings.extend(public_system_apis(snapshot));
     findings
 }
@@ -4236,49 +4836,146 @@ fn code_context(snapshot: &Snapshot) -> super::code::scanner::Context {
             })
         })
         .collect();
-    let users_collections: Vec<String> = users_tables.iter().map(|users| users.table.clone()).collect();
-    let users_columns = users_columns_of(snapshot, &users_collections);
+    let gate = RowGate::of(snapshot);
     let mut owned_tables: Vec<OwnedTable> = Vec::new();
     for collection in &snapshot.collections {
-        if users_collections.iter().any(|table| same_collection(table, &collection.collection_name)) {
+        if users_tables.iter().any(|users| same_collection(&users.table, &collection.collection_name)) {
             continue;
         }
-        let best = owner_column::suggest(&owner_column::Context {
-            columns: collection.columns.clone(),
-            relations: collection.relations.clone(),
-            users_collections: users_collections.clone(),
-            users_columns: users_columns.clone(),
-        })
-        .into_iter()
-        .next()
-        .filter(|choice| choice.score >= 80);
+        let token = person_token(snapshot, collection, &gate.active);
+        let best = owner_of(&gate, collection, &gate.users_tables_of(&token)).filter(|choice| choice.score >= 80);
         if let Some(best) = best
             && !owned_tables.iter().any(|owned| same_collection(&owned.table, &collection.collection_name))
         {
             owned_tables.push(OwnedTable { table: collection.collection_name.clone(), owner_column: best.name });
         }
     }
-    Context { users_tables, owned_tables }
+    Context { users_tables, owned_tables, names: names_of_the_account(snapshot), has_persons: !active.is_empty() }
 }
 
-/// The leaks the code of the account makes on its own ([`super::code::scanner`]) : each issue a finding of the category
-/// `CODE`, where it is, how to fix it, and the change of the code when the fix is one small change.
-fn code_rules(snapshot: &Snapshot) -> Vec<Document> {
-    use super::code::scanner::{self, Role, Unit};
-    if snapshot.code_units.is_empty() {
-        return Vec::new();
+/// The names of what the account has, which a text of its code can be : its databases, its tables and their columns, its
+/// groups, its custom APIs, its secrets and the keys in them.
+fn names_of_the_account(snapshot: &Snapshot) -> HashSet<String> {
+    let mut names: HashSet<String> = HashSet::new();
+    for collection in &snapshot.collections {
+        names.extend([
+            collection.instance_name.clone(),
+            collection.database_name.clone(),
+            collection.collection_name.clone(),
+            base_name(&collection.collection_name),
+        ]);
+        names.extend(collection.columns.iter().cloned());
     }
+    names.extend(snapshot.instances.iter().map(|instance| instance.name.clone()));
+    names.extend(snapshot.groups.iter().map(|group| group.name.clone()));
+    names.extend(snapshot.auth_providers.iter().map(|provider| provider.name.clone()));
+    for api in &snapshot.custom_apis {
+        names.insert(api.name.clone());
+        names.extend(api.path.clone());
+    }
+    names.extend(snapshot.secret_names.iter().cloned());
+    names.remove("");
+    names
+}
+
+/// What the rules of the code found in the code of an account.
+struct ScannedCode<'s> {
+    /// Each piece of code in a language API Maker runs, with its issues, in the order of the snapshot.
+    units: Vec<(&'s CodeUnit, super::code::scanner::Scanned)>,
+}
+
+/// Scans every piece of code of the account, the utility classes it calls with it ([`super::code::scanner::Follow`]).
+fn scan_code(snapshot: &Snapshot) -> ScannedCode<'_> {
+    use super::code::library::{ClassCode, Library};
+    use super::code::reader::Source;
+    use super::code::scanner::{Follow, Role, Scanned, Unit};
+    if snapshot.code_units.is_empty() {
+        return ScannedCode { units: Vec::new() };
+    }
+    let family_of = |language: &str| Family::of_language(Some(language));
+    let units: Vec<(&CodeUnit, Family)> =
+        snapshot.code_units.iter().filter_map(|unit| Some((unit, family_of(&unit.language)?))).collect();
     let context = code_context(snapshot);
+    let library = Library::of(
+        units
+            .iter()
+            .filter(|(unit, _)| unit.is_utility_class())
+            .map(|(unit, family)| ClassCode {
+                name: &unit.name,
+                path: unit.module_path(),
+                family: *family,
+                code: &unit.code,
+            })
+            .collect(),
+    );
+    let follow = Follow::new(&library, &context);
+    // The hooks before a custom API which decide something by who the person is : their API is checked by them.
+    let mut checked: HashSet<&str> = HashSet::new();
+    let mut scanned: Vec<Option<Scanned>> = units.iter().map(|_| None).collect();
+    let is_hook_of_an_api = |unit: &CodeUnit| unit.kind == "CUSTOM_API_HOOK" && unit.role == "PRE_HOOK";
+    // The code before a public API is reached by whoever calls it.
+    let public: HashSet<&str> =
+        units.iter().filter(|(unit, _)| unit.public).map(|(unit, _)| unit.doc_id.as_str()).collect();
+    for of_hooks in [true, false] {
+        for ((unit, family), place) in units.iter().zip(&mut scanned) {
+            if unit.is_utility_class() || is_hook_of_an_api(unit) != of_hooks {
+                continue;
+            }
+            let role = match unit.role.as_str() {
+                "CUSTOM_API" => Role::CustomApi,
+                "PRE_HOOK" => Role::PreHook,
+                "POST_HOOK" => Role::PostHook,
+                _ => Role::Internal,
+            };
+            let found = follow.scan(&Unit {
+                name: &unit.name,
+                code: &unit.code,
+                family: *family,
+                role,
+                public: unit.public || (of_hooks && public.contains(unit.doc_id.as_str())),
+                tests_only: false,
+                checked: role == Role::CustomApi && checked.contains(unit.doc_id.as_str()),
+            });
+            if of_hooks && found.checks_person {
+                checked.insert(&unit.doc_id);
+            }
+            *place = Some(found);
+        }
+    }
+    // The classes a request can reach : the ones the code which runs speaks of, and the ones those speak of. Of the
+    // others, the ones the test cases speak of are for them alone.
+    let reached = library.all_spoken_of(scanned.iter().flatten().flat_map(|found| found.speaks_of.iter().copied()));
+    let of_tests = library.all_spoken_of(snapshot.test_codes.iter().flat_map(|(language, code)| {
+        family_of(language).map(|family| library.spoken_of(&Source::read(code, family))).unwrap_or_default()
+    }));
+    let mut class = 0;
+    for ((unit, _), place) in units.iter().zip(&mut scanned) {
+        if unit.is_utility_class() {
+            *place = Some(follow.scan_class(class, of_tests.contains(&class) && !reached.contains(&class)));
+            class += 1;
+        }
+    }
+    ScannedCode {
+        units: units.into_iter().zip(scanned).filter_map(|((unit, _), found)| Some((unit, found?))).collect(),
+    }
+}
+
+/// The leaks the code of the account makes on its own, in every language it is written in
+/// ([`super::code::scanner`]) : each issue a finding of the category `CODE`, where it is, how to fix it, and the
+/// change of the code when the fix is one small change.
+///
+/// Gives the findings, and the secrets they are about, each by the place of its finding.
+fn code_rules(snapshot: &Snapshot, scanned: &ScannedCode<'_>) -> (Vec<Document>, Vec<Held>) {
     let mut findings = Vec::new();
-    for unit in &snapshot.code_units {
+    let mut held: Vec<Held> = Vec::new();
+    // The utility classes, in the order the issues name them by ([`super::code::scanner::There`]).
+    let classes: Vec<&CodeUnit> = snapshot
+        .code_units
+        .iter()
+        .filter(|unit| unit.is_utility_class() && Family::of_language(Some(unit.language.as_str())).is_some())
+        .collect();
+    for (unit, found) in &scanned.units {
         let Some(family) = Family::of_language(Some(unit.language.as_str())) else { continue };
-        let role = match unit.role.as_str() {
-            "CUSTOM_API" => Role::CustomApi,
-            "PRE_HOOK" => Role::PreHook,
-            "POST_HOOK" => Role::PostHook,
-            _ => Role::Internal,
-        };
-        let issues = scanner::scan(&Unit { code: &unit.code, family, role, public: unit.public }, &context);
         let kind = code_kind_label(&unit.kind);
         let code_hash = am_crypto::hash::sha1_hex(unit.code.as_bytes());
         // The path a custom API answers at, for the request of an attacker.
@@ -4286,7 +4983,24 @@ fn code_rules(snapshot: &Snapshot) -> Vec<Document> {
             .then(|| snapshot.custom_apis.iter().find(|api| api.id == unit.doc_id).and_then(|api| api.path.clone()))
             .flatten()
             .filter(|path| !path.trim().is_empty());
-        for issue in issues {
+        for issue in &found.issues {
+            if let Some(secret) = issue.secret.as_ref().filter(|_| issue.there.is_none()) {
+                held.push(Held {
+                    finding: findings.len(),
+                    value: secret.value.clone(),
+                    key: secret.key.clone(),
+                    what: format!("{kind} \"{}\", line {}", unit.name, issue.line),
+                    place: doc! {
+                        "codeCollection": &unit.collection,
+                        "codeDocId": &unit.doc_id,
+                        "codePlace": unit.place.clone(),
+                        "start": i64::try_from(secret.start).unwrap_or(i64::MAX),
+                        "end": i64::try_from(secret.end).unwrap_or(i64::MAX),
+                        "codeHash": &code_hash,
+                        "what": format!("{kind} \"{}\"", unit.name),
+                    },
+                });
+            }
             let mut target = doc! {
                 "codeKind": &unit.kind,
                 "codeName": &unit.name,
@@ -4334,6 +5048,17 @@ fn code_rules(snapshot: &Snapshot) -> Vec<Document> {
                 });
             }
             actions.push(open_page("Open the code", &unit.page_route));
+            // The mistake is in a utility class the code calls : its page too, and its file for who works in git.
+            if let Some((there, class)) = issue.there.and_then(|there| Some((there, *classes.get(there.class)?))) {
+                let mut open = open_page("Open the utility class", &class.page_route);
+                open.insert("params", doc! { "pageQuery": class.page_query.clone() });
+                actions.push(open);
+                target.insert("className", &class.name);
+                target.insert("classLine", i64::try_from(there.line).unwrap_or(i64::MAX));
+                if let Some(path) = &class.git_path {
+                    target.insert("classGitPath", path);
+                }
+            }
             let item = unit.place.get_str("itemId").unwrap_or_default().to_owned();
             findings.push(
                 Finding {
@@ -4366,7 +5091,7 @@ fn code_rules(snapshot: &Snapshot) -> Vec<Document> {
             );
         }
     }
-    findings
+    (findings, held)
 }
 
 #[cfg(test)]
@@ -4558,6 +5283,7 @@ mod exposure_tests {
                 active: dice.below(6) != 0,
                 flags,
                 grants,
+                fields: Document::new(),
                 api_user_names: Vec::new(),
             });
         }
@@ -4736,9 +5462,13 @@ mod rule_tests {
         findings.iter().map(|finding| finding.get_str("type").unwrap_or_default()).collect()
     }
 
+    /// What the row gate finds, without the columns only the system should decide : they are found whatever scopes the rows
+    /// (`rules_tests_rows` tests them), and these tests are about the rows.
     fn row_gate(account: &Document) -> Vec<Document> {
         let snapshot = Snapshot::of(account);
-        row_gate_rules(&snapshot, &exposures(&snapshot))
+        let mut found = row_gate_rules(&snapshot, &exposures(&snapshot)).0;
+        found.retain(|finding| finding.get_str("type").ok() != Some("ROW_WRITE_TRUSTED_COLUMN"));
+        found
     }
 
     #[test]
@@ -4808,7 +5538,7 @@ mod rule_tests {
         // The grants can be revoked, which is the fix : the hook is the second best one, on the key the token carries.
         let actions: Vec<Document> =
             found.get_array("actions").expect("actions").iter().filter_map(Bson::as_document).cloned().collect();
-        assert_eq!(kinds_of(&actions), ["REVOKE_GRANT", "ADD_ROW_SCOPE_HOOK", "OPEN_PAGE"]);
+        assert_eq!(kinds_of(&actions), ["REVOKE_GRANT", "SET_ROW_ACCESS", "ADD_ROW_SCOPE_HOOK", "OPEN_PAGE"]);
         let revoked = actions[0].get_document("params").expect("params");
         assert_eq!(s(revoked, "groupId"), "id-shop_app");
         assert_eq!(
@@ -4818,8 +5548,10 @@ mod rule_tests {
                 Bson::from("mongodb:shop:customers:SCHEMA_GET_BY_ID")
             ])
         );
-        assert_eq!(flag(&actions[1], "isRecommended"), Some(false));
-        assert_eq!(at(&actions[1], "params", "ownerColumn"), "_id");
+        for action in &actions[1..3] {
+            assert_eq!(flag(action, "isRecommended"), Some(false));
+            assert_eq!(at(action, "params", "ownerColumn"), "_id");
+        }
 
         // A provider whose token carries no key and which names no column of the user : the owner column is
         // there without a value, as the Node.js backend writes it.
@@ -4988,8 +5720,9 @@ mod rule_tests {
         assert!(found.get_str("description").is_ok_and(|said| said.starts_with("The column \"customer_id\" says who")));
         let actions: Vec<Document> =
             found.get_array("actions").expect("actions").iter().filter_map(Bson::as_document).cloned().collect();
-        assert_eq!(kinds_of(&actions), ["ADD_ROW_SCOPE_HOOK", "OPEN_PAGE"]);
-        assert_eq!(flag(&actions[0], "isRecommended"), Some(true));
+        // The settings of the table do what the hook does : they are the fix to take.
+        assert_eq!(kinds_of(&actions), ["SET_ROW_ACCESS", "ADD_ROW_SCOPE_HOOK", "OPEN_PAGE"]);
+        assert_eq!((flag(&actions[0], "isRecommended"), flag(&actions[1], "isRecommended")), (Some(true), Some(false)));
         assert!(found.get_str("suggestedCode").is_ok_and(|code| code.contains("customer_id")));
         assert_eq!(found.get_array("hooksReviewed").map(Vec::len).ok(), Some(0));
         assert!(found.get_str("attackExample").is_ok_and(|attack| attack.contains("/mongodb/shop/orders")));
@@ -5008,9 +5741,12 @@ mod rule_tests {
         assert_eq!(s(&found, "title"), "The row scoping hook of \"orders\" is switched off");
         let actions: Vec<Document> =
             found.get_array("actions").expect("actions").iter().filter_map(Bson::as_document).cloned().collect();
-        assert_eq!(kinds_of(&actions), ["ACTIVATE_HOOK", "ADD_ROW_SCOPE_HOOK", "OPEN_PAGE"]);
+        assert_eq!(kinds_of(&actions), ["ACTIVATE_HOOK", "SET_ROW_ACCESS", "ADD_ROW_SCOPE_HOOK", "OPEN_PAGE"]);
         assert_eq!(at(&actions[0], "params", "hookId"), "off");
-        assert_eq!(flag(&actions[1], "isRecommended"), Some(false));
+        assert_eq!(
+            (flag(&actions[1], "isRecommended"), flag(&actions[2], "isRecommended")),
+            (Some(false), Some(false))
+        );
         assert_eq!(found.get_array("hooksReviewed").map(Vec::len).ok(), Some(1));
         // The same on a collection nobody seems to own stays what it is : a hook which is off.
         off.insert("collectionName", "countries");
@@ -5050,7 +5786,7 @@ mod rule_tests {
         let found = not_scoped_of(&account, "orders");
         let actions: Vec<Document> =
             found.get_array("actions").expect("actions").iter().filter_map(Bson::as_document).cloned().collect();
-        assert_eq!(kinds_of(&actions), ["ADD_TOKEN_FIELD", "ADD_ROW_SCOPE_HOOK", "OPEN_PAGE"]);
+        assert_eq!(kinds_of(&actions), ["ADD_TOKEN_FIELD", "SET_ROW_ACCESS", "ADD_ROW_SCOPE_HOOK", "OPEN_PAGE"]);
     }
 
     #[test]
@@ -5581,7 +6317,7 @@ mod rule_tests {
             setting("s6", "CALL_EXTERNAL_API", "IS_PUBLIC"),
             setting("s7", "GET_TABLE_META", "IS_PUBLIC"),
         ] });
-        let found = public_access_rules(&snapshot);
+        let found = public_access_rules(&snapshot, &HashMap::new());
         let seen: Vec<(&str, &str)> = found.iter().map(|finding| (s(finding, "key"), s(finding, "severity"))).collect();
         assert_eq!(
             seen,
@@ -5609,7 +6345,7 @@ mod rule_tests {
             setting("s0", "EXECUTE_PLAIN_QUERY", "TOKEN_ACCESS"),
             setting("s1", "EXECUTE_PLAIN_QUERY", "IS_PUBLIC"),
         ] });
-        assert!(public_access_rules(&snapshot).is_empty());
+        assert!(public_access_rules(&snapshot, &HashMap::new()).is_empty());
     }
 
     /// A provider of Google or Azure which does not check which application a token was made for takes the tokens
@@ -5709,7 +6445,7 @@ mod rule_tests {
         account
             .insert("apiSettings", vec![settings("orders", "__COLLECTION_SETTINGS__", Some(Bson::from("IS_PUBLIC")))]);
         assert!(row_gate(&account).is_empty());
-        assert_eq!(types_of(&public_access_rules(&Snapshot::of(&account))), ["INSTANCE_API_PUBLIC"]);
+        assert_eq!(types_of(&public_access_rules(&Snapshot::of(&account), &HashMap::new())), ["INSTANCE_API_PUBLIC"]);
         // The settings of one API open it again : it is looked at, alone.
         account.insert(
             "apiSettings",
@@ -5911,10 +6647,11 @@ mod rule_tests {
         // to the items on them, and checks the order each write names. Or the collection is opened, or its grants
         // revoked, and what that costs is said.
         let actions = actions_of(items);
-        assert_eq!(kinds_of(&actions), ["ADD_ROW_SCOPE_HOOK", "OPEN_PAGE", "REVOKE_GRANT"]);
-        let add = &actions[0];
+        assert_eq!(kinds_of(&actions), ["SET_ROW_ACCESS", "ADD_ROW_SCOPE_HOOK", "OPEN_PAGE", "REVOKE_GRANT"]);
+        assert_eq!(actions[0].get_bool("isRecommended").ok(), Some(true));
+        let add = &actions[1];
         assert_eq!(s(add, "label"), "Add a pre-hook which scopes through \"orders\"");
-        assert_eq!(add.get_bool("isRecommended").ok(), Some(true));
+        assert_eq!(add.get_bool("isRecommended").ok(), Some(false));
         assert!(s(add, "description").contains("reads the keys of the rows of the person in \"orders\""), "{add}");
         let params = add.get_document("params").expect("params");
         assert_eq!(params.get_str("ownerColumn").ok(), Some("order_id"));
@@ -5951,7 +6688,7 @@ mod rule_tests {
         assert_eq!(written.trim(), code.trim());
         let analysis = crate::security::hook_analyzer::analyze_in_now(&written, Some("typescript"));
         assert_eq!(analysis.verdict(), "SCOPES", "{written}");
-        let revoke = &actions[2];
+        let revoke = &actions[3];
         assert_eq!(at(revoke, "params", "groupId"), "id-shop_app");
         let granted: Vec<String> = ITEM_APIS.iter().map(|api| format!("mongodb:shop:order_items:{api}")).collect();
         assert_eq!(
@@ -6182,5 +6919,15 @@ mod rule_tests {
 #[path = "rules_tests_code.rs"]
 mod code_tests;
 
+#[cfg(test)]
+#[path = "rules_tests_rows.rs"]
+mod row_tests;
+
+#[path = "rules_access.rs"]
+mod access;
 #[path = "rules_fixes.rs"]
 mod fixes;
+#[path = "rules_public.rs"]
+mod public;
+#[path = "rules_writes.rs"]
+mod writes;

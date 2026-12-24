@@ -15,7 +15,7 @@ export interface ILocalClientPresence {
     folder?: string;
     /** `darwin`, `win32`, `linux`. */
     platform?: string;
-    /** `sync` (npm run start) or `test` (npm run test). */
+    /** `sync` (npm run start), `test` (npm run test) or `security` (npm run security). */
     mode?: string;
     version?: string;
     /** The address it came from. */
@@ -30,6 +30,11 @@ export interface ILocalClientPresence {
 export function localClientsOf(eventData: any): ILocalClientPresence[] {
     const clients = Array.isArray(eventData?.clients) ? eventData.clients : [];
     return clients.filter((client: any) => client && typeof client === 'object' && typeof client.id === 'string' && client.id);
+}
+
+/** The command of a client which runs once and ends : `npm run test`. Nothing for the one which goes on syncing. */
+export function runOfClient(client: ILocalClientPresence): string {
+    return client.mode === 'test' || client.mode === 'security' ? `npm run ${client.mode}` : '';
 }
 
 /** A machine as people name it : `MacBook-Pro`, not `MacBook-Pro.local`. */

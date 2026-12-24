@@ -43,9 +43,20 @@ function isLocal(url) {
     }
 }
 
-/** What a call throws, as the code of API Maker gets it : the list of its errors. */
+/**
+ * What a call throws, as the code of API Maker gets it : the list of its errors, which says its reason the way any error
+ * does (`error.message`, `${error}`). Neither is a key of the list.
+ */
+function thrown(errors) {
+    if (!Array.isArray(errors)) return errors
+    const reasonOf = (error) => (typeof error?.message === 'string' ? error.message : typeof error === 'object' ? JSON.stringify(error) : String(error))
+    const message = errors.map(reasonOf).join(' ; ')
+    const hidden = (value) => ({ value, enumerable: false, configurable: true, writable: true })
+    return Object.defineProperties(errors, { message: hidden(message), toString: hidden(() => message) })
+}
+
 function errorsOf(code, message) {
-    return [{ code, message }]
+    return thrown([{ code, message }])
 }
 
 /**
@@ -134,12 +145,12 @@ class Wire {
         if (found.inProcess) {
             const said = saidHere(await found.inProcess.sys(name, JSON.stringify(enc(args)), true))
             if (said.ok) return dec(said.value)
-            throw dec(said.errors)
+            throw thrown(dec(said.errors))
         }
         const { engine, response } = await this.send(name, args)
         const said = await answerOf(response, engine)
         if (said.ok) return dec(said.value)
-        throw dec(said.errors)
+        throw thrown(dec(said.errors))
     }
 
     /** A call which hands its rows over as they arrive : each goes to `each`, which is awaited before the next. */
@@ -152,7 +163,7 @@ class Wire {
         if (!(response.headers.get('content-type') ?? '').includes('ndjson') || !response.body) {
             const said = await answerOf(response, engine)
             if (said.ok) return
-            throw dec(said.errors)
+            throw thrown(dec(said.errors))
         }
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
@@ -183,7 +194,7 @@ class Wire {
         }
         // The last line came : the answer is over.
         await reader.cancel().catch(() => {})
-        if (!done.ok) throw dec(done.errors)
+        if (!done.ok) throw thrown(dec(done.errors))
     }
 }
 
@@ -204,7 +215,7 @@ async function streamHere(engine, name, query, each) {
     if (answer.stream === null) {
         const said = saidHere(answer)
         if (said.ok) return
-        throw dec(said.errors)
+        throw thrown(dec(said.errors))
     }
     let done = null
     try {
@@ -225,7 +236,7 @@ async function streamHere(engine, name, query, each) {
     }
     // The last line came : the stream is over.
     engine.drop(answer.stream)
-    if (!done.ok) throw dec(done.errors)
+    if (!done.ok) throw thrown(dec(done.errors))
 }
 
 /** A call of `g.sys` the way the runner of JavaScript makes it. */

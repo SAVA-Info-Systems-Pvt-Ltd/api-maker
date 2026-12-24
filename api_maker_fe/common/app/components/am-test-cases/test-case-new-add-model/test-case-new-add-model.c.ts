@@ -19,6 +19,7 @@ import { NotificationCS } from '../../../services/notification-c.s';
 import { MonacoEditorModalC } from '../../monaco-editor-modal/monaco-editor-modal.c';
 import { QuillEditorC } from '../../quill-editor/quill-editor.c';
 import { TestCaseMocksEditorC } from '../test-case-mocks-editor/test-case-mocks-editor.c';
+import { classOfTestCase, findTestItem, testItemValue } from '../test-item';
 import { editor } from '../../../../../src/types/monaco/monaco';
 import IStandaloneEditorConstructionOptions = editor.IStandaloneEditorConstructionOptions;
 
@@ -49,7 +50,7 @@ export class TestCaseNewAddModelC implements OnInit, OnDestroy {
     formData: IAmTestCase;
 
     testCaseTypes = [];
-    testItems: (ICustomApi_P & IUtilityClasses_P)[] = [];
+    testItems: (ICustomApi_P & IUtilityClasses_P & { value?: string })[] = [];
     // testItemsVersions = [];
 
     model: IAmTestCase_P = {};
@@ -209,6 +210,7 @@ export class TestCaseNewAddModelC implements OnInit, OnDestroy {
             }
 
             for (const item of this.testItems) {
+                item.value = testItemValue(item, this.model.testCaseType === <any>ETestCaseType.UTILITY_CLASS);
                 // @ts-ignore
                 if (<IItemInterface><any>this.model.testCaseType === EAPICategory.CUSTOM_APIS) {
                     // do nothing.
@@ -284,19 +286,9 @@ export class TestCaseNewAddModelC implements OnInit, OnDestroy {
             }
         }
         await this.loadTestItems();
-        for (const i in this.testItems) {
-            if (resData.customApiName) {
-                const customApi: ICustomApi_P = this.testItems[i];
-                if (customApi.name === resData.customApiName) {
-                    this.model.dropdownTestItem = customApi.name; // the dropdown binds the name (optionValue)
-                }
-            } else if (resData.utilityClassName) {
-                const utilityClass: IUtilityClasses_P = this.testItems[i];
-                if (utilityClass.name === resData.utilityClassName) {
-                    this.model.dropdownTestItem = utilityClass.name;
-                }
-            }
-        }
+        // The dropdown binds the value of an item (optionValue) : two classes of one name differ by their folder.
+        const tested = findTestItem(this.testItems, resData.customApiName || resData.utilityClassName, resData.utilityClassFolderPath);
+        if (tested) this.model.dropdownTestItem = tested.value;
         // for (const i in this.testItemsVersions) {
         //     if (this.testItemsVersions[i].version === data.testItemVersion) {
         //         this.model.testItemVersion = this.testItemsVersions[i];
@@ -322,10 +314,11 @@ export class TestCaseNewAddModelC implements OnInit, OnDestroy {
         // @ts-ignore
         amTestCase.testCaseType = <IItemInterface><any>this.model.testCaseType;
 
+        const chosen = this.testItems.find(item => item.value === this.model.dropdownTestItem);
         if (amTestCase.testCaseType === ETestCaseType.CUSTOM_APIS) {
-            amTestCase.customApiName = this.model.dropdownTestItem;
+            amTestCase.customApiName = chosen?.name;
         } else if (amTestCase.testCaseType === ETestCaseType.UTILITY_CLASS) {
-            amTestCase.utilityClassName = this.model.dropdownTestItem;
+            Object.assign(amTestCase, classOfTestCase(this.testItems, chosen));
         }
 
         if (this.mode === EFormMode.ADD) amTestCase.testCaseCode = this.getDefaultTestCaseCode();
