@@ -179,6 +179,10 @@ impl There for Asker {
         self.agent.get()
     }
 
+    fn is_over(&self, run: u64) {
+        let _ = post(&self.outbox, format!(r#"{{"t":"over","id":{run}}}"#).into_bytes());
+    }
+
     fn ask_written<'a>(
         &'a self,
         what: &'a str,
@@ -930,6 +934,13 @@ impl Ears {
                 let calls = runs.lock().get(&id).map(|pending| Arc::clone(&pending.calls));
                 if let Some(calls) = calls {
                     calls.read_there(message.get("madeOf").unwrap_or(&Bson::Null));
+                }
+            }
+            // The code of a run left a transaction open, in the agent of the runner : said before the answer of the run.
+            "open" => {
+                let calls = runs.lock().get(&id).map(|pending| Arc::clone(&pending.calls));
+                if let Some(calls) = calls {
+                    calls.left_open_there(id, Arc::new(asker.clone()));
                 }
             }
             // What the code printed : it comes in the order it was printed, before the answer of its run.
@@ -2020,7 +2031,6 @@ mod tests {
     async fn what_the_agent_of_a_runner_reads_for_an_answer_is_heard_before_its_run_ends() {
         let read = bson::bson!([["hash", "db:notes", "10.a 1", "db:orders", "9.b 0"]]);
         let job = Job { admin: "a".to_owned(), res: doc! { "errors": [] }, plain: true, ..Job::default() };
-        let done = |run: u64| format!(r#"{{"t":"done","id":{run},"req":{{}},"res":{{"errors":[]}},"plain":true}}"#);
         for known in [None, Some(bson::bson!([])), Some(bson::bson!([["hash", "db:orders", "9.b 0"]]))] {
             let (link, (mut reads, mut writes)) = link_to(WITH_PARTS).await;
             link.native.store(true, Ordering::Release);
@@ -2039,7 +2049,7 @@ mod tests {
             };
             let (ran, frame) = tokio::join!(link.run(&job, given, Some(Duration::from_secs(5))), answers);
             assert!(ran.is_ok(), "{ran:?}");
-            assert_eq!(*calls.read.lock(), [read.clone()], "heard once, before the run ended");
+            assert_eq!(*calls.read.lock(), std::slice::from_ref(&read), "heard once, before the run ended");
             match &known {
                 Some(known) => {
                     let told = format!(r#","category":"CUSTOM_APIS","madeOf":{}"#, am_value::json::to_string(known));
@@ -2047,6 +2057,65 @@ mod tests {
                 }
                 None => assert!(!frame.contains("madeOf"), "{frame}"),
             }
+        }
+    }
+
+    /// The last frame of a run whose code did nothing.
+    fn done(run: u64) -> String {
+        format!(r#"{{"t":"done","id":{run},"req":{{}},"res":{{"errors":[]}},"plain":true}}"#)
+    }
+
+    /// Calls of code which can leave a transaction open in the agent of its runner.
+    #[derive(Default)]
+    struct LeavesOpen(Mutex<Vec<(u64, Arc<dyn There>)>>);
+
+    impl Calls for LeavesOpen {
+        fn call<'a>(
+            &'a self,
+            _api: &'a str,
+            _args: Vec<Bson>,
+            _there: Arc<dyn There>,
+        ) -> futures_util::future::BoxFuture<'a, Called> {
+            Box::pin(async { Called::refused("nothing is asked") })
+        }
+
+        fn left_open_there(&self, run: u64, there: Arc<dyn There>) {
+            self.0.lock().push((run, there));
+        }
+    }
+
+    /// The agent of a runner says that code left a transaction open there before the run is over, and is told once the request
+    /// is over the code ran for : long after its run, when others ran there meanwhile.
+    #[tokio::test]
+    async fn what_code_left_open_in_the_agent_of_a_runner_is_told_to_be_over_once_its_request_is() {
+        let job = Job { admin: "a".to_owned(), res: doc! { "errors": [] }, plain: true, ..Job::default() };
+        let (link, (mut reads, mut writes)) = link_to(WITH_PARTS).await;
+        link.native.store(true, Ordering::Release);
+        let mut left = Vec::new();
+        for leaves_open in [true, false, true] {
+            let calls = Arc::new(LeavesOpen::default());
+            let given = Arc::clone(&calls) as Arc<dyn Calls>;
+            let answers = async {
+                let run = run_of(&said(&mut reads).await);
+                let open = |run: u64| format!(r#"{{"t":"open","id":{run}}}"#);
+                // (What a runner says of a run nobody waits for goes nowhere.)
+                let frames = [Some(open(999)), leaves_open.then(|| open(run)), Some(done(run))];
+                for said in frames.into_iter().flatten() {
+                    writes.write_all(&framed(said.as_bytes())).await.expect("written");
+                }
+                run
+            };
+            let (ran, run) = tokio::join!(link.run(&job, given, Some(Duration::from_secs(5))), answers);
+            assert!(ran.is_ok(), "{ran:?}");
+            let heard = std::mem::take(&mut *calls.0.lock());
+            let of: Vec<u64> = heard.iter().map(|(run, _)| *run).collect();
+            assert_eq!(of, if leaves_open { vec![run] } else { Vec::new() }, "heard once, before the run ended");
+            left.extend(heard);
+        }
+        for (run, there) in left {
+            there.is_over(run);
+            let told = String::from_utf8(said(&mut reads).await).expect("text");
+            assert_eq!(told, format!(r#"{{"t":"over","id":{run}}}"#));
         }
     }
 

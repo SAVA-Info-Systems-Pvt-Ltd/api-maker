@@ -28,7 +28,7 @@ async fn with_notes(server: &str, test: &str) -> (Arc<Pool>, String) {
     (pool, schema)
 }
 
-async fn remove(pool: &Pool, schema: &str) {
+async fn remove(pool: &Arc<Pool>, schema: &str) {
     rows(pool, &format!("DROP SCHEMA {schema} CASCADE"), &[], false).await.expect("the schema goes");
 }
 
@@ -55,7 +55,7 @@ struct Kept {
 }
 
 /// What the server keeps prepared on the connection of the pool, from the protocol (not `PREPARE`).
-async fn kept(pool: &Pool) -> Vec<Kept> {
+async fn kept(pool: &Arc<Pool>) -> Vec<Kept> {
     let sql = "SELECT name, statement, generic_plans, custom_plans FROM pg_prepared_statements WHERE NOT from_sql";
     let found = rows(pool, sql, &[], true).await.expect("the statements kept");
     found

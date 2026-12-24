@@ -168,15 +168,12 @@ pub(crate) fn read_any(kind: Kind, text: &str) -> Does {
 
 /// Whether a text ends a transaction which was begun before it : what was written in it is seen by everybody from then on.
 fn commits_earlier(kind: Kind, tokens: &[Token<'_>]) -> bool {
-    let is = |at: usize, words: &[&str]| matches!(tokens.get(at), Some(Token::Word(word, _)) if words.iter().any(|known| word.eq_ignore_ascii_case(known)));
     // Whether one of its own is open.
     let mut is_begun = false;
     for at in 0..tokens.len() {
-        // (`END` is the end of a block everywhere but in PostgreSQL.)
-        let is_first = at == 0 || matches!(tokens[at - 1], Token::Sign(';'));
-        if is(at, &["BEGIN"]) || (is(at, &["START"]) && is(at + 1, &["TRANSACTION"])) {
+        if begins(tokens, at) {
             is_begun = true;
-        } else if is(at, &["COMMIT"]) || (kind == Kind::PostgreSql && is_first && is(at, &["END"])) {
+        } else if ends(kind, tokens, at) {
             if !is_begun {
                 return true;
             }
@@ -184,6 +181,52 @@ fn commits_earlier(kind: Kind, tokens: &[Token<'_>]) -> bool {
         }
     }
     false
+}
+
+fn is_word(tokens: &[Token<'_>], at: usize, words: &[&str]) -> bool {
+    matches!(tokens.get(at), Some(Token::Word(word, _)) if words.iter().any(|known| word.eq_ignore_ascii_case(known)))
+}
+
+/// Whether a transaction is opened here.
+fn begins(tokens: &[Token<'_>], at: usize) -> bool {
+    is_word(tokens, at, &["START"]) && is_word(tokens, at + 1, &["TRANSACTION"]) || is_word(tokens, at, &["BEGIN"])
+}
+
+/// Whether one is committed here. (`END` is the end of a block everywhere but in PostgreSQL.)
+fn ends(kind: Kind, tokens: &[Token<'_>], at: usize) -> bool {
+    let is_first = || at == 0 || matches!(tokens[at - 1], Token::Sign(';'));
+    is_word(tokens, at, &["COMMIT"]) || kind == Kind::PostgreSql && is_word(tokens, at, &["END"]) && is_first()
+}
+
+/// Whether a text which opens a transaction would end it as well, had all of it run.
+pub(crate) fn ends_its_own(kind: Kind, text: &str) -> bool {
+    let tokens = tokens(kind, text);
+    let is = |at: usize, words: &[&str]| is_word(&tokens, at, words);
+    let mut is_ended = false;
+    for at in 0..tokens.len() {
+        // (`ROLLBACK TO a` goes back to a point of it.)
+        let goes_back = is(at + 1, &["TO"]) || is(at + 1, &["WORK", "TRANSACTION"]) && is(at + 2, &["TO"]);
+        if begins(&tokens, at) {
+            is_ended = false;
+        } else if ends(kind, &tokens, at) || is(at, &["ROLLBACK", "ABORT"]) && !goes_back {
+            is_ended = true;
+        }
+    }
+    is_ended
+}
+
+/// Whether a text opens a transaction and does nothing in it yet : more of it has to come.
+pub(crate) fn only_opens(kind: Kind, text: &str) -> bool {
+    let mut is_first = true;
+    tokens(kind, text).iter().all(|token| {
+        let begins = std::mem::replace(&mut is_first, matches!(token, Token::Sign(';')));
+        match token {
+            Token::Word(word, _) if begins => {
+                ["BEGIN", "START", "SET", "SAVEPOINT"].iter().any(|known| word.eq_ignore_ascii_case(known))
+            }
+            token => !begins || matches!(token, Token::Sign(';')),
+        }
+    })
 }
 
 /// Whether a transaction of MySQL or MariaDB which is open is still open after a text : all but a few statements end it, as if

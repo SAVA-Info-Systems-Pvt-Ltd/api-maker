@@ -366,7 +366,7 @@ pub async fn resolve_schema(
     let wanted_instance = instance_name.filter(|name| !name.is_empty()).unwrap_or(root_instance);
     let wanted_database = database.filter(|name| !name.is_empty()).unwrap_or(root_database);
 
-    let found = context::schema(app, am.common.base_param("apiPath"), wanted_instance, wanted_database, table).await;
+    let found = context::schema(app, am.common.api_path(), wanted_instance, wanted_database, table).await;
     if let Ok(Some(schema)) = found {
         return Ok(Some(schema));
     }
@@ -620,7 +620,7 @@ async fn ids_of(
     }
     let with_schema = target.schema.is_some();
     // Which rows are found goes by this table too.
-    let internals = crate::cache::rows_for(&am.common, Internals::default()).within(&am.common.internals);
+    let internals = am.common.within(crate::cache::rows_for(&am.common, Internals::default()));
     let rows = deep::query(app, headers, body, target, with_schema, internals).await?;
 
     let mut ids = Vec::with_capacity(rows.len());

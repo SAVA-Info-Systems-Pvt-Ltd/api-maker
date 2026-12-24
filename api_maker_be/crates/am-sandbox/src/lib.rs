@@ -315,6 +315,12 @@ pub trait There: Send + Sync + std::fmt::Debug {
     fn agent(&self) -> Option<&AgentOf> {
         None
     }
+
+    /// The request is over whose code ran here as `run`, and left a transaction open in the agent of this runner
+    /// ([`Calls::left_open_there`]).
+    fn is_over(&self, run: u64) {
+        let _ = run;
+    }
 }
 
 /// What the backend started the agent of a runner for ([`Link::start_agent`]) : the account of its sandbox, or every
@@ -455,6 +461,12 @@ pub trait Calls: Send + Sync {
     /// What the agent of the runner read for these answers ([`Calls::made_of`]).
     fn read_there(&self, noted: &Bson) {
         let _ = noted;
+    }
+
+    /// The code left a transaction open on a database, in the agent of its runner : the rest of its request can go on in it.
+    /// `there` is told once that request is over ([`There::is_over`]).
+    fn left_open_there(&self, run: u64, there: std::sync::Arc<dyn There>) {
+        let _ = (run, there);
     }
 
     /// Whether what the code logs (`g.logger`) is kept by who started the run. When nobody keeps it the runner keeps

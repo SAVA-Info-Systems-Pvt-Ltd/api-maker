@@ -28,6 +28,7 @@ use super::index_condition::{Values, quoted_text};
 use super::indexes::{self, Index, Wanted};
 use super::mongo::encode_password;
 use super::mysql_places::{Databases, Goes, Going};
+use super::places::PlacesOf;
 use super::script;
 use super::sql::{SqlDriver, Write, error_as_it_is};
 use super::{Engine, Family, Kind, Store, connection_string, max_connections};
@@ -1094,6 +1095,8 @@ pub struct Pools {
     pools: parking_lot::RwLock<crate::FastMap<String, Kept>>,
     /// How long a connection which nothing uses stays open.
     unused: Duration,
+    /// The databases the requests went to.
+    places: PlacesOf<String>,
 }
 
 /// A pool, and when it was last asked for.
@@ -1114,7 +1117,7 @@ impl Pools {
     /// the Node.js backend).
     #[must_use]
     pub fn new(unused: Duration) -> Self {
-        Self { pools: parking_lot::RwLock::default(), unused }
+        Self { pools: parking_lot::RwLock::default(), unused, places: PlacesOf::new(unused) }
     }
 
     /// The pool for a connection string (`mysql://user:password@host:port/database`). Connections are made on
@@ -1133,7 +1136,7 @@ impl Pools {
         let constraints = PoolConstraints::new(0, max.clamp(1, 200)).unwrap_or_default();
         let known = Known {
             address: format!("{}:{}", target.host, target.port),
-            databases: Databases::new(target.database.as_deref(), self.unused),
+            databases: Databases::new(target.database.as_deref(), self.places.of(connection_string.to_owned())),
         };
         let options = OptsBuilder::default()
             .ip_or_hostname(target.host)
@@ -1173,6 +1176,7 @@ impl Pools {
     /// still run on once they are done. The pool itself closes a connection nothing used for that long already
     /// (`inactive_connection_ttl`) ; what it kept besides (its tasks, its options) goes with it.
     pub fn sweep(&self, unused: Duration) {
+        self.places.sweep();
         self.pools.write().retain(|_, kept| !kept.used.unused_for(unused));
     }
 

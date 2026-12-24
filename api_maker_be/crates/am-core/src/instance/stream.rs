@@ -406,7 +406,7 @@ async fn produce(app: Arc<App>, request: ApiRequest, mut am: Box<AmData>, mut fl
     // The call is over (`streamFinishedPostWork`) : before the end of the answer, so that the caller can not
     // send its next request while this one still counts as running.
     super::leave_cycle(&app, &am);
-    app.cycles.release(&request.cycle_id());
+    app.release(&request);
     if gone {
         return;
     }
@@ -518,7 +518,7 @@ pub(super) async fn deliver(app: &Arc<App>, started: Started, rows: &dyn Rows) -
     // The reader of the rows stops, and gives its connection back, when nobody takes its rows any more.
     drop(flow.rows);
     super::leave_cycle(app, &am);
-    app.cycles.release(&request.cycle_id());
+    app.release(&request);
     match thrown {
         None => Ok(()),
         Some(thrown) => Err(Thrown::Errors(errors_of(&am, thrown))),

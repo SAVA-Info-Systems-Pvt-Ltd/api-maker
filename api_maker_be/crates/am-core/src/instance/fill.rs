@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use am_meta::Is;
 use am_value::js::value::is_truthy;
+use bson::oid::ObjectId;
 use bson::{Bson, Document, doc};
 
 use super::Done;
@@ -17,6 +18,7 @@ use crate::error::{Outcome, Thrown};
 use crate::messages::message_with;
 use crate::request::{AmData, ApiRequest, Common};
 use crate::response::{self, ByCode, Failed};
+use crate::sites::PersonNow;
 
 /// What [`fill`] found.
 #[derive(Debug)]
@@ -32,23 +34,26 @@ pub enum Filled {
 /// The `authorization` header of the admin panel on a request for an API (`validateAuthorizationHeader`) : the
 /// token the process was started with, or the token of a person of the panel whose password did not change since.
 /// A request with one comes from the admin panel. Only a request of the panel keeps `x-am-meta`
-/// ([`ApiRequest::meta_for_the_panel_only`]).
+/// ([`ApiRequest::meta_for_the_panel_only`]). Gives the person, when it is one : which account the request is for is known
+/// later, and [`is_for`] has to be told it.
 ///
 /// # Errors
 ///
 /// The answer of a token which is refused.
-pub(crate) async fn admin_panel(app: &App, request: &mut ApiRequest) -> Result<(), Box<Done>> {
+pub(crate) async fn admin_panel(app: &App, request: &mut ApiRequest) -> Result<Option<PersonNow>, Box<Done>> {
     let authorization = request.header(header::AUTHORIZATION).unwrap_or_default().to_owned();
+    let mut person = None;
     if !authorization.is_empty() {
         if !app.is_access_token(&authorization) {
-            match crate::sites::person_of_token(app, &authorization).await {
+            match crate::sites::person_now(app, &authorization).await {
                 // A person who still has its first password calls nothing with it : it chooses its own first.
-                Ok(claims) if crate::sites::must_change_password(Some(&claims)) => {
+                Ok((claims, _)) if crate::sites::must_change_password(Some(&claims)) => {
                     return Err(Box::new(refused_with(status::FORBIDDEN, crate::sites::CHANGE_PASSWORD_FIRST)));
                 }
-                Ok(claims) => {
+                Ok((claims, now)) => {
                     let address = crate::throttle::address_of(request);
                     crate::sites::users::sessions::seen(app, &claims, &address);
+                    person = Some(now);
                 }
                 Err(refused) => return Err(Box::new(refused_by_panel(refused))),
             }
@@ -56,24 +61,16 @@ pub(crate) async fn admin_panel(app: &App, request: &mut ApiRequest) -> Result<(
         request.internals.is_fe_request = true;
     }
     request.meta_for_the_panel_only();
-    Ok(())
+    Ok(person)
 }
 
-/// Whether a request is one of the admin panel of this account : of its person, of the root user, or of who has the token of the
-/// process. A person of the panel reaches its own account and no other ([`crate::sites::reach`]) : for the APIs of another
-/// account of the installation it is a caller like any.
-#[am_boxed::boxed]
-pub(crate) async fn is_panel_of(app: &App, request: &ApiRequest, account: bson::oid::ObjectId) -> bool {
-    if !request.internals.is_fe_request {
-        return false;
+/// The account a request is for is known. A person of the panel reaches its own account and no other, but for the root user
+/// ([`crate::sites::reach`]) : for the APIs of another account of the installation it is a caller like any.
+pub(crate) fn is_for(request: &mut ApiRequest, person: Option<PersonNow>, account: Option<ObjectId>) {
+    if person.is_some_and(|person| !person.reaches(account)) {
+        request.internals.is_fe_request = false;
+        request.meta_for_the_panel_only();
     }
-    let token = request.header(header::AUTHORIZATION).unwrap_or_default();
-    if app.is_access_token(token) {
-        return true;
-    }
-    let Ok(claims) = crate::sites::person_of_token(app, token).await else { return false };
-    let asker = crate::sites::reach::Asker::of_person(app, Some(&claims)).await;
-    asker.is_ok_and(|asker| asker.is_own_account(&Bson::ObjectId(account)))
 }
 
 /// What a refused token of the admin panel is answered : 401 and the error alone, not in an envelope
@@ -110,9 +107,10 @@ fn refused_with(code: i32, text: &str) -> Done {
 /// Finds out what the request is about and checks who sends it.
 pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -> Filled {
     // The `authorization` header is the one of the admin panel.
-    if let Err(refused) = admin_panel(app, request).await {
-        return Filled::Answered(refused);
-    }
+    let person = match admin_panel(app, request).await {
+        Ok(person) => person,
+        Err(refused) => return Filled::Answered(refused),
+    };
     // A call the code of a run of the admin panel made belongs to the run.
     request.internals.code_exec_id = code_run_of(request);
 
@@ -132,6 +130,7 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
         let message = message_with("AM_00099", &[("value", &api_path)]);
         return Filled::Answered(Box::new(early_answer(Thrown::bad_request(message))));
     };
+    is_for(request, person, user.get_object_id("_id").ok());
     if let Err(thrown) = check_allowed_origin(request, &user) {
         return Filled::Answered(Box::new(early_answer(thrown)));
     }
@@ -212,7 +211,7 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
             rows: crate::instance::written::Rows::default(),
             is_told: false,
             hooks,
-            code: super::hooks::Coded::default(),
+            code: super::hooks::Coded { tracked: key, ..super::hooks::Coded::default() },
             functions: crate::functions::Place::of(request.there.clone()),
         },
         kind,
@@ -285,11 +284,18 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
                 return Filled::Ready(am);
             }
             // What was kept for this request is the answer, unless the caller wants it made anew.
-            let kept_under = cache::key_of_table(app, &am, request);
             let (anew, wide) = (cache::resets(request, false), may_hold_others(request, &am));
+            // The admin panel is given the rows of closed tables too (`deep`) : an answer which may hold some is kept for the panel
+            // only. When the panel wants it made anew, it is made anew for everybody.
+            let for_the_panel = wide && am.common.internals.is_fe_request;
+            let kept_under = cache::key_of_table(app, &am, request, for_the_panel);
+            if for_the_panel && anew {
+                let of_everybody = cache::key_of_table(app, &am, request, false);
+                drop(app.answers.look_up_for(of_everybody, true, true, None).await);
+            }
             match app.answers.look_up_for(kept_under, anew, wide, above.as_ref()).await {
                 cache::Looked::Kept(kept) => {
-                    app.cycles.leave(&am.common.cycle_id(), &key);
+                    super::leave_cycle(app, &am);
                     let mut done = Done::kept(kept, am.common.request_id.clone());
                     done.events = crate::system::events::Trigger::of(&am.common, || {
                         Some(super::hooks::request_info(request, &am.common))
@@ -305,7 +311,7 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
             Filled::Ready(am)
         }
         Ok(access::Checked::NotDone(what)) => {
-            app.cycles.leave(&am.common.cycle_id(), &key);
+            super::leave_cycle(app, &am);
             Filled::NotDone(what)
         }
         Err(thrown) => {
@@ -321,7 +327,7 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
             );
             let mut envelope = response::thrown(thrown, Failed::EARLY);
             envelope.remove("logs");
-            app.cycles.leave(&am.common.cycle_id(), &key);
+            super::leave_cycle(app, &am);
             // A caller who is refused leaves an entry in the logs too : without what its API would have read.
             let log = crate::logs::begin(app, request, &am.common, Some(&am), false).await;
             Filled::Answered(Box::new(Done {

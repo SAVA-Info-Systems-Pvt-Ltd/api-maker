@@ -76,6 +76,13 @@ pub struct Inner {
     pub(super) number: u64,
 }
 
+impl Drop for Inner {
+    /// No code of the page can ask for anything any more.
+    fn drop(&mut self) {
+        self.app.request_is_over(self.number);
+    }
+}
+
 impl am_ssr::Host for Host {
     fn call(&self, operation: String, args: String) -> BoxFuture<'static, Result<String, String>> {
         let inner = Arc::clone(&self.0);

@@ -224,9 +224,10 @@ impl Engine {
             made: Cell::new(0),
             most: limits.calls,
             sender,
-            host,
+            host: RefCell::new(Some(host)),
             main: main.clone(),
         });
+        let _over = Over(Rc::clone(&calls));
         let mut ran = Duration::ZERO;
         let promise = self.slice(&mut ran, |ctx| {
             let call = asker(&ctx, &calls).map_err(|error| Failure::Crashed(thrown(&ctx, error)))?;
@@ -329,6 +330,16 @@ impl Drop for Running {
     }
 }
 
+/// A render which is over holds nothing of the server any more, however it ended. The engine keeps the function its code asked
+/// with until it looks for what nothing uses, which can be long after.
+struct Over(Rc<Calls>);
+
+impl Drop for Over {
+    fn drop(&mut self) {
+        self.0.host.borrow_mut().take();
+    }
+}
+
 /// The functions which resolve and reject the promise of a call.
 type Settles = (Persistent<Function<'static>>, Persistent<Function<'static>>);
 
@@ -341,7 +352,8 @@ struct Calls {
     most: u32,
     /// Where the answers come back to the render.
     sender: mpsc::UnboundedSender<(u32, Result<String, String>)>,
-    host: Arc<dyn Host>,
+    /// `None` once the render is over ([`Over`]). A call which still runs has it for itself.
+    host: RefCell<Option<Arc<dyn Host>>>,
     /// The runtime the server answers on.
     main: tokio::runtime::Handle,
 }
@@ -350,6 +362,10 @@ impl Calls {
     /// Hands a call to the server : the promise the code waits on.
     fn ask<'js>(&self, ctx: &Ctx<'js>, operation: String, args: String) -> rquickjs::Result<Promise<'js>> {
         let (promise, resolve, reject) = ctx.promise()?;
+        let Some(host) = self.host.borrow().clone() else {
+            reject.call::<_, ()>((refusal(503, "The page is made already."),))?;
+            return Ok(promise);
+        };
         let made = self.made.get() + 1;
         self.made.set(made);
         if made > self.most {
@@ -360,7 +376,7 @@ impl Calls {
         let id = self.next.get();
         self.next.set(id.wrapping_add(1));
         self.pending.borrow_mut().insert(id, (Persistent::save(ctx, resolve), Persistent::save(ctx, reject)));
-        let (host, sender) = (Arc::clone(&self.host), self.sender.clone());
+        let sender = self.sender.clone();
         self.main.spawn(async move {
             let answer = host.call(operation, args).await;
             // A render which is over takes nothing any more.

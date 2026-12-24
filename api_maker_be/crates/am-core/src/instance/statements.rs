@@ -149,12 +149,15 @@ pub(crate) async fn ran(
         return;
     }
     let known = known.unwrap_or_else(|| sent.read(app, kind));
-    let does = &known.does;
-    if !does.went.is_empty() {
-        app.links.go(app, am, &does.went).await;
+    if !known.does.went.is_empty() {
+        app.links.go(app, am, &known.does.went).await;
     }
+    let does = &known.does;
     // (Most statements only read : it does not matter where.)
     if (does.is_plain() && does.maybe_calls.is_empty()) || is_refused(kind, does, failed) {
+        return;
+    }
+    if !does.ends_earlier && written::is_told_later(app, am, database).await {
         return;
     }
     let homes = app.links.homes(app, am, database).await;
@@ -195,6 +198,11 @@ fn is_refused(kind: Kind, does: &Does, failed: Option<&Document>) -> bool {
 /// Whether the answer of the statement itself can be kept : one which does more than read is run each time it is asked for.
 pub(crate) async fn begins(app: &App, made_of: &MadeOf, am: &AmData, database: &str, query: &Bson) -> bool {
     let Some(kind) = Kind::of(am.engine.name()) else { return false };
+    if written::is_told_later(app, am, database).await {
+        // (What is read in a transaction which is open is there for nobody else.)
+        made_of.note_unknown();
+        return false;
+    }
     let Some(known) = Sent::of(kind, query).map(|sent| sent.read(app, kind)) else { return false };
     let does = &known.does;
     let homes = app.links.homes(app, am, database).await;

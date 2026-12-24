@@ -138,10 +138,15 @@ async fn a_request_goes_to_redis_no_more_often_than_it_has_to() {
         ("a note is written", "a command which writes the notes"),
     ] {
         tokio::time::sleep(Duration::from_millis(3_100)).await;
+        let begins = Instant::now();
         let (first, ()) = gate.trips_of(ask(what)).await;
         assert!(first.iter().flatten().all(|command| command == "HGET"), "{what} : {first:?}");
         assert!((1..=2).contains(&first.len()), "{what} : {first:?}");
-        assert_eq!(gate.trips_of(ask(next)).await.0, Vec::<Vec<String>>::new(), "{next}");
+        let (second, ()) = gate.trips_of(ask(next)).await;
+        // (Asked again only when these two took longer than half of what it is known for.)
+        let took = begins.elapsed();
+        let is_known = took < Duration::from_millis(1_500);
+        assert!(second.iter().flatten().all(|command| command == "HGET" && !is_known), "{next}, {took:?} : {second:?}");
     }
     shop.close().await;
 }

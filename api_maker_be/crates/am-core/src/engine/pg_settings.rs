@@ -8,8 +8,10 @@
 //! them again on any connection of the pool ([`GIVES`]), also for the statements API Maker makes for them (`g.sys.db.find` of
 //! the same request).
 //!
-//! (A function can change a setting, and the text which calls it does not say so. To ask after each call would cost all of
-//! them.)
+//! In a transaction somebody opened only their own statements run ([`super::held`]). So the server is asked once that is over :
+//! `ROLLBACK` takes a setting back which was made in it.
+//!
+//! (A function can change a setting, and the text which calls it does not say so : [`super::pg_functions`].)
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -18,7 +20,7 @@ use am_ddl::Kind;
 use bson::Bson;
 
 use super::places::{OfCaller, Place, Places};
-use crate::instance::statements::{is_anywhere, is_word_at};
+use crate::instance::statements::{has_word, is_anywhere, is_word_at};
 use crate::links::sql::{Token, tokens};
 use crate::request::Sender;
 
@@ -35,21 +37,36 @@ pub(super) const TAKES_BACK: &str = "RESET SESSION AUTHORIZATION; RESET ROLE; RE
 const WHO: [&str; 2] = ["session_authorization", "role"];
 
 /// The words of a body after which a statement can begin.
-const BEFORE_A_STATEMENT: [&str; 4] = ["BEGIN", "THEN", "ELSE", "LOOP"];
+pub(super) const BEFORE_A_STATEMENT: [&str; 4] = ["BEGIN", "THEN", "ELSE", "LOOP"];
 
 /// How deep a text is read which stands in another one (`DO $$ BEGIN EXECUTE 'SET …'; END $$`).
-const DEEPEST: u8 = 3;
+pub(super) const DEEPEST: u8 = 3;
 
-/// The names of the settings a text can change for the statements after it. `None` : it changes none. (`RESET ALL` changes the
-/// ones which were changed before, and names none.)
-pub(super) fn named_in(text: &str, values: &[Bson]) -> Option<BTreeSet<String>> {
+/// The settings a text can change for the statements after it. (`RESET ALL` changes the ones which were changed before, and
+/// names none.)
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Sets {
+    pub(super) names: BTreeSet<String>,
+    /// There can be others, whose names the text does not say : `set_config(name, value, false)`.
+    pub(super) has_unknown: bool,
+}
+
+/// The settings a text can change. `None` : it changes none.
+pub(super) fn named_in(text: &str, values: &[Bson]) -> Option<Sets> {
     // (Most texts have none of these words.)
-    if !holds_any(text) {
-        return None;
-    }
-    let mut found = Found { values, changes: false, names: BTreeSet::new() };
-    found.read(text, 0);
-    found.changes.then_some(found.names)
+    if holds_any(text) { found_in(text, Some(values), 0) } else { None }
+}
+
+/// [`named_in`] for the body of a function.
+pub(super) fn named_in_a_body(text: &str) -> Option<Sets> {
+    found_in(text, None, 1)
+}
+
+fn found_in(text: &str, values: Option<&[Bson]>, depth: u8) -> Option<Sets> {
+    let executes = has_word(text.as_bytes(), b"execute");
+    let mut found = Found { values, executes, changes: false, sets: Sets::default() };
+    found.read(text, depth, true);
+    found.changes.then_some(found.sets)
 }
 
 /// Whether a text can hold what [`Found::read`] looks for. Most texts are read no further : they have none of its words, or have
@@ -65,7 +82,7 @@ fn holds_any(text: &str) -> bool {
         let is_after_an_escape = at > 1 && letters[at - 2] == b'\\';
         let from = if is_after_an_escape { at } else { 0 };
         let is = |word: &str| is_word_at(&letters[from..], at - from, word.as_bytes());
-        is("set_config") || (is("set") || is("reset") || is("discard")) && can_begin(&text[..at])
+        is("set_config") || is("set_limit") || (is("set") || is("reset") || is("discard")) && can_begin(&text[..at])
     })
 }
 
@@ -86,38 +103,59 @@ fn can_begin(before: &str) -> bool {
 }
 
 struct Found<'a> {
-    /// The ones of the parameters of the statement.
-    values: &'a [Bson],
+    /// The ones of the parameters of the statement. `None` : nobody knows them.
+    values: Option<&'a [Bson]>,
+    /// The text can put others together, and run them.
+    executes: bool,
     changes: bool,
-    names: BTreeSet<String>,
+    sets: Sets,
 }
 
 impl Found<'_> {
     fn add(&mut self, names: &[&str]) {
         self.changes = true;
-        self.names.extend(names.iter().map(|name| name.to_ascii_lowercase()));
+        self.sets.names.extend(names.iter().map(|name| name.to_ascii_lowercase()));
     }
 
-    fn read(&mut self, text: &str, depth: u8) {
+    /// One whose name the text does not say.
+    fn adds_unknown(&mut self) {
+        self.changes = true;
+        self.sets.has_unknown = true;
+    }
+
+    /// `is_first` : the text is no later part of a longer one (`'UPDATE ' || name || ' SET a = 1'`).
+    fn read(&mut self, text: &str, depth: u8, is_first: bool) {
         let tokens = tokens(Kind::PostgreSql, text);
         for at in 0..tokens.len() {
             // A statement of a body can follow one of these words as well. (`UPDATE … SET` begins none.)
-            let begins = at == 0
-                || matches!(tokens[at - 1], Token::Sign(';'))
-                || depth > 0 && is(&tokens, at - 1, &BEFORE_A_STATEMENT);
+            let begins = match at.checked_sub(1) {
+                None => is_first,
+                Some(before) => {
+                    tokens[before] == Token::Sign(';') || depth > 0 && is(&tokens, before, &BEFORE_A_STATEMENT)
+                }
+            };
             match &tokens[at] {
                 Token::Word(..) if begins && is(&tokens, at, &["SET", "RESET", "DISCARD"]) => {
-                    self.statement(&tokens[at..]);
+                    // (`'SET ' || name || …`, `format('SET %I = …', name)`, and not the word `Reset`.)
+                    let is_a_part = text.contains('%') || !text.ends_with(char::is_alphanumeric);
+                    self.statement(&tokens[at..], self.executes && depth > 0 && is_a_part);
                 }
                 Token::Word(..) if is(&tokens, at, &["SET_CONFIG"]) => self.called(&tokens[at + 1..]),
-                Token::Text(inside) if depth < DEEPEST && holds_any(inside) => self.read(inside, depth + 1),
+                // (One of `pg_trgm`.)
+                Token::Word(..) if is(&tokens, at, &["SET_LIMIT"]) && tokens.get(at + 1) == Some(&Token::Sign('(')) => {
+                    self.add(&["pg_trgm.similarity_threshold"]);
+                }
+                Token::Text(inside) if depth < DEEPEST && holds_any(inside) => {
+                    let is_first = at == 0 || tokens[at - 1] != Token::Sign('|');
+                    self.read(inside, depth + 1, is_first);
+                }
                 _ => {}
             }
         }
     }
 
-    /// `SET …`, `RESET …`, `DISCARD …`
-    fn statement(&mut self, tokens: &[Token<'_>]) {
+    /// `SET …`, `RESET …`, `DISCARD …`. `is_a_part` : of a text which is put together.
+    fn statement(&mut self, tokens: &[Token<'_>], is_a_part: bool) {
         let is = |at: usize, words: &[&str]| is(tokens, at, words);
         if is(0, &["DISCARD"]) {
             self.changes |= is(1, &["ALL"]);
@@ -148,6 +186,8 @@ impl Found<'_> {
             self.changes = true;
         } else if let Some(name) = name_at(&tokens[at.min(tokens.len())..]) {
             self.add(&[&name]);
+        } else if is_a_part {
+            self.adds_unknown();
         }
     }
 
@@ -166,26 +206,27 @@ impl Found<'_> {
         if end.is_none_or(|end| end < 2 || is(tokens, end - 1, &["TRUE"])) {
             return;
         }
-        match &tokens[1] {
-            Token::Text(name) => self.add(&[name]),
-            Token::Word(parameter, _) => {
-                let place = parameter.strip_prefix('$').and_then(|place| place.parse::<usize>().ok());
-                if let Some(Bson::String(name)) = place.and_then(|place| self.values.get(place.checked_sub(1)?)) {
-                    let name = name.clone();
-                    self.add(&[&name]);
-                }
-            }
-            _ => {}
+        // (`'app.' || name` is another one than the text it begins with. `'app.tenant'::text` is the same.)
+        let is_whole = matches!(tokens[2], Token::Sign(',' | ':'));
+        let place = match &tokens[1] {
+            Token::Text(name) if is_whole => return self.add(&[name]),
+            Token::Word(parameter, _) if is_whole => parameter.strip_prefix('$'),
+            _ => None,
+        };
+        let (Some(place), Some(values)) = (place, self.values) else { return self.adds_unknown() };
+        let place = place.parse::<usize>().ok().and_then(|place| place.checked_sub(1));
+        if let Some(Bson::String(name)) = place.and_then(|place| values.get(place)) {
+            self.add(&[name]);
         }
     }
 }
 
-fn is(tokens: &[Token<'_>], at: usize, words: &[&str]) -> bool {
+pub(super) fn is(tokens: &[Token<'_>], at: usize, words: &[&str]) -> bool {
     matches!(tokens.get(at), Some(Token::Word(word, _)) if words.iter().any(|known| word.eq_ignore_ascii_case(known)))
 }
 
 /// The name of a setting which stands here (`search_path`, `app.tenant`).
-fn name_at(tokens: &[Token<'_>]) -> Option<String> {
+pub(super) fn name_at(tokens: &[Token<'_>]) -> Option<String> {
     let mut name = String::new();
     for pair in tokens.chunks(2) {
         match &pair[0] {
@@ -211,11 +252,6 @@ pub(super) enum HoldsFor {
 }
 
 impl HoldsFor {
-    /// What `sender` leaves on a connection in a transaction (`is_open`) : its end can bring back what was there before.
-    fn after(is_open: bool, sender: Option<Sender>) -> Self {
-        if is_open { Self::only_for(sender) } else { Self::All }
-    }
-
     fn only_for(sender: Option<Sender>) -> Self {
         sender.map_or(Self::Nobody, |sender| Self::Request(sender.request))
     }
@@ -251,25 +287,35 @@ impl Left {
         self.now == Place::Home && self.holds == HoldsFor::All
     }
 
+    /// Whether the settings are the ones which were noted.
+    pub(super) fn is_sure(&self) -> bool {
+        self.holds == HoldsFor::All
+    }
+
     /// Whether who the statements run as can be somebody else than at the start.
     pub(super) fn is_somebody_else(&self) -> bool {
         WHO.iter().any(|name| self.names.contains(*name))
     }
 
-    /// What a connection carries which gets its settings back, in a transaction somebody left open (`is_open`) or not.
-    pub(super) fn taken_back(self, is_open: bool) -> Option<Box<Self>> {
-        let Self { names, of_caller, .. } = self;
-        let names = if is_open { names } else { BTreeSet::new() };
-        let holds = HoldsFor::after(is_open, None);
-        (is_open || of_caller.is_some()).then(|| Box::new(Self { names, now: Place::Home, holds, of_caller }))
+    /// What a connection carries which gets its settings back.
+    pub(super) fn taken_back(self) -> Option<Box<Self>> {
+        let Self { of_caller, .. } = self;
+        let is_known = of_caller.is_some();
+        is_known.then(|| Box::new(Self { names: BTreeSet::new(), now: Place::Home, holds: HoldsFor::All, of_caller }))
     }
 
-    /// What a connection carries which was given settings for `sender`.
-    pub(super) fn given(of_caller: OfCaller, settings: &Arc<str>, is_open: bool, sender: Option<Sender>) -> Box<Self> {
+    /// What a connection carries which was given settings.
+    pub(super) fn given(of_caller: OfCaller, settings: &Arc<str>) -> Box<Self> {
         let pairs: Vec<(String, String)> = serde_json::from_str(settings).unwrap_or_default();
         let names = pairs.into_iter().map(|(name, _)| name).collect();
-        let now = Place::In(Arc::clone(settings));
-        Box::new(Self { names, now, holds: HoldsFor::after(is_open, sender), of_caller })
+        Box::new(Self { names, now: Place::In(Arc::clone(settings)), holds: HoldsFor::All, of_caller })
+    }
+
+    /// What a connection carries on which the settings with these names were changed in a transaction : the server is asked for
+    /// them once it is over.
+    pub(super) fn not_sure(names: BTreeSet<String>, left: Option<Box<Self>>) -> Box<Self> {
+        let (now, of_caller) = left.map_or((Place::Home, None), |left| (left.now, left.of_caller));
+        Box::new(Self { names, now, holds: HoldsFor::Nobody, of_caller })
     }
 
     /// What a connection carries on which `sender` changed settings the server does not say : only `sender` finds them there,
@@ -292,7 +338,6 @@ impl Left {
     pub(super) fn of(
         said: Vec<Vec<Option<String>>>,
         left: Option<Box<Self>>,
-        is_open: bool,
         places: &Places,
         sender: Option<Sender>,
     ) -> Option<Box<Self>> {
@@ -311,8 +356,8 @@ impl Left {
             places.sent(&mut of_caller, sender, now.clone());
         }
         let names: BTreeSet<String> = pairs.into_iter().map(|(name, _)| name).collect();
-        let holds = HoldsFor::after(is_open, sender);
-        (now != Place::Home || of_caller.is_some()).then(|| Box::new(Self { names, now, holds, of_caller }))
+        (now != Place::Home || of_caller.is_some())
+            .then(|| Box::new(Self { names, now, holds: HoldsFor::All, of_caller }))
     }
 }
 
@@ -354,6 +399,8 @@ mod tests {
             ("SELECT set_config('app.tenant', $1, $2)", &["app.tenant"]),
             ("SELECT set_config($1, $2, false)", &["app.first"]),
             ("SELECT set_config('a.b', '1', true), set_config('a.c', '1', false)", &["a.c"]),
+            ("SELECT set_config('a.b'::text, '1', false)", &["a.b"]),
+            ("SELECT set_limit(0.8), name FROM here WHERE name % 'two'", &["pg_trgm.similarity_threshold"]),
             ("DO $$ BEGIN SET search_path TO two; END $$", &["search_path"]),
             ("DO $x$ BEGIN IF 1 = 1 THEN SET ROLE two; ELSE RESET a.b; END IF; END $x$", &["a.b", "role"]),
             ("DO $$ BEGIN PERFORM set_config('app.tenant', '7', false); END $$", &["app.tenant"]),
@@ -362,8 +409,61 @@ mod tests {
             ("BEGIN; SET search_path TO two; COMMIT", &["search_path"]),
         ] {
             let found = named_in(text, &[Bson::String("app.first".to_owned()), Bson::Int32(1)]);
-            let found = found.unwrap_or_else(|| panic!("{text} : changes nothing"));
+            let Sets { names: found, has_unknown } = found.unwrap_or_else(|| panic!("{text} : changes nothing"));
             assert_eq!(found.iter().map(String::as_str).collect::<Vec<_>>(), names, "{text}");
+            assert!(!has_unknown, "{text}");
+        }
+    }
+
+    /// A setting whose name is worked out while the text runs is one nobody can ask for by its name.
+    #[test]
+    fn a_text_can_change_a_setting_without_naming_it() {
+        for (text, names) in [
+            ("SELECT set_config(name, value, false) FROM of_tenants", &[][..]),
+            ("SELECT set_config(lower('App.Tenant'), '7', false)", &[]),
+            ("SELECT set_config('app.' || name, '7', false), set_config('a.b', '7', false) FROM here", &["a.b"]),
+            ("SELECT set_config($1 || '.tenant', '7', false)", &[]),
+            ("SELECT set_config((SELECT name FROM here), '7', false)", &[]),
+            ("DO $$ DECLARE a text := 'app.tenant'; BEGIN PERFORM set_config(a, '7', false); END $$", &[]),
+            ("DO $$ BEGIN EXECUTE 'SET ' || 'app.tenant' || ' = 7'; END $$", &[]),
+            ("DO $$ BEGIN EXECUTE format('SET %I = %L', 'search_path', 'two'); END $$", &[]),
+            ("DO $$ BEGIN EXECUTE format('SET app.%I TO %L', 'tenant', '7'); END $$", &[]),
+            ("DO $$ BEGIN EXECUTE 'RESET app.' || 'tenant'; END $$", &[]),
+            ("DO $$ BEGIN EXECUTE 'SET SESSION ' || a; SET a.b = 1; END $$", &["a.b"]),
+        ] {
+            let found = named_in(text, &[Bson::String("app".to_owned())]);
+            let names = names.iter().map(|name| (*name).to_owned()).collect();
+            assert_eq!(found, Some(Sets { names, has_unknown: true }), "{text}");
+        }
+    }
+
+    /// The body of a function is read as one of a `DO`.
+    #[test]
+    fn the_body_of_a_function_says_which_settings_it_changes() {
+        for (body, names, has_unknown) in [
+            ("SELECT set_config('app.tenant', $1, false)", &["app.tenant"][..], false),
+            ("SELECT set_config($1, $2, false)", &[], true),
+            ("SELECT set_config('app.tenant', $1, false); SELECT 1", &["app.tenant"], false),
+            ("SET search_path TO two", &["search_path"], false),
+            ("\nBEGIN\n  PERFORM set_config('app.tenant', tenant::text, FALSE);\nEND", &["app.tenant"], false),
+            ("BEGIN PERFORM set_config('app.tenant', tenant, is_local); END", &["app.tenant"], false),
+            ("DECLARE a int; BEGIN IF a = 1 THEN SET ROLE two; ELSE RESET ROLE; END IF; END", &["role"], false),
+            ("BEGIN EXECUTE format('SET ROLE %I', one); END", &["role"], false),
+            ("BEGIN PERFORM set_config(name, value, false); END", &[], true),
+            ("BEGIN EXECUTE format('SET %s = %L', name, value); END", &[], true),
+        ] {
+            let names = names.iter().map(|name| (*name).to_owned()).collect();
+            assert_eq!(named_in_a_body(body), Some(Sets { names, has_unknown }), "{body}");
+        }
+        for body in [
+            "SELECT 1",
+            "BEGIN UPDATE here SET name = 'two'; RETURN 1; END",
+            "BEGIN PERFORM set_config('app.tenant', tenant, true); END",
+            "BEGIN SET LOCAL search_path TO two; END",
+            "BEGIN EXECUTE 'UPDATE ' || a || ' SET b = 1'; INSERT INTO labels VALUES ('Reset'), ('Set'); END",
+            "BEGIN EXECUTE 'SET LOCAL ' || a; END",
+        ] {
+            assert_eq!(named_in_a_body(body), None, "{body}");
         }
     }
 
@@ -399,6 +499,8 @@ mod tests {
             "SELECT set_config()",
             "SELECT set_config($1, 'a', false)",
             "SELECT set_config($0, 'a', false)",
+            "INSERT INTO labels VALUES ('Reset'), ('Set ')",
+            "SELECT set_limit FROM here",
         ] {
             assert_eq!(named_in(text, &[]), None, "{text}");
         }
@@ -444,7 +546,7 @@ mod tests {
             "DO $$ BEGIN EXECUTE $two$ BEGIN {}; END $two$; END $$",
         ];
         for (sets, name) in sets {
-            let name = Some(BTreeSet::from([name.to_owned()]));
+            let name = Some(Sets { names: BTreeSet::from([name.to_owned()]), has_unknown: false });
             for filled in [0, 1, 7, 31, 32, 33] {
                 let filled = " ".repeat(filled);
                 for (before, after) in around {
@@ -495,37 +597,42 @@ mod tests {
             row("session_authorization", Some("one")),
             row("app.tenant", Some("")),
         ];
-        let left = Left::of(said, None, false, &places, None).expect("noted");
+        let left = Left::of(said, None, &places, None).expect("noted");
         let settings =
             r#"[["app.tenant",""],["search_path","a, \"B\""],["session_authorization","one"],["role","two"]]"#;
         assert_eq!(left.now, Place::In(settings.into()));
         assert!(left.is_somebody_else());
-        let given = Left::given(None, &settings.into(), false, None);
+        let given = Left::given(None, &settings.into());
         assert_eq!((given.names.len(), given.is_somebody_else()), (4, true));
         assert!(Left::is_at(Some(&given), &left.now, None));
-        assert!(Left::of(vec![row("app.none", None)], None, false, &places, None).is_none());
-        assert!(left.taken_back(false).is_none());
+        assert!(Left::of(vec![row("app.none", None)], None, &places, None).is_none());
+        assert!(left.taken_back().is_none());
     }
 
-    /// What was noted in a transaction somebody left open, or not said, is sure for nobody but the request which left it.
+    /// What was changed in a transaction is asked for once that is over, and what the server does not say is sure for nobody but the
+    /// request which left it.
     #[test]
-    fn what_is_not_sure_holds_for_the_request_which_left_it() {
+    fn what_is_not_sure_is_asked_for_again() {
         let places = Places::new(std::time::Duration::from_secs(600));
         let of = |request| Some(Sender { request, caller: None });
-        let two = Place::In(r#"[["search_path","two"]]"#.into());
-        let row = vec![Some("search_path".to_owned()), Some("two".to_owned())];
-        let noted = Left::of(vec![row], None, true, &places, of(1)).expect("noted");
-        let Place::In(settings) = &two else { panic!("settings") };
-        let given = Left::given(None, settings, true, of(1));
-        for left in [&noted, &given] {
-            let is_at = [of(1), of(2), None].map(|sender| Left::is_at(Some(left), &two, sender));
-            assert_eq!(is_at, [true, false, false]);
-        }
-        let back = noted.taken_back(true).expect("not sure of it");
-        assert!(!back.is_home() && !Left::is_at(Some(&back), &Place::Home, None));
-        assert!(back.names.contains("search_path"));
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<_>>();
+        let settings = r#"[["search_path","two"]]"#.into();
+        let given = Left::given(None, &settings);
+        assert!(given.is_sure() && [of(1), of(2), None].iter().all(|one| Left::is_at(Some(&given), &given.now, *one)));
 
-        let unknown = Left::unknown(BTreeSet::from(["role".to_owned()]), &places, of(3));
+        // (The ones which were known before are asked for as well.)
+        let asked = Left::asked(Some(&given), &names(&["app.tenant"]));
+        assert_eq!(asked, names(&["app.tenant", "search_path"]));
+        let changed = Left::not_sure(asked, Some(given));
+        assert!(!changed.is_sure() && !changed.is_home());
+        assert!([of(1), None].iter().all(|one| !Left::is_at(Some(&changed), &Place::In(Arc::clone(&settings)), *one)));
+        assert_eq!(Left::asked(Some(&changed), &names(&[])), names(&["app.tenant", "search_path"]));
+        let row = vec![Some("search_path".to_owned()), Some("two".to_owned())];
+        let noted = Left::of(vec![row], Some(changed), &places, of(1)).expect("noted");
+        assert!(noted.is_sure() && noted.now == Place::In(Arc::clone(&settings)));
+        assert_eq!((places.belongs(None, of(1)), places.belongs(None, of(2))), (Place::In(settings), Place::Home));
+
+        let unknown = Left::unknown(names(&["role"]), &places, of(3));
         assert_eq!((places.belongs(None, of(3)), places.belongs(None, of(4))), (Place::Nowhere, Place::Home));
         assert!(Left::is_at(Some(&unknown), &Place::Nowhere, of(3)) && unknown.is_somebody_else());
         assert!(!Left::is_at(Some(&unknown), &Place::Home, of(4)));

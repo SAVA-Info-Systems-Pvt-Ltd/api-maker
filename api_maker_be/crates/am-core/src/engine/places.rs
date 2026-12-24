@@ -15,11 +15,12 @@
 //! As long as nobody goes anywhere, nothing is sent for this and nothing is waited for. How a driver knows where its
 //! connections are, and takes them somewhere, is its own : [`super::mysql_places`], [`super::pg_settings`].
 
+use std::hash::Hash;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 
 use super::Used;
 use crate::request::Sender;
@@ -46,10 +47,10 @@ static ANYBODY: AtomicBool = AtomicBool::new(false);
 
 /// Somebody is not at home, as long as this is there.
 #[derive(Debug)]
-struct Away(u64);
+pub(super) struct Away(u64);
 
 impl Away {
-    fn new(who: u64) -> Self {
+    pub(super) fn new(who: u64) -> Self {
         let mut away = AWAY.write();
         *away.entry(who).or_default() += 1;
         ANYBODY.store(true, Ordering::Release);
@@ -70,10 +71,15 @@ impl Drop for Away {
     }
 }
 
+/// Whether statements of anybody run elsewhere than the ones of others.
+pub(crate) fn is_anybody_away() -> bool {
+    ANYBODY.load(Ordering::Acquire)
+}
+
 /// Whether statements of a sender run elsewhere than the ones of others, on some connection. What they read is not what others
 /// read then : no kept answer is one for them, and theirs is kept for nobody.
 pub(crate) fn is_away(sender: impl FnOnce() -> Option<Sender>) -> bool {
-    ANYBODY.load(Ordering::Acquire)
+    is_anybody_away()
         && sender().is_some_and(|sender| {
             let away = AWAY.read();
             away.contains_key(&sender.request) || sender.caller.is_some_and(|caller| away.contains_key(&caller))
@@ -98,6 +104,38 @@ struct Requests {
     places: crate::FastMap<u64, (Place, Used, Away)>,
     /// With how many of them the ones are looked for again which are over.
     many: usize,
+}
+
+/// The places of the statements of all the pools to one kind of database, by what a pool is found by. Every pool is made anew when
+/// an instance is saved, or a table through the admin panel : the next statements of a request which is on its way then run where
+/// the ones before went.
+#[derive(Debug)]
+pub(super) struct PlacesOf<K> {
+    pools: Mutex<crate::FastMap<K, Arc<Places>>>,
+    unused: Duration,
+}
+
+impl<K: Eq + Hash> Default for PlacesOf<K> {
+    fn default() -> Self {
+        Self::new(Duration::ZERO)
+    }
+}
+
+impl<K: Eq + Hash> PlacesOf<K> {
+    pub(super) fn new(unused: Duration) -> Self {
+        Self { pools: Mutex::default(), unused }
+    }
+
+    /// The ones of a pool which is made.
+    pub(super) fn of(&self, pool: K) -> Arc<Places> {
+        let mut pools = self.pools.lock();
+        Arc::clone(pools.entry(pool).or_insert_with(|| Arc::new(Places::new(self.unused))))
+    }
+
+    /// The requests go which sent nothing for a while, and the pools which are gone once no request is known there.
+    pub(super) fn sweep(&self) {
+        self.pools.lock().retain(|_, places| places.sweep() || Arc::strong_count(places) > 1);
+    }
 }
 
 /// The places of the statements of one pool.
@@ -148,6 +186,17 @@ impl Places {
         let (place, used, _) = requests.places.get(&request)?;
         used.now();
         Some(place.clone())
+    }
+
+    /// Forgets the requests which sent nothing for a while. Whether any is left.
+    fn sweep(&self) -> bool {
+        if !self.any.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut requests = self.requests.write();
+        requests.places.retain(|_, (_, used, _)| !used.unused_for(self.unused));
+        self.any.store(!requests.places.is_empty(), Ordering::Release);
+        !requests.places.is_empty()
     }
 
     /// A statement of a request went to `place`.
@@ -202,6 +251,30 @@ mod tests {
             assert_eq!(places.of_request(request), Some(two.clone()));
         }
         assert!(places.requests.read().places.len() <= MANY);
+    }
+
+    /// A pool which is made anew knows where the requests went on the one before. What nobody needs any more is forgotten.
+    #[test]
+    fn the_places_of_a_pool_outlive_it() {
+        let unused = Duration::from_secs(600);
+        let two = || Place::In("two".into());
+        let places = PlacesOf::new(unused);
+        let first = places.of("one");
+        first.went(1, two());
+        assert_eq!(places.of("other").of_request(1), None, "that is another pool");
+        // The pool is gone, and a statement of the request comes.
+        drop(first);
+        places.sweep();
+        assert_eq!(places.pools.lock().keys().copied().collect::<Vec<_>>(), ["one"]);
+        assert_eq!(places.of("one").of_request(1), Some(two()));
+        // One which has a pool stays, whether anybody is known there or not.
+        let again = places.of("one");
+        super::super::tests_let_pass(unused.as_secs() + 1);
+        places.sweep();
+        assert_eq!((again.of_request(1), places.pools.lock().len()), (None, 1));
+        drop(again);
+        places.sweep();
+        assert!(places.pools.lock().is_empty());
     }
 
     /// Who went elsewhere is known until they are back, or nothing of them is left : a request by its number, a caller as long

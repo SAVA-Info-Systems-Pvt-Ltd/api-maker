@@ -242,7 +242,7 @@ async fn user_of(
 
     let asked = Read {
         provider: Arc::clone(generator),
-        api_path: am.base_param("apiPath").to_owned(),
+        api_path: am.api_path().to_owned(),
         admin,
         login: columns,
         private: false,

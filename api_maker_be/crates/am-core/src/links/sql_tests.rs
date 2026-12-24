@@ -674,6 +674,49 @@ fn a_word_ends_where_its_database_says() {
 }
 
 #[test]
+fn a_text_says_whether_it_ends_the_transaction_it_opens() {
+    for (kind, text, is_ended) in [
+        (PostgreSql, "BEGIN; INSERT INTO a VALUES (1); COMMIT", true),
+        (PostgreSql, "begin; insert into a values (1); end;", true),
+        (PostgreSql, "BEGIN; ROLLBACK", true),
+        (PostgreSql, "START TRANSACTION; SELECT 1; ABORT", true),
+        (PostgreSql, "BEGIN; SELECT CASE WHEN a THEN 1 END FROM b", false),
+        (PostgreSql, "BEGIN; SAVEPOINT a; ROLLBACK TO a", false),
+        (PostgreSql, "BEGIN; SAVEPOINT a; ROLLBACK WORK TO SAVEPOINT a", false),
+        (PostgreSql, "BEGIN; SAVEPOINT a; ROLLBACK TO a; COMMIT", true),
+        (PostgreSql, "COMMIT; BEGIN; INSERT INTO a VALUES (1)", false),
+        (PostgreSql, "BEGIN; INSERT INTO a VALUES ('COMMIT') -- ; COMMIT", false),
+        (PostgreSql, "BEGIN", false),
+        (PostgreSql, "", false),
+    ] {
+        assert_eq!(ends_its_own(kind, text), is_ended, "{kind:?} : {text}");
+    }
+}
+
+#[test]
+fn a_text_which_only_opens_a_transaction_does_nothing_in_it() {
+    for text in [
+        "BEGIN",
+        "begin;",
+        "/* now */ START TRANSACTION ISOLATION LEVEL SERIALIZABLE;",
+        "BEGIN; SET LOCAL app.tenant = 'a'; SAVEPOINT b;",
+        ";; BEGIN",
+    ] {
+        assert!(only_opens(PostgreSql, text), "{text}");
+    }
+    for text in [
+        "BEGIN; SELECT 1",
+        "BEGIN; INSERT INTO a VALUES (1)",
+        "BEGIN; SAVEPOINT a; DELETE FROM a",
+        "WITH a AS (SELECT 1) SELECT * FROM a",
+        "BEGIN; (SELECT 1)",
+        "BEGIN; COMMIT",
+    ] {
+        assert!(!only_opens(PostgreSql, text), "{text}");
+    }
+}
+
+#[test]
 fn most_statements_of_mysql_end_a_transaction() {
     for text in [
         "SELECT 1",

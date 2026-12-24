@@ -15,6 +15,7 @@ use crate::background::Background;
 use crate::cycle::Cycles;
 use crate::engine::Engines;
 use crate::error::{Outcome, Thrown};
+use crate::request::{ApiRequest, Sender};
 
 /// The state of the process, shared by all requests. Its parts are the fields of [`Parts`] and of [`More`], read as if they
 /// were of this struct (`app.settings`, `app.restart`).
@@ -54,6 +55,8 @@ pub struct Parts {
     pub events: Box<crate::events::Publisher>,
     /// The API calls each request is in, to refuse a call which would never end.
     pub cycles: Box<Cycles>,
+    /// The runners in whose agents the code of a request left a transaction open.
+    pub(crate) open_there: Box<crate::agent::OpenThere>,
     /// Work which goes on after the answer of a request was written.
     pub background: Box<Background>,
     /// The keys of secrets, decrypted and parsed once per secret.
@@ -175,6 +178,28 @@ pub fn encrypted_for_database(plain: &str, key: &str, sealed: bool) -> Result<St
 }
 
 impl App {
+    /// A request was answered, or one of the calls its code made (`cycles`). What its code left open goes with the request.
+    pub(crate) fn release(&self, request: &ApiRequest) {
+        let id = request.cycle_id();
+        let is_last = self.cycles.release(&id);
+        let is_request = matches!(id, std::borrow::Cow::Borrowed(_)) && self.agent.is_none();
+        if is_last && is_request && self.is_anything_open() {
+            self.request_is_over(Sender::number_of(&request.request_id));
+        }
+    }
+
+    /// Whether code of anybody left a transaction open on a database (`BEGIN`), here or in the agent of its runner.
+    pub(crate) fn is_anything_open(&self) -> bool {
+        crate::engine::anybody_in_a_transaction() || self.open_there.any()
+    }
+
+    /// Nothing runs any more for the request with this number ([`Sender::request`]) : a transaction its code left open is
+    /// rolled back.
+    pub(crate) fn request_is_over(&self, number: u64) {
+        self.engines.request_is_over(number);
+        self.open_there.request_is_over(number);
+    }
+
     /// The state for a process with these settings, with the kinds of database API Maker is delivered with.
     #[must_use]
     pub fn new(settings: Arc<Settings>, meta: Arc<MetaStore>) -> Arc<Self> {
@@ -282,6 +307,7 @@ impl App {
                 answers: Box::new(answers),
                 events: Box::new(events),
                 cycles: Box::default(),
+                open_there: Box::default(),
                 background: Box::default(),
                 secret_keys: Box::default(),
                 jwt_secrets: Box::default(),

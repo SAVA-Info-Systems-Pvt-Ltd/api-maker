@@ -63,19 +63,26 @@ impl Cycles {
         }
     }
 
-    /// A request with this id was answered (`releaseCycleTracking`). The entry goes with its last holder.
-    pub fn release(&self, request_id: &str) {
+    /// A request with this id was answered (`releaseCycleTracking`). The entry goes with its last holder : gives whether this
+    /// was the one.
+    pub fn release(&self, request_id: &str) -> bool {
         if request_id.is_empty() {
-            return;
+            return false;
         }
         let mut requests = self.part(request_id).lock();
-        if let Some(entry) = requests.get_mut(request_id) {
-            if entry.holders > 1 {
-                entry.holders -= 1;
-            } else {
-                requests.remove(request_id);
-            }
+        let Some(entry) = requests.get_mut(request_id) else { return false };
+        if entry.holders > 1 {
+            entry.holders -= 1;
+            return false;
         }
+        requests.remove(request_id);
+        true
+    }
+
+    /// Whether a request with this id is being answered.
+    #[must_use]
+    pub fn is_held(&self, request_id: &str) -> bool {
+        self.part(request_id).lock().get(request_id).is_some_and(|entry| entry.holders > 0)
     }
 
     /// Notes that the API named by `key` runs for the request, or refuses it when it is running already
@@ -199,16 +206,33 @@ mod tests {
         let cycles = Cycles::default();
         cycles.hold("r1");
         cycles.hold("r1");
-        cycles.release("r1");
+        assert!(!cycles.release("r1"), "another one holds it");
         assert_eq!(cycles.len(), 1);
-        cycles.release("r1");
+        assert!(cycles.release("r1"), "the last one");
         assert!(cycles.is_empty());
-        cycles.release("r1");
-        cycles.release("");
+        assert!(!cycles.release("r1") && !cycles.release(""), "nobody holds it");
         // An entry made by a call alone has one holder.
         cycles.enter("r3", "a").expect("call");
-        cycles.release("r3");
+        assert!(cycles.release("r3"));
         assert!(cycles.is_empty());
+    }
+
+    #[test]
+    fn a_request_is_held_while_it_is_answered() {
+        let cycles = Cycles::default();
+        assert!(!cycles.is_held("r1") && !cycles.is_held(""));
+        cycles.hold("r1");
+        cycles.hold("r1");
+        cycles.enter("r1", "a").expect("call");
+        assert!(cycles.is_held("r1") && !cycles.is_held("r2"));
+        cycles.leave("r1", "a");
+        cycles.release("r1");
+        assert!(cycles.is_held("r1"), "by the other one");
+        cycles.release("r1");
+        assert!(!cycles.is_held("r1"));
+        // (A call of code nobody holds is none which is answered.)
+        cycles.enter("r1", "a").expect("call");
+        assert!(!cycles.is_held("r1"));
     }
 
     #[test]

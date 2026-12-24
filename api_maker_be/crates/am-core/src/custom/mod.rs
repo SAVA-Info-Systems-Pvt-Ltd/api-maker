@@ -135,7 +135,7 @@ fn run(app: &Arc<App>, mut request: ApiRequest, runs_for: For) -> BoxFuture<'_, 
         };
         // The code the admin panel tests, read before anything else (`getCodeHashObject`, `getTestingCode`).
         let code_hash = code_hash_of(&request);
-        let testing = match testing_code(app, &code_hash).await {
+        let testing = match testing_code(app, &request, &code_hash).await {
             Ok(testing) => testing,
             Err(done) => {
                 unseen().await;
@@ -159,7 +159,7 @@ fn run(app: &Arc<App>, mut request: ApiRequest, runs_for: For) -> BoxFuture<'_, 
                 }
                 match result {
                     Err(failure) if matches!(failure.thrown, Thrown::NotDone(_)) && !am.code.ran_code => {
-                        app.cycles.leave(&am.cycle_id(), &cycle_key(am.base_param("apiPath"), &am.api.name));
+                        app.cycles.leave(&am.cycle_id(), &am.code.tracked);
                         let Thrown::NotDone(what) = failure.thrown else { unreachable!("matched just above") };
                         Ran::NotDone(what)
                     }
@@ -187,7 +187,7 @@ fn run(app: &Arc<App>, mut request: ApiRequest, runs_for: For) -> BoxFuture<'_, 
                 }
             }
         };
-        app.cycles.release(&request.cycle_id());
+        app.release(&request);
         ran
     })
 }
@@ -340,13 +340,13 @@ fn only_tries(request: &ApiRequest, api: &Document, testing: Option<&Testing>) -
         || !is_as_saved(tried.runtime.as_ref(), crate::code::runtime_of(api), "")
 }
 
-/// The code kept under the hash (`getTestingCode`) : none without a hash. A hash whose code is not there any more
-/// is answered as what the code of the Node.js backend throws there (an `Error`, to its error handler).
-async fn testing_code(app: &App, code_hash: &Document) -> Result<Option<Testing>, Box<Done>> {
+/// The code the panel of the account of the request kept under the hash (`getTestingCode`) : none without a hash. A hash whose
+/// code is not there (any more) is answered as what the code of the Node.js backend throws there (an `Error`, to its error
+/// handler).
+async fn testing_code(app: &App, request: &ApiRequest, code_hash: &Document) -> Result<Option<Testing>, Box<Done>> {
     let Some(hash) = code_hash.get("hash").filter(|hash| is_truthy(hash)) else { return Ok(None) };
-    let key = crate::sites::test_tokens::testing_code_key(&am_value::js::value::to_text(hash));
-    let kept = crate::kv::get(app, &key).await.and_then(|text| am_value::json::parse(&text).ok());
-    let Some(Bson::Document(kept)) = kept else {
+    let (account, hash) = (request.param("apiPath").unwrap_or_default(), am_value::js::value::to_text(hash));
+    let Some(kept) = crate::sites::test_tokens::testing_code(app, account, &hash).await else {
         let message = "Unable to find code to execute.";
         let envelope = doc! {
             "success": false, "statusCode": 500, "data": null,
@@ -406,14 +406,16 @@ enum Filled {
 async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document, testing: Option<&Testing>) -> Filled {
     let early = |thrown: Thrown| Filled::Answered(Box::new(fill::early_answer(thrown)));
     // The `authorization` header is the one of the admin panel.
-    if let Err(refused) = fill::admin_panel(app, request).await {
+    let person = match fill::admin_panel(app, request).await {
+        Ok(person) => person,
         // An API which reads the `Authorization` header itself (`ownAuthorizationHeader`) : a header which is no token
         // of the admin panel is the caller's own, for its code. Looked at only for such a header.
-        if !own_authorization(app, request).await {
-            return Filled::Answered(refused);
+        Err(refused) if !own_authorization(app, request).await => return Filled::Answered(refused),
+        Err(_) => {
+            request.meta_for_the_panel_only();
+            None
         }
-        request.meta_for_the_panel_only();
-    }
+    };
     let account_path = request.param("apiPath").unwrap_or_default().to_owned();
     let tail = request.param("tail").unwrap_or_default().to_owned();
     request.params.insert("reqMethod", request.method.to_uppercase());
@@ -427,6 +429,7 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document, 
         Err(thrown) => return early(thrown),
     };
     let Ok(user_id) = user.get_object_id("_id") else { return Filled::NotDone("account without an id") };
+    fill::is_for(request, person, Some(user_id));
     let secret = match context::default_secret(app, user_id).await {
         Ok(secret) => secret,
         Err(thrown) => return early(thrown),
@@ -434,8 +437,7 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document, 
     if let Err(thrown) = fill::check_allowed_origin(request, &user) {
         return early(thrown);
     }
-    request.internals.tries_a_hook =
-        request.header_is_true(header::TEST_HOOK) && fill::is_panel_of(app, request, user_id).await;
+    request.internals.tries_a_hook = request.internals.is_fe_request && request.header_is_true(header::TEST_HOOK);
     // A call the code of a run made belongs to its run.
     request.internals.code_exec_id = fill::code_run_of(request);
 
@@ -542,7 +544,8 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document, 
         Err(thrown) => return early(thrown),
     };
     let request_id = request.request_id.clone();
-    if let Err(thrown) = app.cycles.enter(&request.cycle_id(), &cycle_key(&account_path, &name)) {
+    let tracked = cycle_key(&account_path, &name);
+    if let Err(thrown) = app.cycles.enter(&request.cycle_id(), &tracked) {
         return early(thrown);
     }
     let path_of_api = tail.strip_prefix('/').unwrap_or(&tail);
@@ -582,13 +585,13 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document, 
         rows: crate::instance::written::Rows::default(),
         is_told: false,
         hooks: Hooks::default(),
-        code: Coded::default(),
+        code: Coded { tracked, ..Coded::default() },
         functions: crate::functions::Place::of(request.there.clone()),
     });
     am.code.triggers = triggers;
     am.code.ws_event = ws_event;
 
-    let leave = |app: &App, am: &Common| app.cycles.leave(&am.cycle_id(), &cycle_key(&account_path, &name));
+    let leave = |app: &App, am: &Common| app.cycles.leave(&am.cycle_id(), &am.code.tracked);
     // What the caller sent encrypted is read once the caller was checked.
     let checked = match access::check(app, request, &mut am).await {
         Ok(access::Checked::Allowed) => {
@@ -1029,7 +1032,7 @@ async fn end(app: &Arc<App>, am: &mut Common, result: Result<Written, Box<Failur
 /// asks for it, and the call is over for the tracking of the calls of its request.
 async fn close(app: &Arc<App>, am: &Common) {
     crate::logs::keep_of(app, am, &am.code.headers).await;
-    app.cycles.leave(&am.cycle_id(), &cycle_key(am.base_param("apiPath"), &am.api.name));
+    app.cycles.leave(&am.cycle_id(), &am.code.tracked);
 }
 
 #[cfg(test)]

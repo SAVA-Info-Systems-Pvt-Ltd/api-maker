@@ -365,11 +365,6 @@ fn tracked_name(api: SystemApi, body: &Bson) -> String {
     format!("{} : {}", api.name(), event.map_or_else(|| "undefined".to_owned(), am_value::js::value::to_text))
 }
 
-/// The key the API of a request is tracked under.
-fn tracked_key(am: &Common) -> String {
-    cycle_key(am.base_param("apiPath"), am.code.tracked.as_deref().unwrap_or(&am.api.name))
-}
-
 /// The name a system API goes by in the tracking of the calls of a request (`getSystemApiCycleKey`).
 fn cycle_key(api_path: &str, name: &str) -> String {
     format!("SYSTEM_APIS -> {api_path} -> {name}")
@@ -396,14 +391,14 @@ fn run(app: &Arc<App>, mut request: ApiRequest, api: SystemApi, runs_for: For) -
                 match (file, result) {
                     (Some(sending), _) => {
                         crate::logs::keep_of(app, &am, &am.code.headers).await;
-                        app.cycles.leave(&am.cycle_id(), &tracked_key(&am));
+                        app.cycles.leave(&am.cycle_id(), &am.code.tracked);
                         Ran::File(Box::new(sending))
                     }
                     // What changed a database, or ran code of the account, is never done twice.
                     (None, Err(failure))
                         if matches!(failure.thrown, Thrown::NotDone(_)) && !am.code.ran_code && !am.wrote =>
                     {
-                        app.cycles.leave(&am.cycle_id(), &tracked_key(&am));
+                        app.cycles.leave(&am.cycle_id(), &am.code.tracked);
                         let Thrown::NotDone(what) = failure.thrown else { unreachable!("matched just above") };
                         Ran::NotDone(what)
                     }
@@ -425,7 +420,7 @@ fn run(app: &Arc<App>, mut request: ApiRequest, api: SystemApi, runs_for: For) -
                 }
             }
         };
-        app.cycles.release(&request.cycle_id());
+        app.release(&request);
         ran
     })
 }
@@ -441,9 +436,10 @@ enum Filled {
 async fn filled(app: &Arc<App>, request: &mut ApiRequest, api: SystemApi) -> Filled {
     let early = |thrown: Thrown| Filled::Answered(Box::new(fill::early_answer(thrown)));
     // The `authorization` header is the one of the admin panel.
-    if let Err(refused) = fill::admin_panel(app, request).await {
-        return Filled::Answered(refused);
-    }
+    let person = match fill::admin_panel(app, request).await {
+        Ok(person) => person,
+        Err(refused) => return Filled::Answered(refused),
+    };
     // A call the code of a run of the admin panel made belongs to the run.
     request.internals.code_exec_id = fill::code_run_of(request);
     let api_path = request.param("apiPath").unwrap_or_default().to_owned();
@@ -458,6 +454,7 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, api: SystemApi) -> Fil
         Err(thrown) => return early(thrown),
     };
     let Ok(user_id) = user.get_object_id("_id") else { return Filled::NotDone("account without an id") };
+    fill::is_for(request, person, Some(user_id));
     let secret = match context::default_secret(app, user_id).await {
         Ok(secret) => secret,
         Err(thrown) => return early(thrown),
@@ -535,8 +532,8 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, api: SystemApi) -> Fil
         exception.stack = Some(format!("TypeError: {message}"));
         return early(Thrown::Exception(Box::new(exception)));
     }
-    let tracked = tracked_name(api, &request.body);
-    if let Err(thrown) = app.cycles.enter(&request.cycle_id(), &cycle_key(&api_path, &tracked)) {
+    let tracked = cycle_key(&api_path, &tracked_name(api, &request.body));
+    if let Err(thrown) = app.cycles.enter(&request.cycle_id(), &tracked) {
         return early(thrown);
     }
     let mut am = Box::new(Common {
@@ -574,14 +571,13 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, api: SystemApi) -> Fil
         rows: crate::instance::written::Rows::default(),
         is_told: false,
         hooks,
-        code: Coded::default(),
+        code: Coded { tracked, ..Coded::default() },
         functions: crate::functions::Place::of(request.there.clone()),
     });
-    am.code.tracked = Some(tracked);
     am.code.triggers = triggers;
     am.code.ws_event = ws_event;
 
-    let leave = |app: &App, am: &Common| app.cycles.leave(&am.cycle_id(), &tracked_key(am));
+    let leave = |app: &App, am: &Common| app.cycles.leave(&am.cycle_id(), &am.code.tracked);
     // What the caller sent encrypted is read once the caller was checked.
     let checked = match access::check(app, request, &mut am).await {
         Ok(access::Checked::Allowed) => {
@@ -792,7 +788,7 @@ async fn end(app: &Arc<App>, am: &mut Common, api: SystemApi, result: Result<Env
     {
         envelope.insert("statusCode", status.clone());
     }
-    app.cycles.leave(&am.cycle_id(), &tracked_key(am));
+    app.cycles.leave(&am.cycle_id(), &am.code.tracked);
     Done {
         envelope,
         raw: None,

@@ -72,7 +72,7 @@ pub async fn target_of(
     item: &mut Document,
     errors: &mut Vec<ResponseError>,
 ) -> Outcome<Option<Target>> {
-    let api_path = am.common.base_param("apiPath").to_owned();
+    let api_path = am.common.api_path().to_owned();
     let mut instance = named(item, "t_instance");
     let mut database = named(item, "t_db");
     let mut collection = named(item, "t_col");
@@ -1007,12 +1007,10 @@ async fn fill_from_nested_schema(
         let database = named(&property, "database").unwrap_or_else(|| of_table("databaseName"));
         let collection = named(&property, "collection").or_else(|| named(&property, "table"));
         table = match &collection {
-            Some(collection) => {
-                context::schema(app, am.common.base_param("apiPath"), &instance, &database, collection).await?
-            }
+            Some(collection) => context::schema(app, am.common.api_path(), &instance, &database, collection).await?,
             None => {
                 // The instance is looked up before the table is : one which does not exist is an error.
-                context::schema(app, am.common.base_param("apiPath"), &instance, &database, "").await?
+                context::schema(app, am.common.api_path(), &instance, &database, "").await?
             }
         };
         let Some(target) = table.as_deref() else { continue };
@@ -1578,11 +1576,10 @@ async fn asking_of(
     // table (a person scoped to their own rows reads no other row of it through a `deep`), and not from a table closed
     // to the outside. A `deep` of code runs the hooks as the code asked for its own call (`skipHookRunning`), one of
     // API Maker itself without them.
-    let internals = Internals {
+    let internals = am.common.within(Internals {
         skip_api_access_check: am.common.internals.skip_api_access_check,
         ..crate::cache::rows_for(&am.common, Internals::of_rows_for(&am.common.internals))
-    }
-    .within(&am.common.internals);
+    });
     let column = linked.map_or(target_key, |linked| linked.column.to_owned());
     let at_once = ids_at_once(kind.map(|kind| kind.name));
     Ok(Asking { headers, body, column, with_schema: am.schema.is_some(), internals, at_once })

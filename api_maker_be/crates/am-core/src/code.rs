@@ -17,6 +17,7 @@ use parking_lot::Mutex;
 use crate::app::{App, collection};
 use crate::consts::{header, status};
 use crate::error::{Exception, Outcome, Thrown};
+use crate::request::Sender;
 use crate::sys::Sys;
 
 /// One piece of code, and where it runs.
@@ -498,8 +499,46 @@ pub(crate) async fn run_handed(
 
 /// [`run`], here when the pieces were `handed` to this server by another one (among how many of the oldest sandboxes
 /// of their account on this server they run).
-#[am_boxed::boxed]
 async fn run_on(
+    app: &Arc<App>,
+    category: &str,
+    user: &Document,
+    codes: &[CodeToRun],
+    exchange: &mut Exchange,
+    timeout_ms: u64,
+    handed: Option<usize>,
+) -> Outcome<()> {
+    // Code which has no request is one sender by itself, wherever its pieces run.
+    let is_alone = exchange.for_request.is_none() && !exchange.req.get("requestId").is_some_and(is_truthy);
+    if is_alone {
+        exchange.for_request = Some(Sender::number_of_a_run());
+    }
+    let ran = run_pieces(app, category, user, codes, exchange, timeout_ms, handed).await;
+    if app.is_anything_open() {
+        ended(app, exchange, is_alone, handed.is_some());
+    }
+    if is_alone {
+        exchange.for_request = None;
+    }
+    ran
+}
+
+/// Code ended. A transaction it left open waits for more of its request, when more can come.
+fn ended(app: &App, exchange: &Exchange, is_alone: bool, is_handed: bool) {
+    let id = exchange.req.get("requestId").map(to_text).unwrap_or_default();
+    let number = exchange.for_request.unwrap_or_else(|| Sender::number_of(&id));
+    if is_alone {
+        app.request_is_over(number);
+    } else if is_handed {
+        // (The server which handed it over knows when its request is over.)
+        app.engines.request_can_be_over(number);
+    } else if exchange.for_request.is_none() && app.agent.is_none() && !app.cycles.is_held(&id) {
+        app.request_is_over(number);
+    }
+}
+
+#[am_boxed::boxed]
+async fn run_pieces(
     app: &Arc<App>,
     category: &str,
     user: &Document,
@@ -510,9 +549,7 @@ async fn run_on(
 ) -> Outcome<()> {
     let Exchange { req, res, waited_ms, as_is, quiet, keeps_rows, rows, was, kept, for_answers, made_of, for_request } =
         exchange;
-    // Code which has no request is one sender by itself, wherever its pieces run.
-    let has_id = req.get("requestId").is_some_and(is_truthy);
-    let for_request = for_request.or_else(|| (!has_id).then(crate::request::Sender::number_of_a_run));
+    let for_request = *for_request;
     let admin_path = user.get_str("apiPath").unwrap_or_default().to_owned();
     let admin = user.get_object_id("_id").map(|id| id.to_hex()).unwrap_or_default();
     let with_meta = req

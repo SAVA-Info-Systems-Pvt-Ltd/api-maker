@@ -34,6 +34,8 @@ pub mod webhooks;
 #[cfg(test)]
 mod fresh_tests;
 #[cfg(test)]
+mod left_tests;
+#[cfg(test)]
 mod plain_query_tests;
 #[cfg(test)]
 mod settings_tests;
@@ -575,6 +577,7 @@ impl Context {
         let mut transaction = crate::engine::postgres::Transaction::open(pool, "BEGIN")
             .await
             .map_err(|thrown| SqlError::Unreachable(said(&thrown)))?;
+        transaction.runs_texts_of_others();
         let done = transaction.run(&steps, true).await;
         if !matches!(done, Err(crate::engine::postgres::Failed::Statement(..))) {
             // (A script changes tables.)

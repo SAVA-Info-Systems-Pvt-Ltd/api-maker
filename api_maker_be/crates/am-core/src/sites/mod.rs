@@ -337,12 +337,32 @@ impl PersonRefused {
 /// The code a request of the panel runs (API Testing) calls APIs with the token of the panel (`g.sys`) : its agent
 /// answered those calls « Password changed. ».
 pub(crate) async fn person_of_token(app: &App, token: &str) -> Result<Document, PersonRefused> {
-    let claims = claims_of_person(app, token)?;
-    match app.agent.as_deref() {
-        Some(agent) => agent.person_elsewhere(token).await?,
-        None => is_the_person_now(app, &claims).await?,
+    person_now(app, token).await.map(|(claims, _)| claims)
+}
+
+/// A person of the admin panel, as it is kept now : what its token says is as old as the token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PersonNow {
+    id: ObjectId,
+    is_root: bool,
+}
+
+impl PersonNow {
+    /// Whether the person reaches this account : it is its own, or the person is the root user ([`reach`]).
+    pub(crate) fn reaches(self, account: Option<ObjectId>) -> bool {
+        self.is_root || account == Some(self.id)
     }
-    Ok(claims)
+}
+
+/// [`person_of_token`], with the person as it is now.
+pub(crate) async fn person_now(app: &App, token: &str) -> Result<(Document, PersonNow), PersonRefused> {
+    let claims = claims_of_person(app, token)?;
+    let is_root = match app.agent.as_deref() {
+        Some(agent) => agent.is_root_elsewhere(token).await?,
+        None => is_root_now(app, &claims).await?,
+    };
+    let id = id_of(claims.get("_id")).ok_or(PersonRefused::Gone)?;
+    Ok((claims, PersonNow { id, is_root }))
 }
 
 /// The claims of a token of a person of the admin panel : signed with `passJWT`, still valid, no refresh token, and
@@ -372,10 +392,10 @@ fn claims_of_person(app: &App, token: &str) -> Result<Document, PersonRefused> {
     Ok(claims)
 }
 
-/// Whether the person the claims of a token were made for ([`claims_of_person`]) is still there, in use, with the
-/// password the token says, and whether the session of the token stands ([`users::sessions::stands`]) : one which
-/// ended is refused with [`users::sessions::ENDED`] before its token runs out.
-async fn is_the_person_now(app: &App, claims: &Document) -> Result<(), PersonRefused> {
+/// Refuses the claims of a token ([`claims_of_person`]) unless the person they were made for is still there, in use, with the
+/// password the token says, and the session of the token stands ([`users::sessions::stands`]) : one which
+/// ended is refused with [`users::sessions::ENDED`] before its token runs out. Gives whether the person is the root user.
+async fn is_root_now(app: &App, claims: &Document) -> Result<bool, PersonRefused> {
     let (Some(id), Ok(email)) = (claims.get("_id"), claims.get_str("email")) else {
         return Err(PersonRefused::Text(EXPIRED));
     };
@@ -391,13 +411,14 @@ async fn is_the_person_now(app: &App, claims: &Document) -> Result<(), PersonRef
     if !is_password_of(app, claims.get_str("password").ok(), &person) {
         return Err(PersonRefused::Text(PASSWORD_CHANGED));
     }
-    users::sessions::stands(app, claims, &person).await
+    users::sessions::stands(app, claims, &person).await?;
+    Ok(person.get_str("userType").ok() == Some("ROOT"))
 }
 
 /// What a server answers the agent of a runner which asks it to check the person of a token of the admin panel
-/// ([`crate::agent::PERSON_ELSEWHERE`]) : nothing when the token stands for its person as it is now, else the
-/// refusal ([`PersonRefused::said`]). The server checks the whole token itself, as for a request it answers, and
-/// nothing of the person goes back.
+/// ([`crate::agent::PERSON_ELSEWHERE`]) : whether the person is the root user, when the token stands for its person as it is
+/// now, else the refusal ([`PersonRefused::said`]). The server checks the whole token itself, as for a request it answers, and
+/// nothing else of the person goes back.
 ///
 /// `agent` is what the server started the agent for ([`am_sandbox::There::agent`] of its runner).
 ///
@@ -419,10 +440,14 @@ pub(crate) async fn person_for_an_agent(
         return Err("The agent of this sandbox was started for no account : no token is checked for it.".to_owned());
     }
     let checked = match claims_of_person(app, asked.get_str("token").unwrap_or_default()) {
-        Ok(claims) => is_the_person_now(app, &claims).await,
+        Ok(claims) => is_root_now(app, &claims).await,
         Err(refused) => Err(refused),
     };
-    Ok(checked.err().map_or_else(Document::new, PersonRefused::said))
+    Ok(match checked {
+        Ok(true) => doc! { crate::agent::IS_ROOT: true },
+        Ok(false) => Document::new(),
+        Err(refused) => refused.said(),
+    })
 }
 
 /// What marks what a token of a person says of its password, and the letters of the hash after it.

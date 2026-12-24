@@ -150,11 +150,12 @@ fn number<T: std::hash::Hash + ?Sized>(what: &T) -> u64 {
 /// (`IAMInternals`).
 #[derive(Debug, Clone, Default)]
 pub struct Internals {
-    /// The request comes from the admin panel : its `authorization` header is the one of an administrator.
+    /// The request comes from the admin panel of the account of the API : its `authorization` header is the one of the person of
+    /// the account, of the root user or of the process. (The panel of another account is a caller like any :
+    /// [`crate::instance::fill::is_for`].)
     pub is_fe_request: bool,
-    /// The panel of the account of a custom API tries a hook of one of its versions alone (`x-am-test-hook`) : the code of the
-    /// API runs without the hooks of its versions. A hook can be what refuses a caller, so the header says nothing of anybody
-    /// else ([`crate::instance::fill::is_panel_of`]).
+    /// The panel tries a hook of one of the versions of a custom API alone (`x-am-test-hook`) : the code of the API runs without
+    /// the hooks of its versions. A hook can be what refuses a caller, so the header says nothing of anybody else.
     pub tries_a_hook: bool,
     /// API Maker calls the API itself, to fill references or to check a value.
     pub is_internal_api_call: bool,
@@ -202,7 +203,8 @@ pub struct Internals {
     pub made_of: Option<std::sync::Arc<crate::cache::MadeOf>>,
     /// Who sends the statements which run for this call, when code makes it : the request that code runs for. The ones the code
     /// wrote run where an earlier one of the same sender went (`USE two`), and on PostgreSQL the ones API Maker makes for the
-    /// call as well (`SET app.tenant`). `None` for a request which arrived, and for what API Maker does by itself.
+    /// call as well (`SET app.tenant`). `None` for a request which arrived, and for what API Maker does by itself
+    /// ([`Common::sender`] says it for those too).
     pub sender: Option<Sender>,
 }
 
@@ -404,10 +406,41 @@ impl Common {
         crate::cycle::id_of(&self.internals, &self.request_id)
     }
 
+    /// Whose the statements are which API Maker makes for this request : they run with the settings and in the transaction
+    /// somebody of the same request left on a connection. That is the code which made the request, else the code which runs
+    /// for it (its hooks). `None` as long as nobody left anything anywhere.
+    pub(crate) fn sender(&self) -> Option<Sender> {
+        crate::engine::is_anybody_away().then(|| self.own_sender())
+    }
+
+    /// [`Self::sender`], whether anybody left anything or not.
+    pub(crate) fn own_sender(&self) -> Sender {
+        let of_its_code = || Sender { request: Sender::number_of(&self.request_id), caller: None };
+        self.internals.sender.unwrap_or_else(of_its_code)
+    }
+
+    /// What API Maker knows about a call it makes for this request ([`Internals::within`]). The statements of the call, and the
+    /// ones of its hooks, are the ones of the same sender : they are in the transaction a hook of this request opened.
+    pub(crate) fn within(&self, internals: Internals) -> Internals {
+        self.of_its_sender(internals.within(&self.internals))
+    }
+
+    /// A call whose statements are the ones of the sender of this request.
+    pub(crate) fn of_its_sender(&self, internals: Internals) -> Internals {
+        Internals { sender: Some(self.own_sender()), ..internals }
+    }
+
     /// The id of the account.
     #[must_use]
     pub fn user_id(&self) -> Option<bson::oid::ObjectId> {
         self.user.get_object_id("_id").ok()
+    }
+
+    /// The path of the account whose API the request is for. Code can change the parameters of its request, `apiPath` too : what is
+    /// done for the request is done in its account all the same, so this is asked for and not [`Self::base_param`].
+    #[must_use]
+    pub fn api_path(&self) -> &str {
+        self.user.get_str("apiPath").unwrap_or_else(|_| self.base_param("apiPath"))
     }
 
     /// A parameter of the path.

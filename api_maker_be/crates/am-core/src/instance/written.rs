@@ -500,10 +500,20 @@ pub(crate) async fn meets(app: &App, am: &AmData) {
     app.links.meet(app, am, &table);
 }
 
+/// Whether what a request writes now is in a transaction somebody opened with a statement of their own (`BEGIN`) : nobody else
+/// sees it before that one is committed, which tells it then ([`sql::Does::ends_earlier`]). Until then nothing is asked for it :
+/// the database would answer once that transaction gives back what it holds, which waits for this.
+pub(super) async fn is_told_later(app: &App, am: &AmData, database: &str) -> bool {
+    crate::engine::anybody_in_a_transaction() && am.engine.is_in_a_transaction(app, am, database).await
+}
+
 /// The table of a request was written : what was kept and can be old now goes, before anything else is done.
 pub(crate) async fn tell(app: &App, am: &mut AmData) {
     am.common.is_told = true;
     let (database, table) = (am.common.base_param("dbUser"), am.common.base_param("collection"));
+    if is_told_later(app, am, database).await {
+        return;
+    }
     let table = Some(table).filter(|name| !name.is_empty()).unwrap_or(&am.common.api.collection_name);
     let table = app.links.table(app, am, database, table);
     tell_of(app, am, What { table, events: am.common.rows.events(), is_own: true }).await;
@@ -513,6 +523,10 @@ pub(crate) async fn tell(app: &App, am: &mut AmData) {
 /// then it is told as any other write.)
 pub(crate) async fn tell_of_none(app: &App, am: &mut AmData) {
     if !am.common.wrote || am.common.is_told {
+        return;
+    }
+    if is_told_later(app, am, am.common.base_param("dbUser")).await {
+        am.common.is_told = true;
         return;
     }
     let runs_triggers = match keeps(app, &am.common).await {

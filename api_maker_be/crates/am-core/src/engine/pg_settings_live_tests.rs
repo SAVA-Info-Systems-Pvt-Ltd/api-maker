@@ -7,27 +7,27 @@ use tokio::net::{TcpListener, TcpStream};
 use super::*;
 
 /// Two requests.
-const FIRST: Option<Sender> = Some(Sender { request: 1, caller: None });
-const SECOND: Option<Sender> = Some(Sender { request: 2, caller: None });
+pub(super) const FIRST: Option<Sender> = Some(Sender { request: 1, caller: None });
+pub(super) const SECOND: Option<Sender> = Some(Sender { request: 2, caller: None });
 
 const PATH: &str = "SELECT current_schema()";
 const USER: &str = "SELECT current_user";
-const TENANT: &str = "SELECT current_setting('app.tenant', true)";
+pub(super) const TENANT: &str = "SELECT current_setting('app.tenant', true)";
 /// The process of the server a statement runs in : one for each connection.
-const PROCESS: &str = "SELECT pg_backend_pid()";
+pub(super) const PROCESS: &str = "SELECT pg_backend_pid()";
 
-struct Database {
+pub(super) struct Database {
     /// One which nobody of the test sets anything on.
-    admin: Arc<Pool>,
-    server: String,
+    pub(super) admin: Arc<Pool>,
+    pub(super) server: String,
     /// The schema, and the role.
-    name: String,
+    pub(super) name: String,
     /// Whether the login may do anything.
     is_superuser: bool,
 }
 
 impl Database {
-    async fn open(test: &str) -> Option<Self> {
+    pub(super) async fn open(test: &str) -> Option<Self> {
         let server = std::env::var("AM_TEST_POSTGRESQL").ok()?;
         let name = format!("am_left_{test}_{}", std::process::id());
         let admin = Self::pool_of(&server, 1);
@@ -47,33 +47,33 @@ impl Database {
         Some(database)
     }
 
-    fn pool_of(server: &str, connections: usize) -> Arc<Pool> {
+    pub(super) fn pool_of(server: &str, connections: usize) -> Arc<Pool> {
         Pools::new(Duration::from_secs(600)).get(server, "postgres", connections).expect("a connection string")
     }
 
-    fn pool(&self, connections: usize) -> Arc<Pool> {
+    pub(super) fn pool(&self, connections: usize) -> Arc<Pool> {
         Self::pool_of(&self.server, connections)
     }
 
     /// A text with the name of the schema and the role in the place of each `{}`.
-    fn text(&self, text: &str) -> String {
+    pub(super) fn text(&self, text: &str) -> String {
         text.replace("{}", &self.name)
     }
 
-    async fn run(&self, statement: &str) {
+    pub(super) async fn run(&self, statement: &str) {
         let statement = self.text(statement);
         let ran = rows(&self.admin, &statement, &[], false).await;
         ran.unwrap_or_else(|thrown| panic!("{statement} : {thrown:?}"));
     }
 
-    async fn clear(&self) {
+    pub(super) async fn clear(&self) {
         self.run("DROP SCHEMA IF EXISTS {} CASCADE").await;
         self.run("DROP ROLE IF EXISTS {}").await;
     }
 }
 
 /// The first value a statement gives, else the message of the error.
-fn said(ran: Outcome<Rows>) -> String {
+pub(super) fn said(ran: Outcome<Rows>) -> String {
     match ran {
         Ok(rows) => rows.rows.into_iter().next().and_then(|row| row.into_iter().next()).flatten().unwrap_or_default(),
         Err(Thrown::Exception(exception)) => format!("refused : {}", exception.message),
@@ -81,29 +81,33 @@ fn said(ran: Outcome<Rows>) -> String {
     }
 }
 
-/// Runs a statement `sender` wrote, as [`PostgreSql::run_plain`] does.
-async fn ask(pool: &Pool, sender: Option<Sender>, sql: &str, values: &[Bson]) -> String {
-    let sets = named_in(sql, values);
-    let theirs = Theirs { sender, sets: sets.as_ref() };
-    said(rows_of_values(pool, sql, values, reads_only(&Bson::String(sql.to_owned())), theirs).await)
+fn of(sender: Option<Sender>) -> Theirs<'static> {
+    Theirs { inside: Inside { sender, made_of: None }, sender, written: None }
+}
+
+/// Runs a statement `sender` wrote.
+pub(super) async fn ask(pool: &Arc<Pool>, sender: Option<Sender>, sql: &str, values: &[Bson]) -> String {
+    let inside = Inside { sender, made_of: None };
+    let is_read = reads_only(&Bson::String(sql.to_owned()));
+    said(rows_of_a_text(Arc::clone(pool), inside, None, (sql, values), is_read).await)
 }
 
 /// The same for one which is not refused.
-async fn run(pool: &Pool, sender: Option<Sender>, sql: &str) {
+pub(super) async fn run(pool: &Arc<Pool>, sender: Option<Sender>, sql: &str) {
     let said = ask(pool, sender, sql, &[]).await;
     assert!(!said.starts_with("refused"), "{sql} : {said}");
 }
 
 /// The same as the role of a caller.
-async fn ask_as(pool: &Arc<Pool>, sender: Option<Sender>, role: &str, sql: &str) -> String {
-    let sets = named_in(sql, &[]);
+pub(super) async fn ask_as(pool: &Arc<Pool>, sender: Option<Sender>, role: &str, sql: &str) -> String {
     let caller = Caller { role: role.to_owned(), claims: "{}".to_owned() };
-    said(as_caller(Arc::clone(pool), &caller, sql, &[], Theirs { sender, sets: sets.as_ref() }).await)
+    let inside = Inside { sender, made_of: None };
+    said(rows_of_a_text(Arc::clone(pool), inside, Some(&caller), (sql, &[]), false).await)
 }
 
 /// What API Maker answers with a statement it makes for `sender`, and with one of its own.
-async fn made_for(pool: &Pool, sender: Option<Sender>, sql: &str) -> String {
-    said(rows_of_values(pool, sql, &[], true, Theirs { sender, sets: None }).await)
+pub(super) async fn made_for(pool: &Arc<Pool>, sender: Option<Sender>, sql: &str) -> String {
+    said(rows_of_values(pool, sql, &[], true, of(sender)).await)
 }
 
 /// A role a request takes is the one of its own statements. Nobody else runs with its rights, nor does API Maker.
@@ -235,16 +239,19 @@ async fn on_a_server_the_end_of_a_transaction_brings_nobody_the_settings_of_some
         (&takes, USER, "", "COMMIT"),
     ] {
         let what = format!("{sets}, {end}");
-        let pool = database.pool(1);
+        let pool = database.pool(2);
         let own = if own.is_empty() { ask(&pool, None, asks, &[]).await } else { own.to_owned() };
-        // Somebody else finds the connection in the transaction, and one ends it.
-        for ends in [FIRST, SECOND, None] {
+        // Nobody else is in the transaction, nor can they end it.
+        for ends in [None, SECOND, FIRST] {
             run(&pool, FIRST, sets).await;
             run(&pool, FIRST, "BEGIN").await;
             run(&pool, FIRST, "RESET ALL; RESET ROLE").await;
             assert_eq!(ask(&pool, SECOND, asks, &[]).await, own, "{what}, {ends:?}");
             assert_eq!(ask(&pool, None, asks, &[]).await, own, "{what}, {ends:?}");
             run(&pool, ends, end).await;
+            let is = if ends == FIRST && end == "ROLLBACK" { database.name.as_str() } else { own.as_str() };
+            assert_eq!(ask(&pool, FIRST, asks, &[]).await, is, "{what}, {ends:?} : whoever opened it");
+            run(&pool, FIRST, end).await;
             for other in [SECOND, None, SECOND] {
                 assert_eq!(ask(&pool, other, asks, &[]).await, own, "{what}, {ends:?} : afterwards");
             }
@@ -259,14 +266,20 @@ async fn on_a_server_the_end_of_a_transaction_brings_nobody_the_settings_of_some
         assert_eq!(ask(&pool, third, asks, &[]).await, is, "{what}");
         assert_eq!(ask(&pool, SECOND, asks, &[]).await, own, "{what}");
     }
-    // One which failed refuses everything : whoever has other settings gets another connection.
-    let pool = database.pool(1);
+    // One which failed refuses everything to whoever opened it until they end it, and nothing to others.
+    let refused = "refused : current transaction is aborted, commands ignored until end of transaction block";
+    let pool = database.pool(2);
     run(&pool, FIRST, &format!("{goes}; COMMIT; BEGIN")).await;
     assert_eq!(ask(&pool, FIRST, "SELECT 1 / 0", &[]).await, "refused : division by zero");
     assert_eq!(ask(&pool, SECOND, PATH, &[]).await, "public");
+    assert_eq!(ask(&pool, FIRST, PATH, &[]).await, refused);
+    run(&pool, FIRST, "ROLLBACK").await;
     assert_eq!(ask(&pool, FIRST, PATH, &[]).await, database.name);
     assert_eq!(ask(&pool, FIRST, &format!("{takes}; BEGIN; SELECT 1 / 0"), &[]).await, "refused : division by zero");
     assert_eq!(ask(&pool, SECOND, PATH, &[]).await, "public");
+    assert_eq!(ask(&pool, FIRST, USER, &[]).await, refused);
+    run(&pool, FIRST, "ROLLBACK").await;
+    assert_eq!(ask(&pool, FIRST, PATH, &[]).await, database.name);
     // Also once the server is known to give settings back, which goes with the next statement then : one which writes is sent
     // once only.
     run(&pool, FIRST, &goes).await;
@@ -393,7 +406,7 @@ async fn on_a_server_the_statements_of_api_maker_run_with_none_of_the_settings()
     let typed = "SELECT current_schema() || ($1::jsonb ->> 'a')";
     let value = [Bson::Document(doc! { "a": 1 })];
     for (sender, expected) in [(None, "public1".to_owned()), (FIRST, database.text("{}1"))] {
-        let found = rows_of_values(&pool, typed, &value, true, Theirs { sender, sets: None }).await;
+        let found = rows_of_values(&pool, typed, &value, true, of(sender)).await;
         assert_eq!(said(found), expected);
     }
     leaves().await;
@@ -408,8 +421,8 @@ async fn on_a_server_the_statements_of_api_maker_run_with_none_of_the_settings()
 }
 
 /// The first value of the rows of a statement made for `sender` which come as they arrive.
-async fn streamed(pool: &Arc<Pool>, sender: Option<Sender>, sql: &str) -> String {
-    let made = stream(Arc::clone(pool), sql.to_owned(), Vec::new(), None, sender, local_to_utc).await;
+pub(super) async fn streamed(pool: &Arc<Pool>, sender: Option<Sender>, sql: &str) -> String {
+    let made = stream(Arc::clone(pool), sql.to_owned(), Vec::new(), None, of(sender), local_to_utc).await;
     let mut bunches = made.expect("a connection");
     let rows = bunches.next().await.expect("rows");
     // (Its connection is back once the last bunch was read.)
@@ -421,11 +434,11 @@ async fn streamed(pool: &Arc<Pool>, sender: Option<Sender>, sql: &str) -> String
 }
 
 /// A server between the clients and the one of the tests. It counts the round trips of a connection : the times a client sends
-/// after the server answered. `other` : once that is so, it puts one text in the place of another one, as long, so the server
-/// does not know it.
-async fn counted(
+/// after the server answered. `others` : once that is so, it puts texts in the place of other ones, each as long, so the server
+/// does not know them.
+pub(super) async fn counted(
     server: &str,
-    other: Option<([&'static str; 2], Arc<AtomicBool>)>,
+    others: Option<(&'static [[&'static str; 2]], Arc<AtomicBool>)>,
 ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
     let target = Target::parse(server).expect("a connection string");
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
@@ -435,7 +448,7 @@ async fn counted(
     let address = (target.host.clone(), target.port);
     tokio::spawn(async move {
         while let Ok((mut client, _)) = listener.accept().await {
-            let (address, trips, other) = (address.clone(), Arc::clone(&there), other.clone());
+            let (address, trips, others) = (address.clone(), Arc::clone(&there), others.clone());
             tokio::spawn(async move {
                 let Ok(mut server) = TcpStream::connect(address).await else { return };
                 let (mut asks, mut answers) = ([0_u8; 8192], [0_u8; 8192]);
@@ -447,11 +460,15 @@ async fn counted(
                             if std::mem::take(&mut was_answered) {
                                 trips.fetch_add(1, Ordering::SeqCst);
                             }
-                            if let Some(([known, unknown], is_so)) = &other
+                            if let Some((others, is_so)) = &others
                                 && is_so.load(Ordering::SeqCst)
-                                && let Some(at) = asks[..read].windows(known.len()).position(|it| it == known.as_bytes())
                             {
-                                asks[at..at + known.len()].copy_from_slice(unknown.as_bytes());
+                                for [known, unknown] in *others {
+                                    let known = known.as_bytes();
+                                    if let Some(at) = asks[..read].windows(known.len()).position(|it| it == known) {
+                                        asks[at..at + known.len()].copy_from_slice(unknown.as_bytes());
+                                    }
+                                }
                             }
                             if server.write_all(&asks[..read]).await.is_err() { return }
                         }
@@ -504,13 +521,13 @@ async fn on_a_server_which_knows_less_the_statements_run_all_the_same() {
     let Some(database) = Database::open("less").await else { return };
     let goes = database.text("SET search_path TO {}");
     let now = || Arc::new(AtomicBool::new(true));
-    let knows_no_list = Some((["json_array_elements_text", "json_array_elements_none"], now()));
+    let knows_no_list = Some((&[["json_array_elements_text", "json_array_elements_none"]][..], now()));
     let (through, _) = counted(&database.server, knows_no_list).await;
     let pool = Database::pool_of(&through, 1);
     run(&pool, FIRST, &goes).await;
     assert_eq!(ask(&pool, FIRST, PATH, &[]).await, database.name);
 
-    let resets_none = |now: Arc<AtomicBool>| Some((["RESET ROLE", "RESET NONE"], now));
+    let resets_none = |now: Arc<AtomicBool>| Some((&[["RESET ROLE", "RESET NONE"]][..], now));
     let (through, _) = counted(&database.server, resets_none(now())).await;
     let pool = Database::pool_of(&through, 1);
     let writes = database.text("INSERT INTO {}.here VALUES ('new') RETURNING name");

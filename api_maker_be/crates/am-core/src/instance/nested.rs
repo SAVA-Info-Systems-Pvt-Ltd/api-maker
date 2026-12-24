@@ -19,7 +19,7 @@ use super::{context, deep, path, schema};
 use crate::app::App;
 use crate::consts::{InstanceApi, InstanceApiKind, header, path as api_path, status};
 use crate::error::{Outcome, ResponseError, Thrown};
-use crate::request::{AmData, ApiRequest, Internals};
+use crate::request::{AmData, ApiRequest, Common, Internals};
 use crate::saving::{Operation, SavedRows, Transaction, Transactions, VirtualRow};
 
 /// What a row of another table is saved for : the request, and what the request did so far.
@@ -175,7 +175,7 @@ pub(super) fn save_or_update<'a>(
         let named =
             |name: &str| property.and_then(|property| property.get(name)).filter(|value| is_truthy(value)).map(to_text);
         let (instance, database, collection) = table_of(am, property);
-        let api_path = am.common.base_param("apiPath").to_owned();
+        let api_path = am.common.api_path().to_owned();
         let found = context::schema(app, &api_path, &instance, &database, &collection).await?;
         let key = named("column").or_else(|| found.as_deref().and_then(schema::primary_key));
         let target = Target { api_path, instance, database, collection, with_schema: found.is_some(), key };
@@ -201,8 +201,9 @@ pub(super) fn save_or_update<'a>(
         // The row is looked for and saved as the caller of the request would do it with the APIs of its table : for an
         // outside caller through the hooks of the table, so a row the caller may not read is not found (and its key
         // can not be inserted twice), nor changed. For code and for API Maker itself, as their own, without the hooks.
-        let inside = Internals { saved: saving.saved.cloned(), ..Internals::of_rows_for(&saving.am.common.internals) }
-            .within(&saving.am.common.internals);
+        let common = &saving.am.common;
+        let inside = Internals { saved: saving.saved.cloned(), ..Internals::of_rows_for(&common.internals) };
+        let inside = common.within(inside);
 
         // A row which carries its key is changed when it is there, and inserted with that key when it is not.
         let mut before: Option<Document> = None;
@@ -370,7 +371,7 @@ fn without(mut data: Bson, added: &[String]) -> Bson {
 /// Takes back what a request saved and changed (`revertTransactions`) : the rows which were changed get the
 /// columns they had, then the rows which were inserted are removed, the last one first. Gives what went wrong
 /// on the way, in the words of a revert which failed.
-pub(super) async fn revert(app: &Arc<App>, transactions: &Transactions) -> Vec<ResponseError> {
+pub(super) async fn revert(app: &Arc<App>, am: &Common, transactions: &Transactions) -> Vec<ResponseError> {
     let all = transactions.all();
     let done =
         |operation: Operation| all.iter().filter(move |done| done.operation == operation && done.virtual_row.is_none());
@@ -381,7 +382,7 @@ pub(super) async fn revert(app: &Arc<App>, transactions: &Transactions) -> Vec<R
             format!("/update-by-id/{}/{}", changed.params.get_str("id").unwrap_or_default(), changed.primary_key);
         let internals = Internals { is_internal_api_call: true, skip_hook_execution: true, ..Internals::default() };
         let kind = InstanceApiKind::UpdateById;
-        failed.extend(taken_back(app, changed, "PUT", &tail, kind, Bson::Document(before), internals).await);
+        failed.extend(taken_back(app, am, changed, ("PUT", &tail, kind), Bson::Document(before), internals).await);
     }
     // The inserted rows go, the last one first. A row another one still refers to (a foreign key) can not go
     // before it : such rows are tried again once the others went, as long as a round removes something.
@@ -399,7 +400,7 @@ pub(super) async fn revert(app: &Arc<App>, transactions: &Transactions) -> Vec<R
                 ..Internals::default()
             };
             let kind = InstanceApiKind::DeleteById;
-            let answered = taken_back(app, inserted, "DELETE", &tail, kind, Bson::Undefined, internals).await;
+            let answered = taken_back(app, am, inserted, ("DELETE", &tail, kind), Bson::Undefined, internals).await;
             if !answered.is_empty() {
                 left.push(*inserted);
                 errors.extend(answered);
@@ -422,10 +423,9 @@ pub(super) async fn revert(app: &Arc<App>, transactions: &Transactions) -> Vec<R
 /// One call which takes back what was done to a row. Gives the errors it answered.
 async fn taken_back(
     app: &Arc<App>,
+    am: &Common,
     done: &Transaction,
-    method: &str,
-    tail: &str,
-    kind: InstanceApiKind,
+    (method, tail, kind): (&str, &str, InstanceApiKind),
     body: Bson,
     internals: Internals,
 ) -> Vec<ResponseError> {
@@ -447,6 +447,8 @@ async fn taken_back(
         }),
         None => internals,
     };
+    // (What was written in the transaction a hook of the request opened is there in it only.)
+    let internals = am.of_its_sender(internals);
     let mut params = done.params.clone();
     // A row goes back to what it was, whatever its version is by now. (api_maker_be checks the version here when
     // the request did : the row it changed is then left changed, with "Revert operation failed.".)
@@ -642,7 +644,7 @@ async fn linkers(saving: &Saving<'_>, field: &str, property: &Document) -> Outco
         return Ok((by, to));
     }
     let (instance, database, collection) = table_of(am, Some(property));
-    let api_path = am.common.base_param("apiPath");
+    let api_path = am.common.api_path();
     let rows = match source {
         Some(_) => context::schema(app, api_path, &instance, &database, &collection).await?,
         None => None,

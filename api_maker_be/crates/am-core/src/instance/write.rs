@@ -217,7 +217,7 @@ async fn taken_back(app: &Arc<App>, am: &AmData, transactions: &Transactions, th
     if am.common.internals.is_internal_api_call || transactions.is_empty() {
         return thrown;
     }
-    let failed = nested::revert(app, transactions).await;
+    let failed = nested::revert(app, &am.common, transactions).await;
     match thrown {
         Thrown::Errors(mut errors) => {
             errors.extend(failed);
@@ -1881,8 +1881,8 @@ async fn next_number(
         let mut headers = headers.clone();
         headers.insert(header::GET_ENCRYPTED_DATA, Bson::Undefined);
         headers.insert(header::ENCRYPTED_PAYLOAD, Bson::Undefined);
-        let internals = Internals { is_internal_api_call: true, skip_hook_execution: true, ..Internals::default() }
-            .within(&am.common.internals);
+        let internals = Internals { is_internal_api_call: true, skip_hook_execution: true, ..Internals::default() };
+        let internals = am.common.within(internals);
         match deep::query(app, headers, asked, &own_table(am), am.schema.is_some(), internals).await {
             Ok(rows) => {
                 let highest = rows.first().and_then(Bson::as_document).and_then(|row| row.get(&column));
@@ -1952,15 +1952,15 @@ async fn rows_with(
     let mut headers = headers.clone();
     headers.insert(header::GET_ENCRYPTED_DATA, Bson::Undefined);
     headers.insert(header::ENCRYPTED_PAYLOAD, Bson::Undefined);
-    let internals = Internals { is_internal_api_call: true, skip_hook_execution: true, ..Internals::default() }
-        .within(&am.common.internals);
+    let internals = Internals { is_internal_api_call: true, skip_hook_execution: true, ..Internals::default() };
+    let internals = am.common.within(internals);
     deep::query(app, headers, asked, &own_table(am), am.schema.is_some(), internals).await
 }
 
 /// The table of a request, as the target of a query made inside the process.
 fn own_table(am: &AmData) -> Target {
     Target {
-        api_path: am.common.base_param("apiPath").to_owned(),
+        api_path: am.common.api_path().to_owned(),
         instance: am.common.base_param("instanceName").to_owned(),
         database: am.common.base_param("dbEnvironment").to_owned(),
         collection: am.common.base_param("collection").to_owned(),
@@ -2578,13 +2578,12 @@ async fn rows_to_remove(
     let mut headers = request.headers.clone();
     headers.insert(header::GET_ENCRYPTED_DATA, Bson::Undefined);
     headers.insert(header::ENCRYPTED_PAYLOAD, Bson::Undefined);
-    let internals = Internals {
+    let internals = am.common.within(Internals {
         is_internal_api_call: true,
         skip_hook_execution: true,
         skip_api_access_check: am.common.internals.skip_api_access_check,
         ..Internals::default()
-    }
-    .within(&am.common.internals);
+    });
     deep::query(app, headers, asked, &own_table(am), am.schema.is_some(), internals).await
 }
 

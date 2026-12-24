@@ -20,7 +20,7 @@ use am_supabase::rest::{Act, Media, Query, Return, parse};
 use super::kept_answers::{self, Watch};
 use super::keys::Caller;
 use super::{Asked, Context, Reply};
-use crate::engine::postgres::{Failed, Rows, Transaction};
+use crate::engine::postgres::{Failed, Rows, Transaction, knows_functions};
 
 /// The `BEGIN` of a read.
 const READ_ONLY: &str = "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY";
@@ -394,6 +394,8 @@ async fn run<'a>(
         kept_answers::watch(context, allowed.pre_request.as_deref().into_iter().chain(looked_at).collect()).await
     };
     let pool = context.pool()?;
+    // (A function of the project can leave a setting on its connection, which nobody else finds there.)
+    knows_functions(&pool).await.map_err(|thrown| connection_error(&thrown))?;
     let mut transaction = Transaction::open(pool, if read_only { READ_ONLY } else { READ_WRITE })
         .await
         .map_err(|thrown| connection_error(&thrown))?;

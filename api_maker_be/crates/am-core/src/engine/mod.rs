@@ -29,13 +29,16 @@
 
 pub mod catalog;
 pub mod columns;
+mod held;
 pub mod index_condition;
 pub mod indexes;
 pub mod mongo;
 pub mod mysql;
 mod mysql_places;
+mod pg_functions;
 mod pg_settings;
 mod pg_statements;
+mod pg_things;
 mod pg_tls;
 mod places;
 #[cfg(test)]
@@ -51,6 +54,7 @@ pub mod sql;
 mod table_edits;
 #[cfg(test)]
 pub(crate) mod test_servers;
+mod things;
 #[cfg(test)]
 mod types_live;
 
@@ -67,7 +71,8 @@ use crate::app::App;
 use crate::error::{Exception, Outcome, ResponseError, Thrown};
 use crate::request::{AmData, Common};
 
-pub(crate) use places::is_away;
+pub(crate) use held::anybody as anybody_in_a_transaction;
+pub(crate) use places::{is_anybody_away, is_away};
 
 /// A kind of database.
 pub trait Engine: std::fmt::Debug + Send + Sync + 'static {
@@ -114,6 +119,22 @@ pub trait Engine: std::fmt::Debug + Send + Sync + 'static {
     /// PostgreSQL : a view, or a policy of a table, can ask for it). What API Maker asks the other databases names its tables
     /// in full, and reads the same wherever its connection is.
     fn settings_tell_the_rows(&self) -> bool {
+        false
+    }
+
+    /// Whether the sender of the statements of a request is in a transaction they opened themselves (`BEGIN` of `executeQuery`),
+    /// in this database : what they wrote is there for nobody else yet. (Asked only when somebody is in one.)
+    fn is_in_a_transaction<'a>(&'a self, _app: &'a App, _am: &'a AmData, _database: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(std::future::ready(false))
+    }
+
+    /// The request with this number ([`Sender::request`](crate::request::Sender::request)) was answered, and nothing of it runs
+    /// any more : a transaction its code left open is rolled back.
+    fn request_is_over(&self, _request: u64) {}
+
+    /// Code of the request with this number ended, in a process which may not hear when the request is over : a transaction it
+    /// left open waits a while for more of it. Gives whether there is one.
+    fn request_can_be_over(&self, _request: u64) -> bool {
         false
     }
 
@@ -332,6 +353,20 @@ impl Engines {
         self.by_name.values().filter_map(Slot::loaded).for_each(|engine| engine.retire());
     }
 
+    /// See [`Engine::request_is_over`].
+    pub(crate) fn request_is_over(&self, request: u64) {
+        if held::anybody() {
+            self.by_name.values().filter_map(Slot::loaded).for_each(|engine| engine.request_is_over(request));
+        }
+    }
+
+    /// See [`Engine::request_can_be_over`].
+    pub(crate) fn request_can_be_over(&self, request: u64) -> bool {
+        // (Every one of them is told.)
+        let engines = self.by_name.values().filter_map(Slot::loaded);
+        held::anybody() && engines.filter(|engine| engine.request_can_be_over(request)).count() != 0
+    }
+
     /// See [`Engine::sweep`], for every driver which is loaded.
     pub fn sweep(&self, unused: Duration) {
         self.by_name.values().filter_map(Slot::loaded).for_each(|engine| engine.sweep(unused));
@@ -419,7 +454,22 @@ impl Used {
 /// The seconds since the process first asked.
 fn seconds_of_the_process() -> u64 {
     static START: OnceLock<std::time::Instant> = OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_secs()
+    let seconds = START.get_or_init(std::time::Instant::now).elapsed().as_secs();
+    #[cfg(test)]
+    let seconds = seconds + AHEAD.get();
+    seconds
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many seconds the clock of a test is ahead, on its thread.
+    static AHEAD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// So many seconds pass at once, for a test which runs on one thread.
+#[cfg(test)]
+fn tests_let_pass(seconds: u64) {
+    AHEAD.set(AHEAD.get() + seconds);
 }
 
 /// The kinds of database whose driver this process loaded, sorted.

@@ -63,7 +63,7 @@ impl Shop {
     }
 
     /// The token a person of the admin panel has once it signed in : the person of this account (`apiPath`).
-    async fn token_of(&self, api_path: &str) -> String {
+    pub(super) async fn token_of(&self, api_path: &str) -> String {
         let person = self.app.find_one(collection::USERS, doc! { "apiPath": api_path }).await;
         let person = person.expect("read").expect("a person");
         crate::sites::users::person_token(&self.app, &person).await.expect("a token")
@@ -76,7 +76,7 @@ async fn shop(name: &str, port: &str) -> Option<Shop> {
 }
 
 /// [`shop`] with more settings of the server.
-async fn shop_with(name: &str, port: &str, more: &[(&str, &str)]) -> Option<Shop> {
+pub(super) async fn shop_with(name: &str, port: &str, more: &[(&str, &str)]) -> Option<Shop> {
     if !crate::testing::has_node() {
         return None;
     }
@@ -240,7 +240,7 @@ async fn code_which_is_only_tried_answers_the_one_who_tries_it() {
         let hash = crate::code::hash_code(&code);
         let mut kept = doc! { "code": code, "a": "CUSTOM_APIS", "n": false };
         kept.extend(more);
-        let key = crate::sites::test_tokens::testing_code_key(&hash);
+        let key = crate::sites::test_tokens::testing_code_key("shop", &hash);
         assert!(crate::kv::set(&shop.app, &key, &am_value::json::document_to_string(&kept), 60).await);
         let named = doc! { "hash": hash, "apiId": "any", "apiCategory": "CUSTOM_APIS" };
         shop.asked_with("/tried", doc! { header::CODE_HASH: am_value::json::document_to_string(&named) }).await
@@ -268,7 +268,7 @@ async fn code_which_is_only_tried_answers_the_one_who_tries_it() {
     close(shop, PORT).await;
 }
 
-async fn close(shop: Shop, port: &str) {
+pub(super) async fn close(shop: Shop, port: &str) {
     shop.app.sandboxes.shutdown().await;
     shop.close().await;
     for folder in [format!("sandboxes-{port}"), format!("server-{port}")] {

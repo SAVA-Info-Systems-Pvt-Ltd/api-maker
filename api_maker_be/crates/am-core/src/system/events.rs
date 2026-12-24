@@ -18,7 +18,7 @@ use crate::app::{App, collection};
 use crate::code::{self, CodeToRun, Exchange, hash_code};
 use crate::consts::{header, status};
 use crate::error::{Outcome, ResponseError, Thrown};
-use crate::request::{ApiRequest, Common};
+use crate::request::{ApiRequest, Common, Sender};
 
 /// The category the code of a listener runs as (`EAPICategory.EVENTS`).
 const CATEGORY: &str = "EVENTS";
@@ -302,6 +302,9 @@ pub struct Trigger {
     params: Document,
     auth: Document,
     info: Option<Document>,
+    /// The listeners are one sender, and not the request : it can still go on when code called the API, in a transaction which
+    /// is not theirs.
+    number: u64,
 }
 
 impl Trigger {
@@ -319,6 +322,7 @@ impl Trigger {
             params: am.base_params.clone(),
             auth: am.auth.clone(),
             info,
+            number: Sender::number_of_a_run(),
         }))
     }
 
@@ -331,6 +335,7 @@ impl Trigger {
             for event in &self.events {
                 self.emit(&app, event, &answer).await;
             }
+            app.request_is_over(self.number);
         });
     }
 
@@ -353,7 +358,7 @@ impl Trigger {
             as_is: false,
             for_answers: None,
             made_of: None,
-            for_request: None,
+            for_request: Some(self.number),
         };
         let mut body = Document::new();
         body.insert("name", event.get("name").cloned().unwrap_or(Bson::Undefined));

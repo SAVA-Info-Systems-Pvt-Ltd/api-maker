@@ -696,6 +696,15 @@ fn add(app: &Arc<App>, scheduler: Document, version: u64) {
     }
 }
 
+/// One moment of a scheduler of a test, which has no clock.
+#[cfg(test)]
+pub(crate) async fn fire_now(app: &Arc<App>, scheduler: Document) {
+    let id = scheduler.get("_id").map(to_text).unwrap_or_default();
+    add(app, scheduler, 0);
+    fire(app, &id, "* * * * *", None, now_millis()).await;
+    app.schedulers.started.lock().remove(&id);
+}
+
 /// One moment of a scheduler, on the clock of one of its intervals (`moment` : the time it was for) : one run, or one
 /// run in each runner of the sandbox of its language ([`RunOn`]).
 async fn fire(app: &Arc<App>, id: &str, expression: &str, zone: Option<Bson>, moment: i64) {
@@ -862,6 +871,7 @@ impl Fired<'_> {
         let mut exchange =
             Exchange { req, res: Document::new(), waited_ms: 0, as_is: false, quiet: false, ..Exchange::default() };
         let category = ApiCategory::Schedulers.name();
+        app.cycles.hold(&request_id);
         let ran = match runner {
             Some(runner) => {
                 crate::code::run_in_fresh(app, category, user, code, &mut exchange, self.timeout_ms, runner).await
@@ -875,6 +885,7 @@ impl Fired<'_> {
         let mut finished = run_info.clone();
         finished.insert("durationMS", duration);
         app.cycles.release(&request_id);
+        app.request_is_over(crate::request::Sender::number_of(&request_id));
         if let Err(thrown) = ran {
             finished.insert("success", false);
             finished.insert("errorMessage", error_message(&thrown));

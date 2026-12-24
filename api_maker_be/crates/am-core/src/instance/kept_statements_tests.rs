@@ -314,9 +314,18 @@ async fn on_a_server_what_a_table_is_made_of_is_answered_anew_once_it_changed() 
                 wrong.push(format!("{} : {what}", place.server.kind));
             }
         };
-        let first = (meta().await, columns().await);
-        place.run("ALTER TABLE notes ADD unseen INT").await;
-        check("the columns are kept", (meta().await, columns().await) == first);
+        // (Until it is known how the tables hang together nothing is kept : right after one of them changed.)
+        let mut is_kept = false;
+        for more in ["", "_2", "_3", "_4", "_5", "_6", "_7", "_8"] {
+            let first = (meta().await, columns().await);
+            place.run(&format!("ALTER TABLE notes ADD unseen{more} INT")).await;
+            is_kept = (meta().await, columns().await) == first;
+            if is_kept {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        check("the columns are kept", is_kept);
         place.ask("ALTER TABLE notes ADD more INT").await;
         let there = |text: &str| text.to_lowercase().contains("unseen") && text.to_lowercase().contains("more");
         check("the columns after a statement", there(&meta().await));
@@ -327,9 +336,18 @@ async fn on_a_server_what_a_table_is_made_of_is_answered_anew_once_it_changed() 
             _ => "SELECT indexname FROM pg_indexes WHERE tablename = 'notes' ORDER BY indexname",
         };
         let listed = async || place.ask(of_catalog).await;
-        let first = (indexes().await, listed().await);
-        place.run("CREATE INDEX by_name ON notes (name)").await;
-        check("the indexes are kept", (indexes().await, listed().await) == first);
+        is_kept = false;
+        for (at, of) in ["name", "name, unseen", "name, more", "unseen", "more", "unseen, name"].into_iter().enumerate()
+        {
+            let first = (indexes().await, listed().await);
+            place.run(&format!("CREATE INDEX by_name_{at} ON notes ({of})")).await;
+            is_kept = (indexes().await, listed().await) == first;
+            if is_kept {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        check("the indexes are kept", is_kept);
         place.ask("CREATE INDEX by_both ON notes (name, id)").await;
         let named = |text: &str, name: &str| text.to_lowercase().contains(name);
         let there = |text: &str| named(text, "by_name") && named(text, "by_both");

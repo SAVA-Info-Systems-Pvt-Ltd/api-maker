@@ -43,6 +43,8 @@ mod kept_statements_tests;
 #[cfg(test)]
 mod kept_trips_tests;
 mod nested;
+#[cfg(test)]
+mod open_transactions_tests;
 pub(crate) mod outside_tokens;
 pub mod path;
 pub(crate) mod pipeline;
@@ -61,9 +63,15 @@ mod stream_live_tests;
 pub mod to_row;
 pub mod to_schema;
 #[cfg(test)]
+mod what_is_left_tests;
+#[cfg(test)]
 mod where_statements_run_tests;
 #[cfg(test)]
 mod who_sends_tests;
+#[cfg(test)]
+mod whose_panel_tests;
+#[cfg(test)]
+mod whose_transaction_tests;
 pub mod write;
 pub(crate) mod written;
 
@@ -75,7 +83,6 @@ use futures_util::future::BoxFuture;
 use crate::app::App;
 use crate::cache::Kept;
 use crate::consts::{InstanceApi, InstanceApiKind, header};
-use crate::cycle;
 use crate::error::{Outcome, Thrown};
 use crate::request::{AmData, ApiRequest};
 use crate::response::{self, Answer, ByCode, Envelope, Failed, Form, Slot};
@@ -774,7 +781,7 @@ pub async fn stream_from_code(
 /// Rows as they arrive are an answer for a caller outside : nothing inside asks for them.
 fn not_inside(app: &App, started: &stream::Started) -> Thrown {
     leave_cycle(app, &started.am);
-    app.cycles.release(&started.request.cycle_id());
+    app.release(&started.request);
     Thrown::NotDone("rows as they arrive, for a call from inside")
 }
 
@@ -880,7 +887,7 @@ fn run(app: &Arc<App>, mut request: ApiRequest, kind: InstanceApi, to: To) -> Bo
                 }
             }
         };
-        app.cycles.release(&request.cycle_id());
+        app.release(&request);
         ran
     })
 }
@@ -922,14 +929,7 @@ pub(crate) fn refuse_invalid_headers(request: &ApiRequest) -> Option<Done> {
 
 /// The call is over : the API can be called again by the same request.
 fn leave_cycle(app: &App, am: &AmData) {
-    let key = cycle::instance_api_key(
-        am.common.base_param("apiPath"),
-        am.common.base_param("instanceName"),
-        am.common.base_param("dbEnvironment"),
-        am.common.base_param("collection"),
-        &am.common.api.id,
-    );
-    app.cycles.leave(&am.common.cycle_id(), &key);
+    app.cycles.leave(&am.common.cycle_id(), &am.common.code.tracked);
 }
 
 /// Makes the envelope of an API and does what follows every call (`apiCallEndCommon`).

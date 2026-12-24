@@ -41,7 +41,8 @@ pub struct Sys {
     category: String,
     /// The path of the account of the code.
     admin_path: String,
-    /// `g.req.params`, `g.req.headers` and `g.req.requestId` as they were when the code started.
+    /// `g.req.params`, `g.req.headers` and `g.req.requestId` as they were when the code started. (`apiPath` is the path of the
+    /// account of the code.)
     params: Document,
     headers: Document,
     request_id: Option<String>,
@@ -209,11 +210,16 @@ impl Sys {
     #[must_use]
     pub fn new(app: Arc<App>, category: &str, admin_path: &str, req: &Document) -> Self {
         let part = |name: &str| req.get_document(name).ok().cloned().unwrap_or_default();
+        let mut params = part("params");
+        // The calls of code go to its own account. What code wrote there (a hook which ran before it, too) names no other one.
+        if !admin_path.is_empty() && params.contains_key("apiPath") {
+            params.insert("apiPath", admin_path);
+        }
         Self {
             app,
             category: category.to_owned(),
             admin_path: admin_path.to_owned(),
-            params: part("params"),
+            params,
             headers: part("headers"),
             executed_events: req.get("executedEvents").cloned().unwrap_or(Bson::Undefined),
             request_id: req.get("requestId").filter(|id| is_truthy(id)).map(to_text),
@@ -264,6 +270,25 @@ impl Sys {
     fn sender(&self) -> Sender {
         let number = || self.request_id.as_deref().map_or_else(Sender::number_of_a_run, Sender::number_of);
         Sender { request: *self.for_request.get_or_init(number), caller: self.caller }
+    }
+
+    /// The code whose calls these are ended, in the agent of its runner. Gives whether it left a transaction open, which waits
+    /// for the rest of its request ([`Self::request_is_over`]).
+    #[must_use]
+    pub fn leaves_open(&self) -> bool {
+        self.app.is_anything_open() && {
+            let number = self.sender().request;
+            // (Code which has no request is a whole by itself.)
+            if self.request_id.is_none() {
+                self.app.request_is_over(number);
+            }
+            self.app.engines.request_can_be_over(number)
+        }
+    }
+
+    /// The request is over which the code ran for.
+    pub fn request_is_over(&self) {
+        self.app.request_is_over(self.sender().request);
     }
 
     /// What the calls read so far, for who started the run of the code in another process ([`MadeOf::noted`]). `None` when
@@ -1192,6 +1217,10 @@ impl Calls for Sys {
         if let Some(made_of) = &self.made_of {
             made_of.note_elsewhere(noted);
         }
+    }
+
+    fn left_open_there(&self, run: u64, there: Arc<dyn There>) {
+        self.app.open_there.note(self.sender().request, run, there);
     }
 }
 

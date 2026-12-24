@@ -23,9 +23,12 @@ use crate::system::SystemApi;
 /// Asks which database a statement runs in.
 pub(super) const WHERE: &str = "SELECT name FROM here";
 
+/// How long a statement can take at the most.
+const LONG: Duration = Duration::from_secs(20);
+
 /// The runner of the code : its calls ask nothing of it.
 #[derive(Debug)]
-struct Runner;
+pub(super) struct Runner;
 
 impl There for Runner {
     fn runtime(&self) -> &str {
@@ -43,6 +46,8 @@ pub(super) struct Servers {
     pub(super) place: Place,
     pub(super) home: String,
     pub(super) two: String,
+    /// The database the statements are sent with : none, so it is the one of the connection string.
+    named: String,
 }
 
 /// Who sends a statement.
@@ -71,7 +76,7 @@ impl Servers {
         } else {
             (named.clone(), format!("{named}_two"))
         };
-        let servers = Self { place, home, two };
+        let servers = Self { place, home, two, named: String::new() };
         if is_postgresql {
             servers.place.run("CREATE SCHEMA two").await;
         }
@@ -79,6 +84,13 @@ impl Servers {
             servers.fill(database, name).await;
         }
         Some(servers)
+    }
+
+    /// The statements are sent with the name of the database, as the calls of the APIs of its tables are. (On PostgreSQL the ones
+    /// which name it have other connections than the ones which do not.)
+    pub(super) fn naming_it(mut self) -> Self {
+        self.named = self.place.server.database.clone();
+        self
     }
 
     /// The table of a database.
@@ -121,9 +133,15 @@ impl Servers {
         Sys::new(Arc::clone(&self.place.shop.app), "CUSTOM_APIS", "shop", &req)
     }
 
-    /// Runs a statement, and gives what it says : the text of its one value, else the error.
+    /// Runs a statement, and gives what it says : the text of its one value, else the error. One which waits for something for so
+    /// long that nothing is to be expected any more is given up.
     pub(super) async fn ask(&self, by: &By, instance: &str, statement: &str) -> String {
-        let body = doc! { "instance": instance, "database": "", "query": statement };
+        let said = tokio::time::timeout(LONG, self.said(by, instance, statement)).await;
+        said.unwrap_or_else(|_| "refused : it waits".to_owned())
+    }
+
+    async fn said(&self, by: &By, instance: &str, statement: &str) -> String {
+        let body = doc! { "instance": instance, "database": &self.named, "query": statement };
         let of_code = async |sys: &Sys| {
             let called = sys.call("system.executeQuery", vec![Bson::Document(body.clone())], Arc::new(Runner)).await;
             called.outcome.map_err(Bson::Array)
@@ -154,7 +172,8 @@ impl Servers {
                 let of = doc! { "user": self.place.shop.account, "name": instance };
                 let instance = Arc::new(stored.find_one(of).await.expect("read").expect("the instance"));
                 let (am, engine) = self.place.reach_by(&instance).await;
-                let ran = engine.plain(&self.place.shop.app, &am, "", &Bson::String(statement.to_owned())).await;
+                let ran =
+                    engine.plain(&self.place.shop.app, &am, &self.named, &Bson::String(statement.to_owned())).await;
                 ran.map_err(|thrown| Bson::String(format!("{thrown:?}")))
             }
         };
@@ -286,6 +305,32 @@ async fn on_a_server_a_caller_finds_a_connection_where_they_left_it() {
         servers.expect(&mut wrong, "the second goes", &second, ("one", &goes), "done").await;
         servers.expect(&mut wrong, "the first after the second went", &first, ("one", WHERE), "home").await;
         servers.expect(&mut wrong, "the second", &second, ("one", WHERE), "two").await;
+        servers.place.close().await;
+        wrong
+    })
+    .await;
+}
+
+/// All the pools are made anew when an instance is saved, or a table in the admin panel. A request which is on its way stays where
+/// it went, and everybody else at home.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn on_a_server_a_request_stays_where_it_went_when_the_pools_are_made_anew() {
+    on_every_server("anew", async |place| {
+        let mut wrong = Vec::new();
+        let Some(servers) = Servers::of(place, &EACH).await else { return wrong };
+        servers.instance("two", 2, true).await;
+        let made_anew = || servers.place.shop.app.engines.retire();
+        let (without_id, other) = (By::Run(Box::new(servers.code(None))), By::Request("anew-other"));
+        for (who, by) in [("a request", &By::Request("anew")), ("code without one", &without_id)] {
+            for (database, is) in [(&servers.two, "two"), (&servers.home, "home")] {
+                servers.expect(&mut wrong, who, by, ("two", &servers.goes_to(database)), "done").await;
+                for _ in 0..2 {
+                    made_anew();
+                    servers.expect(&mut wrong, "another one", &other, ("two", WHERE), "home").await;
+                    servers.expect(&mut wrong, who, by, ("two", WHERE), is).await;
+                }
+            }
+        }
         servers.place.close().await;
         wrong
     })

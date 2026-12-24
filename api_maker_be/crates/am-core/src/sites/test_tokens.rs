@@ -57,7 +57,8 @@ pub async fn handle(
     person: Option<&Document>,
 ) -> Result<Bson, Thrown> {
     if name == Name::CodeHash {
-        return code_hash(app, &request.body, request.secure).await;
+        let account = request.param("apiPath").unwrap_or_default();
+        return code_hash(app, account, &request.body, request.secure).await;
     }
     let jwt_secret = if name == Name::PrivateTokens { crate::instance::access::jwt_secret(app).await? } else { None };
     let data = match &request.body {
@@ -96,17 +97,27 @@ pub async fn handle(
 /// How long code to test is kept (`expireCodeHashAfterSeconds`).
 const CODE_KEPT_SECONDS: u64 = 5;
 
-/// The key code to test is kept under (`getRedisKeyForTestingCode`).
+/// The key code to test is kept under (`getRedisKeyForTestingCode`) : the one of the account (`apiPath`) whose panel tests it.
+/// It runs as code of that account, and of no other : who may keep code for one account runs none in another.
 #[must_use]
-pub fn testing_code_key(hash: &str) -> String {
-    format!("AM:temp:internal:temp-code:{hash}")
+pub fn testing_code_key(account: &str, hash: &str) -> String {
+    format!("AM:temp:internal:temp-code:{account}:{hash}")
+}
+
+/// The code to test an account (`apiPath`) kept under a hash.
+pub(crate) async fn testing_code(app: &App, account: &str, hash: &str) -> Option<Document> {
+    let kept = crate::kv::get(app, &testing_code_key(account, hash)).await?;
+    match am_value::json::parse(&kept) {
+        Ok(Bson::Document(kept)) => Some(kept),
+        _ => None,
+    }
 }
 
 /// `getCodeHash` : the code and its category (`a`) the panel sent encrypted for the way (as they are inside its
 /// encrypted channel, `secure`), kept with whether it runs on the machine of the backend (`n`), the language it is
 /// written in (`l`) and the runtime which runs it (`r`) under the hash of the code; the hash goes back encrypted for
 /// the way, or as it is.
-async fn code_hash(app: &App, body: &Bson, secure: bool) -> Result<Bson, Thrown> {
+async fn code_hash(app: &App, account: &str, body: &Bson, secure: bool) -> Result<Bson, Thrown> {
     let field = |name: &str| match body {
         Bson::Document(body) => Ok(body.get(name).cloned().unwrap_or(Bson::Undefined)),
         Bson::Null => Err(js_error("TypeError", format!("Cannot read properties of null (reading '{name}')"))),
@@ -145,7 +156,8 @@ async fn code_hash(app: &App, body: &Bson, secure: bool) -> Result<Bson, Thrown>
             kept.insert(name, said.trim().to_ascii_lowercase());
         }
     }
-    crate::kv::set(app, &testing_code_key(&hash), &am_value::json::document_to_string(&kept), CODE_KEPT_SECONDS).await;
+    let text = am_value::json::document_to_string(&kept);
+    crate::kv::set(app, &testing_code_key(account, &hash), &text, CODE_KEPT_SECONDS).await;
     Ok(Bson::Document(doc! { "data": super::for_the_panel(app, secure, &hash)? }))
 }
 
@@ -173,7 +185,13 @@ fn json_of(value: &Bson) -> Value {
 ///
 /// A token says who it is for and nothing of a password : the Node.js backend wrote the password of the API user into
 /// it, as the database keeps it, and nothing ever read it there. A token is read by whoever holds it.
-fn signed(app: &App, secret: Option<&str>, lifetime: f64, id: &Bson, admin: Option<&str>) -> Result<String, Thrown> {
+pub(crate) fn signed(
+    app: &App,
+    secret: Option<&str>,
+    lifetime: f64,
+    id: &Bson,
+    admin: Option<&str>,
+) -> Result<String, Thrown> {
     let Some(secret) = secret else { return Err(Thrown::exception("secretOrPrivateKey must have a value")) };
     let mut claims = Map::new();
     claims.insert("isPrvTknReq".to_owned(), Value::Bool(true));

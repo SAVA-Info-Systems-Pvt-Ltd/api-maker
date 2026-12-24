@@ -460,6 +460,65 @@ async fn a_render_waits_for_the_server_no_longer_than_it_may() {
     assert_eq!(got, Err(Failure::TimedOut(Duration::from_millis(200))));
 }
 
+/// What a render asked its server with goes with the render, whatever its code keeps, or with the last call it did not wait for.
+/// (The server ends then what the calls of the page left open.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_render_which_is_over_holds_nothing_of_its_server() {
+    let site = site(&[
+        (
+            "pages/keeps.tsx",
+            r#"
+export async function loader(ctx: any) {
+    ((globalThis as any).kept ??= []).push(ctx);
+    return { items: await ctx.db.query({}) };
+}
+export default ({ data }: any) => <p>{data.items.length}</p>;
+"#,
+        ),
+        (
+            "pages/fails.tsx",
+            r#"
+export async function loader(ctx: any) {
+    (globalThis as any).failed = ctx;
+    await ctx.db.query({});
+    throw new Error('no');
+}
+export default () => <p>never</p>;
+"#,
+        ),
+        (
+            "pages/leaves.tsx",
+            r#"
+export async function loader(ctx: any) {
+    (globalThis as any).left = ctx.sys.slow(400, 'late');
+    return { items: await ctx.db.query({}) };
+}
+export default ({ data }: any) => <p>{data.items.length}</p>;
+"#,
+        ),
+    ]);
+    let pool = pool();
+    for (file, status, waits) in
+        [("pages/keeps.tsx", 200, false), ("pages/fails.tsx", 500, false), ("pages/leaves.tsx", 200, true)]
+    {
+        for round in 0..2 {
+            let server = Arc::new(Server::default());
+            let held = Arc::downgrade(&server);
+            let rendered =
+                pool.render(Arc::clone(&site), request(json!({ "file": file })), server).await.expect("a render");
+            assert_eq!(rendered.meta.status, status, "{file}, round {round} : {}", rendered.body);
+            assert_eq!(held.strong_count() > 0, waits, "{file}, round {round} : right after it");
+            let gone = async {
+                while held.strong_count() > 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let gone = tokio::time::timeout(Duration::from_secs(10), gone).await;
+            assert!(gone.is_ok(), "{file}, round {round} : it is held");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_render_makes_so_many_calls_at_most() {
     let limits = Limits { calls: 5, ..Limits::default() };

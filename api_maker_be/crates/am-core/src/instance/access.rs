@@ -40,7 +40,7 @@ pub async fn check(app: &Arc<App>, request: &ApiRequest, am: &mut Common) -> Out
     if am.api.access_type == AccessType::NoAccess || am.api_access_type == AccessType::NoAccess {
         // A call API Maker makes in the place of an outside caller (the rows of a `deep`, of a master save) is the
         // caller's : it is not let in as API Maker's own.
-        let from_inside = request.header(header::AUTHORIZATION).is_some_and(|value| !value.is_empty())
+        let from_inside = am.internals.is_fe_request
             || (am.internals.is_internal_api_call && !am.internals.as_the_caller())
             || am.internals.skip_api_access_check;
         if !from_inside {
@@ -65,8 +65,7 @@ pub async fn check(app: &Arc<App>, request: &ApiRequest, am: &mut Common) -> Out
         // the APIs of its own account.
         let private = claims.get("isPrvTknReq").is_some_and(is_truthy);
         if private {
-            let from_panel = request.header(header::AUTHORIZATION).is_some_and(|value| !value.is_empty());
-            if !from_panel && !am.internals.is_internal_api_call {
+            if !am.internals.is_fe_request && !am.internals.is_internal_api_call {
                 let origin = request.headers.get("origin").cloned().unwrap_or(Bson::Undefined);
                 let text = message("AM_00032", &[("origin", &origin)]);
                 return Err(Thrown::Errors(vec![doc! { "code": status::INTERNAL_SERVER_ERROR, "message": text }]));

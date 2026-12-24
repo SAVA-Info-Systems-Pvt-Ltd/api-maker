@@ -50,7 +50,7 @@ use std::collections::HashMap;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use am_core::app::App;
 use am_core::sys::Sys;
@@ -98,6 +98,8 @@ const FIRST_ASK: u64 = 1 << 40;
 const MOST_THREADS: usize = 4;
 /// How long an agent whose backend is gone takes to finish what its requests left behind.
 const LAST_WORDS: Duration = Duration::from_secs(2);
+/// How long a run is known which left a transaction open : the core ended that long before.
+const OPEN_FOR: Duration = Duration::from_secs(600);
 
 /// What a runner says of itself when it hands its pipe over.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +207,9 @@ struct Core {
     there: Arc<dyn There>,
     /// The runs the backend started in this runner itself, whose calls the core may answer, by run.
     runs: Mutex<HashMap<u64, Arc<Noted>>>,
+    /// The ones which ended and left a transaction open, each with the moment it ended : the backend says when their requests
+    /// are over.
+    open: Mutex<HashMap<u64, (Instant, Arc<Sys>)>>,
 }
 
 /// A run the backend started in this runner, whose calls the core may answer : the frame it came in, and what
@@ -365,6 +370,13 @@ impl Agent {
                     let _ = agent.out.send(framed(format!(r#"{{"t":"settled","id":{id}}}"#).as_bytes()));
                 });
             }
+            // The request is over whose code left a transaction open here.
+            Some(("over", id)) => {
+                let over = core.open.lock().remove(&id);
+                if let Some((_, calls)) = over {
+                    calls.request_is_over();
+                }
+            }
             // A run the backend starts itself : the core answers the calls of its code when the backend says it may.
             Some(("run", id)) => {
                 core.note_run(id, &frame);
@@ -411,7 +423,8 @@ impl Agent {
             pid: None,
         };
         let link = Arc::new(Link::here(Arc::new(deliver), &agent.runtime, hello, None));
-        let core = Core { app, there: link.there(), link: Arc::clone(&link), runs: Mutex::default() };
+        let core =
+            Core { app, there: link.there(), link: Arc::clone(&link), runs: Mutex::default(), open: Mutex::default() };
         if self.core.set(core).is_err() {
             return Err("the agent of this runner started already".to_owned());
         }
@@ -497,6 +510,18 @@ impl Agent {
             am_value::json::write_bson(&mut said, &read);
             said.push(b'}');
             let _ = self.out.send(framed(&said));
+        }
+        // A transaction the code left open waits for the rest of its request.
+        if let Some((run, noted)) = &ended
+            && let Some(Some(calls)) = noted.calls.get()
+            && calls.leaves_open()
+        {
+            let mut open = core.open.lock();
+            // (The backend does not hear it of a run another server handed to it.)
+            open.retain(|_, (since, _)| since.elapsed() < OPEN_FOR);
+            open.insert(*run, (Instant::now(), Arc::clone(calls)));
+            drop(open);
+            let _ = self.out.send(framed(format!(r#"{{"t":"open","id":{run}}}"#).as_bytes()));
         }
         if ended.is_some()
             && let Some(account) = core.app.agent.as_ref().and_then(|agent| agent.console()).map(str::to_owned)

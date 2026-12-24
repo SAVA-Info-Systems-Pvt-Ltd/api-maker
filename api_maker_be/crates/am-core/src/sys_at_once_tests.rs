@@ -95,13 +95,22 @@ async fn installation(path: &'static str) -> Option<Installation> {
 }
 
 impl Installation {
+    /// The path of the account whose code runs : the one the request names, else the one of the installation.
+    fn path_of<'a>(&'a self, req: &'a Document) -> &'a str {
+        req.get_document("params").ok().and_then(|params| params.get_str("apiPath").ok()).unwrap_or(self.path)
+    }
+
     fn sys(&self, category: &str, req: &Document) -> Sys {
-        Sys::new(Arc::clone(&self.app), category, self.path, req)
+        Sys::new(Arc::clone(&self.app), category, self.path_of(req), req)
     }
 
     /// How many calls of the API `id` of the account were answered at once.
     fn at_once(&self, id: &'static str) -> u64 {
-        AT_ONCE.lock().get(&(self.path.to_owned(), id)).copied().unwrap_or_default()
+        Self::at_once_of(self.path, id)
+    }
+
+    fn at_once_of(path: &str, id: &'static str) -> u64 {
+        AT_ONCE.lock().get(&(path.to_owned(), id)).copied().unwrap_or_default()
     }
 
     /// Saves a document of API Maker's own : every server reads it from now on.
@@ -186,13 +195,14 @@ async fn both_ways(
     args: Vec<Bson>,
 ) -> (Result<Bson, Vec<Bson>>, bool) {
     let id = SystemApi::of_call(api).expect("a system API").id();
-    let before = installation.at_once(id);
+    let at_once_until_now = || Installation::at_once_of(installation.path_of(req), id);
+    let before = at_once_until_now();
     let sys = installation.sys(category, req);
     let mut first = answered(sys.call(api, args.clone(), Arc::new(Runner)).await);
-    let at_once = installation.at_once(id) > before;
+    let at_once = at_once_until_now() > before;
     let sys = installation.sys(category, &whole(req));
     let mut second = answered(sys.call(api, args.clone(), Arc::new(Runner)).await);
-    assert_eq!(installation.at_once(id), before + u64::from(at_once), "{api} : the whole way is never at once");
+    assert_eq!(at_once_until_now(), before + u64::from(at_once), "{api} : the whole way is never at once");
     if api == "system.encrypt" {
         first = opened(installation, &args, first).await;
         second = opened(installation, &args, second).await;

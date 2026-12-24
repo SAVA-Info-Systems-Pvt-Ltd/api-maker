@@ -13,8 +13,8 @@ use std::time::Duration;
 use bson::oid::ObjectId;
 use bson::{Bson, Document, bson, doc};
 
-use super::Given;
 use super::kept_deep_tests::{Keeping, Shop, plain, schema};
+use super::{Given, Handled};
 use crate::app::collection;
 use crate::consts::{InstanceApi, InstanceApiKind as K, path, text};
 use crate::request::{ApiRequest, Internals};
@@ -346,9 +346,57 @@ impl Place {
     }
 
     /// The same for a table as the call names it : its instance, its database, its name.
-    async fn call_as(&self, (instance, database, table): (&str, &str, &str), api: InstanceApi, body: Bson) -> String {
+    pub(super) async fn call_as(&self, named: (&str, &str, &str), api: InstanceApi, body: Bson) -> String {
+        let mut envelope = self.call_with(named, api, body, Document::new()).await;
+        let is_done = envelope.get("success") == Some(&Bson::Boolean(true));
+        assert!(is_done, "{} {named:?} {api:?} : {envelope}", self.server.kind);
+        am_value::json::to_string(&envelope.remove("data").unwrap_or(Bson::Null))
+    }
+
+    /// What such an API answers whoever sends these headers, the whole of it.
+    pub(super) async fn call_with(
+        &self,
+        named: (&str, &str, &str),
+        api: InstanceApi,
+        body: Bson,
+        headers: Document,
+    ) -> Document {
+        let request = Self::asks(named, api, body, headers);
+        let called = Box::pin(crate::instance::call(&self.shop.app, request, api)).await;
+        called.unwrap_or_else(|thrown| panic!("{named:?} {api:?} : {thrown:?}"))
+    }
+
+    /// The same as it goes out to a client, whose rows can be sent while they are read.
+    pub(super) async fn sends(
+        &self,
+        named: (&str, &str, &str),
+        api: InstanceApi,
+        body: Bson,
+        headers: Document,
+    ) -> String {
+        let request = Self::asks(named, api, body, headers);
+        let sent = match Box::pin(crate::instance::handle(&self.shop.app, request, api)).await {
+            Handled::Answer(answer) => answer.body,
+            Handled::Stream(mut streamed) => {
+                let mut sent = streamed.first.to_vec();
+                while let Some(more) = streamed.rest.recv().await {
+                    sent.extend_from_slice(&more);
+                }
+                sent
+            }
+            other => panic!("{named:?} {api:?} : {other:?}"),
+        };
+        String::from_utf8(sent).expect("text")
+    }
+
+    fn asks(
+        (instance, database, table): (&str, &str, &str),
+        api: InstanceApi,
+        body: Bson,
+        headers: Document,
+    ) -> ApiRequest {
         let family = if api.schema { path::SCHEMA } else { path::GEN };
-        let request = ApiRequest {
+        ApiRequest {
             method: "POST".to_owned(),
             url: format!("{family}/shop/{instance}/{database}/{table}/{:?}", api.kind),
             params: doc! {
@@ -357,19 +405,11 @@ impl Place {
             },
             query: Bson::Document(Document::new()),
             body,
+            headers,
             internals: Internals::default(),
             request_id: uuid::Uuid::new_v4().to_string(),
             ..ApiRequest::default()
-        };
-        let called = Box::pin(crate::instance::call(&self.shop.app, request, api)).await;
-        let envelope = called.unwrap_or_else(|thrown| panic!("{table} {api:?} : {thrown:?}"));
-        assert_eq!(
-            envelope.get("success"),
-            Some(&Bson::Boolean(true)),
-            "{} {table} {api:?} : {envelope}",
-            self.server.kind
-        );
-        am_value::json::to_string(envelope.get("data").unwrap_or(&Bson::Null))
+        }
     }
 
     /// Runs a statement with the system API which runs what it is given (`executeQuery`).
@@ -451,6 +491,30 @@ pub(super) async fn with_code_on_a_server_of(
     }
     let settings = [("AM_SANDBOX_HOST", "local"), ("am__port", port)];
     on_each(of_kind(kind, name), name, &settings, test).await;
+    for folder in [format!("sandboxes-{port}"), format!("server-{port}")] {
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join(folder));
+    }
+}
+
+/// The same with the code of the machine of the server (`runOnNativeProcess`), whose runners have an agent of their own : the
+/// libraries built for this machine, in the folder `AM_TEST_NATIVE_CORE` names. The agent reaches the database itself.
+pub(super) async fn with_agents_on_a_server_of(
+    kind: &str,
+    name: &str,
+    port: &str,
+    test: impl AsyncFn(Place) -> Vec<String>,
+) {
+    let Some(core) = std::env::var_os("AM_TEST_NATIVE_CORE") else { return };
+    let core = std::fs::canonicalize(core).expect("the folder of the libraries").to_string_lossy().into_owned();
+    let settings = [("AM_SANDBOX_HOST", "local"), ("am__port", port), ("AM_NATIVE_CORE", core.as_str())];
+    let with_agents = async |place: Place| {
+        let app = Arc::clone(&place.shop.app);
+        crate::agent::enable(&app);
+        let wrong = test(place).await;
+        app.sandboxes.shutdown().await;
+        wrong
+    };
+    on_each(of_kind(kind, name), name, &settings, with_agents).await;
     for folder in [format!("sandboxes-{port}"), format!("server-{port}")] {
         let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join(folder));
     }

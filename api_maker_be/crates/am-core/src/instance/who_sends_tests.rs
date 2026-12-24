@@ -48,7 +48,7 @@ impl There for Runner {
 }
 
 /// What code is answered by a call of `g.sys`, as a value.
-async fn call(sys: &Sys, name: &str, args: &[Bson]) -> Bson {
+pub(super) async fn call(sys: &Sys, name: &str, args: &[Bson]) -> Bson {
     let runner = Arc::new(Runner::default());
     let called = sys.call(name, args.to_vec(), Arc::clone(&runner) as Arc<dyn There>).await;
     let answer = match called.written {
@@ -75,7 +75,7 @@ fn goes_to(servers: &Servers, database: &str) -> String {
     code(&format!("await run({});", am_value::json::to_string(&Bson::from(servers.goes_to(database)))))
 }
 
-fn hook(code: String) -> Document {
+pub(super) fn hook(code: String) -> Document {
     doc! { "name": "of the test", "isActive": true, "hookCodeJS": code }
 }
 
@@ -86,7 +86,7 @@ fn named_in(answer: &Bson) -> Vec<&'static str> {
 }
 
 impl Servers {
-    async fn event(&self, name: &str, listeners: &[String]) {
+    pub(super) async fn event(&self, name: &str, listeners: &[String]) {
         let listeners: Vec<Document> =
             listeners.iter().map(|code| doc! { "name": "of the test", "apiCodeStrJS": code }).collect();
         let event = doc! { "user": self.place.shop.account, "active": true, "name": name, "eventListeners": listeners };
@@ -94,7 +94,7 @@ impl Servers {
     }
 
     /// A custom API everybody may call, with the hooks of its version.
-    async fn custom_api(&self, name: &str, code: String, before: Vec<Document>, after: Vec<Document>) {
+    pub(super) async fn custom_api(&self, name: &str, code: String, before: Vec<Document>, after: Vec<Document>) {
         let version =
             doc! { "name": "Original", "version": "-1", "isActive": true, "preHooks": before, "postHooks": after };
         let custom_api = doc! {
@@ -106,7 +106,7 @@ impl Servers {
     }
 
     /// The hooks of the API which runs statements.
-    async fn hooks_of_statements(&self, before: Vec<Document>, after: Vec<Document>) {
+    pub(super) async fn hooks_of_statements(&self, before: Vec<Document>, after: Vec<Document>) {
         let shop = &self.place.shop;
         let stored = shop.app.meta.database().collection::<Document>(collection::SYSTEM_API_HOOKS);
         stored.delete_many(doc! { "user": shop.account }).await.expect("removed");
@@ -116,7 +116,7 @@ impl Servers {
     }
 
     /// What a custom API answers somebody from outside.
-    async fn asks(&self, name: &str) -> Bson {
+    pub(super) async fn asks(&self, name: &str) -> Bson {
         let request = ApiRequest {
             method: "GET".to_owned(),
             url: format!("{}/shop/{name}", path::CUSTOM_API),
@@ -136,7 +136,7 @@ impl Servers {
     }
 
     /// What a system API answers somebody from outside.
-    async fn system(&self, api: SystemApi, body: Bson) -> Bson {
+    pub(super) async fn system(&self, api: SystemApi, body: Bson) -> Bson {
         let text = self.place.shop.system(api, body).await;
         am_value::json::parse(&text).expect("JSON")
     }
@@ -314,7 +314,7 @@ async fn on_a_server_what_code_set_holds_for_all_its_calls() {
 }
 
 /// Rows of two tenants, and a view which shows the ones of the tenant its reader set.
-async fn tenants(servers: &Servers) {
+pub(super) async fn tenants(servers: &Servers) {
     for statement in [
         "CREATE TABLE rows_of (id INT PRIMARY KEY, name TEXT, tenant TEXT DEFAULT current_setting('app.tenant', true))",
         "INSERT INTO rows_of (id, name, tenant) VALUES (1, 'of 1', '1'), (2, 'of 2', '2'), (3, 'of 2 too', '2')",

@@ -670,10 +670,13 @@ async fn check_the_sweep(test: &str, name: &str) {
     let kind = live.kind.name;
     assert!(live.rows().await.is_ok(), "{kind}");
     assert!(proxy.open() >= 1, "{kind}");
-    // Nothing is used meanwhile : every connection goes.
-    live.app.engines.sweep(Duration::ZERO);
-    let left = proxy.until_open(|open| open == 0, CLOSING).await;
-    assert_eq!(left, 0, "{kind} : connections the sweep left open");
+    // Nothing is used meanwhile : every connection goes. (What API Maker asks the server beside the call ends first.)
+    let since = Instant::now();
+    while proxy.open() != 0 && since.elapsed() < CLOSING {
+        live.app.engines.sweep(Duration::ZERO);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(proxy.open(), 0, "{kind} : connections the sweep left open");
     let made = proxy.made();
     assert_eq!(ids(&live.rows().await.unwrap_or_else(|errors| panic!("{kind} : {errors:?}"))), all_ids(), "{kind}");
     assert!(proxy.made() > made, "{kind} : the call after the sweep connected again");

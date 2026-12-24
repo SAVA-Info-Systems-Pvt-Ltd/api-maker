@@ -1684,10 +1684,11 @@ pub(crate) fn counters_of_table(app: &App, am: &AmData) -> Arc<[Counter]> {
 }
 
 /// What the answer of a request for a table is kept under (`getRedisKey`), with what it goes by : what the keys of all answers
-/// of its table start with (`getRedisKeyCollection`), and the hash of who asks and what is asked.
-pub(crate) fn key_of_table(app: &App, am: &AmData, request: &ApiRequest) -> Key {
+/// of its table start with (`getRedisKeyCollection`), and the hash of who asks and what is asked. `for_the_panel` : what is
+/// answered is for the admin panel only.
+pub(crate) fn key_of_table(app: &App, am: &AmData, request: &ApiRequest, for_the_panel: bool) -> Key {
     let table = app.links.own_table(app, am);
-    let text = [&table.key, ":", &hash_of_asked(&am.common, request, Some(am))].concat();
+    let text = [&table.key, ":", &hash_of_asked(&am.common, request, Some((am, for_the_panel)))].concat();
     Key::of_table(text, Arc::clone(&table.counters))
 }
 
@@ -1700,10 +1701,12 @@ pub(crate) fn place_of(am: &AmData) -> Place {
 }
 
 /// The hash of who asks, what is asked, and what the answer is made with (`getRedisKey`) : everything API Maker makes it of,
-/// but the rows. An API of a table is asked by its parameters and its query, any other API by its URL.
+/// but the rows. An API of a table is asked by its parameters and its query, any other API by its URL. (`table` : with whether it
+/// is for the admin panel only, see [`key_of_table`].)
 ///
 /// The order of the headers, of the parameters and of most of the properties of a body does not change it ([`question`]).
-fn hash_of_asked(am: &Common, request: &ApiRequest, table: Option<&AmData>) -> String {
+fn hash_of_asked(am: &Common, request: &ApiRequest, table: Option<(&AmData, bool)>) -> String {
+    let (table, for_the_panel) = table.map_or((None, false), |(table, for_the_panel)| (Some(table), for_the_panel));
     let mut asked = String::with_capacity(512);
     let picked = |asked: &mut String, names: &[&str]| {
         for name in names {
@@ -1727,9 +1730,12 @@ fn hash_of_asked(am: &Common, request: &ApiRequest, table: Option<&AmData>) -> S
     // The meta data of an answer come with it when they were asked for. A call API Maker makes itself reads the rows as the
     // database has them, and its hooks can be left out : its answer is not the one a caller gets.
     let internals = &am.internals;
-    for (mark, is_set) in
-        [('m', am.is_having_meta_header), ('i', internals.is_internal_api_call), ('h', internals.skip_hook_execution)]
-    {
+    for (mark, is_set) in [
+        ('m', am.is_having_meta_header),
+        ('i', internals.is_internal_api_call),
+        ('h', internals.skip_hook_execution),
+        ('f', for_the_panel),
+    ] {
         if is_set {
             asked.push(mark);
         }
@@ -1901,7 +1907,7 @@ mod tests {
 
     /// The text of [`key_of_table`].
     fn key(am: &AmData, request: &ApiRequest) -> String {
-        format!("{}:{}", table_key(am), hash_of_asked(&am.common, request, Some(am)))
+        format!("{}:{}", table_key(am), hash_of_asked(&am.common, request, Some((am, false))))
     }
 
     #[test]

@@ -737,9 +737,8 @@ async fn a_token_of_the_admin_panel_stands_in_an_agent_as_on_the_server() {
         assert!(crate::instance::fill::admin_panel(app, &mut request).await.is_ok(), "{name}");
         assert!(request.internals.is_fe_request, "{name}");
     }
-    // Whether it is the panel of `shop`, which may try a hook of one of its APIs alone : the token of its own person is, the one
-    // of a person with another account is not. The agent of a sandbox reads no other person than its own : the root user is
-    // the panel of `shop` on the server, and a caller like any for what the code in the sandbox of `shop` calls.
+    // Whether it is the panel of `shop` : the token of its own person is, and the one of the root user. The one of a person with
+    // another account is not. (The agent of a sandbox reads no other person than its own : its server says who is the root user.)
     let root = doc! {
         "_id": ObjectId::new(), "apiPath": "root", "userType": "ROOT", "active": true, "email": "root@example.com",
         "password": "hash of the root user",
@@ -747,19 +746,23 @@ async fn a_token_of_the_admin_panel_stands_in_an_agent_as_on_the_server() {
     server.meta.database().collection::<Document>(collection::USERS).insert_one(root).await.expect("stored");
     server.meta.cache().invalidate(collection::USERS);
     let of_root = token_of(&person(doc! { "apiPath": "root" }).await).await;
-    for (name, app, reads_the_root) in
-        [("the server", server, true), ("the sandbox", &sandbox, false), ("the native runner", &native, true)]
-    {
-        for (token, is_of_shop) in
-            [(&admin, true), (&of_developer, false), (&of_other, false), (&of_root, reads_the_root)]
-        {
+    for (name, app) in [("the server", server), ("the sandbox", &sandbox), ("the native runner", &native)] {
+        for (who, token, is_of_shop) in [
+            ("its own person", &admin, true),
+            ("a developer", &of_developer, false),
+            ("another account", &of_other, false),
+            ("the root user", &of_root, true),
+        ] {
             let mut request = crate::request::ApiRequest {
                 headers: doc! { "authorization": token },
                 ..crate::request::ApiRequest::default()
             };
-            assert!(!crate::instance::fill::is_panel_of(app, &request, mine).await, "{name}, not checked yet");
-            assert!(crate::instance::fill::admin_panel(app, &mut request).await.is_ok(), "{name}");
-            assert_eq!(crate::instance::fill::is_panel_of(app, &request, mine).await, is_of_shop, "{name}");
+            let Ok(person) = crate::instance::fill::admin_panel(app, &mut request).await else {
+                panic!("{who}, {name}")
+            };
+            assert!(request.internals.is_fe_request, "{who}, {name}");
+            crate::instance::fill::is_for(&mut request, person, Some(mine));
+            assert_eq!(request.internals.is_fe_request, is_of_shop, "{who}, {name}");
         }
     }
 

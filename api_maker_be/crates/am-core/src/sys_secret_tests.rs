@@ -89,8 +89,13 @@ async fn installation_named_with(name: &str, path: &'static str, settings: &[(&s
 }
 
 impl Installation {
+    /// The path of the account whose code runs : the one the request names, else the one of the installation.
+    fn path_of<'a>(&'a self, req: &'a Document) -> &'a str {
+        req.get_document("params").ok().and_then(|params| params.get_str("apiPath").ok()).unwrap_or(self.path)
+    }
+
     fn sys(&self, category: &str, req: &Document) -> Sys {
-        Sys::new(Arc::clone(&self.app), category, self.path, req)
+        Sys::new(Arc::clone(&self.app), category, self.path_of(req), req)
     }
 }
 
@@ -108,7 +113,8 @@ async fn both_ways(installation: &Installation, category: &str, req: &Document, 
     params.insert("headers", Document::new());
     whole_req.insert("params", params);
 
-    let read = || AT_ONCE.lock().get(&(PATH.to_owned(), "GET_SECRET")).copied().unwrap_or_default();
+    let path = installation.path_of(req).to_owned();
+    let read = || AT_ONCE.lock().get(&(path.clone(), "GET_SECRET")).copied().unwrap_or_default();
     let before = read();
     let sys = installation.sys(category, req);
     let at_once = answered(sys.call("system.getSecret", args.clone(), Arc::new(Runner)).await);

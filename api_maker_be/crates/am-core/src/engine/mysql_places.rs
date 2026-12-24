@@ -9,7 +9,6 @@
 
 use std::any::Any;
 use std::sync::Arc;
-use std::time::Duration;
 
 use mysql_async::prelude::Queryable as _;
 use mysql_async::{Conn, Error, Pool, Result};
@@ -145,12 +144,12 @@ impl Going {
 pub(super) struct Databases {
     /// The one its connection string names.
     home: Option<Arc<str>>,
-    places: Places,
+    places: Arc<Places>,
 }
 
 impl Databases {
-    pub(super) fn new(home: Option<&str>, unused: Duration) -> Self {
-        Self { home: home.map(Arc::from), places: Places::new(unused) }
+    pub(super) fn new(home: Option<&str>, places: Arc<Places>) -> Self {
+        Self { home: home.map(Arc::from), places }
     }
 
     /// A connection which is where a statement of `sender` runs. (Nobody : a statement of API Maker itself.)
@@ -316,11 +315,12 @@ mod tests {
 
     #[test]
     fn a_name_is_a_place_of_the_pool() {
-        let named = Databases::new(Some("home"), Duration::from_secs(600));
+        let places = || Arc::new(Places::new(std::time::Duration::from_secs(600)));
+        let named = Databases::new(Some("home"), places());
         assert_eq!(named.place_of(Some("home".into())), Place::Home);
         assert_eq!(named.place_of(Some("two".into())), Place::In("two".into()));
         assert_eq!(named.place_of(None), Place::Nowhere);
-        let unnamed = Databases::new(None, Duration::from_secs(600));
+        let unnamed = Databases::new(None, places());
         assert_eq!(unnamed.place_of(None), Place::Home);
         assert_eq!(unnamed.place_of(Some("home".into())), Place::In("home".into()));
     }

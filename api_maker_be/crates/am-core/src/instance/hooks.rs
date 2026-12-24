@@ -79,8 +79,9 @@ pub struct Coded {
     pub waited_ms: u64,
     /// The event the request emitted (`amData.api.eventName`) : the entry of the request in the logs names it.
     pub event: Option<String>,
-    /// The name the API of the request is tracked under for cycles, when that is more than its own name.
-    pub tracked: Option<String>,
+    /// The key the API of the request is noted under while it runs ([`crate::cycle`]). It is kept from when it was noted : code can
+    /// change the parameters it was made of.
+    pub tracked: String,
     /// The events the API of the request triggers once it answered.
     pub triggers: Vec<Arc<Document>>,
     /// The web socket event of the API of the request : its clients are told once it answered.

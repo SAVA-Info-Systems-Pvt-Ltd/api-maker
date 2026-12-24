@@ -74,7 +74,7 @@ pub(super) async fn run(app: &Arc<App>, request: &ApiRequest, am: &mut Common, a
 /// item, the errors of its row, or for a list the errors of each row; no error is an empty list.
 async fn valid_for_table(app: &Arc<App>, request: &ApiRequest, am: &mut Common) -> Outcome<Bson> {
     let Some(user) = am.user_id() else { return Err(Thrown::exception("The request has no account.")) };
-    let api_path = am.base_param("apiPath").to_owned();
+    let api_path = am.api_path().to_owned();
     let (many, items) = match request.body.clone() {
         Bson::Array(items) => (true, items),
         one => (false, vec![one]),

@@ -32,6 +32,7 @@
 //!   ([`Reach`]), as in a sandbox of the Node.js edition (`replaceLocalhostInString`).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -64,6 +65,8 @@ pub const ACROSS_ELSEWHERE: &str = "agent.across";
 /// Whether the person of a token of the admin panel is the one the token was made for, as it is now : an agent is given
 /// no password of a person, so its server checks the person for it (`crate::sites::person_for_an_agent`).
 pub const PERSON_ELSEWHERE: &str = "agent.person";
+/// The part of the answer to [`PERSON_ELSEWHERE`] which says that the person is the root user.
+pub const IS_ROOT: &str = "root";
 /// The part of what an agent and its server tell each other (and the servers of an installation : [`crate::oldest`]) which
 /// says what an answer that is to be kept is made of : what is known of it, with what is asked ([`MadeOf::told`]), and what
 /// was read for it, with what is answered ([`MadeOf::noted`]).
@@ -334,12 +337,15 @@ impl Agent {
     }
 
     /// Has the server check the person of a token of the admin panel ([`PERSON_ELSEWHERE`]) : the agent checked the
-    /// token, its server checks that its person is still there, in use, with the password the token says. A server
-    /// which could not be asked refuses the token, as for a person who could not be read.
-    pub(crate) async fn person_elsewhere(&self, token: &str) -> Result<(), crate::sites::PersonRefused> {
+    /// token, its server checks that its person is still there, in use, with the password the token says, and says whether it
+    /// is the root user. A server which could not be asked refuses the token, as for a person who could not be read.
+    pub(crate) async fn is_root_elsewhere(&self, token: &str) -> Result<bool, crate::sites::PersonRefused> {
         let called = self.backend.ask(PERSON_ELSEWHERE, vec![Bson::Document(doc! { "token": token })]).await;
         match called.outcome {
-            Ok(Bson::Document(answered)) => crate::sites::PersonRefused::of_said(&answered).map_or(Ok(()), Err),
+            Ok(Bson::Document(answered)) => match crate::sites::PersonRefused::of_said(&answered) {
+                Some(refused) => Err(refused),
+                None => Ok(answered.get_bool(IS_ROOT).unwrap_or(false)),
+            },
             outcome => {
                 tracing::warn!(?outcome, "the server of this agent did not check the person of a token of the panel");
                 Err(crate::sites::PersonRefused::Gone)
@@ -599,6 +605,50 @@ pub fn enable(app: &Arc<App>) {
     });
 }
 
+/// The runners in whose agents the code of a request left a transaction open on a database (`BEGIN`), for the rest of the
+/// request : an agent does not hear by itself when that is over ([`There::is_over`]).
+#[derive(Debug, Default)]
+pub(crate) struct OpenThere {
+    any: AtomicBool,
+    runs: parking_lot::Mutex<Vec<OpenRun>>,
+}
+
+#[derive(Debug)]
+struct OpenRun {
+    /// The number of the request ([`crate::request::Sender::request`]).
+    request: u64,
+    run: u64,
+    there: Arc<dyn There>,
+    since: Instant,
+}
+
+/// How long it is known that code left something open : the agent ended it long before.
+const OPEN_FOR: Duration = Duration::from_secs(600);
+
+impl OpenThere {
+    pub(crate) fn any(&self) -> bool {
+        self.any.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn note(&self, request: u64, run: u64, there: Arc<dyn There>) {
+        let mut runs = self.runs.lock();
+        runs.retain(|open| open.since.elapsed() < OPEN_FOR);
+        runs.push(OpenRun { request, run, there, since: Instant::now() });
+        self.any.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn request_is_over(&self, request: u64) {
+        if !self.any() {
+            return;
+        }
+        let mut runs = self.runs.lock();
+        for open in runs.extract_if(.., |open| open.request == request) {
+            open.there.is_over(open.run);
+        }
+        self.any.store(!runs.is_empty(), Ordering::Release);
+    }
+}
+
 /// What the agents of the sandboxes ask of their server ([`Backend`]).
 #[derive(Debug)]
 pub struct Asked {
@@ -677,6 +727,10 @@ impl Calls for Asked {
                         .made_of(made_of.clone())
                         .for_request(request_told(&asked));
                     let called = sys.call(&call, of_call, there).await;
+                    // (Only the agent knows how long code goes on whose request has no id here.)
+                    if let Some(number) = request_told(&asked) {
+                        app.engines.request_can_be_over(number);
+                    }
                     match made_of {
                         Some(made_of) => together(called, &made_of.noted()),
                         None => called,
@@ -852,6 +906,9 @@ async fn ran_elsewhere(app: &Arc<App>, mut asked: Document) -> Document {
         crate::code::run(app, category, &user, &codes, &mut exchange, timeout_ms).await
     };
     let thrown = ran.await.err();
+    if let Some(number) = exchange.for_request {
+        app.engines.request_can_be_over(number);
+    }
     let mut answered = doc! { "req": exchange.req, "res": exchange.res, "waitedMs": i64::try_from(exchange.waited_ms).unwrap_or(i64::MAX) };
     if let Some(thrown) = thrown {
         answered.insert("thrown", written_thrown(thrown));
