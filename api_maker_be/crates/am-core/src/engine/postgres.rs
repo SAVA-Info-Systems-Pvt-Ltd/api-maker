@@ -9,7 +9,7 @@
 //! A statement with values is one statement : the extended protocol takes no more. A statement without values
 //! goes through the simple protocol, as `pg` sends it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -35,14 +35,16 @@ use super::catalog::{self, Catalog, SqlField};
 use super::columns;
 use super::indexes::{self, Index, Wanted};
 use super::mongo::encode_password;
+use super::pg_settings::{ASKS, GIVES, Left, TAKES_BACK, named_in};
 use super::pg_statements::{Stale, Statements, Way};
 use super::pg_tls::{Refused, Stream, Tls};
+use super::places::{Place, Places};
 use super::script;
 use super::sql::{SqlDriver, Write, error_as_it_is};
 use super::{Engine, Family, Kind, Store, connection_string, max_connections, schema_and_table};
 use crate::app::App;
 use crate::error::{Exception, Outcome, ResponseError, Thrown};
-use crate::request::AmData;
+use crate::request::{AmData, Sender};
 use crate::rows::{self, Bunch, Bunches, Feed, Turn};
 use crate::written::Written;
 
@@ -80,6 +82,12 @@ pub struct PostgreSql {
 }
 
 impl PostgreSql {
+    /// `unused` : how long a connection which nothing uses stays open ([`Engine::sweep`]).
+    #[must_use]
+    pub fn new(unused: Duration) -> Self {
+        Self { pools: Pools::new(unused), columns: columns::Remembered::default() }
+    }
+
     async fn pool(&self, app: &App, am: &AmData) -> Outcome<Arc<Pool>> {
         self.pools.get(&connection_string(app, am).await?, am.common.base_param("dbUser"), max_connections(am))
     }
@@ -122,6 +130,14 @@ impl Engine for PostgreSql {
         self
     }
 
+    fn connections_stay(&self) -> bool {
+        true
+    }
+
+    fn settings_tell_the_rows(&self) -> bool {
+        true
+    }
+
     fn run_plain<'a>(
         &'a self,
         app: &'a App,
@@ -134,10 +150,12 @@ impl Engine for PostgreSql {
             let (sql, values) = plain_statement(query)?;
             // A connection is one to a database : the one the caller names.
             let pool = self.pools.get(&connection_string(app, am).await?, database, max_connections(am))?;
+            let sets = named_in(sql, values);
+            let theirs = Theirs { sets: sets.as_ref(), ..Theirs::made_for(am) };
             // As the role of the caller, like every API of an instance with row level security.
             let found = match Caller::of(am) {
-                Some(caller) => as_caller(pool, &caller, sql, values).await?,
-                None => rows_of_values(&pool, sql, values, reads_only(query)).await?,
+                Some(caller) => as_caller(pool, &caller, sql, values, theirs).await?,
+                None => rows_of_values(&pool, sql, values, reads_only(query), theirs).await?,
             };
             Ok(Bson::Array(objects(found, local_to_utc)?))
         })
@@ -535,10 +553,7 @@ pub async fn on_one_connection(pool: &Pool, steps: Vec<(String, Vec<Option<Strin
     let Ok(_permit) = pool.permits.acquire().await else {
         return Err(Thrown::exception("The pool of connections is closed."));
     };
-    let mut connection = match pool.usable() {
-        Some(connection) => connection,
-        None => Connection::connect(&pool.target).await.map_err(exception)?,
-    };
+    let (mut connection, _) = pool.connection(None, false).await.map_err(exception)?;
     let mut found = Vec::with_capacity(steps.len());
     for (sql, values) in &steps {
         found.push(connection.query(sql, values).await.map_err(exception)?);
@@ -685,9 +700,10 @@ impl SqlDriver for PostgreSql {
     fn rows<'a>(&'a self, app: &'a App, am: &'a AmData, statement: &'a Built) -> BoxFuture<'a, Outcome<Vec<Bson>>> {
         Box::pin(async move {
             let pool = self.pool(app, am).await?;
+            let theirs = Theirs::made_for(am);
             let found = match Caller::of(am) {
-                Some(caller) => as_caller(pool, &caller, &statement.sql, &statement.values).await?,
-                None => rows_of_values(&pool, &statement.sql, &statement.values, true).await?,
+                Some(caller) => as_caller(pool, &caller, &statement.sql, &statement.values, theirs).await?,
+                None => rows_of_values(&pool, &statement.sql, &statement.values, true, theirs).await?,
             };
             objects(found, local_to_utc)
         })
@@ -696,9 +712,10 @@ impl SqlDriver for PostgreSql {
     fn stream<'a>(&'a self, app: &'a App, am: &'a AmData, statement: Built) -> BoxFuture<'a, Outcome<Bunches>> {
         Box::pin(async move {
             let pool = self.pool(app, am).await?;
+            let theirs = Theirs::made_for(am);
             // As the role of the caller : read in its transaction, then handed over a bunch at a time.
             if let Some(caller) = Caller::of(am) {
-                let found = as_caller(pool, &caller, &statement.sql, &statement.values).await?;
+                let found = as_caller(pool, &caller, &statement.sql, &statement.values, theirs).await?;
                 let rows = objects(found, local_to_utc)?;
                 let mut bunches: Vec<Outcome<Vec<Bson>>> =
                     rows.chunks(crate::rows::BUNCH).map(|bunch| Ok(bunch.to_vec())).collect();
@@ -710,7 +727,7 @@ impl SqlDriver for PostgreSql {
             let values = values_as_texts(&statement)?;
             // Values whose texts depend on the types of their parameters are made on the connection of the rows.
             let typed = statement.values.iter().any(am_sql::postgres::wants_type).then_some(statement.values);
-            stream(pool, statement.sql, values, typed, local_to_utc).await
+            stream(pool, statement.sql, values, typed, theirs.sender, local_to_utc).await
         })
     }
 
@@ -726,9 +743,10 @@ impl SqlDriver for PostgreSql {
             // What is not sent is said before anything is.
             values_as_texts(statement)?;
             am.common.wrote = true;
+            let theirs = Theirs::made_for(am);
             let found = match Caller::of(am) {
-                Some(caller) => as_caller(pool, &caller, &statement.sql, &statement.values).await?,
-                None => rows_of_values(&pool, &statement.sql, &statement.values, false).await?,
+                Some(caller) => as_caller(pool, &caller, &statement.sql, &statement.values, theirs).await?,
+                None => rows_of_values(&pool, &statement.sql, &statement.values, false, theirs).await?,
             };
             let affected = found.affected;
             let rows = if with_rows { objects(found, local_to_utc)? } else { Vec::new() };
@@ -844,14 +862,31 @@ impl Caller {
     }
 }
 
+/// Whose statement it is, for its connection ([`super::pg_settings`]). By default it is one of API Maker itself.
+#[derive(Debug, Clone, Copy, Default)]
+struct Theirs<'a> {
+    /// The settings an earlier statement of this one left are there.
+    sender: Option<Sender>,
+    /// The settings it can leave itself, when somebody wrote it.
+    sets: Option<&'a BTreeSet<String>>,
+}
+
+impl Theirs<'_> {
+    /// One API Maker makes for a request : the code of the request can have left settings which its rows depend on (the policies
+    /// of a table which ask for `current_setting('app.tenant')`).
+    fn made_for(am: &AmData) -> Self {
+        Self { sender: am.common.internals.sender, sets: None }
+    }
+}
+
 /// Runs a statement as the role of its caller with its claims, in a transaction of its own (one round trip : `BEGIN`,
 /// the settings, the statement, `COMMIT`), and gives its rows.
 ///
 /// # Errors
 ///
 /// What the server answers (a row a policy refuses : `42501`), or what went wrong on the way to it.
-pub async fn as_caller(pool: Arc<Pool>, caller: &Caller, sql: &str, values: &[Bson]) -> Outcome<Rows> {
-    let mut transaction = Transaction::open(pool, "BEGIN").await?;
+async fn as_caller(pool: Arc<Pool>, caller: &Caller, sql: &str, values: &[Bson], theirs: Theirs<'_>) -> Outcome<Rows> {
+    let mut transaction = Transaction::open_for(pool, "BEGIN", theirs).await?;
     let texts = if values.iter().any(am_sql::postgres::wants_type) {
         transaction.typed(sql, values).await?
     } else {
@@ -953,6 +988,8 @@ fn objects_or_texts(found: Rows) -> Vec<Bson> {
 pub struct Pools {
     /// Looked at by every request, written once per pool : the requests never wait for each other.
     pools: parking_lot::RwLock<HashMap<String, Arc<Pool>>>,
+    /// How long a connection which nothing uses stays open ([`Self::sweep`]) : as long the settings of a request are known.
+    unused: Duration,
 }
 
 /// The key of the pool of a connection string and a database.
@@ -965,6 +1002,12 @@ fn pool_key(connection_string: &str, database: &str) -> String {
 }
 
 impl Pools {
+    /// No pools yet.
+    #[must_use]
+    pub fn new(unused: Duration) -> Self {
+        Self { pools: parking_lot::RwLock::default(), unused }
+    }
+
     /// The pool for a connection string (`postgres://user:password@host:port/database`). A connection string
     /// which names no database connects to `database`.
     ///
@@ -990,6 +1033,8 @@ impl Pools {
             used: crate::engine::Used::now_used(),
             generation: AtomicU64::new(0),
             lost: AtomicBool::new(false),
+            places: Places::new(self.unused),
+            gives_back: AtomicBool::new(false),
         });
         Ok(Arc::clone(self.pools.write().entry(key).or_insert(pool)))
     }
@@ -1051,6 +1096,10 @@ pub struct Pool {
     generation: AtomicU64,
     /// The server was found without a statement a connection had prepared : said once in the log.
     lost: AtomicBool,
+    /// The settings the statements of the requests left ([`super::pg_settings`]).
+    places: Places,
+    /// Whether the server gave the settings of a connection back before : it knows how.
+    gives_back: AtomicBool,
 }
 
 impl Drop for Pool {
@@ -1128,6 +1177,47 @@ impl Pool {
             let (_, connection) = self.idle.lock().pop()?;
             if connection.is_usable() {
                 return Some(connection);
+            }
+        }
+    }
+
+    /// A connection for a statement of `sender` (nobody : one of API Maker itself), with the settings it runs with, and
+    /// whether it waited in the pool. `is_new` : one which did not.
+    async fn connection(&self, sender: Option<Sender>, is_new: bool) -> Result<(Connection, bool), Failure> {
+        loop {
+            let waited = if is_new { None } else { self.usable() };
+            let was_idle = waited.is_some();
+            let mut connection = match waited {
+                Some(connection) => connection,
+                None => Connection::connect(&self.target).await?,
+            };
+            if connection.left.is_none() && sender.is_none() {
+                return Ok((connection, was_idle));
+            }
+            let of_caller = connection.left.as_deref().and_then(|left| left.of_caller.as_ref());
+            let place = self.places.belongs(of_caller, sender);
+            if Left::is_at(connection.left.as_deref(), &place, sender) {
+                return Ok((connection, was_idle));
+            }
+            // (One in a transaction which failed takes nothing.)
+            if connection.status == b'E' {
+                connection.close();
+                continue;
+            }
+            match Box::pin(connection.go(&place, sender, &self.gives_back)).await {
+                Ok(()) => return Ok((connection, was_idle)),
+                // What the sender set can not be set any more (a role which is gone). The connection has its own settings.
+                Err(refused @ (Failure::Server(..) | Failure::Exception(_))) => {
+                    if connection.status == b'I' {
+                        self.idle.lock().push((Instant::now(), connection));
+                    } else {
+                        connection.close();
+                    }
+                    return Err(refused);
+                }
+                Err(failure) if !was_idle => return Err(failure),
+                // It was lost meanwhile : the next one.
+                Err(_) => connection.close(),
             }
         }
     }
@@ -1261,6 +1351,14 @@ struct Connection {
     read: BytesMut,
     /// The statements it keeps prepared, for the transactions which ask for it ([`Transaction::prepare_statements`]).
     statements: Statements,
+    /// Whether it is in a transaction, as the server said last : `I`, `T`, or `E` in one which failed.
+    status: u8,
+    /// The settings a statement somebody wrote left on it. `None` : it has the ones it began with.
+    left: Option<Box<Left>>,
+    /// Its settings are given back before what is sent next, in the same round trip.
+    gives_back: bool,
+    /// The server answers first that it gave them back.
+    gave_back: bool,
 }
 
 impl Connection {
@@ -1277,7 +1375,15 @@ impl Connection {
                 Refused::Exception(exception) => Failure::Exception(exception),
             })?,
         };
-        let mut connection = Self { stream, read: BytesMut::with_capacity(8192), statements: Statements::default() };
+        let mut connection = Self {
+            stream,
+            read: BytesMut::with_capacity(8192),
+            statements: Statements::default(),
+            status: b'I',
+            left: None,
+            gives_back: false,
+            gave_back: false,
+        };
 
         let mut out = BytesMut::new();
         let parameters =
@@ -1341,10 +1447,66 @@ impl Connection {
         self.stream.close_with(out.to_vec());
     }
 
+    /// Gives it the settings the next statement runs with, one of `sender`. `gives_back` : whether the server is known to give
+    /// settings back.
+    async fn go(&mut self, place: &Place, sender: Option<Sender>, gives_back: &AtomicBool) -> Result<(), Failure> {
+        if *place == Place::Nowhere {
+            let what =
+                "The settings an earlier statement of this request left are not known : the server did not say them.";
+            return Err(Failure::Exception(Box::new(Exception::new(what))));
+        }
+        if let Some(left) = self.left.take_if(|left| !left.is_home()) {
+            // In the round trip of the next statement, which would run all the same should the server refuse this : never with
+            // the rights of somebody else, and only on a server which did it before.
+            if left.is_somebody_else() || !gives_back.load(Ordering::Relaxed) {
+                self.query(TAKES_BACK, &[]).await.map_err(not_given_back)?;
+                gives_back.store(true, Ordering::Relaxed);
+            } else {
+                self.gives_back = true;
+            }
+            self.left = left.taken_back(self.is_in_transaction());
+        }
+        if let Place::In(settings) = place {
+            self.query(GIVES, &[Some(settings.to_string())]).await?;
+            let of_caller = self.left.take().and_then(|left| left.of_caller);
+            self.left = Some(Left::given(of_caller, settings, self.is_in_transaction(), sender));
+        }
+        Ok(())
+    }
+
+    /// Whether somebody left it in a transaction.
+    fn is_in_transaction(&self) -> bool {
+        self.status != b'I'
+    }
+
+    /// Sends bytes to the server.
+    async fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        if !std::mem::take(&mut self.gives_back) {
+            return Ok(self.stream.write_all(bytes).await?);
+        }
+        let mut out = BytesMut::with_capacity(bytes.len() + 80);
+        frontend::query(TAKES_BACK, &mut out)?;
+        out.extend_from_slice(bytes);
+        self.gave_back = true;
+        Ok(self.stream.write_all(&out).await?)
+    }
+
+    /// Reads that the server gave the settings back.
+    async fn given_back(&mut self) -> Result<(), Failure> {
+        self.gave_back = false;
+        self.answer().await.map(|_| ()).map_err(not_given_back)
+    }
+
     /// The next message of the server.
     async fn next_message(&mut self) -> Result<Message, Failure> {
+        if self.gave_back {
+            Box::pin(self.given_back()).await?;
+        }
         loop {
             if let Some(message) = Message::parse(&mut self.read)? {
+                if let Message::ReadyForQuery(ready) = &message {
+                    self.status = ready.status();
+                }
                 return Ok(message);
             }
             if self.stream.read_buf(&mut self.read).await? == 0 {
@@ -1394,14 +1556,62 @@ impl Connection {
             frontend::execute("", 0, &mut out)?;
             frontend::sync(&mut out);
         }
-        self.stream.write_all(&out).await?;
-        Ok(())
+        self.write(&out).await
     }
 
     /// Runs a statement and reads everything it gives.
     async fn query(&mut self, sql: &str, values: &[Option<String>]) -> Result<Rows, Failure> {
         self.send(sql, values, false).await?;
+        self.answer().await
+    }
 
+    /// Runs a text of `theirs`, and notes which settings it left : the server is asked for them in the same round trip. Gives
+    /// what it answered to the text, and whether the connection is still there.
+    async fn query_of(
+        &mut self,
+        places: &Places,
+        sql: &str,
+        values: &[Option<String>],
+        theirs: Theirs<'_>,
+    ) -> (Result<Rows, Failure>, bool) {
+        let names = theirs.sets.map(|names| Left::asked(self.left.as_deref(), names)).unwrap_or_default();
+        if names.is_empty() {
+            return (self.query(sql, values).await, true);
+        }
+        if let Err(failure) = self.send(sql, values, false).await {
+            return (Err(failure), false);
+        }
+        let asked = self.send(ASKS, &[Some(json_of(&names))], false).await;
+        let ran = self.answer().await;
+        let goes_on = asked.is_ok() && matches!(ran, Ok(_) | Err(Failure::Server(..)));
+        let is_there = goes_on && self.note(names, places, theirs.sender).await;
+        (ran, is_there)
+    }
+
+    /// Asks which settings a text of `sender` left which can change `names`, and notes them. Gives whether the connection is
+    /// still there.
+    async fn asks(&mut self, places: &Places, sender: Option<Sender>, names: &BTreeSet<String>) -> bool {
+        let names = Left::asked(self.left.as_deref(), names);
+        names.is_empty()
+            || self.send(ASKS, &[Some(json_of(&names))], false).await.is_ok() && self.note(names, places, sender).await
+    }
+
+    /// Notes the settings with `names` a text of `sender` left, which the server was asked for. Gives whether the connection is
+    /// still of use.
+    async fn note(&mut self, names: BTreeSet<String>, places: &Places, sender: Option<Sender>) -> bool {
+        self.left = match self.answer().await {
+            Ok(said) => Left::of(said.rows, self.left.take(), self.is_in_transaction(), places, sender),
+            // (A server which speaks like PostgreSQL and has no such functions : nobody knows its settings.)
+            Err(Failure::Server(fields, _)) if CAN_NOT_SAY.iter().any(|code| *code == code_of(&fields)) => return true,
+            Err(Failure::Server(..)) if self.status != b'E' => Some(Left::unknown(names, places, sender)),
+            // It is lost, or in a transaction which failed, whose settings go with it.
+            Err(_) => return false,
+        };
+        true
+    }
+
+    /// Reads everything a statement gives.
+    async fn answer(&mut self) -> Result<Rows, Failure> {
         let mut found = Rows::default();
         let mut failure: Option<Failure> = None;
         loop {
@@ -1449,7 +1659,7 @@ impl Connection {
         frontend::parse("", sql, std::iter::empty(), &mut out)?;
         frontend::describe(b'S', "", &mut out)?;
         frontend::sync(&mut out);
-        self.stream.write_all(&out).await?;
+        self.write(&out).await?;
         let mut types = Vec::new();
         let mut failure: Option<Failure> = None;
         loop {
@@ -1479,6 +1689,30 @@ impl Connection {
     }
 }
 
+/// The codes with which a server refuses [`ASKS`] which does not know what it says : no such syntax, function or type.
+const CAN_NOT_SAY: [&str; 4] = ["42601", "42883", "42704", "0A000"];
+
+fn json_of(names: &BTreeSet<String>) -> String {
+    serde_json::to_string(names).unwrap_or_default()
+}
+
+/// The code of an error of the server.
+fn code_of(fields: &[(u8, String)]) -> &str {
+    fields.iter().find(|(kind, _)| *kind == b'C').map_or("", |(_, code)| code)
+}
+
+/// The settings somebody left on a connection could not be given back : nobody uses it again.
+fn not_given_back(failure: Failure) -> Failure {
+    match failure {
+        Failure::Server(fields, _) => {
+            let why =
+                fields.into_iter().find(|(kind, _)| *kind == b'M').map(|(_, message)| message).unwrap_or_default();
+            std::io::Error::other(format!("The settings of the connection could not be given back : {why}")).into()
+        }
+        other => other,
+    }
+}
+
 /// The number of rows the tag of a finished command names (`INSERT 0 5`, `DELETE 3`, `SELECT 2`) : its last
 /// word, as `pg` reads it.
 fn row_count(tag: &str) -> u64 {
@@ -1505,7 +1739,7 @@ fn server_error(mut fields: ErrorFields<'_>) -> Failure {
 ///
 /// What the server answers, or what went wrong on the way to it.
 pub async fn rows(pool: &Pool, sql: &str, values: &[Option<String>], repeatable: bool) -> Outcome<Rows> {
-    run(pool, sql, Sent::Texts(values), repeatable).await
+    run(pool, sql, Sent::Texts(values), repeatable, Theirs::default()).await
 }
 
 /// [`rows`] for the values of a statement as they are : sent as `pg` sends them, or, when the text of one depends
@@ -1516,12 +1750,18 @@ pub async fn rows(pool: &Pool, sql: &str, values: &[Option<String>], repeatable:
 ///
 /// What the server answers, or what went wrong on the way to it. [`Thrown::NotDone`] for a value which is not sent
 /// here yet, before anything is sent.
-pub async fn rows_of_values(pool: &Pool, sql: &str, values: &[Bson], repeatable: bool) -> Outcome<Rows> {
+async fn rows_of_values(
+    pool: &Pool,
+    sql: &str,
+    values: &[Bson],
+    repeatable: bool,
+    theirs: Theirs<'_>,
+) -> Outcome<Rows> {
     let texts = texts_of(values)?;
     if values.iter().any(am_sql::postgres::wants_type) {
-        run(pool, sql, Sent::Typed(values), repeatable).await
+        run(pool, sql, Sent::Typed(values), repeatable, theirs).await
     } else {
-        run(pool, sql, Sent::Texts(&texts), repeatable).await
+        run(pool, sql, Sent::Texts(&texts), repeatable, theirs).await
     }
 }
 
@@ -1545,17 +1785,14 @@ fn texts_of(values: &[Bson]) -> Outcome<Vec<Option<String>>> {
         .collect()
 }
 
-async fn run(pool: &Pool, sql: &str, sent: Sent<'_>, repeatable: bool) -> Outcome<Rows> {
+async fn run(pool: &Pool, sql: &str, sent: Sent<'_>, repeatable: bool, theirs: Theirs<'_>) -> Outcome<Rows> {
     let Ok(_permit) = pool.permits.acquire().await else {
         return Err(Thrown::exception("The pool of connections is closed."));
     };
-    let mut reused = pool.usable();
+    let mut is_again = false;
     loop {
-        let was_idle = reused.is_some();
-        let mut connection = match reused.take() {
-            Some(connection) => connection,
-            None => Connection::connect(&pool.target).await.map_err(exception)?,
-        };
+        let (mut connection, was_idle) = pool.connection(theirs.sender, is_again).await.map_err(exception)?;
+        is_again = true;
         let typed;
         let texts = match sent {
             Sent::Texts(texts) => texts,
@@ -1575,19 +1812,16 @@ async fn run(pool: &Pool, sql: &str, sent: Sent<'_>, repeatable: bool) -> Outcom
                 Err(failure) => return Err(exception(failure)),
             },
         };
-        match statement(pool, &mut connection, sql, texts).await {
-            Ok((rows, keeps)) => {
+        let (ran, keeps) = statement(pool, &mut connection, sql, texts, theirs).await;
+        match ran {
+            // After an error of the server the connection is ready again.
+            Ok(_) | Err(Failure::Server(..)) => {
                 if keeps {
                     pool.idle.lock().push((Instant::now(), connection));
                 } else {
                     connection.close();
                 }
-                return Ok(rows);
-            }
-            // After an error of the server the connection is ready again.
-            Err(failure @ Failure::Server(..)) => {
-                pool.idle.lock().push((Instant::now(), connection));
-                return Err(exception(failure));
+                return ran.map_err(exception);
             }
             // A connection which waited in the pool can have been closed meanwhile : one more try on a new one.
             Err(Failure::Io(_)) if was_idle && repeatable => {}
@@ -1604,15 +1838,24 @@ async fn statement(
     connection: &mut Connection,
     sql: &str,
     texts: &[Option<String>],
-) -> Result<(Rows, bool), Failure> {
-    let mut found = connection.query(sql, texts).await?;
-    let unknown = pool.unknown(found.columns.iter().map(|column| column.type_oid));
-    let keeps = match pool.learn(connection, &unknown).await {
-        Ok(()) => true,
-        Err(failure) => matches!(failure, Failure::Server(..)),
+    theirs: Theirs<'_>,
+) -> (Result<Rows, Failure>, bool) {
+    let (ran, is_there) = match theirs.sets {
+        None => (connection.query(sql, texts).await, true),
+        Some(_) => Box::pin(connection.query_of(&pool.places, sql, texts, theirs)).await,
     };
+    let mut found = match ran {
+        Ok(found) => found,
+        Err(failure) => return (Err(failure), is_there),
+    };
+    let unknown = pool.unknown(found.columns.iter().map(|column| column.type_oid));
+    let keeps = is_there
+        && match pool.learn(connection, &unknown).await {
+            Ok(()) => true,
+            Err(failure) => matches!(failure, Failure::Server(..)),
+        };
     found.names = pool.names_of(found.columns.iter().map(|column| column.type_oid));
-    Ok((found, keeps))
+    (Ok(found), keeps)
 }
 
 /// The texts of the values of a statement as the types the server gives its parameters take them : the statement is
@@ -1656,17 +1899,13 @@ pub async fn stream(
     sql: String,
     values: Vec<Option<String>>,
     typed: Option<Vec<Bson>>,
+    sender: Option<Sender>,
     to_utc: fn(i64) -> i64,
 ) -> Outcome<Bunches> {
     let Ok(permit) = Arc::clone(&pool.permits).acquire_owned().await else {
         return Err(Thrown::exception("The pool of connections is closed."));
     };
-    let reused = pool.usable();
-    let was_idle = reused.is_some();
-    let connection = match reused {
-        Some(connection) => connection,
-        None => Connection::connect(&pool.target).await.map_err(exception)?,
-    };
+    let (connection, was_idle) = pool.connection(sender, false).await.map_err(exception)?;
     let (feed, bunches) = rows::channel();
     tokio::spawn(async move {
         let _permit = permit;
@@ -1680,8 +1919,8 @@ pub async fn stream(
         // as long as nothing came back.
         let mut first = reading.begin(&sql, &values, typed.as_deref()).await;
         if was_idle && matches!(first, Err(Failure::Io(_))) {
-            match Connection::connect(&pool.target).await {
-                Ok(connection) => {
+            match pool.connection(sender, true).await {
+                Ok((connection, _)) => {
                     reading.connection = connection;
                     first = reading.begin(&sql, &values, typed.as_deref()).await;
                 }
@@ -1938,6 +2177,8 @@ pub struct Transaction {
     begin: String,
     /// Its statements are kept prepared on the connection ([`Transaction::prepare_statements`]).
     prepared: bool,
+    /// Who wrote its statement, and the settings that one can leave.
+    leaves: Option<(Option<Sender>, BTreeSet<String>)>,
 }
 
 impl Transaction {
@@ -1948,13 +2189,14 @@ impl Transaction {
     ///
     /// When no connection can be made.
     pub async fn open(pool: Arc<Pool>, begin: &str) -> Outcome<Self> {
+        Self::open_for(pool, begin, Theirs::default()).await
+    }
+
+    async fn open_for(pool: Arc<Pool>, begin: &str, theirs: Theirs<'_>) -> Outcome<Self> {
         let Ok(permit) = Arc::clone(&pool.permits).acquire_owned().await else {
             return Err(Thrown::exception("The pool of connections is closed."));
         };
-        let connection = match pool.usable() {
-            Some(connection) => connection,
-            None => Connection::connect(&pool.target).await.map_err(exception)?,
-        };
+        let (connection, _) = pool.connection(theirs.sender, false).await.map_err(exception)?;
         Ok(Self {
             pool,
             connection: Some(connection),
@@ -1962,6 +2204,7 @@ impl Transaction {
             begun: false,
             begin: begin.to_owned(),
             prepared: false,
+            leaves: theirs.sets.map(|names| (theirs.sender, names.clone())),
         })
     }
 
@@ -2030,10 +2273,14 @@ impl Transaction {
                 let place = if began_here { place.saturating_sub(1) } else { place };
                 return Err(Failed::Statement(place, error));
             }
-            if then_commit {
-                self.pool.idle.lock().push((Instant::now(), connection));
-            } else {
-                self.connection = Some(connection);
+            let is_there = match self.leaves.take_if(|_| then_commit) {
+                Some((sender, names)) => connection.asks(&self.pool.places, sender, &names).await,
+                None => true,
+            };
+            match (then_commit, is_there) {
+                (false, _) => self.connection = Some(connection),
+                (true, true) => self.pool.idle.lock().push((Instant::now(), connection)),
+                (true, false) => connection.close(),
             }
             if began_here && !found.is_empty() {
                 found.remove(0);
@@ -2159,7 +2406,7 @@ async fn exchange(
         pipelined(&mut out, sql, values, ways.get(at).unwrap_or(&Way::Unnamed))?;
     }
     frontend::sync(&mut out);
-    connection.stream.write_all(&out).await.map_err(Failure::Io)?;
+    connection.write(&out).await?;
     let mut found: Vec<Rows> = Vec::with_capacity(sent.len());
     let mut current = Rows::default();
     let mut failed: Option<(usize, ServerError)> = None;
@@ -3011,21 +3258,26 @@ mod caller_tests {
             found.rows.iter().filter_map(|row| row.first().cloned().flatten()).collect()
         };
         let select = format!("SELECT title FROM public.{table} ORDER BY id");
-        let found = as_caller(Arc::clone(&pool), &caller(&one, "authenticated"), &select, &[]).await.expect("read");
+        let found = as_caller(Arc::clone(&pool), &caller(&one, "authenticated"), &select, &[], Theirs::default())
+            .await
+            .expect("read");
         assert_eq!(titles(found), ["of one"], "its own row only");
-        let found = as_caller(Arc::clone(&pool), &caller("", "anon"), &select, &[]).await.expect("read");
+        let found =
+            as_caller(Arc::clone(&pool), &caller("", "anon"), &select, &[], Theirs::default()).await.expect("read");
         assert!(found.rows.is_empty(), "no policy lets anon read");
         // The connection's own role still reads every row : the requests without claims.
         assert_eq!(titles(rows(&pool, &select, &[], true).await.expect("read")).len(), 2);
         // A row a policy refuses is not written, as PostgREST answers it.
         let insert = format!("INSERT INTO public.{table} VALUES ($1, $2::uuid, 'x') RETURNING id");
         let values = [Bson::Int32(3), Bson::String(two.clone())];
-        let refused = as_caller(Arc::clone(&pool), &caller(&one, "authenticated"), &insert, &values).await;
+        let refused =
+            as_caller(Arc::clone(&pool), &caller(&one, "authenticated"), &insert, &values, Theirs::default()).await;
         let said = format!("{refused:?}");
         assert!(said.contains("42501") && said.contains("row-level security"), "{said}");
         let values = [Bson::Int32(3), Bson::String(one.clone())];
-        let made =
-            as_caller(Arc::clone(&pool), &caller(&one, "authenticated"), &insert, &values).await.expect("written");
+        let made = as_caller(Arc::clone(&pool), &caller(&one, "authenticated"), &insert, &values, Theirs::default())
+            .await
+            .expect("written");
         assert_eq!(made.affected, 1);
         // Nothing of the caller stays on the connection : the next statement without claims sees every row again.
         assert_eq!(titles(rows(&pool, &select, &[], true).await.expect("read")).len(), 3);
@@ -3036,3 +3288,7 @@ mod caller_tests {
 #[cfg(test)]
 #[path = "pg_statements_live_tests.rs"]
 mod statements_live_tests;
+
+#[cfg(test)]
+#[path = "pg_settings_live_tests.rs"]
+mod settings_live_tests;

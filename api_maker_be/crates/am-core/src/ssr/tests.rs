@@ -28,13 +28,13 @@ pub(super) async fn panel_ok(app: &Arc<App>, name: Name, api_path: &str, body: D
 }
 
 /// A browser of the websites : it keeps the cookies the answers set, and sends them back.
-pub(super) struct Browser<'a> {
+pub(crate) struct Browser<'a> {
     app: &'a Arc<App>,
     cookies: BTreeMap<String, String>,
 }
 
 impl<'a> Browser<'a> {
-    pub(super) fn new(app: &'a Arc<App>) -> Self {
+    pub(crate) fn new(app: &'a Arc<App>) -> Self {
         Self { app, cookies: BTreeMap::new() }
     }
 
@@ -83,7 +83,7 @@ impl<'a> Browser<'a> {
         response
     }
 
-    pub(super) async fn get(&mut self, address: &str) -> Response {
+    pub(crate) async fn get(&mut self, address: &str) -> Response {
         self.send("GET", address, Bson::Undefined, &[]).await
     }
 
@@ -92,7 +92,7 @@ impl<'a> Browser<'a> {
     }
 }
 
-pub(super) fn text(response: &Response) -> String {
+pub(crate) fn text(response: &Response) -> String {
     String::from_utf8_lossy(&response.body).into_owned()
 }
 

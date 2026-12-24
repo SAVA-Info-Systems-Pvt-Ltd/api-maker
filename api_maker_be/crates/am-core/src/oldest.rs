@@ -341,6 +341,8 @@ pub(crate) struct Handing<'a> {
     pub(crate) for_answers: Option<&'a str>,
     /// What the code reads is noted there ([`crate::code::Exchange::made_of`]).
     pub(crate) made_of: Option<&'a MadeOf>,
+    /// The number of the request the code runs for, when `req` does not say it ([`crate::code::Exchange::for_request`]).
+    pub(crate) for_request: Option<u64>,
     /// The time of the code.
     pub(crate) timeout_ms: u64,
 }
@@ -399,6 +401,9 @@ pub(crate) async fn relay(app: &App, server: &Server, count: usize, handing: &Ha
     }
     if let Some(made_of) = handing.made_of {
         message.insert(MADE_OF, made_of.told());
+    }
+    if let Some(number) = handing.for_request {
+        crate::agent::tell_request(&mut message, number);
     }
     let bytes = message.to_vec().ok().filter(|bytes| bytes.len() <= MOST_BYTES)?;
     let (sender, mut answers) = tokio::sync::mpsc::channel(2);

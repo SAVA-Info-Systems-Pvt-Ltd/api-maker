@@ -52,6 +52,10 @@ pub mod stream;
 mod stream_live_tests;
 pub mod to_row;
 pub mod to_schema;
+#[cfg(test)]
+mod where_statements_run_tests;
+#[cfg(test)]
+mod who_sends_tests;
 pub mod write;
 pub(crate) mod written;
 

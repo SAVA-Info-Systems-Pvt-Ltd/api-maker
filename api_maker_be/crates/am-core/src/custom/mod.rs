@@ -328,7 +328,7 @@ fn code_hash_of(request: &ApiRequest) -> Document {
 /// is given to who wants to see what his code does. (The code of the editor is sent with every test. When it is the saved one
 /// the test is a call like any other, and the panel shows whether its answer was a kept one.)
 fn only_tries(request: &ApiRequest, api: &Document, testing: Option<&Testing>) -> bool {
-    if request.header_is_true(header::TEST_HOOK) {
+    if request.internals.tries_a_hook {
         return true;
     }
     let Some(tried) = testing.filter(|testing| !testing.code.is_empty()) else { return false };
@@ -434,6 +434,8 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document, 
     if let Err(thrown) = fill::check_allowed_origin(request, &user) {
         return early(thrown);
     }
+    request.internals.tries_a_hook =
+        request.header_is_true(header::TEST_HOOK) && fill::is_panel_of(app, request, user_id).await;
     // A call the code of a run made belongs to its run.
     request.internals.code_exec_id = fill::code_run_of(request);
 
@@ -739,7 +741,7 @@ async fn answer(
     request.headers.insert(header::REQUEST_ID, am.request_id.clone());
     let failed = |am: &Common, thrown: Thrown| failure_of(am, thrown);
     // The test of a hook from the admin panel runs the code alone : without the hooks of the versions.
-    let test_hook = request.header_is_true(header::TEST_HOOK);
+    let test_hook = request.internals.tries_a_hook;
 
     let (pre, post) = hooks_of(api);
     // The code of the API and the hooks of its versions run for one request : they are one language on one runtime,

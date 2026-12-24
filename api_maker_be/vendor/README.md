@@ -72,7 +72,10 @@ connection stayed unused longer than `wait_timeout` or `conn_ttl`) is taken when
 packet which arrives : a read of 10 rows of 15 columns read the clock 26 times. In `src/queryable/stmt.rs`
 (`read_column_defs_shared`, used by `src/conn/routines/helpers.rs`) : a connection keeps the packets of the column
 definitions of its last result set with the columns read from them, and a result set whose packets are the same
-bytes gets those columns again instead of reading 15 definitions (each a handful of vectors) anew.
+bytes gets those columns again instead of reading 15 definitions (each a handful of vectors) anew. In
+`src/conn/mod.rs` as well : a connection carries a note of whoever uses its pool (`Conn::note`, `Conn::set_note`),
+which nothing in the crate reads, and can be taken out of the database it is in (`Conn::leave_database`) without
+leaving its pool.
 
 Why : upstream asks for both on every connection and has no option to turn them off. With
 `CLIENT_MULTI_STATEMENTS`, the text `SELECT ...; DROP TABLE ...` runs both statements. The MySQL driver of the
@@ -82,6 +85,11 @@ so there the server answers such a text with a syntax error. The `find` of a req
 
 The rows of an answer are written as JSON straight from the bytes of their packets : a `Row` costs an allocation
 per value for nothing then.
+
+A connection stays in the database a statement went to (`USE two`) : neither the pool nor a reset
+(`COM_RESET_CONNECTION`) takes it back. The note says where it was left, so that the next one who gets it from the
+pool is not there without knowing (`crates/am-core/src/engine/places.rs`). Kept beside the pool, by the number of
+the connection, it would be the note of another one : a server which starts again counts from the beginning.
 
 The status is part of what the driver of the Node.js backend (mysql2) says about a statement which gives no rows
 (`serverStatus` of its `ResultSetHeader`), and that is what the generated APIs and the plain statements of an

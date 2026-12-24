@@ -4,7 +4,7 @@
 //! request, without asking who calls (the code is the account's own) and without hooks unless the call asks for
 //! them. A call of `g.sys.system` or `g.sys.cache` is a system API.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use am_sandbox::{Called, Calls, There, Wrong};
 use am_value::js::value::{is_nullish, is_truthy, to_text};
@@ -18,7 +18,7 @@ use crate::consts::{InstanceApi, InstanceApiKind, header, path as api_path, stat
 use crate::error::{Outcome, Thrown};
 use crate::instance::Given;
 use crate::instance::stream::Rows;
-use crate::request::{ApiRequest, Internals};
+use crate::request::{ApiRequest, Internals, Sender};
 use crate::system::SystemApi;
 use crate::validation;
 
@@ -62,6 +62,10 @@ pub struct Sys {
     for_answers: Option<Arc<str>>,
     /// Where the tables are noted whose rows the calls read ([`crate::cache::noted_by_code`]).
     made_of: Option<Arc<MadeOf>>,
+    /// The number of the request the code runs for ([`Sender::request`]), once something asked for it.
+    for_request: OnceLock<u64>,
+    /// The number of the program outside of the server which makes the calls, when one does ([`Sender::caller`]).
+    caller: Option<u64>,
 }
 
 /// What went wrong where code runs, as what a call throws : a list of errors as it is, an error of the language as
@@ -219,6 +223,8 @@ impl Sys {
             visitor: false,
             for_answers: None,
             made_of: None,
+            for_request: OnceLock::new(),
+            caller: None,
         }
     }
 
@@ -235,6 +241,29 @@ impl Sys {
     pub fn made_of(mut self, made_of: Option<Arc<MadeOf>>) -> Self {
         self.made_of = made_of;
         self
+    }
+
+    /// `g.sys` of code which runs for the request with this number, whatever the id of its own is : it belongs to code which
+    /// called for it.
+    #[must_use]
+    pub(crate) fn for_request(mut self, number: Option<u64>) -> Self {
+        if let Some(number) = number {
+            self.for_request = OnceLock::from(number);
+        }
+        self
+    }
+
+    /// `g.sys` of a program outside of the server, whose calls come one by one.
+    #[must_use]
+    pub(crate) fn called_by(mut self, caller: u64) -> Self {
+        self.caller = Some(caller);
+        self
+    }
+
+    /// Who sends the statements of the code.
+    fn sender(&self) -> Sender {
+        let number = || self.request_id.as_deref().map_or_else(Sender::number_of_a_run, Sender::number_of);
+        Sender { request: *self.for_request.get_or_init(number), caller: self.caller }
     }
 
     /// What the calls read so far, for who started the run of the code in another process ([`MadeOf::noted`]). `None` when
@@ -692,6 +721,7 @@ impl Sys {
                 code_rows: rows.and_then(|rows| rows.form()),
                 for_answers: self.for_answers.clone(),
                 made_of: if api.modifies_data() { None } else { self.made_of.clone() },
+                sender: Some(self.sender()),
                 ..Internals::default()
             },
             request_id: request_id.clone(),
@@ -893,6 +923,7 @@ impl Sys {
                 caller_keeps_logs: !self.quiet,
                 for_answers: self.for_answers.clone(),
                 made_of: self.made_of.clone(),
+                sender: Some(self.sender()),
                 ..Internals::default()
             },
             request_id: request_id.clone(),
@@ -1021,6 +1052,11 @@ impl Sys {
         }
         if let Some(made_of) = &self.made_of {
             of_call.insert(crate::agent::MADE_OF, made_of.told());
+        }
+        // (The server knows the number of the id of the request.)
+        let sender = self.sender().request;
+        if self.request_id.as_deref().map(Sender::number_of) != Some(sender) {
+            crate::agent::tell_request(&mut of_call, sender);
         }
         of_call
     }

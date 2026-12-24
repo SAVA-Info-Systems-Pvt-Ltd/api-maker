@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::hooks::{self, Name};
-use super::users::{self, field, present};
+use super::users::{self, NO_PROGRAM, field, present};
 use super::{AuthError, Result, Settings, ok, text, with_headers};
 use crate::supabase::keys::Caller;
 use crate::supabase::{Asked, Context, Reply};
@@ -47,18 +47,21 @@ struct SignIn<'a> {
 
 /// The level and the methods of a session.
 async fn state_of(context: &Context, session_id: &str) -> Result<SessionState> {
+    let sql = format!(
+        "SELECT held.state FROM {NO_PROGRAM}, LATERAL (SELECT json_build_object('aal', coalesce(s.aal::text, 'aal1'), \
+         'amr', (SELECT coalesce(json_agg(json_build_array(c.authentication_method, \
+         floor(extract(epoch from c.updated_at))::bigint) ORDER BY c.created_at, c.updated_at), '[]') \
+         FROM auth.mfa_amr_claims c WHERE c.session_id = s.id), \
+         'client', oauth_client_id::text, 'scopes', scopes::text)::text AS state \
+         FROM auth.sessions s WHERE s.id = $1::uuid) AS held"
+    );
     let found = context
-        .sql_json(
-            "SELECT json_build_object('aal', coalesce(s.aal::text, 'aal1'), 'amr', (SELECT coalesce(json_agg(json_build_array(c.authentication_method, \
-             floor(extract(epoch from c.updated_at))::bigint) ORDER BY c.created_at, c.updated_at), '[]') \
-             FROM auth.mfa_amr_claims c WHERE c.session_id = s.id), \
-             'client', to_jsonb(s) ->> 'oauth_client_id', 'scopes', to_jsonb(s) ->> 'scopes')::text \
-             FROM auth.sessions s WHERE s.id = $1::uuid",
-            &[Some(session_id.to_owned())],
-        )
+        .sql_json(&sql, &[Some(session_id.to_owned())])
         .await
         .map_err(|error| AuthError::database("Database error finding session", &error))?
-        .ok_or_else(|| AuthError::new(403, "session_not_found", "Session from session_id claim in JWT does not exist"))?;
+        .ok_or_else(|| {
+            AuthError::new(403, "session_not_found", "Session from session_id claim in JWT does not exist")
+        })?;
     let amr = found
         .get("amr")
         .and_then(Value::as_array)
@@ -413,15 +416,15 @@ struct Held {
 }
 
 async fn held(context: &Context, token: &str) -> Result<Option<Held>> {
+    let sql = format!(
+        "SELECT held.token FROM {NO_PROGRAM}, LATERAL (SELECT json_build_object('revoked', coalesce(rt.revoked, false), \
+         'user_id', rt.user_id, 'updated', extract(epoch from rt.updated_at), \
+         'next', (SELECT c.token FROM auth.refresh_tokens c WHERE c.parent = rt.token AND NOT coalesce(c.revoked, false) ORDER BY c.id DESC LIMIT 1), \
+         'session', s.id, 'client', oauth_client_id::text)::text AS token \
+         FROM auth.refresh_tokens rt LEFT JOIN auth.sessions s ON s.id = rt.session_id WHERE rt.token = $1::text) AS held"
+    );
     let found = context
-        .sql_json(
-            "SELECT json_build_object('revoked', coalesce(rt.revoked, false), 'user_id', rt.user_id, \
-             'updated', extract(epoch from rt.updated_at), \
-             'next', (SELECT c.token FROM auth.refresh_tokens c WHERE c.parent = rt.token AND NOT coalesce(c.revoked, false) ORDER BY c.id DESC LIMIT 1), \
-             'session', s.id, 'client', to_jsonb(s) ->> 'oauth_client_id')::text \
-             FROM auth.refresh_tokens rt LEFT JOIN auth.sessions s ON s.id = rt.session_id WHERE rt.token = $1::text",
-            &[Some(token.to_owned())],
-        )
+        .sql_json(&sql, &[Some(token.to_owned())])
         .await
         .map_err(|error| AuthError::database("Database error finding refresh token", &error))?;
     let text = |found: &Value, name: &str| found.get(name).and_then(Value::as_str).map(str::to_owned);

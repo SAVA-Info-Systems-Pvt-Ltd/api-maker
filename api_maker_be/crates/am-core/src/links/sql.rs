@@ -98,7 +98,7 @@ pub(crate) struct Does {
     pub(crate) acts: bool,
     /// It asks what tables are made of (`SHOW`, `DESCRIBE`, `EXPLAIN`, a view of the catalog).
     pub(crate) asks_catalog: bool,
-    /// The databases it goes to (`USE shop`), where its connection stays.
+    /// The databases it goes to (`USE shop`), where the next statements of its sender run.
     pub(crate) went: BTreeSet<String>,
     /// It is one statement which writes, and nothing else : when it is refused, no row was written.
     pub(crate) is_one_write: bool,
@@ -286,7 +286,7 @@ fn are_known(tokens: &[Token<'_>]) -> bool {
 
 /// A piece of a text. (Comments are none.)
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Token<'a> {
+pub(crate) enum Token<'a> {
     /// A key word, a name which is not between quotes, or a number, with the lists of words it is in.
     Word(&'a str, Lists),
     /// A name between quotes. MySQL takes `"…"` for a text, unless it is told otherwise : `is_text` then.
@@ -351,7 +351,7 @@ fn end_of_word(kind: Kind, text: &str) -> usize {
 }
 
 /// The pieces of a text.
-fn tokens(kind: Kind, text: &str) -> Vec<Token<'_>> {
+pub(crate) fn tokens(kind: Kind, text: &str) -> Vec<Token<'_>> {
     let mut found = Vec::with_capacity(text.len() / 3 + 4);
     let mut rest = text;
     // Inside `/*! … */` of MySQL and MariaDB, which is code.
@@ -700,7 +700,7 @@ const OF_THE_DATABASE: [&str; 180] = [
 /// The lists of words a word is in, a bit for each of them. Every word of a text is looked up once : the text of a statement is
 /// read with the request which sends it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct Lists(u32);
+pub(crate) struct Lists(u32);
 
 impl Lists {
     const NONE: Self = Self(0);

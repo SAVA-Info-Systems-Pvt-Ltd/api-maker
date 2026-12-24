@@ -1,4 +1,4 @@
-//! Statements and commands somebody wrote himself, which a database runs as they are (`executeQuery`, a script of the admin
+//! Statements and commands somebody wrote themself, which a database runs as they are (`executeQuery`, a script of the admin
 //! panel, an import) : which kept answers are old once they ran ([`ran`]), and what an answer is made of which is made with
 //! one ([`begins`]).
 //!
@@ -63,7 +63,7 @@ impl<'a> Sent<'a> {
         kind.is_mysql() && self.has("use")
     }
 
-    /// Whether a transaction somebody wrote himself can be open after it.
+    /// Whether a transaction somebody wrote themself can be open after it.
     fn can_begin(self) -> bool {
         ["begin", "start", "autocommit"].iter().any(|word| self.has(word))
     }
@@ -74,26 +74,40 @@ pub(crate) fn can_commit(statement: &Statement) -> bool {
     matches!(statement, Statement::Sql(text) if Sent::Text(text).has("commit") || Sent::Text(text).has("end"))
 }
 
-/// Whether a word is in a text, in small letters or in others. (It is given in small ones.)
-fn has_word(text: &[u8], word: &[u8]) -> bool {
-    /// Most texts have no such word : so many places are looked at together.
-    const TOGETHER: usize = 32;
+/// Whether a word is in a text, in small letters or in others. (It is given in small ones, and has three at least.)
+pub(crate) fn has_word(text: &[u8], word: &[u8]) -> bool {
+    let begins = |letters: [u8; 3]| (letters[0] == word[0]) & (letters[1] == word[1]) & (letters[2] == word[2]);
+    is_anywhere(text, begins, |at| is_word_at(text, at, word))
+}
+
+/// Whether a word stands alone at a place of a text, in small letters or in others.
+pub(crate) fn is_word_at(text: &[u8], at: usize, word: &[u8]) -> bool {
     let is_letter = |at: usize| text.get(at).is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
-    let is_there = |at: usize| {
-        text.get(at..at + word.len()).is_some_and(|found| found.eq_ignore_ascii_case(word))
-            && !is_letter(at + word.len())
-            && (at == 0 || !is_letter(at - 1))
-    };
-    let is_in = |from: usize| {
-        let letters = text.get(from..).and_then(<[u8]>::first_chunk::<{ TOGETHER + 1 }>);
-        // (A capital letter becomes a small one by this bit.)
-        let begins = |letters: &[u8; TOGETHER + 1], at: usize| {
-            (letters[at] | 0x20 == word[0]) & (letters[at + 1] | 0x20 == word[1])
+    text.get(at..at + word.len()).is_some_and(|found| found.eq_ignore_ascii_case(word))
+        && !is_letter(at + word.len())
+        && (at == 0 || !is_letter(at - 1))
+}
+
+/// Whether something is anywhere in a text. `can_be` says of three letters, which it is given as small ones, whether it can begin
+/// with them. `is_there` looks at such a place.
+pub(crate) fn is_anywhere(text: &[u8], can_be: impl Fn([u8; 3]) -> bool, is_there: impl Fn(usize) -> bool) -> bool {
+    /// Most texts have nothing of what is looked for : so many places are looked at together.
+    const TOGETHER: usize = 32;
+    (0..text.len()).step_by(TOGETHER).any(|from| {
+        let rest = &text[from..];
+        let mut last;
+        let letters: &[u8; TOGETHER + 2] = if let Some(letters) = rest.first_chunk() {
+            letters
+        } else {
+            last = [0; TOGETHER + 2];
+            last[..rest.len()].copy_from_slice(rest);
+            &last
         };
-        letters.is_none_or(|letters| (0..TOGETHER).fold(false, |found, at| found | begins(letters, at)))
-            && (from..text.len().min(from + TOGETHER)).any(is_there)
-    };
-    (0..text.len()).step_by(TOGETHER).any(is_in)
+        // (A capital letter becomes a small one by this bit.)
+        let can_be_at = |at: usize| can_be([letters[at] | 0x20, letters[at + 1] | 0x20, letters[at + 2] | 0x20]);
+        (0..TOGETHER).fold(false, |found, at| found | can_be_at(at))
+            && (0..TOGETHER).any(|at| can_be_at(at) && is_there(from + at))
+    })
 }
 
 /// A statement is run next on the database of a request. When it can make something old which is kept, who asks for which

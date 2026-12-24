@@ -260,9 +260,9 @@ pub(crate) struct Place {
 }
 
 impl Place {
-    async fn open(server: Server, name: &str) -> Option<Self> {
+    async fn open(server: Server, name: &str, settings: &[(&str, &str)]) -> Option<Self> {
         let name = format!("follow_{name}_{}", server.kind.split('_').next().unwrap_or_default().to_lowercase());
-        let shop = Shop::open_with(&name, Keeping::EachTable, &[]).await?;
+        let shop = Shop::open_with(&name, Keeping::EachTable, settings).await?;
         let instance = |named: &str, reached: &Document| {
             let mut instance = doc! {
                 "_id": ObjectId::new(), "user": shop.account, "active": true, "name": named, "type": server.kind,
@@ -411,6 +411,7 @@ impl Place {
 
     pub(crate) async fn close(self) {
         let Self { shop, server, .. } = self;
+        shop.app.sandboxes.shutdown().await;
         shop.app.engines.retire();
         let whole = shop.app.find_one(collection::INSTANCES, doc! { "user": shop.account, "name": "server" }).await;
         let whole = whole.expect("read").expect("the instance of the server");
@@ -429,23 +430,51 @@ impl Place {
 
 /// Runs a test on every server at the same time, and gives what each found wrong.
 pub(crate) async fn on_every_server(name: &str, test: impl AsyncFn(Place) -> Vec<String>) {
-    on_each(Server::all(name), name, test).await;
+    on_each(Server::all(name), name, &[], test).await;
 }
 
 /// The same on the server of one kind.
 pub(crate) async fn on_a_server_of(kind: &str, name: &str, test: impl AsyncFn(Place) -> Vec<String>) {
-    let mut servers = Server::all(name);
-    servers.retain(|server| server.kind == kind);
-    on_each(servers, name, test).await;
+    on_each(of_kind(kind, name), name, &[], test).await;
 }
 
-async fn on_each(servers: Vec<Server>, name: &str, test: impl AsyncFn(Place) -> Vec<String>) {
+/// The same by an installation whose code runs in sandboxes of this machine, for the installation at `port`. Without Node.js
+/// it does nothing.
+pub(super) async fn with_code_on_a_server_of(
+    kind: &str,
+    name: &str,
+    port: &str,
+    test: impl AsyncFn(Place) -> Vec<String>,
+) {
+    if !crate::testing::has_node() {
+        return;
+    }
+    let settings = [("AM_SANDBOX_HOST", "local"), ("am__port", port)];
+    on_each(of_kind(kind, name), name, &settings, test).await;
+    for folder in [format!("sandboxes-{port}"), format!("server-{port}")] {
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join(folder));
+    }
+}
+
+fn of_kind(kind: &str, name: &str) -> Vec<Server> {
+    let mut servers = Server::all(name);
+    servers.retain(|server| server.kind == kind);
+    servers
+}
+
+async fn on_each(
+    servers: Vec<Server>,
+    name: &str,
+    settings: &[(&str, &str)],
+    test: impl AsyncFn(Place) -> Vec<String>,
+) {
     let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
-    let found =
-        futures_util::future::join_all(servers.into_iter().map(async |server| match Place::open(server, name).await {
+    let found = futures_util::future::join_all(servers.into_iter().map(async |server| {
+        match Place::open(server, name, settings).await {
             Some(place) => test(place).await,
             None => Vec::new(),
-        }));
+        }
+    }));
     let old: Vec<String> = found.await.into_iter().flatten().collect();
     assert!(old.is_empty(), "{} : {old:#?}", old.len());
 }

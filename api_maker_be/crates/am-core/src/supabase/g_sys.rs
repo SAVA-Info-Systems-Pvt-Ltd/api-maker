@@ -28,6 +28,7 @@ use http_body_util::BodyExt as _;
 use super::keys::KeyKind;
 use super::{Answer, Asked, Context, Reply};
 use crate::app::App;
+use crate::request::Sender;
 use crate::sys::Sys;
 
 /// Where the calls are made : `/am/v1/sys/<call>`.
@@ -279,7 +280,8 @@ pub async fn handle(app: &Arc<App>, context: &Arc<Context>, asked: &Asked, now: 
         Ok(args) => args,
         Err(said) => return refused(400, &said).into(),
     };
-    let sys = sys_of(app, context);
+    let who = (asked.remote, asked.header("apikey"), asked.header("authorization"));
+    let sys = sys_of(app, context).called_by(Sender::caller(&who));
     if !streams(call) {
         let called = sys.call(call, args, Arc::new(Client { rows: None, tagged })).await;
         let (body, status) = ended(called, tagged);
@@ -379,7 +381,7 @@ pub async fn call_here(app: &Arc<App>, context: &Arc<Context>, call: &str, args:
         Ok(args) => args,
         Err(said) => return whole(refused(400, &said)),
     };
-    let sys = sys_of(app, context);
+    let sys = sys_of(app, context).called_by(Sender::caller(&"the app of this process"));
     if !streams(call) {
         let called = sys.call(call, args, Arc::new(Client { rows: None, tagged })).await;
         let (body, status) = ended(called, tagged);

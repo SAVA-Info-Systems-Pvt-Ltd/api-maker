@@ -18,7 +18,7 @@ use crate::app::App;
 use crate::code::{self, CodeToRun};
 use crate::consts::ApiCategory;
 use crate::error::{Outcome, Thrown};
-use crate::request::{ApiRequest, ApiUser, Common};
+use crate::request::{ApiRequest, ApiUser, Common, Sender};
 use crate::response::Slot;
 
 /// The hooks an API runs with : the documents of its instance, its database, its collection and of itself.
@@ -258,6 +258,12 @@ pub(crate) async fn run_codes(
         kept,
         for_answers: crate::cache::for_answers(am),
         made_of: crate::cache::noted_by_code(am),
+        for_request: match am.internals.sender {
+            Some(sender) => Some(sender.request),
+            // (The hooks of a system API are not told the id of their request.)
+            None if am.api_category == ApiCategory::SystemApis => Some(Sender::number_of(&am.request_id)),
+            None => None,
+        },
     };
     let ran = code::run(app, category, &user, codes, &mut exchange, timeout).await;
     am.code.waited_ms = am.code.waited_ms.saturating_add(exchange.waited_ms);

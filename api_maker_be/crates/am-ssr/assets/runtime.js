@@ -1080,6 +1080,8 @@
             const config = load(path).config;
             const check = config && config.access && config.access.check;
             if (typeof check === 'function' && !(await check(ctx))) {
+                // Nobody knows right now who the visitor is (the database of its users is away).
+                if (req.unread) throw new HttpError(503, req.unread);
                 throw state.user == null
                     ? new HttpError(401, 'Please sign in to open this page.')
                     : new HttpError(403, 'This page is not open to you.');

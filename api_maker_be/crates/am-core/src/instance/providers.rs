@@ -1240,6 +1240,12 @@ pub(crate) fn header_of_word(word: &str) -> Option<&'static str> {
     Kind::ALL.into_iter().find(|kind| word_of(*kind) == word).map(Kind::header)
 }
 
+/// Whether what was thrown while the user of a token was read refuses the token (a 400, a 401). A database which can not be
+/// reached answers with a list of errors too : with a 500, which says nothing of the token.
+fn is_refusal(thrown: &Thrown) -> bool {
+    matches!(thrown, Thrown::Errors(errors) if (400..500).contains(&crate::error::status_of(&mut errors.clone())))
+}
+
 /// Who the token of a visitor of an SSR website stands for : the token is checked by the providers `names` of the
 /// account, of its kind, as the APIs check it (its signature and its time, its provider and account, its user in the
 /// table, the keys of AWS, Google and Azure, the code of a custom provider). The groups of the user are its names
@@ -1248,7 +1254,8 @@ pub(crate) fn header_of_word(word: &str) -> Option<&'static str> {
 ///
 /// # Errors
 ///
-/// What reading the user throws (a database which can not be reached).
+/// Nobody knows whom the token stands for right now : the database of its user can not be reached, the keys of its issuer can not
+/// be read, the code of its provider can not be run.
 pub(crate) async fn visitor(
     app: &Arc<App>,
     account: Arc<Document>,
@@ -1286,8 +1293,8 @@ pub(crate) async fn visitor(
         }
         let (row, provider) = match user_of_token(app, &am, &asked, (token, &claims), admin).await {
             Ok(found) => found,
-            Err(Thrown::Errors(_)) => return Ok(None),
-            Err(other) => return Err(other),
+            Err(thrown) if is_refusal(&thrown) => return Ok(None),
+            Err(thrown) => return Err(thrown),
         };
         let Bson::Document(mut row) = row else { return Ok(None) };
         let groups = field(provider, "groupsColumn").map(|column| names_text(row.get(column))).unwrap_or_default();
@@ -1304,12 +1311,11 @@ pub(crate) async fn visitor(
             claims: Bson::Document((*claims).clone()),
         }));
     }
-    let verified = match super::outside_tokens::verify(app, &am.user, kind.generator_type(), token, &asked).await {
-        Ok(verified) => verified,
-        Err(Thrown::Errors(_)) => return Ok(None),
-        Err(other) => return Err(other),
+    let checked = super::outside_tokens::check(app, &am.user, kind.generator_type(), token, &asked).await;
+    let (mut decoded, provider) = match checked {
+        Ok(taken) => taken,
+        Err(not_taken) => return not_taken.unseen.map_or(Ok(None), Err),
     };
-    let Some((mut decoded, provider)) = verified else { return Ok(None) };
     if decoded.as_document().is_some_and(is_private) {
         return Ok(None);
     }
@@ -1319,8 +1325,8 @@ pub(crate) async fn visitor(
             let column = field(&provider, "groupsColumn").unwrap_or("groups");
             names_text(decoded.as_document().and_then(|said| said.get(column)))
         }
-        Err(Thrown::Errors(_)) => return Ok(None),
-        Err(other) => return Err(other),
+        Err(thrown) if is_refusal(&thrown) => return Ok(None),
+        Err(thrown) => return Err(thrown),
     };
     Ok(Some(Visitor {
         kind: word_of(kind),
@@ -1339,6 +1345,19 @@ mod tests {
 
     fn provider(name: &str, kind: &str) -> Arc<Document> {
         Arc::new(doc! { "name": name, "generatorType": kind })
+    }
+
+    #[test]
+    fn a_database_which_is_away_refuses_no_token() {
+        let said = |code: Bson| Thrown::Errors(vec![doc! { "code": code, "message": "said" }]);
+        for code in [400, 401, 403, 404] {
+            assert!(is_refusal(&said(Bson::Int32(code))), "{code}");
+        }
+        // As the drivers say that nothing is there : MongoDB and MySQL, MariaDB, and what is no list of errors.
+        assert!(!is_refusal(&said(Bson::Int32(500))));
+        assert!(!is_refusal(&said(Bson::from("ECONNREFUSED"))));
+        assert!(!is_refusal(&Thrown::Errors(vec![doc! { "message": "said" }])));
+        assert!(!is_refusal(&Thrown::exception("said")) && !is_refusal(&Thrown::NotDone("said")));
     }
 
     #[test]

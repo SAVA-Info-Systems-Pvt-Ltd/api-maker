@@ -991,6 +991,12 @@ pub(super) struct Session {
     pub scopes: String,
 }
 
+/// What stands before the `LATERAL` part of a statement which reads the program of a session (`oauth_client_id`, `scopes`). A
+/// database whose `auth` is older than programs has none of these columns : a name no table of a part has is looked for in what
+/// stands before it, so it is NULL there. (`to_jsonb(s) ->> 'scopes'` says the same, and makes a JSON of the whole session for
+/// it, for every request of somebody who is signed in.)
+pub(super) const NO_PROGRAM: &str = "(SELECT NULL::text AS oauth_client_id, NULL::text AS scopes) AS no_program";
+
 /// The user of the caller's token, on the paths which are the user's own : the token of a program is refused there.
 ///
 /// # Errors
@@ -1027,25 +1033,24 @@ pub(super) async fn signed_in(context: &Context, caller: &Caller) -> Result<(Val
     let user_id = user_id_of(caller)?;
     let mut session = None;
     if let Some(id) = caller.claims.get("session_id").and_then(Value::as_str) {
+        let sql = format!(
+            "SELECT held.client, held.scopes FROM {NO_PROGRAM}, LATERAL (SELECT oauth_client_id::text AS client, scopes::text AS scopes \
+             FROM auth.sessions s WHERE s.id = $1::uuid AND s.user_id = $2::uuid) AS held"
+        );
         let found = context
-            .sql_json(
-                "SELECT json_build_object('client', to_jsonb(s) ->> 'oauth_client_id', 'scopes', to_jsonb(s) ->> 'scopes')::text \
-                 FROM auth.sessions s WHERE s.id = $1::uuid AND s.user_id = $2::uuid",
-                &[Some(id.to_owned()), Some(user_id.clone())],
-            )
+            .sql(&sql, &[Some(id.to_owned()), Some(user_id.clone())])
             .await
             .map_err(|error| AuthError::database("Database error finding session", &error))?;
-        let Some(found) = found else {
+        let Some(held) = found.rows.into_iter().next() else {
             return Err(AuthError::new(
                 403,
                 "session_not_found",
                 "Session from session_id claim in JWT does not exist",
             ));
         };
-        session = Some(Session {
-            client: field(&found, "client").map(str::to_owned),
-            scopes: field(&found, "scopes").unwrap_or_default().to_owned(),
-        });
+        let mut held = held.into_iter().map(|value| value.filter(|text| !text.is_empty()));
+        let (client, scopes) = (held.next().flatten(), held.next().flatten());
+        session = Some(Session { client, scopes: scopes.unwrap_or_default() });
     }
     let user = raw_user(context, &user_id)
         .await?

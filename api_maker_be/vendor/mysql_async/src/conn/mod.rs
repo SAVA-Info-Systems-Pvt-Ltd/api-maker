@@ -116,6 +116,9 @@ struct ConnInner {
     /// The column definitions of the last result set, as their packets were and as they were read (added for
     /// API Maker, see `vendor/README.md`).
     last_columns: Option<(Vec<Vec<u8>>, Arc<[crate::Column]>)>,
+    /// What the user of the pool noted about this connection, see [`Conn::set_note`] (added for API Maker, see
+    /// `vendor/README.md`).
+    note: Option<Arc<dyn std::any::Any + Send + Sync>>,
     wait_timeout: Duration,
     stmt_cache: StmtCache,
     nonce: Vec<u8>,
@@ -168,6 +171,7 @@ impl ConnInner {
             tx_status: TxStatus::None,
             last_io: Instant::now(),
             last_columns: None,
+            note: None,
             wait_timeout: Duration::from_secs(0),
             stmt_cache: StmtCache::new(opts.stmt_cache_size()),
             socket: opts.socket().map(Into::into),
@@ -265,6 +269,19 @@ impl Conn {
     /// Only makes sense for pooled connections.
     pub fn reset_connection(&mut self, reset_connection: bool) {
         self.inner.reset_upon_returning_to_a_pool = reset_connection;
+    }
+
+    /// What was noted about this connection, by whoever used it before (added for API Maker, see
+    /// `vendor/README.md`).
+    pub fn note(&self) -> Option<&Arc<dyn std::any::Any + Send + Sync>> {
+        self.inner.note.as_ref()
+    }
+
+    /// Notes something about this connection, which stays with it for as long as it is open : in its pool, and
+    /// for whoever takes it from there next. A connection which was just made has no note, nor has one the server made
+    /// anew ([`Conn::change_user`]) (added for API Maker, see `vendor/README.md`).
+    pub fn set_note(&mut self, note: Option<Arc<dyn std::any::Any + Send + Sync>>) {
+        self.inner.note = note;
     }
 
     pub(crate) fn stream_ref(&self) -> Result<&Stream> {
@@ -1324,10 +1341,28 @@ impl Conn {
         let conn_opts = &mut self.inner.opts;
         opts.update_opts(conn_opts);
         self.routine(routines::ChangeUser).await?;
+        // API Maker : the server made it anew, so what was noted about it is over.
+        self.inner.note = None;
         self.inner.stmt_cache.clear();
         self.inner.infile_handler = None;
         self.run_setup_commands().await?;
         Ok(())
+    }
+
+    /// Takes the connection out of the database it is in, into none : `COM_CHANGE_USER` for the same user without a
+    /// database, as there is no statement for it. Its options stay as they are, so its pool takes it back, which
+    /// [`Conn::change_user`] would not allow (added for API Maker, see `vendor/README.md`).
+    pub async fn leave_database(&mut self) -> Result<()> {
+        let without = OptsBuilder::from_opts(self.inner.opts.clone()).db_name(None::<String>);
+        let own = std::mem::replace(&mut self.inner.opts, without.into());
+        // (One which is given up on the way is closed, as after every routine which did not end.)
+        let left = self.routine(routines::ChangeUser).await;
+        self.inner.opts = own;
+        left?;
+        self.inner.note = None;
+        self.inner.stmt_cache.clear();
+        self.inner.infile_handler = None;
+        self.run_setup_commands().await
     }
 
     /// Resets the connection upon returning it to a pool.

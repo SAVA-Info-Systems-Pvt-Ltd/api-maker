@@ -72,6 +72,8 @@ pub struct Inner {
     pub(super) secret: Option<Arc<Document>>,
     pub(super) visitor: Mutex<Option<Visitor>>,
     pub(super) session: Arc<Mutex<SessionChange>>,
+    /// The number of the render : the statements of its calls are the ones of one sender ([`Sys::for_request`]).
+    pub(super) number: u64,
 }
 
 impl am_ssr::Host for Host {
@@ -309,7 +311,7 @@ impl Inner {
             }
         }
         let req = doc! { "params": { "apiPath": &api_path }, "headers": headers };
-        let sys = Sys::new(Arc::clone(&self.app), "SSR", &api_path, &req).quiet(true);
+        let sys = Sys::new(Arc::clone(&self.app), "SSR", &api_path, &req).quiet(true).for_request(Some(self.number));
         Ok(if as_visitor { sys.for_visitor() } else { sys })
     }
 

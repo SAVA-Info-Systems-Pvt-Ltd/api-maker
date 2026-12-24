@@ -26,13 +26,14 @@ use super::catalog::{self, Catalog, SqlField};
 use super::columns::{self, Columns, Holds, Remembered};
 use super::indexes::{self, Index, Wanted};
 use super::mongo::encode_password;
+use super::mysql_places::{Databases, Goes, Going};
 use super::script;
 use super::sql::{SqlDriver, Write, error_as_it_is};
 use super::{Engine, Family, Kind, Store, connection_string, max_connections};
 use crate::app::App;
 use crate::error::{Exception, Outcome, ResponseError, Thrown};
 use crate::instance::schema;
-use crate::request::AmData;
+use crate::request::{AmData, Sender};
 use crate::response::Rendered;
 use crate::rows::{self, Bunch, Bunches};
 use crate::written::{Said, Written};
@@ -239,6 +240,10 @@ impl Engine for MySql {
         self
     }
 
+    fn connections_stay(&self) -> bool {
+        true
+    }
+
     fn run_plain<'a>(
         &'a self,
         app: &'a App,
@@ -274,7 +279,7 @@ impl Engine for MySql {
                 }
             };
             let pool = self.pool(app, am).await?;
-            rows_or_header(&pool, sql).await
+            rows_or_header(&pool, sql, am.common.internals.sender).await
         })
     }
 
@@ -320,7 +325,7 @@ impl Engine for MySql {
 }
 
 /// A name inside a statement, between `` ` `` : every `` ` `` twice.
-fn ticked(name: &str) -> String {
+pub(super) fn ticked(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
 
@@ -512,7 +517,9 @@ impl Catalog for MySql {
     fn remove_database<'a>(&'a self, app: &'a App, am: &'a AmData, database: &'a str) -> BoxFuture<'a, Outcome<Bson>> {
         Box::pin(async move {
             let pool = self.pool(app, am).await?;
-            write(&pool, &format!("drop database if exists {}", catalog::plain_or(database, ticked))).await?;
+            // (A connection which was in it is in none now.)
+            let sql = format!("drop database if exists {}", catalog::plain_or(database, ticked));
+            rows_or_header(&pool, &sql, None).await?;
             Ok(Bson::Boolean(true))
         })
     }
@@ -900,8 +907,8 @@ fn error_in_own_words(am: &AmData, exception: &Exception) -> ResponseError {
     error
 }
 
-/// The connection a script runs on. What its statements leave on it (the database it uses, a variable) is reset
-/// when it goes back to the pool.
+/// The connection a script runs on. What its statements leave on it (a variable) is reset when it goes back to the
+/// pool, and where it is then is noted on it ([`super::mysql_places`]).
 struct Script {
     connection: mysql_async::Conn,
     address: String,
@@ -911,15 +918,12 @@ impl Script {
     /// A connection of the pool, which uses `database` when one is named.
     async fn open(pool: &Pool, database: &str) -> Outcome<Self> {
         let opened = async {
-            let mut connection = pool.get_conn().await?;
+            let mut connection = pool.known.databases.in_database(pool, database).await?;
             connection.reset_connection(true);
-            if !database.is_empty() {
-                connection.query_drop(format!("USE {}", ticked(database))).await?;
-            }
             Ok::<_, mysql_async::Error>(connection)
         };
-        let connection = opened.await.map_err(|error| exception(&error, "", &pool.address))?;
-        Ok(Self { connection, address: pool.address.clone() })
+        let connection = opened.await.map_err(|error| exception(&error, "", &pool.known.address))?;
+        Ok(Self { connection, address: pool.known.address.clone() })
     }
 }
 
@@ -930,6 +934,8 @@ impl script::Session for Script {
                 return Err(Thrown::bad_request("A script of MySQL holds statements of SQL."));
             };
             let Self { connection, address } = self;
+            // (Where it goes is not asked : whoever gets the connection next is taken to where they belong.)
+            Going::begins(connection, Goes::of(sql));
             let run = async {
                 let mut result = connection.query_iter(sql.as_str()).await?;
                 let mut answer = script::Answer::default();
@@ -962,12 +968,21 @@ impl script::Session for Script {
     }
 }
 
-/// A pool of connections to one server, with the address its connections go to : a connection the server
-/// refuses is told with it, as `mysql2` tells it (`connect ECONNREFUSED 127.0.0.1:3306`).
+/// A pool of connections to one server.
 #[derive(Debug, Clone)]
 pub struct Pool {
     connections: mysql_async::Pool,
+    known: Arc<Known>,
+}
+
+/// What is known of the connections of a pool.
+#[derive(Debug)]
+struct Known {
+    /// The address they go to : a connection the server refuses is told with it, as `mysql2` tells it
+    /// (`connect ECONNREFUSED 127.0.0.1:3306`).
     address: String,
+    /// The databases they are in.
+    databases: Databases,
 }
 
 impl std::ops::Deref for Pool {
@@ -1022,7 +1037,10 @@ impl Pools {
         let target = Target::parse(connection_string)
             .ok_or_else(|| Thrown::exception(format!("Invalid URL : {connection_string}")))?;
         let constraints = PoolConstraints::new(0, max.clamp(1, 200)).unwrap_or_default();
-        let address = format!("{}:{}", target.host, target.port);
+        let known = Known {
+            address: format!("{}:{}", target.host, target.port),
+            databases: Databases::new(target.database.as_deref(), self.unused),
+        };
         let options = OptsBuilder::default()
             .ip_or_hostname(target.host)
             .tcp_port(target.port)
@@ -1042,7 +1060,7 @@ impl Pools {
                     .with_inactive_connection_ttl(self.unused)
                     .with_ttl_check_interval(Duration::from_secs(60)),
             );
-        let pool = Pool { connections: mysql_async::Pool::new(options), address };
+        let pool = Pool { connections: mysql_async::Pool::new(options), known: Arc::new(known) };
         let mut pools = self.pools.write();
         let kept = pools
             .entry(connection_string.to_owned())
@@ -1168,7 +1186,7 @@ pub async fn rows_with(pool: &Pool, sql: &str, vectors: &Vectors) -> Outcome<Vec
         result.drop_result().await?;
         Ok::<_, mysql_async::Error>(rows)
     };
-    run.await.map_err(|error| exception(&error, sql, &pool.address))
+    run.await.map_err(|error| exception(&error, sql, &pool.known.address))
 }
 
 /// [`rows`], written as a JSON list : each row is written from the values of its columns, without an object
@@ -1228,7 +1246,7 @@ pub async fn rendered(pool: &Pool, sql: &str, form: Form, vectors: &Vectors) -> 
         json.push(b']');
         Ok::<_, mysql_async::Error>(Rendered { json, rows: count, tagged: None })
     };
-    run.await.map_err(|error| exception(&error, sql, &pool.address))
+    run.await.map_err(|error| exception(&error, sql, &pool.known.address))
 }
 
 /// The names of the columns as JSON keys (`"name":`), when each is there once and none is an index of an array.
@@ -1419,9 +1437,9 @@ fn is_plain_integer(text: &[u8]) -> bool {
 ///
 /// When no connection can be made. What the server answers the statement with comes with the rows.
 pub async fn stream(pool: &Pool, sql: String, vectors: Vectors) -> Outcome<Bunches> {
-    let mut connection = pool.get_conn().await.map_err(|error| exception(&error, &sql, &pool.address))?;
+    let mut connection = pool.get_conn().await.map_err(|error| exception(&error, &sql, &pool.known.address))?;
     let (feed, bunches) = rows::channel();
-    let address = pool.address.clone();
+    let address = pool.known.address.clone();
     tokio::spawn(async move {
         let Some(mut turn) = feed.turn().await else { return };
         let mut result = match connection.query_iter(sql.as_str()).await {
@@ -1535,7 +1553,7 @@ pub async fn write(pool: &Pool, sql: &str) -> Outcome<Written> {
         result.drop_result().await?;
         Ok::<_, mysql_async::Error>(written)
     };
-    run.await.map_err(|error| exception(&error, sql, &pool.address))
+    run.await.map_err(|error| exception(&error, sql, &pool.known.address))
 }
 
 /// What the server said about a statement which gave no rows.
@@ -1566,29 +1584,42 @@ fn header_of(written: &Written) -> Bson {
     })
 }
 
-/// Runs a statement as it is : its rows when it gives rows, else what the server said about it.
+/// Runs a statement of `sender` as it is : its rows when it gives rows, else what the server said about it. It runs in the
+/// database an earlier one of `sender` went to, else in the one of the connection string ([`super::mysql_places`]).
 ///
 /// # Errors
 ///
 /// What the server answers, or what went wrong on the way to it.
-pub async fn rows_or_header(pool: &Pool, sql: &str) -> Outcome<Bson> {
+async fn rows_or_header(pool: &Pool, sql: &str, sender: Option<Sender>) -> Outcome<Bson> {
+    let databases = &pool.known.databases;
     let run = async {
-        let mut connection = pool.get_conn().await?;
-        // A statement of the caller can leave something behind on its connection (a variable, a database it
-        // uses, a transaction) : the connection is reset when it goes back to the pool.
-        connection.reset_connection(true);
-        let mut result = connection.query_iter(sql).await?;
-        let answer = match result.columns() {
-            Some(columns) if !columns.is_empty() => {
-                let found: Vec<mysql_async::Row> = result.collect().await?;
-                Bson::Array(found.into_iter().map(|row| object_of(&columns, row)).collect())
-            }
-            _ => header_of(&written_of(&result)),
+        let goes = Goes::of(sql);
+        let mut connection = match goes {
+            // (It goes away from wherever it is.)
+            Goes::To(_) => pool.get_conn().await?,
+            Goes::Not | Goes::Maybe => databases.connection(pool, sender).await?,
         };
-        result.drop_result().await?;
-        Ok::<_, mysql_async::Error>(answer)
+        // A statement of the caller can leave something behind on its connection (a variable, a transaction) : the
+        // connection is reset when it goes back to the pool. (It stays in the database it is in.)
+        connection.reset_connection(true);
+        let going = Going::begins(&mut connection, goes);
+        let ran = async {
+            let mut result = connection.query_iter(sql).await?;
+            let answer = match result.columns() {
+                Some(columns) if !columns.is_empty() => {
+                    let found: Vec<mysql_async::Row> = result.collect().await?;
+                    Bson::Array(found.into_iter().map(|row| object_of(&columns, row)).collect())
+                }
+                _ => header_of(&written_of(&result)),
+            };
+            result.drop_result().await?;
+            Ok::<_, mysql_async::Error>(answer)
+        }
+        .await;
+        databases.ended(&mut connection, going, ran.as_ref().err(), sender).await;
+        ran
     };
-    run.await.map_err(|error| exception(&error, sql, &pool.address))
+    run.await.map_err(|error| exception(&error, sql, &pool.known.address))
 }
 
 /// The rows an `UPDATE` really changed, from what the server says about it (`Rows matched: 2  Changed: 1

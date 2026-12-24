@@ -628,6 +628,8 @@ fn redirect(location: &str) -> Reply {
 #[cfg(test)]
 mod flows_tests;
 #[cfg(test)]
+mod older_tests;
+#[cfg(test)]
 mod own_providers_tests;
 #[cfg(test)]
 mod sending_tests;

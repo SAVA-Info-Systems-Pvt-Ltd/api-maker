@@ -32,7 +32,7 @@ use crate::error::{Exception, Outcome, ResponseError, Thrown};
 use crate::instance::hooks::{self, Coded, Hooks, Query};
 use crate::instance::{Done, Failure, Given, Handled, access, context, fill, set_execution_time, shape};
 use crate::messages::{message, message_with};
-use crate::request::{Api, ApiRequest, Common};
+use crate::request::{Api, ApiRequest, Common, Sender};
 use crate::response::{self, ByCode, Envelope, Failed, Slot};
 use crate::validation;
 
@@ -591,6 +591,14 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, api: SystemApi) -> Fil
     };
     match checked {
         Ok(access::Checked::Allowed) => {
+            // A statement of somebody who went elsewhere (`USE two`) reads there what others do not, and so does the code
+            // which runs for them : they are given nothing which was kept for others, and nobody is given their answer.
+            let sender = || Some(am.internals.sender.unwrap_or_else(|| Sender::of_caller(request)));
+            let reads_there =
+                matches!(api, SystemApi::ExecutePlainQuery | SystemApi::EmitEvent) || fill::runs_hooks(&am);
+            if reads_there && crate::engine::is_away(sender) {
+                am.is_caching_enabled = false;
+            }
             if !am.is_caching_enabled {
                 return Filled::Ready(am);
             }

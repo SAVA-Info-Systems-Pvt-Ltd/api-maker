@@ -32,8 +32,11 @@ pub mod columns;
 pub mod indexes;
 pub mod mongo;
 pub mod mysql;
+mod mysql_places;
+mod pg_settings;
 mod pg_statements;
 mod pg_tls;
+mod places;
 #[cfg(test)]
 mod pool_live_tests;
 #[cfg(test)]
@@ -62,6 +65,8 @@ use futures_util::future::BoxFuture;
 use crate::app::App;
 use crate::error::{Exception, Outcome, ResponseError, Thrown};
 use crate::request::{AmData, Common};
+
+pub(crate) use places::is_away;
 
 /// A kind of database.
 pub trait Engine: std::fmt::Debug + Send + Sync + 'static {
@@ -97,6 +102,19 @@ pub trait Engine: std::fmt::Debug + Send + Sync + 'static {
         database: &'a str,
         query: &'a Bson,
     ) -> BoxFuture<'a, Outcome<Bson>>;
+
+    /// Whether a connection stays in the database a statement went to (`USE two`), also for whoever gets it next. A
+    /// statement is then told who sends it ([`Sender`](crate::request::Sender)).
+    fn connections_stay(&self) -> bool {
+        false
+    }
+
+    /// Whether the rows an API reads can be other ones for code which left settings on its connection (`SET app.tenant` of
+    /// PostgreSQL : a view, or a policy of a table, can ask for it). What API Maker asks the other databases names its tables
+    /// in full, and reads the same wherever its connection is.
+    fn settings_tell_the_rows(&self) -> bool {
+        false
+    }
 
     /// Whether what a caller wrote can change the database. Asked before it is run : once it ran, the request
     /// is never given back untouched.
@@ -250,7 +268,7 @@ impl Engines {
             Slot::lazy(mongo::KIND, || Arc::new(mongo::MongoDb::default())),
             Slot::lazy(mysql::MYSQL, move || Arc::new(mysql::MySql::for_mysql(unused))),
             Slot::lazy(mysql::MARIADB, move || Arc::new(mysql::MySql::for_mariadb(unused))),
-            Slot::lazy(postgres::KIND, || Arc::new(postgres::PostgreSql::default())),
+            Slot::lazy(postgres::KIND, move || Arc::new(postgres::PostgreSql::new(unused))),
         ])
     }
 

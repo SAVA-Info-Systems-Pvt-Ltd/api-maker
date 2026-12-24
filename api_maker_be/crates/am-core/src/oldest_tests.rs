@@ -112,6 +112,7 @@ async fn a_server_alone_runs_the_oldest_sandboxes_here() {
         quiet: false,
         for_answers: None,
         made_of: None,
+        for_request: None,
         timeout_ms: 1_000,
     };
     assert!(relay(&app, &Server::default(), 1, &handing).await.is_none());
@@ -139,14 +140,8 @@ async fn ran_for(
     ran_with(app, user, asked, code, (for_answers, None)).await
 }
 
-/// [`ran_for`] with the place where the tables are noted whose rows the code reads ([`Exchange::made_of`]).
-async fn ran_with(
-    app: &Arc<App>,
-    user: &Document,
-    asked: Option<&str>,
-    code: &str,
-    (for_answers, made_of): (Option<&str>, Option<&Arc<MadeOf>>),
-) -> (i64, Vec<(String, Option<i32>, bool)>) {
+/// Runs code of its own as [`ran`] does, and gives what it left. `exchange` says what it runs for, not what it is asked.
+async fn left_by(app: &Arc<App>, user: &Document, asked: Option<&str>, code: &str, exchange: Exchange) -> Exchange {
     let code = CodeToRun {
         code: am_sandbox::Code {
             api_category: "CUSTOM_APIS".to_owned(),
@@ -164,13 +159,25 @@ async fn ran_with(
     let mut exchange = Exchange {
         req: doc! { "body": {}, "params": {}, "query": {}, "headers": headers },
         res: doc! { "errors": [] },
-        for_answers: for_answers.map(Arc::from),
-        made_of: made_of.cloned(),
-        ..Exchange::default()
+        ..exchange
     };
     crate::code::run(app, "CUSTOM_APIS", user, std::slice::from_ref(&code), &mut exchange, 60_000)
         .await
         .unwrap_or_else(|thrown| panic!("the code did not run : {thrown:?}"));
+    exchange
+}
+
+/// [`ran_for`] with the place where the tables are noted whose rows the code reads ([`Exchange::made_of`]).
+async fn ran_with(
+    app: &Arc<App>,
+    user: &Document,
+    asked: Option<&str>,
+    code: &str,
+    (for_answers, made_of): (Option<&str>, Option<&Arc<MadeOf>>),
+) -> (i64, Vec<(String, Option<i32>, bool)>) {
+    let made_for =
+        Exchange { for_answers: for_answers.map(Arc::from), made_of: made_of.cloned(), ..Exchange::default() };
+    let exchange = left_by(app, user, asked, code, made_for).await;
     let process = exchange.res.get("output").and_then(as_number).expect("the process of the runner");
     let ran_by = exchange
         .res
@@ -318,6 +325,33 @@ async fn every_run_which_asks_for_the_oldest_sandbox_meets_it_on_whichever_serve
         let noted = made_of.noted();
         assert_eq!(noted.as_array().map(Vec::len), Some(fields), "{noted}");
         assert_eq!(noted.to_string().contains("far:notes"), fields == 1, "{noted}");
+    }
+    // What it sends a database there is sent for the request it runs for here : it goes on where earlier code of the request
+    // went. (Any MySQL has this database. The connection string names none.)
+    if let Ok(server) = std::env::var("AM_TEST_MYSQL") {
+        let instance = doc! {
+            "user": user_id, "active": true, "name": "sql", "type": "MYSQL_DB", "connectionStringForTesting": server,
+        };
+        first.meta.database().collection::<Document>(collection::INSTANCES).insert_one(instance).await.expect("stored");
+        first.meta.cache().invalidate(collection::INSTANCES);
+        let runs = async |number: u64, statement: &str| {
+            let code = format!(
+                "module.exports = async (g) => {{ const rows = await g.sys.system.executeQuery({{ instance: 'sql', database: '', query: '{statement}' }}); return {{ pid: process.pid, rows }}; }};"
+            );
+            let of_request = Exchange { for_request: Some(number), ..Exchange::default() };
+            let left = left_by(&second, &user, Some("1"), &code, of_request).await;
+            let output = left.res.get_document("output").expect("what it returned").clone();
+            assert_eq!(output.get("pid").and_then(as_number), i32::try_from(oldest).ok().map(f64::from));
+            output.get_array("rows").ok().and_then(|rows| rows.first().cloned())
+        };
+        let (one, other) = (u64::MAX - 9_000_001, u64::MAX - 9_000_002);
+        runs(one, "USE information_schema").await;
+        for _ in 0..2 {
+            for (number, database) in [(one, Bson::from("information_schema")), (other, Bson::Null)] {
+                let said = runs(number, "SELECT DATABASE() AS name").await;
+                assert_eq!(said, Some(Bson::Document(doc! { "name": database })));
+            }
+        }
     }
     assert!(second.sandboxes.taking_runs().is_empty(), "the second server started no sandbox");
     // On the first server they run where they arrive, in the same runner.

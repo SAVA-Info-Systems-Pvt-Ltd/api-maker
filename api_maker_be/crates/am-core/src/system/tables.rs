@@ -13,7 +13,7 @@ use crate::instance::context;
 use crate::instance::hooks::{Coded, Hooks};
 use crate::instance::statements;
 use crate::messages::message_with;
-use crate::request::{AmData, ApiRequest, Common};
+use crate::request::{AmData, ApiRequest, Common, Sender};
 
 /// The names an API which is asked about a table by its body knows the table by.
 #[derive(Debug, Clone)]
@@ -178,7 +178,11 @@ pub(super) async fn plain(app: &Arc<App>, request: &ApiRequest, am: &mut Common)
     let database = text("database");
     let names = Named { instance: instance_name.clone(), database: database.clone(), table: text("collection") };
     let kind = InstanceApi { kind: InstanceApiKind::Query, schema: false };
-    let of_table = request_of_table(am, names, instance, Arc::clone(&engine), kind, None);
+    let mut of_table = request_of_table(am, names, instance, Arc::clone(&engine), kind, None);
+    if engine.connections_stay() {
+        // (What no code sends, the caller of the request wrote themself.)
+        of_table.common.internals.sender.get_or_insert_with(|| Sender::of_caller(request));
+    }
     reached(app, &of_table).await?;
     let query = body.get("query").cloned().unwrap_or(Bson::Undefined);
     // A command of MongoDB names its database and its collection in the body : the request is about them from
@@ -200,7 +204,13 @@ pub(super) async fn plain(app: &Arc<App>, request: &ApiRequest, am: &mut Common)
         am.making = None;
     }
     match engine.plain(app, &of_table, &database, &query).await {
-        Ok(answer) => Ok(answer),
+        Ok(answer) => {
+            // One which went elsewhere (`USE two`) is run each time as well : what its sender runs next is there.
+            if am.making.is_some() && crate::engine::is_away(|| of_table.common.internals.sender) {
+                am.making = None;
+            }
+            Ok(answer)
+        }
         // A database of documents says what went wrong in the words API Maker has for it.
         Err(Thrown::Exception(exception)) if !engine.is_sql() => {
             let words = crate::instance::write::mongo_error(&exception);

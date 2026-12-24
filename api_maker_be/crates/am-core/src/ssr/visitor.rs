@@ -4,16 +4,20 @@
 //! What a page gets (`ctx.user`) is the row of the user for a user of a table (without its password), what the
 //! token says for the others, with `id`, `name`, `email`, `groups`, `provider`, `kind` and `claims` beside.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use bson::oid::ObjectId;
 use bson::{Bson, Document};
+use parking_lot::Mutex;
 use serde_json::{Map, Value};
 
 use super::build::Build;
 use super::host::Visitor;
 use super::session::Session;
 use crate::app::App;
-use crate::error::Outcome;
+use crate::error::{Outcome, Thrown};
 
 /// The kinds of tokens in the order a session is read : the first one which stands for a user is the visitor.
 const ORDER: [&str; 5] = ["db", "custom", "google", "azure", "aws"];
@@ -66,7 +70,7 @@ pub(super) fn whom(visitor: &Visitor, session: &Session) -> Option<String> {
 ///
 /// # Errors
 ///
-/// What reading the user throws.
+/// Nobody knows whom it stands for right now ([`crate::instance::providers::visitor`]).
 pub(super) async fn of_token(
     app: &Arc<App>,
     build: &Build,
@@ -87,28 +91,126 @@ pub(super) async fn of_token(
     }))
 }
 
-/// The visitor of a session, and the kinds of its tokens which stand for nobody any more (they leave the session).
-///
-/// # Errors
-///
-/// What reading the user throws.
+/// How long a page waits for whom a token stands for, when that could not be found out a moment ago.
+const SHORT_WAIT: Duration = Duration::from_secs(1);
+/// How long it takes at least until the token which could not be read is looked at again.
+const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(5);
+
+/// The tokens which can not be read right now, one for each website and kind : the database of their users is away, the keys of
+/// their issuer can not be read. A driver can wait half a minute for a server which is not there, and whoever is signed in stays
+/// so : without this, each page they open would take that long.
+#[derive(Default)]
+pub(super) struct Away(Mutex<HashMap<Kept, Unread>>);
+
+/// A website, and a kind of tokens.
+type Kept = (ObjectId, &'static str);
+
+/// A token somebody waited for in vain, and when that was tried last.
+struct Unread {
+    token: String,
+    tried: Instant,
+}
+
+impl std::fmt::Debug for Away {
+    /// How many there are : the tokens themselves are nothing for a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Away").field(&self.0.lock().len()).finish()
+    }
+}
+
+/// How long a page waits for whom a token stands for.
+#[derive(Debug, PartialEq, Eq)]
+enum Wait {
+    /// As long as it takes.
+    ToTheEnd,
+    /// [`SHORT_WAIT`]. With the token which is to be looked at again beside, whoever waits for that : it is time to see whether
+    /// it can be read now.
+    Short(Option<String>),
+}
+
+impl Away {
+    fn wait(&self, of: Kept, now: Instant) -> Wait {
+        match self.0.lock().get_mut(&of) {
+            None => Wait::ToTheEnd,
+            Some(unread) if now.saturating_duration_since(unread.tried) < LOOK_AGAIN_AFTER => Wait::Short(None),
+            Some(unread) => {
+                unread.tried = now;
+                Wait::Short(Some(unread.token.clone()))
+            }
+        }
+    }
+
+    /// Somebody waited in vain for whom this token stands for.
+    pub(super) fn waited(&self, of: Kept, token: &str, now: Instant) {
+        self.0.lock().insert(of, Unread { token: token.to_owned(), tried: now });
+    }
+
+    /// The token was read : pages wait for their visitors again.
+    fn is_back(&self, of: Kept) {
+        self.0.lock().remove(&of);
+    }
+}
+
+/// Whose a session is.
+#[derive(Debug, Default)]
+pub(super) struct Whose {
+    /// Its visitor : the first of its tokens which stands for a user says who.
+    pub visitor: Option<Visitor>,
+    /// The kinds of its tokens which stand for nobody any more (they leave the session).
+    pub gone: Vec<String>,
+    /// Why nobody knows right now whom one of its tokens stands for (the database of its user is away). It stays : its visitor
+    /// is signed in again once that can be read.
+    pub unread: Option<Thrown>,
+}
+
+/// Whose a session is, by its tokens. One which can not be read right now is not in the way of the others.
 pub(super) async fn of_session(
     app: &Arc<App>,
-    build: &Build,
+    build: &Arc<Build>,
     account: &Arc<Document>,
     secret: Option<&Arc<Document>>,
     session: &Session,
-) -> Outcome<(Option<Visitor>, Vec<String>)> {
-    let mut gone = Vec::new();
+) -> Whose {
+    let mut whose = Whose::default();
     for word in ORDER {
         let Some(token) = session.tokens.get(word) else { continue };
-        match of_token(app, build, Arc::clone(account), secret.cloned(), word, token).await? {
-            Some(visitor) => return Ok((Some(visitor), gone)),
-            None => gone.push(word.to_owned()),
+        let (of, start) = ((build.id, word), Instant::now());
+        let asked = of_token(app, build, Arc::clone(account), secret.cloned(), word, token);
+        let answered = match app.ssr.away.wait(of, start) {
+            Wait::ToTheEnd => {
+                let answered = asked.await;
+                if answered.is_err() && start.elapsed() > SHORT_WAIT {
+                    app.ssr.away.waited(of, token, Instant::now());
+                }
+                answered
+            }
+            Wait::Short(again) => {
+                if let Some(token) = again {
+                    let (app, build) = (Arc::clone(app), Arc::clone(build));
+                    let (account, secret) = (Arc::clone(account), secret.cloned());
+                    tokio::spawn(async move {
+                        if of_token(&app, &build, account, secret, word, &token).await.is_ok() {
+                            app.ssr.away.is_back(of);
+                        }
+                    });
+                }
+                let answered = tokio::time::timeout(SHORT_WAIT, asked).await;
+                answered.unwrap_or_else(|_| Err(Thrown::exception("It takes too long, as it did a moment ago.")))
+            }
+        };
+        match answered {
+            Ok(Some(visitor)) => {
+                whose.visitor = Some(visitor);
+                break;
+            }
+            Ok(None) => whose.gone.push(word.to_owned()),
+            Err(thrown) => {
+                whose.unread.get_or_insert(thrown);
+            }
         }
     }
     // A token of a kind which is not read here stays : nothing says it stands for nobody.
-    Ok((None, gone))
+    whose
 }
 
 /// What a page knows of its visitor.
@@ -238,5 +340,25 @@ mod tests {
             "google",
         );
         assert_eq!((google["id"].as_str(), google["name"].as_str()), (Some("1234"), Some("Ann")));
+    }
+
+    #[test]
+    fn pages_wait_a_moment_for_a_token_which_could_not_be_read_a_moment_ago() {
+        let (away, start) = (Away::default(), Instant::now());
+        let after = |seconds: u64| start + Duration::from_secs(seconds);
+        let (one, other) = (ObjectId::new(), ObjectId::new());
+        assert_eq!(away.wait((one, "db"), start), Wait::ToTheEnd);
+        away.waited((one, "db"), "of ann", start);
+        assert_eq!(away.wait((one, "db"), after(4)), Wait::Short(None));
+        for of in [(one, "aws"), (other, "db")] {
+            assert_eq!(away.wait(of, after(4)), Wait::ToTheEnd, "{of:?} : nobody waited for it in vain");
+        }
+        // One page looks for all of them whether the token can be read again, the others go on.
+        assert_eq!(away.wait((one, "db"), after(6)), Wait::Short(Some("of ann".to_owned())));
+        assert_eq!(away.wait((one, "db"), after(7)), Wait::Short(None));
+        assert_eq!(away.wait((one, "db"), after(12)), Wait::Short(Some("of ann".to_owned())));
+        assert_eq!(format!("{away:?}"), "Away(1)");
+        away.is_back((one, "db"));
+        assert_eq!(away.wait((one, "db"), after(13)), Wait::ToTheEnd);
     }
 }

@@ -97,7 +97,7 @@ fn page_of(port: u16, cache: &str) -> String {
 const DROPS: &str = "import type { PageContext } from 'am-ssr';\nexport async function GET(ctx: PageContext) { await ctx.revalidate(String(ctx.query.tag)); return { dropped: true }; }\n";
 
 /// A website of the account `owner` with these files : its id.
-async fn website(app: &Arc<App>, settings: &str, files: &[(&str, &str)]) -> String {
+pub(crate) async fn website(app: &Arc<App>, settings: &str, files: &[(&str, &str)]) -> String {
     crate::testing::person(app, "ADMIN", "owner@example.com", "a password of the owner").await;
     let made =
         panel_ok(app, Name::Create, "owner", doc! { "name": "demo", "title": "Demo", "template": "blank" }).await;
@@ -308,14 +308,15 @@ fn a_page_of_a_query_is_kept_for_that_query() {
 }
 
 /// An endpoint which signs a visitor in, and one which signs it out.
-const SIGNS_IN: &str = "import type { PageContext } from 'am-ssr';\nexport async function GET(ctx: PageContext) { await ctx.auth.login({ provider: String(ctx.query.provider), username: String(ctx.query.name), password: 'a password' }); return { is: 'in' }; }\n";
+pub(super) const SIGNS_IN: &str = "import type { PageContext } from 'am-ssr';\nexport async function GET(ctx: PageContext) { await ctx.auth.login({ provider: String(ctx.query.provider), username: String(ctx.query.name), password: 'a password' }); return { is: 'in' }; }\n";
 const SIGNS_OUT: &str = "import type { PageContext } from 'am-ssr';\nexport async function GET(ctx: PageContext) { await ctx.auth.logout(); return { is: 'out' }; }\n";
 /// Its visitors are the people of two tables.
-const PEOPLE: &str = "auth: { providers: ['customers', 'staff'], loginPath: '/in' }, data: { fetch: ['127.0.0.1'] }";
+pub(super) const PEOPLE: &str =
+    "auth: { providers: ['customers', 'staff'], loginPath: '/in' }, data: { fetch: ['127.0.0.1'] }";
 
 /// Two tables of people in a MongoDB of their own, `customers` with ann and `staff` with bob, each the first of its table, and
 /// the providers they sign in with.
-async fn people(app: &Arc<App>, name: &str) -> mongodb::Database {
+pub(super) async fn people(app: &Arc<App>, name: &str) -> mongodb::Database {
     let server = std::env::var("AM_TEST_MONGODB").expect("a MongoDB");
     let owner = app.find_one(collection::USERS, doc! { "apiPath": "owner" }).await.expect("read").expect("the owner");
     let owner = owner.get_object_id("_id").expect("an id");
@@ -359,7 +360,7 @@ async fn people(app: &Arc<App>, name: &str) -> mongodb::Database {
 }
 
 /// Signs somebody of these tables in.
-async fn sign_in(browser: &mut Browser<'_>, provider: &str, name: &str) {
+pub(super) async fn sign_in(browser: &mut Browser<'_>, provider: &str, name: &str) {
     let signed_in = browser.get(&format!("/ssr/owner/demo/api/in?provider={provider}&name={name}@example.com")).await;
     assert_eq!(signed_in.status, 200, "{name} : {}", text(&signed_in));
 }

@@ -400,19 +400,21 @@ impl<'a> Serving<'a> {
         let had_session = session.is_some();
         let mut changed = false;
         let mut visitor: Option<Visitor> = None;
+        // What a page which is not open to the visitor says while nobody knows who that is : a sign-in would be asked of
+        // somebody who may be signed in.
+        let mut unread: Option<String> = None;
         if let Some(open) = &mut session {
-            match super::visitor::of_session(self.app, &self.build, &account, secret.as_ref(), open).await {
-                Ok((found, gone)) => {
-                    for word in gone {
-                        open.tokens.remove(&word);
-                        open.refresh.remove(&word);
-                        changed = true;
-                    }
-                    visitor = found;
-                }
-                Err(thrown) => {
-                    tracing::warn!(error = %crate::system::indexes::said(&thrown), "the visitor of a website could not be read");
-                }
+            let whose = super::visitor::of_session(self.app, &self.build, &account, secret.as_ref(), open).await;
+            for word in whose.gone {
+                open.tokens.remove(&word);
+                open.refresh.remove(&word);
+                changed = true;
+            }
+            visitor = whose.visitor;
+            if let Some(thrown) = whose.unread {
+                let why = crate::system::indexes::said(&thrown);
+                tracing::warn!(error = %why, "the visitor of a website could not be read");
+                unread = Some(format!("The visitor could not be read : {why}"));
             }
         }
         let session = session.unwrap_or_else(|| Session {
@@ -494,6 +496,7 @@ impl<'a> Serving<'a> {
             }
             match decision {
                 Decision::Allowed => {}
+                _ if unread.is_some() => status_refused = unread.clone().map(|why| (503, why)),
                 Decision::SignIn => {
                     let login = self.build.config.login_path.clone();
                     if kind == "page"
@@ -610,6 +613,7 @@ impl<'a> Serving<'a> {
             "files": self.request.files.as_ref().map(|files| super::json_of(&Bson::Document(files.clone()))),
             "ip": self.request.ip,
             "user": visitor.as_ref().map(|visitor| visitor.user.clone()),
+            "unread": unread,
             "base": self.base,
             "origin": self.origin,
             "locale": locale_of(self.request.header("accept-language").unwrap_or_default()),
@@ -627,6 +631,7 @@ impl<'a> Serving<'a> {
             secret: secret.clone(),
             visitor: parking_lot::Mutex::new(visitor.clone()),
             session: Arc::clone(&change),
+            number: crate::request::Sender::number_of_a_run(),
         }));
         let started = Instant::now();
         let rendered =

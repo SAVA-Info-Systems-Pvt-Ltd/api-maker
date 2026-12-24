@@ -409,6 +409,9 @@ pub struct Exchange {
     /// Where the tables are noted whose rows the code reads ([`crate::cache::noted_by_code`]) : its answer is given only
     /// while they do not change.
     pub made_of: Option<Arc<crate::cache::MadeOf>>,
+    /// The request the code runs for, by its number ([`crate::request::Sender::request`]), when `req` does not say it : the
+    /// one of the code which called the API whose code this is.
+    pub for_request: Option<u64>,
 }
 
 /// The parts of `g.req` which are objects for an API : what code leaves in their place only counts when it is one.
@@ -505,7 +508,11 @@ async fn run_on(
     timeout_ms: u64,
     handed: Option<usize>,
 ) -> Outcome<()> {
-    let Exchange { req, res, waited_ms, as_is, quiet, keeps_rows, rows, was, kept, for_answers, made_of } = exchange;
+    let Exchange { req, res, waited_ms, as_is, quiet, keeps_rows, rows, was, kept, for_answers, made_of, for_request } =
+        exchange;
+    // Code which has no request is one sender by itself, wherever its pieces run.
+    let has_id = req.get("requestId").is_some_and(is_truthy);
+    let for_request = for_request.or_else(|| (!has_id).then(crate::request::Sender::number_of_a_run));
     let admin_path = user.get_str("apiPath").unwrap_or_default().to_owned();
     let admin = user.get_object_id("_id").map(|id| id.to_hex()).unwrap_or_default();
     let with_meta = req
@@ -556,7 +563,7 @@ async fn run_on(
                     user,
                     group,
                     (&mut *req, &mut *res, &mut *waited_ms, &mut *was),
-                    (*as_is, for_answers.as_deref(), made_of.as_deref()),
+                    (*as_is, for_answers.as_deref(), made_of.as_deref(), for_request),
                     timeout_ms,
                 )
                 .await?;
@@ -597,6 +604,7 @@ async fn run_on(
                             quiet: *quiet,
                             for_answers: for_answers.as_deref(),
                             made_of: made_of.as_deref(),
+                            for_request,
                             timeout_ms,
                         };
                         // A run the other server did not take runs here.
@@ -646,6 +654,7 @@ async fn run_on(
                 res,
                 (*quiet, keeps_rows),
                 made_of.as_ref(),
+                for_request,
                 patience,
             );
             // What the code asked of `g.sys` here is waited for no longer than the code may run, as in a sandbox.
@@ -678,6 +687,7 @@ async fn run_on(
                 .quiet(*quiet)
                 .for_answers(for_answers.clone())
                 .made_of(made_of.clone())
+                .for_request(for_request)
                 .answered(answered),
         );
         // A runner takes the utility classes of the account which are written in its family of languages.

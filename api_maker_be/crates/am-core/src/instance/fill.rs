@@ -59,6 +59,23 @@ pub(crate) async fn admin_panel(app: &App, request: &mut ApiRequest) -> Result<(
     Ok(())
 }
 
+/// Whether a request is one of the admin panel of this account : of its person, of the root user, or of who has the token of the
+/// process. A person of the panel reaches its own account and no other ([`crate::sites::reach`]) : for the APIs of another
+/// account of the installation it is a caller like any.
+#[am_boxed::boxed]
+pub(crate) async fn is_panel_of(app: &App, request: &ApiRequest, account: bson::oid::ObjectId) -> bool {
+    if !request.internals.is_fe_request {
+        return false;
+    }
+    let token = request.header(header::AUTHORIZATION).unwrap_or_default();
+    if app.is_access_token(token) {
+        return true;
+    }
+    let Ok(claims) = crate::sites::person_of_token(app, token).await else { return false };
+    let asker = crate::sites::reach::Asker::of_person(app, Some(&claims)).await;
+    asker.is_ok_and(|asker| asker.is_own_account(&Bson::ObjectId(account)))
+}
+
 /// What a refused token of the admin panel is answered : 401 and the error alone, not in an envelope
 /// (`sendUnauthorizedResponse`); a refresh token and a person who is not there any more as what their checks throw.
 fn refused_by_panel(refused: crate::sites::PersonRefused) -> Done {
@@ -247,6 +264,13 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
             if kind.modifies_data() {
                 super::written::begins(app, &am);
             }
+            // Code which went elsewhere on its connection, or left settings there, reads what others do not, and so do the
+            // hooks of the APIs it calls : it is given nothing which was kept for them, and nobody is given its answer.
+            if crate::engine::is_away(|| am.common.internals.sender)
+                && (am.engine.settings_tell_the_rows() || runs_hooks(&am.common))
+            {
+                am.common.is_caching_enabled = false;
+            }
             if !am.common.is_caching_enabled {
                 if let Some(above) = &above {
                     app.answers.note(&cache::counters_of_table(app, &am), above).await;
@@ -317,6 +341,11 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
             }))
         }
     }
+}
+
+/// Whether code of the account runs with an API : its hooks.
+pub(crate) fn runs_hooks(am: &Common) -> bool {
+    am.hooks.any() && !am.internals.skip_hook_execution
 }
 
 /// The answer for an error found before the request was understood : nothing of the account is used for it.

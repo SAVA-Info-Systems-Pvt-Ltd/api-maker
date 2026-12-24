@@ -68,6 +68,10 @@ pub const PERSON_ELSEWHERE: &str = "agent.person";
 /// says what an answer that is to be kept is made of : what is known of it, with what is asked ([`MadeOf::told`]), and what
 /// was read for it, with what is answered ([`MadeOf::noted`]).
 pub(crate) const MADE_OF: &str = "madeOf";
+/// The number of the request a call is made for, or code which is handed over runs for, when it is not the one of the id the
+/// code was told (the code of a hook runs for the request which called its API, some code is told none) : its calls are the
+/// ones of one sender there as well ([`crate::request::Sender`]).
+pub(crate) const FOR_REQUEST: &str = "forRequest";
 /// What an agent says of a call for a database its sandbox does not reach.
 pub const NOT_REACHED: &str = "a database the sandbox does not reach";
 /// How long a database an agent did not reach is left to the server before the agent looks again.
@@ -247,7 +251,7 @@ impl Agent {
         user: &Document,
         codes: &[CodeToRun],
         exchange: (&mut Document, &mut Document, &mut u64, &mut Vec<(String, Bson)>),
-        (as_is, for_answers, made_of): (bool, Option<&str>, Option<&MadeOf>),
+        (as_is, for_answers, made_of, for_request): (bool, Option<&str>, Option<&MadeOf>, Option<u64>),
         timeout_ms: u64,
     ) -> Outcome<()> {
         let (req, res, waited_ms, was) = exchange;
@@ -267,6 +271,9 @@ impl Agent {
         }
         if let Some(made_of) = made_of {
             asked.insert(MADE_OF, made_of.told());
+        }
+        if let Some(number) = for_request {
+            tell_request(&mut asked, number);
         }
         let called = self.backend.ask(RUN_ELSEWHERE, vec![Bson::Document(asked)]).await;
         if let Some(made_of) = made_of {
@@ -667,7 +674,8 @@ impl Calls for Asked {
                     let sys = crate::sys::Sys::new(Arc::clone(&app), category, admin_path, &req)
                         .quiet(asked.get_bool("quiet").unwrap_or(false))
                         .for_answers(asked.get_str("forAnswers").ok().map(Arc::from))
-                        .made_of(made_of.clone());
+                        .made_of(made_of.clone())
+                        .for_request(request_told(&asked));
                     let called = sys.call(&call, of_call, there).await;
                     match made_of {
                         Some(made_of) => together(called, &made_of.noted()),
@@ -757,6 +765,16 @@ async fn paths_of_sandbox(
     Ok(())
 }
 
+/// Tells the number of the request a call is made for, or code which is handed over runs for ([`FOR_REQUEST`]).
+pub(crate) fn tell_request(message: &mut Document, number: u64) {
+    message.insert(FOR_REQUEST, format!("{number:x}"));
+}
+
+/// The number of the request, when a message tells it ([`tell_request`]).
+fn request_told(message: &Document) -> Option<u64> {
+    u64::from_str_radix(message.get_str(FOR_REQUEST).ok()?, 16).ok()
+}
+
 /// What pieces of code which were handed over run on, as an agent tells its server (and a server another one :
 /// [`crate::oldest`]).
 pub(crate) fn exchange_of(asked: &mut Document) -> Exchange {
@@ -771,6 +789,7 @@ pub(crate) fn exchange_of(asked: &mut Document) -> Exchange {
         quiet: asked.get_bool("quiet").unwrap_or(false),
         for_answers: asked.get_str("forAnswers").ok().map(Arc::from),
         made_of: MadeOf::for_another(asked.get(MADE_OF)),
+        for_request: request_told(asked),
         ..Exchange::default()
     }
 }
@@ -1412,13 +1431,13 @@ mod tests {
     }
 
     /// The agent of a sandbox, whose server keeps what it is asked.
-    async fn agent_of(keeping: &Arc<Keeping>) -> (Arc<App>, tempfile::TempDir) {
+    async fn agent_of<B: Backend + 'static>(asked: &Arc<B>) -> (Arc<App>, tempfile::TempDir) {
         let (server, root) = crate::testing::app().await;
         let meta = am_meta::MetaStore::connect("sqlite::memory:", &am_internal_db::StoreOptions::default())
             .await
             .expect("a store");
         let sandbox = serde_json::json!({ "account": "a", "environment": "node", "runtime": "node", "port": 4400 });
-        let backend = Arc::clone(keeping) as Arc<dyn Backend>;
+        let backend = Arc::clone(asked) as Arc<dyn Backend>;
         let agent = Agent::told(&sandbox, crate::servers::Server::default(), backend, None);
         (App::for_agent(Arc::clone(&server.settings), Arc::new(meta), Arc::new(agent)), root)
     }
@@ -1447,7 +1466,7 @@ mod tests {
             let mut was = Vec::new();
             let exchange = (&mut req, &mut res, &mut waited_ms, &mut was);
             // (The server of the test answers with a text, which is nothing code can leave.)
-            let made_for = (true, ids, None);
+            let made_for = (true, ids, None, None);
             let ran = agent.run_elsewhere("CUSTOM_APIS", &Document::new(), &[], exchange, made_for, 1_000).await;
             assert!(ran.is_err());
             let mut asked = handed();
@@ -1457,6 +1476,56 @@ mod tests {
             assert!(read.made_of.is_none());
             assert_eq!((read.for_answers.as_deref(), read.as_is, read.quiet), (ids, true, false));
             assert_eq!((read.req, read.res), (doc! { "body": { "a": 1 } }, doc! { "logs": [] }));
+        }
+    }
+
+    /// The request a call is made for, and code which is handed over runs for, is told when the server would take it for
+    /// another one : their statements are the ones of one sender there as well ([`FOR_REQUEST`]).
+    #[tokio::test]
+    async fn what_an_agent_hands_its_server_is_done_for_the_same_request() {
+        let keeping = Arc::new(Keeping::default());
+        let (app, _root) = agent_of(&keeping).await;
+        let there: Arc<dyn There> = Arc::new(Nowhere);
+        let handed = || match keeping.asked.lock().pop().expect("the server was asked").1.swap_remove(0) {
+            Bson::Document(asked) => asked,
+            other => panic!("{other}"),
+        };
+        let calls = async |req: &Document, number: Option<u64>| {
+            let sys = crate::sys::Sys::new(Arc::clone(&app), "SYSTEM_APIS", "for-request", req).for_request(number);
+            let mut told = Vec::new();
+            for _ in 0..2 {
+                am_sandbox::call(&sys, crate::sys::RECORDED_CHANGES, Vec::new(), Arc::clone(&there)).await;
+                told.push(request_told(&handed()));
+            }
+            assert_eq!(told[0], told[1], "one run of code is one sender");
+            told[0]
+        };
+        let (with_id, without) = (doc! { "requestId": "a-request" }, Document::new());
+        let of_the_id = crate::request::Sender::number_of("a-request");
+        for (req, given, wanted) in [
+            // (The server makes the same number of the id.)
+            (&with_id, None, None),
+            (&with_id, Some(of_the_id), None),
+            (&with_id, Some(u64::MAX), Some(u64::MAX)),
+            (&without, Some(5), Some(5)),
+        ] {
+            assert_eq!(calls(req, given).await, wanted, "{req} {given:?}");
+        }
+        // Code which has no request gets a number of its own.
+        let first = calls(&without, None).await;
+        assert!(first.is_some());
+        assert_ne!(calls(&without, None).await, first);
+
+        let agent = app.agent.as_ref().expect("an agent");
+        for number in [None, Some(u64::MAX)] {
+            let (mut req, mut res, mut waited_ms, mut was) = (doc! {}, doc! {}, 0, Vec::new());
+            let exchange = (&mut req, &mut res, &mut waited_ms, &mut was);
+            let made_for = (true, None, None, number);
+            let ran = agent.run_elsewhere("SYSTEM_APIS", &Document::new(), &[], exchange, made_for, 1_000).await;
+            assert!(ran.is_err(), "(The server of the test answers with a text.)");
+            let mut asked = handed();
+            assert_eq!(asked.contains_key(FOR_REQUEST), number.is_some(), "{asked}");
+            assert_eq!(exchange_of(&mut asked).for_request, number);
         }
     }
 
@@ -1477,6 +1546,34 @@ mod tests {
             self.asked.lock().push(args.swap_remove(0));
             Box::pin(async { self.answers.clone() })
         }
+    }
+
+    /// The pieces of one run are of one sender, also when it has no request : each one which goes to the server is told with the
+    /// same number.
+    #[tokio::test]
+    async fn the_pieces_of_a_run_an_agent_hands_its_server_are_of_one_sender() {
+        let left = Bson::Document(doc! { "req": {}, "res": {} });
+        let answers = Called { outcome: Ok(left), logs: Vec::new(), written: None };
+        let server = Arc::new(Reading { asked: parking_lot::Mutex::default(), answers });
+        let (app, _root) = agent_of(&server).await;
+        let user = doc! { "_id": bson::oid::ObjectId::new(), "apiPath": "of-one-sender" };
+        // (Each one runs in another place than the one before it : they are handed over one by one.)
+        let pieces = [true, false, true].map(|native| read_code(&doc! { "native": native }));
+        let told = async |req: Document, for_request: Option<u64>| {
+            let mut exchange = Exchange { req, for_request, ..Exchange::default() };
+            crate::code::run(&app, "SYSTEM_APIS", &user, &pieces, &mut exchange, 1_000).await.expect("it ran");
+            let asked = std::mem::take(&mut *server.asked.lock());
+            let numbers: Vec<Option<u64>> = asked.iter().filter_map(Bson::as_document).map(request_told).collect();
+            assert_eq!(numbers, [numbers[0]; 3]);
+            numbers[0]
+        };
+        // (The server makes the same number of the id.)
+        assert_eq!(told(doc! { "requestId": "a-request" }, None).await, None);
+        assert_eq!(told(doc! { "requestId": "a-request" }, Some(5)).await, Some(5));
+        assert_eq!(told(doc! {}, Some(5)).await, Some(5));
+        let first = told(doc! {}, None).await;
+        assert!(first.is_some());
+        assert_ne!(told(doc! {}, None).await, first);
     }
 
     /// What a server reads for an answer an agent makes, which is to be kept : the agent says what it knows of the tables,
@@ -1536,7 +1633,7 @@ mod tests {
             let made_of = MadeOf::for_another(Some(&told)).expect("a list");
             let (mut req, mut res, mut waited_ms, mut was) = (doc! {}, doc! {}, 0, Vec::new());
             let exchange = (&mut req, &mut res, &mut waited_ms, &mut was);
-            let made_for = (true, None, Some(&*made_of));
+            let made_for = (true, None, Some(&*made_of), None);
             let ran = agent.run_elsewhere("CUSTOM_APIS", &Document::new(), &[], exchange, made_for, 1_000).await;
             assert!(ran.is_ok(), "{ran:?}");
             assert_eq!(res, doc! { "output": 1 });

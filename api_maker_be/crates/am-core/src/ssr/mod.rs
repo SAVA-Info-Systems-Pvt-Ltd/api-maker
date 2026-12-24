@@ -31,9 +31,11 @@ pub mod templates;
 pub mod visitor;
 
 #[cfg(test)]
-mod kept_tests;
+pub(crate) mod kept_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+#[cfg(test)]
+mod visitor_tests;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,6 +62,8 @@ pub struct State {
     /// The kept answers of the pages.
     pub pages: Arc<cache::Pages>,
     cache_on: bool,
+    /// The visitors nobody can look up right now.
+    away: visitor::Away,
     /// The other servers could not be told of kept pages which went here.
     is_untold: AtomicBool,
 }
@@ -75,6 +79,7 @@ impl State {
             building: Mutex::default(),
             pages: Arc::new(cache::Pages::new(megabytes << 20)),
             cache_on: megabytes > 0,
+            away: visitor::Away::default(),
             is_untold: AtomicBool::new(false),
         }
     }

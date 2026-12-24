@@ -118,6 +118,16 @@ fn jwt_thrown(error: &VerifyError, token: &str, max_age: Option<f64>) -> Thrown 
     Thrown::Errors(vec![error])
 }
 
+/// Why none of the providers took a token.
+#[derive(Debug, Default)]
+pub(crate) struct NotTaken {
+    /// What the first provider which failed threw.
+    first: Option<Thrown>,
+    /// What the first one threw which could not look at the token : the keys of its issuer could not be read, its code could
+    /// not be run. Nobody knows whether such a token is good.
+    pub(crate) unseen: Option<Thrown>,
+}
+
 /// The token checked by the providers of its kind, one after the other (`validateToken`) : what it says, with the
 /// provider which took it. `None` when none took it. A provider which fails does not stop the others : what the
 /// first one threw is thrown when none took the token.
@@ -132,12 +142,31 @@ pub(crate) async fn verify(
     token: &str,
     providers: &[&Arc<Document>],
 ) -> Outcome<Option<(Bson, Arc<Document>)>> {
-    let mut failed: Option<Thrown> = None;
+    match check(app, user, generator_type, token, providers).await {
+        Ok(taken) => Ok(Some(taken)),
+        Err(not_taken) => not_taken.first.map_or(Ok(None), Err),
+    }
+}
+
+/// [`verify`], which tells a token no provider takes from one a provider could not look at.
+///
+/// # Errors
+///
+/// None took it.
+pub(crate) async fn check(
+    app: &Arc<App>,
+    user: &Document,
+    generator_type: &str,
+    token: &str,
+    providers: &[&Arc<Document>],
+) -> Result<(Bson, Arc<Document>), NotTaken> {
+    let mut not_taken = NotTaken::default();
     for provider in providers.iter().filter(|provider| provider.get_str("generatorType").ok() == Some(generator_type)) {
+        let mut no_keys = false;
         let checked = match generator_type {
-            "AWS" => aws(token, provider).await,
-            "GOOGLE" => google(token, provider).await,
-            "AZURE" => azure(token, provider).await,
+            "AWS" => aws(token, provider, &mut no_keys).await,
+            "GOOGLE" => google(token, provider, &mut no_keys).await,
+            "AZURE" => azure(token, provider, &mut no_keys).await,
             "CUSTOM_TOKEN_GENERATOR" => custom(app, user, token, provider).await,
             "SUPABASE" => supabase(app, user, token, provider),
             _ => continue,
@@ -149,15 +178,25 @@ pub(crate) async fn verify(
                     && !matches!(&decoded, Bson::Document(object) if object.is_empty())
                     && !matches!(&decoded, Bson::Array(items) if items.is_empty()) =>
             {
-                return Ok(Some((decoded, Arc::clone(provider))));
+                return Ok((decoded, Arc::clone(provider)));
             }
             Ok(_) => {}
-            Err(error) => {
-                failed.get_or_insert(error);
+            Err(thrown) => {
+                if no_keys || !matches!(&thrown, Thrown::Errors(errors) if !says_not_now(errors)) {
+                    not_taken.unseen.get_or_insert_with(|| thrown.clone());
+                }
+                not_taken.first.get_or_insert(thrown);
             }
         }
     }
-    failed.map_or(Ok(None), Err)
+    Err(not_taken)
+}
+
+/// Whether the code of a provider says that it can not look at a token right now (it reads its users in a database which is
+/// away) : it throws a 503. Anything else it throws refuses the token.
+fn says_not_now(errors: &[Document]) -> bool {
+    let code = errors.first().and_then(|error| error.get("code"));
+    matches!(code, Some(Bson::Int32(crate::consts::status::SERVICE_UNAVAILABLE)))
 }
 
 fn text_of(provider: &Document, name: &str) -> Option<String> {
@@ -365,8 +404,9 @@ fn supabase(app: &Arc<App>, user: &Document, token: &str, provider: &Document) -
     Ok(bson_of(Value::Object(claims)))
 }
 
-/// A token of a user pool of AWS Cognito (`cognito-express`).
-async fn aws(token: &str, provider: &Document) -> Outcome<Bson> {
+/// A token of a user pool of AWS Cognito (`cognito-express`). `no_keys` : whether it is refused because the keys of its issuer
+/// could not be read.
+async fn aws(token: &str, provider: &Document, no_keys: &mut bool) -> Outcome<Bson> {
     let Some(region) = text_of(provider, "region") else {
         return Err(thrown("TypeError", "AWS Region not specified in constructor"));
     };
@@ -385,6 +425,7 @@ async fn aws(token: &str, provider: &Document) -> Outcome<Bson> {
     let expiration = aws_most_age(provider);
     let issuer = format!("https://cognito-idp.{region}.amazonaws.com/{pool}");
     let keys = key_set(&format!("{issuer}/.well-known/jwks.json"), 0, false).await.map_err(|failed| {
+        *no_keys = true;
         thrown_text(format!("Unable to generate certificate due to \nAxiosError: {}", failed.reason()))
     })?;
 
@@ -407,12 +448,13 @@ async fn aws(token: &str, provider: &Document) -> Outcome<Bson> {
         .map_err(|error| jwt_thrown(&error, token, Some(expiration)))
 }
 
-/// An ID token of Google (`OAuth2Client.verifyIdToken`), for the client of the provider.
-async fn google(token: &str, provider: &Document) -> Outcome<Bson> {
+/// An ID token of Google (`OAuth2Client.verifyIdToken`), for the client of the provider. `no_keys` : see [`aws`].
+async fn google(token: &str, provider: &Document, no_keys: &mut bool) -> Outcome<Bson> {
     if token.is_empty() {
         return Err(thrown("Error", "The verifyIdToken method requires an ID Token"));
     }
     let keys = key_set(GOOGLE_KEYS, 0, false).await.map_err(|failed| {
+        *no_keys = true;
         thrown("Error", format!("Failed to retrieve verification certificates: {}", failed.reason()))
     })?;
     let segments: Vec<&str> = token.split('.').collect();
@@ -509,8 +551,9 @@ async fn google(token: &str, provider: &Document) -> Outcome<Bson> {
     Ok(payload)
 }
 
-/// A token of Azure AD (`verifyAzureToken`), with the keys of the tenant and the application of the provider.
-async fn azure(token: &str, provider: &Document) -> Outcome<Bson> {
+/// A token of Azure AD (`verifyAzureToken`), with the keys of the tenant and the application of the provider. `no_keys` : see
+/// [`aws`].
+async fn azure(token: &str, provider: &Document, no_keys: &mut bool) -> Outcome<Bson> {
     let url = format!(
         "https://login.microsoftonline.com/{}/discovery/keys?appid={}",
         shown(provider, "tenant"),
@@ -540,12 +583,15 @@ async fn azure(token: &str, provider: &Document) -> Outcome<Bson> {
             "The given JWT has no kid. Please double-check it is a valid AzureAD token.",
         ));
     };
-    let keys = key_set(&url, retries, true).await.map_err(|failed| match failed {
-        KeysFailed::Invalid => azure_thrown(
-            "InvalidDiscoveryResponse",
-            format!("API call to discovery URL {url} returned an invalid response"),
-        ),
-        _ => azure_thrown("ErrorFetchingKeys", "An error occured retrieving public keys from Microsoft API"),
+    let keys = key_set(&url, retries, true).await.map_err(|failed| {
+        *no_keys = true;
+        match failed {
+            KeysFailed::Invalid => azure_thrown(
+                "InvalidDiscoveryResponse",
+                format!("API call to discovery URL {url} returned an invalid response"),
+            ),
+            _ => azure_thrown("ErrorFetchingKeys", "An error occured retrieving public keys from Microsoft API"),
+        }
     })?;
     let Some(key) = keys.keys.get(&kid) else {
         return Err(azure_thrown(
@@ -801,16 +847,16 @@ mod tests {
             other => (format!("{other:?}"), String::new()),
         };
         assert_eq!(
-            error(super::aws("x", &without_use).await.expect_err("refused")).0,
+            error(super::aws("x", &without_use, &mut false).await.expect_err("refused")).0,
             "Token use values not accurate in the constructor. Possible values 'access' | 'id'"
         );
         let azure = doc! { "generatorType": "AZURE", "tenant": "t", "appId": "a" };
         assert_eq!(
-            error(super::azure("", &azure).await.expect_err("refused")).0,
+            error(super::azure("", &azure, &mut false).await.expect_err("refused")).0,
             "Token provided must be a non-empty string"
         );
         assert_eq!(
-            error(super::azure("not.a.token", &azure).await.expect_err("refused")).0,
+            error(super::azure("not.a.token", &azure, &mut false).await.expect_err("refused")).0,
             "An error occured decoding you JWT. Check that your token is a well-formed JWT"
         );
     }

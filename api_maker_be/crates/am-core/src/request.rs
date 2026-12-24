@@ -96,12 +96,66 @@ pub fn header_is_true(headers: &Document, name: &str) -> bool {
     headers.get(name).is_some_and(|value| to_text(value).eq_ignore_ascii_case("true"))
 }
 
+/// Who sends a statement to a database whose connections stay where a statement somebody wrote went (`USE two` of
+/// `executeQuery`, [`crate::engine::Engine::connections_stay`]) : the next statements of this one run there, and nobody
+/// else's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sender {
+    /// The request it is sent for, by a number : all the code which runs for one request is one sender (its hooks, and the
+    /// code of the APIs it calls). Code which has no request is one by itself.
+    pub request: u64,
+    /// The caller of the request, by a number, when they wrote the statement themself (`execute-plain-query`, or `g.sys` of
+    /// a program outside of the server).
+    pub caller: Option<u64>,
+}
+
+impl Sender {
+    /// The number of the request with this id, in this process.
+    pub(crate) fn number_of(id: &str) -> u64 {
+        number(id)
+    }
+
+    /// The number of a run of code which has no request.
+    pub(crate) fn number_of_a_run() -> u64 {
+        static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        number(&RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// The number of a caller, by what they send with each of their calls. (It is none of a request, whatever its id is.)
+    pub(crate) fn caller(who: &impl std::hash::Hash) -> u64 {
+        number(&("caller", who))
+    }
+
+    /// The caller of a request which arrived. Who sends the same tokens through the same address is taken for the same.
+    pub(crate) fn of_caller(request: &ApiRequest) -> Self {
+        // (`authorization`, `x-am-authorization` and the others which carry a token.)
+        let tells = |name: &str| name.ends_with(header::AUTHORIZATION) || name == "x-forwarded-for";
+        let told = request.headers.iter().filter(|(name, _)| tells(name));
+        // (In whatever order they come.)
+        let caller = told.fold(Self::caller(&request.remote_ip), |caller, (name, value)| {
+            caller.wrapping_add(Self::caller(&(name, value.as_str())))
+        });
+        Self { request: Self::number_of(&request.request_id), caller: Some(caller) }
+    }
+}
+
+/// A number which tells those apart which are there at the same time. (Nobody outside of this process can work it out.)
+fn number<T: std::hash::Hash + ?Sized>(what: &T) -> u64 {
+    use std::hash::BuildHasher;
+    static HASHER: std::sync::LazyLock<foldhash::quality::RandomState> = std::sync::LazyLock::new(Default::default);
+    HASHER.hash_one(what)
+}
+
 /// What API Maker notes about a request while it handles it, and hands on to the requests it makes itself
 /// (`IAMInternals`).
 #[derive(Debug, Clone, Default)]
 pub struct Internals {
     /// The request comes from the admin panel : its `authorization` header is the one of an administrator.
     pub is_fe_request: bool,
+    /// The panel of the account of a custom API tries a hook of one of its versions alone (`x-am-test-hook`) : the code of the
+    /// API runs without the hooks of its versions. A hook can be what refuses a caller, so the header says nothing of anybody
+    /// else ([`crate::instance::fill::is_panel_of`]).
+    pub tries_a_hook: bool,
     /// API Maker calls the API itself, to fill references or to check a value.
     pub is_internal_api_call: bool,
     /// The hooks of the API are not run.
@@ -146,6 +200,10 @@ pub struct Internals {
     /// that table goes by, and the ones code reads which has a say in the answer. The answer is given only while that table
     /// did not change.
     pub made_of: Option<std::sync::Arc<crate::cache::MadeOf>>,
+    /// Who sends the statements which run for this call, when code makes it : the request that code runs for. The ones the code
+    /// wrote run where an earlier one of the same sender went (`USE two`), and on PostgreSQL the ones API Maker makes for the
+    /// call as well (`SET app.tenant`). `None` for a request which arrived, and for what API Maker does by itself.
+    pub sender: Option<Sender>,
 }
 
 impl Internals {
@@ -184,9 +242,10 @@ impl Internals {
     pub fn within(self, request: &Self) -> Self {
         let caller_keeps_logs = self.caller_keeps_logs || request.caller_keeps_logs || request.is_fe_request;
         let for_answers = self.for_answers.clone().or_else(|| request.for_answers.clone());
+        let sender = self.sender.or(request.sender);
         if request.is_api_request_from_user != Some(false) {
             let for_caller = self.for_caller || request.serves_a_caller();
-            return Self { caller_keeps_logs, for_caller, for_answers, ..self };
+            return Self { caller_keeps_logs, for_caller, for_answers, sender, ..self };
         }
         Self {
             is_internal_api_call: false,
@@ -195,6 +254,7 @@ impl Internals {
             skip_hook_execution: request.skip_hook_execution,
             caller_keeps_logs,
             for_answers,
+            sender,
             ..self
         }
     }
@@ -416,6 +476,53 @@ mod tests {
         assert_eq!(made.is_api_request_from_user, Some(false));
         let made = Internals::default().within(&Internals { skip_hook_execution: true, ..of_code });
         assert!(made.skip_hook_execution && made.skip_api_access_check);
+    }
+
+    /// The callers of `execute-plain-query` are told apart by what they send : one goes on where they left a connection, and
+    /// nobody else does.
+    #[test]
+    fn a_caller_is_known_by_their_tokens_and_their_address() {
+        let from = |remote_ip: &str, headers: Document| {
+            let request = ApiRequest {
+                request_id: "one".to_owned(),
+                remote_ip: remote_ip.to_owned(),
+                headers,
+                ..Default::default()
+            };
+            let sender = Sender::of_caller(&request);
+            assert_eq!(sender.request, Sender::number_of("one"));
+            sender.caller.expect("a request which arrived has a caller")
+        };
+        let headers = doc! { "authorization": "a", "x-am-user-authorization": "b", "x-forwarded-for": "c" };
+        let caller = from("1", headers.clone());
+        // Whatever else is sent, and in whatever order.
+        let others = doc! {
+            "x-request-id": "1", "x-forwarded-for": "c", "accept": "d", "authorization": "a", "user-agent": "e",
+            "x-am-user-authorization": "b",
+        };
+        assert_eq!(from("1", others), caller);
+        assert_ne!(from("2", headers.clone()), caller);
+        for name in [
+            "authorization",
+            "x-am-authorization",
+            "x-am-user-authorization",
+            "x-aws-authorization",
+            "x-google-authorization",
+            "x-azure-authorization",
+            "x-custom-authorization",
+            "x-forwarded-for",
+        ] {
+            let mut other = headers.clone();
+            other.insert(name, "z");
+            assert_ne!(from("1", other), caller, "{name}");
+        }
+        // The same words in other headers are the ones of somebody else.
+        let (one, two) = ("authorization", "x-am-authorization");
+        assert_ne!(from("1", doc! { one: "a" }), from("1", doc! { two: "a" }));
+        assert_ne!(from("1", doc! { one: "a", two: "b" }), from("1", doc! { one: "b", two: "a" }));
+        assert_ne!(from("1", doc! { one: "a" }), from("1", doc! {}));
+        // Nobody is taken for a caller by the id they give their request.
+        assert_ne!(from("1", doc! {}), Sender::number_of("1"));
     }
 
     /// The rows API Maker reads and writes for a request of an outside caller (a `deep`, a master save) are read and

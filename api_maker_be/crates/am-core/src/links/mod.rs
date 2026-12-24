@@ -137,7 +137,7 @@ pub struct Links {
     instances: Instances,
     /// Counts the changes of instances and secrets : others can be on the server of an instance after one.
     changes: AtomicU64,
-    /// The databases statements went to (`USE two`), by the connection string : the connections stay there, and are used again.
+    /// The databases statements went to (`USE two`), by the connection string : the next ones of who sent them run there.
     went: RwLock<FastMap<u64, BTreeSet<String>>>,
     /// What is told once more ([`ONCE_MORE_AFTER`]).
     again: Mutex<FastMap<Place, Again>>,
