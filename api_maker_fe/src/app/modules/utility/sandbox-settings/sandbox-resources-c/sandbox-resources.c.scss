@@ -1,0 +1,72 @@
+/* ═══════════════════════════ The resources of a sandbox ═══════════════════════════
+   The tab Resources of the Sandbox Settings page : what every runtime may take is a form on a card, as the sandboxes on the
+   servers ; each runtime is a row of a grid of the app (p-table, .g-table). The colours are the tokens of the grids
+   (var(--g-…)), so the rules are written once for both themes. */
+:host { display: block; }
+.sr { display: flex; flex-direction: column; gap: 8px; }
+
+/* ───────── The cards : as the other cards of the page ───────── */
+.sr-card { margin: 0; border: 1px solid var(--sb-card-border, var(--g-line)); border-radius: 10px; box-shadow: 0 1px 3px var(--sb-shadow, transparent); overflow: visible; }
+.sr-card { border-bottom-left-radius: var(--am-page-radius) !important; border-bottom-right-radius: var(--am-page-radius) !important; }
+.sr-head { display: flex; align-items: center; gap: 8px; }
+.sr-head-title { flex: none; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; font-size: 13px; font-weight: 700; color: var(--content-primary); white-space: nowrap; }
+.sr-head-title > i { font-size: 12px; color: var(--content-link); }
+.sr-head-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--content-tertiary); }
+.sr-head > .float-right:focus { outline: none; }
+.sr-head > .float-right:focus-visible { outline: none; border-radius: 4px; box-shadow: 0 0 0 3px var(--g-line); }
+.sr-section { padding: 12px 14px; }
+
+/* ───────── Every runtime : a setting a row, its label on the right of its column as in the other settings pages ───────── */
+.sr-form { display: grid; grid-template-columns: max-content minmax(0, 340px) minmax(0, 1fr); align-items: center; gap: 8px 14px; padding: 2px 4px 0; }
+.sr-field { display: contents; }
+.sr-label { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 0; font-size: 12px; font-weight: 600; color: var(--content-secondary); white-space: nowrap; }
+.sr-control { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 31px; }
+.sr-control > .btn { flex: none; white-space: nowrap; }
+.sr-hint { min-width: 0; font-size: 11.5px; line-height: 1.45; color: var(--g-muted); }
+.sr-hint b { color: var(--g-strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+.sr-stepper { flex: none; flex-wrap: nowrap; width: auto; }
+.sr-stepper > .form-control.sr-count { flex: 0 0 64px; width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
+.sr-count::placeholder { color: var(--g-blue); opacity: .9; font-weight: 600; }
+
+/* A number with its unit : [ 512 MB ]. The unit goes while the field says something else (No limit). */
+.sr-unit { position: relative; flex: 1 1 auto; min-width: 0; max-width: 210px; }
+.sr-unit input.form-control { padding-right: 38px !important; }
+.sr-unit-text { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--g-muted); pointer-events: none; }
+.sr-unit input:placeholder-shown + .sr-unit-text { display: none; }
+
+/* A narrow page : the label above its field, the hint below. */
+@media (max-width: 900px) {
+    .sr-form { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .sr-label { justify-content: flex-start; margin-top: 8px; }
+    .sr-budget { flex-wrap: wrap; }
+}
+
+/* ───────── What all of it can come to ───────── */
+.sr-budget { display: flex; align-items: center; gap: 9px; margin-top: 14px; padding: 8px 11px; border: 1px solid var(--g-line); border-radius: 8px; background: var(--g-fill); font-size: 12px; line-height: 1.5; color: var(--content-secondary); }
+.sr-budget > i { flex: none; color: var(--g-blue); }
+.sr-budget b { color: var(--g-strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+.sr-budget-text { flex: 1 1 auto; min-width: 0; }
+.sr-budget.is-over > i { color: var(--g-amber); }
+
+/* A bar which says how full something is : green, amber from three quarters on, red at the end. */
+.sr-meter { display: block; height: 5px; border-radius: 999px; background: var(--g-line); overflow: hidden; }
+.sr-meter > span { display: block; height: 100%; min-width: 3px; border-radius: inherit; background: var(--g-green); transition: width .3s ease; }
+.sr-meter > span.is-high { background: var(--g-amber); }
+.sr-meter > span.is-full { background: var(--g-red); }
+.sr-budget-meter { flex: 0 0 160px; }
+@media (prefers-reduced-motion: reduce) { .sr-meter > span { transition: none; } }
+
+/* ───────── Each runtime : a grid of the app ───────── */
+/* A runtime with numbers of its own : a wash of the accent of the grids over its row. */
+:host ::ng-deep .sr-table .p-datatable-tbody > tr.sr-own-row > td { background-color: var(--g-fill); }
+.sr-table .sr-unit { max-width: none; }
+/* What stands beside a name goes below it in a narrow column : the name stays readable. */
+.sr-name-cell { flex-wrap: wrap; row-gap: 3px; }
+.sr-logo { flex: none; display: inline-flex; }
+.sr-name { flex: 0 1 auto; max-width: calc(100% - 24px); font-weight: 600; }
+.sr-value { gap: 7px; font-size: 12.5px; color: var(--content-secondary); }
+.sr-value b { font-weight: 700; color: var(--g-strong); font-variant-numeric: tabular-nums; }
+.sr-use { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.sr-use-text { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; color: var(--content-secondary); font-variant-numeric: tabular-nums; }
+.sr-use-text b { font-weight: 700; color: var(--g-strong); }
+.sr-use-more { color: var(--g-muted); font-size: 11.5px; }

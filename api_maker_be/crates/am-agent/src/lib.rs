@@ -12,6 +12,7 @@
 //! | `{"t":"start","token":…}` | `{"t":"starting"}` : from then on the backend sends files for the folder the runners work in, and a program which is started there ([`guest`]) : an Edge Function of a Supabase project. |
 //! | `{"t":"port","port":"8000","token":…}` | `{"t":"connected"}` : from then on the connection is the one of this port of the loopback of the container, where a program the backend started listens. |
 //! | `{"t":"forward","port":"54321","token":…}` | `{"t":"forwarding"}` : this port of the loopback of the container leads to the machine of the backend. The connection waits ; once a program of the container connected there, `{"t":"taken"}`, and it is the one of that program. The backend has a few of them wait, and opens another one for each which was taken. |
+//! | `{"t":"usage","token":…}` | What the sandbox takes of its machine and what became of its runners ([`usage_frame`]), then the connection closes. |
 //! | anything else | `{"t":"refused","message":…}`, then the connection closes. |
 //!
 //! A frame is 4 bytes (the length, big endian) and that many bytes of UTF-8 JSON. The token is the one the
@@ -28,6 +29,12 @@
 //! one whose code is stuck and never reads the end of its input; once the runner ended the connection is closed.
 //! The agent itself ends when the backend is gone : when its last connection closed, or when none came in time.
 //! A container never outlives the backend it was started for.
+//!
+//! It watches the memory of its container and of its runners too ([`Options::runner_memory`]). A runner which takes more
+//! than it may is ended, and so is the one which holds the most once the memory of the container is nearly used up : the
+//! machine would first take the pages of the programs themselves away, again and again, and a sandbox which stands on its
+//! limit answers nobody for a minute before the kernel ends one of its processes. Whoever ended a runner, the agent keeps
+//! why, and tells the backend which asks.
 //!
 //! This crate uses the standard library alone, on purpose : the backend compiles this file with `rustc` inside a
 //! container (`am_sandbox::docker`), for the machine of the containers, wherever the backend itself runs.
@@ -94,6 +101,15 @@ pub struct Options {
     pub wait_for_first: Duration,
     /// How long the agent stays once its last connection closed : the backend may be opening the next one.
     pub linger: Duration,
+    /// The most memory one runner may take, in bytes : the runner itself, without the programs its code starts (a
+    /// browser, a compiler), which count for the container alone. `None` : as much as the container has.
+    pub runner_memory: Option<u64>,
+    /// The agent is the program of a container of its own : the memory of that container is watched. An agent in the
+    /// process of a backend is not : what holds that process is no sandbox.
+    pub in_container: bool,
+    /// Variables of the environment of its runners, next to the ones they inherit : a container has them itself, an agent in
+    /// the process of a backend is given them. What the launch file of a runtime says wins.
+    pub env: Vec<(String, String)>,
 }
 
 impl Default for Options {
@@ -106,16 +122,19 @@ impl Default for Options {
             token: None,
             wait_for_first: Duration::from_secs(120),
             linger: Duration::from_secs(2),
+            runner_memory: None,
+            in_container: false,
+            env: Vec::new(),
         }
     }
 }
 
 impl Options {
     /// The options of a container : the defaults, with what the environment says (`AM_SANDBOX_PORT`,
-    /// `AM_SANDBOX_SOCKET`, `AM_SANDBOX_HOME`, `AM_SANDBOX_WORK`, `AM_SANDBOX_TOKEN`).
+    /// `AM_SANDBOX_SOCKET`, `AM_SANDBOX_HOME`, `AM_SANDBOX_WORK`, `AM_SANDBOX_TOKEN`, `AM_RUNNER_MEMORY_MB`).
     #[must_use]
     pub fn from_env() -> Self {
-        let mut options = Self::default();
+        let mut options = Self { in_container: true, ..Self::default() };
         let variable = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
         if let Some(port) = variable("AM_SANDBOX_PORT").and_then(|port| port.parse::<u16>().ok()) {
             options.address.set_port(port);
@@ -128,9 +147,16 @@ impl Options {
             options.work = Some(PathBuf::from(work));
         }
         options.token = variable(TOKEN_VARIABLE);
+        options.runner_memory = variable(RUNNER_MEMORY_VARIABLE)
+            .and_then(|mb| mb.parse::<u64>().ok())
+            .filter(|mb| *mb > 0)
+            .map(|mb| mb.saturating_mul(1024 * 1024));
         options
     }
 }
+
+/// The variable of the environment of a container which says the most memory one runner may take, in MB.
+pub const RUNNER_MEMORY_VARIABLE: &str = "AM_RUNNER_MEMORY_MB";
 
 /// What the first frame of a connection asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +171,8 @@ pub enum Asked {
     Port(u16),
     /// A port of the loopback of the container which leads to the machine of the backend.
     Forward(u16),
+    /// What the sandbox takes of its machine, and what became of its runners.
+    Usage,
 }
 
 /// The frames of a connection which starts a program in the sandbox (`{"t":"start"}`), after its first one : a byte
@@ -242,6 +270,40 @@ pub fn forward_frame(port: u16, token: Option<&str>) -> Vec<u8> {
     named_frame("forward", Some(port), token)
 }
 
+/// The frame which asks what the sandbox takes of its machine, and what became of its runners. The answer is one frame
+/// (at most [`MOST_USAGE`] bytes), whose fields are left out when the system does not say them :
+///
+/// ```json
+/// {"t":"usage",
+///  "memory":{"now":104857600,"most":536870912,"peak":209715200},
+///  "processors":{"micros":1250000},
+///  "processes":12,
+///  "full":1,
+///  "runners":[{"pid":10,"runtime":"node","memory":52428800}],
+///  "ended":[{"pid":57,"runtime":"node","why":"sandbox","how":"signal 9","said":""}]}
+/// ```
+///
+/// - `memory` : in bytes, what the sandbox holds and can not give back (the files the system keeps in memory are not
+///   counted), the most it may take, the most it held at a time ;
+/// - `processors` : the time of processors it used since it started ;
+/// - `full` : how many of its runners ended because of memory ;
+/// - `ended` : its last runners which ended by themselves or because of memory, the last one last. `why` is
+///   [`FULL_RUNNER`], [`FULL_SANDBOX`], [`FULL_HEAP`] or empty, `how` the exit code or the signal, `said` what the runtime
+///   printed of its memory.
+#[must_use]
+pub fn usage_frame(token: Option<&str>) -> Vec<u8> {
+    named_frame("usage", None, token)
+}
+
+/// The longest answer to [`usage_frame`].
+pub const MOST_USAGE: usize = 256 * 1024;
+/// Why a runner ended : it took more memory than one runner may ([`Options::runner_memory`]).
+pub const FULL_RUNNER: &str = "runner";
+/// Why a runner ended : the memory of its sandbox was used up, and it held the most of it.
+pub const FULL_SANDBOX: &str = "sandbox";
+/// Why a runner ended : its runtime said that its code needs more memory than its heap may have, and gave up.
+pub const FULL_HEAP: &str = "heap";
+
 fn named_frame(name: &str, port: Option<u16>, token: Option<&str>) -> Vec<u8> {
     let mut message = format!(r#"{{"t":"{name}""#);
     if let Some(port) = port {
@@ -294,6 +356,7 @@ pub fn asked(frame: &[u8], token: Option<&str>) -> Result<Asked, String> {
             }
         }
         Some("start") => Ok(Asked::Start),
+        Some("usage") => Ok(Asked::Usage),
         Some(kind @ ("port" | "forward")) => {
             let named = field("port").unwrap_or_default();
             match named.parse::<u16>() {
@@ -502,6 +565,438 @@ struct State {
     ending: AtomicBool,
     /// The ports of the loopback of the container which lead to the machine of the backend.
     forwarded: Mutex<HashMap<u16, Arc<Forwarded>>>,
+    /// The runners which are there, and what became of the ones which ended.
+    runners: Mutex<Runners>,
+}
+
+/// The runners of an agent, and the memory it saw them take.
+#[derive(Debug, Default)]
+struct Runners {
+    there: Vec<Arc<Running>>,
+    /// The last ones which ended by themselves or because of memory, the last one last.
+    ended: VecDeque<Ended>,
+    /// How many ended because of memory.
+    full: u64,
+    /// How many processes the kernel ended for want of memory, as far as the runners were told apart from them.
+    killed: u64,
+    /// The most memory the container held at a time, as far as it was looked at.
+    peak: u64,
+    growth: Growth,
+}
+
+/// Whether what a sandbox holds grows : one which rests is not looked at closely, however near its limit it is.
+#[derive(Debug, Default)]
+struct Growth {
+    /// What it held when it was last seen to grow, in bytes, or what it came down to since.
+    from: u64,
+    /// When that was.
+    last: Option<Instant>,
+}
+
+impl Growth {
+    /// Takes what is held now, and says whether it grew ([`GROWS`]) in the last moment ([`GROWS_FOR`]).
+    fn is_on(&mut self, held: u64, now: Instant) -> bool {
+        if held >= self.from.saturating_add(GROWS) {
+            (self.from, self.last) = (held, Some(now));
+        } else {
+            self.from = self.from.min(held);
+        }
+        self.last.is_some_and(|last| now.duration_since(last) < GROWS_FOR)
+    }
+}
+
+/// A runner which is there.
+#[derive(Debug)]
+struct Running {
+    pid: u32,
+    runtime: String,
+    /// Why the agent ended it, when it did because of memory : [`FULL_RUNNER`] or [`FULL_SANDBOX`].
+    full: Mutex<Option<&'static str>>,
+    /// What it said of its memory last on its error output, and when : a runtime which gives up says so there, in its first
+    /// line of many ([`SAID_TOGETHER`]).
+    said: Mutex<Option<(Instant, String)>>,
+    /// Its error output was read to its end.
+    silent: AtomicBool,
+}
+
+/// A runner which ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ended {
+    pid: u32,
+    runtime: String,
+    why: &'static str,
+    how: String,
+    said: String,
+}
+
+/// How many runners which ended are kept to be told.
+const MOST_ENDED: usize = 64;
+/// How long the last words of a runner which ended are waited for : a program it started may still hold its error output.
+const LAST_WORDS: Duration = Duration::from_millis(300);
+/// How long what a runtime says of its memory goes on, at most : the first line says why it gives up, the ones after it are
+/// where it was. What was said longer before the end has nothing to do with it.
+const SAID_TOGETHER: Duration = Duration::from_secs(30);
+/// The longest line of its error output which is kept.
+const LONGEST_LINE: usize = 300;
+/// How often the memory of a sandbox without a limit is looked at, in rounds of [`LOOK_EVERY`] : only its peak is asked.
+const LOOK_AT_PEAK: u32 = 10;
+/// How often it is looked at while it comes near a limit and grows : code fills some hundred MB in a tenth of a second.
+const LOOK_CLOSELY: Duration = Duration::from_millis(10);
+/// How much more is growth, in bytes, and how long after it the memory is still looked at closely.
+const GROWS: u64 = 1024 * 1024;
+const GROWS_FOR: Duration = Duration::from_secs(1);
+/// The room a container keeps free at its limit, in bytes : a part of what it may take, within these bounds. Below it
+/// the system takes the pages of the programs away, to read them again a moment later.
+const LEAST_ROOM: u64 = 16 * 1024 * 1024;
+const MOST_ROOM: u64 = 128 * 1024 * 1024;
+
+/// What a sandbox may hold before one of its runners is ended for it : its limit without the room it keeps.
+fn nearly(most: u64) -> u64 {
+    most.saturating_sub((most / 16).clamp(LEAST_ROOM, MOST_ROOM))
+}
+
+/// Whether what the runners and their sandbox hold comes near a limit : more than half of it.
+fn is_near(runners: &[u64], runner_memory: Option<u64>, sandbox: Option<memory::Held>) -> bool {
+    runner_memory.is_some_and(|most| runners.iter().any(|held| *held > most / 2))
+        || sandbox.is_some_and(|sandbox| sandbox.most.is_some_and(|most| sandbox.now > most / 2))
+}
+
+/// Which runner is ended because of memory, and why, from what each holds (`runners` : in bytes) : one which takes more
+/// than a runner may, else the one which holds the most once the sandbox is nearly full. Not when the runners hold less
+/// than half of what fills it : a program their code started does, and ending the runner would not end that.
+fn too_much(
+    runners: &[u64],
+    runner_memory: Option<u64>,
+    sandbox: Option<memory::Held>,
+) -> Option<(usize, &'static str)> {
+    if let Some(most) = runner_memory
+        && let Some(at) = runners.iter().position(|held| *held > most)
+    {
+        return Some((at, FULL_RUNNER));
+    }
+    let sandbox = sandbox?;
+    let most = sandbox.most?;
+    if sandbox.now < nearly(most) || runners.iter().sum::<u64>() < sandbox.now / 2 {
+        return None;
+    }
+    runners.iter().enumerate().max_by_key(|(_, held)| **held).map(|(at, _)| (at, FULL_SANDBOX))
+}
+
+impl State {
+    /// A runner started.
+    fn starts(&self, pid: u32, runtime: &str) -> Arc<Running> {
+        let running = Arc::new(Running {
+            pid,
+            runtime: runtime.to_owned(),
+            full: Mutex::default(),
+            said: Mutex::default(),
+            silent: AtomicBool::new(false),
+        });
+        self.runners.lock().unwrap_or_else(PoisonError::into_inner).there.push(Arc::clone(&running));
+        running
+    }
+
+    /// A runner is let go : the backend hung up on it, or the agent ends.
+    fn lets_go(&self, running: &Arc<Running>) {
+        let mut runners = self.runners.lock().unwrap_or_else(PoisonError::into_inner);
+        runners.there.retain(|other| !Arc::ptr_eq(other, running));
+    }
+
+    /// A runner ended by itself, or was ended because of memory : what became of it is kept for the backend.
+    fn ended(&self, running: &Arc<Running>, status: std::process::ExitStatus) {
+        let (how, killed) = how_it_ended(status);
+        // What it said last is read to its end first.
+        let until = Instant::now() + LAST_WORDS;
+        while !running.silent.load(Ordering::Acquire) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let by_kernel = memory::killed();
+        let mut runners = self.runners.lock().unwrap_or_else(PoisonError::into_inner);
+        if !runners.there.iter().any(|other| Arc::ptr_eq(other, running)) {
+            return;
+        }
+        let said = running.said.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let said = said.filter(|(when, _)| when.elapsed() < SAID_TOGETHER).map(|(_, line)| line).unwrap_or_default();
+        let by_agent = *running.full.lock().unwrap_or_else(PoisonError::into_inner);
+        let why = match by_agent {
+            Some(why) => why,
+            None if killed && by_kernel > runners.killed => FULL_SANDBOX,
+            None if !status.success() && !said.is_empty() => FULL_HEAP,
+            None => "",
+        };
+        // (A program its code started may have been the one the kernel ended : the next runner is not taken for it.)
+        runners.killed = runners.killed.max(by_kernel);
+        runners.full += u64::from(!why.is_empty());
+        runners.there.retain(|other| !Arc::ptr_eq(other, running));
+        if runners.ended.len() == MOST_ENDED {
+            runners.ended.pop_front();
+        }
+        say(&format!(
+            "a runner of {} ended : {how}{}",
+            running.runtime,
+            match why {
+                FULL_RUNNER => " (it took more memory than a runner may)",
+                FULL_SANDBOX => " (the memory of the sandbox was used up)",
+                FULL_HEAP => " (its runtime ran out of memory)",
+                _ => "",
+            }
+        ));
+        runners.ended.push_back(Ended { pid: running.pid, runtime: running.runtime.clone(), why, how, said });
+    }
+
+    /// Looks at the memory of the sandbox and of its runners (`round` : the rounds of [`LOOK_EVERY`] so far), and ends
+    /// the runner which takes more than it may. Says when the next look is due.
+    fn looks_at_memory(&self, options: &Options, round: u32) -> Duration {
+        let is_held = options.runner_memory.is_some() || (options.in_container && memory::is_limited());
+        // Nothing holds the sandbox to anything : its peak is asked, and looked for now and then.
+        if !is_held && !(options.in_container && round.is_multiple_of(LOOK_AT_PEAK)) {
+            return LOOK_EVERY;
+        }
+        let mut runners = self.runners.lock().unwrap_or_else(PoisonError::into_inner);
+        if runners.there.is_empty() {
+            return LOOK_EVERY;
+        }
+        let sandbox = options.in_container.then(memory::of_sandbox).flatten();
+        if let Some(sandbox) = &sandbox {
+            runners.peak = runners.peak.max(sandbox.now);
+        }
+        if !is_held {
+            return LOOK_EVERY;
+        }
+        // One at a time : what it held is given back a moment after it ended.
+        let is_ending = |running: &Arc<Running>| running.full.lock().unwrap_or_else(PoisonError::into_inner).is_some();
+        if runners.there.iter().any(is_ending) {
+            return LOOK_CLOSELY;
+        }
+        let held: Vec<u64> = runners.there.iter().map(|running| memory::of_process(running.pid).unwrap_or(0)).collect();
+        if let Some((at, why)) = too_much(&held, options.runner_memory, sandbox) {
+            let running = &runners.there[at];
+            *running.full.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
+            #[cfg(unix)]
+            sys::end(running.pid);
+            return LOOK_CLOSELY;
+        }
+        let grows =
+            runners.growth.is_on(sandbox.map_or_else(|| held.iter().sum(), |sandbox| sandbox.now), Instant::now());
+        if grows && is_near(&held, options.runner_memory, sandbox) { LOOK_CLOSELY } else { LOOK_EVERY }
+    }
+
+    /// The answer to a backend which asks what the sandbox takes ([`usage_frame`]).
+    fn usage(&self, options: &Options) -> String {
+        let runners = self.runners.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut answer = String::from(r#"{"t":"usage""#);
+        if options.in_container {
+            if let Some(held) = memory::of_sandbox() {
+                answer.push_str(&format!(r#","memory":{{"now":{}"#, held.now));
+                if let Some(most) = held.most {
+                    answer.push_str(&format!(r#","most":{most}"#));
+                }
+                answer.push_str(&format!(r#","peak":{}}}"#, runners.peak.max(held.now)));
+            }
+            if let Some(micros) = memory::processor_micros() {
+                answer.push_str(&format!(r#","processors":{{"micros":{micros}}}"#));
+            }
+            if let Some(processes) = memory::processes() {
+                answer.push_str(&format!(r#","processes":{processes}"#));
+            }
+        }
+        answer.push_str(&format!(r#","full":{},"runners":["#, runners.full));
+        for (at, running) in runners.there.iter().enumerate() {
+            answer.push_str(if at > 0 { "," } else { "" });
+            answer.push_str(&format!(r#"{{"pid":{},"runtime":"#, running.pid));
+            json_string(&mut answer, &running.runtime);
+            if let Some(held) = memory::of_process(running.pid) {
+                answer.push_str(&format!(r#","memory":{held}"#));
+            }
+            answer.push('}');
+        }
+        answer.push_str(r#"],"ended":["#);
+        for (at, ended) in runners.ended.iter().enumerate() {
+            answer.push_str(if at > 0 { "," } else { "" });
+            answer.push_str(&format!(r#"{{"pid":{}"#, ended.pid));
+            for (name, value) in
+                [("runtime", ended.runtime.as_str()), ("why", ended.why), ("how", &ended.how), ("said", &ended.said)]
+            {
+                answer.push_str(&format!(r#","{name}":"#));
+                json_string(&mut answer, value);
+            }
+            answer.push('}');
+        }
+        answer.push_str("]}");
+        answer
+    }
+}
+
+/// How a process ended, in words, and whether it was killed (`SIGKILL`).
+fn how_it_ended(status: std::process::ExitStatus) -> (String, bool) {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return (format!("signal {signal}"), signal == 9);
+    }
+    (
+        status
+            .code()
+            .map_or_else(|| "for a reason the system does not say".to_owned(), |code| format!("exit code {code}")),
+        false,
+    )
+}
+
+/// What the system says of the memory a sandbox takes : of the files of the control group of its container, and of its
+/// processes. Nothing on a system without them.
+mod memory {
+    /// What a sandbox holds, in bytes : what it can not give back, and the most it may take.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) struct Held {
+        pub(super) now: u64,
+        pub(super) most: Option<u64>,
+    }
+
+    /// A limit from here on is none : the first version of the control groups writes the most a number of pages can be.
+    #[cfg(any(target_os = "linux", test))]
+    const NO_LIMIT: u64 = 1 << 60;
+
+    /// The number after a name, on a line of its own (`anon 4096`).
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn field(text: &str, name: &str) -> Option<u64> {
+        text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(' ')?.trim().parse().ok())
+    }
+
+    /// The limit a file of a control group says : `max`, or a number so large that it holds nothing, is none.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn limit(text: &str) -> Option<u64> {
+        text.trim().parse().ok().filter(|most| *most < NO_LIMIT)
+    }
+
+    /// What of the memory of a container can not be given back : all of it, without the files the system keeps in memory
+    /// and without what it keeps for itself and can drop. `total_` starts the names of the first version.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn not_given_back(taken: u64, stat: &str) -> u64 {
+        let of = |name: &str| field(stat, &format!("total_{name}")).or_else(|| field(stat, name)).unwrap_or(0);
+        taken.saturating_sub(of("inactive_file") + of("active_file") + of("slab_reclaimable"))
+    }
+
+    /// The memory a process holds for itself, from `/proc/<pid>/statm` : the pages it has without the ones of files (its
+    /// program, its libraries), which every runner shares.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn own_pages(statm: &str) -> Option<u64> {
+        let mut numbers = statm.split_whitespace().map(|number| number.parse::<u64>().ok());
+        let (_, resident, shared) = (numbers.next()?, numbers.next()??, numbers.next()??);
+        Some(resident.saturating_sub(shared))
+    }
+
+    #[cfg(target_os = "linux")]
+    mod files {
+        use super::{Held, field, limit, not_given_back, own_pages};
+
+        /// The control group of a container, as it sees it : the second version, else the first one.
+        const SECOND: &str = "/sys/fs/cgroup";
+        const FIRST: &str = "/sys/fs/cgroup/memory";
+
+        fn read(path: &str) -> Option<String> {
+            std::fs::read_to_string(path).ok()
+        }
+
+        pub(super) fn most() -> Option<u64> {
+            read(&format!("{SECOND}/memory.max"))
+                .or_else(|| read(&format!("{FIRST}/memory.limit_in_bytes")))
+                .and_then(|said| limit(&said))
+        }
+
+        pub(super) fn of_sandbox() -> Option<Held> {
+            let second = read(&format!("{SECOND}/memory.current"));
+            let (taken, folder) = match second {
+                Some(taken) => (taken, SECOND),
+                None => (read(&format!("{FIRST}/memory.usage_in_bytes"))?, FIRST),
+            };
+            let stat = read(&format!("{folder}/memory.stat"))?;
+            Some(Held { now: not_given_back(taken.trim().parse().ok()?, &stat), most: most() })
+        }
+
+        pub(super) fn killed() -> u64 {
+            read(&format!("{SECOND}/memory.events"))
+                .or_else(|| read(&format!("{FIRST}/memory.oom_control")))
+                .and_then(|said| field(&said, "oom_kill"))
+                .unwrap_or(0)
+        }
+
+        pub(super) fn processor_micros() -> Option<u64> {
+            if let Some(said) = read(&format!("{SECOND}/cpu.stat")).and_then(|said| field(&said, "usage_usec")) {
+                return Some(said);
+            }
+            let nanos = read("/sys/fs/cgroup/cpuacct/cpuacct.usage")?;
+            nanos.trim().parse::<u64>().ok().map(|nanos| nanos / 1000)
+        }
+
+        pub(super) fn processes() -> Option<u64> {
+            read(&format!("{SECOND}/pids.current"))
+                .or_else(|| read("/sys/fs/cgroup/pids/pids.current"))
+                .and_then(|said| said.trim().parse().ok())
+        }
+
+        pub(super) fn of_process(pid: u32) -> Option<u64> {
+            own_pages(&read(&format!("/proc/{pid}/statm"))?)
+                .map(|pages| pages.saturating_mul(super::super::sys::page_size()))
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    mod files {
+        use super::Held;
+
+        pub(super) fn most() -> Option<u64> {
+            None
+        }
+
+        pub(super) fn of_sandbox() -> Option<Held> {
+            None
+        }
+
+        pub(super) fn killed() -> u64 {
+            0
+        }
+
+        pub(super) fn processor_micros() -> Option<u64> {
+            None
+        }
+
+        pub(super) fn processes() -> Option<u64> {
+            None
+        }
+
+        pub(super) fn of_process(_pid: u32) -> Option<u64> {
+            None
+        }
+    }
+
+    /// What the container of this process holds.
+    pub(super) fn of_sandbox() -> Option<Held> {
+        files::of_sandbox()
+    }
+
+    /// Whether the container of this process may take only so much.
+    pub(super) fn is_limited() -> bool {
+        files::most().is_some()
+    }
+
+    /// How many processes of the container the kernel ended for want of memory.
+    pub(super) fn killed() -> u64 {
+        files::killed()
+    }
+
+    /// The time of processors the container used, in microseconds.
+    pub(super) fn processor_micros() -> Option<u64> {
+        files::processor_micros()
+    }
+
+    /// The processes and threads of the container.
+    pub(super) fn processes() -> Option<u64> {
+        files::processes()
+    }
+
+    /// What a process holds for itself, in bytes.
+    pub(super) fn of_process(pid: u32) -> Option<u64> {
+        files::of_process(pid)
+    }
 }
 
 /// A port of the loopback of the container which leads to the machine of the backend : the connections of the backend
@@ -661,6 +1156,7 @@ impl Agent {
             since: Mutex::new(Instant::now()),
             ending: AtomicBool::new(false),
             forwarded: Mutex::default(),
+            runners: Mutex::default(),
         });
         Ok(Self {
             listener,
@@ -710,14 +1206,17 @@ impl Agent {
         let Self { listener, options, state } = self;
         let options = Arc::new(options);
         // Whether the agent is still needed is looked at beside the connections : once it is not, a connection of
-        // its own wakes each listener, which then ends.
+        // its own wakes each listener, which then ends. The memory is looked at there too.
         let (watched, watching) = (Arc::clone(&state), Arc::clone(&options));
         let watcher = std::thread::Builder::new().name("am-agent-idle".to_owned()).spawn(move || {
+            let (mut round, mut due) = (0_u32, LOOK_EVERY);
             loop {
-                std::thread::sleep(LOOK_EVERY);
+                std::thread::sleep(due);
                 if watched.ending.load(Ordering::Acquire) {
                     return;
                 }
+                round = round.wrapping_add(1);
+                due = watched.looks_at_memory(&watching, round);
                 if watched.is_over(&watching) {
                     watched.ending.store(true, Ordering::Release);
                     waking.now();
@@ -892,6 +1391,13 @@ fn connection<W: Wire>(mut socket: W, options: &Options, state: &State) -> io::R
         Ok(Asked::Start) => {
             state.served.store(true, Ordering::Release);
             start(socket, options, state)
+        }
+        Ok(Asked::Usage) => {
+            // Who looks at the sandbox keeps it no longer than the runners of its backend do.
+            state.closed();
+            let told = socket.write_all(&framed(state.usage(options).as_bytes())).and_then(|()| socket.hang_up());
+            state.opened();
+            told
         }
         Ok(Asked::Port(port)) => connect_port(socket, port),
         Ok(Asked::Forward(port)) => {
@@ -1225,6 +1731,7 @@ fn open<W: Wire>(socket: W, runtime: &str, options: &Options, state: &State) -> 
     let mut command = Command::new(&launch.program);
     command
         .args(&launch.args)
+        .envs(options.env.iter().map(|(name, value)| (name, value)))
         .envs(launch.env.iter().map(|(name, value)| (name, value)))
         // The token is the backend's : the code of the account has no use for it.
         .env_remove(TOKEN_VARIABLE)
@@ -1239,16 +1746,42 @@ fn path_text(path: &Path) -> String {
     path.display().to_string()
 }
 
-/// What the runner itself says is the log of the container.
-fn log_runner(child: &mut std::process::Child, runtime: &str) {
-    let Some(stderr) = child.stderr.take() else { return };
-    let runtime = runtime.to_owned();
-    let _ = std::thread::Builder::new().name("am-agent-log".to_owned()).spawn(move || {
-        for line in BufReader::new(stderr).lines() {
-            let Ok(line) = line else { return };
-            say(&format!("[{runtime}] {line}"));
+/// What the runner itself says is the log of the container. What it says of its memory last is kept with the runner.
+fn log_runner(child: &mut std::process::Child, running: &Arc<Running>) {
+    let Some(stderr) = child.stderr.take() else {
+        running.silent.store(true, Ordering::Release);
+        return;
+    };
+    let logged = Arc::clone(running);
+    let logging = std::thread::Builder::new().name("am-agent-log".to_owned()).spawn(move || {
+        for line in BufReader::new(stderr).split(b'\n') {
+            let Ok(line) = line else { break };
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end_matches('\r');
+            if speaks_of_memory(line) {
+                let mut said = logged.said.lock().unwrap_or_else(PoisonError::into_inner);
+                if said.as_ref().is_none_or(|(when, _)| when.elapsed() >= SAID_TOGETHER) {
+                    *said = Some((Instant::now(), line.trim().chars().take(LONGEST_LINE).collect()));
+                }
+            }
+            say(&format!("[{}] {line}", logged.runtime));
         }
+        logged.silent.store(true, Ordering::Release);
     });
+    if logging.is_err() {
+        running.silent.store(true, Ordering::Release);
+    }
+}
+
+/// Whether a line of the error output of a runner says that its runtime has no memory left : each runtime says it in words
+/// of its own (`JavaScript heap out of memory`, `Fatal JavaScript out of memory`), and so does a native package
+/// (`memory allocation of … bytes failed`, `cannot allocate memory`).
+fn speaks_of_memory(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    line.contains("memory")
+        && ["out of memory", "outofmemory", "exhausted", "allocat", "memory limit"]
+            .iter()
+            .any(|word| line.contains(word))
 }
 
 /// The connection itself is the input and the output of the runner : the frames go from the backend to the runner
@@ -1267,38 +1800,52 @@ fn run<W: Wire>(socket: W, mut command: Command, runtime: &str, program: &str, s
         Err(error) => return refuse(socket, &format!("{program} : {error}")),
     };
     drop(socket);
-    log_runner(&mut child, runtime);
-    loop {
-        // A runner which ended closes the connection : its backend learns it at once.
-        if child.try_wait()?.is_some() {
-            return Ok(());
+    let running = state.starts(child.id(), runtime);
+    log_runner(&mut child, &running);
+    let ended = loop {
+        // A runner which ended closes the connection : its backend learns it at once, and finds here why.
+        match child.try_wait() {
+            Ok(None) => {}
+            Ok(Some(status)) => break Ok(Some(status)),
+            Err(error) => break Err(error),
         }
-        // The agent is stopped : its runners go with it.
-        if state.ending.load(Ordering::Acquire) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(());
-        }
+        // The agent is stopped, or the backend hung up : the runner goes with it.
         let millis = i32::try_from(LOOK_EVERY.as_millis()).unwrap_or(100);
-        if sys::hung_up(watched.as_raw_fd(), millis).unwrap_or(false) {
+        if state.ending.load(Ordering::Acquire) || sys::hung_up(watched.as_raw_fd(), millis).unwrap_or(false) {
             let _ = child.kill();
             let _ = child.wait();
-            return Ok(());
+            break Ok(None);
+        }
+    };
+    match ended {
+        Ok(Some(status)) => {
+            state.ended(&running, status);
+            Ok(())
+        }
+        Ok(None) => {
+            state.lets_go(&running);
+            Ok(())
+        }
+        Err(error) => {
+            state.lets_go(&running);
+            Err(error)
         }
     }
 }
 
 /// The bytes of the connection are copied to the pipes of the runner and back.
 #[cfg(not(unix))]
-fn run<W: Wire>(socket: W, mut command: Command, runtime: &str, program: &str, _state: &State) -> io::Result<()> {
+fn run<W: Wire>(socket: W, mut command: Command, runtime: &str, program: &str, state: &State) -> io::Result<()> {
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => return refuse(socket, &format!("{program} : {error}")),
     };
-    log_runner(&mut child, runtime);
+    let running = state.starts(child.id(), runtime);
+    log_runner(&mut child, &running);
     let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
         let _ = child.kill();
+        state.lets_go(&running);
         return refuse(socket, "The runner has no pipes.");
     };
     let mut from_backend = socket.copy()?;
@@ -1307,6 +1854,11 @@ fn run<W: Wire>(socket: W, mut command: Command, runtime: &str, program: &str, _
         let _ = io::copy(&mut from_backend, &mut stdin);
     });
     let _ = io::copy(&mut stdout, &mut to_backend);
+    // A runner which ended by itself says why before its connection closes.
+    match child.try_wait() {
+        Ok(Some(status)) => state.ended(&running, status),
+        _ => state.lets_go(&running),
+    }
     // Whichever side ends first ends the connection : the runner is ended with it.
     let _ = socket.hang_up();
     let _ = child.kill();
@@ -1330,11 +1882,11 @@ fn refuse<W: Wire>(mut socket: W, message: &str) -> io::Result<()> {
 }
 
 /// What the operating system is asked directly : whether the other side of a socket hung up, without reading
-/// what it sent (that is the runner's to read), and no huge pages for the runners.
+/// what it sent (that is the runner's to read), no huge pages for the runners, the size of a page of memory.
 #[cfg(unix)]
 #[allow(
     unsafe_code,
-    reason = "calls of the C library the standard library does not offer : poll, recv, prctl and kill"
+    reason = "calls of the C library the standard library does not offer : poll, recv, prctl, sysconf and kill"
 )]
 mod sys {
     use std::ffi::{c_int, c_short};
@@ -1357,12 +1909,33 @@ mod sys {
         fn recv(socket: c_int, buffer: *mut std::ffi::c_void, length: usize, flags: c_int) -> isize;
         #[cfg(target_os = "linux")]
         fn prctl(option: c_int, ...) -> c_int;
+        #[cfg(target_os = "linux")]
+        fn sysconf(name: c_int) -> std::ffi::c_long;
         fn kill(process: c_int, signal: c_int) -> c_int;
+    }
+
+    const SIGKILL: c_int = 9;
+
+    /// The bytes of a page of memory (`_SC_PAGESIZE`) : 4 KB on most machines, 16 KB or 64 KB on some of ARM.
+    #[cfg(target_os = "linux")]
+    pub(super) fn page_size() -> u64 {
+        const SC_PAGESIZE: c_int = 30;
+        // SAFETY: `sysconf` takes a number and gives one.
+        let bytes = unsafe { sysconf(SC_PAGESIZE) };
+        u64::try_from(bytes).ok().filter(|bytes| *bytes > 0).unwrap_or(4096)
+    }
+
+    /// Ends a process (`SIGKILL`) : a runner this agent started and did not wait for yet, so its number is its own.
+    pub(super) fn end(process: u32) {
+        let Ok(process) = c_int::try_from(process) else { return };
+        if process > 1 {
+            // SAFETY: `kill` takes two numbers and touches nothing of the caller ; a process which is gone is an error.
+            let _ = unsafe { kill(process, SIGKILL) };
+        }
     }
 
     /// Ends the processes of a group (`SIGKILL`) : the ones a program of the backend started, whose group is its own.
     pub(super) fn end_group(leader: u32) {
-        const SIGKILL: c_int = 9;
         let Ok(group) = c_int::try_from(leader) else { return };
         // (0 and 1 are no group of a program : `kill(-1)` would end every process it may.)
         if group > 1 {
@@ -1716,6 +2289,201 @@ mod tests {
         assert!(answer.contains("can not be listened on"), "{answer}");
     }
 
+    /// Runners written in the language of the shell : how each ends says what the agent makes of it.
+    #[cfg(unix)]
+    fn runners_of_the_shell(name: &str, runners: &[(&str, &str)]) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("am-agent-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for (runtime, script) in runners {
+            let folder = home.join(runtime);
+            std::fs::create_dir_all(&folder).expect("a folder");
+            std::fs::write(folder.join("run.sh"), script).expect("a script");
+            let launch = Launch { program: "sh".to_owned(), args: vec!["{dir}/run.sh".to_owned()], env: Vec::new() };
+            std::fs::write(folder.join(LAUNCH_FILE), launch.write()).expect("a launch file");
+        }
+        home
+    }
+
+    /// What the backend is told of the runners of a sandbox : the ones which are there, and why the others ended. A runner
+    /// the backend hung up on ended for no reason of its own : it is not told.
+    #[cfg(unix)]
+    #[test]
+    fn the_backend_is_told_what_became_of_the_runners() {
+        use std::io::Read as _;
+
+        let home = runners_of_the_shell(
+            "usage",
+            &[
+                ("stays", "cat"),
+                ("ends", "read said; exit 3"),
+                (
+                    "full",
+                    "read said; echo 'some line' >&2; echo '# Fatal JavaScript out of memory: Reached heap limit' >&2; echo ' 3: v8::FatalProcessOutOfMemory(char const*)' >&2; kill -ABRT $$",
+                ),
+                ("killed", "read said; echo 'talks of memory at length' >&2; kill -KILL $$"),
+            ],
+        );
+        let agent = Agent::bind(Options {
+            address: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            home: home.clone(),
+            work: None,
+            token: Some("the token".to_owned()),
+            wait_for_first: Duration::from_secs(60),
+            linger: Duration::from_secs(60),
+            ..Options::default()
+        })
+        .expect("bound");
+        let (address, stopper) = (agent.local_addr().expect("its address"), agent.stopper());
+        let serving = std::thread::spawn(move || agent.serve());
+        let opens = |runtime: &str| {
+            let mut stream = TcpStream::connect(address).expect("the agent is reached");
+            stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a patience");
+            stream.write_all(&open_frame(runtime, Some("the token"))).expect("asked");
+            stream
+        };
+        let told = || {
+            let mut stream = TcpStream::connect(address).expect("the agent is reached");
+            stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a patience");
+            stream.write_all(&usage_frame(Some("the token"))).expect("asked");
+            let answer = String::from_utf8(read_frame(&mut stream)).expect("text");
+            // Said once : the connection is over.
+            assert_eq!(stream.read(&mut [0_u8; 8]).expect("the end"), 0);
+            answer
+        };
+        assert_eq!(told(), r#"{"t":"usage","full":0,"runners":[],"ended":[]}"#);
+
+        let stays = opens("stays");
+        for runtime in ["ends", "full", "killed"] {
+            let mut stream = opens(runtime);
+            stream.write_all(b"go\n").expect("written");
+            // The connection of a runner which ended is closed once the agent knows why.
+            assert_eq!(stream.read(&mut [0_u8; 8]).expect("the end"), 0, "{runtime}");
+            assert!(told().contains(&format!(r#""runtime":"{runtime}","why""#)), "{runtime} : {}", told());
+        }
+        // One more runner, which is there before the backend hangs up on it.
+        let count_of = |wanted: usize| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while told().matches(r#""runtime":"stays""#).count() != wanted && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let more = opens("stays");
+        count_of(2);
+        drop(more);
+        count_of(1);
+        let answer = told();
+        let (there, ended) = answer.split_once(r#""ended":"#).expect("both lists");
+        assert_eq!(there.matches(r#""runtime":"stays""#).count(), 1, "{answer}");
+        assert!(!ended.contains("stays"), "the backend hung up on it : {answer}");
+        assert!(ended.contains(r#""runtime":"ends","why":"","how":"exit code 3","said":"""#), "{answer}");
+        assert!(
+            ended.contains(r##""runtime":"full","why":"heap","how":"signal 6","said":"# Fatal JavaScript out of memory: Reached heap limit""##),
+            "{answer}"
+        );
+        // Killed by somebody, while nothing says that memory was short.
+        assert!(ended.contains(r#""runtime":"killed","why":"","how":"signal 9","said":"""#), "{answer}");
+        assert!(there.contains(r#""full":1"#), "{answer}");
+        // Nothing without the token.
+        let mut stranger = TcpStream::connect(address).expect("the agent is reached");
+        stranger.set_read_timeout(Some(Duration::from_secs(20))).expect("a patience");
+        stranger.write_all(&usage_frame(None)).expect("asked");
+        assert!(String::from_utf8(read_frame(&mut stranger)).expect("text").contains("refused"));
+        drop(stays);
+        stopper.stop();
+        serving.join().expect("the agent ended");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Who is ended because of memory : one which takes more than a runner may, else the one which holds the most once the
+    /// sandbox is nearly full.
+    #[test]
+    fn the_runner_which_fills_the_memory_is_the_one_which_ends() {
+        const MB: u64 = 1024 * 1024;
+        let sandbox = |now: u64, most: u64| Some(memory::Held { now: now * MB, most: Some(most * MB) });
+        let held = [40 * MB, 180 * MB, 20 * MB];
+        // The room a sandbox keeps : a sixteenth of what it may take, 16 MB at the least and 128 MB at the most.
+        for (most, room) in [(128, 16), (256, 16), (512, 32), (1024, 64), (2048, 128), (65536, 128)] {
+            assert_eq!(nearly(most * MB), (most - room) * MB, "{most} MB");
+        }
+        assert_eq!(too_much(&held, None, sandbox(239, 256)), None, "there is room yet");
+        assert_eq!(too_much(&held, None, sandbox(240, 256)), Some((1, FULL_SANDBOX)));
+        // The limit of one runner comes first, whatever the sandbox holds.
+        assert_eq!(too_much(&held, Some(180 * MB), sandbox(100, 256)), None);
+        assert_eq!(too_much(&held, Some(100 * MB), sandbox(250, 256)), Some((1, FULL_RUNNER)));
+        assert_eq!(too_much(&held, Some(30 * MB), None), Some((0, FULL_RUNNER)));
+        // A program the code started fills it : ending a runner would not end that.
+        assert_eq!(too_much(&held, None, sandbox(500, 512)), None);
+        // It is looked at closely from half of a limit on.
+        assert!(!is_near(&held, Some(360 * MB), sandbox(128, 256)) && is_near(&held, None, sandbox(129, 256)));
+        assert!(is_near(&held, Some(350 * MB), None) && !is_near(&held, None, None));
+        // Nothing holds it, or nobody is there.
+        assert_eq!(too_much(&held, None, Some(memory::Held { now: 900 * MB, most: None })), None);
+        assert_eq!((too_much(&held, None, None), too_much(&[], Some(1), sandbox(256, 256))), (None, None));
+    }
+
+    /// What rests is looked at as any other sandbox : looking closely takes a part of a processor.
+    #[test]
+    fn a_sandbox_is_looked_at_closely_only_while_it_grows() {
+        const MB: u64 = 1024 * 1024;
+        let began = Instant::now();
+        let at = |millis: u64| began + Duration::from_millis(millis);
+        let mut growth = Growth::default();
+        assert!(growth.is_on(300 * MB, at(0)), "from nothing");
+        // Nothing more than noise since : a moment later it rests.
+        assert!(growth.is_on(300 * MB + 4096, at(900)));
+        assert!(!growth.is_on(300 * MB + 8192, at(1001)) && !growth.is_on(300 * MB, at(9000)));
+        // Slow growth counts once it comes to enough, whatever each look saw of it.
+        assert!(!growth.is_on(300 * MB + MB / 2, at(9100)));
+        assert!(growth.is_on(301 * MB, at(9200)));
+        // What was given back and is taken again is growth too.
+        assert!(!growth.is_on(100 * MB, at(20_000)));
+        assert!(growth.is_on(150 * MB, at(20_100)));
+    }
+
+    #[test]
+    fn what_the_system_says_of_memory_is_read_in_both_versions_of_the_control_groups() {
+        // The second version : `file` also counts the shared memory, the lists of files do not.
+        let second = "anon 104857600\nfile 62914560\nkernel 2097152\nshmem 10485760\ninactive_anon 1\ninactive_file 41943040\nactive_file 10485760\nslab_reclaimable 1048576\nslab_unreclaimable 524288\n";
+        assert_eq!(memory::not_given_back(170_000_000, second), 170_000_000 - 41_943_040 - 10_485_760 - 1_048_576);
+        // The first one : its own numbers and the ones of the groups below it.
+        let first = "cache 5\nrss 7\ninactive_file 1\nactive_file 1\ntotal_cache 5\ntotal_inactive_file 3\ntotal_active_file 2\n";
+        assert_eq!(memory::not_given_back(100, first), 95);
+        assert_eq!(memory::not_given_back(1, second), 0, "a number read a moment later is no smaller than nothing");
+        assert_eq!((memory::limit("max\n"), memory::limit("536870912\n")), (None, Some(536_870_912)));
+        assert_eq!(memory::limit("9223372036854771712\n"), None, "the most a number of pages can be is no limit");
+        let events = "low 0\nhigh 0\nmax 12\noom 3\noom_kill 2\noom_group_kill 0\n";
+        assert_eq!((memory::field(events, "oom_kill"), memory::field(events, "oom")), (Some(2), Some(3)));
+        assert_eq!(memory::field("oom_kill_disable 0\nunder_oom 0\noom_kill 4\n", "oom_kill"), Some(4));
+        assert_eq!(memory::field(events, "nothing"), None);
+        // What a process holds without the pages of its files, which every runner shares.
+        assert_eq!(memory::own_pages("150000 13056 7930 20000 0 40000 0\n"), Some(5126));
+        assert_eq!((memory::own_pages(""), memory::own_pages("1 2")), (None, None));
+    }
+
+    #[test]
+    fn the_last_words_of_each_runtime_are_told_from_what_it_says_otherwise() {
+        for line in [
+            "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
+            "# Fatal JavaScript out of memory: Ineffective mark-compacts near heap limit",
+            "memory allocation of 1048576 bytes failed",
+            "terminate called : cannot allocate memory",
+            "Out of memory.",
+        ] {
+            assert!(speaks_of_memory(line), "{line}");
+        }
+        for line in ["", "Error: Cannot find module 'memory-cache'", "listening", "warning: memory usage is high"] {
+            assert!(!speaks_of_memory(line), "{line}");
+        }
+    }
+
+    /// What a container is told of the memory of its runners. An agent in the process of a backend watches no container.
+    #[test]
+    fn an_agent_watches_only_a_container_of_its_own() {
+        let quiet = Options::default();
+        assert_eq!((quiet.runner_memory, quiet.in_container), (None, false));
+        assert!(Options::from_env().in_container);
+    }
+
     #[test]
     fn the_program_of_a_container_does_not_start_without_its_token() {
         let with = |token: Option<&str>| Options { token: token.map(str::to_owned), ..Options::default() };
@@ -1772,6 +2540,7 @@ mod tests {
         assert!(asked(br#"{"t":"open","runtime":""}"#, None).is_err());
         assert!(asked(br#"{"t":"open","runtime":"Bun"}"#, None).is_err());
         assert_eq!(asked(&body(start_frame(None)), None), Ok(Asked::Start));
+        assert_eq!(asked(&body(usage_frame(Some("t"))), Some("t")), Ok(Asked::Usage));
         assert_eq!(asked(&body(port_frame(8000, None)), None), Ok(Asked::Port(8000)));
         assert_eq!(asked(&body(forward_frame(54321, Some("t"))), Some("t")), Ok(Asked::Forward(54321)));
         for none in ["0", "65536", "-1", "http"] {

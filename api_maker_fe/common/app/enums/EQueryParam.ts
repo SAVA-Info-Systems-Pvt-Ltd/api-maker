@@ -21,7 +21,7 @@ export enum EQueryParam {
     am_process_initializer = 'am_process_initializer',
     am_security_finding = 'am_security_finding',
     am_security_view = 'am_security_view', // "findings" : the APIs Security Report opens on its list of findings, not on its overview
-    am_sandbox_tab = 'am_sandbox_tab', // "images", "tools", "origins" : the tab Sandbox Settings opens on, not its languages
+    am_sandbox_tab = 'am_sandbox_tab', // "resources", "images", "origins" : the tab Sandbox Settings opens on, not its languages
     utility_class = 'utility_class',
     log_profile = 'log_profile',
     scanning_period = 'scanning_period',

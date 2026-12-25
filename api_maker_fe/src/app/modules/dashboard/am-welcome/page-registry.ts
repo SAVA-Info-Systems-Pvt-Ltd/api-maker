@@ -363,7 +363,7 @@ export const DASH_PAGES: IDashPage[] = [
         description: 'Where code runs : languages, packages, permissions, sandboxes.',
         route: '/utility/sandbox-settings/main',
         icon: `${ICONS}/sandbox.svg`,
-        keywords: ['sandbox', 'settings', 'runtime', 'node.js', 'bun', 'deno', 'permissions', 'packages', 'dockerfile', 'edge functions'],
+        keywords: ['sandbox', 'settings', 'runtime', 'node.js', 'bun', 'deno', 'permissions', 'packages', 'dockerfile', 'edge functions', 'resources', 'memory limit', 'cpu limit', 'processors', 'runners', 'out of memory'],
     },
     {
         label: 'Upgrade/Downgrade Engine',

@@ -95,10 +95,12 @@ mod javascript;
 mod link;
 pub mod native;
 pub mod permissions;
+pub mod resources;
 mod runtime;
 mod sandbox;
 pub mod sandboxes;
 pub mod through;
+pub mod usage;
 pub mod value;
 
 use std::sync::Arc;
@@ -113,6 +115,7 @@ pub use link::{
     ASKED_BY_AGENT, HELD, Hello, IN_PARTS, Link, Printed, Reader, Writer, framed, head, kind_and_id, members,
     read_bytes, write_called,
 };
+pub use resources::{Needs, OutOfMemory, Resources, Told};
 pub use runtime::{
     Family, How, Launch, NativeInstall, NativeStep, Package, Registry, Runtime, Runtimes, folder_of, install_one,
     launch_file, launch_file_with, quoted,
@@ -501,6 +504,9 @@ pub enum Error {
     /// The runner ended before the run did.
     #[error("the process which ran the code ended before the code did")]
     Gone,
+    /// The runner ended before the run did, because the code took more memory than it may ([`Resources`]).
+    #[error("{0}")]
+    OutOfMemory(OutOfMemory),
     /// The run took longer than it may.
     #[error("the code did not end in {0} ms")]
     TimedOut(u64),

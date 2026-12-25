@@ -99,6 +99,41 @@ async fn a_pull_never_takes_the_second_factor_from_a_branch() {
     assert_eq!(stored().await.get_document("mfa").expect("kept"), &on_this_server);
 }
 
+/// What a sandbox may take of its server is part of the project : a commit writes it, the one of every runtime and its own of
+/// each, and a pull saves what the branch says.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_sandbox_may_take_travels_with_the_project() {
+    use crate::sandbox_resources::Said;
+
+    let javascript = doc! {
+        "runtime": "node", "resources": { "memoryMb": 2048 }, "runtimes": { "bun": { "resources": { "runners": 2 } } },
+    };
+    let sandbox = doc! {
+        "resources": { "memoryMb": 1024, "processors": 1.5 }, "environments": { "javascript": javascript.clone() },
+    };
+    let user = doc! { "_id": "u1", "settings": { "sandbox": sandbox.clone() } };
+    let yaml = written(user.clone(), user, None).await;
+
+    let Some((app, _root)) = crate::testing::installation("git_resources_pull").await else { return };
+    let person = crate::testing::person(&app, "ADMIN", "git_resources_pull@example.com", "the password").await;
+    let id = bson::oid::ObjectId::parse_str(person.get_str("_id").expect("an id")).expect("an id");
+    let users = app.meta.database().collection::<Document>(collection::USERS);
+    let stored = async || lean_document(users.find_one(doc! { "_id": id }).await.expect("read").expect("there"));
+    let user = stored().await;
+    let mut fs = MemFs::new();
+    fs.write(&data_yaml(), yaml);
+    let mut reader = read::for_pull(&app, fs, &user, true);
+    reader.read_kind(SyncType::AdminUser).await.expect("pulled");
+
+    let pulled = stored().await;
+    let pulled = pulled.get_document("settings").and_then(|settings| settings.get_document("sandbox")).expect("saved");
+    assert_eq!(Said::read(pulled), Said::read(&sandbox), "{pulled}");
+    let of = pulled.get_document("environments").and_then(|all| all.get_document("javascript")).expect("saved");
+    assert_eq!(Said::read(of), Said::read(&javascript), "{of}");
+    let bun = of.get_document("runtimes").and_then(|runtimes| runtimes.get_document("bun")).expect("saved");
+    assert_eq!(Said::read(bun).written(), doc! { "runners": 2_i64 }, "{bun}");
+}
+
 /// What a local client receives of an account is written as a commit writes it : it holds no second factor either.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_files_a_local_client_receives_hold_no_second_factor() {

@@ -427,7 +427,7 @@ const data: ISheetFileFormat = {
                     // @formatter:on
                     // @formatter:off
                     // language=JavaScript
-                    Validate: `expect(resp.data.families.map(family => family.family)).eql(['javascript']);`,
+                    Validate: `expect(resp.data.families.map(family => family.family)).eql(['javascript']); for (const runtime of resp.data.families.flatMap(family => family.runtimes)) expect(runtime.needs.memoryMb, runtime.name).to.be.within(128, 1024);`,
                     // @formatter:on
                 },
                 {
@@ -2362,6 +2362,94 @@ const data: ISheetFileFormat = {
                     // @formatter:off
                     // language=JavaScript
                     Validate: `expect(resp.data.sandbox.environments).to.be.an('object');`,
+                    // @formatter:on
+                },
+                {
+                    No: 6686,
+                    Id: '146A',
+                    TestName: 'What a sandbox of every runtime may take of its server is saved with the account',
+                    Url: '/sites/users/$admin_id',
+                    Method: 'put',
+                    Body: { 'settings.sandbox.resources': { memoryMb: 4096, processors: 1.5 } },
+                    StatusCode: 200,
+                    Success: true,
+                    // @formatter:off
+                    // language=JavaScript
+                    PreHook: `test.AuthorizationOfRow = this.temp['admin_jwt']; finalUrl = finalUrl.replace('$admin_id', ST.g.adminUser._id.toString());`,
+                    // @formatter:on
+                    // @formatter:off
+                    // language=JavaScript
+                    Validate: `expect(resp.data.settings.sandbox.resources).eql({ memoryMb: 4096, processors: 1.5 });`,
+                    // @formatter:on
+                },
+                {
+                    No: 6687,
+                    Id: '146B',
+                    TestName: 'The page reads it back',
+                    Url: '/sites/users/settings/get-settings',
+                    Method: 'get',
+                    StatusCode: 200,
+                    Success: true,
+                    // @formatter:off
+                    // language=JavaScript
+                    PreHook: `test.AuthorizationOfRow = this.temp['admin_jwt']; finalUrl += '?adminId=' + ST.g.adminUser._id.toString();`,
+                    // @formatter:on
+                    // @formatter:off
+                    // language=JavaScript
+                    Validate: `expect(resp.data.sandbox.resources).eql({ memoryMb: 4096, processors: 1.5 });`,
+                    // @formatter:on
+                },
+                {
+                    No: 6688,
+                    Id: '146C',
+                    TestName: 'The overview says what a sandbox of each runtime may take, and the runners it opens',
+                    Url: '/sites/sandbox/overview',
+                    Method: 'get',
+                    StatusCode: 200,
+                    Success: true,
+                    // @formatter:off
+                    // language=JavaScript
+                    PreHook: `test.AuthorizationOfRow = this.temp['admin_jwt'];`,
+                    // @formatter:on
+                    // @formatter:off
+                    // language=JavaScript
+                    Validate: `const node = resp.data.environments.find(environment => environment.key === 'node'); expect([node.resources.memoryMb, node.resources.processors, node.resources.runners]).eql([4096, 1.5, null]); expect(node.mostRunners).to.be.within(1, 4); expect(node.outOfMemory).to.be.an('object'); expect(resp.data.groups).to.be.an('array'); expect(resp.data.servers[resp.data.server].memoryMb).to.be.greaterThan(0);`,
+                    // @formatter:on
+                },
+                {
+                    No: 6689,
+                    Id: '146D',
+                    TestName: 'What no sandbox can have is refused in words, and nothing changes',
+                    Url: '/sites/users/$admin_id',
+                    Method: 'put',
+                    Body: { 'settings.sandbox.resources': { memoryMb: 64 } },
+                    StatusCode: 400,
+                    Success: false,
+                    // @formatter:off
+                    // language=JavaScript
+                    PreHook: `test.AuthorizationOfRow = this.temp['admin_jwt']; finalUrl = finalUrl.replace('$admin_id', ST.g.adminUser._id.toString());`,
+                    // @formatter:on
+                    // @formatter:off
+                    // language=JavaScript
+                    Validate: `expect(resp.errors[0].message).eql('The memory of a sandbox (memoryMb) is a whole number of MB from 128 : 0 for no limit.');`,
+                    // @formatter:on
+                },
+                {
+                    No: 6690,
+                    Id: '146E',
+                    TestName: 'Back to no limit',
+                    Url: '/sites/users/$admin_id',
+                    Method: 'put',
+                    Body: { 'settings.sandbox.resources': null },
+                    StatusCode: 200,
+                    Success: true,
+                    // @formatter:off
+                    // language=JavaScript
+                    PreHook: `test.AuthorizationOfRow = this.temp['admin_jwt']; finalUrl = finalUrl.replace('$admin_id', ST.g.adminUser._id.toString());`,
+                    // @formatter:on
+                    // @formatter:off
+                    // language=JavaScript
+                    Validate: `expect(resp.data.settings.sandbox.resources || null).eql(null);`,
                     // @formatter:on
                 },
                 {

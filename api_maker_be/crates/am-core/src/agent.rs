@@ -1019,6 +1019,7 @@ pub async fn start(frame: &str, backend: Arc<dyn Backend>) -> Result<Arc<App>, S
         threads: told["threads"].as_u64().unwrap_or(1),
         process: text(&told["process"]),
         sandbox_idle_seconds: told["sandboxIdleSeconds"].as_u64(),
+        memory_mb: told["memoryMb"].as_u64(),
     };
     let settings = Settings::for_agent(raw, text(&brief["accessToken"]), &server.id, app_root_of(brief, sandbox), env)
         .map_err(|error| error.to_string())?;

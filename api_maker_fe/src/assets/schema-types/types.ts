@@ -2041,6 +2041,41 @@ export interface IDenoPermissions {
 }
 
 /**
+ * What one sandbox may take of its server. One which is left out is the one of the Sandbox Settings. 0 : no limit, whatever
+ * they say.
+ */
+export interface ISandboxResources {
+    /**
+     * The most memory of one sandbox, in MB : all of its runners together, with the programs the code starts. 128 at the
+     * least. Code which needs more ends with an error which says so, and only its runner does.
+     * @example 1024
+     */
+    memoryMb?: number;
+    /**
+     * The most processors of one sandbox : 1.5 is one and a half.
+     * @example 2
+     */
+    processors?: number;
+    /**
+     * The most runners (processes which run the code) one sandbox opens : a whole number up to 256. 0 is automatic, as many
+     * as the server has CPU cores and the memory and the processors of the sandbox have room for.
+     * @example 4
+     */
+    runners?: number;
+    /**
+     * The most memory of one runner, in MB, without the programs its code starts. 0 : as much as its sandbox has.
+     * @example 512
+     */
+    runnerMemoryMb?: number;
+    /**
+     * The shared memory of one sandbox (/dev/shm), in MB : a browser (Playwright, Puppeteer) needs 1024. 0 : the 64 MB of
+     * Docker. It is part of the memory of the sandbox.
+     * @example 1024
+     */
+    sharedMemoryMb?: number;
+}
+
+/**
  * Configuration for dedicated sandbox environments.
  */
 export interface ISeparateSandboxSettings {
@@ -2053,8 +2088,8 @@ export interface ISeparateSandboxSettings {
      *
      * All custom APIs with the same group identifier share the same sandboxes,
      * meaning all their packages are available during execution, and what one of them leaves in `g.shared` the
-     * others find there. So they share the runtime, version, Dockerfile, sandbox count and restart : name each in
-     * one of them (or the same in each), another value in another API of the group is refused when it is saved.
+     * others find there. So they share the runtime, version, Dockerfile, resources, sandbox count and restart : name each
+     * in one of them (or the same in each), another value in another API of the group is refused when it is saved.
      *
      * @example "Sandbox_Group_1"
      */
@@ -2089,6 +2124,13 @@ export interface ISeparateSandboxSettings {
      * @example 2
      */
     sandboxCount?: number;
+
+    /**
+     * What one sandbox of this group may take of its server : memory, processors, how many runners. Each one which is left
+     * out is the one of the Sandbox Settings. Needs enableSeparateSandboxForThis.
+     * @example { memoryMb: 2048, processors: 2, sharedMemoryMb: 1024 }
+     */
+    resources?: ISandboxResources;
 
     /**
      * Custom Dockerfile for this sandbox, with the markers {{AM_BASE_IMAGE}}, {{AM_PACKAGES}} and {{AM_RUNNER}} the

@@ -158,6 +158,7 @@ impl Settings {
             limits: Limits {
                 memory: of_sandbox.map(|mb| (mb as u64) << 20),
                 processors: number(stored, "sandboxProcessors", &PROCESSORS),
+                ..Limits::default()
             },
             permissions: sandbox_permissions::read(stored).or(&Permissions::of_functions()),
         }
@@ -350,7 +351,7 @@ mod tests {
             "permissions": { "run": ["ffmpeg"] },
         }));
         assert_eq!((said.run_in, said.memory_mb, said.idle), (RunIn::Sandbox, Some(256), None));
-        assert_eq!(said.limits, Limits { memory: Some(1 << 30), processors: Some(1.5) });
+        assert_eq!(said.limits, Limits { memory: Some(1 << 30), processors: Some(1.5), ..Limits::default() });
         assert_eq!(said.permissions.get(Kind::Run), Some(&Allowed::Only(vec!["ffmpeg".to_owned()])));
         assert_eq!(said.permissions.get(Kind::Net), Some(&Allowed::Everything), "as on Supabase");
         assert_eq!(said.permissions.get(Kind::Read), Some(&Allowed::Nothing));

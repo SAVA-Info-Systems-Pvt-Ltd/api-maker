@@ -42,6 +42,8 @@ pub struct Limits {
     pub memory: Option<u64>,
     /// Its processors : `1.5` is one and a half.
     pub processors: Option<f64>,
+    /// Its shared memory (`/dev/shm`), in bytes. `None` : the 64 MB the engine gives a container.
+    pub shared_memory: Option<u64>,
 }
 
 /// How many connections of the backend wait for the programs of a house, for each port which is forwarded. One which was

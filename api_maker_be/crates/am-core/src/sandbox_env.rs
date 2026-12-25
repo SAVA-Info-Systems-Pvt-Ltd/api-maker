@@ -9,6 +9,9 @@
 //! runs it (`codeRuntime`), so one account can run code on all of them at once, each in sandboxes of its own.
 //! The packages are the ones of the family : whatever runtime runs the code, it finds them.
 //!
+//! What a sandbox may take of its server (memory, processors, how many runners) is said for every runtime (`resources`), and
+//! for one of them beside its version ([`crate::sandbox_resources`]).
+//!
 //! What the settings do not say is the default : the default runtime of the family in its default version, without
 //! packages. An account of api_maker_be keeps its packages of JavaScript in `dependencies.nodeJS` : they are read when
 //! the account names no environment of JavaScript yet.
@@ -24,11 +27,13 @@
 //!   "removeSandboxInactiveSinceMinutes": 30,
 //!   "servers": [{ "server": "machine-2:48246", "name": "server2", "sandboxCount": 6, "removeSandboxInactiveSinceMinutes": 0 }],
 //!   "automaticSandboxRestartInSeconds": 3600,
+//!   "resources": { "memoryMb": 1024, "processors": 2 },
 //!   "environments": {
 //!     "javascript": { "runtime": "node", "version": "24", "packages": [{ "name": "lodash", "version": "4.17.21", "active": true }],
 //!                     "dockerfile": "",
 //!                     "runtimes": { "bun": { "version": "1.3", "dockerfile": "" },
-//!                                   "deno": { "version": "2.9.9", "permissions": { "net": ["api.stripe.com"], "run": false } } } }
+//!                                   "deno": { "version": "2.9.9", "permissions": { "net": ["api.stripe.com"], "run": false },
+//!                                             "resources": { "memoryMb": 4096 } } } }
 //!   }
 //! }
 //! ```
@@ -48,7 +53,7 @@ use bson::{Bson, Document, doc};
 use crate::app::{App, collection};
 use crate::consts::{header, status};
 use crate::error::Thrown;
-use crate::{sandbox_functions, sandbox_permissions};
+use crate::{sandbox_functions, sandbox_permissions, sandbox_resources};
 
 /// How long what a build said is kept.
 const BUILD_SECONDS: u64 = 30 * 24 * 60 * 60;
@@ -152,7 +157,7 @@ fn names_of(runtimes: &am_sandbox::Runtimes, family: Family) -> String {
 ///
 /// The version and the Dockerfile are the ones the settings keep for that runtime (`runtimes.<name>`), else, for the
 /// default runtime of the family, the ones of the family itself; the packages are the ones of the family for every
-/// runtime of it.
+/// runtime of it. The resources are the ones the settings keep for the runtime, over the ones of every runtime.
 #[must_use]
 pub fn environment_of_runtime(app: &App, user: &Document, family: Family, named: Option<&str>) -> Option<Environment> {
     let runtimes = app.sandboxes.runtimes();
@@ -164,11 +169,13 @@ pub fn environment_of_runtime(app: &App, user: &Document, family: Family, named:
         .filter(|runtime| runtime.family() == family)
         .unwrap_or(default);
     let mut environment = Environment::plain(Arc::clone(runtime));
+    let mut of_its_own = None;
     match stored {
         Some(stored) => {
             let own = stored.get_document("runtimes").ok().and_then(|each| each.get_document(runtime.name()).ok());
             // The family itself holds what its default runtime needs, unless that runtime has settings of its own.
             let of_runtime = own.or_else(|| (runtime.name() == default.name()).then_some(stored));
+            of_its_own = of_runtime;
             if let Some(of_runtime) = of_runtime {
                 environment.version = text_of(of_runtime, "version").unwrap_or_default();
                 environment.dockerfile = text_of(of_runtime, "dockerfile");
@@ -187,6 +194,8 @@ pub fn environment_of_runtime(app: &App, user: &Document, family: Family, named:
         }
         None => {}
     }
+    environment.resources =
+        sandbox_resources::of_runtime(sandbox_settings(user), of_its_own, environment.runtime.as_ref());
     Some(environment)
 }
 
@@ -249,7 +258,8 @@ pub fn environment_of(
 /// The keys of `separateSandboxSettings` which only say something of the sandboxes of a group : named without a
 /// group, they would change nothing. The others (`dockerFileOfSandbox`, `packages`, `autoRestart`) were kept by API
 /// Maker 3 while the group was emptied to turn the sandboxes of the group off : they stay accepted without one.
-const ONLY_OF_A_GROUP: [&str; 4] = ["runtime", "version", "sandboxCount", sandbox_permissions::KEY];
+const ONLY_OF_A_GROUP: [&str; 5] =
+    ["runtime", "version", "sandboxCount", sandbox_permissions::KEY, sandbox_resources::KEY];
 
 /// The most sandboxes of a group (`sandboxCount`) : as many as an account may have of an environment.
 const MOST_SANDBOXES: f64 = 50.0;
@@ -262,10 +272,11 @@ const MOST_OFTEN_RESTARTED: f64 = 60.0;
 /// person : a runtime API Maker does not know or which runs another family of languages, a version which is no tag of
 /// the image of the runtime or which is older than API Maker runs it in ([`Runtime::refuse_version`]), a package which
 /// is none of the registry of the runtime, a Dockerfile which can not be one, a sandbox count which is no whole number
-/// from 1 to 50, a restart which is no number of seconds ; and a runtime, a version or a sandbox count named without a
-/// group, which would change nothing. `group` : the settings of the group as its custom APIs say them together with
-/// these ([`group_settings`]) : the version and the packages are the ones of the runtime the group runs, which
-/// another API of the group may name. `None` for sandboxes which can be made, and for code which names none.
+/// from 1 to 50, a restart which is no number of seconds, resources which can not be ; and a runtime, a version, a
+/// sandbox count or resources named without a group, which would change nothing. `group` : the settings of the group as
+/// its custom APIs say them together with these ([`group_settings`]) : the version and the packages are the ones of the
+/// runtime the group runs, which another API of the group may name. `None` for sandboxes which can be made, and for code
+/// which names none.
 #[must_use]
 pub fn refuse_separate(
     app: &App,
@@ -349,6 +360,9 @@ pub fn refuse_separate(
     if let Some(refused) = sandbox_permissions::refusal(environment.runtime.as_ref(), separate) {
         return Some(refused);
     }
+    if let Some(refused) = sandbox_resources::refusal(Some(environment.runtime.as_ref()), separate) {
+        return Some(refused);
+    }
     let dockerfile = text_of(separate, "dockerFileOfSandbox")?;
     Environment::refuse_dockerfile(&dockerfile).map(|refused| format!("dockerFileOfSandbox : {refused}"))
 }
@@ -356,7 +370,8 @@ pub fn refuse_separate(
 /// The environment of a group of separate sandboxes : the one of the runtime of the group as the settings of the
 /// account have it (`environment`), with what the group says of its version, Dockerfile and packages (the packages of
 /// the account too when it says so). What a group says of its permissions (Deno) wins over what the account says, kind
-/// by kind. Code of a group on another runtime has sandboxes of its own : the key names the group and the runtime.
+/// by kind, and so does what it says of its resources. Code of a group on another runtime has sandboxes of its own : the
+/// key names the group and the runtime.
 fn of_group(
     mut environment: Environment,
     group: &str,
@@ -373,6 +388,8 @@ fn of_group(
     if environment.runtime.has_permissions() {
         environment.permissions = sandbox_permissions::read(separate).or(&environment.permissions);
     }
+    environment.resources =
+        sandbox_resources::Said::read(separate).over(environment.resources).within(environment.runtime.needs());
     let packages = separate.get_document("packages").ok();
     let all_of_account = packages.and_then(|packages| packages.get("allowAllPackagesOfAdmin")).is_some_and(is_truthy);
     let own = packages_of(packages.and_then(|packages| packages.get("sandboxPackages")), true);
@@ -467,7 +484,7 @@ fn restart_of_group(separate: &Document) -> Option<f64> {
 ///
 /// - `version`, `dockerFileOfSandbox`, `sandboxCount`, `autoRestart` : what the first of them which names one says
 ///   (saving an API of a group which names another value than one of the others is refused, [`refuse_conflict`]) ;
-/// - `permissions` (Deno) : of each kind what the first of them says of it ;
+/// - `permissions` (Deno), `resources` : of each kind what the first of them says of it ;
 /// - `packages.sandboxPackages` : the packages of all of them, a package once, in the version the first of them names ;
 /// - `packages.allowAllPackagesOfAdmin` : the packages of the account too, as soon as one of them asks for them.
 fn merged(group: &str, runtime: Option<&str>, members: &[Member<'_>]) -> Document {
@@ -491,6 +508,12 @@ fn merged(group: &str, runtime: Option<&str>, members: &[Member<'_>]) -> Documen
         .fold(Permissions::default(), |said, member| said.or(&sandbox_permissions::read(member.separate)));
     if !permissions.is_empty() {
         merged.insert(sandbox_permissions::KEY, sandbox_permissions::written(&permissions));
+    }
+    let resources = members.iter().fold(sandbox_resources::Said::default(), |said, member| {
+        said.or(&sandbox_resources::Said::read(member.separate))
+    });
+    if !resources.is_empty() {
+        merged.insert(sandbox_resources::KEY, resources.written());
     }
     let mut named = crate::FastSet::default();
     let mut packages = Vec::new();
@@ -590,8 +613,8 @@ fn settings_of_group(
 
 /// Why a custom API can not be saved with these settings of its group (`separate` ; `runtime`, its `codeRuntime` ;
 /// `saving`, its id when it is stored already) : another custom API of the group names another value of what the
-/// sandboxes of the group are made of (their runtime, version, Dockerfile, sandbox count, restart, or another version
-/// of a package). The custom APIs of a group share its sandboxes : what they are made of is said once. `None` when
+/// sandboxes of the group are made of (their runtime, version, Dockerfile, sandbox count, restart, resources, or another
+/// version of a package). The custom APIs of a group share its sandboxes : what they are made of is said once. `None` when
 /// nothing differs, and for an API which names no group.
 ///
 /// # Errors
@@ -670,6 +693,10 @@ fn conflict_of(
                 return said(other, format!("another permission of '{}' ({})", kind.name(), kind.label()));
             }
         }
+        let resources = sandbox_resources::Said::read;
+        if let Some(what) = resources(separate).conflict(&resources(other.separate)) {
+            return said(other, what);
+        }
         let versions: crate::FastMap<String, String> = own_packages(other.separate)
             .into_iter()
             .map(|(name, package)| (name, text_of(package, "version").unwrap_or_default()))
@@ -717,7 +744,9 @@ const MOST_IDLE_MINUTES: f64 = 525_600.0;
 /// The settings of the sandboxes of an account which say how many there are on a server and how long one nothing used
 /// stays : the sandboxes read them at every run and every minute, so a change of them alone makes none anew. Nor does one
 /// of the Edge Functions of its project, which follow their settings themselves
-/// (`crate::supabase::functions::home::Homes::is_elsewhere`) : the code of the account runs on.
+/// (`crate::supabase::functions::home::Homes::is_elsewhere`) : the code of the account runs on. What a sandbox may take of its
+/// server is read at every run too, at each place the settings say it ([`sandbox_resources::forget`]) : a sandbox gives its
+/// place to a new one then, once that is there, and no request fails for it.
 const LIMITS: [&str; 4] = ["sandboxCount", "removeSandboxInactiveSinceMinutes", "servers", sandbox_functions::KEY];
 
 /// A sandbox count as a setting says it.
@@ -870,8 +899,8 @@ pub async fn idle_of_accounts(app: &App) -> std::collections::HashMap<String, Du
 
 /// Whether the sandboxes of an account are made anew when its settings of the sandboxes go from `old` to `new`
 /// (`settings.sandbox`) : when what they are made of changed (environments, restart...), not when only how many there
-/// are and how long an idle one stays changed, or what the Edge Functions run in ([`LIMITS`]), which the sandboxes follow
-/// at their next run and minute.
+/// are, how long an idle one stays or what each may take changed, or what the Edge Functions run in ([`LIMITS`]), which the
+/// sandboxes follow at their next run and minute.
 #[must_use]
 pub fn makes_sandboxes_anew(old: Option<&Bson>, new: Option<&Bson>) -> bool {
     // No settings are empty settings : an account which sets only how many sandboxes it has changed nothing else.
@@ -882,6 +911,7 @@ pub fn makes_sandboxes_anew(old: Option<&Bson>, new: Option<&Bson>) -> bool {
             for limit in LIMITS {
                 made_of.remove(limit);
             }
+            sandbox_resources::forget(&mut made_of);
             am_value::json::to_string(&Bson::Document(made_of))
         }
         Some(other) => am_value::json::to_string(other),
@@ -1017,7 +1047,7 @@ fn refused_servers(servers: &Bson) -> Option<String> {
 
 /// Why the settings of the sandboxes of an account can not be saved, in the words of a person : an environment which
 /// can not be built, a sandbox count which is none, a time of idle sandboxes which is none, settings of servers which
-/// can not be read. `None` for settings which can be saved.
+/// can not be read, resources no sandbox can have. `None` for settings which can be saved.
 #[must_use]
 pub fn refusal(app: &App, sandbox: &Document) -> Option<String> {
     if let Some(count) = sandbox.get("sandboxCount").filter(|count| is_set(Some(count)))
@@ -1036,6 +1066,9 @@ pub fn refusal(app: &App, sandbox: &Document) -> Option<String> {
         return Some(refused);
     }
     if let Some(refused) = sandbox.get(sandbox_functions::KEY).and_then(sandbox_functions::refusal) {
+        return Some(refused);
+    }
+    if let Some(refused) = sandbox_resources::refusal(None, sandbox) {
         return Some(refused);
     }
     let Ok(environments) = sandbox.get_document("environments") else { return None };
@@ -1100,13 +1133,19 @@ pub fn refusal(app: &App, sandbox: &Document) -> Option<String> {
         }
         // What code may do is said for a runtime which asks : for the default one of the family beside its version, for
         // each other one under its name.
-        if let Some(refused) = sandbox_permissions::refusal(environment.runtime.as_ref(), stored) {
+        if let Some(refused) = sandbox_permissions::refusal(environment.runtime.as_ref(), stored)
+            .or_else(|| sandbox_resources::refusal(Some(environment.runtime.as_ref()), stored))
+        {
             return Some(refused);
         }
         for other in &others {
             let of_runtime = stored.get_document("runtimes").ok().and_then(|each| each.get_document(other.name()).ok());
-            if let Some(refused) = of_runtime.and_then(|own| sandbox_permissions::refusal(other.as_ref(), own)) {
-                return Some(refused);
+            let refused = of_runtime.and_then(|own| {
+                sandbox_permissions::refusal(other.as_ref(), own)
+                    .or_else(|| sandbox_resources::refusal(Some(other.as_ref()), own))
+            });
+            if refused.is_some() {
+                return refused;
             }
         }
         for other in others.into_iter().filter(|other| other.name() != environment.runtime.name()) {
@@ -1493,16 +1532,25 @@ async fn wanted_images(app: &App) -> Result<Vec<String>, Thrown> {
     Ok(wanted)
 }
 
-/// The environments of the groups of separate sandboxes of an account : one per group and runtime its active custom
-/// APIs name, made of what they say of it together ([`group_settings`]).
+/// The environments of the groups of separate sandboxes of an account ([`groups_of`]).
 ///
 /// # Errors
 ///
 /// When MongoDB fails.
 pub async fn group_environments(app: &App, user: &Document) -> Result<Vec<Environment>, Thrown> {
+    Ok(groups_of(app, user).await?.into_iter().map(|(environment, _)| environment).collect())
+}
+
+/// The groups of separate sandboxes of an account : one per group and runtime its active custom APIs name, each with its
+/// environment and what its custom APIs say of it together ([`group_settings`]).
+///
+/// # Errors
+///
+/// When MongoDB fails.
+async fn groups_of(app: &App, user: &Document) -> Result<Vec<(Environment, Document)>, Thrown> {
     let Ok(id) = user.get_object_id("_id") else { return Ok(Vec::new()) };
     let apis = app.find(collection::CUSTOM_APIS, named_groups(id)).await?;
-    let mut environments: Vec<Environment> = Vec::new();
+    let mut groups: Vec<(Environment, Document)> = Vec::new();
     for api in apis.iter() {
         let separate = api.get_document("separateSandboxSettings").ok();
         let Some(family) = Family::of_language(crate::code::language_of(api).as_deref()) else { continue };
@@ -1511,12 +1559,12 @@ pub async fn group_environments(app: &App, user: &Document) -> Result<Vec<Enviro
             continue;
         };
         if let Ok(environment) = environment_of(app, user, family, runtime.as_deref(), Some(&group))
-            && !environments.iter().any(|known| known.key == environment.key)
+            && !groups.iter().any(|(known, _)| known.key == environment.key)
         {
-            environments.push(environment);
+            groups.push((environment, group));
         }
     }
-    Ok(environments)
+    Ok(groups)
 }
 
 /// Removes the images of the sandboxes no account asks for any more, every hour, on every server : an environment
@@ -1555,8 +1603,9 @@ pub fn collect_garbage(app: &Arc<App>) {
 }
 
 /// The runtimes of every family, as the admin panel offers them : `[{ family, label, language, editor, template,
-/// runtimes: [{ name, label, defaultVersion, oldestVersion, versions, registry, dockerfile, image, permissions? }] }]`.
-/// `permissions` : what code may be allowed on a runtime which asks ([`sandbox_permissions::offered`]). `language`
+/// runtimes: [{ name, label, defaultVersion, oldestVersion, versions, registry, dockerfile, image, needs, permissions? }] }]`.
+/// `needs` : the least a sandbox of the runtime may have ([`sandbox_resources::offered`]). `permissions` : what code may be
+/// allowed on a runtime which asks ([`sandbox_permissions::offered`]). `language`
 /// is what code of the family is saved as (`codeLanguage`), `editor` the language of the code editors, `template`
 /// what a new piece of code starts as, `oldestVersion` the oldest version API Maker runs a runtime in.
 #[must_use]
@@ -1605,6 +1654,7 @@ fn offered(runtime: &dyn Runtime) -> Document {
         "image": runtime.image_template(),
         "dockerHub": { "repository": repository, "tag": tag },
         "dockerfile": Environment::default_dockerfile(runtime),
+        "needs": sandbox_resources::offered(runtime.needs()),
     };
     if runtime.has_permissions() {
         offered.insert(sandbox_permissions::KEY, sandbox_permissions::offered());
@@ -1794,7 +1844,8 @@ pub const OPERATION: &str = "SHARE_SANDBOXES";
 const SANDBOXES_WAIT: Duration = Duration::from_millis(2500);
 
 /// The sandboxes of an account on this server, as the page of the sandboxes shows them : each with the environment it
-/// runs (`node`, `bun`, `group:reports`).
+/// runs (`node`, `bun`, `group:reports`), what it may take of the server since it started (`resources`) and what it takes
+/// now (`taken`).
 pub async fn sandboxes_here(app: &App, account: &str) -> Vec<Document> {
     app.sandboxes
         .snapshot(Some(account))
@@ -1806,6 +1857,8 @@ pub async fn sandboxes_here(app: &App, account: &str) -> Vec<Document> {
                 "name": &sandbox.name, "port": i32::from(sandbox.port), "runners": i64::try_from(sandbox.runners).unwrap_or(0),
                 "running": i64::try_from(sandbox.running).unwrap_or(0), "ageSeconds": i64::try_from(sandbox.age.as_secs()).unwrap_or(0),
                 "idleSeconds": i64::try_from(sandbox.idle.as_secs()).unwrap_or(0), "image": &sandbox.image,
+                "resources": sandbox_resources::shown(&sandbox.resources),
+                "taken": sandbox_resources::taken(sandbox),
             }
         })
         .collect()
@@ -1851,7 +1904,8 @@ fn sandboxes_of_environment(list: &[Document], key: &str) -> Vec<Bson> {
 
 /// The environments of an account as the admin panel shows them : each with its runtime, version, packages, the
 /// state of its image on each server, its sandboxes on this one (`sandboxes`), and its sandboxes on every server which
-/// said them (`sandboxesOn`, by the id of the server : a server which did not answer is not there).
+/// said them (`sandboxesOn`, by the id of the server : a server which did not answer is not there). Beside them the groups of
+/// separate sandboxes its custom APIs name (`groups`).
 ///
 /// # Errors
 ///
@@ -1908,6 +1962,29 @@ pub async fn overview(app: &Arc<App>, user: &Document) -> Result<Document, Throw
             "builds": builds_of(app, &account, &environment.key).await,
             "sandboxes": running,
             "sandboxesOn": on,
+            // What a sandbox of it may take of its server, the runners it opens on this one, and how often its code ran
+            // out of memory in the last week, by server.
+            "resources": sandbox_resources::shown(&environment.resources),
+            "mostRunners": crate::num::saturating_i64(app.sandboxes.most_runners_of(&environment)),
+            "outOfMemory": sandbox_resources::told_of(app, &account, &environment.key).await,
+        }));
+    }
+    // The groups of separate sandboxes : what a sandbox of each may take, with what the custom APIs of the group say of it
+    // themselves (`own`), and what it takes.
+    let mut groups = Vec::new();
+    for (environment, settings) in groups_of(app, user).await? {
+        let key = &environment.key;
+        groups.push(Bson::Document(doc! {
+            "name": group_of(Some(&settings)).unwrap_or_default(),
+            "key": key,
+            "family": environment.runtime.family().name(),
+            "runtime": environment.runtime.name(),
+            "sandboxCount": crate::num::saturating_i64(sandbox_count(app, user, Some(&settings))),
+            "own": sandbox_resources::Said::read(&settings).written(),
+            "resources": sandbox_resources::shown(&environment.resources),
+            "mostRunners": crate::num::saturating_i64(app.sandboxes.most_runners_of(&environment)),
+            "outOfMemory": sandbox_resources::told_of(app, &account, key).await,
+            "sandboxes": said.first().map(|(_, here)| sandboxes_of_environment(here, key)).unwrap_or_default(),
         }));
     }
     // The servers the states come from, the ones which are there, and the ones the account keeps settings for.
@@ -1940,6 +2017,7 @@ pub async fn overview(app: &Arc<App>, user: &Document) -> Result<Document, Throw
         "idleMinutes": minutes_of(idle),
         "defaultIdleMinutes": minutes_of(installation_idle(app)),
         "environments": environments,
+        "groups": groups,
         // The Supabase project of the account this server runs : its Edge Functions, and where they run now.
         "edgeFunctions": sandbox_functions::shown(app, user).await,
     })
@@ -1990,6 +2068,7 @@ fn server_of(
         "version": known.map(|known| known.version.as_str()).unwrap_or_default(),
         "live": is_live,
         "cores": number(cores.and_then(|cores| i64::try_from(cores).ok())),
+        "memoryMb": number(known.and_then(|known| known.memory_mb).and_then(|mb| i64::try_from(mb).ok())),
         "automaticCount": crate::num::saturating_i64(AUTOMATIC_COUNT),
         "defaultIdleMinutes": known
             .and_then(|known| known.sandbox_idle_seconds)
@@ -2159,6 +2238,81 @@ mod tests {
         assert_eq!(saving(doc! { "net": ["a", "b"], "read": false }), None);
         let refused = saving(doc! { "run": true }).expect("another word for the same sandboxes");
         assert!(refused.contains("'refund'") && refused.contains("another permission of 'run'"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn what_a_sandbox_may_take_is_said_for_every_runtime_for_one_and_for_a_group() {
+        let (app, _root) = crate::testing::app().await;
+        let account = user(doc! {
+            "resources": { "memoryMb": 1024, "processors": 2, "sharedMemoryMb": 256 },
+            "environments": { "javascript": {
+                "runtime": "node", "resources": { "memoryMb": 2048, "runners": 4 },
+                "runtimes": { "bun": { "version": "1", "resources": { "memoryMb": 0, "runnerMemoryMb": 512 } }, "deno": { "version": "2.9.9" } },
+            } },
+        });
+        let of = |runtime: &str, separate: Option<&Document>| {
+            environment_of(&app, &account, Family::JavaScript, Some(runtime), separate)
+                .expect("an environment")
+                .resources
+        };
+        let all = am_sandbox::Resources {
+            memory_mb: Some(1024),
+            processors: Some(2.0),
+            shared_memory_mb: Some(256),
+            ..am_sandbox::Resources::default()
+        };
+        // The default runtime of the family says it beside its version, another one under its name ; what neither says is
+        // what every runtime has.
+        assert_eq!(of("node", None), am_sandbox::Resources { memory_mb: Some(2048), runners: Some(4), ..all });
+        assert_eq!(of("bun", None), am_sandbox::Resources { memory_mb: None, runner_memory_mb: Some(512), ..all });
+        assert_eq!(of("deno", None), all);
+        // A group has the ones of its runtime, with its own over them ; settings which name no group say nothing.
+        let group = doc! { "enableSeparateSandboxForThis": "browser", "runtime": "bun", "resources": { "memoryMb": 4096, "processors": 0, "sharedMemoryMb": 2048 } };
+        let of_group = of("node", Some(&group));
+        assert_eq!(
+            (of_group.memory_mb, of_group.processors, of_group.runner_memory_mb, of_group.shared_memory_mb),
+            (Some(4096), None, Some(512), Some(2048))
+        );
+        assert_eq!(of("node", Some(&doc! { "resources": { "memoryMb": 4096 } })), of("node", None));
+        // No runtime gets less than it runs in, and its image is the same whatever it may take.
+        for runtime in app.sandboxes.runtimes().all() {
+            let small = user(doc! { "resources": { "memoryMb": 128, "runnerMemoryMb": 64 } });
+            let environment = environment_of_family(&app, &small, runtime.family()).expect("an environment");
+            assert_eq!(environment.resources.memory_mb, Some(environment.runtime.needs().sandbox));
+        }
+        assert!(
+            environment_of_family(&app, &doc! {}, Family::JavaScript).expect("an environment").resources.is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn resources_no_sandbox_can_have_are_refused_wherever_they_are_said() {
+        let (app, _root) = crate::testing::app().await;
+        let refused = |sandbox: Document| refusal(&app, &sandbox).unwrap_or_default();
+        let javascript = |of: Document| refused(doc! { "environments": { "javascript": of } });
+        assert_eq!(refused(doc! { "resources": { "memoryMb": 512, "processors": 0.5, "runners": 0 } }), "");
+        assert_eq!(
+            javascript(
+                doc! { "runtime": "node", "resources": { "memoryMb": 256 }, "runtimes": { "bun": { "resources": { "runners": 8 } } } }
+            ),
+            ""
+        );
+        assert!(refused(doc! { "resources": { "memoryMb": 1 } }).contains("from 128"));
+        assert!(refused(doc! { "resources": { "cpu": 1 } }).contains("'cpu' is no resource of a sandbox"));
+        assert!(javascript(doc! { "resources": { "processors": -1 } }).contains("from 0.1"));
+        assert!(
+            javascript(doc! { "runtimes": { "bun": { "resources": { "runnerMemoryMb": 64 } } } })
+                .contains("A runner of Bun needs 96 MB")
+        );
+        // Of a group : only with its name, and as its runtime can run in them.
+        let of_group = |separate: Document| {
+            refuse_separate(&app, &doc! {}, Family::JavaScript, None, Some(&separate), None).unwrap_or_default()
+        };
+        assert!(of_group(doc! { "resources": { "memoryMb": 512 } }).contains("names its resources but no group"));
+        let named =
+            |resources: Document| of_group(doc! { "enableSeparateSandboxForThis": "a", "resources": resources });
+        assert_eq!(named(doc! { "memoryMb": 512, "sharedMemoryMb": 1024 }), "");
+        assert!(named(doc! { "memoryMb": 512, "runnerMemoryMb": 1024 }).contains("than its sandbox (512 MB)"));
     }
 
     #[tokio::test]
@@ -2446,6 +2600,97 @@ mod tests {
         assert!(needed.contains(&("node".to_owned(), false)), "{needed:?}");
     }
 
+    /// What a sandbox of each runtime and of each group may take, and how often code ran out of memory there : what the page
+    /// of the sandboxes shows. With a scratch MongoDB and Redis (`crate::testing::installation`).
+    #[tokio::test]
+    async fn the_page_is_told_what_each_sandbox_may_take_and_how_often_code_ran_out_of_memory() {
+        let Some((app, _root)) = crate::testing::installation("sandbox_env_resources").await else { return };
+        let id = bson::oid::ObjectId::new();
+        let account = doc! { "_id": id, "settings": { "sandbox": {
+            "resources": { "memoryMb": 1024, "processors": 0.5 },
+            "environments": { "javascript": { "runtime": "node", "resources": { "runners": 6 }, "runtimes": { "bun": { "version": "" } } } },
+        } } };
+        let group = |name: &str, resources: Document| {
+            doc! {
+                "user": id, "active": true, "name": name, "codeLanguage": "typescript", "functionCodeJS": "x",
+                "separateSandboxSettings": { "enableSeparateSandboxForThis": "browser", "resources": resources },
+            }
+        };
+        app.meta
+            .database()
+            .collection::<Document>(collection::CUSTOM_APIS)
+            .insert_many([group("opens", doc! { "memoryMb": 2048 }), group("prints", doc! { "sharedMemoryMb": 1024 })])
+            .await
+            .expect("custom APIs");
+        let of = |overview: &Document, list: &str, key: &str| -> Document {
+            let found = overview.get_array(list).expect("a list").iter().filter_map(Bson::as_document);
+            found
+                .into_iter()
+                .find(|one| one.get_str("key").ok() == Some(key))
+                .cloned()
+                .unwrap_or_else(|| panic!("{key}"))
+        };
+        let shown = overview(&app, &account).await.expect("the overview");
+        let node = of(&shown, "environments", "node");
+        assert_eq!(
+            node.get_document("resources").ok(),
+            Some(
+                &doc! { "memoryMb": 1024_i64, "processors": 0.5, "runners": 6_i64, "runnerMemoryMb": Bson::Null, "sharedMemoryMb": Bson::Null }
+            )
+        );
+        assert_eq!(node.get_i64("mostRunners").ok(), Some(6));
+        assert_eq!(node.get_document("outOfMemory").ok(), Some(&doc! {}));
+        // Half a processor keeps two runners busy at the most ; a server of one core has one.
+        let bun = of(&shown, "environments", "bun");
+        assert!(bun.get_i64("mostRunners").is_ok_and(|most| (1..=2).contains(&most)), "{bun}");
+        // A group once, with what its custom APIs say together, over what its runtime has.
+        assert_eq!(shown.get_array("groups").map(Vec::len).ok(), Some(1));
+        let browser = of(&shown, "groups", "group:browser");
+        assert_eq!((browser.get_str("name").ok(), browser.get_str("runtime").ok()), (Some("browser"), Some("node")));
+        assert_eq!(browser.get_i64("sandboxCount").ok(), Some(1));
+        assert_eq!(browser.get_document("own").ok(), Some(&doc! { "memoryMb": 2048_i64, "sharedMemoryMb": 1024_i64 }));
+        assert_eq!(
+            browser.get_document("resources").ok(),
+            Some(
+                &doc! { "memoryMb": 2048_i64, "processors": 0.5, "runners": 6_i64, "runnerMemoryMb": Bson::Null, "sharedMemoryMb": 1024_i64 }
+            )
+        );
+        assert_eq!(browser.get_array("sandboxes").ok(), Some(&Vec::new()));
+
+        // Code which ran out of memory is counted where it ran, with the words of the last time ; of this account alone.
+        for mb in [1024, 2048] {
+            sandbox_resources::ran_out(
+                &app,
+                &id.to_hex(),
+                "group:browser",
+                &am_sandbox::OutOfMemory::Sandbox(Some(mb)),
+            );
+            let started = std::time::Instant::now();
+            loop {
+                let told = sandbox_resources::told_of(&app, &id.to_hex(), "group:browser").await;
+                let told = told
+                    .get_document(&app.server.id)
+                    .ok()
+                    .and_then(|told| told.get_str("why").ok())
+                    .unwrap_or_default();
+                if told.contains(&format!("may take {} GB", mb / 1024)) {
+                    break;
+                }
+                assert!(started.elapsed() < Duration::from_secs(10), "{told}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        let shown = overview(&app, &account).await.expect("the overview");
+        assert_eq!(of(&shown, "environments", "node").get_document("outOfMemory").ok(), Some(&doc! {}));
+        let told = of(&shown, "groups", "group:browser").get_document("outOfMemory").cloned().unwrap_or_default();
+        let here = told.get_document(&app.server.id).expect("this server");
+        assert_eq!(here.get("times").and_then(as_number), Some(2.0), "{here}");
+        assert!(here.get("at").and_then(as_number).is_some_and(|at| at > 1.7e12), "{here}");
+        assert!(
+            sandbox_resources::told_of(&app, &bson::oid::ObjectId::new().to_hex(), "group:browser").await.is_empty()
+        );
+    }
+
     #[tokio::test]
     async fn the_settings_of_an_account_use_no_environment() {
         let (app, _root) = crate::testing::app().await;
@@ -2666,8 +2911,17 @@ mod tests {
             "removeSandboxInactiveSinceMinutes": 0, "servers": [{ "server": "a:48246", "sandboxCount": 4 }],
             // What the Edge Functions run in : the code of the account runs on, they follow it themselves.
             "edgeFunctions": { "sandboxMemoryMb": 1024, "permissions": { "net": false } },
+            // What each may take of its server : one gives its place to a new one at its next run.
+            "resources": { "memoryMb": 512, "processors": 1 },
         });
         assert!(!makes_sandboxes_anew(Some(&before), Some(&limits)));
+        // Also what one runtime may take, wherever the page saves it : the entry of a runtime which says nothing else is none.
+        let of_runtimes = Bson::Document(doc! { "sandboxCount": 2, "environments": { "javascript": {
+            "runtime": "node", "packages": [], "resources": { "memoryMb": 2048 },
+            "runtimes": { "bun": { "version": "", "dockerfile": "", "resources": { "runners": 2 } } },
+        } } });
+        assert!(!makes_sandboxes_anew(Some(&before), Some(&of_runtimes)));
+        assert!(!makes_sandboxes_anew(Some(&of_runtimes), Some(&before)));
         assert!(!makes_sandboxes_anew(None, Some(&Bson::Document(doc! { "sandboxCount": 3, "servers": [] }))));
         assert!(!makes_sandboxes_anew(Some(&Bson::Null), Some(&Bson::Document(doc! {}))));
         assert!(!makes_sandboxes_anew(Some(&before), Some(&before)));
@@ -3110,6 +3364,31 @@ mod tests {
                 "packages": { "allowAllPackagesOfAdmin": true, "sandboxPackages": [{ "name": "pdfkit", "version": "0.15.0" }, { "name": "exceljs", "version": "4.4.0" }] },
             }
         );
+        // What a sandbox of the group may take : of each kind what the first of its APIs says of it.
+        let browser = vec![
+            api(
+                7,
+                "opens",
+                (None, None),
+                doc! { "enableSeparateSandboxForThis": "browser", "resources": { "memoryMb": 2048 } },
+            ),
+            api(
+                8,
+                "prints",
+                (None, None),
+                doc! { "enableSeparateSandboxForThis": "browser", "resources": { "sharedMemoryMb": 1024, "processors": 1.5 } },
+            ),
+        ];
+        let separate = doc! { "enableSeparateSandboxForThis": "browser" };
+        let together =
+            settings_of_group(&app, &account, Family::JavaScript, ("browser", None, &separate), &browser, None);
+        assert_eq!(
+            together.get_document("resources").ok(),
+            Some(&doc! { "memoryMb": 2048_i64, "processors": 1.5, "sharedMemoryMb": 1024_i64 })
+        );
+        let may_take =
+            environment_of(&app, &account, Family::JavaScript, None, Some(&together)).expect("a group").resources;
+        assert_eq!((may_take.memory_mb, may_take.shared_memory_mb), (Some(2048), Some(1024)));
         // Every API of the group runs in one environment : the sandboxes of the one are the sandboxes of the other.
         let environment = environment_of(&app, &account, Family::JavaScript, None, Some(&reports)).expect("bun");
         assert_eq!(settings(Family::JavaScript, None, &monthly, None), reports);
@@ -3175,6 +3454,7 @@ mod tests {
                 "enableSeparateSandboxForThis": "reports", "runtime": "bun", "version": "1.3", "sandboxCount": 2,
                 "autoRestart": { "afterTheseMuchSeconds": 60 }, "dockerFileOfSandbox": "FROM {{AM_BASE_IMAGE}}\n{{AM_RUNNER}}",
                 "packages": { "sandboxPackages": [{ "name": "pdfkit", "version": "0.15.0" }] },
+                "resources": { "memoryMb": 2048 },
             },
         )];
         let refused = |runtime: Option<&str>, separate: Document| {
@@ -3188,6 +3468,14 @@ mod tests {
         };
         // Naming nothing, or the same : the API is one more of the group.
         assert_eq!(refused(None, group(doc! {})), None);
+        assert_eq!(refused(None, group(doc! { "resources": { "memoryMb": 2048, "processors": 2 } })), None);
+        let more = refused(None, group(doc! { "resources": { "memoryMb": 4096 } })).unwrap_or_default();
+        assert!(
+            more.starts_with(
+                "The custom API 'monthly' of the group 'reports' names another memory of its sandboxes (2048) :"
+            ),
+            "{more}"
+        );
         assert_eq!(
             refused(Some("node"), group(doc! {})),
             None,

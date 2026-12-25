@@ -50,6 +50,24 @@ function refused(no: number, id: string, testName: string, name: string, separat
     };
 }
 
+/** A call of the custom API which keeps as many MB as its body asks, in a runner of 384 MB (`isTooMuch` : it says so). */
+function keeps(no: number, id: string, testName: string, mb: number, isTooMuch = false): ISheetFileTestRow {
+    return {
+        No: no,
+        Id: id,
+        TestName: testName,
+        Url: '/custom-api/$admin_path/sep_memory',
+        Body: { mb },
+        StatusCode: isTooMuch ? 500 : 200,
+        Success: !isTooMuch,
+        RetryTillMillis: isTooMuch ? undefined : 240000,
+        PreHook: `finalUrl = finalUrl.replace('$admin_path', ST.g.adminUser.apiPath);`,
+        Validate: isTooMuch
+            ? `expect(resp.errors[0].message).eql('The code ran out of memory : a runner of its sandbox may take 384 MB. Give it more in Sandbox Settings, on the tab Resources, or keep less in memory at a time.');`
+            : `expect(resp.data).eql({ kept: ${mb}, sandboxMb: 512, runnerMb: 384 });`,
+    };
+}
+
 /**
  * Separate sandboxes of custom APIs (`separateSandboxSettings`), and the packages of the Sandbox Settings for code on the
  * machine of the server (`runOnNativeProcess`) :
@@ -62,7 +80,9 @@ function refused(no: number, id: string, testName: string, name: string, separat
  *   a call failing ;
  * - code on the machine of the server runs on the runtime of its group, with the packages of its group, else with the
  *   packages of the Sandbox Settings (npm) ;
- * - code on Deno may do what its group, or the Sandbox Settings of the account, say (`permissions`).
+ * - code on Deno may do what its group, or the Sandbox Settings of the account, say (`permissions`) ;
+ * - what a sandbox of a group may take of its server (`resources`) : its container is held to it, and code which needs more
+ *   is told so, while the next call is answered.
  *
  * The first call of a group builds the image of its sandboxes. The rows on the machine of the server need Node.js and
  * Bun there. The bodies are in test/data/ts/Body11.ts.
@@ -522,6 +542,55 @@ const data: ISheetFileFormat = {
                     `,
                     Validate: `expect(resp.errors[0].message).contains("'https://api.stripe.com/v1' is no host");`,
                 },
+                {
+                    TestName: '22M to 22T : what a sandbox of a group may take of its server',
+                },
+                save(
+                    6678,
+                    '22M',
+                    'Save a custom API in a group whose sandbox may take 512 MB, and each of its runners 384 MB',
+                    `require('../data/ts/Body11').default.keeps('sep_memory', "{ enableSeparateSandboxForThis: 'sep_memory', resources: { memoryMb: 512, processors: 1.5, runners: 2, runnerMemoryMb: 384 } }");`,
+                    'sep_memory',
+                ),
+                keeps(6679, '22N', 'Call it : its container is held to that, and its runner is told its part', 50),
+                keeps(6680, '22O', 'Its code needs more than a runner may take : an error which says so, with the limit it met', 3000, true),
+                keeps(6681, '22P', 'The next call is answered : only the runner of that code ended', 50),
+                refused(
+                    6682,
+                    '22Q',
+                    'Another custom API of the group which gives its sandboxes more : refused, with the one which says it',
+                    'sep_memory_other',
+                    `{ enableSeparateSandboxForThis: 'sep_memory', resources: { memoryMb: 1024 } }`,
+                    `The custom API 'sep_memory' of the group 'sep_memory' names another memory of its sandboxes (512) :`,
+                    true,
+                ),
+                refused(
+                    6683,
+                    '22R',
+                    'Less memory than the runtime of the group runs in : refused, with what it needs',
+                    'sep_little',
+                    `{ enableSeparateSandboxForThis: 'sep_little', resources: { runnerMemoryMb: 64 } }`,
+                    'A runner of Node.js needs 96 MB of memory at the least, not 64.',
+                    true,
+                ),
+                refused(
+                    6684,
+                    '22S',
+                    'Resources which are none : refused, with the ones there are',
+                    'sep_cpu',
+                    `{ enableSeparateSandboxForThis: 'sep_cpu', resources: { cpu: 2 } }`,
+                    `'cpu' is no resource of a sandbox : memoryMb, processors, runners, runnerMemoryMb, sharedMemoryMb.`,
+                    true,
+                ),
+                refused(
+                    6685,
+                    '22T',
+                    'Resources without a group would change nothing : refused, with what to do',
+                    'sep_no_group_resources',
+                    `{ resources: { memoryMb: 512 } }`,
+                    'separateSandboxSettings names its resources but no group',
+                    true,
+                ),
                 {
                     No: 5639,
                     Id: '24',

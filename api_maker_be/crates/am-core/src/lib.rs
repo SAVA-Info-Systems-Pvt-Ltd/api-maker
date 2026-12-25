@@ -118,6 +118,7 @@ pub mod sandbox_env;
 pub mod sandbox_files;
 pub mod sandbox_functions;
 pub mod sandbox_permissions;
+pub mod sandbox_resources;
 pub mod saving;
 pub mod security;
 pub mod self_update;

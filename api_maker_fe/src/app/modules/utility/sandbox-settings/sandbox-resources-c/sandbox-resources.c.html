@@ -1,0 +1,258 @@
+<div class="sr">
+    <!-- ─────────── Every runtime : a setting a row, its label, its field and what it does ─────────── -->
+    <div class="card sr-card" data-test="sr-every">
+        <div class="card-header sr-head">
+            <span class="sr-head-title"><i class="fas fa-tachometer-alt"></i> Every runtime
+                <app-help-tip-c label="Help : resources of a sandbox" [width]="380">
+                    A <b>sandbox</b> is the container your code runs in. Each runtime has its own. It opens a few <b>runners</b> : the
+                    processes that run the code, side by side.
+                    <br>The limits here hold each sandbox, on every server. Code marked <b>runOnNativeProcess</b> runs on the server itself :
+                    no limit holds it.
+                    <br>A change needs no restart. A new sandbox takes the place of the old one, and no request fails.
+                </app-help-tip-c>
+            </span>
+            <span class="sr-head-note">what one sandbox can take, on every server</span>
+        </div>
+        <div class="card-body sr-section">
+            <div class="sr-form">
+                <div class="sr-field">
+                    <span class="sr-label">Size
+                        <app-help-tip-c label="Help : size">
+                            A quick start : it fills in the memory and the processors below. Change the numbers as you like.
+                        </app-help-tip-c>
+                    </span>
+                    <div class="sr-control">
+                        <div class="btn-group btn-group-sm" role="radiogroup" aria-label="Size of a sandbox">
+                            <button *ngFor="let one of SIZES" type="button" role="radio" class="btn" [ngClass]="size?.key === one.key ? 'btn-primary' : 'btn-outline-secondary'"
+                                    [attr.aria-checked]="size?.key === one.key" (click)="chooseSize(one)" [attr.data-test]="'sr-size-' + one.key">{{ one.label }}</button>
+                        </div>
+                    </div>
+                    <div class="sr-hint" data-test="sr-size-hint">{{ size ? size.hint : 'Your own numbers' }}</div>
+                </div>
+
+                <div class="sr-field">
+                    <label class="sr-label" for="srMemory">Memory of a sandbox
+                        <app-help-tip-c label="Help : memory of a sandbox">
+                            All runners of the sandbox together, with the programs your code starts. Code that needs more ends with an error that
+                            says so. Only its runner ends : the others go on.
+                        </app-help-tip-c>
+                    </label>
+                    <div class="sr-control">
+                        <div class="sr-unit">
+                            <input id="srMemory" class="form-control form-control-sm" type="number" min="128" step="128" [ngModel]="every.memoryMb || null" (ngModelChange)="set('memoryMb', $event)" placeholder="No limit" data-test="sr-memory">
+                            <span class="sr-unit-text">MB</span>
+                        </div>
+                    </div>
+                    <div class="sr-hint" data-test="sr-memory-hint">
+                        <ng-container *ngIf="every.memoryMb">Each sandbox can take up to <b>{{ mbText(every.memoryMb) }}</b><ng-container *ngIf="serverMemoryMb"> of the {{ mbText(serverMemoryMb) }} of this server</ng-container></ng-container>
+                        <ng-container *ngIf="!every.memoryMb">A sandbox can take all the memory of its server<ng-container *ngIf="serverMemoryMb"> : {{ mbText(serverMemoryMb) }} here</ng-container></ng-container>
+                    </div>
+                </div>
+
+                <div class="sr-field">
+                    <label class="sr-label" for="srProcessors">Processors of a sandbox
+                        <app-help-tip-c label="Help : processors of a sandbox">
+                            How many CPU cores a sandbox can keep busy : <b>1.5</b> is one and a half. Code that needs more is not stopped. It takes longer.
+                        </app-help-tip-c>
+                    </label>
+                    <div class="sr-control">
+                        <div class="sr-unit">
+                            <input id="srProcessors" class="form-control form-control-sm" type="number" min="0.1" step="0.5" [ngModel]="every.processors || null" (ngModelChange)="set('processors', $event)" placeholder="No limit" data-test="sr-processors">
+                            <span class="sr-unit-text">CPU</span>
+                        </div>
+                    </div>
+                    <div class="sr-hint">
+                        <ng-container *ngIf="every.processors">At most <b>{{ every.processors }}</b><ng-container *ngIf="cores"> of the {{ cores }} cores of this server</ng-container></ng-container>
+                        <ng-container *ngIf="!every.processors">Every core of its server<ng-container *ngIf="cores"> : {{ cores }} here</ng-container></ng-container>
+                    </div>
+                </div>
+
+                <div class="sr-field">
+                    <label class="sr-label" for="srRunners">Runners in a sandbox
+                        <app-help-tip-c label="Help : runners in a sandbox">
+                            A sandbox starts with one runner. It opens one more while all of them are busy, up to this number.
+                            <br><b>Auto</b> (the default) : one for each CPU core, and no more than fit in the memory and the processors of the sandbox.
+                            <br>More runners answer more requests at a time. Each one takes memory of its own.
+                        </app-help-tip-c>
+                    </label>
+                    <div class="sr-control">
+                        <div class="input-group input-group-sm sr-stepper">
+                            <div class="input-group-prepend">
+                                <button type="button" class="btn btn-outline-secondary" (click)="stepRunners(every, -1)" [disabled]="!every.runners" aria-label="One runner less"><i class="fas fa-minus fa-fw"></i></button>
+                            </div>
+                            <input id="srRunners" class="form-control form-control-sm sr-count" type="number" min="0" max="256" step="1" [ngModel]="every.runners || null" (ngModelChange)="set('runners', $event)" placeholder="Auto" data-test="sr-runners">
+                            <div class="input-group-append">
+                                <button type="button" class="btn btn-outline-secondary" (click)="stepRunners(every, 1)" [disabled]="every.runners >= 256" aria-label="One runner more"><i class="fas fa-plus fa-fw"></i></button>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-sm" [ngClass]="!every.runners ? 'btn-primary' : 'btn-outline-secondary'" [attr.aria-pressed]="!every.runners" (click)="set('runners', 0)" data-test="sr-runners-auto">
+                            <i class="fas fa-magic fa-fw"></i> Auto
+                        </button>
+                    </div>
+                    <div class="sr-hint" data-test="sr-runners-hint">{{ runnersHint }}</div>
+                </div>
+
+                <div class="sr-field">
+                    <label class="sr-label" for="srRunnerMemory">Memory of a runner
+                        <app-help-tip-c label="Help : memory of a runner">
+                            The most one runner can take of the memory of its sandbox. One request can then not take the memory of all the others.
+                            <br>Empty : as much as its sandbox has.
+                        </app-help-tip-c>
+                    </label>
+                    <div class="sr-control">
+                        <div class="sr-unit">
+                            <input id="srRunnerMemory" class="form-control form-control-sm" type="number" min="64" step="64" [ngModel]="every.runnerMemoryMb || null" (ngModelChange)="set('runnerMemoryMb', $event)" placeholder="As its sandbox" data-test="sr-runner-memory">
+                            <span class="sr-unit-text">MB</span>
+                        </div>
+                    </div>
+                    <div class="sr-hint">
+                        <ng-container *ngIf="every.runnerMemoryMb">A runner that takes more than <b>{{ mbText(every.runnerMemoryMb) }}</b> ends, and a new one starts</ng-container>
+                        <ng-container *ngIf="!every.runnerMemoryMb">One runner can take all the memory of its sandbox</ng-container>
+                    </div>
+                </div>
+
+                <div class="sr-field">
+                    <label class="sr-label" for="srShared">Shared memory
+                        <app-help-tip-c label="Help : shared memory">
+                            The size of <b>/dev/shm</b>. A browser (Playwright, Puppeteer) needs <b>1024 MB</b>. Most code needs none. It is part of the memory of the sandbox.
+                            <br>Empty : the {{ DOCKER_SHARED_MB }} MB of Docker.
+                        </app-help-tip-c>
+                    </label>
+                    <div class="sr-control">
+                        <div class="sr-unit">
+                            <input id="srShared" class="form-control form-control-sm" type="number" min="16" step="64" [ngModel]="every.sharedMemoryMb || null" (ngModelChange)="set('sharedMemoryMb', $event)" [placeholder]="'Default · ' + DOCKER_SHARED_MB" data-test="sr-shared">
+                            <span class="sr-unit-text">MB</span>
+                        </div>
+                    </div>
+                    <div class="sr-hint">For a browser in your code : 1024</div>
+                </div>
+            </div>
+
+            <!-- What all of it can come to on this server -->
+            <div class="sr-budget" *ngIf="budget as sum" [class.is-over]="sum.isOver" data-test="sr-budget">
+                <i class="fas fa-fw" [ngClass]="sum.isOver ? 'fa-exclamation-triangle' : 'fa-server'"></i>
+                <div class="sr-budget-text">
+                    <ng-container *ngIf="sum.mostMb">
+                        Your code ({{ sum.of }}) runs in up to <b>{{ sum.sandboxes }}</b> sandbox{{ sum.sandboxes === 1 ? '' : 'es' }} here. {{ sum.sandboxes === 1 ? 'It' : 'Together they' }} can take up to <b>{{ mbText(sum.mostMb) }}</b><ng-container *ngIf="serverMemoryMb && !sum.isOver"> of the {{ mbText(serverMemoryMb) }} of this server</ng-container><ng-container *ngIf="sum.isOver"> : more than the {{ mbText(serverMemoryMb) }} of this server. Set less, or run fewer sandboxes</ng-container>.
+                    </ng-container>
+                    <ng-container *ngIf="sum.unlimited.length"> {{ sum.unlimited.join(', ') }} {{ sum.unlimited.length === 1 ? 'has' : 'have' }} no limit.</ng-container>
+                </div>
+                <span class="sr-meter sr-budget-meter" *ngIf="sum.mostMb && sum.percent !== null"><span [style.width.%]="sum.percent" [class.is-high]="sum.percent >= 75" [class.is-full]="sum.isOver"></span></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- ─────────── Each runtime, and each group of separate sandboxes : a grid of the app, the numbers of a runtime edited in place ─────────── -->
+    <div class="card sr-card" data-test="sr-runtimes">
+        <div class="card-header sr-head">
+            <span class="sr-head-title"><i class="fas fa-code"></i> {{ hasGroups ? 'Runtimes and groups' : 'Each runtime' }}
+                <app-help-tip-c label="Help : each runtime">
+                    Every runtime has the numbers above. Switch on <b>Own</b> to give one its own : a field left empty keeps the number above, <b>0</b> is no limit.
+                    <br>A <b>group</b> of separate sandboxes has the numbers of its runtime. Its custom APIs can give it others : <b>resources</b> in
+                    their <b>separateSandboxSettings</b>.
+                </app-help-tip-c>
+            </span>
+            <span class="g-count" *ngIf="rows.length">{{ rows.length }}</span>
+            <span class="sr-head-note">what a sandbox of it can take, and what it takes on this server now</span>
+            <span class="float-right cursor-pointer ml-auto" role="button" tabindex="0" (click)="refresh.emit()" (keydown.enter)="refresh.emit()"
+                  pTooltip="Ask the servers again" tooltipPosition="left" aria-label="Ask the servers again" data-test="sr-refresh">
+                <i class="fas fa-sync-alt text-info fa-fw"></i>
+            </span>
+        </div>
+        <div class="card-body p-0">
+            <p-table [value]="rows" [rowTrackBy]="trackByKey" dataKey="key" styleClass="p-datatable-striped g-table g-table--fixed sr-table" [tableStyle]="{ 'min-width': '70rem' }">
+                <ng-template pTemplate="header">
+                    <tr>
+                        <th>Runtime</th>
+                        <th style="width: 13%;">Memory</th>
+                        <th style="width: 11%;">Processors</th>
+                        <th style="width: 11%;">Runners</th>
+                        <th style="width: 13%;">Memory of a runner</th>
+                        <th style="width: 11%;">Shared memory</th>
+                        <th style="width: 22%;">In use on this server</th>
+                        <th class="text-center" style="width: 72px;">Own</th>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="body" let-row>
+                    <tr [class.sr-own-row]="!!row.own" [attr.data-runtime]="row.key" data-test="sr-row">
+                        <td>
+                            <div class="g-cell sr-name-cell">
+                                <app-code-logo class="sr-logo" [name]="row.logo" [size]="16"></app-code-logo>
+                                <span class="g-name sr-name" [title]="nameTitle(row)">{{ row.label }}</span>
+                                <span class="g-chip g-chip--muted" *ngIf="row.group" [title]="nameTitle(row)" data-test="sr-group">group</span>
+                                <span class="g-chip g-chip--warn" *ngIf="row.outOfMemory as told" [title]="outOfMemoryTitle(told)" data-test="sr-out-of-memory"><i class="fas fa-exclamation-triangle"></i> out of memory {{ told.times }}×</span>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="sr-unit" *ngIf="row.own as own; else memoryAsEvery">
+                                <input class="form-control form-control-sm" type="number" min="0" step="128" [ngModel]="own.memoryMb" (ngModelChange)="setOf(row, 'memoryMb', $event)" [placeholder]="placeholder(row, 'memoryMb')" [attr.aria-label]="'Memory of a sandbox of ' + row.label + ' in MB'" data-test="sr-own-memory">
+                                <span class="sr-unit-text">MB</span>
+                            </div>
+                            <ng-template #memoryAsEvery>
+                                <div class="g-cell sr-value" [title]="title(row, 'memoryMb')" data-test="sr-memory-value">
+                                    <b *ngIf="row.effective.memoryMb">{{ mbText(row.effective.memoryMb) }}</b><span class="g-sub" *ngIf="!row.effective.memoryMb">No limit</span>
+                                    <span class="g-chip g-chip--info" *ngIf="row.isRaised">its least</span>
+                                </div>
+                            </ng-template>
+                        </td>
+                        <td>
+                            <div class="sr-unit" *ngIf="row.own as own; else processorsAsEvery">
+                                <input class="form-control form-control-sm" type="number" min="0" step="0.5" [ngModel]="own.processors" (ngModelChange)="setOf(row, 'processors', $event)" [placeholder]="placeholder(row, 'processors')" [attr.aria-label]="'Processors of a sandbox of ' + row.label" data-test="sr-own-processors">
+                                <span class="sr-unit-text">CPU</span>
+                            </div>
+                            <ng-template #processorsAsEvery>
+                                <div class="g-cell sr-value" [title]="title(row, 'processors')"><b *ngIf="row.effective.processors">{{ row.effective.processors }}</b><span class="g-sub" *ngIf="!row.effective.processors">No limit</span></div>
+                            </ng-template>
+                        </td>
+                        <td>
+                            <input *ngIf="row.own as own; else runnersAsEvery" class="form-control form-control-sm" type="number" min="0" max="256" step="1" [ngModel]="own.runners" (ngModelChange)="setOf(row, 'runners', $event)" [placeholder]="placeholder(row, 'runners')" [attr.aria-label]="'Runners in a sandbox of ' + row.label" data-test="sr-own-runners">
+                            <ng-template #runnersAsEvery>
+                                <div class="g-cell sr-value" [title]="title(row, 'runners')" data-test="sr-runners-value"><b>{{ row.runners }}</b><span class="g-chip g-chip--muted" *ngIf="!row.effective.runners">auto</span></div>
+                            </ng-template>
+                        </td>
+                        <td>
+                            <div class="sr-unit" *ngIf="row.own as own; else runnerMemoryAsEvery">
+                                <input class="form-control form-control-sm" type="number" min="0" step="64" [ngModel]="own.runnerMemoryMb" (ngModelChange)="setOf(row, 'runnerMemoryMb', $event)" [placeholder]="placeholder(row, 'runnerMemoryMb')" [attr.aria-label]="'Memory of a runner of ' + row.label + ' in MB'" data-test="sr-own-runner-memory">
+                                <span class="sr-unit-text">MB</span>
+                            </div>
+                            <ng-template #runnerMemoryAsEvery>
+                                <div class="g-cell sr-value" [title]="title(row, 'runnerMemoryMb')"><b *ngIf="row.effective.runnerMemoryMb">{{ mbText(row.effective.runnerMemoryMb) }}</b><span class="g-sub" *ngIf="!row.effective.runnerMemoryMb">As its sandbox</span></div>
+                            </ng-template>
+                        </td>
+                        <td>
+                            <div class="sr-unit" *ngIf="row.own as own; else sharedAsEvery">
+                                <input class="form-control form-control-sm" type="number" min="0" step="64" [ngModel]="own.sharedMemoryMb" (ngModelChange)="setOf(row, 'sharedMemoryMb', $event)" [placeholder]="placeholder(row, 'sharedMemoryMb')" [attr.aria-label]="'Shared memory of a sandbox of ' + row.label + ' in MB'" data-test="sr-own-shared">
+                                <span class="sr-unit-text">MB</span>
+                            </div>
+                            <ng-template #sharedAsEvery>
+                                <div class="g-cell sr-value" [title]="title(row, 'sharedMemoryMb')"><b *ngIf="row.effective.sharedMemoryMb">{{ mbText(row.effective.sharedMemoryMb) }}</b><span class="g-sub" *ngIf="!row.effective.sharedMemoryMb">{{ DOCKER_SHARED_MB }} MB</span></div>
+                            </ng-template>
+                        </td>
+                        <td>
+                            <div class="sr-use" *ngIf="row.use as use; else notRunning" [title]="useTitle(row)" data-test="sr-use">
+                                <div class="sr-use-text">
+                                    <span *ngIf="use.memoryMb !== null"><b>{{ mbText(use.memoryMb) }}</b><ng-container *ngIf="use.mostMb"> of {{ mbText(use.mostMb) }}</ng-container></span>
+                                    <span *ngIf="use.memoryMb === null">{{ use.sandboxes }} running</span>
+                                    <span class="sr-use-more" *ngIf="use.peakMb">peak {{ mbText(use.peakMb) }}</span>
+                                    <span class="sr-use-more" *ngIf="use.processors !== null">{{ use.processors }} CPU</span>
+                                    <span class="g-chip g-chip--info" *ngIf="use.isOld">old limits</span>
+                                </div>
+                                <span class="sr-meter" *ngIf="use.percent !== null"><span [style.width.%]="use.percent" [class.is-high]="use.percent >= 75" [class.is-full]="use.percent >= 92"></span></span>
+                            </div>
+                            <ng-template #notRunning><span class="g-sub">Not running</span></ng-template>
+                        </td>
+                        <td class="text-center">
+                            <p-inputSwitch *ngIf="!row.group" [ngModel]="!!row.own" (ngModelChange)="setOwn(row, $event)" [ariaLabel]="'Resources of its own for ' + row.label" data-test="sr-own"></p-inputSwitch>
+                            <span class="g-sub" *ngIf="row.group" title="Its custom APIs say it : resources in their separateSandboxSettings">in code</span>
+                        </td>
+                    </tr>
+                </ng-template>
+                <ng-template pTemplate="emptymessage">
+                    <tr>
+                        <td colspan="8"><div class="g-empty">No runtime to show. Ask the servers again.</div></td>
+                    </tr>
+                </ng-template>
+            </p-table>
+        </div>
+    </div>
+</div>

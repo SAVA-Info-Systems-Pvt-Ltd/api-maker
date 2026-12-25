@@ -366,6 +366,8 @@ const SETTINGS_MODELS: [&str; 4] = ["am_instance_api_settings", "am_system_api_s
 /// - `settings.sandbox.sandboxCount`, `settings.sandbox.removeSandboxInactiveSinceMinutes` and
 ///   `settings.sandbox.servers` of the users : how many sandboxes of a language every server has (0 : from the cores
 ///   of each server) and how long an idle one stays there (0 : never), and what each server has of its own.
+/// - `settings.sandbox.resources` of the users : what a sandbox of every runtime may take of its server (memory,
+///   processors, how many runners).
 /// - `settings.sandbox.edgeFunctions` of the users : what the Edge Functions of the Supabase project of the account run in
 ///   (a sandbox, or processes of the server), what they may take of it and what they may do.
 /// - `settings.nativeLanguages` of the users : the versions of each language the account installs for its native code
@@ -402,6 +404,7 @@ fn rust_only(dump: &mut Json) {
         insert_before_id(paths, "settings.sandbox.sandboxCount", number.clone());
         insert_before_id(paths, "settings.sandbox.removeSandboxInactiveSinceMinutes", number.clone());
         insert_before_id(paths, "settings.sandbox.servers", anything.clone());
+        insert_before_id(paths, "settings.sandbox.resources", anything.clone());
         insert_before_id(paths, "settings.sandbox.edgeFunctions", anything.clone());
         insert_before_id(paths, "settings.nativeLanguages", anything.clone());
         insert_before_id(paths, "productTour", anything.clone());
@@ -560,6 +563,8 @@ mod tests {
             ("settings.sandbox.sandboxCount", true),
             ("settings.sandbox.removeSandboxInactiveSinceMinutes", true),
             ("settings.sandbox.servers", false),
+            // What a sandbox may take of its server.
+            ("settings.sandbox.resources", false),
             // What the Edge Functions of a Supabase project run in, and what they may do.
             ("settings.sandbox.edgeFunctions", false),
         ] {

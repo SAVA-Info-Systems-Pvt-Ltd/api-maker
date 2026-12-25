@@ -9,6 +9,7 @@ import { NativeLanguagesC } from './native-languages-c/native-languages.c';
 import { SandboxCapacityC } from './sandbox-capacity-c/sandbox-capacity.c';
 import { DenoPermissionsC } from './deno-permissions-c/deno-permissions.c';
 import { EdgeFunctionsC } from './edge-functions-c/edge-functions.c';
+import { SandboxResourcesC } from './sandbox-resources-c/sandbox-resources.c';
 
 const routes = [
     {
@@ -25,7 +26,7 @@ const routes = [
         ApiTestingM,
     ],
     // The help icon (`app-help-tip-c`) comes from AppSharedM : other pages use it too.
-    declarations: [SandboxSettingsC, AllowedOriginC, NativeLanguagesC, SandboxCapacityC, DenoPermissionsC, EdgeFunctionsC],
+    declarations: [SandboxSettingsC, AllowedOriginC, NativeLanguagesC, SandboxCapacityC, DenoPermissionsC, EdgeFunctionsC, SandboxResourcesC],
     exports: [
     ],
     providers: [],

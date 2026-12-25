@@ -662,10 +662,12 @@ pub(crate) async fn settings_of(app: &App, id: Bson) -> Result<Document, Thrown>
             "packages": packages,
             "dockerfile": environment.dockerfile.unwrap_or_default(),
         };
-        // What the account set for the other runtimes of the family : the page edits them too, and saves them back.
-        // Left out, a save of the page lost them.
-        if let Some(runtimes) = of_family.and_then(|stored| stored.get_document("runtimes").ok()) {
-            shown.insert("runtimes", runtimes.clone());
+        // What the account set for the other runtimes of the family, and what the runtime of the family may do and take :
+        // the page edits them too, and saves them back. Left out, a save of the page lost them.
+        for name in ["runtimes", crate::sandbox_permissions::KEY, crate::sandbox_resources::KEY] {
+            if let Some(kept) = of_family.and_then(|stored| stored.get_document(name).ok()) {
+                shown.insert(name, kept.clone());
+            }
         }
         environments.insert(family.name(), shown);
     }

@@ -197,7 +197,7 @@ async fn programs_live_in_a_house_of_this_machine() {
     let one =
         account(Plan { volume: Some(("am-never-made".to_owned(), "/opt/am/kept".to_owned())), ..Plan::default() });
     programs_live_in_a_house(&sandboxes, &one).await;
-    let limits = Limits { memory: Some(512 << 20), processors: None };
+    let limits = Limits { memory: Some(512 << 20), processors: None, ..Limits::default() };
     a_house_follows_its_limits(&sandboxes, &one, limits).await;
     sandboxes.shutdown().await;
 }
@@ -265,7 +265,7 @@ async fn programs_live_in_a_house_of_docker() {
     let volume = format!("am-test-house-{}", uuid::Uuid::new_v4().simple());
     let plan = Plan {
         volume: Some((volume.clone(), "/opt/am/kept".to_owned())),
-        limits: Limits { memory: Some(400 << 20), processors: Some(1.5) },
+        limits: Limits { memory: Some(400 << 20), processors: Some(1.5), ..Limits::default() },
     };
     let one = account(plan);
     programs_live_in_a_house(&sandboxes, &one).await;
@@ -327,7 +327,7 @@ async fn programs_live_in_a_house_of_docker() {
     let said = heard.lock().0.clone();
     assert!(said.starts_with("kept") && !said.contains("AM_SANDBOX_TOKEN"), "{said}");
     // Other limits : another container, which has them.
-    let limits = Limits { memory: Some(300 << 20), processors: Some(1.0) };
+    let limits = Limits { memory: Some(300 << 20), processors: Some(1.0), ..Limits::default() };
     let limited = a_house_follows_its_limits(&sandboxes, &one, limits).await;
     let said = what_docker_gave(&limited);
     assert!(said.starts_with(&format!("{} 1000000000 ", 300 << 20)), "{said}");

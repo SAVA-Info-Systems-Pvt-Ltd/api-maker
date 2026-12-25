@@ -10,6 +10,7 @@
                     <br><b>Auto</b> (0, the default) : one sandbox, whose runners grow to the cores of the server : 10 runners on 10 cores.
                     <br>A number adds sandboxes, each with its own runners : a second one takes the requests while another starts anew,
                     at the cost of more memory. A separate sandbox group of custom APIs keeps its own count.
+                    <br>The tab <b>Resources</b> says what one sandbox can take, and how many runners it opens.
                 </app-help-tip-c>
             </label>
             <div class="sc-control sc-count">
@@ -36,9 +37,9 @@
             <div class="sc-hint" data-test="sc-count-hint">
                 <i class="fas fa-microchip"></i>
                 <span *ngIf="!capacity.sandboxCount">
-                    <b>1</b> sandbox<ng-container *ngIf="here?.cores; else runnersUnknown">, up to <b>{{ here.cores }}</b> runners on this server (its cores)</ng-container>
+                    <b>1</b> sandbox<ng-container *ngIf="here?.cores; else runnersUnknown">, up to <b>{{ runnersOn(here.cores) }}</b> runner{{ runnersOn(here.cores) === 1 ? '' : 's' }} on this server ({{ runnersFrom(here.cores) }})</ng-container>
                 </span>
-                <span *ngIf="capacity.sandboxCount"><b>{{ capacity.sandboxCount }}</b> sandbox{{ capacity.sandboxCount === 1 ? '' : 'es' }} on every server<ng-container *ngIf="here?.cores">, each up to <b>{{ here.cores }}</b> runners here</ng-container></span>
+                <span *ngIf="capacity.sandboxCount"><b>{{ capacity.sandboxCount }}</b> sandbox{{ capacity.sandboxCount === 1 ? '' : 'es' }} on every server<ng-container *ngIf="here?.cores">, each up to <b>{{ runnersOn(here.cores) }}</b> runner{{ runnersOn(here.cores) === 1 ? '' : 's' }} here</ng-container></span>
                 <ng-template #runnersUnknown>, its runners up to the cores of each server</ng-template>
             </div>
         </div>
@@ -151,7 +152,7 @@
                                 <div class="g-cell sc-value" [title]="countTitle(row)" data-test="sc-server-count-value">
                                     <b>{{ row.count }}</b>
                                     <span class="g-chip g-chip--muted">{{ row.isAutomatic ? 'auto' : 'every server' }}</span>
-                                    <span class="g-sub" *ngIf="row.cores">× {{ row.cores }} runners</span>
+                                    <span class="g-sub" *ngIf="row.cores">× {{ runnersOn(row.cores) }} runner{{ runnersOn(row.cores) === 1 ? '' : 's' }}</span>
                                 </div>
                             </ng-template>
                         </td>

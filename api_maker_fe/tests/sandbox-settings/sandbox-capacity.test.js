@@ -41,9 +41,10 @@ class EventEmitter {
 
 const decorator = () => target => target;
 const core = { Component: decorator, Input: () => () => undefined, Output: () => () => undefined, ViewChild: () => () => undefined, EventEmitter };
-const capacityModule = run(transpiled(PART), id => (id === '@angular/core' ? core : {}));
-const { SandboxCapacityC, AUTOMATIC_COUNT, idleText, countOf, minutesOf, MOST_SANDBOXES, MOST_IDLE_MINUTES } = capacityModule;
 const PARTS = path.join(ROOT, 'src/app/modules/utility/sandbox-settings');
+const resourcesModule = run(transpiled(path.join(PARTS, 'sandbox-resources')), () => ({}));
+const capacityModule = run(transpiled(PART), id => (id === '@angular/core' ? core : id.endsWith('/sandbox-resources') ? resourcesModule : {}));
+const { SandboxCapacityC, AUTOMATIC_COUNT, idleText, countOf, minutesOf, MOST_SANDBOXES, MOST_IDLE_MINUTES } = capacityModule;
 const functionsModule = run(transpiled(path.join(PARTS, 'edge-functions-c/edge-functions.c')), id => (id === '@angular/core' ? core : {}));
 const permissionsModule = run(transpiled(path.join(PARTS, 'sandbox-permissions')), () => ({}));
 const models = run(transpiled(path.join(ROOT, 'src/app/interfaces/shared/models/ISandbox')), () => ({}));
@@ -54,6 +55,7 @@ const { SandboxSettingsC, SANDBOX_TABS, tabOf } = run(transpiled(PAGE), id => {
     if (id.endsWith('/sandbox-capacity.c')) return capacityModule;
     if (id.endsWith('/edge-functions.c')) return functionsModule;
     if (id.endsWith('/sandbox-permissions')) return permissionsModule;
+    if (id.endsWith('/sandbox-resources')) return resourcesModule;
     if (id.endsWith('/ISandbox')) return models;
     if (id.endsWith('/EQueryParam')) return queryParams;
     if (id.endsWith('/types/monaco/monaco')) return { editor: {} };
@@ -216,6 +218,11 @@ test('each value says where it comes from', () => {
     assert.equal(component.countTitle(here), '1 sandbox at most, its runners growing to the 10 cores of the server (automatic)');
     assert.equal(component.countTitle(big), '6 sandboxes at most, each with its runners growing to the 32 cores of the server (its own setting)');
     assert.equal(component.countTitle(away), '1 sandbox at most (its own setting)', 'its cores are not known while it is away');
+    // A sandbox which may take less opens fewer runners, whatever the cores of its server.
+    component.resources = { memoryMb: 1024, processors: 3 };
+    assert.deepEqual([component.runnersOn(10), component.runnersFrom(10), component.runnersOn(2), component.runnersFrom(2)], [4, 'the limits of the tab Resources', 2, 'its cores']);
+    assert.equal(component.countTitle(here), '1 sandbox at most, its runners growing to 4, as the tab Resources says (automatic)');
+    component.resources = {};
     assert.equal(component.idleTitle(here), 'An idle sandbox goes after 5 min (the default of the server)');
     assert.equal(component.idleTitle(big), 'Idle sandboxes stay (its own setting)');
     assert.equal(component.serverIdlePlaceholder(away, { removeSandboxInactiveSinceMinutes: null }), 'As every server · 5 min');
@@ -561,15 +568,15 @@ test('saving says the images the code needs are being built', async () => {
 
 // ───────────────────────────────── the tabs ─────────────────────────────────
 
-test('the page has three tabs, the runtime and its packages first, and one of the Edge Functions of a Supabase project ; the address says the tab shown, and opens it again', async () => {
+test('the page has four tabs, the runtime and its packages first, and one of the Edge Functions of a Supabase project ; the address says the tab shown, and opens it again', async () => {
     assert.deepEqual(SANDBOX_TABS.map(o => [o.key, o.label]), [
-        ['languages', 'Runtime & packages'], ['functions', 'Edge Functions'], ['images', 'Images and sandboxes'], ['origins', 'Allowed Origins'],
+        ['languages', 'Runtime & packages'], ['functions', 'Edge Functions'], ['resources', 'Resources'], ['images', 'Images and sandboxes'], ['origins', 'Allowed Origins'],
     ]);
     const plain = pageWith({ sandbox: {}, allowedOrigins: [] }, overview(), CATALOG, { am_sandbox_tab: 'functions' });
     await plain.component.ngOnInit();
-    assert.deepEqual(plain.component.tabs.map(o => o.key), ['languages', 'images', 'origins'], 'no project, no functions');
+    assert.deepEqual(plain.component.tabs.map(o => o.key), ['languages', 'resources', 'images', 'origins'], 'no project, no functions');
     assert.equal(plain.component.tab, 'languages', 'a link to a tab which is not there');
-    assert.deepEqual(['images', 'origins', 'languages', 'tools', 'nothing', null, undefined].map(tabOf), ['images', 'origins', 'languages', 'languages', 'languages', 'languages', 'languages']);
+    assert.deepEqual(['resources', 'images', 'origins', 'languages', 'tools', 'nothing', null, undefined].map(tabOf), ['resources', 'images', 'origins', 'languages', 'languages', 'languages', 'languages', 'languages']);
     const { component, sent } = pageWith({ sandbox: {}, allowedOrigins: [] });
     await component.ngOnInit();
     assert.equal(component.tab, 'languages');
@@ -591,18 +598,18 @@ test('the page has three tabs, the runtime and its packages first, and one of th
 test('a tab says what it holds which is not saved, a build which failed or runs, and how many origins are allowed', async () => {
     const { component } = pageWith({ sandbox: { sandboxCount: 0 }, allowedOrigins: ['https://b.example', 'https://a.example'] });
     await component.ngOnInit();
-    assert.deepEqual(SANDBOX_TABS.map(o => component.dirtyTab(o.key)), [false, false, false, false]);
+    assert.deepEqual(SANDBOX_TABS.map(o => component.dirtyTab(o.key)), [false, false, false, false, false]);
     assert.equal(component.isDirty, false);
     assert.equal(component.originCount, 2);
     // A package of the languages : the tab of the languages, not the one of the sandboxes.
     component.environments.javascript.packages = [{ name: 'dayjs', version: '', active: true }];
-    assert.deepEqual(SANDBOX_TABS.map(o => component.dirtyTab(o.key)), [true, false, false, false]);
+    assert.deepEqual(SANDBOX_TABS.map(o => component.dirtyTab(o.key)), [true, false, false, false, false]);
     assert.equal(component.isDirty, true);
     component.environments.javascript.packages = [];
     assert.equal(component.isDirty, false, 'back as it was saved');
     // The count of the sandboxes : the tab of the images and sandboxes.
     component.capacity.sandboxCount = 3;
-    assert.deepEqual(SANDBOX_TABS.map(o => component.dirtyTab(o.key)), [false, false, true, false]);
+    assert.deepEqual(SANDBOX_TABS.map(o => component.dirtyTab(o.key)), [false, false, false, true, false]);
     assert.equal(component.isDirty, true);
     component.capacity.sandboxCount = 0;
     component.autoRestartSeconds = 3600;
@@ -649,7 +656,8 @@ test('the card reads, with a help for each setting, and sits below the images in
     const bar = page.slice(page.indexOf('<div class="sb-bar"'), page.indexOf('<div class="sb-empty"'));
     assert.match(bar, /class="dlg-seg dlg-seg--tabs sb-tabs" role="tablist"/);
     assert.match(bar, /\*ngFor="let item of tabs"/);
-    // (The one of the Edge Functions stands between the first two : edge-functions.test.js.)
+    // (The ones of the Edge Functions and of the resources stand between the first two : edge-functions.test.js,
+    // sandbox-resources.test.js.)
     const panes = ['languages', 'images', 'origins'].map(tab => page.indexOf(`id="sb-pane-${tab}"`));
     assert.ok(panes.every((at, i) => at > 0 && (i === 0 || at > panes[i - 1])), `${panes}`);
     const paneOf = i => page.slice(panes[i], i + 1 < panes.length ? panes[i + 1] : page.indexOf('<div class="sb-reader-backdrop"'));

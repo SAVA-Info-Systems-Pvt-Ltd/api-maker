@@ -322,6 +322,20 @@ pub trait Runtime: std::fmt::Debug + Send + Sync + 'static {
         false
     }
 
+    /// The memory its runner needs in a sandbox which may take only so much ([`crate::resources`]) : the one of a small
+    /// interpreter, unless the runtime says another.
+    fn needs(&self) -> crate::resources::Needs {
+        crate::resources::Needs { sandbox: 128, runner: 96, beside: 64, each: 256 }
+    }
+
+    /// How the runtime is told how much memory the code of one runner may keep (`heap_mb`), when it reads that from
+    /// variables of its own. A runner which hands it on itself reads [`crate::resources::HEAP_VARIABLE`]. Nothing for a
+    /// runtime which can not be told : the launcher of the sandbox watches what its runners take.
+    fn told_heap(&self, heap_mb: u32) -> Vec<crate::resources::Told> {
+        let _ = heap_mb;
+        Vec::new()
+    }
+
     /// Lines of a Dockerfile run right after the base image, before the packages : the tools its packages need.
     fn setup(&self) -> Vec<String> {
         Vec::new()

@@ -70,7 +70,7 @@ impl ThroughAgent {
     }
 
     /// A connection to the agent.
-    async fn reached(&self) -> std::io::Result<Box<dyn Stream>> {
+    pub(crate) async fn reached(&self) -> std::io::Result<Box<dyn Stream>> {
         #[cfg(unix)]
         if let Some(socket) = &self.socket
             && let Ok(stream) = tokio::net::UnixStream::connect(socket).await

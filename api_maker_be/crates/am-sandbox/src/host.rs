@@ -246,6 +246,10 @@ impl Host for LocalHost {
                 token: Some(start.token.clone()),
                 wait_for_first: start.patience.max(Duration::from_secs(30)),
                 linger: Duration::from_secs(2),
+                // No container holds its runners : only what each may take is watched, not what they take together.
+                runner_memory: said_mb(&start.env, am_agent::RUNNER_MEMORY_VARIABLE),
+                in_container: false,
+                env: of_runners(&start.env),
             };
             let agent = am_agent::Agent::bind(options).map_err(|error| match (error.kind(), start.port) {
                 (std::io::ErrorKind::AddrInUse, Some(port)) => Error::PortTaken(port),
@@ -359,6 +363,22 @@ impl Host for Nowhere {
     fn keep_images<'a>(&'a self, _kept: &'a [String]) -> BoxFuture<'a, Vec<String>> {
         Box::pin(async { Vec::new() })
     }
+}
+
+/// The variables of a sandbox as the runners of this machine get them : without the one which says that they are in a
+/// container, where the address of this machine is another one.
+fn of_runners(env: &[String]) -> Vec<(String, String)> {
+    env.iter()
+        .filter_map(|one| one.split_once('='))
+        .filter(|(name, _)| *name != "IS_INSIDE_SANDBOX")
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
+/// A number of MB a variable of a sandbox says (`AM_RUNNER_MEMORY_MB=256`), in bytes.
+fn said_mb(env: &[String], name: &str) -> Option<u64> {
+    let said = env.iter().find_map(|one| one.strip_prefix(name)?.strip_prefix('='))?;
+    said.parse::<u64>().ok().filter(|mb| *mb > 0).map(|mb| mb.saturating_mul(1024 * 1024))
 }
 
 /// The name of the image of an environment on a [`LocalHost`] : there is no image, only the name.
@@ -672,6 +692,16 @@ mod tests {
         link_shared(&work, &shared);
         assert_eq!(std::fs::read_link(work.join("uploads")).expect("a link"), uploads);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_runners_of_this_machine_get_the_variables_of_their_sandbox_but_are_in_no_container() {
+        let env = ["IS_INSIDE_SANDBOX=true", "NODE_OPTIONS=--a=1 --b", "AM_RUNNER_MEMORY_MB=256", "nothing"];
+        let env: Vec<String> = env.map(str::to_owned).to_vec();
+        let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        assert_eq!(of_runners(&env), [pair("NODE_OPTIONS", "--a=1 --b"), pair("AM_RUNNER_MEMORY_MB", "256")]);
+        assert_eq!(said_mb(&env, "AM_RUNNER_MEMORY_MB"), Some(256 << 20));
+        assert_eq!((said_mb(&env, "AM_RUNNER"), said_mb(&[], "AM_RUNNER_MEMORY_MB")), (None, None));
     }
 
     #[test]

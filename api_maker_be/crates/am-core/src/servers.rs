@@ -56,6 +56,9 @@ pub struct Server {
     /// How long a sandbox nothing used stays on the server when its account says nothing
     /// (`sandbox.removeSandboxInactiveSinceMinutes`), in seconds : 0 never. `None` for a server which does not say it.
     pub sandbox_idle_seconds: Option<u64>,
+    /// The memory of its machine, in MB : what the sandboxes of all accounts share there. `None` for a server which does
+    /// not say it.
+    pub memory_mb: Option<u64>,
 }
 
 impl Server {
@@ -80,6 +83,7 @@ impl Server {
             threads: u64::try_from(am_settings::machine_cores()).unwrap_or(1),
             process: settings.identity.unique_process_id.clone(),
             sandbox_idle_seconds: Some(if idle == Duration::MAX { 0 } else { idle.as_secs() }),
+            memory_mb: Some(crate::machine::facts().total_memory / (1024 * 1024)).filter(|mb| *mb > 0),
         }
     }
 
@@ -103,6 +107,9 @@ impl Server {
         };
         if let Some(seconds) = self.sandbox_idle_seconds {
             document.insert("sandboxIdleSeconds", i64::try_from(seconds).unwrap_or(i64::MAX));
+        }
+        if let Some(mb) = self.memory_mb {
+            document.insert("memoryMb", i64::try_from(mb).unwrap_or(i64::MAX));
         }
         document
     }
@@ -131,6 +138,7 @@ impl Server {
                 .and_then(am_value::js::value::as_number)
                 .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
                 .map(|seconds| seconds as u64),
+            memory_mb: Some(number("memoryMb")).filter(|mb| mb.is_finite() && *mb >= 1.0).map(|mb| mb as u64),
         })
     }
 }
@@ -445,13 +453,14 @@ mod tests {
             threads: 8,
             process: "p-1".to_owned(),
             sandbox_idle_seconds: Some(300),
+            memory_mb: Some(16_384),
         };
         assert_eq!(Server::of_json(&server.to_json()), Some(server.clone()));
         // A server which keeps its idle sandboxes says 0 ; one of an older version says nothing.
         let keeps = Server { sandbox_idle_seconds: Some(0), ..server.clone() };
         assert_eq!(Server::of_json(&keeps.to_json()), Some(keeps));
-        let older = Server { sandbox_idle_seconds: None, ..server };
-        assert!(!older.to_json().contains("sandboxIdleSeconds"));
+        let older = Server { sandbox_idle_seconds: None, memory_mb: None, ..server };
+        assert!(!older.to_json().contains("sandboxIdleSeconds") && !older.to_json().contains("memoryMb"));
         assert_eq!(Server::of_json(&older.to_json()), Some(older));
         // What is no server.
         assert_eq!(Server::of_json("{}"), None);

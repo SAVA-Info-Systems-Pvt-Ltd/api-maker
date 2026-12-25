@@ -2,9 +2,11 @@ import { Component, EventEmitter, Input, Output } from '@angular/core';
 import {
     ISandboxCapacity,
     ISandboxOverview,
+    ISandboxResources,
     ISandboxServerInfo,
     ISandboxServerSettings,
 } from '../../../../interfaces/shared/models/ISandbox';
+import { usualRunners } from '../sandbox-resources';
 
 /** The most sandboxes of a language on a server. */
 export const MOST_SANDBOXES = 50;
@@ -104,6 +106,8 @@ export class SandboxCapacityC {
 
     /** The servers and the server which answered. Null while it is asked. */
     @Input() overview: ISandboxOverview = null;
+    /** What a sandbox may take (the tab Resources) : fewer runners fit in one with less. */
+    @Input() resources: ISandboxResources = {};
     /** Seconds after which a sandbox starts anew : null never. */
     @Input() restart: number = null;
     @Output() restartChange = new EventEmitter<number>();
@@ -272,10 +276,22 @@ export class SandboxCapacityC {
         own.removeSandboxInactiveSinceMinutes = own.removeSandboxInactiveSinceMinutes === 0 ? null : 0;
     }
 
+    /** The most runners each sandbox opens on a server with these cores : as many, or what the tab Resources says. */
+    runnersOn(cores: number): number {
+        return usualRunners(this.resources, cores);
+    }
+
+    /** What the runners of a sandbox grow to on a server with these cores, in words. */
+    runnersFrom(cores: number): string {
+        return this.runnersOn(cores) === cores ? 'its cores' : 'the limits of the tab Resources';
+    }
+
     /** What a row says of its count, in words. */
     countTitle(row: ICapacityRow): string {
         const each = `${row.count} sandbox${row.count === 1 ? '' : 'es'} at most`;
-        const runners = row.cores ? `, ${row.count === 1 ? 'its' : 'each with its'} runners growing to the ${row.cores} cores of the server` : '';
+        const most = row.cores ? this.runnersOn(row.cores) : 0;
+        const grow = most === row.cores ? `to the ${row.cores} cores of the server` : `to ${most}, as the tab Resources says`;
+        const runners = row.cores ? `, ${row.count === 1 ? 'its' : 'each with its'} runners growing ${grow}` : '';
         const from = row.isAutomatic ? 'automatic' : row.own?.sandboxCount ? 'its own setting' : 'the setting of every server';
         return `${each}${runners} (${from})`;
     }

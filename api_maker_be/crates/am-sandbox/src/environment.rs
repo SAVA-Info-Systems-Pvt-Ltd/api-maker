@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use crate::agent::{self, CoreBytes, CoreKind, Program};
 use crate::docker::Fnv;
+use crate::resources::Resources;
 use crate::runtime::{Package, Runtime};
 
 /// The marker of the image of the runtime.
@@ -59,6 +60,9 @@ pub struct Environment {
     /// does not say is allowed. It is in the file which says how the runner starts, so another word is another image,
     /// built in a moment : that file is in its last layer.
     pub permissions: crate::permissions::Permissions,
+    /// What its sandboxes may take of their machine, as a runtime of the kind can run in it ([`Resources::within`]). Said to a
+    /// sandbox as it starts : its image is the same whatever that is.
+    pub resources: Resources,
     /// The sandboxes of the environment house programs of the backend ([`crate::house`]) : no runner starts in them, and
     /// their image has no core for one.
     pub house: Option<crate::house::Plan>,
@@ -72,6 +76,7 @@ impl PartialEq for Environment {
             && self.dockerfile == other.dockerfile
             && self.key == other.key
             && self.permissions == other.permissions
+            && self.resources == other.resources
             && self.house == other.house
     }
 }
@@ -89,6 +94,7 @@ impl Environment {
             dockerfile: None,
             key,
             permissions: crate::permissions::Permissions::default(),
+            resources: Resources::default(),
             house: None,
         }
     }
@@ -428,6 +434,7 @@ mod tests {
             dockerfile: dockerfile.map(str::to_owned),
             key: "javascript".to_owned(),
             permissions: crate::permissions::Permissions::default(),
+            resources: Resources::default(),
             house: None,
         }
     }
@@ -620,6 +627,10 @@ mod tests {
         let mut same = one.clone();
         same.key = "group:other".to_owned();
         assert_eq!(same.image_name("am/sandbox-rs", &file()), name);
+        // So is the one of sandboxes which may take less of their machine : they are told as they start.
+        same.resources = Resources { memory_mb: Some(512), processors: Some(1.0), ..Resources::default() };
+        assert_eq!(same.image_name("am/sandbox-rs", &file()), name);
+        assert_ne!(same, Environment { resources: Resources::default(), ..same.clone() });
         // Another package, version, runtime, Dockerfile or agent is another image.
         let others = [
             node_with(&[("lodash", "3")], None),

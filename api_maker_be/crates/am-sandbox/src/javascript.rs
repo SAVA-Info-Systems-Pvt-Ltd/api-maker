@@ -13,6 +13,7 @@ use std::path::Path;
 use am_packed::{Packed, packed};
 
 use crate::permissions::Permissions;
+use crate::resources::{Needs, Told};
 use crate::runtime::{Family, How, Package, Registry, Runtime, quoted};
 
 static RUNNER_JS: Packed = packed!("assets/javascript/runner.js");
@@ -151,6 +152,11 @@ fn launch(program: &str, before: &[&str], folder: &Path) -> crate::Launch {
     }
 }
 
+/// The option of V8 which says how much memory the values of the code may take, in MB : Node.js and Deno read it.
+const HEAP_OPTION: &str = "--max-old-space-size=";
+/// The memory of a runner on V8 : its young values and its compiled code stand beside the heap the option counts.
+const NEEDS_OF_V8: Needs = Needs { sandbox: 128, runner: 96, beside: 96, each: 256 };
+
 /// Node.js.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Node;
@@ -195,6 +201,14 @@ impl Runtime for Node {
 
     fn files(&self) -> Vec<(&'static str, Cow<'static, [u8]>)> {
         files(RUNNER)
+    }
+
+    fn needs(&self) -> Needs {
+        NEEDS_OF_V8
+    }
+
+    fn told_heap(&self, heap_mb: u32) -> Vec<Told> {
+        vec![Told::Option { variable: "NODE_OPTIONS", option: HEAP_OPTION, value: heap_mb.to_string() }]
     }
 
     fn launch(&self, folder: &Path) -> crate::Launch {
@@ -268,6 +282,16 @@ impl Runtime for Bun {
 
     fn files(&self) -> Vec<(&'static str, Cow<'static, [u8]>)> {
         files(RUNNER)
+    }
+
+    fn needs(&self) -> Needs {
+        Needs { sandbox: 128, runner: 96, beside: 64, each: 256 }
+    }
+
+    fn told_heap(&self, heap_mb: u32) -> Vec<Told> {
+        // The engine of Bun has no most : it is told a machine with that much memory, and cleans up as on one. What takes
+        // more all the same is ended by the launcher of the sandbox.
+        vec![Told::Variable("BUN_JSC_forceRAMSize", (u64::from(heap_mb) * 1024 * 1024).to_string())]
     }
 
     fn launch(&self, folder: &Path) -> crate::Launch {
@@ -371,6 +395,14 @@ impl Runtime for Deno {
 
     fn files(&self) -> Vec<(&'static str, Cow<'static, [u8]>)> {
         files(RUNNER_OF_DENO)
+    }
+
+    fn needs(&self) -> Needs {
+        NEEDS_OF_V8
+    }
+
+    fn told_heap(&self, heap_mb: u32) -> Vec<Told> {
+        vec![Told::Option { variable: "DENO_V8_FLAGS", option: HEAP_OPTION, value: heap_mb.to_string() }]
     }
 
     fn launch(&self, folder: &Path) -> crate::Launch {

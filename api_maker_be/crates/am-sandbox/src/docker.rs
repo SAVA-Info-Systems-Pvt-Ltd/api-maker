@@ -267,6 +267,14 @@ impl Docker {
         })
     }
 
+    /// The processors the engine gives its containers (`NCPU` of `/info`) : the ones of its machine, which is a machine of
+    /// its own on macOS and Windows. `None` when the engine does not say them.
+    pub async fn processors(&self) -> Option<f64> {
+        let answer = self.done(Method::GET, "/info", None).await.ok()?;
+        let Ok(Bson::Document(info)) = am_value::json::parse(&String::from_utf8_lossy(&answer)) else { return None };
+        info.get("NCPU").and_then(am_value::js::value::as_number).filter(|count| *count >= 1.0)
+    }
+
     /// Whether an image with this name is on the machine.
     ///
     /// # Errors
@@ -853,6 +861,9 @@ pub struct DockerHost {
     swept: tokio::sync::OnceCell<()>,
     /// The folder of the socket of each sandbox this process started, by what the sandbox is removed by.
     folders: parking_lot::Mutex<HashMap<String, PathBuf>>,
+    /// The processors the engine has, once it said them : it refuses a container which may take more
+    /// ([`Docker::processors`]).
+    processors: std::sync::OnceLock<f64>,
     /// A sandbox was given a folder for its socket, started, and nothing answered at the socket : the folder this
     /// process makes is not the folder its containers are given (a `/tmp` of its own, an engine which runs in a
     /// machine of its own), or their agents can not listen there. No sandbox is given one any more.
@@ -876,8 +887,23 @@ impl DockerHost {
             sockets: None,
             swept: tokio::sync::OnceCell::new(),
             folders: parking_lot::Mutex::default(),
+            processors: std::sync::OnceLock::new(),
             no_sockets: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// The limits of a sandbox as the engine takes them : it refuses a container which may take more processors than it
+    /// has, where an account says the same for a large server and for a small one. All of them is no limit.
+    async fn held_to(&self, mut limits: crate::house::Limits) -> crate::house::Limits {
+        if let Some(asked) = limits.processors {
+            let has = match self.processors.get() {
+                Some(has) => Some(*has),
+                // (An engine which does not say it now is asked again for the next sandbox.)
+                None => self.docker.processors().await.map(|has| *self.processors.get_or_init(|| has)),
+            };
+            limits.processors = Some(asked).filter(|asked| has.is_none_or(|has| *asked < has));
+        }
+        limits
     }
 
     /// The host with a folder of this machine for the sockets of its sandboxes : each sandbox gets a folder of its
@@ -1134,7 +1160,7 @@ impl Host for DockerHost {
                 "Image": &start.image,
                 "Env": env,
                 "ExposedPorts": exposed,
-                "HostConfig": host_config(binds, bindings, start.limits),
+                "HostConfig": host_config(binds, bindings, self.held_to(start.limits).await),
             };
             let id = match docker.run(&start.name, &config).await {
                 // Something took the port since it was found free.
@@ -1378,9 +1404,11 @@ const MOST_PROCESSES: i64 = 4096;
 /// only the capabilities a runner needs to work as root in its own folders and to stop its own processes.
 ///
 /// `no-new-privileges` keeps a program from gaining rights through the set-user-id bit, and Docker's default seccomp
-/// profile stays on. `limits` : the most memory (without more of it as swap) and the most processors it may take.
+/// profile stays on. `limits` : the most memory (without more of it as swap) and the most processors it may take, and its
+/// shared memory.
 fn host_config(binds: Vec<String>, bindings: Document, limits: crate::house::Limits) -> Document {
-    let memory = limits.memory.and_then(|memory| i64::try_from(memory).ok()).unwrap_or(0);
+    let bytes = |limit: Option<u64>| limit.and_then(|limit| i64::try_from(limit).ok()).unwrap_or(0);
+    let memory = bytes(limits.memory);
     #[expect(clippy::cast_possible_truncation, reason = "a few processors, in billionths")]
     let processors = limits.processors.filter(|count| *count > 0.0).map_or(0, |count| (count * 1e9).round() as i64);
     doc! {
@@ -1392,6 +1420,8 @@ fn host_config(binds: Vec<String>, bindings: Document, limits: crate::house::Lim
         "Memory": memory,
         "MemorySwap": memory,
         "NanoCpus": processors,
+        // (0 : what the engine gives a container by itself.)
+        "ShmSize": bytes(limits.shared_memory),
         "Binds": binds,
         "PortBindings": bindings,
         "ExtraHosts": ["host.docker.internal:host-gateway"],
@@ -1484,12 +1514,32 @@ mod tests {
         assert_eq!(config.get_i64("PidsLimit").ok(), Some(MOST_PROCESSES));
         assert_eq!((config.get_i64("Memory").ok(), config.get_i64("NanoCpus").ok()), (Some(0), Some(0)), "no limit");
         // The limits of a house : memory without more of it as swap, processors in billionths.
-        let limits = crate::house::Limits { memory: Some(512 << 20), processors: Some(1.5) };
+        let limits =
+            crate::house::Limits { memory: Some(512 << 20), processors: Some(1.5), shared_memory: Some(1 << 30) };
         let limited = host_config(Vec::new(), Document::new(), limits);
         assert_eq!(limited.get_i64("Memory").ok(), Some(512 << 20));
         assert_eq!(limited.get_i64("MemorySwap").ok(), Some(512 << 20));
         assert_eq!(limited.get_i64("NanoCpus").ok(), Some(1_500_000_000));
+        assert_eq!((config.get_i64("ShmSize").ok(), limited.get_i64("ShmSize").ok()), (Some(0), Some(1 << 30)));
         assert!(config.get_array("SecurityOpt").is_ok_and(|said| !said.is_empty()));
+    }
+
+    /// An account says the same for every server : a small one gives its sandboxes what it has.
+    #[tokio::test]
+    async fn a_sandbox_asks_for_no_more_processors_than_the_engine_has() {
+        let supply = Supply {
+            named: None,
+            beside: None,
+            cache: std::env::temp_dir().join("am-sandbox-test-agent"),
+            builder: String::new(),
+        };
+        let host = DockerHost::new(Docker::local(), "am/sandbox-test", supply, None);
+        host.processors.set(4.0).expect("said once");
+        let asks = async |processors: Option<f64>| {
+            host.held_to(crate::house::Limits { processors, ..crate::house::Limits::default() }).await.processors
+        };
+        assert_eq!((asks(None).await, asks(Some(0.5)).await, asks(Some(3.5)).await), (None, Some(0.5), Some(3.5)));
+        assert_eq!((asks(Some(4.0)).await, asks(Some(64.0)).await), (None, None), "all of them is no limit");
     }
 
     #[test]

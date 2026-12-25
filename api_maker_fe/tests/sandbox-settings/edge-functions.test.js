@@ -40,11 +40,13 @@ class EventEmitter {
 const decorator = () => target => target;
 const core = { Component: decorator, Input: () => () => undefined, Output: () => () => undefined, ViewChild: () => () => undefined, EventEmitter };
 const model = run(transpiled(path.join(PARTS, 'sandbox-permissions')), () => ({}));
+const resources = run(transpiled(path.join(PARTS, 'sandbox-resources')), () => ({}));
 const models = run(transpiled(path.join(ROOT, 'src/app/interfaces/shared/models/ISandbox')), () => ({}));
 const known = id => {
     if (id === '@angular/core') return core;
     if (id === 'lodash') return require('lodash');
     if (id.endsWith('/sandbox-permissions')) return model;
+    if (id.endsWith('/sandbox-resources')) return resources;
     if (id.endsWith('/ISandbox')) return models;
     if (id.endsWith('/sandbox-capacity.c')) return { MOST_SANDBOXES: 50, MOST_IDLE_MINUTES: 525600 };
     if (id.endsWith('/edge-functions.c')) return functions;
@@ -222,7 +224,7 @@ test('the functions of the project of the account have a tab, a row among the im
     try {
         await component.ngOnInit();
         assert.equal(component.tab, 'functions', 'a link opens it');
-        assert.deepEqual(component.tabs.map(o => o.key), ['languages', 'functions', 'images', 'origins']);
+        assert.deepEqual(component.tabs.map(o => o.key), ['languages', 'functions', 'resources', 'images', 'origins']);
         assert.match(component.docsUrl, /#edge-functions$/);
         assert.equal(component.isDirty, false);
         assert.deepEqual([component.functions.memoryMb, component.functionsPermissions], [128, { run: ['ffmpeg'] }]);
@@ -266,10 +268,10 @@ test('the templates read : a card of permissions for a runtime which asks, a pan
     const languages = page.slice(page.indexOf('id="sb-pane-languages"'), page.indexOf('id="sb-pane-functions"'));
     assert.match(languages, /\*ngIf="runtime\.permissions\?\.length" data-test="sb-permissions"/);
     assert.match(languages, /<app-deno-permissions-c \[offered\]="runtime\.permissions" of="code" \[\(permissions\)\]="environment\.permissions">/);
-    const pane = page.slice(page.indexOf('id="sb-pane-functions"'), page.indexOf('id="sb-pane-images"'));
+    const pane = page.slice(page.indexOf('id="sb-pane-functions"'), page.indexOf('id="sb-pane-resources"'));
     assert.match(pane, /\[hidden\]="tab !== 'functions'"/);
     assert.match(pane, /<app-edge-functions-c \[functions\]="functions"/);
     assert.match(pane, /of="functions" \[\(permissions\)\]="functionsPermissions"/);
     const module = fs.readFileSync(path.join(PARTS, 'sandbox-settings.m.ts'), 'utf8');
-    assert.match(module, /DenoPermissionsC, EdgeFunctionsC\]/);
+    assert.match(module, /DenoPermissionsC, EdgeFunctionsC, SandboxResourcesC\]/);
 });

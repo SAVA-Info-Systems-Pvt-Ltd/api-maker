@@ -55,6 +55,7 @@ fn agent(linger: Duration, token: Option<&str>) -> (SocketAddr, std::thread::Joi
         token: token.map(str::to_owned),
         wait_for_first: Duration::from_secs(30),
         linger,
+        ..Options::default()
     };
     let agent = Agent::bind(options).expect("a free port");
     let address = agent.local_addr().expect("its address");
@@ -222,6 +223,7 @@ fn agent_at_a_socket(linger: Duration, token: Option<&str>) -> (PathBuf, SocketA
         token: token.map(str::to_owned),
         wait_for_first: Duration::from_secs(30),
         linger,
+        ..Options::default()
     };
     let agent = Agent::bind(options).expect("a free port");
     assert_eq!(agent.socket(), Some(socket.as_path()), "the agent listens at its socket");
@@ -353,6 +355,7 @@ async fn an_agent_which_can_not_listen_at_its_socket_serves_its_port_alone() {
             token: None,
             wait_for_first: Duration::from_millis(300),
             linger: Duration::from_millis(50),
+            ..Options::default()
         };
         let agent = Agent::bind(options).expect("its port is enough");
         assert_eq!(agent.socket(), None, "{}", socket.display());
@@ -462,6 +465,7 @@ async fn an_agent_nobody_connects_to_ends() {
         token: None,
         wait_for_first: Duration::from_millis(150),
         linger: Duration::from_millis(50),
+        ..Options::default()
     };
     let agent = Agent::bind(options).expect("a free port");
     let serving = std::thread::spawn(move || agent.serve());

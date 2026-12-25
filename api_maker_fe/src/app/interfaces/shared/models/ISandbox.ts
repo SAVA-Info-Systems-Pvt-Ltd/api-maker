@@ -54,6 +54,55 @@ export interface ISandboxRuntimeInfo {
     dockerfile: string;
     /** What its code may be allowed, for a runtime which asks before its code reaches out of itself : Deno. */
     permissions?: ISandboxPermissionInfo[];
+    /** The least a sandbox of it runs in. Not said by a server of before. */
+    needs?: ISandboxNeeds;
+}
+
+/** The memory a runtime needs, in MB : no sandbox of it has less, whatever the settings say. */
+export interface ISandboxNeeds {
+    /** The least memory of a sandbox, and of one runner. */
+    memoryMb: number;
+    runnerMemoryMb: number;
+    /** The room one runner is counted with while the number of runners is automatic. */
+    eachMb: number;
+}
+
+/**
+ * What one sandbox may take of its server, as a level of the settings says it : for every runtime
+ * (`settings.sandbox.resources`), for one of them (`resources` beside its version). Each one left out, or null, is said by
+ * the level above ; 0 is no limit (of the runners : automatic, of the shared memory : the 64 MB of Docker).
+ */
+export interface ISandboxResources {
+    /** The most memory of a sandbox, in MB : all of its runners together. */
+    memoryMb?: number | null;
+    /** The most processors of a sandbox : 1.5 is one and a half. */
+    processors?: number | null;
+    /** The most runners a sandbox opens. */
+    runners?: number | null;
+    /** The most memory of one runner, in MB. */
+    runnerMemoryMb?: number | null;
+    /** The shared memory of a sandbox (/dev/shm), in MB. */
+    sharedMemoryMb?: number | null;
+}
+
+/** What a sandbox takes of its server now. What the server can not say is left out. */
+export interface ISandboxTaken {
+    /** The memory it holds now, and the most it held at a time, in MB. */
+    memoryMb?: number;
+    peakMb?: number;
+    /** The processors it takes now. */
+    processors?: number;
+    /** How many of its runners ended because of memory. */
+    outOfMemory?: number;
+}
+
+/** How often code ran out of memory on a server in the last week. */
+export interface ISandboxOutOfMemory {
+    times: number;
+    /** When it was last, in milliseconds. */
+    at: number;
+    /** What its error said. */
+    why: string;
 }
 
 export interface ISandboxFamilyInfo {
@@ -142,6 +191,8 @@ export interface ISandboxRuntimeSettings {
     dockerfile: string;
     /** What its code may do, for a runtime which asks (Deno). */
     permissions?: ISandboxPermissions;
+    /** What a sandbox of it may take, over what the ones of every runtime may. */
+    resources?: ISandboxResources;
 }
 
 /** The environment of a family, as it is stored. */
@@ -179,6 +230,9 @@ export interface ISandboxRunning {
     ageSeconds: number;
     idleSeconds: number;
     image: string;
+    /** What it may take since it started : other ones than its environment has now hold until its next run. */
+    resources?: ISandboxResources;
+    taken?: ISandboxTaken;
 }
 
 /** The environment of the Edge Functions among the ones of an account (`ISandboxOverviewEnvironment.key`). */
@@ -205,6 +259,32 @@ export interface ISandboxOverviewEnvironment {
     sandboxes: ISandboxRunning[];
     /** Its sandboxes on every server which said them, by the id of the server : a server which did not answer is not there. */
     sandboxesOn?: { [serverId: string]: ISandboxRunning[] };
+    /** What a sandbox of it may take : its own, the ones of every runtime, and no less than it needs. */
+    resources?: ISandboxResources;
+    /** The most runners a sandbox of it opens on the server which answered. */
+    mostRunners?: number;
+    /** How often its code ran out of memory in the last week, by the id of the server. */
+    outOfMemory?: { [serverId: string]: ISandboxOutOfMemory };
+}
+
+/** A group of separate sandboxes (`separateSandboxSettings` of its custom APIs) as the page of the sandboxes shows it. */
+export interface ISandboxOverviewGroup {
+    /** The name its custom APIs give it. */
+    name: string;
+    /** What tells its sandboxes from the others : `group:reports`, `group:reports:bun`. */
+    key: string;
+    family: ESandboxFamily;
+    runtime: string;
+    /** Its sandboxes the server which answered runs at most. */
+    sandboxCount?: number;
+    /** What its custom APIs say of its resources themselves. */
+    own?: ISandboxResources;
+    /** What a sandbox of it may take : with what its runtime has, and no less than that needs. */
+    resources?: ISandboxResources;
+    mostRunners?: number;
+    outOfMemory?: { [serverId: string]: ISandboxOutOfMemory };
+    /** Its sandboxes on the server which answered. */
+    sandboxes: ISandboxRunning[];
 }
 
 /**
@@ -220,6 +300,8 @@ export interface ISandboxServerInfo {
     live?: boolean;
     /** Its CPU cores : the most runners each of its sandboxes opens. Unknown for a server which is not there. */
     cores?: number | null;
+    /** The memory of its machine, in MB. */
+    memoryMb?: number | null;
     /** The sandboxes of a language it runs when the count is automatic : one, whose runners grow to its cores. */
     automaticCount?: number | null;
     /** How long an idle sandbox stays there when the account says nothing, in minutes : 0 never. */
@@ -241,6 +323,8 @@ export interface ISandboxOverview {
     /** How long it stays there when the account says nothing (Deployment settings), in minutes : 0 never. */
     defaultIdleMinutes?: number;
     environments: ISandboxOverviewEnvironment[];
+    /** The groups of separate sandboxes the custom APIs of the account name. Not said by a server of before. */
+    groups?: ISandboxOverviewGroup[];
     /** The Supabase project of the account the server runs : none for a server which runs none of the account. */
     edgeFunctions?: ISandboxFunctionsOverview | null;
 }

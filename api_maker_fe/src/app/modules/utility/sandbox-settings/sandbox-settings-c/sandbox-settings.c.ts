@@ -24,6 +24,7 @@ import {
     ISandboxPermissionInfo,
     ISandboxPermissions,
     ISandboxRegistryInfo,
+    ISandboxResources,
     ISandboxRunning,
     ISandboxRuntimeInfo,
     ISandboxRuntimeSettings,
@@ -36,6 +37,7 @@ import { AllowedOriginC } from '../allowed-origin-c/allowed-origin.c';
 import { MOST_IDLE_MINUTES, MOST_SANDBOXES } from '../sandbox-capacity-c/sandbox-capacity.c';
 import { functionsPayload } from '../edge-functions-c/edge-functions.c';
 import { cleanPermissions } from '../sandbox-permissions';
+import { cleanResources, effectiveOf, memoryText, processorsText, refusedResources, resourcesText } from '../sandbox-resources';
 import { editor } from '../../../../../types/monaco/monaco';
 import { MonacoEditorProxy } from 'common/app/interfaces/shared/MonacoEditorProxy';
 import { EQueryParam } from 'common/app/enums/EQueryParam';
@@ -48,6 +50,8 @@ import IStandaloneEditorConstructionOptions = editor.IStandaloneEditorConstructi
 const BUILD_POLL_MS = 4000;
 /** How long the states are asked again after a save, whether an image is being built or not. */
 const WATCH_AFTER_SAVE_MS = 20000;
+/** How often what the sandboxes take is asked while the tab which shows it is looked at. */
+const USE_POLL_MS = 10000;
 
 /** What the page shows of the build of an image on one server. */
 interface IBuildRow {
@@ -91,6 +95,10 @@ interface IImageRow {
     running: number;
     upSeconds: number;
     idleSeconds: number;
+    /** What the fullest of them holds, of what it may : `312 MB of 1 GB`. Empty when the server did not say it. */
+    memory: string;
+    /** The processors all of them take now : null when the server did not say them. */
+    processors: number | null;
 }
 
 /** A choice of a dropdown of the filters of the images. */
@@ -149,7 +157,7 @@ interface IReader {
 }
 
 /** A tab of the page : what the address says (`am_sandbox_tab`), its name, its icon, and its part of the documentation. */
-export type TSandboxTab = 'languages' | 'functions' | 'images' | 'origins';
+export type TSandboxTab = 'languages' | 'functions' | 'resources' | 'images' | 'origins';
 
 export interface ISandboxTab {
     key: TSandboxTab;
@@ -174,6 +182,12 @@ export const SANDBOX_TABS: ISandboxTab[] = [
         docs: 'edge-functions',
     },
     {
+        key: 'resources',
+        label: 'Resources',
+        icon: 'fa-tachometer-alt',
+        docs: 'resources',
+    },
+    {
         key: 'images',
         label: 'Images and sandboxes',
         icon: 'fa-network-wired',
@@ -193,8 +207,9 @@ const TABS_WITHOUT_FUNCTIONS = SANDBOX_TABS.filter(o => o.key !== 'functions');
 /** The page of the documentation of Sandbox Settings : each tab has its part of it. */
 const DOCS_PAGE = 'https://docs.apimaker.dev/v4/docs/settings/sandboxSettings.html';
 
-/** What the Save of the page saves, in parts : the languages, the Edge Functions, the sandboxes on the servers. */
-type TSavedPart = 'languages' | 'functions' | 'sandboxes';
+/** What the Save of the page saves, in parts : the languages, the Edge Functions, what a sandbox may take, the sandboxes on
+ * the servers. */
+type TSavedPart = 'languages' | 'functions' | 'resources' | 'sandboxes';
 
 /** The tab an address names : the languages unless it names another one. */
 export function tabOf(named: string | null | undefined): TSandboxTab {
@@ -269,6 +284,9 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
     };
 
     autoRestartSeconds: number = null;
+    /** What a sandbox may take of its server : of every runtime, and of the ones which have some of their own. */
+    resources: ISandboxResources = {};
+    ownResources: { [runtime: string]: ISandboxResources | null } = {};
     /** What the Edge Functions of the Supabase project of the account run in, and what they may do. */
     functions: ISandboxFunctions = {};
     functionsPermissions: ISandboxPermissions = {};
@@ -276,6 +294,7 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
     private saved: { [part in TSavedPart]: string } = {
         languages: '',
         functions: '',
+        resources: '',
         sandboxes: '',
     };
 
@@ -394,6 +413,8 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
         if (tab === this.tab) return;
         this.syncDockerfile();
         this.tab = tab;
+        // What the sandboxes take is shown as it is now, not as it was when the page opened.
+        if (tab === 'resources' && this.overview) this.loadOverview();
         this.navigationCS?.setQueryParams({ [EQueryParam.am_sandbox_tab]: tab === 'languages' ? null : tab }, true).then();
     }
 
@@ -402,10 +423,10 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
         return `${DOCS_PAGE}#${this.tabs.find(o => o.key === this.tab)?.docs || 'languages'}`;
     }
 
-    /** Whether a tab holds changes which are not saved : the languages, the Edge Functions, or the sandboxes on the
-     * servers. The allowed origins are saved as soon as they change. */
+    /** Whether a tab holds changes which are not saved : the languages, the Edge Functions, what a sandbox may take, or the
+     * sandboxes on the servers. The allowed origins are saved as soon as they change. */
     dirtyTab(tab: TSandboxTab): boolean {
-        const part: TSavedPart = tab === 'images' ? 'sandboxes' : tab === 'languages' || tab === 'functions' ? tab : null;
+        const part: TSavedPart = tab === 'images' ? 'sandboxes' : tab === 'languages' || tab === 'functions' || tab === 'resources' ? tab : null;
         return !!part && !this.loading && !!this.catalog && this.snapshotOf(part) !== this.saved[part];
     }
 
@@ -453,6 +474,8 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
         const sandbox = settings.sandbox || <any>{};
         this.capacity = this.capacityOf(sandbox);
         this.autoRestartSeconds = sandbox.automaticSandboxRestartInSeconds || null;
+        this.resources = { ...(sandbox.resources || {}) };
+        this.ownResources = {};
         const stored: ISandboxEnvironments = sandbox.environments || {};
         this.environments = {};
         this.customDockerfile = {};
@@ -461,7 +484,12 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
             const runtime = family.runtimes.some(o => o.name === environment.runtime) ? environment.runtime : family.defaultRuntime;
             this.defaultRuntime[family.family] = runtime;
             const parked: { [name: string]: ISandboxRuntimeSettings } = {};
-            for (const info of family.runtimes) if (environment.runtimes?.[info.name]) parked[info.name] = this.runtimeSettings(environment.runtimes[info.name]);
+            for (const info of family.runtimes) {
+                const own = environment.runtimes?.[info.name];
+                if (own) parked[info.name] = this.runtimeSettings(own);
+                const resources = cleanResources((own || (info.name === runtime ? environment : null))?.resources);
+                if (resources) this.ownResources[info.name] = resources;
+            }
             // The runtime the family runs on is shown first : settings of its own win over the ones of the family.
             const shown = parked[runtime] || this.runtimeSettings(environment);
             delete parked[runtime];
@@ -485,6 +513,7 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
         this.saved = {
             languages: this.snapshotOf('languages'),
             functions: this.snapshotOf('functions'),
+            resources: this.snapshotOf('resources'),
             sandboxes: this.snapshotOf('sandboxes'),
         };
     }
@@ -530,6 +559,25 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
             if (!isMinutes(own.removeSandboxInactiveSinceMinutes)) return `${name} : idle sandboxes are removed after 0 (never) to ${MOST_IDLE_MINUTES} minutes.`;
         }
         return '';
+    }
+
+    /** Why what a sandbox may take can not be saved : of every runtime, or of one. Nothing when it can. */
+    private resourcesRefusal(): string {
+        const refused = refusedResources(this.resources);
+        if (refused) return refused;
+        for (const family of this.catalog.families) {
+            for (const runtime of family.runtimes) {
+                const own = refusedResources(this.ownResources[runtime.name], runtime.label, runtime.needs);
+                if (own) return own;
+            }
+        }
+        return '';
+    }
+
+    /** What a sandbox of the runtime which is shown may take, in a few words : for the tab of the runtimes. */
+    get shownResources(): string {
+        const runtime = this.runtime;
+        return runtime ? resourcesText(effectiveOf(this.resources, this.ownResources[runtime.name], runtime.needs)) : '';
     }
 
     /** What is set for a runtime, as the page edits it. */
@@ -582,7 +630,8 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
     /**
      * The states are asked again while an image is being built somewhere, and for a while after a save : the servers
      * start their builds when they hear of the save, which can be after the first look of the page (it then showed the
-     * image before the save, and never the build).
+     * image before the save, and never the build). Now and then too while the tab Resources is looked at : it shows what the
+     * sandboxes take now.
      */
     private pollWhileBuilding() {
         clearTimeout(this.pollTimer);
@@ -590,6 +639,14 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
             Object.values(environment.builds || {}).some(build => build.state === 'building'),
         );
         if (building || Date.now() < this.watchUntil) this.pollTimer = setTimeout(() => this.loadOverview(), BUILD_POLL_MS);
+        else if (this.tab === 'resources') this.pollTimer = setTimeout(() => this.lookAtUse(), USE_POLL_MS);
+    }
+
+    /** Asks what the sandboxes take, unless nobody looks at it : then it is asked at the next moment somebody does. */
+    private lookAtUse() {
+        if (this.tab !== 'resources') return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') this.pollTimer = setTimeout(() => this.lookAtUse(), USE_POLL_MS);
+        else this.loadOverview();
     }
 
     /** The states are asked again for a while : the servers start their builds, or their sandboxes, in a moment. */
@@ -755,10 +812,22 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
                     running: (sandboxes || []).reduce((sum, o) => sum + (o.running || 0), 0),
                     upSeconds: Math.max(0, ...(sandboxes || []).map(o => o.ageSeconds || 0)),
                     idleSeconds: sandboxes?.length ? Math.min(...sandboxes.map(o => o.idleSeconds || 0)) : 0,
+                    ...this.takenOf(sandboxes || []),
                 });
             }
         }
         return rows;
+    }
+
+    /** What the sandboxes of a row take : the memory of the fullest one, the processors of all of them. */
+    private takenOf(sandboxes: ISandboxRunning[]): Pick<IImageRow, 'memory' | 'processors'> {
+        const share = (o: ISandboxRunning) => (o.taken?.memoryMb || 0) / (o.resources?.memoryMb || Infinity);
+        const fullest = [...sandboxes].sort((a, b) => share(b) - share(a) || (b.taken?.memoryMb || 0) - (a.taken?.memoryMb || 0))[0];
+        const said = sandboxes.filter(o => o.taken?.processors !== undefined);
+        return {
+            memory: memoryText(fullest?.taken, fullest?.resources),
+            processors: said.length ? Number(said.reduce((sum, o) => sum + o.taken.processors, 0).toFixed(2)) : null,
+        };
     }
 
     /**
@@ -799,7 +868,11 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
     /** What the sandboxes of a row are, one line for each : for the title of its cell. */
     sandboxesTitle(row: IImageRow): string {
         return (row.sandboxes || [])
-            .map(o => `Port ${o.port} : ${o.runners} runner${o.runners === 1 ? '' : 's'}, ${o.running} running, up ${this.duration(o.ageSeconds)}, idle ${this.duration(o.idleSeconds)}`)
+            .map(o => {
+                const memory = memoryText(o.taken, o.resources);
+                const processors = o.taken?.processors !== undefined ? `, ${processorsText(o.taken.processors)}` : '';
+                return `Port ${o.port} : ${o.runners} runner${o.runners === 1 ? '' : 's'}, ${o.running} running, up ${this.duration(o.ageSeconds)}, idle ${this.duration(o.idleSeconds)}${memory ? `, ${memory}` : ''}${processors}`;
+            })
             .join('\n');
     }
 
@@ -856,7 +929,7 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
 
     /** What changed since the last save. */
     get isDirty(): boolean {
-        return this.dirtyTab('languages') || this.dirtyTab('functions') || this.dirtyTab('images');
+        return this.dirtyTab('languages') || this.dirtyTab('functions') || this.dirtyTab('resources') || this.dirtyTab('images');
     }
 
     since(milliseconds: number): string {
@@ -1140,9 +1213,10 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
 
     /**
      * The settings of a family as they are saved : the runtime its code runs on by default with what is set for it,
-     * the packages of the family, and what is set for each other runtime which has something set.
+     * the packages of the family, and what is set for each other runtime which has something set. `withResources` : with
+     * what the sandboxes of each runtime may take of their own.
      */
-    private payloadOf(family: ESandboxFamily): ISandboxEnvironment {
+    private payloadOf(family: ESandboxFamily, withResources = false): ISandboxEnvironment {
         const shown = this.shownPayloadOf(family);
         const byDefault = this.defaultRuntime[family] || shown.runtime;
         const others: { [runtime: string]: ISandboxRuntimeSettings } = {};
@@ -1161,10 +1235,19 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
             dockerfile: own.dockerfile,
         };
         if (cleanPermissions(own.permissions)) payload.permissions = own.permissions;
+        const resourcesOf = (runtime: string) => (withResources ? cleanResources(this.ownResources[runtime]) : undefined);
+        if (resourcesOf(byDefault)) payload.resources = resourcesOf(byDefault);
+        // A runtime with resources of its own alone has settings too.
+        for (const { name } of this.familyInfo(family)?.runtimes || []) {
+            if (name !== byDefault && !others[name] && resourcesOf(name)) others[name] = this.runtimeSettings({});
+        }
         const runtimes: { [runtime: string]: ISandboxRuntimeSettings } = {};
         for (const name of Object.keys(others).sort()) {
-            const of = others[name];
-            if (of.version || of.dockerfile || of.permissions) runtimes[name] = of;
+            const { permissions, ...rest } = others[name];
+            const of: ISandboxRuntimeSettings = { ...rest };
+            if (cleanPermissions(permissions)) of.permissions = permissions;
+            if (resourcesOf(name)) of.resources = resourcesOf(name);
+            if (of.version || of.dockerfile || of.permissions || of.resources) runtimes[name] = of;
         }
         if (Object.keys(runtimes).length) payload.runtimes = runtimes;
         return payload;
@@ -1178,10 +1261,16 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
         return payload;
     }
 
-    /** A part of what the Save saves, as a text : the environments of the languages, the Edge Functions, or the sandboxes
-     * on the servers. */
+    /** A part of what the Save saves, as a text : the environments of the languages, the Edge Functions, what a sandbox may
+     * take, or the sandboxes on the servers. */
     private snapshotOf(part: TSavedPart): string {
         if (part === 'functions') return JSON.stringify(this.functionsPayload());
+        if (part === 'resources') {
+            // (0 is no limit for every runtime : the same as nothing said.)
+            const every = Object.entries(cleanResources(this.resources) || {}).filter(([, value]) => value !== 0);
+            const own = Object.keys(this.ownResources).sort().map(name => [name, cleanResources(this.ownResources[name])]).filter(([, of]) => !!of);
+            return JSON.stringify({ every, own });
+        }
         if (part === 'sandboxes') {
             return JSON.stringify({
                 count: this.capacity.sandboxCount || 0,
@@ -1203,19 +1292,20 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
 
     async save() {
         this.syncDockerfile();
-        const refused = this.capacityRefusal();
+        const refused = this.capacityRefusal() || this.resourcesRefusal();
         if (refused) {
             this.notificationS.showError(refused);
             return;
         }
         const environments = {};
-        for (const family of this.catalog.families) environments[family.family] = this.payloadOf(family.family);
+        for (const family of this.catalog.families) environments[family.family] = this.payloadOf(family.family, true);
         // Only what this page owns : the other settings of the account stay as they are.
         const body = {
             'settings.sandbox.sandboxCount': this.capacity.sandboxCount || 0,
             'settings.sandbox.removeSandboxInactiveSinceMinutes': this.capacity.idleMinutes ?? null,
             'settings.sandbox.servers': this.serversPayload(),
             'settings.sandbox.automaticSandboxRestartInSeconds': this.autoRestartSeconds || null,
+            'settings.sandbox.resources': cleanResources(this.resources) || {},
             'settings.sandbox.environments': environments,
             // An account without Edge Functions is left without settings for them.
             ...(this.hasFunctions ? { 'settings.sandbox.edgeFunctions': this.functionsPayload() } : {}),

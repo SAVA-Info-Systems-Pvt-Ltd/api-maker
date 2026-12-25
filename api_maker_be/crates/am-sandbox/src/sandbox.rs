@@ -347,9 +347,26 @@ impl Sandbox {
         tokio::spawn(async move { link.hang_up_when_idle().await });
     }
 
-    /// Whether a pipe of this sandbox is gone : the sandbox is not used any more then.
+    /// Whether every pipe of this sandbox is gone : the sandbox is not used any more then. One which lost a runner goes on
+    /// with the others : the pipe of the one which ended is forgotten.
     pub async fn is_broken(&self) -> bool {
-        self.links.lock().await.values().flatten().any(|link| link.is_gone())
+        let mut links = self.links.lock().await;
+        let had_some = links.values().any(|of_runtime| !of_runtime.is_empty());
+        for of_runtime in links.values_mut() {
+            of_runtime.retain(|link| !link.is_gone());
+        }
+        had_some && links.values().all(Vec::is_empty)
+    }
+
+    /// Whether another runner of this sandbox than `link` is there and takes runs.
+    pub async fn has_another(&self, link: &Arc<Link>) -> bool {
+        let links = self.links.lock().await;
+        links.values().flatten().any(|other| !Arc::ptr_eq(other, link) && !other.is_gone() && !other.is_held())
+    }
+
+    /// What the sandbox takes of its machine, and what became of its runners, as its launcher says it.
+    pub async fn usage(&self) -> Option<crate::usage::Usage> {
+        self.through_agent().usage().await
     }
 
     /// The runs which are not over, of all the runners of this sandbox : the ones set aside too.

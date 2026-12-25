@@ -65,6 +65,21 @@ const HOOK = `
     module.exports = main;
 `;
 
+/** TypeScript which keeps as many MB at a time as it is asked (`mb`), and says the most its sandbox may take, in MB. */
+const KEEPS = `
+    import * as T from 'types';
+    async function main(g: T.IAMGlobal) {
+        const fs = require('fs');
+        const read = (path: string) => { try { return fs.readFileSync(path, 'utf8').trim(); } catch (e) { return ''; } };
+        const kept: number[][] = [];
+        for (let i = 0; i < (g.req.body.mb || 0); i++) kept.push(new Array(131072).fill(i + 0.5));
+        // The control group of its container : its second version, else the first one.
+        const most = read('/sys/fs/cgroup/memory.max') || read('/sys/fs/cgroup/memory/memory.limit_in_bytes');
+        return { kept: kept.length, sandboxMb: Number(most) / 1048576, runnerMb: Number(process.env.AM_RUNNER_MEMORY_MB || 0) };
+    }
+    module.exports = main;
+`;
+
 class Body11 {
     /** A custom API in TypeScript with these separate sandbox settings (`separate`, TypeScript) and more settings. */
     api(name: string, separate: string, more: string = '') {
@@ -74,6 +89,11 @@ class Body11 {
             functionCode: PROBE,
             codeLanguage: 'typescript',
         };
+    }
+
+    /** A custom API with these separate sandbox settings whose code keeps as much memory as its body asks. */
+    keeps(name: string, separate: string) {
+        return { ...this.api(name, separate), functionCode: KEEPS };
     }
 
     /** The custom API on Bun of the group `sep_reports` : its version of Bun, a package, a sandbox count, its Dockerfile. */

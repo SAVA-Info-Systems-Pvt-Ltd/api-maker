@@ -21,8 +21,11 @@ use tokio::sync::Notify;
 use crate::environment::Environment;
 use crate::host::{Host, Start};
 use crate::native::{self, Native};
+use crate::resources::{OutOfMemory, Resources};
 use crate::runtime::Runtimes;
 use crate::sandbox::Sandbox;
+use crate::through::ThroughAgent;
+use crate::usage::Usage;
 use crate::{Calls, Error, Job, Link, Ran, There};
 
 /// Where a piece of code runs.
@@ -56,7 +59,8 @@ pub struct Config {
     /// A sandbox nothing used for this long is removed, unless its account says otherwise ([`Sandboxes::sweep_with`]);
     /// so is a runner of this machine of a set of packages. [`Duration::MAX`] : never.
     pub idle: Duration,
-    /// The most runners of a runtime a sandbox has. While all of them are busy, one more starts. At least one.
+    /// The most runners of a runtime a sandbox has, when neither its account nor its limits say another number
+    /// ([`Resources::most_runners`]) : the cores of the machine. While all of them are busy, one more starts. At least one.
     pub runners: usize,
     /// Who takes what the code in the sandboxes prints.
     pub output: Option<Arc<dyn Output>>,
@@ -228,6 +232,11 @@ pub struct Fresh {
     link: Arc<crate::Link>,
     port: u16,
     runner: usize,
+    /// The key of the environment of its sandbox ([`Environment::key`]).
+    environment: String,
+    /// What its sandbox may take, and its launcher : who says why the runner ended, when it does.
+    resources: Resources,
+    launcher: ThroughAgent,
     /// The sandbox, and its pool, of a runner which takes runs already : a runner whose code did not end in time is set
     /// aside there ([`Sandboxes::run_in`]). `None` for a runner which just started.
     pool: Option<(String, Arc<Entry>)>,
@@ -252,13 +261,39 @@ impl Fresh {
         &self.link.hello().runtime
     }
 
+    /// The key of the environment of its sandbox ([`Environment::key`]) : `node`, `group:reports`.
+    #[must_use]
+    pub fn environment(&self) -> &str {
+        &self.environment
+    }
+
     /// Runs code in this runner.
     ///
     /// # Errors
     ///
     /// What [`crate::Link::run`] gives.
     pub async fn run(&self, job: &Job, calls: Arc<dyn Calls>, patience: Duration) -> Result<Ran, Error> {
-        self.link.run(job, calls, Some(patience)).await
+        match self.link.run(job, calls, Some(patience)).await {
+            Err(error) => Err(said_why(error, &self.link, &self.launcher, &self.resources).await),
+            ran => ran,
+        }
+    }
+}
+
+/// The error of a run whose runner ended ([`Error::Gone`]) with the reason, when it was memory : the launcher of its sandbox
+/// knows it ([`Usage::ended`]). Any other error is what it is.
+async fn said_why(error: Error, link: &Link, launcher: &ThroughAgent, resources: &Resources) -> Error {
+    let Some(pid) = link.hello().pid.filter(|_| matches!(error, Error::Gone) && !link.is_hung_up()) else {
+        return error;
+    };
+    let Some(usage) = launcher.usage().await else { return error };
+    let Some(ended) = usage.ended(pid) else { return error };
+    match OutOfMemory::of(&ended.why, &ended.said, resources) {
+        Some(why) => Error::OutOfMemory(why),
+        None => {
+            tracing::warn!(runtime = %link.hello().runtime, how = %ended.how, said = %ended.said, "a runner ended while it ran code");
+            error
+        }
     }
 }
 
@@ -354,6 +389,10 @@ struct Entry {
     guests: Option<Arc<crate::house::Guests>>,
     /// The most a house may take of its machine.
     limits: crate::house::Limits,
+    /// What a sandbox which runs code may take of its machine : what its environment said when it started.
+    resources: Resources,
+    /// The time of processors it had used when it was last looked at, and when that was ([`Sandboxes::snapshot`]).
+    looked_at: parking_lot::Mutex<Option<(Instant, Duration)>>,
     created: Instant,
     /// When it started, by the clock of this machine : what the servers of an installation compare to find the oldest
     /// sandboxes of an account ([`Sandboxes::taking_runs`]).
@@ -377,9 +416,13 @@ impl Entry {
     }
 }
 
-/// The most the sandboxes of an account may take of their machine : a house has limits, the others none.
+/// The most the sandboxes of an account may take of their machine : a house has limits of its own, the others the ones of
+/// their environment.
 fn limits_of(account: &Account) -> crate::house::Limits {
-    account.environment.house.as_ref().map(|plan| plan.limits).unwrap_or_default()
+    match &account.environment.house {
+        Some(plan) => plan.limits,
+        None => account.environment.resources.limits(),
+    }
 }
 
 /// How long a house which gave its place to another one waits for its last guest, at the most.
@@ -437,9 +480,11 @@ fn taking(pool: &Pool) -> Vec<Taking> {
         .collect()
 }
 
-/// Whether a sandbox took runs for as long as its account says ([`Account::restart`]) : a new one takes its place.
-fn is_expired(entry: &Entry, restart: Option<Duration>) -> bool {
-    restart.is_some_and(|after| entry.created.elapsed() >= after)
+/// Whether a new sandbox takes the place of this one : it took runs for as long as its account says ([`Account::restart`]),
+/// or its account gives its sandboxes other resources since it started. (A house follows its limits itself.)
+fn is_expired(entry: &Entry, account: &Account) -> bool {
+    account.restart.is_some_and(|after| entry.created.elapsed() >= after)
+        || (entry.guests.is_none() && entry.resources != account.environment.resources)
 }
 
 #[derive(Default)]
@@ -472,8 +517,14 @@ impl Drop for Starts {
     }
 }
 
+/// How far two looks at a sandbox are apart for the processors it takes to be the ones it takes now : nearer they say
+/// little, and what it took an hour ago is no news.
+const LOOKS: std::ops::Range<Duration> = Duration::from_millis(200)..Duration::from_secs(60);
+/// How long the second look waits, when there was no first one in that time.
+const LOOK_AGAIN: Duration = Duration::from_millis(250);
+
 /// A sandbox as the admin panel shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SandboxInfo {
     /// The account.
     pub account: String,
@@ -495,6 +546,12 @@ pub struct SandboxInfo {
     pub age: Duration,
     /// How long nothing used it.
     pub idle: Duration,
+    /// What it may take of its machine since it started.
+    pub resources: Resources,
+    /// What it takes, as its launcher says it. `None` for one which did not say it in time.
+    pub usage: Option<Usage>,
+    /// How many processors it takes now : `1.5` is one and a half.
+    pub processors: Option<f64>,
 }
 
 /// The runners and the sandboxes of a backend.
@@ -714,10 +771,17 @@ impl Sandboxes {
         &self.config.host
     }
 
-    /// The most runners of a runtime one sandbox opens while all of its runners are busy ([`Config::runners`]).
+    /// The most runners of a runtime one sandbox opens while all of its runners are busy, when nothing holds the sandbox
+    /// ([`Config::runners`]).
     #[must_use]
     pub fn most_runners(&self) -> usize {
         self.config.runners.max(1)
+    }
+
+    /// The most runners a sandbox of an environment opens on this machine ([`Resources::most_runners`]).
+    #[must_use]
+    pub fn most_runners_of(&self, environment: &Environment) -> usize {
+        environment.resources.most_runners(environment.runtime.needs(), self.most_runners())
     }
 
     /// Removes the sandboxes an earlier process of this server left behind (`stopAllContainersOfInitial`).
@@ -842,12 +906,17 @@ impl Sandboxes {
                 Err(Error::Aside) if attempt == 1 => {}
                 Err(Error::Aside) => return Err(Error::Gone),
                 Err(error) => {
+                    let error = said_why(error, &link, &entry.sandbox.through_agent(), &entry.resources).await;
                     match &error {
                         // Code which did not end holds its runner : the runner takes no more runs, and ends once the
                         // other runs on it are over. Its sandbox does, when it was the last runner of the sandbox.
                         Error::TimedOut(_) => self.held(&key, &entry, &link).await,
                         // The runner was let go : its sandbox goes on.
                         Error::Gone if link.is_hung_up() => {}
+                        // The runner ended, with the runs on it : the other runners of its sandbox go on with theirs.
+                        Error::Gone | Error::OutOfMemory(_) if entry.sandbox.has_another(&link).await => {
+                            tracing::warn!(admin = %account.id, port = entry.sandbox.port, %error, "a runner of a sandbox ended : the others go on");
+                        }
                         _ => {
                             tracing::warn!(admin = %account.id, port = entry.sandbox.port, %error, "a sandbox is removed");
                             self.retire(&key, &entry).await;
@@ -921,7 +990,7 @@ impl Sandboxes {
         // A runner which is free takes the run. While none is, one more starts in the background, up to the most
         // a sandbox has : the run goes to the runner with the fewest runs meanwhile. A run which asked for one of
         // the oldest sandboxes meets the oldest runner, as every run of its request does.
-        let most = if account.among_oldest.is_some() { 1 } else { self.config.runners.max(1) };
+        let most = if account.among_oldest.is_some() { 1 } else { self.most_runners_of(&account.environment) };
         let (picked, grow) = entry.sandbox.pick(runtime.name(), most).await;
         if let Some(link) = picked {
             if grow {
@@ -961,8 +1030,16 @@ impl Sandboxes {
             Ok(link) => {
                 let link = Arc::new(link);
                 if let Some(starting) = self.starting.get() {
-                    let (port, runner) = (entry.sandbox.port, entry.sandbox.number_runner());
-                    starting.started(account, &Fresh { link: Arc::clone(&link), port, runner, pool: None }).await;
+                    let fresh = Fresh {
+                        link: Arc::clone(&link),
+                        port: entry.sandbox.port,
+                        runner: entry.sandbox.number_runner(),
+                        environment: account.environment.key.clone(),
+                        resources: entry.resources,
+                        launcher: entry.sandbox.through_agent(),
+                        pool: None,
+                    };
+                    starting.started(account, &fresh).await;
                 }
                 entry.sandbox.add(runtime, link).await;
                 tracing::debug!(admin = %account.id, port = entry.sandbox.port, runtime, "one more runner in a sandbox");
@@ -975,7 +1052,7 @@ impl Sandboxes {
 
     /// The runners of a sandbox of an account on this machine, each to be given one run : what runs in every runner (a
     /// scheduler which runs in each runner of every server). The oldest sandbox of the environment of the account, started
-    /// when there is none, with its runners opened up to the most a sandbox has ([`Config::runners`]) : what runs in a
+    /// when there is none, with its runners opened up to the most it has ([`Sandboxes::most_runners_of`]) : what runs in a
     /// runner when it started runs in each new one first ([`Starting`]). A runner which could not be opened is left out.
     /// The runners are numbered from 1, the oldest first. Runs go to them with [`Sandboxes::run_in`].
     ///
@@ -991,7 +1068,7 @@ impl Sandboxes {
         let oldest = Account { among_oldest: Some(1), ..account.clone() };
         let (entry, _, _) = self.in_use(&oldest).await?;
         let runtime = account.environment.runtime.name();
-        let most = self.config.runners.max(1);
+        let most = self.most_runners_of(&account.environment);
         let missing = entry.sandbox.reserve_runners(runtime, most).await;
         futures_util::future::join_all((0..missing).map(|_| self.one_more_runner(&entry, &oldest))).await;
         let pool = oldest.pool_key();
@@ -1004,6 +1081,9 @@ impl Sandboxes {
                 link,
                 port: entry.sandbox.port,
                 runner: at + 1,
+                environment: account.environment.key.clone(),
+                resources: entry.resources,
+                launcher: entry.sandbox.through_agent(),
                 pool: Some((pool.clone(), Arc::clone(&entry))),
             })
             .collect())
@@ -1023,7 +1103,7 @@ impl Sandboxes {
         calls: Arc<dyn Calls>,
         patience: Duration,
     ) -> Result<(Ran, RanBy), Error> {
-        let ran = runner.link.run(job, calls, Some(patience)).await;
+        let ran = runner.run(job, calls, patience).await;
         if let Some((pool, entry)) = &runner.pool {
             *entry.used.lock() = Instant::now();
             let held = match &ran {
@@ -1188,8 +1268,6 @@ impl Sandboxes {
         // The image the account asks for now : its environment may have changed since its sandboxes started.
         let image = self.image_of(account).await?;
         let mut waited = false;
-        // How long a sandbox takes runs before a new one takes its place.
-        let restart = account.restart;
         loop {
             // Asked for before the sandboxes are looked at : what changes meanwhile is not missed.
             let waiting = pool.changed.notified();
@@ -1199,7 +1277,8 @@ impl Sandboxes {
             // more, or less, of the machine than the account says now : it goes with its last guest.
             let outdated: Vec<Arc<Entry>> = {
                 let entries = pool.entries.lock();
-                let is_other = |entry: &Entry| entry.image != image || entry.limits != limits_of(account);
+                let is_house = account.environment.house.is_some();
+                let is_other = |entry: &Entry| entry.image != image || (is_house && entry.limits != limits_of(account));
                 let old = |entry: &&Arc<Entry>| is_other(entry) && !entry.retired.load(Ordering::Acquire);
                 entries.iter().filter(old).cloned().collect()
             };
@@ -1208,7 +1287,8 @@ impl Sandboxes {
                 tracing::info!(admin = %account.id, port = entry.sandbox.port, "a sandbox {why} is removed");
                 self.retire(&key, &entry).await;
             }
-            // A sandbox which took runs for as long as the account says gives its place to a new one, without a run
+            // A sandbox which took runs for as long as the account says, or which may take more or less of its machine
+            // than the account says now, gives its place to a new one, without a run
             // failing for it : while every sandbox there is that old, one new one starts in the background and the old
             // ones still take the runs ; once a new one is there, the old ones take no more and go when their runs are
             // over.
@@ -1217,7 +1297,7 @@ impl Sandboxes {
                 let live: Vec<&Arc<Entry>> =
                     entries.iter().filter(|entry| !entry.retired.load(Ordering::Acquire)).collect();
                 let expired: Vec<Arc<Entry>> =
-                    live.iter().filter(|entry| is_expired(entry, restart)).map(|entry| Arc::clone(entry)).collect();
+                    live.iter().filter(|entry| is_expired(entry, account)).map(|entry| Arc::clone(entry)).collect();
                 let fresh = live.len() - expired.len();
                 (expired, fresh)
             };
@@ -1311,8 +1391,15 @@ impl Sandboxes {
             match sandbox.link(runtime.as_ref(), self.config.start_patience, self.printed_of(account)).await {
                 Ok(link) => {
                     self.note_runtime(runtime.name(), &link.hello().runtime);
-                    let runner = sandbox.number_runner();
-                    let fresh = Fresh { link, port: sandbox.port, runner, pool: None };
+                    let fresh = Fresh {
+                        link,
+                        port: sandbox.port,
+                        runner: sandbox.number_runner(),
+                        environment: account.environment.key.clone(),
+                        resources: account.environment.resources,
+                        launcher: sandbox.through_agent(),
+                        pool: None,
+                    };
                     starting.started(account, &fresh).await;
                 }
                 Err(error) => {
@@ -1331,6 +1418,8 @@ impl Sandboxes {
                 image,
                 guests: is_house.then(Arc::default),
                 limits: limits_of(account),
+                resources: account.environment.resources,
+                looked_at: parking_lot::Mutex::default(),
                 created: now,
                 born: std::time::SystemTime::now(),
                 used: Arc::new(parking_lot::Mutex::new(now)),
@@ -1356,14 +1445,18 @@ impl Sandboxes {
         let (sandbox, start) = loop {
             // The name says which port the sandbox answers on (`AM____<server>____user____<port>____<account>`).
             let port = crate::docker::free_port().map_err(|error| Error::Sandbox(format!("no free port : {error}")))?;
-            let env = self.config.env.clone();
+            // The runners are told what they may take. (The programs of a house are told by who starts them.)
+            let env = match &account.environment.house {
+                Some(_) => self.config.env.clone(),
+                None => account.environment.resources.told(account.environment.runtime.as_ref(), &self.config.env),
+            };
             // A house has what its programs keep, and nothing of this machine.
-            let (binds, limits) = match &account.environment.house {
+            let binds = match &account.environment.house {
                 Some(plan) => {
                     let volume = plan.volume.iter().filter(|_| !self.config.host.sees_this_machine());
-                    (volume.map(|(volume, inside)| format!("{volume}:{inside}")).collect(), plan.limits)
+                    volume.map(|(volume, inside)| format!("{volume}:{inside}")).collect()
                 }
-                None => (self.config.binds.clone(), crate::house::Limits::default()),
+                None => self.config.binds.clone(),
             };
             let start = Start {
                 name: format!("{}{port}____{}", self.config.container_prefix, account.id),
@@ -1373,7 +1466,7 @@ impl Sandboxes {
                 port: Some(port),
                 patience: self.config.start_patience,
                 token: uuid::Uuid::new_v4().simple().to_string(),
-                limits,
+                limits: limits_of(account),
             };
             attempts += 1;
             match Sandbox::start(&self.config.host, &start).await {
@@ -1611,32 +1704,69 @@ impl Sandboxes {
         pool.map(|pool| taking(&pool)).unwrap_or_default()
     }
 
+    /// What each of these sandboxes takes, and the processors it takes now : what it used since it was last looked at. One
+    /// nobody looked at lately is looked at twice.
+    async fn taken(entries: &[Arc<Entry>]) -> Vec<(Option<Usage>, Option<f64>)> {
+        let look = async || {
+            futures_util::future::join_all(entries.iter().map(|entry| async move {
+                let usage = entry.sandbox.usage().await;
+                let used = usage.as_ref().and_then(|usage| usage.processors);
+                let before = match used {
+                    Some(used) => entry.looked_at.lock().replace((Instant::now(), used)),
+                    None => None,
+                };
+                let taken = before.zip(used).and_then(|((when, before), used)| {
+                    let apart = when.elapsed();
+                    LOOKS.contains(&apart).then(|| used.saturating_sub(before).as_secs_f64() / apart.as_secs_f64())
+                });
+                (usage, taken)
+            }))
+            .await
+        };
+        let first = look().await;
+        if first.iter().all(|(usage, taken)| usage.is_none() || taken.is_some()) {
+            return first;
+        }
+        tokio::time::sleep(LOOK_AGAIN).await;
+        let second = look().await;
+        first.into_iter().zip(second).map(|(first, second)| if first.1.is_some() { first } else { second }).collect()
+    }
+
     /// The sandboxes of an account (of every account without one), as the admin panel shows them.
     pub async fn snapshot(&self, admin: Option<&str>) -> Vec<SandboxInfo> {
         let pools: Vec<(String, Arc<Pool>)> =
             self.pools.lock().iter().map(|(key, pool)| (key.clone(), Arc::clone(pool))).collect();
-        let mut found = Vec::new();
-        for (key, pool) in pools {
+        let (mut names, mut entries) = (Vec::new(), Vec::new());
+        for (key, pool) in &pools {
             let (account, environment) = key.split_once('|').unwrap_or((key.as_str(), ""));
             if admin.is_some_and(|admin| admin != account) {
                 continue;
             }
-            let entries: Vec<Arc<Entry>> = pool.entries.lock().clone();
-            for entry in entries {
-                found.push(SandboxInfo {
-                    account: account.to_owned(),
-                    environment: environment.to_owned(),
-                    name: entry.sandbox.name.clone(),
-                    port: entry.sandbox.port,
-                    image: entry.image.clone(),
-                    // (Each program of the backend a house has is a process of its own, as a runner is.)
-                    runners: entry.sandbox.runners().await + entry.guests(),
-                    opening: entry.sandbox.opening(),
-                    running: entry.sandbox.running().await,
-                    age: entry.created.elapsed(),
-                    idle: entry.used.lock().elapsed(),
-                });
+            for entry in pool.entries.lock().iter() {
+                names.push((account, environment));
+                entries.push(Arc::clone(entry));
             }
+        }
+        // (All of them at once : a sandbox which is slow to answer holds up no other one.)
+        let taken = Self::taken(&entries).await;
+        let mut found = Vec::with_capacity(entries.len());
+        for (((account, environment), entry), (usage, processors)) in names.into_iter().zip(entries).zip(taken) {
+            found.push(SandboxInfo {
+                account: account.to_owned(),
+                environment: environment.to_owned(),
+                name: entry.sandbox.name.clone(),
+                port: entry.sandbox.port,
+                image: entry.image.clone(),
+                // (Each program of the backend a house has is a process of its own, as a runner is.)
+                runners: entry.sandbox.runners().await + entry.guests(),
+                opening: entry.sandbox.opening(),
+                running: entry.sandbox.running().await,
+                age: entry.created.elapsed(),
+                idle: entry.used.lock().elapsed(),
+                resources: entry.resources,
+                usage,
+                processors,
+            });
         }
         found.sort_by(|left, right| {
             (&left.account, &left.environment, left.port).cmp(&(&right.account, &right.environment, right.port))

@@ -759,6 +759,9 @@ async fn run_pieces(
         // the job again with them : that very runner, which has them from then on.
         let for_runner = || classes.for_runner();
         let ran = app.sandboxes.run_with_classes(place, &account, &job, &for_runner, sys, patience).await;
+        if let Err(SandboxError::OutOfMemory(why)) = &ran {
+            crate::sandbox_resources::ran_out(app, &account.id, &account.environment.key, why);
+        }
         // A sandbox this run started is told to the other servers at once : their runs meet it from then on.
         if asked_oldest.is_some() && handed.is_none() {
             crate::oldest::ran_here(app, &account);
@@ -988,6 +991,9 @@ pub async fn run_in_fresh(
     }
     if app.console.has_waiting(&admin) {
         app.console.flush(app, &admin).await;
+    }
+    if let Err(SandboxError::OutOfMemory(why)) = &ran {
+        crate::sandbox_resources::ran_out(app, &admin, sandbox.environment(), why);
     }
     let ran = ran.map_err(|error| could_not_run(&error, timeout_ms))?;
     exchange.req.extend(ran.req);
@@ -1827,6 +1833,14 @@ mod tests {
         assert_eq!(exception.fields.get_i32("code").ok(), Some(500));
         let Thrown::Exception(exception) = could_not_run(&SandboxError::Gone, 13_000) else { panic!("an exception") };
         assert_eq!(exception.message, "The sandbox stopped before the API responded.");
+        // Code which needed more memory than it may take : the limit it met, and where a person gives it more.
+        let full = SandboxError::OutOfMemory(am_sandbox::OutOfMemory::Sandbox(Some(512)));
+        let Thrown::Exception(exception) = could_not_run(&full, 13_000) else { panic!("an exception") };
+        assert_eq!(
+            exception.message,
+            "The code ran out of memory : its sandbox may take 512 MB. Give it more in Sandbox Settings, on the tab Resources, or keep less in memory at a time."
+        );
+        assert_eq!(exception.fields.get_i32("code").ok(), Some(500));
     }
 
     /// Whether a program is installed on this machine.
