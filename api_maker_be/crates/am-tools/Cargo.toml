@@ -29,7 +29,7 @@ am-code = { workspace = true }
 # The encoders of images.
 am-images = { workspace = true, features = ["codec"] }
 # The version am-tsc and am-jslib run their engines with.
-rquickjs = { version = "=0.14.0", default-features = false }
+rquickjs = { version = "=0.15.0", default-features = false }
 brotli = { workspace = true }
 mimalloc = { workspace = true }
 parking_lot = { workspace = true }

@@ -227,11 +227,21 @@ fn settle(library: &Loaded, function: &str, arguments: &str) -> Result<String, S
     })?;
     loop {
         while library.runtime.is_job_pending() {
-            run_job(&library.context);
-            // What the job ran was stopped : the time of the call is over.
+            // Until none waits, or one failed : through the context, which takes what it threw off itself.
+            let stopped = library.context.with(|context| {
+                let error = context.drain_jobs().err()?.into_value(&context).ok()?;
+                let of_the_engine =
+                    error.as_object()?.get::<_, String>("name").is_ok_and(|name| name == "InternalError");
+                of_the_engine.then(|| error.as_exception().and_then(rquickjs::Exception::message).unwrap_or_default())
+            });
+            // What a job ran was stopped : the time of the call is over.
             let late = (*library.deadline.lock()).is_some_and(|deadline| Instant::now() > deadline);
             if late {
                 return Err(format!("{STOPPED}a job of the call did not end in its time"));
+            }
+            // The engine stopped the job itself (its memory is used up) : its promise waits for ever.
+            if let Some(why) = stopped {
+                return Err(why);
             }
         }
         let (result, ran) = library.context.with(|context| -> Result<(String, u32), String> {
@@ -263,12 +273,6 @@ fn as_v8_words(message: &str) -> String {
         return format!("Cannot read properties of {of} (reading '{property}')");
     }
     message.to_owned()
-}
-
-/// Runs the next job of the promises of a context, when one waits : whether one ran. Through the context, never through
-/// the runtime (`am_jslib::host::run_job` says why).
-fn run_job(context: &Context) -> bool {
-    context.with(|context| context.execute_pending_job())
 }
 
 /// The message of what JavaScript threw.

@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use rquickjs::{Context, Ctx, Function};
+use rquickjs::{Ctx, Function, Value};
 
 /// What the code finds (see the file).
 static HOST: &str = include_str!("../assets/host.js");
@@ -24,27 +24,35 @@ pub struct Host {
     pub print: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
-/// Runs the next job of the promises of a context, when one waits : whether one ran.
+/// Runs the jobs of the promises of a context, until none waits or one failed : who runs jobs asks again while some
+/// wait. What the engine stopped a job with, when it did.
 ///
-/// Through the context, never through the runtime. `Runtime::execute_pending_job` of rquickjs 0.10 handed back the
-/// context of a job which failed as one more owner of it, without having taken a reference for it : when that owner
-/// was dropped the context was let go once too often, and QuickJS stopped the whole process at its next collection
-/// (`gc_decref_child`). rquickjs takes the reference since 0.12 ; the way through the context stays, as it also
-/// takes what a failed job threw off the context, where the next reader would have met it. A job fails when what it
-/// runs is stopped because its time is over : who runs jobs looks at that itself, after each job.
-pub(crate) fn run_job(context: &Context) -> bool {
-    context.with(|context| context.execute_pending_job())
+/// A job fails when what it runs is stopped because its time is over (jobs which make jobs for ever are stopped the
+/// same way : the engine asks whether the time is over inside each of them). So who runs jobs looks at that itself
+/// each time this comes back. What a failed job threw is taken off the context, where the next reader would have met
+/// it. `Some` : the engine stopped the job itself ([`of_the_engine`]), and what the job ran for never settles.
+pub(crate) fn stopped_job<'js>(context: &Ctx<'js>) -> Option<Value<'js>> {
+    context.drain_jobs().err()?.into_value(context).ok().filter(of_the_engine)
+}
+
+/// Whether an error is one of the engine itself (`InternalError` : its memory is used up, it was told to stop), which no
+/// code catches since QuickJS of 2026-11 : neither a `catch`, nor the promise the code ran for. (Any other error a job
+/// fails with is the code's own, of a `queueMicrotask` : nothing waits for it.)
+pub(crate) fn of_the_engine(error: &Value<'_>) -> bool {
+    error.as_object().is_some_and(|error| error.get::<_, String>("name").is_ok_and(|name| name == "InternalError"))
 }
 
 /// The message of what JavaScript threw.
 pub(crate) fn thrown(context: &Ctx<'_>, error: rquickjs::Error) -> String {
     match error {
-        rquickjs::Error::Exception => {
-            let caught = context.catch();
-            caught.as_exception().and_then(rquickjs::Exception::message).unwrap_or_else(|| format!("{caught:?}"))
-        }
+        rquickjs::Error::Exception => message_of(&context.catch()),
         other => other.to_string(),
     }
+}
+
+/// What an error of JavaScript says.
+fn message_of(error: &Value<'_>) -> String {
+    error.as_exception().and_then(rquickjs::Exception::message).unwrap_or_else(|| format!("{error:?}"))
 }
 
 /// Random bytes as hexadecimal digits. None when the system gives none.

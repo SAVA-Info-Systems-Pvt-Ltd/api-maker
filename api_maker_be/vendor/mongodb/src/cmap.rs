@@ -135,20 +135,19 @@ impl ConnectionPool {
     /// Checks out a connection from the pool. This method will yield until this thread is at the
     /// front of the wait queue, and then will block again if no available connections are in the
     /// pool and the total number of connections is not less than the max pool size.
-    pub(crate) async fn check_out(&self) -> Result<PooledConnection> {
+    pub(crate) async fn check_out(&self) -> Result<Box<PooledConnection>> {
         let time_started = Instant::now();
         self.event_emitter.emit_event(|| {
-            ConnectionCheckoutStartedEvent {
+            CmapEvent::ConnectionCheckoutStarted(ConnectionCheckoutStartedEvent {
                 address: self.address.clone(),
-            }
-            .into()
+            })
         });
 
         let response = self.connection_requester.request().await;
 
         let conn = match response {
-            ConnectionRequestResult::Pooled(c) => Ok(*c),
-            ConnectionRequestResult::Establishing(task) => task.await,
+            ConnectionRequestResult::Pooled(c) => Ok(c),
+            ConnectionRequestResult::Establishing(task) => task.await.map(Box::new),
             ConnectionRequestResult::PoolCleared(e) => {
                 Err(Error::pool_cleared_error(&self.address, &e))
             }
@@ -159,20 +158,20 @@ impl ConnectionPool {
 
         match conn {
             Ok(ref conn) => {
-                self.event_emitter
-                    .emit_event(|| conn.checked_out_event(time_started).into());
+                self.event_emitter.emit_event(|| {
+                    CmapEvent::ConnectionCheckedOut(conn.checked_out_event(time_started))
+                });
             }
 
             Err(ref _err) => {
                 self.event_emitter.emit_event(|| {
-                    ConnectionCheckoutFailedEvent {
+                    CmapEvent::ConnectionCheckoutFailed(ConnectionCheckoutFailedEvent {
                         address: self.address.clone(),
                         reason: ConnectionCheckoutFailedReason::ConnectionError,
                         #[cfg(feature = "tracing-unstable")]
                         error: Some(_err.clone()),
                         duration: Instant::now() - time_started,
-                    }
-                    .into()
+                    })
                 });
             }
         }

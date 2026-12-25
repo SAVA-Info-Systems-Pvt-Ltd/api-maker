@@ -1,0 +1,23 @@
+[package]
+name = "am-packed"
+description = "Files of the sources which are a part of a program, packed : they take a sixth of their place in it, and are unpacked when they are asked for."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+# Unpacks in the program (its other half, the encoder, is linked by nothing which only unpacks), and packs in the build
+# script of a crate.
+brotli = { workspace = true }
+
+[features]
+# `am_packed::build` : what the build script of a crate packs its files with.
+build = []
+
+[lints]
+workspace = true

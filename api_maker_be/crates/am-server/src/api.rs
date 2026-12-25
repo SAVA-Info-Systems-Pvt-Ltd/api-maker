@@ -212,8 +212,14 @@ pub fn parse_query(query: &str) -> Document {
 pub fn headers_of(headers: &HeaderMap) -> Document {
     let mut out = Document::new();
     for name in headers.keys() {
-        let values: Vec<String> =
-            headers.get_all(name).iter().map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()).collect();
+        let mut sent = headers.get_all(name).iter().map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
+        let first = sent.next().unwrap_or_default();
+        // Nearly every header is sent once : there is nothing to join.
+        let Some(second) = sent.next() else {
+            out.insert(name.as_str(), first);
+            continue;
+        };
+        let values: Vec<String> = [first, second].into_iter().chain(sent).collect();
         // Node keeps the first of the headers which can only be sent once, and joins cookies with `; `.
         let joined = match name.as_str() {
             "cookie" => values.join("; "),
@@ -602,6 +608,27 @@ mod tests {
         );
         assert_eq!(refused(&HeaderMap::new(), b"a=1"), Some((500, "FST_ERR_CTP_INVALID_MEDIA_TYPE".to_owned())));
         assert_eq!(refused(&with("application/xml"), b""), Some((500, "FST_ERR_CTP_INVALID_MEDIA_TYPE".to_owned())));
+    }
+
+    #[test]
+    fn a_header_sent_more_than_once_is_joined_the_way_node_does_it() {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("host", "one"),
+            ("cookie", "a=1"),
+            ("x-once", ""),
+            ("host", "two"),
+            ("cookie", "b=2"),
+            ("cookie", "c=3"),
+            ("x-list", "1"),
+            ("x-list", "2"),
+            ("x-list", "3"),
+        ] {
+            headers.append(name, HeaderValue::from_static(value));
+        }
+        headers.insert("x-bytes", HeaderValue::from_bytes(b"a\xffb").expect("a value"));
+        let expected = doc! { "host": "one", "cookie": "a=1; b=2; c=3", "x-once": "", "x-list": "1, 2, 3", "x-bytes": "a\u{fffd}b" };
+        assert_eq!(headers_of(&headers), expected);
     }
 
     #[test]

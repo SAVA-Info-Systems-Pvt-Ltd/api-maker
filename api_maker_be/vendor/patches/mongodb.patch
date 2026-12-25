@@ -1,6 +1,6 @@
-# mongodb 3.9.1 : what vendor/mongodb changes of the crate as it was published.
+# mongodb 3.10.2 : what vendor/mongodb changes of the crate as it was published.
 # Made by scripts/dev/vendored-drivers.sh write ; applied to the published sources with
-#   patch -p1 -d mongodb-3.9.1 < vendor/patches/mongodb.patch
+#   patch -p1 -d mongodb-3.10.2 < vendor/patches/mongodb.patch
 #
 # Left out of the copy :
 # Added to the copy :
@@ -8,8 +8,73 @@
 diff -ru a/src/client/executor.rs b/src/client/executor.rs
 --- a/src/client/executor.rs
 +++ b/src/client/executor.rs
-@@ -1092,11 +1092,25 @@
-         session: &mut Option<&mut ClientSession>,
+@@ -94,7 +94,7 @@
+ /// Details regarding the execution of an operation.
+ pub(crate) struct ExecutionDetails<T: Operation> {
+     pub(crate) output: T::O,
+-    pub(crate) connection: PooledConnection,
++    pub(crate) connection: Box<PooledConnection>,
+ }
+ 
+ /// The session used in the execution of an operation.
+@@ -913,11 +913,14 @@
+         }
+ 
+         let session_cluster_time = session.as_ref().and_then(|session| session.cluster_time());
+-        let client_cluster_time = self.inner.topology.watcher().cluster_time();
+-        let max_cluster_time = std::cmp::max(session_cluster_time, client_cluster_time.as_ref());
++        // Looked at where it is : it is copied once, into the command.
++        let latest = self.inner.topology.watcher().peek_latest();
++        let client_cluster_time = latest.description.cluster_time();
++        let max_cluster_time = std::cmp::max(session_cluster_time, client_cluster_time);
+         if let Some(cluster_time) = max_cluster_time {
+             cmd.set_cluster_time(cluster_time);
+         }
++        drop(latest);
+ 
+         if let Some(ref server_api) = self.inner.options.server_api {
+             cmd.set_server_api(server_api);
+@@ -1004,6 +1007,10 @@
+         let cluster_time: Option<ClusterTime> = raw_doc
+             .get("$clusterTime")?
+             .and_then(RawBsonRef::as_document)
++            // Every answer of a replica set carries one, with its signature, and reads do not
++            // advance it : one the topology has already, and which is of no use to the session
++            // either, is not read into a document.
++            .filter(|d| !self.has_cluster_time(d, session.as_deref()))
+             .map(|d| crate::bson_compat::deserialize_from_slice(d.as_bytes()))
+             .transpose()?;
+ 
+@@ -1046,6 +1053,27 @@
+         }
+     }
+ 
++    /// Whether the cluster time of an answer says nothing new : the topology has seen it, or a
++    /// newer one, and so has the session of the operation. (A session made for one operation is
++    /// sent with the time of the topology when that is newer : what it has of its own is never
++    /// needed.)
++    fn has_cluster_time(&self, answered: &RawDocument, session: Option<&ClientSession>) -> bool {
++        let Ok(Some(RawBsonRef::Timestamp(answered))) = answered.get("clusterTime") else {
++            return false;
++        };
++        let has = |known: Option<&ClusterTime>| {
++            known.is_some_and(|known| known.cluster_time >= answered)
++        };
++        has(self
++            .inner
++            .topology
++            .watcher()
++            .peek_latest()
++            .description
++            .cluster_time())
++            && session.is_none_or(|session| session.is_implicit() || has(session.cluster_time()))
++    }
++
+     pub(crate) fn is_load_balanced(&self) -> bool {
+         self.inner.options.load_balanced.unwrap_or(false)
+     }
+@@ -1134,11 +1162,25 @@
+         mut session: Option<&mut ClientSession>,
      ) {
          if let Some(ref cluster_time) = cluster_time {
 -            self.inner
@@ -35,9 +100,29 @@ diff -ru a/src/client/executor.rs b/src/client/executor.rs
 +                    .advance_cluster_time(cluster_time.clone())
 +                    .await;
 +            }
-             if let Some(ref mut session) = session {
+             if let Some(session) = &mut session {
                  session.advance_cluster_time(cluster_time)
              }
+@@ -1156,16 +1198,16 @@
+     session: Option<&ClientSession>,
+     op: &T,
+     pool: &ConnectionPool,
+-) -> Result<PooledConnection> {
++) -> Result<Box<PooledConnection>> {
+     let session_pinned = session
+         .as_ref()
+         .and_then(|s| s.transaction.pinned_connection());
+     match (session_pinned, op.pinned_connection()) {
+-        (Some(c), None) | (None, Some(c)) => c.take_connection().await,
++        (Some(c), None) | (None, Some(c)) => c.take_connection().await.map(Box::new),
+         (Some(session_handle), Some(op_handle)) => {
+             // An operation executing in a transaction should be sharing the same pinned connection.
+             debug_assert_eq!(session_handle.id(), op_handle.id());
+-            session_handle.take_connection().await
++            session_handle.take_connection().await.map(Box::new)
+         }
+         (None, None) => pool.check_out().await,
+     }
 diff -ru a/src/client/session/pool.rs b/src/client/session/pool.rs
 --- a/src/client/session/pool.rs
 +++ b/src/client/session/pool.rs
@@ -177,7 +262,7 @@ diff -ru a/src/client/session.rs b/src/client/session.rs
 diff -ru a/src/client.rs b/src/client.rs
 --- a/src/client.rs
 +++ b/src/client.rs
-@@ -448,9 +448,9 @@
+@@ -457,9 +457,9 @@
  
      /// Check in a server session to the server session pool. The session will be discarded if it is
      /// expired or dirty.
@@ -189,6 +274,66 @@ diff -ru a/src/client.rs b/src/client.rs
      }
  
      #[cfg(test)]
+diff -ru a/src/cmap/conn/command.rs b/src/cmap/conn/command.rs
+--- a/src/cmap/conn/command.rs
++++ b/src/cmap/conn/command.rs
+@@ -5,7 +5,7 @@
+ use super::wire::{message::DocumentSequence, Message};
+ use crate::{
+     bson::{Document, RawDocument, RawDocumentBuf},
+-    bson_compat::{deserialize_from_slice, Utf8Lossy},
++    bson_compat::{cstr, deserialize_from_slice, Utf8Lossy},
+     bson_util::get_u64_raw,
+     client::{options::ServerApi, ClusterTime},
+     error::{
+@@ -98,6 +98,47 @@
+             write_concern: None,
+             recovery_token: None,
+         }
++    }
++
++    /// The command as the document of its message, made of its body, which is taken : what the driver
++    /// adds to nearly every command is appended to it (`$db`, the session, the cluster time, the read
++    /// preference, the number of a retryable write), in the order the fields are serialized in.
++    /// `None`, with nothing taken, for a command with more than that : serialized, every element of
++    /// the body is read and written once more (3 % of the work of a find of ten rows).
++    pub(crate) fn take_payload(&mut self) -> Result<Option<RawDocumentBuf>> {
++        if self.server_api.is_some()
++            || self.start_transaction.is_some()
++            || self.autocommit.is_some()
++            || self.read_concern.is_some()
++            || !write_concern_is_empty(&self.write_concern)
++            || self.recovery_token.is_some()
++        {
++            return Ok(None);
++        }
++        let mut payload = std::mem::take(&mut self.body);
++        payload.append(cstr!("$db"), self.target_db.as_str());
++        if let Some(lsid) = &self.lsid {
++            payload.append(cstr!("lsid"), RawDocumentBuf::try_from(lsid)?);
++        }
++        if let Some(cluster_time) = &self.cluster_time {
++            let mut written = RawDocumentBuf::new();
++            written.append(cstr!("clusterTime"), cluster_time.cluster_time);
++            written.append(
++                cstr!("signature"),
++                RawDocumentBuf::try_from(&cluster_time.signature)?,
++            );
++            payload.append(cstr!("$clusterTime"), written);
++        }
++        if let Some(read_preference) = &self.read_preference {
++            payload.append(
++                cstr!("$readPreference"),
++                crate::bson_compat::serialize_to_raw_document_buf(read_preference)?,
++            );
++        }
++        if let Some(txn_number) = self.txn_number {
++            payload.append(cstr!("txnNumber"), txn_number);
++        }
++        Ok(Some(payload))
+     }
+ 
+     pub(crate) fn from_operation<Op: Operation>(op: &Op, body: RawDocumentBuf) -> Self {
 diff -ru a/src/cmap/conn/pooled.rs b/src/cmap/conn/pooled.rs
 --- a/src/cmap/conn/pooled.rs
 +++ b/src/cmap/conn/pooled.rs
@@ -201,7 +346,7 @@ diff -ru a/src/cmap/conn/pooled.rs b/src/cmap/conn/pooled.rs
  
  use super::{
      CmapEventEmitter,
-@@ -65,7 +65,7 @@
+@@ -66,7 +66,7 @@
  
          /// The receiver to receive a cancellation notice. Only present on non-load-balanced
          /// connections.
@@ -210,7 +355,7 @@ diff -ru a/src/cmap/conn/pooled.rs b/src/cmap/conn/pooled.rs
      },
  
      /// The state associated with a pinned connection.
-@@ -182,7 +182,7 @@
+@@ -183,7 +183,7 @@
      pub(crate) fn mark_checked_out(
          &mut self,
          pool_manager: PoolManager,
@@ -219,6 +364,27 @@ diff -ru a/src/cmap/conn/pooled.rs b/src/cmap/conn/pooled.rs
      ) {
          self.state = PooledConnectionState::CheckedOut {
              pool_manager,
+diff -ru a/src/cmap/conn/wire/message.rs b/src/cmap/conn/wire/message.rs
+--- a/src/cmap/conn/wire/message.rs
++++ b/src/cmap/conn/wire/message.rs
+@@ -62,8 +62,15 @@
+ impl TryFrom<Command> for Message {
+     type Error = Error;
+ 
+-    fn try_from(command: Command) -> Result<Self> {
+-        let document_payload = crate::bson_compat::serialize_to_raw_document_buf(&command)?;
++    fn try_from(mut command: Command) -> Result<Self> {
++        #[cfg(debug_assertions)]
++        let serialized = crate::bson_compat::serialize_to_raw_document_buf(&command)?;
++        let document_payload = match command.take_payload()? {
++            Some(payload) => payload,
++            None => crate::bson_compat::serialize_to_raw_document_buf(&command)?,
++        };
++        #[cfg(debug_assertions)]
++        assert_eq!(document_payload, serialized, "a command is written as it is serialized");
+         #[cfg(any(
+             feature = "zstd-compression",
+             feature = "zlib-compression",
 diff -ru a/src/cmap/conn.rs b/src/cmap/conn.rs
 --- a/src/cmap/conn.rs
 +++ b/src/cmap/conn.rs
@@ -235,18 +401,7 @@ diff -ru a/src/cmap/conn.rs b/src/cmap/conn.rs
  };
  
  use self::wire::{Message, MessageFlags};
-@@ -132,7 +128,9 @@
- 
-     pub(crate) fn take(&mut self) -> Self {
-         Self {
--            stream: std::mem::replace(&mut self.stream, BufStream::new(AsyncStream::Null)),
-+            // What stays behind is dropped at once : its buffers are the smallest there are (`BufStream::new` makes two
-+            // of 8 KiB, and `with_capacity` refuses none).
-+            stream: std::mem::replace(&mut self.stream, BufStream::with_capacity(1, 1, AsyncStream::Null)),
-             stream_description: self.stream_description.take(),
-             address: self.address.clone(),
-             id: self.id,
-@@ -178,17 +176,16 @@
+@@ -185,17 +181,16 @@
      pub(crate) async fn send_message_with_cancellation(
          &mut self,
          message: impl TryInto<Message, Error = impl Into<Error>>,
@@ -270,7 +425,7 @@ diff -ru a/src/cmap/conn.rs b/src/cmap/conn.rs
                  let error: Error = ErrorKind::ConnectionPoolCleared {
                      message: format!(
                          "Connection to {} interrupted due to server monitor timeout",
-@@ -418,7 +415,7 @@
+@@ -425,7 +420,7 @@
      pub(crate) generation: PoolGeneration,
      pub(crate) event_emitter: CmapEventEmitter,
      pub(crate) time_created: Instant,
@@ -279,6 +434,21 @@ diff -ru a/src/cmap/conn.rs b/src/cmap/conn.rs
  }
  
  impl PendingConnection {
+diff -ru a/src/cmap/connection_requester.rs b/src/cmap/connection_requester.rs
+--- a/src/cmap/connection_requester.rs
++++ b/src/cmap/connection_requester.rs
+@@ -134,9 +134,9 @@
+ }
+ 
+ impl ConnectionRequestResult {
+-    pub(super) fn unwrap_pooled_connection(self) -> PooledConnection {
++    pub(super) fn unwrap_pooled_connection(self) -> Box<PooledConnection> {
+         match self {
+-            ConnectionRequestResult::Pooled(c) => *c,
++            ConnectionRequestResult::Pooled(c) => c,
+             _ => panic!("attempted to unwrap pooled connection when was establishing"),
+         }
+     }
 diff -ru a/src/cmap/establish/handshake.rs b/src/cmap/establish/handshake.rs
 --- a/src/cmap/establish/handshake.rs
 +++ b/src/cmap/establish/handshake.rs
@@ -291,7 +461,7 @@ diff -ru a/src/cmap/establish/handshake.rs b/src/cmap/establish/handshake.rs
  
  #[cfg(any(
      feature = "zstd-compression",
-@@ -475,7 +475,7 @@
+@@ -485,7 +485,7 @@
          &self,
          conn: &mut Connection,
          credential: Option<&Credential>,
@@ -308,8 +478,19 @@ diff -ru a/src/cmap/worker.rs b/src/cmap/worker.rs
 +use tokio::sync::watch;
  
  #[cfg(test)]
- use super::options::BackgroundThreadInterval;
-@@ -140,7 +140,7 @@
+ mod test;
+@@ -79,7 +79,9 @@
+ 
+     /// The established connections that are currently checked into the pool and awaiting usage in
+     /// future operations.
+-    available_connections: VecDeque<PooledConnection>,
++    /// (Each stays in the box it came in : a connection is 1.6 KB, and was copied out of one box and
++    /// into the next at each step of being checked in and out.)
++    available_connections: VecDeque<Box<PooledConnection>>,
+ 
+     /// Contains the logic for "establishing" a connection. This includes handshaking and
+     /// authenticating a connection when it's first created.
+@@ -145,7 +147,7 @@
      max_connecting: u32,
  
      /// Sender used to broadcast cancellation notices to checked-out connections.
@@ -318,7 +499,7 @@ diff -ru a/src/cmap/worker.rs b/src/cmap/worker.rs
  
      /// Client shutdown handling.
      shutdown: TopologyShutdown,
-@@ -225,11 +225,11 @@
+@@ -230,11 +232,11 @@
          let credential = options.and_then(|o| o.credential);
  
          let cancellation_sender = if !is_load_balanced {
@@ -335,7 +516,48 @@ diff -ru a/src/cmap/worker.rs b/src/cmap/worker.rs
          } else {
              None
          };
-@@ -532,7 +532,7 @@
+@@ -326,7 +328,7 @@
+                 },
+                 PoolTask::HandleManagementRequest(request) => match *request {
+                     PoolManagementRequest::CheckIn(connection) => {
+-                        self.check_in(*connection);
++                        self.check_in(connection);
+                     }
+                     PoolManagementRequest::Clear {
+                         cause, service_id, ..
+@@ -476,11 +478,10 @@
+ 
+     fn fulfill_checkout(
+         request: ConnectionRequest,
+-        connection: PooledConnection,
+-        available_connections: &mut VecDeque<PooledConnection>,
++        connection: Box<PooledConnection>,
++        available_connections: &mut VecDeque<Box<PooledConnection>>,
+     ) -> ControlFlow<()> {
+-        if let Err(result) = request.fulfill(ConnectionRequestResult::Pooled(Box::new(connection)))
+-        {
++        if let Err(result) = request.fulfill(ConnectionRequestResult::Pooled(connection)) {
+             // The requester cancelled. Return the connection and try the next waiter.
+             let mut connection = result.unwrap_pooled_connection();
+             connection.mark_checked_in();
+@@ -525,14 +526,13 @@
+             let count = self.service_connection_count.entry(sid).or_insert(0);
+             *count += 1;
+         }
+-        if let ConnectionSucceeded::ForPool(connection) = connection {
+-            let mut connection = *connection;
++        if let ConnectionSucceeded::ForPool(mut connection) = connection {
+             connection.mark_checked_in();
+             self.available_connections.push_back(connection);
+         }
+     }
+ 
+-    fn check_in(&mut self, mut conn: PooledConnection) {
++    fn check_in(&mut self, mut conn: Box<PooledConnection>) {
+         self.event_emitter
+             .emit_event(|| CmapEvent::ConnectionCheckedIn(conn.checked_in_event()));
+ 
+@@ -553,7 +553,7 @@
          let interrupt_in_use_connections = cause.is_network_timeout();
          if interrupt_in_use_connections {
              if let Some(ref cancellation_sender) = self.cancellation_sender {
@@ -344,7 +566,20 @@ diff -ru a/src/cmap/worker.rs b/src/cmap/worker.rs
              }
          }
  
-@@ -672,7 +672,7 @@
+@@ -608,7 +608,11 @@
+     /// Close a connection, emit the event for it being closed, and decrement the
+     /// total connection count.
+     #[allow(clippy::single_match)]
+-    fn close_connection(&mut self, connection: PooledConnection, reason: ConnectionClosedReason) {
++    fn close_connection(
++        &mut self,
++        connection: Box<PooledConnection>,
++        reason: ConnectionClosedReason,
++    ) {
+         match (&mut self.generation, connection.generation.service_id()) {
+             (PoolGeneration::LoadBalanced(gen_map), Some(sid)) => {
+                 match self.service_connection_count.get_mut(&sid) {
+@@ -691,7 +695,7 @@
  
      /// Returns a receiver for the pool's cancellation sender if this pool is not in load-balanced
      /// mode. The returned receiver will only receive messages sent after this method is called.
@@ -353,10 +588,33 @@ diff -ru a/src/cmap/worker.rs b/src/cmap/worker.rs
          self.cancellation_sender
              .as_ref()
              .map(|sender| sender.subscribe())
+diff -ru a/src/cmap.rs b/src/cmap.rs
+--- a/src/cmap.rs
++++ b/src/cmap.rs
+@@ -135,7 +135,7 @@
+     /// Checks out a connection from the pool. This method will yield until this thread is at the
+     /// front of the wait queue, and then will block again if no available connections are in the
+     /// pool and the total number of connections is not less than the max pool size.
+-    pub(crate) async fn check_out(&self) -> Result<PooledConnection> {
++    pub(crate) async fn check_out(&self) -> Result<Box<PooledConnection>> {
+         let time_started = Instant::now();
+         self.event_emitter.emit_event(|| {
+             CmapEvent::ConnectionCheckoutStarted(ConnectionCheckoutStartedEvent {
+@@ -146,8 +146,8 @@
+         let response = self.connection_requester.request().await;
+ 
+         let conn = match response {
+-            ConnectionRequestResult::Pooled(c) => Ok(*c),
+-            ConnectionRequestResult::Establishing(task) => task.await,
++            ConnectionRequestResult::Pooled(c) => Ok(c),
++            ConnectionRequestResult::Establishing(task) => task.await.map(Box::new),
+             ConnectionRequestResult::PoolCleared(e) => {
+                 Err(Error::pool_cleared_error(&self.address, &e))
+             }
 diff -ru a/src/cursor/raw_batch.rs b/src/cursor/raw_batch.rs
 --- a/src/cursor/raw_batch.rs
 +++ b/src/cursor/raw_batch.rs
-@@ -117,7 +117,9 @@
+@@ -114,7 +114,9 @@
  /// Streams the results of a query, providing direct access to each batch of results.
  pub struct RawBatchCursor {
      client: Client,
@@ -367,31 +625,29 @@ diff -ru a/src/cursor/raw_batch.rs b/src/cursor/raw_batch.rs
      state: CursorState,
      provider: GetMoreRawProvider<'static, ImplicitClientSessionHandle>,
      drop_address: Option<ServerAddress>,
-@@ -274,7 +276,7 @@
+@@ -285,7 +287,7 @@
          let exhausted = spec.info.id == 0;
          Self {
              client: client.clone(),
 -            drop_token: client.register_async_drop(),
 +            drop_token: (!exhausted).then(|| client.register_async_drop()),
              drop_address: None,
-             #[cfg(test)]
-             kill_watcher: None,
-@@ -341,9 +343,12 @@
-         if self.is_exhausted() {
+             #[cfg(feature = "opentelemetry")]
+             disable_drop_op_span: false,
+@@ -369,7 +371,10 @@
+         if self.is_exhausted() || self.state.pinned_connection.is_invalid() {
              return;
          }
+-        self.drop_token.spawn(kill_cursor(
 +        let Some(drop_token) = self.drop_token.as_mut() else {
 +            return;
 +        };
-         kill_cursor(
-             self.client.clone(),
--            &mut self.drop_token,
-+            drop_token,
-             &self.state.info.ns,
++        drop_token.spawn(kill_cursor(
+             self.client.collection(&self.state.info.ns),
              self.state.info.id,
-             self.state.pinned_connection.replicate(),
-@@ -358,7 +363,8 @@
- #[derive(Debug)]
+             self.state.pinned_connection.handle().map(|h| h.replicate()),
+@@ -386,7 +391,8 @@
+ /// A raw batch cursor that was created with a [`ClientSession`] and must be iterated using one.
  pub struct SessionRawBatchCursor {
      client: Client,
 -    drop_token: AsyncDropToken,
@@ -399,8 +655,8 @@ diff -ru a/src/cursor/raw_batch.rs b/src/cursor/raw_batch.rs
 +    drop_token: Option<AsyncDropToken>,
      state: CursorState,
      drop_address: Option<ServerAddress>,
-     #[cfg(test)]
-@@ -383,7 +389,7 @@
+     #[cfg(feature = "opentelemetry")]
+@@ -419,7 +425,7 @@
          pinned: Option<PinnedConnectionHandle>,
      ) -> Self {
          Self {
@@ -409,20 +665,18 @@ diff -ru a/src/cursor/raw_batch.rs b/src/cursor/raw_batch.rs
              client,
              state: CursorState::new(spec, pinned),
              drop_address: None,
-@@ -439,9 +445,12 @@
-         if self.is_exhausted() {
+@@ -487,7 +493,10 @@
+         if self.is_exhausted() || self.state.pinned_connection.is_invalid() {
              return;
          }
+-        self.drop_token.spawn(kill_cursor(
 +        let Some(drop_token) = self.drop_token.as_mut() else {
 +            return;
 +        };
-         kill_cursor(
-             self.client.clone(),
--            &mut self.drop_token,
-+            drop_token,
-             &self.state.info.ns,
++        drop_token.spawn(kill_cursor(
+             self.client.collection(&self.state.info.ns),
              self.state.info.id,
-             self.state.pinned_connection.replicate(),
+             self.state.pinned_connection.handle().map(|h| h.replicate()),
 diff -ru a/src/hello.rs b/src/hello.rs
 --- a/src/hello.rs
 +++ b/src/hello.rs
@@ -510,7 +764,19 @@ diff -ru a/src/sdam/topology.rs b/src/sdam/topology.rs
          self.receiver.borrow()
      }
  
-@@ -1045,7 +1054,7 @@
+@@ -985,11 +994,6 @@
+         self.peek_latest().description.logical_session_timeout
+     }
+ 
+-    /// Get the topology's currently highest seen cluster time.
+-    pub(crate) fn cluster_time(&self) -> Option<ClusterTime> {
+-        self.peek_latest().description.cluster_time().cloned()
+-    }
+-
+     /// Gets the latest information on whether transactions are supported or not.
+     pub(crate) fn transaction_support_status(&self) -> TransactionSupportStatus {
+         self.peek_latest().description.transaction_support_status()
+@@ -1045,7 +1049,7 @@
  
  /// Struct used to broadcast the latest view of the topology.
  struct TopologyPublisher {
@@ -519,7 +785,7 @@ diff -ru a/src/sdam/topology.rs b/src/sdam/topology.rs
  
      /// Sender used (in tests) to indicate when the Topology has been initialized from the inital
      /// seed list and options.
-@@ -1059,7 +1068,7 @@
+@@ -1059,7 +1063,7 @@
      /// Note that even if the provided state is equivalent to the previously broadcasted
      /// `TopologyState`, the watchers will still be notified.
      fn publish_new_state(&self, state: TopologyState) {

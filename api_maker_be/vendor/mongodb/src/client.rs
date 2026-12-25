@@ -2,12 +2,13 @@ pub mod action;
 pub mod auth;
 #[cfg(feature = "in-use-encryption")]
 pub(crate) mod csfle;
-mod executor;
+pub(crate) mod executor;
 pub mod options;
 pub mod session;
 
 use std::{
     collections::HashSet,
+    fmt::Debug,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -51,6 +52,8 @@ use crate::{
     tracking_arc::TrackingArc,
     BoxFuture,
     ClientSession,
+    Collection,
+    Namespace,
     TopologyType,
 };
 
@@ -134,9 +137,15 @@ const DEFAULT_SERVER_SELECTION_TIMEOUT: Duration = Duration::from_secs(30);
 ///   overload errors are encountered.
 /// - Set [`ClientOptions::enable_overload_retargeting`] to deprioritize servers on which an
 ///   overload error has occurred.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Client {
     inner: TrackingArc<ClientInner>,
+}
+
+impl Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client").finish()
+    }
 }
 
 #[allow(dead_code, unreachable_code, clippy::diverging_sub_expression)]
@@ -149,7 +158,6 @@ const _: fn() = || {
     assert_sync(_c);
 };
 
-#[derive(Debug)]
 struct ClientInner {
     topology: Topology,
     options: ClientOptions,
@@ -423,7 +431,8 @@ impl Client {
             .map(|db_name| self.database(db_name))
     }
 
-    /// Append new information to the metadata of the handshake with the server.
+    /// Append new information to the metadata of the handshake with the server.  The '|' character
+    /// is not allowed in any field.
     pub fn append_metadata(&self, driver_info: DriverInfo) -> Result<()> {
         self.inner
             .topology
@@ -585,6 +594,13 @@ impl Client {
             .collect()
     }
 
+    /// Sync workers related to this client. When this method completes, the following in-flight
+    /// CMAP events are guaranteed to have been emitted:
+    /// - `PoolCreated`
+    /// - `PoolCleared`
+    /// - `PoolReady`
+    /// - `PoolClosed`
+    /// - `ConnectionCheckedIn`
     #[cfg(test)]
     pub(crate) async fn sync_workers(&self) {
         self.inner.topology.updater().sync_workers().await;
@@ -682,6 +698,10 @@ impl Client {
         }
     }
 
+    pub(crate) fn collection(&self, ns: &Namespace) -> Collection<crate::bson::Document> {
+        self.database(&ns.db).collection(&ns.coll)
+    }
+
     #[cfg(feature = "opentelemetry")]
     pub(crate) fn tracer(&self) -> &opentelemetry::global::BoxedTracer {
         &self.inner.tracer
@@ -689,7 +709,7 @@ impl Client {
 }
 
 #[cfg(feature = "in-use-encryption")]
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct WeakClient {
     inner: crate::tracking_arc::Weak<ClientInner>,
 }

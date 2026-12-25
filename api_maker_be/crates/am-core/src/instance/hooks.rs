@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Weak};
 
 use am_sandbox::Code;
-use am_value::js::value::is_truthy;
+use am_value::js::value::{id_text, is_truthy};
 use bson::{Bson, Document, doc};
 use parking_lot::RwLock;
 
@@ -439,7 +439,7 @@ fn failed(am: &Common, thrown: Thrown, output: Option<Bson>, total: Slot) -> Box
 
 /// The hooks of a list which run for the caller of the request, as code.
 pub(crate) fn codes_of<'a>(am: &Common, hooks: impl Iterator<Item = &'a Document>, kind: &str) -> Vec<CodeToRun> {
-    let admin = am.user_id().map(|id| id.to_hex()).unwrap_or_default();
+    let admin = am.user_id().map(|id| id_text(&id)).unwrap_or_default();
     let groups_of_caller: Vec<&str> = am
         .api_user
         .as_ref()

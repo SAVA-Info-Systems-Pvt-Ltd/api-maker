@@ -229,7 +229,7 @@ impl ByCode {
     #[must_use]
     pub fn of(res: &Document) -> Self {
         let named = |value: Option<&Bson>| value.filter(|value| is_truthy(value)).cloned();
-        let headers = res.get_document("headers").ok();
+        let headers = res.get("headers").and_then(Bson::as_document);
         let content_type =
             named(res.get("contentType")).or_else(|| named(headers.and_then(|headers| headers.get("content-type"))));
         Self {

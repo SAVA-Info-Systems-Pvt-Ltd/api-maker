@@ -818,7 +818,8 @@ pub(super) fn finish(app: &App, request: &ApiRequest, am: &mut AmData, data: Bso
         ));
     let data = if shaped { shape(request, &mut am.fills, data) } else { data };
     // What the hooks of the API logged and warned of comes with its answer.
-    let of_code = |name: &str| am.common.code.res.get_array(name).map(Vec::as_slice).unwrap_or_default();
+    let of_code =
+        |name: &str| am.common.code.res.get(name).and_then(Bson::as_array).map(Vec::as_slice).unwrap_or_default();
     let warnings: Vec<ResponseError> = of_code("warnings").iter().filter_map(Bson::as_document).cloned().collect();
     let mut envelope = response::success(Slot::Value(data), total_count, of_code("logs"), &am.common.meta, &warnings);
     // A caller who asks for the meta data is told what ran the code of the request (`createMetaObject`) : nothing,

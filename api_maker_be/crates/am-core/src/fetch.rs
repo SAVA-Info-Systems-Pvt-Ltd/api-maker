@@ -755,8 +755,8 @@ mod tests {
     /// text alone (the code of an account reads it as the message of its error) reads the same text.
     #[tokio::test]
     async fn what_went_wrong_is_told_by_its_kind_and_in_the_words_it_always_had() {
-        // A name which is no host.
-        let said = get("http://name.invalid/", Duration::from_secs(10)).await.expect_err("no such host");
+        // A name which is no host. (A machine with much to do asks the servers of names for longer.)
+        let said = get("http://name.invalid/", Duration::from_secs(60)).await.expect_err("no such host");
         assert_eq!(said, Error::HostNotFound("name.invalid".to_owned()));
         assert_eq!(String::from(said.clone()), "getaddrinfo ENOTFOUND name.invalid");
         assert!(said.is_unreachable());

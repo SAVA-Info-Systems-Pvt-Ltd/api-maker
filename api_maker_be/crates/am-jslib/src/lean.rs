@@ -34,6 +34,10 @@
 //! answers ([`Run::answers`]) : each is handed over as its own turn, in the order of the calls. Code is a function
 //! of what it is called with and answered, so it asks the same again, and goes on from there. The engine is free
 //! meanwhile : it is one per thread, and whoever answers may wait.
+//!
+//! For the same reason a run is not made at all when the engine remembers one of the same code, whose request was the
+//! same in every part that run looked at ([`Remembered`]) : a custom API which reads nothing of its request, a hook
+//! which looks at who calls, leave the same each time.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -45,6 +49,9 @@ use std::time::{Duration, Instant};
 use rquickjs::{Array, Context, Ctx, Function, Object, Persistent, Runtime, Value};
 
 use crate::host::thrown;
+use remembered::{Kind, ReadParts, Remembered, hash_of_form, hash_of_list};
+
+mod remembered;
 
 /// How lean code is run (see the file).
 static LEAN: &str = include_str!("../assets/lean.js");
@@ -355,6 +362,7 @@ struct Engine {
     /// -1 for the number : the engine numbers no more, and is told the thing itself every time.
     forms: RefCell<HashMap<u64, Vec<NumberedForm>>>,
     lists: RefCell<HashMap<u64, Vec<NumberedList>>>,
+    remembered: Remembered,
     slot: Slot,
     /// When what runs has to stop, in microseconds since the process started : 0 for never.
     stop_at: Arc<AtomicU64>,
@@ -406,6 +414,9 @@ thread_local! {
     /// How long ago the clock is taken to have started for the next runs of this thread : a test makes a run one
     /// whose thread waited for a processor.
     static WAITED: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+    /// Every run of this thread is made, and nothing is remembered of it ([`Remembered`]) : what a test holds the runs
+    /// which are not made against.
+    static FORGETS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl Engine {
@@ -503,6 +514,7 @@ impl Engine {
             known: HashSet::new(),
             forms: RefCell::default(),
             lists: RefCell::default(),
+            remembered: Remembered::default(),
             slot,
             stop_at,
             stopped,
@@ -532,7 +544,21 @@ impl Engine {
     /// Runs the pieces of a run, which are loaded, and gives what they left. `Err` for an engine which is not to be
     /// used again : what it ran was stopped, or it failed itself.
     fn run(&mut self, run: &Run<'_>, parts: &Rc<dyn Parts>, at_once: bool) -> Result<Outcome, GivenUp> {
-        *self.slot.borrow_mut() = Some(Rc::clone(parts));
+        let flags = i32::from(run.quiet)
+            | if run.asks { ASKS } else { 0 }
+            | if at_once { AT_ONCE } else { 0 }
+            | if run.ids { IDS } else { 0 };
+        let mut shown = Vec::new();
+        let shown = parts.shown(&mut shown).then_some(shown.as_slice());
+        // What a run of the same code left for a request which was the same, in what that run looked at of it.
+        let kind = shown.and_then(|shown| self.kind_of(run, shown, flags, at_once));
+        let read = Rc::new(ReadParts::of(parts));
+        if let (Some(kind), Some(shown)) = (&kind, shown)
+            && let Some(left) = self.remembered.look(kind, shown, &read)
+        {
+            return Ok(left);
+        }
+        *self.slot.borrow_mut() = Some(Rc::clone(&read) as Rc<dyn Parts>);
         self.stopped.store(false, Ordering::Release);
         let now = Instant::now();
         self.watch.budget.store(u64::try_from(run.budget.as_micros()).unwrap_or(u64::MAX), Ordering::Release);
@@ -548,41 +574,50 @@ impl Engine {
             .saturating_sub(u64::try_from(WAITED.get().as_micros()).unwrap_or(u64::MAX))
             .max(1);
         self.stop_at.store(by_the_clock, Ordering::Release);
-        let flags = i32::from(run.quiet)
-            | if run.asks { ASKS } else { 0 }
-            | if at_once { AT_ONCE } else { 0 }
-            | if run.ids { IDS } else { 0 };
-        let left = self.ran(run, parts.as_ref(), flags, at_once);
+        let left = match self.ran(run, parts.as_ref(), shown, flags, at_once) {
+            // Nothing waits to be run after a run without promises : such code can make no promise, and what did make
+            // one is not what it was taken for. (Asked here : the runtime is held while its context is used.)
+            Ok(_) if at_once && self.context.runtime().is_job_pending() => {
+                Err(GivenUp::Engine("code which makes no promise left something to run".to_owned()))
+            }
+            left => left,
+        };
         self.stop_at.store(0, Ordering::Release);
         *self.slot.borrow_mut() = None;
         if self.stopped.load(Ordering::Acquire) {
             return Err(GivenUp::TooLong);
         }
-        left
+        let (left, touched) = left?;
+        // (The first run of a kind has no numbers yet : the engine gave them on the way.)
+        if let Some(shown) = shown
+            && let Some(kind) = kind.or_else(|| self.kind_of(run, shown, flags, at_once))
+        {
+            self.remembered.keep(&kind, shown, &read, touched, &left);
+        }
+        Ok(left)
+    }
+
+    /// What a run is but for what its request says ([`Kind`]). `None` for a run nothing is remembered of : one which is
+    /// made again with answers, and one whose pieces or whose request the engine knows by no number (yet).
+    fn kind_of<'a>(&self, run: &Run<'a>, shown: &[Shown<'_>], flags: i32, at_once: bool) -> Option<Kind<'a>> {
+        if !run.answers.is_empty() {
+            return None;
+        }
+        #[cfg(test)]
+        if FORGETS.get() {
+            return None;
+        }
+        let list = self.known_list(hash_of_list(run.pieces, at_once), run.pieces, at_once)?;
+        let form = self.known_form(hash_of_form(shown), shown)?;
+        (list >= 0 && form >= 0).then_some(Kind { list, form, flags, hands_back: run.hands_back, res: run.res })
     }
 
     /// The number the engine knows the pieces of a run by, in their order : it is told them once, as the text
     /// which names them. `None` when it numbers no more, or does not take them : the run names them itself.
     fn list_of(&self, context: &Ctx<'_>, pieces: &[Piece<'_>], at_once: bool) -> Option<i32> {
-        use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
-
-        let mut hasher = foldhash::fast::FixedState::default().build_hasher();
-        at_once.hash(&mut hasher);
-        for piece in pieces {
-            (piece.key, piece.keeps_on, piece.has_map).hash(&mut hasher);
-        }
-        let hash = hasher.finish();
-        let is = |of: &[(u64, bool, bool)]| {
-            of.len() == pieces.len()
-                && of.iter().zip(pieces).all(|(of, piece)| *of == (piece.key, piece.keeps_on, piece.has_map))
-        };
-        if let Some(found) = self
-            .lists
-            .borrow()
-            .get(&hash)
-            .and_then(|under| under.iter().find(|(of, once, _)| *once == at_once && is(of)))
-        {
-            return (found.2 >= 0).then_some(found.2);
+        let hash = hash_of_list(pieces, at_once);
+        if let Some(found) = self.known_list(hash, pieces, at_once) {
+            return (found >= 0).then_some(found);
         }
         let number = self
             .numbers_runs
@@ -607,16 +642,18 @@ impl Engine {
         (number >= 0).then_some(number)
     }
 
-    /// The number the engine knows the form of a request by : it is told the form once ([`form_of`]). `None` when
-    /// it numbers no more : the run is told the form itself.
-    fn form_number(&self, context: &Ctx<'_>, shown: &[Shown<'_>]) -> Option<i32> {
-        use std::hash::{BuildHasher as _, Hash as _, Hasher as _};
+    /// The number the pieces of a run were given, when they were ([`Self::list_of`]) : -1 when they get none.
+    fn known_list(&self, hash: u64, pieces: &[Piece<'_>], at_once: bool) -> Option<i32> {
+        let is = |of: &[(u64, bool, bool)]| {
+            of.len() == pieces.len()
+                && of.iter().zip(pieces).all(|(of, piece)| *of == (piece.key, piece.keeps_on, piece.has_map))
+        };
+        let lists = self.lists.borrow();
+        lists.get(&hash)?.iter().find(|(of, once, _)| *once == at_once && is(of)).map(|found| found.2)
+    }
 
-        let mut hasher = foldhash::fast::FixedState::default().build_hasher();
-        for part in shown {
-            (part.name, matches!(part.said, Said::Later)).hash(&mut hasher);
-        }
-        let hash = hasher.finish();
+    /// The number the form of a request was given, when it was ([`Self::form_number`]) : -1 when it gets none.
+    fn known_form(&self, hash: u64, shown: &[Shown<'_>]) -> Option<i32> {
         let is = |of: &[(Box<str>, bool)]| {
             of.len() == shown.len()
                 && of
@@ -624,8 +661,15 @@ impl Engine {
                     .zip(shown)
                     .all(|((name, later), part)| **name == *part.name && *later == matches!(part.said, Said::Later))
         };
-        if let Some(found) = self.forms.borrow().get(&hash).and_then(|under| under.iter().find(|(of, _)| is(of))) {
-            return (found.1 >= 0).then_some(found.1);
+        self.forms.borrow().get(&hash)?.iter().find(|(of, _)| is(of)).map(|found| found.1)
+    }
+
+    /// The number the engine knows the form of a request by : it is told the form once ([`form_of`]). `None` when
+    /// it numbers no more : the run is told the form itself.
+    fn form_number(&self, context: &Ctx<'_>, shown: &[Shown<'_>]) -> Option<i32> {
+        let hash = hash_of_form(shown);
+        if let Some(found) = self.known_form(hash, shown) {
+            return (found >= 0).then_some(found);
         }
         let number =
             self.numbers_forms.clone().restore(context).and_then(|numbers| numbers.call::<_, i32>((form_of(shown),)));
@@ -645,11 +689,19 @@ impl Engine {
         (number >= 0).then_some(number)
     }
 
-    fn ran(&self, run: &Run<'_>, parts: &dyn Parts, flags: i32, at_once: bool) -> Result<Outcome, GivenUp> {
+    /// Makes a run : what it left, and which parts of its request it touched (`run.touched` of `assets/lean.js`).
+    fn ran(
+        &self,
+        run: &Run<'_>,
+        parts: &dyn Parts,
+        shown: Option<&[Shown<'_>]>,
+        flags: i32,
+        at_once: bool,
+    ) -> Result<(Outcome, i32), GivenUp> {
         let failed = |error: String| GivenUp::Engine(error);
         let (res, answers, hands_back) = (run.res, run.answers, run.hands_back);
         let pieces = run.pieces;
-        self.context.with(|context| -> Result<Outcome, GivenUp> {
+        self.context.with(|context| -> Result<(Outcome, i32), GivenUp> {
             let said_so = |error: rquickjs::Error| failed(error.to_string());
             let text = |text: &str| {
                 rquickjs::String::from_str(context.clone(), text).map(rquickjs::String::into_value).map_err(said_so)
@@ -661,11 +713,10 @@ impl Engine {
                 None => text(&ids_of(pieces, at_once))?,
             };
             // The request : told part by part, or as the texts which say what it is made of.
-            let mut shown = Vec::new();
-            let (form, said, closed) = if parts.shown(&mut shown) {
-                let form = match self.form_number(&context, &shown) {
+            let (form, said, closed) = if let Some(shown) = shown {
+                let form = match self.form_number(&context, shown) {
                     Some(known) => number(known),
-                    None => text(&form_of(&shown))?,
+                    None => text(&form_of(shown))?,
                 };
                 // The parts which are said at once, as the values they are, in their order. One which is none of the
                 // values JavaScript is handed here : all of them as the JSON the request says of them.
@@ -674,7 +725,7 @@ impl Engine {
                 } else {
                     let said = Array::new(context.clone()).map_err(said_so)?;
                     let mut at = 0;
-                    for part in &shown {
+                    for part in shown {
                         match part.said {
                             Said::Later | Said::Other => continue,
                             Said::Text(value) => said.set(at, value),
@@ -702,23 +753,24 @@ impl Engine {
             let run = self.runs.clone().restore(&context).map_err(|error| failed(error.to_string()))?;
             let over: Value<'_> =
                 run.call((ids, flags, form, said, res, closed)).map_err(|error| failed(thrown(&context, error)))?;
-            // A run without promises is over, and says what it left. Nothing waits to be run after it : such code
-            // can make no promise, and what did make one is not what it was taken for.
+            // A run without promises is over, and says what it left (`run` looks whether it left something to run).
             if let Some(left) = over.as_array() {
-                if context.execute_pending_job() {
-                    return Err(GivenUp::Engine("code which makes no promise left something to run".to_owned()));
-                }
                 return read(left).map_err(|error| failed(error.to_string()));
             }
             // The jobs of the promises of the code, until nothing is left to run. A job which fails was stopped : its
             // time is over.
             let turn = || -> Result<(), GivenUp> {
-                while context.execute_pending_job() {
+                loop {
+                    let ran = context.drain_jobs();
                     if self.stopped.load(Ordering::Acquire) {
                         return Err(GivenUp::TooLong);
                     }
+                    let Err(error) = ran else { return Ok(()) };
+                    // (The engine stopped the job itself, its memory is used up : it is not to be used again.)
+                    if error.into_value(&context).is_ok_and(|error| crate::host::of_the_engine(&error)) {
+                        return Err(GivenUp::Engine("a job was stopped by the engine".to_owned()));
+                    }
                 }
-                Ok(())
             };
             turn()?;
             // What the run asked when it was run before : each answer is a turn of its own, as it is where the
@@ -743,7 +795,7 @@ impl Engine {
             }
             let take = self.takes.clone().restore(&context).map_err(|error| failed(error.to_string()))?;
             let left: Value<'_> = take.call(()).map_err(|error| failed(thrown(&context, error)))?;
-            let Some(left) = left.into_array() else { return Ok(Outcome::GivenUp(GivenUp::Waits)) };
+            let Some(left) = left.into_array() else { return Ok((Outcome::GivenUp(GivenUp::Waits), UNKNOWN)) };
             read(&left).map_err(|error| failed(error.to_string()))
         })
     }
@@ -760,6 +812,8 @@ const HANDED: &str = r#"{"ok":true,"handed":true,"logs":[]}"#;
 /// How many parts of a request the engine can be told are taken for only read : a bit each (`MOST_CLOSED` of
 /// `assets/lean.js`).
 const MOST_CLOSED: usize = 30;
+/// What a run touched which has no bit of its own (`UNKNOWN` of `assets/lean.js`) : a part beyond them, chance.
+const UNKNOWN: i32 = 1 << MOST_CLOSED;
 /// How many forms of requests, and how many lists of pieces, an engine remembers the number of (the engine itself
 /// numbers fewer : `MOST_NUMBERED_SHAPES`, `MOST_NUMBERED_RUNS` of `assets/lean.js`).
 const MOST_REMEMBERED: usize = 2048;
@@ -794,8 +848,9 @@ fn form_of(shown: &[Shown<'_>]) -> String {
 }
 
 /// What a run left, as `assets/lean.js` says it : `[0, changed, res, untouched]`, or `[1, why it was given up]`
-/// (`[3, why]` after a part of the request was frozen for it).
-fn read(left: &Array<'_>) -> rquickjs::Result<Outcome> {
+/// (`[3, why]` after a part of the request was frozen for it). And which parts of its request it touched, which a run
+/// that was not given up says last.
+fn read(left: &Array<'_>) -> rquickjs::Result<(Outcome, i32)> {
     // The calls a run made : `[[api, what it was given], …]`, as JSON.
     let calls = |at: usize| -> rquickjs::Result<Vec<Ask>> {
         let written: String = left.get(at)?;
@@ -805,15 +860,16 @@ fn read(left: &Array<'_>) -> rquickjs::Result<Outcome> {
     };
     let kind: i32 = left.get(0)?;
     if kind == 2 {
-        return Ok(Outcome::Asks(calls(1)?));
+        return Ok((Outcome::Asks(calls(1)?), left.get(2)?));
     }
     // Given up after a part of the request was frozen for the run.
     if kind == 3 {
-        return Ok(Outcome::GivenUp(GivenUp::Frozen(left.get(1)?)));
+        return Ok((Outcome::GivenUp(GivenUp::Frozen(left.get(1)?)), UNKNOWN));
     }
     if kind != 0 {
-        return Ok(Outcome::GivenUp(GivenUp::Unsure(left.get(1)?)));
+        return Ok((Outcome::GivenUp(GivenUp::Unsure(left.get(1)?)), UNKNOWN));
     }
+    let touched: i32 = left.get(left.len() - 1)?;
     let changed: String = left.get(1)?;
     let untouched: i32 = left.get(3)?;
     let returned = || -> rquickjs::Result<Option<String>> {
@@ -828,7 +884,7 @@ fn read(left: &Array<'_>) -> rquickjs::Result<Outcome> {
         _ => Left::Json(left.get(2)?),
     };
     // A run which asked `g.sys` says what it asked, which answer it handed back, and where it logged that answer.
-    let (calls, handed, logged) = if left.len() > 4 {
+    let (calls, handed, logged) = if left.len() > 5 {
         let handed: i32 = left.get(5)?;
         let logged: String = left.get(6)?;
         let logged = if logged.is_empty() {
@@ -844,7 +900,8 @@ fn read(left: &Array<'_>) -> rquickjs::Result<Outcome> {
     } else {
         (Vec::new(), None, None)
     };
-    Ok(Outcome::Done { changed: (!changed.is_empty()).then(|| format!("{{{changed}}}")), res, calls, handed, logged })
+    let changed = (!changed.is_empty()).then(|| format!("{{{changed}}}"));
+    Ok((Outcome::Done { changed, res, calls, handed, logged }, touched))
 }
 
 /// The engines of a thread, by account.
@@ -1183,8 +1240,22 @@ mod tests {
     }
 
     /// Runs one piece of code for an account on a request which is told part by part : what it left, and the parts
-    /// which were read.
+    /// which were read. The run is made, whatever the engine remembers ([`told_remembering`]).
     fn told_for(
+        account: &str,
+        code: &str,
+        req: Json,
+        only_read: &[&'static str],
+        other: &[&'static str],
+    ) -> (Outcome, Vec<String>) {
+        FORGETS.set(true);
+        let told = told_remembering(account, code, req, only_read, other);
+        FORGETS.set(false);
+        told
+    }
+
+    /// [`told_for`], as a server runs code : not made when the engine remembers what it leaves.
+    fn told_remembering(
         account: &str,
         code: &str,
         req: Json,
@@ -1755,6 +1826,164 @@ module.exports = main;";
         let _ = ran_for("account-a", &[(reads, &["_types", "main"])], request(), "{}", false);
         let _ = ran_for("account-b", &[(reads, &["_types", "main"])], request(), "{}", false);
         assert_eq!(engines_of_this_thread(), before + 2);
+    }
+
+    /// How many runs of an account were not made on this thread, for what another one left.
+    fn given_to(account: &str) -> u64 {
+        ENGINES.with(|engines| engines.borrow().of.get(account).map_or(0, |engine| engine.remembered.given))
+    }
+
+    /// Runs code on requests one after the other, twice, on an engine which remembers : each run left what the same run
+    /// leaves when it is made. How many were not made is given back.
+    fn remembered_as_made(account: &str, body: &str, requests: &[Json]) -> u64 {
+        let code = wrapped(body);
+        let before = given_to(account);
+        for round in 0..2 {
+            for req in requests {
+                let (left, _) = told_remembering(account, &code, req.clone(), &["auth", "headers"], &[]);
+                let (made, _) = told_for(account, &code, req.clone(), &["auth", "headers"], &[]);
+                assert_eq!(left, made, "round {round} : {body}\n{req}");
+            }
+        }
+        given_to(account) - before
+    }
+
+    /// Requests of one form and of others, which differ in one part each.
+    fn requests_of_many_kinds() -> Vec<Json> {
+        let with = |name: &str, value: Json| {
+            let mut req = request();
+            req[name] = value;
+            req
+        };
+        let without = |name: &str| {
+            let mut req = request();
+            req.as_object_mut().expect("an object").remove(name);
+            req
+        };
+        vec![
+            request(),
+            with("requestId", json!("02XYZ")),
+            with("requestId", json!("")),
+            with("query", json!({ "a": 1 })),
+            with("query", json!({ "a": 1, "b": "2" })),
+            with("body", json!({ "name": "x", "tags": ["a", "b"] })),
+            with("body", json!([1, 2])),
+            // A body which is said at once : one which says nothing is made anew by the runner.
+            with("body", json!(null)),
+            with("body", json!("")),
+            with("body", json!(0)),
+            with("body", json!("a text")),
+            without("body"),
+            without("query"),
+            with("isApiRequestFromUser", json!(false)),
+            with("auth", json!({ "authAMDB": { "customer_id": 3, "country": "Nepal" } })),
+            with("auth", json!({})),
+            with("headers", json!({ "accept": "*/*", "x-am-request-id": "7" })),
+            with("stopExecutionOnReturn", json!(false)),
+            with("query", json!({ "long": "x".repeat(9000) })),
+        ]
+    }
+
+    #[test]
+    fn a_run_which_is_not_made_left_what_it_leaves_when_it_is() {
+        let requests = requests_of_many_kinds();
+        for (number, (body, some_given)) in [
+            ("", true),
+            ("return { message: 'Hello', list: [1, undefined], nothing: undefined };", true),
+            ("throw [{ code: 401, message: 'No.' }];", true),
+            ("g.logger.log('a', { b: 1 }); g.res.headers = { 'X-One': '1' }; return 5;", true),
+            // What is read, of objects and of values which are said at once.
+            ("return g.req.requestId;", true),
+            ("return [g.req.query.a, g.req.isApiRequestFromUser];", true),
+            ("if (g.req.auth.authAMDB) { return g.req.auth.authAMDB.country; }", true),
+            // More is read of some requests than of others.
+            ("if (g.req.isApiRequestFromUser) { return g.req.query; } return g.req.requestId;", true),
+            ("return g.req.query.a ? g.req.body : g.req.query.b ? g.req.headers : 1;", true),
+            // What is set : whether it changed is a matter of what it was.
+            ("g.req.requestId = '02XYZ';", true),
+            ("g.req.isApiRequestFromUser = false;", true),
+            ("g.req.query = { a: 1 };", true),
+            ("g.req.query.a = 1;", true),
+            ("g.req.body = null;", true),
+            ("g.req.extra = [1]; g.req.auth = {};", true),
+            // Through an object made after the request, and of all of it.
+            ("const other = Object.create(g.req); other.requestId = 'x'; return [other.requestId, other.query];", true),
+            ("return Object.keys(g.req).length;", true),
+            ("return 'body' in g.req;", true),
+            ("return JSON.stringify(g.req);", true),
+            // What goes on after the code returned.
+            ("Promise.resolve().then(() => 1).then(() => { g.req.query.late = g.req.requestId; }); return 1;", true),
+            ("await null; g.req.query.b = 3; return g.req.query;", true),
+            // Given up : nothing is remembered of it.
+            ("return ''.localeCompare('a');", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let given = remembered_as_made(&format!("remembers {}", number % 8), body, &requests);
+            assert_eq!(given > 0, some_given, "{given} runs were not made : {body}");
+        }
+    }
+
+    #[test]
+    fn code_which_asks_for_chance_is_run_each_time() {
+        let code = wrapped("return Math.random();");
+        let left: Vec<Json> = (0..6)
+            .map(|_| done(told_remembering("chance", &code, request(), &[], &[]).0).1["output"].clone())
+            .collect();
+        assert!(left.iter().enumerate().all(|(at, one)| !left[..at].contains(one)), "{left:?}");
+        assert_eq!(given_to("chance"), 0);
+        // Only in the way which asks for it : the other one says nothing of chance.
+        let code = wrapped("return g.req.query.a ? Math.random() : 1;");
+        for _ in 0..3 {
+            assert_eq!(done(told_remembering("chance too", &code, request(), &[], &[]).0).1["output"], json!(1));
+        }
+        assert_eq!(given_to("chance too"), 2);
+        let mut asks = request();
+        asks["query"] = json!({ "a": 1 });
+        let one = done(told_remembering("chance too", &code, asks.clone(), &[], &[]).0).1["output"].clone();
+        let other = done(told_remembering("chance too", &code, asks, &[], &[]).0).1["output"].clone();
+        assert_ne!(one, other);
+    }
+
+    #[test]
+    fn nothing_is_looked_up_for_long_when_no_two_requests_are_the_same() {
+        let code = wrapped("return g.req.requestId;");
+        for number in 0..400 {
+            let mut req = request();
+            req["requestId"] = json!(format!("id {number}"));
+            let (_, res) = done(told_remembering("never twice", &code, req, &[], &[]).0);
+            assert_eq!(res["output"], json!(format!("id {number}")));
+        }
+        let (rests, bytes) = ENGINES.with(|engines| {
+            let engines = engines.borrow();
+            let engine = engines.of.get("never twice").expect("an engine");
+            (engine.remembered.rests(), engine.remembered.bytes())
+        });
+        assert!(rests > 3000, "{rests}");
+        assert_eq!(bytes, 0, "what was kept went");
+        assert_eq!(given_to("never twice"), 0);
+    }
+
+    #[test]
+    fn what_an_engine_remembers_has_a_size() {
+        let code = wrapped("return g.req.query;");
+        let of = |number: usize| {
+            let mut req = request();
+            req["query"] = json!({ "text": format!("{number} {}", "x".repeat(1500)) });
+            req
+        };
+        for number in 0..200 {
+            // Each twice : they are worth remembering.
+            for _ in 0..2 {
+                let (_, res) = done(told_remembering("much", &code, of(number), &[], &[]).0);
+                assert_eq!(res["output"], of(number)["query"]);
+            }
+            let bytes =
+                ENGINES.with(|engines| engines.borrow().of.get("much").map_or(0, |engine| engine.remembered.bytes()));
+            assert!(bytes <= 64 * 1024, "{bytes}");
+        }
+        assert!(given_to("much") >= 190, "{}", given_to("much"));
     }
 
     /// Runs pieces of code which make no promise twice, on the same request : as they are, with the turns of their
@@ -2682,7 +2911,7 @@ return rows.map(row => ({ id: row._id.toString(), hex: row._id.toHexString(), sa
                             Some(left) => left,
                             None => {
                                 let at = Instant::now();
-                                while context.execute_pending_job() {}
+                                while context.drain_jobs().is_err() {}
                                 jobs += at.elapsed();
                                 let at = Instant::now();
                                 let take = engine.takes.clone().restore(&context).expect("take");
@@ -2692,7 +2921,7 @@ return rows.map(row => ({ id: row._id.toString(), hex: row._id.toHexString(), sa
                             }
                         };
                         let at = Instant::now();
-                        assert!(matches!(read(&left), Ok(Outcome::Done { changed: None, .. })));
+                        assert!(matches!(read(&left), Ok((Outcome::Done { changed: None, .. }, _))));
                         reads += at.elapsed();
                     });
                 }

@@ -232,7 +232,17 @@
         // A run which asks `g.sys` is run again with what it was answered : chance would not come out the same.
         let replayed = false;
         const random = Math.random;
-        defineProperty(Math, 'random', { value: () => (replayed ? refuse('Math.random') : random()), writable: false, enumerable: false, configurable: false });
+        defineProperty(Math, 'random', {
+            value: () => {
+                if (replayed) refuse('Math.random');
+                // What the run leaves is no longer a matter of what it was handed : its host remembers it for no other.
+                run.touched |= UNKNOWN;
+                return random();
+            },
+            writable: false,
+            enumerable: false,
+            configurable: false,
+        });
 
         // What lean code may name stays, everything else of the engine goes.
         for (const name of ownKeys(global)) {
@@ -320,7 +330,7 @@
         // returns.
 
         /** The run which goes on : one at a time in an engine, and the same object for every one of them. */
-        const run = { on: false, sync: false, req: null, res: null, g: null, values: null, texts: null, firsts: null, closed: 0, said: null, shape: null, bare: false, asks: false, ids: false, calls: null, marks: null, handedAt: -1, logged: null, answered: 0, quiet: false, logger: undefined, pieces: null, at: 0, untouched: 0, failure: undefined };
+        const run = { on: false, sync: false, req: null, res: null, g: null, values: null, texts: null, firsts: null, closed: 0, touched: 0, said: null, shape: null, bare: false, asks: false, ids: false, calls: null, marks: null, handedAt: -1, logged: null, answered: 0, quiet: false, logger: undefined, pieces: null, at: 0, untouched: 0, failure: undefined };
         const then0 = then;
         const resolved = Promise.resolve.bind(Promise);
         const TURN = resolved();
@@ -450,12 +460,24 @@
             return value;
         }
 
+        // ── What a run looked at.
+        //
+        // What a run leaves is a function of its code, of `g.res` and of the parts of its request it read or set :
+        // there is no clock here, chance says that it was asked (`Math.random`), and nothing outlives a run. So the
+        // host may give what a run left to the next run of the same code, when every part this one touched is the same
+        // there (`Remembered` of lean.rs). `run.touched` says which : a bit for the place of each part. A part beyond
+        // the bits there are, and chance, are UNKNOWN : what such a run left is given to no other.
+        const UNKNOWN = 1 << MOST_CLOSED;
+        const bitOf = slot => (slot < MOST_CLOSED ? 1 << slot : UNKNOWN);
+
         /** What reads and sets the part at a place of the requests of a form. */
         function accessorOf(slot, name) {
+            const bit = bitOf(slot);
             return {
                 enumerable: true,
                 configurable: false,
                 get: function () {
+                    run.touched |= bit;
                     const value = run.values[slot];
                     return value === HOLE ? loaded(slot, name) : value;
                 },
@@ -467,6 +489,8 @@
                     }
                     // A request the code closed (`Object.freeze`) takes no value in a sandbox : it would take it here.
                     if (!isExtensible(this)) refuse('a part of a request which was closed is set');
+                    // (Whether it changed is a matter of what it was.)
+                    run.touched |= bit;
                     run.values[slot] = value;
                 },
             };
@@ -508,11 +532,14 @@
                 blank.push(HOLE);
             }
             harden(descriptors);
+            // The ones of `filled` the engine itself looks at in every run (one which says nothing is made anew).
+            let looked = 0;
+            for (let at = 0; at < filled.length; at++) if (kinds[filled[at]] === SAID) looked |= bitOf(filled[at]);
             // Where each part stands among the ones which are said at once : -1 for the others.
             const saidIndex = [];
             for (let at = 0; at < names.length; at++) saidIndex.push(said.indexOf(at));
             // `spare` : the object of a request of this form which no run uses.
-            const shape = { names, kinds, said, saidIndex, filled, descriptors, slots, blank, spare: null };
+            const shape = { names, kinds, said, saidIndex, filled, looked, descriptors, slots, blank, spare: null };
             if (shapes.size >= 64) shapes.clear();
             shapes.set(form, shape);
             return shape;
@@ -893,6 +920,9 @@
          * many logs `g.res.logs` held when the answer was handed to the code, and each log which holds the answer,
          * by its place in `g.res.logs` ('' there), with the texts around the answer. And a run which did not end
          * because it waits for answers it does not have says `[2, calls]`.
+         *
+         * The last thing a run which was not given up says (`take`) is which parts of its request it touched
+         * (`run.touched`) : what it left is what any run of the same code leaves for which those parts are the same.
          */
         let settled;
 
@@ -969,6 +999,7 @@
                 run.texts = null;
                 run.firsts = null;
                 run.closed = closed | 0;
+                run.touched = shape.looked;
                 run.said = said;
                 run.shape = shape;
                 run.quiet = (flags & 1) !== 0;
@@ -1193,6 +1224,9 @@
             // Given up after a part of its request was frozen for it (`closedOf`) : whatever it was given up for, the
             // same run with nothing frozen may not be. Its host makes that one.
             if (left !== undefined && left[0] === 1 && run.firsts !== null) left = [3, left[1]];
+            // (Said here, not when the run ended : what it left running may have looked at more since, and what that
+            // asked decides whether the run is given up.)
+            if (left !== undefined && (left[0] === 0 || left[0] === 2)) left.push(run.touched);
             run.on = false;
             run.req = run.res = run.g = run.values = run.texts = run.firsts = run.said = run.failure = run.calls = run.marks = run.logged = null;
             return left;

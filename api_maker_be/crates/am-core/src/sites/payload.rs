@@ -45,7 +45,7 @@ struct Function {
 /// The modules of faker, in the order of `assets/faker_table.json` : kept while payloads are made ([`crate::kept`]).
 static FAKER: crate::kept::Kept<Vec<(String, Vec<Function>)>> = crate::kept::Kept::new(|| {
     let table: serde_json::Value =
-        serde_json::from_str(include_str!("../../assets/faker_table.json")).unwrap_or_default();
+        serde_json::from_str(&am_packed::packed!("assets/faker_table.json").text()).unwrap_or_default();
     let mut modules = Vec::new();
     if let Some(serde_json::Value::Object(listed)) = table.get("modules") {
         for (name, functions) in listed {

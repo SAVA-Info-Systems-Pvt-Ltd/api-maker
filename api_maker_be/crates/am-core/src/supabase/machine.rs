@@ -10,6 +10,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use am_packed::{Packed, packed};
 use am_supabase::config::Project;
 use serde_json::json;
 
@@ -166,15 +167,16 @@ fn ensure_redis_container(project: &str, docker: &am_supabase::config::DockerRed
 }
 
 /// The Supabase baseline : what Supabase's own services make in a fresh database (`auth`, `storage`, `realtime`).
-const SUPABASE_BASELINE: &str = include_str!("machine/supabase_baseline.sql");
+static SUPABASE_BASELINE: Packed = packed!("src/supabase/machine/supabase_baseline.sql");
 
 /// The baseline for a PostgreSQL of this version (`server_version_num`). It was taken from PostgreSQL 17 : an older one,
 /// as a project of `[db] major_version = 15` runs, knows neither `transaction_timeout` nor the right `MAINTAIN`.
 fn baseline_for(version: u32) -> std::borrow::Cow<'static, str> {
+    let baseline = SUPABASE_BASELINE.text();
     if version >= 170_000 {
-        return SUPABASE_BASELINE.into();
+        return baseline;
     }
-    SUPABASE_BASELINE.replace("\nSET transaction_timeout = 0;", "").replace(",MAINTAIN", "").into()
+    baseline.replace("\nSET transaction_timeout = 0;", "").replace(",MAINTAIN", "").into()
 }
 
 /// What `docker create` is told of the PostgreSQL of a project. `linux` : Docker gives a container no name for its machine

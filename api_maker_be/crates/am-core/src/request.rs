@@ -56,7 +56,8 @@ impl ApiRequest {
     /// The value of a header.
     #[must_use]
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.get_str(name).ok()
+        // Not `get_str` : most headers asked for were not sent, and it makes an error with their name for each.
+        self.headers.get(name).and_then(Bson::as_str)
     }
 
     /// Whether a header says `true`, in any case (`getHeaderValueAsBoolean`).
@@ -86,7 +87,7 @@ impl ApiRequest {
     /// A parameter of the path.
     #[must_use]
     pub fn param(&self, name: &str) -> Option<&str> {
-        self.params.get_str(name).ok()
+        self.params.get(name).and_then(Bson::as_str)
     }
 }
 
@@ -446,7 +447,7 @@ impl Common {
     /// A parameter of the path.
     #[must_use]
     pub fn base_param(&self, name: &str) -> &str {
-        self.base_params.get_str(name).unwrap_or_default()
+        self.base_params.get(name).and_then(Bson::as_str).unwrap_or_default()
     }
 }
 

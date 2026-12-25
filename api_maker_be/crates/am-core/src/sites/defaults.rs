@@ -38,7 +38,7 @@ impl Name {
 /// of the admin panel), and read it holds half a megabyte, which a process would keep for nothing.
 fn defaults() -> Document {
     let read: serde_json::Value =
-        serde_json::from_str(include_str!("../../assets/default_content.json")).unwrap_or_default();
+        serde_json::from_str(&am_packed::packed!("assets/default_content.json").text()).unwrap_or_default();
     match am_value::json::parse(&read.to_string()) {
         Ok(Bson::Document(defaults)) => defaults,
         _ => Document::new(),

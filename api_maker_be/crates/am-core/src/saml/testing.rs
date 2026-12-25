@@ -61,7 +61,7 @@ impl TestProvider {
 
     /// A provider which signs with a key of P-256 and a certificate made now.
     pub(crate) fn ec(entity_id: &str, sso: &str) -> Self {
-        let made = rcgen::KeyPair::generate().expect("a key");
+        let made = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a key");
         let certificate = rcgen::CertificateParams::new(vec!["idp.test".to_owned()])
             .expect("parameters")
             .self_signed(&made)

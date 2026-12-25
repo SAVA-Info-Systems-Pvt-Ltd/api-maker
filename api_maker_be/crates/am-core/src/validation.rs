@@ -7,13 +7,14 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, OnceLock};
 
 use am_ajv::{Ajv, Validator};
+use am_packed::{Packed, packed};
 use bson::Bson;
 
 /// A failed validation : the messages for the client, in the order of the schema.
 pub type Messages = Vec<String>;
 
 /// The schemas and the validations, as kept.
-const DUMP: &str = include_str!("../assets/ajv_schemas.json");
+static DUMP: Packed = packed!("assets/ajv_schemas.json");
 
 /// A validation : the `$id` of its schema, and its validator, compiled the first time the validation is asked for.
 struct Slot {
@@ -25,7 +26,7 @@ struct Slot {
 /// refers to and nothing else : a server compiles what its requests and its admin panel use, the agent of a sandbox the
 /// few its calls check, and a validation never waits for a lock once compiled.
 static VALIDATIONS: LazyLock<HashMap<String, Slot>> = LazyLock::new(|| {
-    let Ok(dump) = serde_json::from_str::<serde_json::Value>(DUMP) else { return HashMap::new() };
+    let Ok(dump) = serde_json::from_str::<serde_json::Value>(&DUMP.text()) else { return HashMap::new() };
     dump["validations"]
         .as_object()
         .into_iter()
@@ -38,7 +39,7 @@ static VALIDATIONS: LazyLock<HashMap<String, Slot>> = LazyLock::new(|| {
 /// process, and the schemas read hold a megabyte.
 fn schemas() -> Ajv {
     let mut ajv = Ajv::new();
-    let Ok(dump) = serde_json::from_str::<serde_json::Value>(DUMP) else { return ajv };
+    let Ok(dump) = serde_json::from_str::<serde_json::Value>(&DUMP.text()) else { return ajv };
     for schema in dump["schemas"].as_object().into_iter().flat_map(serde_json::Map::values) {
         let mut schema = schema.clone();
         source_maps_are_optional(&mut schema);

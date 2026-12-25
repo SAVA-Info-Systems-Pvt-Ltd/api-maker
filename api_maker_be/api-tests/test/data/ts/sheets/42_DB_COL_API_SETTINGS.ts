@@ -918,8 +918,21 @@ const data: ISheetFileFormat = {
                     // @formatter:on
                 },
                 {
+                    // The settings of the database were saved : an answer which was kept before is given to nobody after it.
                     No: 3253,
                     Id: '46',
+                    TestName: 'Hit get all API and get \'x-am-data-source:api\', the settings of the database were saved after the answer was kept',
+                    Method: 'get',
+                    StatusCode: 200,
+                    Success: true,
+                    // @formatter:off
+                    // language=JavaScript
+                    Validate: `expect(respHeaders['x-am-data-source']).eql("api");`,
+                    // @formatter:on
+                },
+                {
+                    No: 6657,
+                    Id: '47',
                     TestName: 'Hit get all API and get \'x-am-data-source:cache\', collection_setting has caching:true and db_setting has caching:false',
                     Method: 'get',
                     StatusCode: 200,

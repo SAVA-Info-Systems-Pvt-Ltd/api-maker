@@ -29,7 +29,7 @@ swc_ecma_ast = { workspace = true, features = ["serde-impl"] }
 # The marks which say where an error of settings is (`src/marks.rs`).
 swc_ecma_visit = { workspace = true }
 # The declarations of a file (`.d.ts`) : the compiler of TypeScript itself, run by QuickJS.
-rquickjs = { version = "=0.14.0", default-features = false }
+rquickjs = { version = "=0.15.0", default-features = false }
 brotli = { workspace = true }
 # The locks of the workspace (swc brings it already).
 parking_lot = { workspace = true }

@@ -1017,7 +1017,12 @@ async fn security_skips(app: &Arc<App>, user: &Document, fs: &MemFs) -> Result<(
                     finding
                 })
                 .collect();
-            let summary = crate::security::report::summary(&findings);
+            let mut summary = crate::security::report::summary(&findings);
+            // How far the work is stays with it, as a scan and the actions of the page tell it.
+            let history = report.get_array("history").map(Vec::as_slice).unwrap_or_default();
+            if let Some(progress) = crate::security::causes::progress(history, &summary) {
+                summary.insert("progress", progress);
+            }
             let mut call = Call::new(Model::AmSecurityReports, Operation::Change);
             call.id = report.get("_id").map(|id| to_text(&super::write::lean(id.clone())));
             call.body = Bson::Document(doc! { "findings": findings, "skipped": skipped.clone(), "summary": summary });

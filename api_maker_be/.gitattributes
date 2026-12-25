@@ -1,0 +1,3 @@
+# The copies of published crates are kept byte for byte (scripts/dev/vendored-drivers.sh compares them with what was
+# published) : no line ending of theirs is changed, or a fresh clone would differ from its patch.
+vendor/** -text

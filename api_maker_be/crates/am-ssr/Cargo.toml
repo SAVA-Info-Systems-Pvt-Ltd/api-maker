@@ -10,7 +10,7 @@ authors.workspace = true
 
 [dependencies]
 # The version am-tsc and am-jslib run their engines with. `std` : the name of a file of the website in a stack.
-rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 tokio = { workspace = true }
 futures-util = { workspace = true }
 serde = { workspace = true }

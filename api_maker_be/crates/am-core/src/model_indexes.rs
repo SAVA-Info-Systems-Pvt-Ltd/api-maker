@@ -30,7 +30,7 @@ type Answered<T> = Result<T, am_internal_db::Error>;
 /// What the models want, by collection : read for each use (the start, a store of the logs
 /// connected, a copy of the store), so that a process does not keep the half megabyte it is once read.
 fn wanted() -> Document {
-    match am_value::json::parse(include_str!("../assets/model_indexes.json")) {
+    match am_value::json::parse(&am_packed::packed!("assets/model_indexes.json").text()) {
         Ok(Bson::Document(wanted)) => wanted,
         _ => Document::new(),
     }

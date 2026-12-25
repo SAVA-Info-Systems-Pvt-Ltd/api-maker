@@ -16,7 +16,7 @@ The changes which are of use to everybody (the status of a result and the capabi
 `mysql_async`, a cluster time which did not move in `mongodb`) are worth proposing to the authors of the crates : a
 copy which is no longer needed is the best outcome.
 
-## mongodb 3.9.1
+## mongodb 3.10.2
 
 A copy of the crate as published, with one change of how an answer's cluster time reaches the topology. Every answer
 of a replica set or a sharded cluster carries the cluster time (`$clusterTime`). Upstream hands each one to the worker
@@ -53,9 +53,29 @@ without a lock, and the waiters are spread over the locks of eight lists. A send
 A fourth change, of what an operation copies. Upstream's watch channel of the topology holds the state itself, and every
 operation clones it to select a server (`src/sdam/topology.rs`, `observe_latest`) : the description of every server of
 the topology, with the `hello` it answered, and a map of the servers. Here the channel holds an `Arc` of the state,
-published once when it changes. In `src/cmap/conn.rs`, `Connection::take` leaves a stream with the smallest buffers
-behind : it is dropped at once, and `BufStream::new` made and zeroed two buffers of 8 KiB for it each time a connection
-went back to its pool.
+published once when it changes. (`Connection::take` of `src/cmap/conn.rs` left two buffers of 8 KiB behind each time a
+connection went back to its pool : upstream makes them the smallest there are since 3.10, and our change of it is gone.)
+
+A fifth change, of what an operation makes twice.
+
+- The document of a command is its body with what the driver adds to it (`$db`, `lsid`, `$clusterTime`,
+  `$readPreference`, `txnNumber`). Upstream serializes the command for it, which reads and writes every element of the
+  body once more. Here they are appended to the body (`src/cmap/conn/command.rs`, `Command::take_payload`), in the order
+  they are serialized in ; a command with more than these (a transaction which starts, a write or read concern, a server
+  API) is serialized as before. A build with debug assertions makes both and compares them, for every command : the tests
+  of the workspace against real databases run that way.
+- The cluster time of an answer is read into a document only when it says something new : one the topology has already
+  (and the session, when it is one of the caller) is compared where it is (`src/client/executor.rs`, `has_cluster_time`).
+- The time a command is sent with is copied once, into the command, not out of the topology before.
+- A connection of the pool stays in its `Box` from the pool to the operation and back (`src/cmap.rs`, `check_out`) :
+  its 1.4 kB were moved five times for each operation.
+
+Together 8 % of the instructions of a `GET` of the generated APIs (ten documents of MongoDB), measured on a Mac.
+
+Not 3.11 : its feature `rustls-tls` takes `aws-lc-rs` alone, and `ring`, which everything else here uses, is no longer
+one of its choices. That is a second library of cryptography in the server and in each agent library, for no fix : the
+ones of security are in 3.10.0 to 3.10.2 (CVE-2026-120673, CVE-2026-126838, CVE-2026-129923, CVE-2026-135897). 3.11 is
+the last release before 4.0.
 
 Used through `[patch.crates-io]` of the workspace `Cargo.toml`. To move to a newer version : copy the new version
 here and make the same changes.

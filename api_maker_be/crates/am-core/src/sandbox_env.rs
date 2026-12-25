@@ -39,7 +39,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use am_sandbox::{Account, Environment, Family, Package, Runtime};
-use am_value::js::value::{as_number, is_truthy, to_text};
+use am_value::js::value::{as_number, id_text, is_truthy, to_text};
 use bson::{Bson, Document, doc};
 
 use crate::app::{App, collection};
@@ -884,7 +884,7 @@ pub fn account_of(
     separate: Option<&Document>,
 ) -> Result<Account, Thrown> {
     Ok(Account {
-        id: user.get_object_id("_id").map(|id| id.to_hex()).unwrap_or_default(),
+        id: user.get_object_id("_id").map(|id| id_text(&id)).unwrap_or_default(),
         max: sandbox_count(app, user, separate),
         environment: environment_of(app, user, family, runtime, separate)?,
         among_oldest: headers.and_then(asked_sandboxes),

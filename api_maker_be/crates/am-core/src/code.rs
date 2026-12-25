@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use am_meta::Is;
 use am_sandbox::{Account, Code, Error as SandboxError, Family, Job, Place};
-use am_value::js::value::{as_number, is_truthy, strict_equals, to_text};
+use am_value::js::value::{as_number, id_text, is_truthy, strict_equals, to_text};
 use bson::{Bson, Document, doc};
 use parking_lot::Mutex;
 
@@ -551,7 +551,7 @@ async fn run_pieces(
         exchange;
     let for_request = *for_request;
     let admin_path = user.get_str("apiPath").unwrap_or_default().to_owned();
-    let admin = user.get_object_id("_id").map(|id| id.to_hex()).unwrap_or_default();
+    let admin = user.get_object_id("_id").map(|id| id_text(&id)).unwrap_or_default();
     let with_meta = req
         .get_document("headers")
         .ok()
@@ -962,7 +962,7 @@ pub async fn run_in_fresh(
     sandbox: &am_sandbox::Fresh,
 ) -> Outcome<()> {
     let admin_path = user.get_str("apiPath").unwrap_or_default().to_owned();
-    let admin = user.get_object_id("_id").map(|id| id.to_hex()).unwrap_or_default();
+    let admin = user.get_object_id("_id").map(|id| id_text(&id)).unwrap_or_default();
     let sys = Arc::new(Sys::new(Arc::clone(app), category, &admin_path, &exchange.req));
     let classes = Classes::of(app, user, code.family()?).await?;
     let codes = vec![code.code.clone()];

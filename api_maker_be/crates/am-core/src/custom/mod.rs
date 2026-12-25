@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use am_meta::Is;
 use am_sandbox::Code;
-use am_value::js::value::{is_empty, is_truthy};
+use am_value::js::value::{id_text, is_empty, is_truthy};
 use bson::{Bson, Document, doc};
 use futures_util::future::BoxFuture;
 
@@ -469,7 +469,7 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document, 
     let api_id = if testing_path {
         text::TEST_HOOK_PATH.to_owned()
     } else {
-        let Some(api_id) = api.get_object_id("_id").ok().map(|id| id.to_hex()) else {
+        let Some(api_id) = api.get_object_id("_id").ok().map(|id| id_text(&id)) else {
             return Filled::NotDone("custom API without an id");
         };
         api_id
@@ -477,7 +477,7 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document, 
     let name = api.get_str("name").unwrap_or_default().to_owned();
     // The body as it came (`keepRawBody`) : for the code which checks the signature of a webhook. Any other API lets it
     // go at once.
-    if testing_path || !api.get_bool("keepRawBody").unwrap_or(false) {
+    if testing_path || !api.get("keepRawBody").and_then(Bson::as_bool).unwrap_or(false) {
         request.internals.raw_body = None;
     }
     // The files sent with the request are checked against the settings of the API, and are fields of its body
@@ -783,7 +783,7 @@ async fn answer(
 
         // The code of the API, and after it the hooks which follow it : what the code returns does not end
         // the run, what a hook returns does.
-        let admin = am.user_id().map(|id| id.to_hex()).unwrap_or_default();
+        let admin = am.user_id().map(|id| id_text(&id)).unwrap_or_default();
         // The code the admin panel tests takes the place of the code of the API : with the category and the place
         // it names on the path of tests, else in the place of the API.
         let tested = testing.filter(|testing| am.api.id == text::TEST_HOOK_PATH || !testing.code.is_empty());
@@ -893,7 +893,7 @@ async fn answer(
     if ByCode::of(&am.code.res).is_in_charge() {
         return Ok(Made::Written(Written::Raw(output)));
     }
-    let of_code = |name: &str| am.code.res.get_array(name).map(Vec::as_slice).unwrap_or_default();
+    let of_code = |name: &str| am.code.res.get(name).and_then(Bson::as_array).map(Vec::as_slice).unwrap_or_default();
     let warnings: Vec<Document> = of_code("warnings").iter().filter_map(Bson::as_document).cloned().collect();
     let total = am.code.res.get("totalCount").cloned().map_or(Slot::Absent, Slot::Value);
     let mut envelope = response::success(Slot::Value(output), total, of_code("logs"), &am.meta, &warnings);

@@ -486,7 +486,8 @@ static ALL_ROUTES: LazyLock<Vec<(String, Target)>> = LazyLock::new(|| {
 
 /// The routes of API Maker as `METHOD /path` (`assets/routes.json`).
 fn listed_routes() -> Vec<String> {
-    let listed: serde_json::Value = serde_json::from_str(include_str!("../../assets/routes.json")).unwrap_or_default();
+    let listed: serde_json::Value =
+        serde_json::from_str(&am_packed::packed!("assets/routes.json").text()).unwrap_or_default();
     listed
         .as_array()
         .map(|routes| {

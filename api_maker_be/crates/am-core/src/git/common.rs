@@ -348,7 +348,7 @@ impl Writer<'_> {
     pub(crate) fn write_am_types(&mut self) {
         self.fs.mkdir_all(&join(&[REPO, kinds::AM_TYPES]));
         let path = join(&[kinds::AM_TYPES, kinds::TYPES_TS]);
-        self.write_and_add(status_of_kind(SyncType::AmTypes), &path, crate::standalone::TYPES_TS.to_owned());
+        self.write_and_add(status_of_kind(SyncType::AmTypes), &path, crate::standalone::TYPES_TS.text().into_owned());
     }
 
     /// `AGENTS.md` : the guide for AI agents of this version of API Maker, in its block of the file

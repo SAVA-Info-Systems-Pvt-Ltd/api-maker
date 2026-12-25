@@ -24,6 +24,10 @@ cd tools && npm install        # once : the packages of package.json, at the ver
 (`postman-code-generators` would install each of its generators with packages of its own). A tool finds its packages
 by itself (`tools/node_modules`). The other tools need Node.js or cargo only.
 
+The `overrides` of `package.json` take newer releases of what `postman-collection` asks for in old ones with known flaws,
+and the ones of `local-client/package.json` do so for jest : `npm audit` has nothing to say of either. Try them without
+their `overrides` when they move to another version.
+
 The other assets are kept as they are. `ajv_schemas.json`, `api_lists.json`, `default_content.json`,
 `index_messages.json`, `messages.json`, `model_indexes.json`, `models.json`, `routes.json` and `sample_data.json` of
 `crates/am-core/assets`, and `crates/am-sandbox/assets/javascript/mock-methods.json` (the methods a test case can

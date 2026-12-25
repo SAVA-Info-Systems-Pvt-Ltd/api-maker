@@ -11,6 +11,7 @@
 
 #![expect(clippy::expect_used, reason = "a test states what it expects")]
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -145,8 +146,8 @@ impl Runtime for Pretend {
         Registry::Npm
     }
 
-    fn files(&self) -> Vec<(&'static str, &'static [u8])> {
-        vec![("pretend.js", PRETEND.as_bytes())]
+    fn files(&self) -> Vec<(&'static str, Cow<'static, [u8]>)> {
+        vec![("pretend.js", Cow::Borrowed(PRETEND.as_bytes()))]
     }
 
     fn launch(&self, folder: &Path) -> Launch {

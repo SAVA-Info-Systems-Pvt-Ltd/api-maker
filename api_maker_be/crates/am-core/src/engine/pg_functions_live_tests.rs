@@ -77,6 +77,18 @@ async fn is_over(pool: &Arc<Pool>, sender: Option<Sender>) {
     tokio::time::sleep(Duration::from_millis(30)).await;
 }
 
+/// Waits until nothing is left on any connection. What a request left is taken off beside the statements which follow : a
+/// server with much to do takes a while for it.
+async fn nothing_is_left(pool: &Arc<Pool>, what: &str) {
+    for _ in 0..1000 {
+        if !pool.kept.any() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{what} : something is left");
+}
+
 /// What a function sets holds for the statements of the request which called it, on whichever connection they run, and for nobody
 /// else, also when the text does not say what is set.
 #[tokio::test]
@@ -232,7 +244,7 @@ async fn on_a_server_what_a_function_makes_goes_with_its_request() {
     // What ends with its transaction is nothing which is kept.
     is_over(&pool, FIRST).await;
     run(&pool, FIRST, &database.text("SELECT {}.makes_and_drops()")).await;
-    assert!(!pool.kept.any(), "nothing is left");
+    nothing_is_left(&pool, "at the end").await;
     database.clear().await;
 }
 

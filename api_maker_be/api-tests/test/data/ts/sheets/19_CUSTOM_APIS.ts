@@ -618,7 +618,6 @@ const data: ISheetFileFormat = {
                     Url: '/custom-api/$admin_path/multi',
                     StatusCode: 200,
                     Success: true,
-                    RetryTillMillis: 15000, // calls a site of the internet : a name which is not resolved for a moment is asked again.
                     // @formatter:off
                     // language=JavaScript
                     PreHook: `finalUrl = finalUrl.replace('$admin_path', ST.g.adminUser.apiPath);`,
@@ -626,8 +625,8 @@ const data: ISheetFileFormat = {
                     // @formatter:off
                     // language=JavaScript
                     Validate: `
-                        expect(resp.data.multiExternal[0].body).contain('<title>SAVA API</title>');
-                        expect(resp.data.multiExternal[1].body).contain('<title>SAVA API</title>');
+                        expect(resp.data.multiExternal.length).eql(2);
+                        for (let answer of resp.data.multiExternal) expect(answer.body.ping).eql('pong');
                     `,
                     // @formatter:on
                 },
@@ -4064,7 +4063,7 @@ const data: ISheetFileFormat = {
                 {
                     No: 1205,
                     Id: '187',
-                    TestName: 'Create custom API with enableCaching:true, First time we use this custom API with meta:false and second time meta:true but we will not get meta in response because in cache response we does not have that',
+                    TestName: 'Create custom API with enableCaching:true. The answer with its meta data is kept apart from the one without : who asks for the meta data gets them, from the cache too',
                     Url: '/sites/functions',
                     // @formatter:off
                     // language=JavaScript
@@ -4117,8 +4116,30 @@ const data: ISheetFileFormat = {
                     // @formatter:off
                     // language=JavaScript
                     Validate: `
+                        expect(respHeaders['x-am-data-source']).eql('api');
+                        expect(resp).to.have.own.property('meta');
+                    `,
+                    // @formatter:on
+                },
+                {
+                    No: 6658,
+                    Id: '189A',
+                    TestName: 'Use above API with meta:true again',
+                    Url: '/custom-api/$admin_path/metaNotComeIfItIsNotInCache',
+                    Headers: {
+                        'x-am-meta': true,
+                    },
+                    StatusCode: 200,
+                    Success: true,
+                    // @formatter:off
+                    // language=JavaScript
+                    PreHook: `finalUrl = finalUrl.replace('$admin_path', ST.g.adminUser.apiPath);`,
+                    // @formatter:on
+                    // @formatter:off
+                    // language=JavaScript
+                    Validate: `
                         expect(respHeaders['x-am-data-source']).eql('cache');
-                        expect(resp).to.not.have.own.property('meta');
+                        expect(resp).to.have.own.property('meta');
                     `,
                     // @formatter:on
                 },

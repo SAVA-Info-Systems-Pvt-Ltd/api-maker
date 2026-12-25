@@ -238,7 +238,18 @@ impl Engine {
         })?;
         loop {
             let settled = self.slice(&mut ran, |ctx| {
-                while ctx.execute_pending_job() {}
+                while let Err(error) = ctx.drain_jobs() {
+                    // A job the engine stopped itself (its time or its memory is over : `slice` says which) leaves its
+                    // promise waiting for ever. Any other error is the code's own, of a `queueMicrotask` : the other
+                    // jobs run after it.
+                    if let Ok(error) = error.into_value(&ctx)
+                        && error.as_object().is_some_and(|error| {
+                            error.get::<_, String>("name").is_ok_and(|name| name == "InternalError")
+                        })
+                    {
+                        return Err(Failure::Crashed(said(&error)));
+                    }
+                }
                 let promise = promise.clone().restore(&ctx).map_err(|error| Failure::Crashed(error.to_string()))?;
                 match promise.state() {
                     rquickjs::promise::PromiseState::Pending => Ok(None),

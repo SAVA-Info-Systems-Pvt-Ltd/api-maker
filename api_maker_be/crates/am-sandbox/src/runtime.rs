@@ -10,6 +10,7 @@
 //! A runner (a program in that language which speaks the frames of the crate), a [`Runtime`] for it, and one line
 //! in [`Runtimes::built_in`]. Nothing else in the backend names a runtime.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -293,7 +294,7 @@ pub trait Runtime: std::fmt::Debug + Send + Sync + 'static {
     fn registry(&self) -> Registry;
 
     /// The files of the runner : their paths below the folder of the runtime, and what they hold.
-    fn files(&self) -> Vec<(&'static str, &'static [u8])>;
+    fn files(&self) -> Vec<(&'static str, Cow<'static, [u8]>)>;
 
     /// The command which starts the runner whose files are in `folder`.
     fn launch(&self, folder: &Path) -> Launch;
@@ -445,8 +446,8 @@ impl Runtimes {
 /// When a folder or a file can not be written.
 pub fn install_one(home: &Path, runtime: &dyn Runtime) -> std::io::Result<()> {
     let folder = folder_of(home, runtime);
-    let launch = launch_file(runtime);
-    let files = runtime.files().into_iter().chain(std::iter::once((am_agent::LAUNCH_FILE, launch.as_slice())));
+    let files =
+        runtime.files().into_iter().chain(std::iter::once((am_agent::LAUNCH_FILE, Cow::Owned(launch_file(runtime)))));
     for (path, content) in files {
         let file = folder.join(path);
         if let Some(parent) = file.parent() {

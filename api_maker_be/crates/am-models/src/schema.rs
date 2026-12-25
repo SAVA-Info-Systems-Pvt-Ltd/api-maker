@@ -322,7 +322,7 @@ pub struct Model {
 /// Every model, by name : kept while the admin panel and the start ask for them ([`am_memory::kept`]).
 static MODELS: Kept<HashMap<String, Arc<Model>>> = Kept::new(|| {
     let mut models = HashMap::new();
-    let Ok(mut dump) = serde_json::from_str::<Json>(include_str!("../../am-core/assets/models.json")) else {
+    let Ok(mut dump) = serde_json::from_str::<Json>(&am_packed::packed!("am-core/assets/models.json").text()) else {
         return models;
     };
     rust_only(&mut dump);

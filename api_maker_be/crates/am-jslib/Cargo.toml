@@ -11,7 +11,7 @@ authors.workspace = true
 [dependencies]
 serde_json = { workspace = true }
 # The version am-tsc runs the compiler of TypeScript with.
-rquickjs = { version = "=0.14.0", default-features = false }
+rquickjs = { version = "=0.15.0", default-features = false }
 tracing = { workspace = true }
 # What the settings of the accounts get of `crypto` : random bytes and the usual hashes.
 am-crypto = { workspace = true }

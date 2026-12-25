@@ -1903,7 +1903,7 @@ fn unsigned_to_f64(number: u64) -> f64 {
 /// ([`crate::kept`]).
 static ERROR_NAMES: crate::kept::Kept<HashMap<u16, String>> = crate::kept::Kept::new(|| {
     let names: HashMap<String, String> =
-        serde_json::from_str(include_str!("../../assets/mysql_errors.json")).unwrap_or_default();
+        serde_json::from_str(&am_packed::packed!("assets/mysql_errors.json").text()).unwrap_or_default();
     names.into_iter().filter_map(|(number, name)| Some((number.parse().ok()?, name))).collect()
 });
 

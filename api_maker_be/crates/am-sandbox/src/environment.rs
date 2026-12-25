@@ -265,7 +265,7 @@ impl Environment {
         }
         let name = self.runtime.name();
         for (path, content) in self.runtime.files() {
-            files.push((format!("runners/{name}/{path}"), content.to_vec(), 0o644));
+            files.push((format!("runners/{name}/{path}"), content.into_owned(), 0o644));
         }
         files.push((
             format!("runners/{name}/{}", agent::LAUNCH_FILE),

@@ -128,9 +128,14 @@ impl Connection {
 
     pub(crate) fn take(&mut self) -> Self {
         Self {
-            // What stays behind is dropped at once : its buffers are the smallest there are (`BufStream::new` makes two
-            // of 8 KiB, and `with_capacity` refuses none).
-            stream: std::mem::replace(&mut self.stream, BufStream::with_capacity(1, 1, AsyncStream::Null)),
+            // The placeholder left behind is never read from or written to, so give it
+            // minimal buffers instead of `BufStream::new`'s default 8 KiB read + 8 KiB write
+            // buffers. The read capacity is 1 rather than 0 because newer tokio versions
+            // reject a zero-capacity `BufReader`.
+            stream: std::mem::replace(
+                &mut self.stream,
+                BufStream::with_capacity(1, 0, AsyncStream::Null),
+            ),
             stream_description: self.stream_description.take(),
             address: self.address.clone(),
             id: self.id,
@@ -375,7 +380,7 @@ pub(crate) enum ConnectionGeneration {
 impl ConnectionGeneration {
     pub(crate) fn service_id(self) -> Option<ObjectId> {
         match self {
-            ConnectionGeneration::LoadBalanced(Some(gen)) => Some(gen.service_id),
+            ConnectionGeneration::LoadBalanced(Some(generation)) => Some(generation.service_id),
             _ => None,
         }
     }
@@ -399,8 +404,8 @@ impl ConnectionGeneration {
 }
 
 impl From<LoadBalancedGeneration> for ConnectionGeneration {
-    fn from(gen: LoadBalancedGeneration) -> Self {
-        ConnectionGeneration::LoadBalanced(Some(gen))
+    fn from(generation: LoadBalancedGeneration) -> Self {
+        ConnectionGeneration::LoadBalanced(Some(generation))
     }
 }
 

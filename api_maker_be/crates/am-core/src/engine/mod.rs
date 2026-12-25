@@ -665,7 +665,7 @@ pub fn secret_value(app: &App, am: &AmData, property: &str) -> Outcome<String> {
 
 /// [`secret_value`] of an instance of an account, with no request to it and without its driver.
 pub(crate) fn secret_of(app: &App, common: &Common, instance: &bson::Document, property: &str) -> Outcome<String> {
-    if let Ok(direct) = instance.get_str("connectionStringForTesting")
+    if let Some(direct) = instance.get("connectionStringForTesting").and_then(Bson::as_str)
         && !direct.is_empty()
     {
         // An instance which is being tried out carries the user and the password themselves.

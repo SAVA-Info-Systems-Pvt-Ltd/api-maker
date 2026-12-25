@@ -629,8 +629,10 @@ const utilityClassesVersionOf = new Map();
 /** What was compiled : `admin:hash` → { admin, code, main }. */
 const compiledFunctions = new Map();
 
+/** The account whose utility class a file is. A file which is not below TEMP is none, whatever its folders are called. */
 function adminOfPath(filePath) {
-    if (filePath && filePath.indexOf(`${path.sep}temp${path.sep}`) >= 0) return filePath.split(`${path.sep}temp${path.sep}`)[1].split(path.sep)[0];
+    const below = `${TEMP}${path.sep}`;
+    if (filePath && filePath.startsWith(below)) return filePath.slice(below.length).split(path.sep)[0];
     return undefined;
 }
 

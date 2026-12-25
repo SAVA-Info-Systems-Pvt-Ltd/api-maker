@@ -21,6 +21,8 @@ am-meta = { workspace = true }
 # enables : api-maker-be), or the server of an agent.
 am-internal-db = { workspace = true }
 am-models = { workspace = true }
+# The longest texts of the engine are in the program packed (`build.rs`).
+am-packed = { workspace = true }
 am-sandbox = { workspace = true }
 am-settings = { workspace = true }
 am-sql = { workspace = true }
@@ -110,6 +112,9 @@ tar = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 # The processor time of the process (`quiet`).
 rustix = { workspace = true, features = ["time"] }
+
+[build-dependencies]
+am-packed = { workspace = true, features = ["build"] }
 
 [dev-dependencies]
 # The tests compile what they need as a save compiles it, and ask the program am_tools on a thread of their own

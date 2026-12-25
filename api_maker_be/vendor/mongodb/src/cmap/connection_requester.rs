@@ -109,6 +109,11 @@ impl ConnectionRequest {
     pub(super) fn is_warm_pool(&self) -> bool {
         self.warm_pool
     }
+
+    /// Whether the requester has stopped waiting.
+    pub(super) fn is_abandoned(&self) -> bool {
+        self.sender.is_closed()
+    }
 }
 
 #[derive(Debug)]
@@ -129,9 +134,9 @@ pub(super) enum ConnectionRequestResult {
 }
 
 impl ConnectionRequestResult {
-    pub(super) fn unwrap_pooled_connection(self) -> PooledConnection {
+    pub(super) fn unwrap_pooled_connection(self) -> Box<PooledConnection> {
         match self {
-            ConnectionRequestResult::Pooled(c) => *c,
+            ConnectionRequestResult::Pooled(c) => c,
             _ => panic!("attempted to unwrap pooled connection when was establishing"),
         }
     }

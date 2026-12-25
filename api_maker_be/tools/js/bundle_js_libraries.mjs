@@ -118,11 +118,17 @@ const nodeNames = {
     https: `module.exports = {};`,
     zlib: `module.exports = {};`,
     stream: `class Stream {} Stream.Readable = class Readable extends Stream {}; Stream.PassThrough = class PassThrough extends Stream {}; module.exports = Stream;`,
+    // postman-collection : what it loads for what a snippet never does. The values of its variables by chance
+    // (`{{$randomCity}}` : `@faker-js/faker`, which it names as it is loaded, and nobody asks for here), and the
+    // character sets of the answers of requests (`iconv-lite` : a snippet has a request alone). They were 0.8 of the
+    // 2 MB of the bundle, and that faker has a known flaw (GHSA : `helpers.fake`).
+    '@faker-js/faker/locale/en': `const nothing = new Proxy(function () {}, { get: (_, name) => (typeof name === 'symbol' ? undefined : nothing), apply: () => '' }); module.exports = nothing;`,
+    'iconv-lite': `module.exports = { encodingExists: () => false, decode() { throw new Error('No answer of a request is read here.'); }, encode() { throw new Error('No answer of a request is read here.'); } };`,
 };
 const shims = {
     name: 'node-names',
     setup(build) {
-        build.onResolve({ filter: /^(path|url|url-parse-shim|http|https|zlib|stream)$/ }, args => ({ path: args.path, namespace: 'node-names' }));
+        build.onResolve({ filter: /^(path|url|url-parse-shim|http|https|zlib|stream|@faker-js\/faker\/locale\/en|iconv-lite)$/ }, args => ({ path: args.path, namespace: 'node-names' }));
         build.onLoad({ filter: /.*/, namespace: 'node-names' }, args => ({ contents: nodeNames[args.path], loader: 'js' }));
     },
 };

@@ -4,18 +4,21 @@
 //! The code of an account gets `require` : the packages of the account (installed in the folder the runners work
 //! in), `types` (`types.js` : the declarations of API Maker compiled, its enums) and its utility classes.
 
+use std::borrow::Cow;
 use std::path::Path;
+
+use am_packed::{Packed, packed};
 
 use crate::runtime::{Family, Package, Registry, Runtime, quoted};
 
-static RUNNER_JS: &str = include_str!("../assets/javascript/runner.js");
+static RUNNER_JS: Packed = packed!("assets/javascript/runner.js");
 /// The module `types` of the code of the accounts (`types.js` : the declarations of API Maker compiled, its enums),
 /// as CommonJS. The runner of JavaScript has it as a file; who calls JavaScript of an account elsewhere (the functions
 /// of schemas, in the agent of a sandbox) gives it the same.
 pub static TYPES_JS: &str = include_str!("../assets/javascript/types.js");
 /// The methods of `g.sys` a test case can mock, with the ids of their APIs (`TEST_CASE_MOCK_METHODS`,
 /// `tools/js/dump_mock_methods.js`).
-static MOCK_METHODS_JSON: &str = include_str!("../assets/javascript/mock-methods.json");
+static MOCK_METHODS_JSON: Packed = packed!("assets/javascript/mock-methods.json");
 
 /// Whether a text can be the name of a package of npm : `lodash`, `@types/node`.
 fn is_npm_name(name: &str) -> bool {
@@ -97,11 +100,11 @@ fn npm_natively(packages: &[Package], program: String, verb: &[&str]) -> crate::
 const RUNNER: &str = "runner.js";
 
 /// The files of the runner of every runtime of JavaScript.
-fn files() -> Vec<(&'static str, &'static [u8])> {
+fn files() -> Vec<(&'static str, Cow<'static, [u8]>)> {
     vec![
-        (RUNNER, RUNNER_JS.as_bytes()),
-        ("types.js", TYPES_JS.as_bytes()),
-        ("mock-methods.json", MOCK_METHODS_JSON.as_bytes()),
+        (RUNNER, RUNNER_JS.bytes()),
+        ("types.js", Cow::Borrowed(TYPES_JS.as_bytes())),
+        ("mock-methods.json", MOCK_METHODS_JSON.bytes()),
     ]
 }
 
@@ -159,7 +162,7 @@ impl Runtime for Node {
         Registry::Npm
     }
 
-    fn files(&self) -> Vec<(&'static str, &'static [u8])> {
+    fn files(&self) -> Vec<(&'static str, Cow<'static, [u8]>)> {
         files()
     }
 
@@ -232,7 +235,7 @@ impl Runtime for Bun {
         Registry::Npm
     }
 
-    fn files(&self) -> Vec<(&'static str, &'static [u8])> {
+    fn files(&self) -> Vec<(&'static str, Cow<'static, [u8]>)> {
         files()
     }
 
@@ -293,7 +296,7 @@ mod tests {
         }
         expected.extend(methods("SYSTEM_METHODS").iter().map(|method| format!("g.sys.system.{method}")));
         expected.extend(methods("CACHE_METHODS").iter().map(|method| format!("g.sys.cache.{method}")));
-        let listed: Vec<serde_json::Value> = serde_json::from_str(MOCK_METHODS_JSON).expect("a list");
+        let listed: Vec<serde_json::Value> = serde_json::from_str(&MOCK_METHODS_JSON.text()).expect("a list");
         let mut names: Vec<String> =
             listed.iter().map(|method| method["name"].as_str().expect("a name").to_owned()).collect();
         let mut ids: Vec<&str> = listed.iter().map(|method| method["id"].as_str().expect("an id")).collect();

@@ -49,6 +49,12 @@ pub fn type_of(value: &Bson) -> &'static str {
     }
 }
 
+/// The text of an object id : its 24 hex digits, what `to_hex` of the driver gives. That one is written digit by digit.
+#[must_use]
+pub fn id_text(id: &bson::oid::ObjectId) -> String {
+    str::from_utf8(&crate::json::object_id_digits(id.bytes())).unwrap_or_default().to_owned()
+}
+
 /// `String(value)` : the text a template literal or a concatenation gives.
 #[must_use]
 pub fn to_text(value: &Bson) -> String {
@@ -60,7 +66,7 @@ pub fn to_text(value: &Bson) -> String {
         Bson::Boolean(flag) => flag.to_string(),
         Bson::Null => "null".to_owned(),
         Bson::Undefined => "undefined".to_owned(),
-        Bson::ObjectId(id) => id.to_hex(),
+        Bson::ObjectId(id) => id_text(id),
         // A date prints in the time zone of the process in JavaScript. The ISO text says the same moment.
         Bson::DateTime(date) => iso_string(date.timestamp_millis()).unwrap_or_else(|| "Invalid Date".to_owned()),
         Bson::Array(items) => {
@@ -248,6 +254,11 @@ mod tests {
         assert_eq!(to_text(&bson!({ "a": 1 })), "[object Object]");
         let id = ObjectId::parse_str("608ea15e890e0c4d20101a4d").expect("an id");
         assert_eq!(to_text(&Bson::ObjectId(id)), "608ea15e890e0c4d20101a4d");
+        // Every value a byte of an id can have.
+        for byte in 0..=u8::MAX {
+            let id = ObjectId::from_bytes([byte; 12]);
+            assert_eq!(id_text(&id), id.to_hex());
+        }
     }
 
     #[test]

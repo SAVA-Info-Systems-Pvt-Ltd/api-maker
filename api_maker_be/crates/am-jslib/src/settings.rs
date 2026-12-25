@@ -148,6 +148,12 @@ fn giver_of<'js>(context: &Ctx<'js>, classes: Classes) -> rquickjs::Result<Funct
     })
 }
 
+/// Tells an error as the one of the settings (`__amFailed` of `assets/settings.js`), with its place in the TypeScript.
+fn failed<'js>(context: &Ctx<'js>, error: Value<'js>, map: &str) -> Result<(), String> {
+    let failed: Function<'_> = context.globals().get("__amFailed").map_err(|error| error.to_string())?;
+    failed.call::<_, ()>((error, map)).map_err(|error| thrown(context, error))
+}
+
 /// Runs settings on this thread : what they describe.
 fn described(settings: &Settings) -> Result<Described, Failure> {
     let not_run = |error: String| Failure::Stopped(format!("The settings could not be run : {error}"));
@@ -186,13 +192,14 @@ fn described(settings: &Settings) -> Result<Described, Failure> {
         match module_of(&context, FILE, &settings.code) {
             Ok(make) => {
                 let describe: Function<'_> = globals.get("__amDescribe").map_err(said)?;
-                describe.call::<_, ()>((make, settings.map.as_str())).map_err(|error| thrown(&context, error))
+                match describe.call::<_, ()>((make, settings.map.as_str())) {
+                    // What no code catches (`host::of_the_engine` : the memory is used up) is the error of the settings.
+                    Err(rquickjs::Error::Exception) => failed(&context, context.catch(), &settings.map),
+                    described => described.map_err(said),
+                }
             }
             // What the engine does not compile is the error of the settings.
-            Err(rquickjs::Error::Exception) => {
-                let failed: Function<'_> = globals.get("__amFailed").map_err(said)?;
-                failed.call::<_, ()>((context.catch(), settings.map.as_str())).map_err(|error| thrown(&context, error))
-            }
+            Err(rquickjs::Error::Exception) => failed(&context, context.catch(), &settings.map),
             Err(other) => Err(other.to_string()),
         }
     });
@@ -203,8 +210,14 @@ fn described(settings: &Settings) -> Result<Described, Failure> {
     started.map_err(not_run)?;
     // The jobs of the promises and the timers which are due, until the settings settled or their time is over.
     loop {
-        while runtime.is_job_pending() && !is_over() {
-            crate::host::run_job(&context);
+        while settled.borrow().is_none() && runtime.is_job_pending() && !is_over() {
+            // A job the engine stopped (the memory is used up) leaves its promise waiting for ever : what it was
+            // stopped with is the error of the settings.
+            let ran = context.with(|context| match crate::host::stopped_job(&context) {
+                Some(error) if !is_over() => failed(&context, error, &settings.map),
+                _ => Ok(()),
+            });
+            ran.map_err(not_run)?;
         }
         if is_over() {
             return Err(Failure::TimedOut);
@@ -546,7 +559,7 @@ mod tests {
         let mut waiting = settings("module.exports = () => new Promise(done => setTimeout(done, 60000));");
         waiting.patience = Duration::from_millis(300);
         assert_eq!(ran(waiting), Err(Failure::TimedOut));
-        // Stopped inside a job of its promises : such a job fails, and the process goes on (`host::run_job`).
+        // Stopped inside a job of its promises : such a job fails, and the process goes on (`host::stopped_job`).
         for code in [
             "module.exports = async () => { for (;;) await null; };",
             "module.exports = () => new Promise(() => { const spin = () => { Promise.resolve().then(spin); }; spin(); });",
@@ -583,6 +596,13 @@ mod tests {
     fn settings_have_a_most_memory_and_a_most_depth() {
         let errors = errors_of(settings("const all = []; for (;;) all.push(new Array(100000).fill('x'.repeat(100)));"));
         assert!(errors[0]["message"].as_str().is_some_and(|message| message.contains("memory")), "{errors}");
+        // The same behind a promise, which nothing settles then : it is said at once, not when their time is over.
+        let started = Instant::now();
+        let errors = errors_of(settings(
+            "module.exports = async () => { await 1; const all = []; for (;;) all.push(new Array(100000).fill('x'.repeat(100))); };",
+        ));
+        assert!(errors[0]["message"].as_str().is_some_and(|message| message.contains("memory")), "{errors}");
+        assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
         let errors = errors_of(settings("const deep = () => deep(); deep();"));
         assert!(
             errors[0]["message"].as_str().is_some_and(|message| message.to_lowercase().contains("stack")),

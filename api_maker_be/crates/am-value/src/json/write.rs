@@ -234,9 +234,20 @@ pub fn write_date(out: &mut Vec<u8>, millis: i64) {
 
 /// Appends an object id as its 24 hex digits, quoted.
 pub fn write_object_id(out: &mut Vec<u8>, bytes: [u8; 12]) {
-    out.push(b'"');
-    write_hex(out, &bytes);
-    out.push(b'"');
+    let mut quoted = [b'"'; 26];
+    quoted[1..25].copy_from_slice(&object_id_digits(bytes));
+    out.extend_from_slice(&quoted);
+}
+
+/// The 24 hex digits of an object id. Every row has one, and every request a few : they are made in one go.
+#[must_use]
+pub fn object_id_digits(bytes: [u8; 12]) -> [u8; 24] {
+    let mut digits = [0; 24];
+    for (at, byte) in bytes.into_iter().enumerate() {
+        digits[2 * at] = HEX_DIGITS[usize::from(byte >> 4)];
+        digits[2 * at + 1] = HEX_DIGITS[usize::from(byte & 0x0f)];
+    }
+    digits
 }
 
 /// Appends binary data : a UUID in its dashed form, anything else as Base64.
@@ -259,11 +270,12 @@ pub fn write_binary(out: &mut Vec<u8>, subtype: BinarySubtype, bytes: &[u8]) {
     out.push(b'"');
 }
 
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
 fn write_hex(out: &mut Vec<u8>, bytes: &[u8]) {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     for byte in bytes {
-        out.push(DIGITS[usize::from(byte >> 4)]);
-        out.push(DIGITS[usize::from(byte & 0x0f)]);
+        out.push(HEX_DIGITS[usize::from(byte >> 4)]);
+        out.push(HEX_DIGITS[usize::from(byte & 0x0f)]);
     }
 }
 

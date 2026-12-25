@@ -45,6 +45,20 @@ pub struct Context {
 ///
 /// Errors for the client when the query is not valid.
 pub fn read(query: &mut Document, keep: &[&str], context: Context) -> Outcome<Document> {
+    // Most requests send no query string, and what is read of none is always the same.
+    if query.is_empty() && keep.is_empty() {
+        return Ok(doc! {
+            FIND: {},
+            SKIP: 0,
+            LIMIT: json5::number_value(context.max_rows),
+            SORT: Bson::Undefined,
+            SELECT: Bson::Undefined,
+        });
+    }
+    read_what_was_sent(query, keep, context)
+}
+
+fn read_what_was_sent(query: &mut Document, keep: &[&str], context: Context) -> Outcome<Document> {
     // For SQL an empty value means "is empty", not "exists" : such names are filtered by their value as it is.
     let mut as_sent: Vec<String> = Vec::new();
     if context.family == Some(Family::Sql) {
@@ -538,6 +552,19 @@ mod tests {
     fn read_query(query: Document) -> Outcome<Document> {
         let mut query = query;
         read(&mut query, &[], context())
+    }
+
+    #[test]
+    fn no_query_is_read_as_the_whole_way_reads_it() {
+        for family in [None, Some(Family::Documents), Some(Family::Sql)] {
+            for max_rows in [1.0, 100.0, 2_147_483_648.0, 1e14] {
+                let context = Context { family, max_rows };
+                let at_once = read(&mut Document::new(), &[], context).expect("nothing to refuse");
+                let whole = read_what_was_sent(&mut Document::new(), &[], context).expect("nothing to refuse");
+                // The texts say the order of the names and the types of the values too.
+                assert_eq!(format!("{at_once:?}"), format!("{whole:?}"));
+            }
+        }
     }
 
     #[test]

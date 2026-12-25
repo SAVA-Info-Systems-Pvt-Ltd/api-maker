@@ -1006,8 +1006,8 @@ class Body1 {
             import * as T from 'types';
             async function main(g:T.IAMGlobal) {
                 let multiExternal = await g.sys.system.callExternalApi([
-                {url: "https://savaapi.com/index.html"},
-                {url: "https://savaapi.com/index.html"}]);
+                {url: "http://host.docker.internal:48246/ping"},
+                {url: "http://host.docker.internal:48246/ping"}]);
                 return {multiExternal };
             };
             module.exports = main;`,

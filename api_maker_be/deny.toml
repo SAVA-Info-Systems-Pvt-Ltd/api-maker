@@ -27,10 +27,12 @@ all-features = true
 
 [advisories]
 ignore = [
-    # No fixed release : 0.10 is still a release candidate. Who could measure decryptions needs a private key used on
-    # what they send, and there is none : `am-crypto/src/env.rs` decrypts values of a `.env` file with a key which is
-    # in the binary, and tokens are only verified (with public keys). Move to 0.10 when it is released.
-    { id = "RUSTSEC-2023-0071", reason = "rsa : no fixed release, no private key used on what a caller sends" },
+    # Nobody maintains them any more (their advisories say so, and name no fault of them). They have no version to go to :
+    # the dates of the logs, the schedulers and the accounts are read and written with them in a hundred files, tested
+    # against what moment.js and the Node.js backend answer. A fault found in one of them comes with an advisory of its
+    # own, which is not ignored.
+    { id = "RUSTSEC-2026-0543", reason = "chrono : unmaintained, no known fault, no newer release" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz : unmaintained, no known fault, no newer release" },
 ]
 
 [bans]
@@ -47,26 +49,24 @@ skip = [
     { crate = "bitflags@1", reason = "png 0.17, under captcha 1.0 (image 0.24)" },
     { crate = "miniz_oxide@0.8", reason = "png 0.17, under captcha 1.0 (image 0.24)" },
 
-    # The protocol of the web sockets is one release of `base64` ahead of the drivers (0.22) : the key of a handshake.
-    { crate = "base64@0.23", reason = "sockudo-ws 3.0" },
+    # Some are one release of `base64` ahead of the drivers of MongoDB and MySQL, and of swc (0.22).
+    { crate = "base64@0.23", reason = "sockudo-ws, postgres-protocol, bcrypt, pem" },
 
-    # The generation of RustCrypto before the one the workspace uses (`sha2` 0.11, `hmac` 0.13) : `rsa` 0.9 is built
-    # on it (0.10 is not released), and so is `mysql_common`.
-    { crate = "digest@0.10", reason = "rsa 0.9, mysql_common" },
+    # The generation of RustCrypto before the one the workspace uses (`sha2` 0.11, `hmac` 0.13) : `mysql_common` is built
+    # on it.
+    { crate = "digest@0.10", reason = "sha1 0.10, sha2 0.10" },
     { crate = "sha1@0.10", reason = "mysql_common, swc_ecma_transforms_react" },
-    { crate = "sha2@0.10", reason = "rsa 0.9, mysql_common" },
+    { crate = "sha2@0.10", reason = "mysql_common" },
     { crate = "block-buffer@0.10", reason = "digest 0.10" },
     { crate = "crypto-common@0.1", reason = "digest 0.10" },
-    { crate = "const-oid@0.9", reason = "rsa 0.9, digest 0.10" },
     { crate = "cpufeatures@0.2", reason = "sha1 0.10, sha2 0.10" },
 
     # Random numbers : three generations, each under drivers which were released at another time.
-    { crate = "rand@0.8", reason = "rsa 0.9 (num-bigint-dig), phf_generator" },
+    { crate = "rand@0.8", reason = "phf_generator" },
     { crate = "rand@0.9", reason = "bson, mongodb, captcha" },
-    { crate = "rand_chacha@0.3", reason = "rand 0.8" },
-    { crate = "rand_core@0.6", reason = "rand 0.8, rsa 0.9" },
+    { crate = "rand_core@0.6", reason = "rand 0.8" },
     { crate = "rand_core@0.9", reason = "rand 0.9" },
-    { crate = "getrandom@0.2", reason = "ring, rand_core 0.6" },
+    { crate = "getrandom@0.2", reason = "ring" },
     { crate = "getrandom@0.3", reason = "mysql_common, ahash, rand_core 0.9" },
 
     # swc (the compiler of TypeScript). Its `regress` is the one of its configuration ; the workspace keeps 0.12 for
@@ -83,6 +83,12 @@ skip = [
     { crate = "thiserror-impl@1", reason = "browserslist-rs, under swc" },
     { crate = "unicode-width@0.1", reason = "miette, under swc" },
 
+    # The iterators of the embedded store (`rusqlite` 0.44) are one release ahead of the ones of PostgreSQL.
+    { crate = "fallible-iterator@0.2", reason = "postgres-protocol, am-core ; rusqlite is on 0.3" },
+
+    # The parser under the certificates (`x509-parser`) ; the one of the list of browsers of swc is on nom 8.
+    { crate = "nom@7", reason = "x509-parser (asn1-rs, der-parser) ; browserslist-rs is on nom 8" },
+
     # Macros : built for the machine which compiles, not into the binary.
     { crate = "syn@1", reason = "oracle_procmacro (darling 0.13)" },
     { crate = "syn@2", reason = "most macros ; the newest ones are on syn 3" },
@@ -93,8 +99,5 @@ skip = [
     { crate = "darling_core@0.20", reason = "derive_builder" },
     { crate = "darling_macro@0.20", reason = "derive_builder" },
     { crate = "strsim@0.10", reason = "darling 0.13" },
-    { crate = "convert_case@0.10", reason = "derive_more" },
-
-    # macOS only.
-    { crate = "core-foundation@0.9", reason = "system-configuration" },
+    { crate = "synstructure@0.13", reason = "asn1-rs-derive, under x509-parser" },
 ]

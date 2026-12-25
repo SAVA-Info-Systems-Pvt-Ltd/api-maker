@@ -18,7 +18,7 @@ use crate::error::Thrown;
 /// The builders of the Node.js backend, as they made their APIs : kept while the pages of the admin panel ask for them
 /// ([`crate::kept`]).
 static LISTS: crate::kept::Kept<Document> =
-    crate::kept::Kept::new(|| match am_value::json::parse(include_str!("../../assets/api_lists.json")) {
+    crate::kept::Kept::new(|| match am_value::json::parse(&am_packed::packed!("assets/api_lists.json").text()) {
         Ok(Bson::Document(lists)) => lists,
         _ => Document::new(),
     });

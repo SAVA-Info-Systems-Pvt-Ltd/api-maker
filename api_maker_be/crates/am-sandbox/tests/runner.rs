@@ -6,6 +6,7 @@
 
 #![expect(clippy::expect_used, reason = "a test states what it expects")]
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -29,10 +30,15 @@ fn installed(runtime: &dyn Runtime) -> bool {
 
 /// A runner of a runtime in a folder of its own. `None` on a machine without the runtime.
 async fn runner(runtime: &dyn Runtime) -> Option<Runner> {
+    runner_below(runtime, "").await
+}
+
+/// [`runner`], in a folder of this name in its own.
+async fn runner_below(runtime: &dyn Runtime, name: &str) -> Option<Runner> {
     if !installed(runtime) {
         return None;
     }
-    let folder = std::env::temp_dir().join(format!("am-sandbox-test-{}", uuid::Uuid::new_v4()));
+    let folder = std::env::temp_dir().join(format!("am-sandbox-test-{}", uuid::Uuid::new_v4())).join(name);
     let home = folder.join("runners");
     Runtimes::built_in().install(&home).expect("the files of the runner");
     let options =
@@ -62,6 +68,19 @@ macro_rules! on_every_runtime {
             }
         )*
     };
+}
+
+/// The runner knows a utility class of an account by its folder (`temp` of the ones it works in). Its own files are none
+/// when the server is in a folder which is called so.
+#[tokio::test]
+async fn a_runner_works_below_a_folder_called_temp() {
+    for runtime in [&am_sandbox::Node as &dyn Runtime, &am_sandbox::Bun] {
+        let Some(runner) = runner_below(runtime, "temp").await else { continue };
+        let ran =
+            run(&runner, vec![code("module.exports = async g => require('path').basename('/a/b');")], doc! {}).await;
+        assert_eq!(errors(&ran), [], "{}", runtime.name());
+        assert_eq!(ran.res.get("output"), Some(&bson!("b")), "{}", runtime.name());
+    }
 }
 
 fn code(text: &str) -> Code {
@@ -906,7 +925,7 @@ impl Runtime for Program {
         Registry::Npm
     }
 
-    fn files(&self) -> Vec<(&'static str, &'static [u8])> {
+    fn files(&self) -> Vec<(&'static str, Cow<'static, [u8]>)> {
         Vec::new()
     }
 

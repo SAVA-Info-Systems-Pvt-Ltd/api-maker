@@ -30,7 +30,7 @@ const KEPT_BY_THEIR_ROUTES: [&str; 2] = [PRODUCT_TOUR, crate::appearance::FIELD]
 
 /// What the default content of a new account and its sample data are made of (`assets/sample_data.json`).
 static SAMPLE: std::sync::LazyLock<Document> =
-    std::sync::LazyLock::new(|| match am_value::json::parse(include_str!("../../../assets/sample_data.json")) {
+    std::sync::LazyLock::new(|| match am_value::json::parse(&am_packed::packed!("assets/sample_data.json").text()) {
         Ok(Bson::Document(sample)) => sample,
         _ => Document::new(),
     });
