@@ -27,7 +27,7 @@ const newAccount = (more = {}) => ({
 const TOUR_TABLES = [['categories', 8], ['customers', 12], ['products', 24], ['orders', 30], ['order_items', 72], ['reviews', 20]];
 
 /** What the tour data would be on the PostgreSQL instance `pg`. */
-const tourPlan = (found = []) => ({
+const tourPlan = (found = [], more = {}) => ({
     instances: [{ name: 'pg', type: 'POSTGRE_SQL_DB', label: 'PostgreSQL', sample: false, hasTourData: found.length > 0 }],
     found,
     instance: 'pg',
@@ -40,7 +40,9 @@ const tourPlan = (found = []) => ({
     reachable: true,
     problem: null,
     taken: false,
+    connectsTo: null,
     databases: ['app', 'postgres'],
+    ...more,
 });
 
 /** The facts of an account once tour data is on `pg`. */
@@ -695,6 +697,34 @@ test('the tour data card says what it makes and where, makes it in one click, an
     fixture.destroy();
 });
 
+test('a connection string which names a database : the card offers that one alone, and says so', async () => {
+    const card = async (more) => {
+        const backend = server({}, connected());
+        backend.api.tourData = async () => ({ data: tourPlan([], { taken: true, ...more }) });
+        const tour = await setUp(backend);
+        await tour.engine.refresh();
+        await tour.engine.start(tour.engine.sections[0].steps.find((one) => one.id === 'tour-data'));
+        const fixture = await tour.draw(tour.TourCoachC);
+        await settle(fixture, 4);
+        return { backend, tour, fixture };
+    };
+    const { backend, tour, fixture } = await card({ database: 'app', connectsTo: 'app', databases: ['app'] });
+    assert.equal(words(byTest(fixture, 'tour-data-in')), 'A database you have : app');
+    assert.ok(!byTest(fixture, 'tour-data-database'), 'nothing to choose');
+    assert.match(words(byTest(fixture, 'tour-data-connects-to')), /of pg names the database app, so every call works in that one\. The tour data goes there, next to your tables\./);
+    assert.doesNotMatch(words(byTest(fixture, 'tour-data-card')), /is there already/);
+    byTest(fixture, 'tour-data-add').click();
+    await settle(fixture, 6);
+    assert.deepEqual(backend.called.added, [{ instance: 'pg', database: 'app', existing: true }]);
+    tour.engine.stop();
+    fixture.destroy();
+
+    // One the server keeps for itself : there is no place for tour data.
+    const kept = await card({ database: 'template1', connectsTo: 'template1', databases: [] });
+    assert.match(words(byTest(kept.fixture, 'tour-data-connects-to')), /names the database template1, .* The server keeps it for itself/);
+    assert.ok(byTest(kept.fixture, 'tour-data-add').disabled);
+});
+
 test('a step about relations on the own table offers tour data, and comes back on it', async () => {
     const backend = server({}, connected());
     const tour = await setUp(backend);
@@ -761,6 +791,31 @@ test('tour data there : the card names it and removes it in one click', async ()
     assert.ok(byTest(fixture, 'tour-data-add'), 'it can be made again');
     tour.engine.stop();
     fixture.destroy();
+});
+
+test('a removal says what it left alone, and why', async () => {
+    const facts = connected();
+    withTourData(facts);
+    const backend = server({}, facts);
+    const why = 'The database tour_shop stays : it holds tables of yours. Left alone, since the tour did not make them : public.orders.';
+    const answers = [
+        { removed: [{ instance: 'pg', database: 'tour_shop', tables: 5, databaseRemoved: false, why }], failed: [] },
+        { removed: [{ instance: 'pg', database: 'tour_shop', tables: 0, databaseRemoved: false }], failed: [] },
+    ];
+    const lines = [/^Removed : 5 tables of pg\. The database tour_shop stays : it holds tables of yours\. Left alone, .* : public\.orders\.$/, /^Removed : only the schemas of pg\.$/];
+    for (const [at, data] of answers.entries()) {
+        backend.api.removeTourData = async () => ({ data });
+        const tour = await setUp(backend);
+        await tour.engine.refresh();
+        await tour.engine.start(tour.engine.sections[0].steps.find((one) => one.id === 'tour-data'));
+        const fixture = await tour.draw(tour.TourCoachC);
+        await settle(fixture, 4);
+        byTest(fixture, 'tour-data-remove-pg').click();
+        await settle(fixture, 6);
+        assert.match(words(byTest(fixture, 'tour-data-removed')), lines[at]);
+        tour.engine.stop();
+        fixture.destroy();
+    }
 });
 
 test('the dialog suggests tour data for a database of the person which has none', async () => {

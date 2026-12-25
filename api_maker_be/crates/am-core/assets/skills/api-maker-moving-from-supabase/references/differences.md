@@ -4,7 +4,7 @@ Say each one that touches the app, with its way around.
 
 | Supabase | Here | Way around |
 |---|---|---|
-| Edge Functions | The same Deno, a process for each : streams, WebSockets, background tasks, `npm:`, `jsr:`, `https:` imports | `Supabase.ai` is not there, nor `Deno.openKv`, `Deno.cron`, subprocesses : part `import-report` |
+| Edge Functions | The same Deno, a process for each in a sandbox of the project (Docker ; without it, processes of the server), with the permissions a function has on Supabase : streams, WebSockets, background tasks, `npm:`, `jsr:`, `https:` imports, private packages (`.npmrc`), `Supabase.ai` | `Deno.openKv` and `Deno.cron` are not there : part `import-report` |
 | The mail server of supabase.com, for tests | Not there : the project's own provider sends the mails and SMS ; a developer's machine keeps them in the mail catcher | `npx api-maker hook new send-email --provider=resend`, `hook new send-sms --provider=twilio` : part `going-live` |
 | `/rest/v1` on PostgreSQL | The same grammar, PostgreSQL applies the policies ; `sum()`, `avg()`… in `select` with `[api] aggregates = true` (or the setting of the database Supabase's docs say) | for SQL the grammar can not say : a function called with `rpc`, or the plain query of the server's own APIs |
 | Tables on another database (MySQL, MongoDB…) | Not served : Supabase's APIs run on PostgreSQL only | keep the project's tables on PostgreSQL ; the generated APIs of the account serve the other databases |

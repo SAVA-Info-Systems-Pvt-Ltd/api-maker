@@ -44,6 +44,32 @@ use crate::runtime::{NativeInstall, Package, Runtime, Runtimes, folder_of};
 use crate::sandboxes::Agents;
 use crate::{Calls, Error, Job, Link, Printed, Ran};
 
+/// What a runner of this machine is started with besides its runtime : the runners of the code of every account with
+/// the same are one.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Kit<'a> {
+    /// The packages of the settings of the account of the code.
+    pub packages: &'a [Package],
+    /// The version of the runtime its admin chose for the native code. `None` : the program of the PATH of the backend.
+    pub toolchain: Option<&'a Toolchain>,
+    /// What its code may do, for a runtime which asks (Deno : [`Runtime::has_permissions`]). `None` : everything.
+    pub permissions: Option<&'a crate::permissions::Permissions>,
+}
+
+impl Kit<'_> {
+    /// What tells the permissions of the runner from the ones of another : empty for a runtime which does not ask, and
+    /// when nothing is said.
+    fn permissions_key(&self, runtime: &dyn Runtime) -> String {
+        self.permissions.filter(|_| runtime.has_permissions()).map(|said| said.key()).unwrap_or_default()
+    }
+
+    /// How the runner is launched : its permissions, where it asks.
+    fn how(&self, runtime: &dyn Runtime) -> crate::runtime::How<'_> {
+        let permissions = self.permissions.filter(|said| runtime.has_permissions() && !said.is_empty());
+        crate::runtime::How { permissions, ..crate::runtime::How::default() }
+    }
+}
+
 /// How the runners of this machine are started.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -511,6 +537,13 @@ fn is_thin_mach_library(bytes: &[u8], cpu: u32) -> bool {
     word(0) == Some(MACH_O_64) && word(4) == Some(cpu) && matches!(word(12), Some(MACH_O_LIBRARY | MACH_O_BUNDLE))
 }
 
+/// A path as it is named, and as it is once its links are followed (`/tmp` of macOS is one) : Deno asks for the one the
+/// code names, and allows it by either.
+fn both_ways(path: PathBuf) -> Vec<String> {
+    let real = std::fs::canonicalize(&path).ok().filter(|real| *real != path);
+    std::iter::once(path).chain(real).map(|path| path.display().to_string()).collect()
+}
+
 /// A runner which is a process of this machine.
 #[derive(Debug)]
 pub struct Runner {
@@ -523,6 +556,8 @@ pub struct Runner {
     packages: String,
     /// The toolchain it was started with ([`Toolchain::key`]) : empty for the program of the PATH of the backend.
     toolchain: String,
+    /// What its code may do ([`crate::permissions::Permissions::key`]) : empty for everything.
+    permissions: String,
     /// When code last ran on it.
     used: parking_lot::Mutex<std::time::Instant>,
 }
@@ -550,7 +585,7 @@ impl Runner {
         options: &Options,
         core: Option<&Path>,
     ) -> Result<Self, Error> {
-        Self::start_in(runtime, home, options, core, None, None, &[], None).await
+        Self::start_in(runtime, home, options, core, None, None, &[], None, crate::runtime::How::default()).await
     }
 
     /// [`Runner::start_with`], working in the folder of a set of packages (`packages` : the folder they are installed
@@ -575,10 +610,30 @@ impl Runner {
         toolchain: Option<&Toolchain>,
         extra: &[(String, String)],
         printed: Option<Printed>,
+        mut how: crate::runtime::How<'_>,
     ) -> Result<Self, Error> {
         crate::runtime::install_one(home, runtime)
             .map_err(|error| Error::Start(format!("{} : {error}", home.display())))?;
-        let launch = runtime.launch(&folder_of(home, runtime));
+        let working = match packages {
+            Some((folder, _)) => Some(folder.to_path_buf()),
+            None => options.working_folder.clone(),
+        };
+        let permissions = how.permissions.map(|said| said.key()).unwrap_or_default();
+        if how.permissions.is_some() {
+            // What the runner itself needs of the files of this machine : where it works, its packages, the folder it
+            // writes the utility classes to, the files sent to the APIs.
+            let own = [options.temp.clone(), Some(std::env::temp_dir())].into_iter().flatten().flat_map(both_ways);
+            let own: Vec<String> = own.collect();
+            how.needs.write.extend(own.iter().cloned());
+            how.needs.read.extend(own);
+            let works = working.clone().or_else(|| std::env::current_dir().ok());
+            let shared = options.shared.iter().map(|(folder, _)| folder.clone());
+            how.needs.read.extend(works.into_iter().chain(shared).flat_map(both_ways));
+            if let Some(core) = core {
+                how.needs.ffi.extend(both_ways(core.to_path_buf()));
+            }
+        }
+        let launch = runtime.launch_with(&folder_of(home, runtime), &how);
         let program = program_of(&launch.program, toolchain);
         let mut command = Command::new(&program);
         command.args(&launch.args).envs(launch.env.iter().map(|(name, value)| (name, value)));
@@ -594,10 +649,6 @@ impl Runner {
         }
         // What the caller adds to its environment.
         command.envs(extra.iter().map(|(name, value)| (name, value)));
-        let working = match packages {
-            Some((folder, _)) => Some(folder.to_path_buf()),
-            None => options.working_folder.clone(),
-        };
         if let Some(folder) = working {
             std::fs::create_dir_all(&folder)
                 .map_err(|error| Error::Start(format!("the folder {} can not be made ({error})", folder.display())))?;
@@ -665,6 +716,7 @@ impl Runner {
             name: runtime.name(),
             packages: packages.map(|(_, key)| key.to_owned()).unwrap_or_default(),
             toolchain: toolchain.map(|toolchain| toolchain.key.clone()).unwrap_or_default(),
+            permissions,
             used: parking_lot::Mutex::new(std::time::Instant::now()),
         })
     }
@@ -784,11 +836,12 @@ fn how_it_ended(status: std::process::ExitStatus) -> String {
 /// The runner of a runtime, once one started, and the lock its start holds.
 type Slot = Arc<tokio::sync::Mutex<Option<Arc<Runner>>>>;
 
-/// What tells the runners of this machine apart : the name of their runtime, their packages ([`packages_key`]) and
-/// their toolchain ([`Toolchain::key`], empty for the program of the PATH of the backend).
-type RunnerKey = (&'static str, String, String);
+/// What tells the runners of this machine apart : the name of their runtime, their packages ([`packages_key`]), their
+/// toolchain ([`Toolchain::key`], empty for the program of the PATH of the backend) and what their code may do
+/// ([`crate::permissions::Permissions::key`], empty for everything).
+type RunnerKey = (&'static str, String, String, String);
 
-/// The runners of this machine, by runtime, packages and toolchain.
+/// The runners of this machine, by runtime, packages, toolchain and permissions.
 #[derive(Debug)]
 pub struct Native {
     runtimes: Runtimes,
@@ -864,27 +917,24 @@ impl Native {
     /// [`Error::Language`] for a runtime this process does not know, [`Error::Start`] when the packages can not be
     /// installed, and when the runner does not start.
     pub async fn runner(&self, runtime: &str, packages: &[Package]) -> Result<Arc<Runner>, Error> {
-        self.runner_with(runtime, packages, None).await
+        self.runner_with(runtime, Kit { packages, ..Kit::default() }).await
     }
 
-    /// [`Native::runner`] started with a toolchain : the runners of the code of every account with the same runtime,
-    /// packages and toolchain are one.
+    /// [`Native::runner`] started with a toolchain too, and with what its code may do : the runners of the code of every
+    /// account with the same runtime and the same [`Kit`] are one.
     ///
     /// # Errors
     ///
     /// See [`Native::runner`].
-    pub async fn runner_with(
-        &self,
-        runtime: &str,
-        packages: &[Package],
-        toolchain: Option<&Toolchain>,
-    ) -> Result<Arc<Runner>, Error> {
+    pub async fn runner_with(&self, runtime: &str, kit: Kit<'_>) -> Result<Arc<Runner>, Error> {
+        let Kit { packages, toolchain, .. } = kit;
         let Some(runtime) = self.runtimes.get(runtime) else { return Err(Error::Language(runtime.to_owned())) };
         let key = packages_key(runtime.as_ref(), packages);
         let chain = toolchain.map(|toolchain| toolchain.key.clone()).unwrap_or_default();
         // One start at a time for a runtime, its packages and its toolchain : the code which arrives meanwhile waits for
         // the same runner.
-        let slot = Arc::clone(self.runners.lock().entry((runtime.name(), key.clone(), chain)).or_default());
+        let named = (runtime.name(), key.clone(), chain, kit.permissions_key(runtime.as_ref()));
+        let slot = Arc::clone(self.runners.lock().entry(named).or_default());
         let mut current = slot.lock().await;
         if let Some(runner) = current.as_ref().filter(|runner| !runner.link().is_gone()) {
             if !runner.link().is_held() {
@@ -922,6 +972,7 @@ impl Native {
             toolchain,
             &environment,
             None,
+            kit.how(runtime.as_ref()),
         )
         .await?;
         let runner = Arc::new(runner);
@@ -995,10 +1046,10 @@ impl Native {
         calls: Arc<dyn Calls>,
         patience: Option<Duration>,
     ) -> Result<Ran, Error> {
-        self.run_with(runtime, packages, None, job, calls, patience).await
+        self.run_with(runtime, Kit { packages, ..Kit::default() }, job, calls, patience).await
     }
 
-    /// [`Native::run`] on the runner started with a toolchain ([`Native::runner_with`]).
+    /// [`Native::run`] on the runner started with all of a [`Kit`] ([`Native::runner_with`]).
     ///
     /// # Errors
     ///
@@ -1006,8 +1057,7 @@ impl Native {
     pub async fn run_with(
         &self,
         runtime: &str,
-        packages: &[Package],
-        toolchain: Option<&Toolchain>,
+        kit: Kit<'_>,
         job: &Job,
         calls: Arc<dyn Calls>,
         patience: Option<Duration>,
@@ -1015,7 +1065,7 @@ impl Native {
         // A runner which was set aside after it was handed this run sends it back unsent ([`Error::Aside`]) : a new
         // runner takes it, once.
         for attempt in 1..=2 {
-            let runner = self.runner_with(runtime, packages, toolchain).await?;
+            let runner = self.runner_with(runtime, kit).await?;
             *runner.used.lock() = std::time::Instant::now();
             let ran = runner.link().run(job, Arc::clone(&calls), patience).await;
             *runner.used.lock() = std::time::Instant::now();
@@ -1038,7 +1088,8 @@ impl Native {
     /// Sets aside a runner which holds code which did not end in time : the next code of its runtime meets a new
     /// runner, and this one is ended once the runs on it are over ([`Native::drain`]).
     async fn end(&self, runner: &Arc<Runner>) {
-        let slot = self.runners.lock().get(&(runner.name, runner.packages.clone(), runner.toolchain.clone())).cloned();
+        let named = (runner.name, runner.packages.clone(), runner.toolchain.clone(), runner.permissions.clone());
+        let slot = self.runners.lock().get(&named).cloned();
         if let Some(slot) = slot {
             let mut kept = slot.lock().await;
             if kept.as_ref().is_some_and(|kept| Arc::ptr_eq(kept, runner)) {
@@ -1089,11 +1140,11 @@ impl Native {
             .runners
             .lock()
             .iter()
-            .filter(|((_, _, toolchain), slot)| {
+            .filter(|((_, _, toolchain, _), slot)| {
                 !toolchain.is_empty()
                     && slot.try_lock().map_or(true, |kept| kept.as_ref().is_some_and(|runner| !runner.is_gone()))
             })
-            .map(|((_, _, toolchain), _)| toolchain.clone())
+            .map(|((_, _, toolchain, _), _)| toolchain.clone())
             .collect();
         // A runner set aside runs what it was handed until it is over : it is in no slot any more.
         used.extend(
@@ -1112,7 +1163,7 @@ impl Native {
             .runners
             .lock()
             .iter()
-            .filter(|((_, _, chain), _)| chain == toolchain)
+            .filter(|((_, _, chain, _), _)| chain == toolchain)
             .map(|(_, slot)| Arc::clone(slot))
             .collect();
         let mut all = true;

@@ -1,4 +1,4 @@
-// The engine of the app's project folder, inside this process (Node.js, Bun) : the library of the engine
+// The engine of the app's project folder, inside this process (Node.js, Bun, Deno) : the library of the engine
 // (libam_engine), reached through its addon (am_engine.node), without the network. Every request of supabase-js, every
 // call of g and every socket of Realtime of the local engine goes through here : no HTTP between the app and its
 // engine.

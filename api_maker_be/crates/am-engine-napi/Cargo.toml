@@ -1,6 +1,6 @@
 [package]
 name = "am-engine-napi"
-description = "API Maker as a library of an app of Node.js or Bun : the addon (NAPI-RS) through which the client of JavaScript reaches the engine of the app's project folder in the app's own process (the library libam_engine, crate am-engine), without the network."
+description = "API Maker as a library of an app of Node.js, Bun or Deno : the addon (NAPI-RS) through which the client of JavaScript reaches the engine of the app's project folder in the app's own process (the library libam_engine, crate am-engine), without the network."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

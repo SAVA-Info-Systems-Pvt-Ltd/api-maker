@@ -6,7 +6,7 @@ import { CodeLanguagesS, languageLabel, languageOf, runtimeLabel, runtimesOfLang
 
 /**
  * The language a piece of code is written in, with its logo, and the runtime which runs it when its language has
- * several (TypeScript : Node.js, Bun). For the rows of a grid, the nodes of a tree, the header of a form.
+ * several (TypeScript : Node.js, Bun, Deno). For the rows of a grid, the nodes of a tree, the header of a form.
  *
  * The runtime shown is the one which runs the code : the one the code names, else the one the settings of the
  * sandboxes name for its language (said in the tooltip, and shown lighter).

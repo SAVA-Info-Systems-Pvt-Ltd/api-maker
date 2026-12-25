@@ -55,6 +55,13 @@ pub struct Environment {
     /// What tells the environments of an account apart : the name of the runtime (`node`, `bun`), or the
     /// group of a separate sandbox (`group:reports`). Each has its own sandboxes.
     pub key: String,
+    /// What code on a runtime which asks may do (Deno : [`Runtime::has_permissions`]), as the account says it ; what it
+    /// does not say is allowed. It is in the file which says how the runner starts, so another word is another image,
+    /// built in a moment : that file is in its last layer.
+    pub permissions: crate::permissions::Permissions,
+    /// The sandboxes of the environment house programs of the backend ([`crate::house`]) : no runner starts in them, and
+    /// their image has no core for one.
+    pub house: Option<crate::house::Plan>,
 }
 
 impl PartialEq for Environment {
@@ -64,16 +71,26 @@ impl PartialEq for Environment {
             && self.packages == other.packages
             && self.dockerfile == other.dockerfile
             && self.key == other.key
+            && self.permissions == other.permissions
+            && self.house == other.house
     }
 }
 
 impl Environment {
     /// The environment of a runtime in its default version, without packages, under the name of the runtime : an
-    /// account which runs code on several runtimes of a family (Node.js and Bun) has sandboxes of each.
+    /// account which runs code on several runtimes of a family (Node.js, Bun and Deno) has sandboxes of each.
     #[must_use]
     pub fn plain(runtime: Arc<dyn Runtime>) -> Self {
         let key = runtime.name().to_owned();
-        Self { runtime, version: String::new(), packages: Vec::new(), dockerfile: None, key }
+        Self {
+            runtime,
+            version: String::new(),
+            packages: Vec::new(),
+            dockerfile: None,
+            key,
+            permissions: crate::permissions::Permissions::default(),
+            house: None,
+        }
     }
 
     /// The version of the image : the one of the environment, else the default one of its runtime.
@@ -269,10 +286,19 @@ impl Environment {
         }
         files.push((
             format!("runners/{name}/{}", agent::LAUNCH_FILE),
-            crate::runtime::launch_file(self.runtime.as_ref()),
+            crate::runtime::launch_file_with(self.runtime.as_ref(), &self.how()),
             0o644,
         ));
         files
+    }
+
+    /// How the runner starts in the sandboxes of the environment : what its code may do.
+    fn how(&self) -> crate::runtime::How<'_> {
+        let mut how = crate::runtime::How::default();
+        if self.runtime.has_permissions() && !self.permissions.is_empty() {
+            how.permissions = Some(&self.permissions);
+        }
+        how
     }
 
     /// The name of the image : what it is made of, so an image is built once, for every account which asks for it.
@@ -388,7 +414,7 @@ fn instructions(text: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::javascript::{Bun, Node};
+    use crate::javascript::{Bun, Deno, Node};
 
     fn file() -> Program {
         Program::File(Arc::new(b"\x7fELF agent".to_vec()))
@@ -401,6 +427,8 @@ mod tests {
             packages: packages.iter().map(|(name, version)| Package::new(name, version)).collect(),
             dockerfile: dockerfile.map(str::to_owned),
             key: "javascript".to_owned(),
+            permissions: crate::permissions::Permissions::default(),
+            house: None,
         }
     }
 
@@ -598,6 +626,7 @@ mod tests {
             node_with(&[("lodash", "4")], Some("FROM {{AM_BASE_IMAGE}}\nRUN echo")),
             Environment { version: "24".to_owned(), ..one.clone() },
             Environment { runtime: Arc::new(Bun), ..one.clone() },
+            Environment { runtime: Arc::new(Deno), ..one.clone() },
         ];
         for other in &others {
             assert_ne!(other.image_name("am/sandbox-rs", &file()), name, "{other:?}");
@@ -671,10 +700,41 @@ mod tests {
         }
     }
 
+    /// What code on Deno may do is an option of its program : in the file which says how the runner starts.
+    #[test]
+    fn what_deno_allows_is_in_the_image_and_nothing_of_it_in_the_image_of_another_runtime() {
+        use crate::permissions::{Allowed, Kind};
+
+        let launch = |environment: &Environment| {
+            let files = environment.context(&file());
+            let name = format!("runners/{}/launch", environment.runtime.name());
+            let found = files.into_iter().find(|(path, _, _)| *path == name).expect("the launch file");
+            String::from_utf8(found.1).expect("a text")
+        };
+        let plain = Environment::plain(Arc::new(Deno));
+        assert!(launch(&plain).contains("arg --allow-all\n"), "{}", launch(&plain));
+        let mut quiet = plain.clone();
+        quiet.permissions.set(Kind::Net, Allowed::Nothing);
+        quiet.permissions.set(Kind::Read, Allowed::Only(vec!["/data".to_owned()]));
+        let text = launch(&quiet);
+        assert!(!text.contains("--allow-all") && !text.contains("--allow-net"), "{text}");
+        // The runner reads its own files, the folder it works in and temporary files, whatever the account says.
+        assert!(text.contains("arg --allow-read=/data,/tmp,{dir},{work}\n"), "{text}");
+        let image = |environment: &Environment| environment.image_name("am/sandbox-rs", &file());
+        assert_ne!(image(&plain), image(&quiet));
+        // Only the last layer differs : the Dockerfile is the same.
+        assert_eq!(plain.dockerfile(&file()), quiet.dockerfile(&file()));
+        // A runtime which does not ask is started as ever.
+        let mut node = Environment::plain(Arc::new(Node));
+        let before = image(&node);
+        node.permissions.set(Kind::Net, Allowed::Nothing);
+        assert_eq!(image(&node), before);
+    }
+
     #[test]
     fn every_runtime_loads_the_core_of_its_language() {
         let kind = |name: &str| crate::runtime::Runtimes::built_in().get(name).and_then(|runtime| runtime.core());
-        for name in ["node", "bun"] {
+        for name in ["node", "bun", "deno"] {
             assert_eq!(kind(name), Some(CoreKind::Napi), "{name}");
         }
         // The addon of Node-API has the name runner.js loads it by ; the core keeps the name it is delivered with.

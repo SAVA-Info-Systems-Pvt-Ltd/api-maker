@@ -117,7 +117,8 @@ export class TourDataCardC implements OnInit {
     get removedText(): string {
         const done = this.removed?.removed || [];
         if (!done.length) return '';
-        const parts = done.map((one) => `${one.tables} tables of ${one.instance}${one.databaseRemoved ? `, and the database ${one.database}` : ''}`);
+        const what = (tables: number) => (tables ? `${tables} table${tables === 1 ? '' : 's'}` : 'only the schemas');
+        const parts = done.map((one) => `${what(one.tables)} of ${one.instance}${one.databaseRemoved ? `, and the database ${one.database}` : ''}`);
         const stays = done.map((one) => one.why).filter(Boolean);
         return `Removed : ${parts.join(' ; ')}.${stays.length ? ` ${stays.join(' ')}` : ''}`;
     }

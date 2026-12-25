@@ -1,7 +1,7 @@
 //! The packages of the Sandbox Settings of an account for its code on the machine of the server
-//! (`runOnNativeProcess`), through a whole server : the code of TypeScript on Node.js and on Bun finds the packages of
-//! npm of the account, and the code of a group of separate sandboxes the packages of its group. The code which runs in
-//! the sandboxes of the account finds them too, as before.
+//! (`runOnNativeProcess`), through a whole server : the code of TypeScript on Node.js, on Bun and on Deno finds the
+//! packages of npm of the account, and the code of a group of separate sandboxes the packages of its group. The code
+//! which runs in the sandboxes of the account finds them too, as before.
 //!
 //! The test needs what a server needs (`tests/common`), and Node.js and Bun on this machine : it does nothing without
 //! them.
@@ -96,6 +96,7 @@ async fn the_code_on_the_machine_of_the_server_finds_the_packages_of_the_sandbox
     for body in [
         save("native_node", native, JAVASCRIPT, ("typescript", None)),
         save("native_bun", native, JAVASCRIPT, ("typescript", Some("bun"))),
+        save("native_deno", native, JAVASCRIPT, ("typescript", Some("deno"))),
         // A group with packages of its own only : on this machine too, the packages of the group.
         save(
             "native_group",
@@ -131,6 +132,17 @@ async fn the_code_on_the_machine_of_the_server_finds_the_packages_of_the_sandbox
     assert_eq!((&bun["data"]["isOdd"], &bun["data"]["leftPad"]), (&json!(true), &json!(false)), "{}", short(&bun));
     assert!(bun["data"]["bun"].is_string(), "{}", short(&bun));
     on_the_machine(&bun, "bun");
+    // (Deno too, where it is on this machine.)
+    if installed("deno") {
+        let deno = answer(port, &api_path, "native_deno").await;
+        assert_eq!(
+            (&deno["data"]["isOdd"], &deno["data"]["leftPad"]),
+            (&json!(true), &json!(false)),
+            "{}",
+            short(&deno)
+        );
+        on_the_machine(&deno, "deno");
+    }
     let group = answer(port, &api_path, "native_group").await;
     assert_eq!(
         (&group["data"]["isOdd"], &group["data"]["leftPad"]),

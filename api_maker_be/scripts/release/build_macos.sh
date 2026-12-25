@@ -5,8 +5,8 @@
 #   am_tools            the compilers and the libraries the server starts when code is saved or a page of the admin
 #                       panel asks for one, next to it
 #   libam_napi.dylib, libam_ffi.dylib
-#                       the core of API Maker as the library the runners of Node.js and Bun load, for code which runs on
-#                       the Mac itself (runOnNativeProcess) : the server finds them next to itself under these names
+#                       the core of API Maker as the library the runners of Node.js, Bun and Deno load, for code which
+#                       runs on the Mac itself (runOnNativeProcess) : the server finds them next to itself under these names
 #   libam_engine.dylib, am_engine.node
 #                       API Maker as a library of an app : the whole engine of an app's api_maker/ folder, which the
 #                       clients of every language load into the app's own process (crate am-engine), and the addon of

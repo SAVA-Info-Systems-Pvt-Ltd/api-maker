@@ -31,6 +31,8 @@ pub struct Start {
     pub patience: Duration,
     /// What a connection to the sandbox has to carry : only who started it can open runners in it.
     pub token: String,
+    /// The most it may take of the machine, for a host which can hold it to that (a container).
+    pub limits: crate::house::Limits,
 }
 
 /// A sandbox which started : what removes it, and the port of this machine it answers on.
@@ -86,6 +88,13 @@ pub trait Host: Send + Sync + std::fmt::Debug {
     /// Removes the images of sandboxes which are not in `kept`, as far as no sandbox uses them. Gives the ones
     /// removed.
     fn keep_images<'a>(&'a self, kept: &'a [String]) -> BoxFuture<'a, Vec<String>>;
+
+    /// Removes a volume of sandboxes ([`crate::house::Plan::volume`]) : `false` when there is none of that name, or a
+    /// sandbox uses it. A host without volumes has none.
+    fn remove_volume<'a>(&'a self, name: &'a str) -> BoxFuture<'a, bool> {
+        let _ = name;
+        Box::pin(async { false })
+    }
 
     /// The library of the core of API Maker the image of an environment is built with, when the host has one for its
     /// runtime : the Dockerfile of that image has the steps of it ([`Environment::dockerfile_with`]). `None` for a
@@ -509,6 +518,7 @@ mod tests {
             port: None,
             patience: Duration::from_secs(5),
             token: "a token".to_owned(),
+            limits: crate::house::Limits::default(),
         }
     }
 

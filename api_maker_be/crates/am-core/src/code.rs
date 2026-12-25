@@ -1003,7 +1003,7 @@ pub async fn run_in_fresh(
 /// runner ([`am_sandbox::Starting`]), which is a process of its own : in the first one of a sandbox when the sandbox
 /// starts, and in each one a busy sandbox opens later. An initializer runs in the sandboxes which can run it : the ones
 /// of the runtime it names (`codeRuntime`), else the ones of every runtime of the family of its language (an
-/// initializer in TypeScript which names none runs on Node.js and Bun alike).
+/// initializer in TypeScript which names none runs on Node.js, Bun and Deno alike).
 #[derive(Debug)]
 pub struct Initializers {
     /// The state of the process : the initializers are read and run with it.
@@ -1324,14 +1324,15 @@ mod tests {
         assert_eq!(refused(doc! {}), None);
         assert_eq!(refused(doc! { "codeLanguage": "typescript", "codeRuntime": "bun" }), None);
         assert_eq!(refused(doc! { "codeLanguage": " JS ", "codeRuntime": "Node" }), None);
-        // A runtime API Maker does not run is none, whatever runs JavaScript elsewhere : Deno is not one of them.
+        assert_eq!(refused(doc! { "codeLanguage": "typescript", "codeRuntime": "deno" }), None);
+        // A runtime API Maker does not run is none, whatever runs JavaScript elsewhere.
         assert_eq!(
-            refused(doc! { "codeLanguage": "typescript", "codeRuntime": "deno" }).as_deref(),
-            Some("'deno' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun.")
+            refused(doc! { "codeLanguage": "typescript", "codeRuntime": "txiki" }).as_deref(),
+            Some("'txiki' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun, deno.")
         );
         assert!(
-            refused(doc! { "versions": [{ "postHooks": [{ "codeRuntime": "Deno" }] }] })
-                .is_some_and(|refused| refused.starts_with("'deno' is no known runtime."))
+            refused(doc! { "versions": [{ "postHooks": [{ "codeRuntime": "Txiki" }] }] })
+                .is_some_and(|refused| refused.starts_with("'txiki' is no known runtime."))
         );
         // Code is written in JavaScript or TypeScript, and runs on one of their runtimes.
         for language in ["csharp", "python", "php", "go", "rust", "java", "kotlin", "cobol"] {
@@ -1391,12 +1392,12 @@ mod tests {
         );
         // Settings which name a runtime API Maker does not run : the default one of the family runs the code. Code
         // which names such a runtime itself is no piece of any language : it is refused for itself.
-        let on_none = doc! { "settings": { "sandbox": { "environments": { "javascript": { "runtime": "deno" } } } } };
+        let on_none = doc! { "settings": { "sandbox": { "environments": { "javascript": { "runtime": "txiki" } } } } };
         assert_eq!(
             Spoken::of(&app, &on_none, &doc! {}).map(|spoken| spoken.label()).as_deref(),
             Some("JavaScript / TypeScript on Node.js")
         );
-        assert!(Spoken::of(&app, &user, &doc! { "codeRuntime": "deno" }).is_none());
+        assert!(Spoken::of(&app, &user, &doc! { "codeRuntime": "txiki" }).is_none());
         // Hooks alone : the ones of a table, of a system API.
         let hooks = doc! { "preHooks": [{ "codeRuntime": "bun" }], "postHooks": [{ "codeRuntime": "bun" }, { "codeRuntime": "node" }] };
         assert_eq!(
@@ -1442,7 +1443,7 @@ mod tests {
         let runtimes = am_sandbox::Runtimes::built_in();
         let on = |holder: Document, runtime: &str| runs_on(&holder, runtimes.get(runtime).expect("a runtime").as_ref());
         // TypeScript which names no runtime : every runtime of JavaScript.
-        assert!(on(doc! {}, "node") && on(doc! {}, "bun") && on(doc! { "codeLanguage": "typescript" }, "bun"));
+        assert!(on(doc! {}, "node") && on(doc! {}, "bun") && on(doc! { "codeLanguage": "typescript" }, "deno"));
         // The runtime it names only.
         assert!(on(doc! { "codeRuntime": "bun" }, "bun") && !on(doc! { "codeRuntime": "bun" }, "node"));
         // Another language runs on none of them.

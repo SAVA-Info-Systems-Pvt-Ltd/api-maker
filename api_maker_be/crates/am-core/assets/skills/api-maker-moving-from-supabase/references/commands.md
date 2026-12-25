@@ -15,7 +15,7 @@ Put `npx api-maker` in front of a Supabase command : `supabase status -o env` be
 | `supabase migration new`, `list`, `up` | The same verbs : `supabase/migrations/`, written in Supabase's history |
 | `supabase functions new`, `list`, `serve` | The same verbs : `serve` runs the engine, which serves every function |
 | `supabase secrets set`, `list`, `unset` | The same verbs : `api_maker/edge_functions/.env` ; `list` shows a digest of each value, never the value |
-| none | `npx api-maker supabase doctor` : the folder, the database, Redis, the ports, Deno, how mails and SMS go out |
+| none | `npx api-maker supabase doctor` : the folder, the database, Redis, the ports, what the functions run in (Docker or Deno), how mails and SMS go out |
 | none | `npx api-maker hook new send-email --provider=resend`, `hook new send-sms --provider=twilio` : the mails and SMS of Auth with the project's own provider ; `hook list` |
 
 The engine's own verbs : `npx api-maker dev` (in the foreground), `npx api-maker project start` (in the background,

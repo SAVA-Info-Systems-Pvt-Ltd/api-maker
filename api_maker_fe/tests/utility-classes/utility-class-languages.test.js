@@ -28,7 +28,7 @@ const languages = load();
 
 /** The languages as the backend lists them (`GET /api/sites/sandbox/catalog`), as `CodeLanguagesS.languages` makes them. */
 const LANGUAGES = [
-    { language: 'typescript', label: 'TypeScript', family: 'javascript', runtimes: [{ name: 'node', label: 'Node.js' }, { name: 'bun', label: 'Bun' }] },
+    { language: 'typescript', label: 'TypeScript', family: 'javascript', runtimes: [{ name: 'node', label: 'Node.js' }, { name: 'bun', label: 'Bun' }, { name: 'deno', label: 'Deno' }] },
 ];
 
 /** The classes of an account : TypeScript which names no language, TypeScript, JavaScript, and a language API Maker does not run. */
@@ -46,9 +46,10 @@ test('the dropdown offers every class, then the language on each of its runtimes
     const choices = languages.utilityClassChoices(LANGUAGES, CLASSES);
     assert.deepEqual(choices.map((one) => [one.value, one.label, one.runtimeLabel, one.count]), [
         ['', 'All languages', '', 5],
-        // A class in TypeScript or JavaScript is used by the code on Node.js and on Bun alike.
+        // A class in TypeScript or JavaScript is used by the code on Node.js, on Bun and on Deno alike.
         ['typescript:node', 'TypeScript', 'Node.js', 4],
         ['typescript:bun', 'TypeScript', 'Bun', 4],
+        ['typescript:deno', 'TypeScript', 'Deno', 4],
     ]);
     const bun = choices.find((one) => one.value === 'typescript:bun');
     assert.deepEqual([bun.language, bun.runtime, bun.family], ['typescript', 'bun', 'javascript']);
@@ -61,6 +62,7 @@ test('a choice shows the classes of the family of its language, in their order',
     const shown = (value) => names(languages.classesOf(CLASSES, value, choices, LANGUAGES));
     assert.deepEqual(shown('typescript:node'), ['Plain', 'Tax', 'Old', 'Shouted']);
     assert.deepEqual(shown('typescript:bun'), ['Plain', 'Tax', 'Old', 'Shouted']);
+    assert.deepEqual(shown('typescript:deno'), ['Plain', 'Tax', 'Old', 'Shouted']);
     // Every class : the one written in a language API Maker does not run too. So for a choice which is not there.
     assert.deepEqual(shown(''), names(CLASSES));
     assert.deepEqual(shown('cobol:mainframe'), names(CLASSES));
@@ -87,8 +89,9 @@ test('the dialog opened next to the code of an editor shows the classes of its l
     assert.equal(of(undefined, 'node'), 'typescript:node');
     assert.equal(of('typescript', 'bun'), 'typescript:bun');
     assert.equal(of('javascript', 'BUN'), 'typescript:bun');
+    assert.equal(of('typescript', 'deno'), 'typescript:deno');
     // A runtime which is none of the language, or none at all : the first one of the language.
-    assert.equal(of('typescript', 'deno'), 'typescript:node');
+    assert.equal(of('typescript', 'tinygo'), 'typescript:node');
     assert.equal(of('typescript', undefined), 'typescript:node');
     // A language which is not listed : every class.
     assert.equal(of('cobol', 'mainframe'), '');

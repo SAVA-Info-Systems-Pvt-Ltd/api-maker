@@ -70,7 +70,7 @@ impl Calls for Counted {
 /// the cache then holds under that key. `None` for a runtime this test has no code for.
 fn code_of(runtime: &str, key: &str, value: &str) -> Option<String> {
     Some(match runtime {
-        "node" | "bun" => format!(
+        "node" | "bun" | "deno" => format!(
             "module.exports = async g => {{ await g.sys.cache.setKey('{key}', '{value}'); return await g.sys.cache.getKey('{key}'); }};"
         ),
         _ => return None,
@@ -81,7 +81,7 @@ fn code_of(runtime: &str, key: &str, value: &str) -> Option<String> {
 /// of its account (`g.sys.db.gen.getAllGen`), and answers with how many there are.
 fn rows_code_of(runtime: &str, database: &str) -> Option<String> {
     Some(match runtime {
-        "node" | "bun" => format!(
+        "node" | "bun" | "deno" => format!(
             "module.exports = async g => (await g.sys.db.gen.getAllGen({{ instance: 'live', database: '{database}', collection: 'orders' }})).length;"
         ),
         _ => return None,
@@ -94,7 +94,7 @@ fn rows_code_of(runtime: &str, database: &str) -> Option<String> {
 /// those words. `None` for a runtime this test has no code for.
 fn handed_code_of(runtime: &str, mark: &str) -> Option<String> {
     let code = match runtime {
-        "node" | "bun" => {
+        "node" | "bun" | "deno" => {
             "module.exports = async g => {\n    try {\n        await g.sys.system.applyRecordedChanges({ changes: [{ id: 'handed-1', operation: 'MARK' }] });\n        return 'applied';\n    } catch (errors) {\n        return JSON.stringify(errors);\n    }\n};\n"
         }
         _ => return None,
@@ -105,7 +105,7 @@ fn handed_code_of(runtime: &str, mark: &str) -> Option<String> {
 /// The code of a runtime of JavaScript which answers with the rows of the table `orders` themselves, as an API which
 /// hands them on does (`return await g.sys.db.gen.getAllGen(…)`). `None` for a runtime this test has no code for.
 fn listed_rows_code_of(runtime: &str, database: &str) -> Option<String> {
-    matches!(runtime, "node" | "bun").then(|| {
+    matches!(runtime, "node" | "bun" | "deno").then(|| {
         format!(
             "module.exports = async g => await g.sys.db.gen.getAllGen({{ instance: 'live', database: '{database}', collection: 'orders' }});"
         )
@@ -264,9 +264,9 @@ async fn the_agent_of_a_runner_of_the_machine_answers_the_code_of_every_account_
     }
     app.meta.cache().invalidate(crate::app::collection::INSTANCES);
 
-    // The runners of the server itself, as its settings make them : Node.js and Bun.
+    // The runners of the server itself, as its settings make them : Node.js, Bun and Deno.
     let mut ran = Vec::new();
-    for name in ["node", "bun"] {
+    for name in ["node", "bun", "deno"] {
         let runtime = am_sandbox::Runtimes::built_in().get(name).cloned().expect("a runtime");
         if !installed(runtime.as_ref()) {
             continue;
@@ -285,7 +285,7 @@ async fn the_agent_of_a_runner_of_the_machine_answers_the_code_of_every_account_
 /// The code of a runtime which drops the kept answers of the custom API `report` of its account.
 fn dropping_code_of(runtime: &str) -> Option<&'static str> {
     Some(match runtime {
-        "node" | "bun" => {
+        "node" | "bun" | "deno" => {
             "module.exports = async g => { await g.sys.cache.resetCacheCustomApis('report'); return 1; };"
         }
         _ => return None,
@@ -320,7 +320,7 @@ async fn the_agent_of_a_runner_drops_answers_for_the_ones_its_code_runs_for() {
     let answer = Kept { body: "[]".to_owned(), status: Some(200), ..Kept::default() };
     let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
     let mut ran = Vec::new();
-    for name in ["node", "bun"] {
+    for name in ["node", "bun", "deno"] {
         let runtime = am_sandbox::Runtimes::built_in().get(name).cloned().expect("a runtime");
         if !installed(runtime.as_ref()) {
             continue;
@@ -363,7 +363,7 @@ async fn the_agent_of_a_runner_drops_answers_for_the_ones_its_code_runs_for() {
 /// another name through an API without a schema.
 fn deep_codes_of(runtime: &str, database: &str) -> Option<[String; 2]> {
     Some(match runtime {
-        "node" | "bun" => [
+        "node" | "bun" | "deno" => [
             format!(
                 "module.exports = async g => (await g.sys.db.getAll({{ instance: 'mongo', database: '{database}', collection: 'orders', queryParams: {{ deep: ['customer_id'], sort: {{ _id: 1 }} }} }}))[0].customer_id.name;"
             ),
@@ -401,7 +401,7 @@ async fn the_agent_of_a_runner_and_the_server_know_of_what_the_other_one_wrote()
         first.get_document("customer_id").expect("its customer").get_str("name").expect("a name").to_owned()
     };
     let mut ran = Vec::new();
-    for name in ["node", "bun"] {
+    for name in ["node", "bun", "deno"] {
         let runtime = am_sandbox::Runtimes::built_in().get(name).cloned().expect("a runtime");
         if !installed(runtime.as_ref()) {
             continue;
@@ -460,7 +460,7 @@ async fn the_agent_of_a_runner_says_what_it_read_for_an_answer() {
     let place = Place::new(&shop.account.to_hex(), "mongo");
     app.answers.are_asked_for_since_a_minute(&place, database, &["orders", "customers"]).await;
     let mut ran = Vec::new();
-    for name in ["node", "bun"] {
+    for name in ["node", "bun", "deno"] {
         let runtime = am_sandbox::Runtimes::built_in().get(name).cloned().expect("a runtime");
         if !installed(runtime.as_ref()) {
             continue;
@@ -535,7 +535,7 @@ async fn the_runner_of_the_packages_of_an_account_has_an_agent_which_answers_its
     let person = crate::testing::person(&app, "ADMIN", "packages@example.com", "the password of packages").await;
     let id = bson::oid::ObjectId::parse_str(person.get_str("_id").expect("an id")).expect("an id");
     let user = doc! { "_id": id, "apiPath": person.get_str("name").expect("a name") };
-    let cases: [(&str, am_sandbox::Package, String, &str); 2] = [
+    let cases: [(&str, am_sandbox::Package, String, &str); 3] = [
         (
             "node",
             am_sandbox::Package::new("left-pad", "1.3.0"),
@@ -547,6 +547,12 @@ async fn the_runner_of_the_packages_of_an_account_has_an_agent_which_answers_its
             am_sandbox::Package::new("left-pad", "1.3.0"),
             "module.exports = async g => { await g.sys.cache.setKey('native-packages-bun', require('left-pad')('b', 3)); return await g.sys.cache.getKey('native-packages-bun'); };".to_owned(),
             "  b",
+        ),
+        (
+            "deno",
+            am_sandbox::Package::new("left-pad", "1.3.0"),
+            "module.exports = async g => { await g.sys.cache.setKey('native-packages-deno', require('left-pad')('d', 3)); return await g.sys.cache.getKey('native-packages-deno'); };".to_owned(),
+            "  d",
         ),
     ];
     for (name, package, code, expected) in cases {
@@ -670,13 +676,13 @@ fn stream_code_of(runtime: &str, instance: &str, database: &str, taker: Taker) -
         _ => 0,
     };
     Some(match (runtime, taker) {
-        ("node" | "bun", Taker::Function | Taker::Awaited) => {
+        ("node" | "bun" | "deno", Taker::Function | Taker::Awaited) => {
             let function = if taker == Taker::Awaited { "async row" } else { "row" };
             format!(
                 "module.exports = async g => {{\n    const seen = {{ rows: 0, sum: 0, ordered: true, last: 0 }};\n    await g.sys.db.gen.getAllByStreamGen({{ instance: '{instance}', database: '{database}', collection: 'items', queryParams: {{ sort: 'n' }} }}, {function} => {{\n        seen.rows += 1;\n        seen.sum += row.n;\n        if (row.n <= seen.last) seen.ordered = false;\n        seen.last = row.n;\n    }});\n    return {{ rows: seen.rows, sum: seen.sum, ordered: seen.ordered }};\n}};\n"
             )
         }
-        ("node" | "bun", Taker::Throwing(_)) => format!(
+        ("node" | "bun" | "deno", Taker::Throwing(_)) => format!(
             "module.exports = async g => {{\n    const seen = {{ rows: 0 }};\n    try {{\n        await g.sys.db.gen.getAllByStreamGen({{ instance: '{instance}', database: '{database}', collection: 'items', queryParams: {{ sort: 'n' }} }}, row => {{\n            seen.rows += 1;\n            if (row.n === {at}) throw new Error('stopped at {at}');\n        }});\n    }} catch (e) {{\n        seen.caught = Array.isArray(e) ? JSON.stringify(e) : String(e && e.message);\n    }}\n    return seen;\n}};\n"
         ),
         _ => return None,
@@ -836,8 +842,11 @@ impl Streams {
 }
 
 /// The runtimes the streams run in, with how their functions take the rows.
-const STREAM_RUNTIMES: [(&str, &[Taker]); 2] =
-    [("node", &[Taker::Function, Taker::Awaited]), ("bun", &[Taker::Function, Taker::Awaited])];
+const STREAM_RUNTIMES: [(&str, &[Taker]); 3] = [
+    ("node", &[Taker::Function, Taker::Awaited]),
+    ("bun", &[Taker::Function, Taker::Awaited]),
+    ("deno", &[Taker::Function, Taker::Awaited]),
+];
 
 /// The code of every runtime of this machine reads the rows of a stream, answered by the agent of its runner : every
 /// row of three bunches, in its order, whether its function is one the language waits for or not ; a function which

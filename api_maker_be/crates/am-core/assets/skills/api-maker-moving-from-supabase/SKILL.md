@@ -45,7 +45,7 @@ Going back : `API_MAKER=off` in the environment makes the client plain supabase-
 | Queues (pgmq) | `supabase.schema('pgmq_public').rpc(…)`, `pgmq_public` in `[api] schemas` ; the panel's page Queues |
 | Realtime | WebSocket events of the account, one per table of the publication ; clients of both hear the changes |
 | Database webhooks | WebSocket events the engine delivers (`[webhooks] mode = "events"`), or pg_net as before |
-| Edge Functions | `api_maker/edge_functions/` : served at `/functions/v1` by Deno, as they are ; never custom APIs |
+| Edge Functions | `api_maker/edge_functions/` : served at `/functions/v1` by Deno in a sandbox of the project, as they are ; never custom APIs. What they may do : the panel's Sandbox Settings, tab *Edge Functions* |
 | Secrets of the functions | `api_maker/edge_functions/.env`, the owner's only, never committed ; code reads them with `g.sys.system.getSecret` too |
 | pg_cron jobs, Vault secrets | Kept in PostgreSQL : they run there |
 | Mails and SMS of Auth, Mailpit | On a developer's machine the engine's mail catcher (Mailpit's API, the same port) ; on the Internet the project's own provider (part `going-live`) |

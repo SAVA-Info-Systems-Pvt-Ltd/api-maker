@@ -1,6 +1,6 @@
 //! The core of API Maker as one library of functions of C : every agent of a sandbox runs this file's code.
 //!
-//! The addon of Node.js and Bun is a thin door to it (crate `am-napi`, through `am-door`). The core is in the package of
+//! The addon of Node.js, Bun and Deno is a thin door to it (crate `am-napi`, through `am-door`). The core is in the package of
 //! API Maker once.
 //!
 //! The functions are the crate [`am_agent_c`] (`include/am_agent.h` says the same in C). A `cdylib` exports the functions

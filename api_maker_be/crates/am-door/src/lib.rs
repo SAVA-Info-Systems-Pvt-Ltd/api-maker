@@ -1,7 +1,7 @@
-//! How the agent of Node.js and Bun reaches the core of API Maker.
+//! How the agent of Node.js, Bun and Deno reaches the core of API Maker.
 //!
 //! The core is one library of functions of C (`libam_agent.so`, crate `am-ffi`), which holds everything an agent does.
-//! Node.js and Bun load a library which has to speak Node-API : that is a thin door (crate `am-napi`), and this crate
+//! Node.js, Bun and Deno load a library which has to speak Node-API : that is a thin door (crate `am-napi`), and this crate
 //! is what it does to reach the core : it finds the library, loads it, and calls its functions.
 //!
 //! The library is the one the environment names (`AM_AGENT_LIBRARY`), else the one next to the door. What a door gets

@@ -116,6 +116,8 @@ pub mod s3;
 pub mod saml;
 pub mod sandbox_env;
 pub mod sandbox_files;
+pub mod sandbox_functions;
+pub mod sandbox_permissions;
 pub mod saving;
 pub mod security;
 pub mod self_update;

@@ -1,7 +1,7 @@
 //! What the code of the accounts runs on : a family of languages, and the runtimes which run each of them.
 //!
 //! Code is written in a language (`typescript`, `javascript`). Each language belongs to a [`Family`], and a family
-//! has one runtime or several : TypeScript and JavaScript run on Node.js or Bun. A [`Runtime`] is what a runner needs :
+//! has one runtime or several : TypeScript and JavaScript run on Node.js, Bun or Deno. A [`Runtime`] is what a runner needs :
 //! its files, how it starts, the image of Docker it runs in for a version, how packages of its registry are installed there. An account says which runtime and version each
 //! family of its code uses ([`crate::Environment`]).
 //!
@@ -256,6 +256,16 @@ pub(crate) fn script(name: &str, windows: &str) -> String {
     if cfg!(windows) { format!("{name}.{windows}") } else { name.to_owned() }
 }
 
+/// How a runner is launched, besides what is the same for every runner of its runtime ([`Runtime::launch_with`]).
+#[derive(Debug, Clone, Default)]
+pub struct How<'a> {
+    /// What its code may do, for a runtime which asks ([`Runtime::has_permissions`]) : what the account says of it, over
+    /// what code may do there. `None` : everything.
+    pub permissions: Option<&'a crate::permissions::Permissions>,
+    /// Where its files are, besides the ones of its own folder : what the permissions leave to the runner.
+    pub needs: crate::permissions::Needs,
+}
+
 /// A runtime : how its runner is put on a machine, and how it is started there.
 ///
 /// The runner is a program which speaks the frames of this crate (see the crate documentation). Its files are part of
@@ -298,6 +308,19 @@ pub trait Runtime: std::fmt::Debug + Send + Sync + 'static {
 
     /// The command which starts the runner whose files are in `folder`.
     fn launch(&self, folder: &Path) -> Launch;
+
+    /// [`Runtime::launch`] for a runner whose account says what its code may do. The same command for a runtime which
+    /// does not ask.
+    fn launch_with(&self, folder: &Path, how: &How<'_>) -> Launch {
+        let _ = how;
+        self.launch(folder)
+    }
+
+    /// Whether the runtime asks before its code reaches out of itself (Deno) : what an account allows is an option of
+    /// its program ([`crate::permissions`]).
+    fn has_permissions(&self) -> bool {
+        false
+    }
 
     /// Lines of a Dockerfile run right after the base image, before the packages : the tools its packages need.
     fn setup(&self) -> Vec<String> {
@@ -386,7 +409,11 @@ impl Runtimes {
     /// The runtimes API Maker is delivered with.
     #[must_use]
     pub fn built_in() -> Self {
-        Self::of([Arc::new(crate::javascript::Node) as Arc<dyn Runtime>, Arc::new(crate::javascript::Bun)])
+        Self::of([
+            Arc::new(crate::javascript::Node) as Arc<dyn Runtime>,
+            Arc::new(crate::javascript::Bun),
+            Arc::new(crate::javascript::Deno),
+        ])
     }
 
     /// These runtimes.
@@ -470,6 +497,8 @@ pub fn folder_of(home: &Path, runtime: &dyn Runtime) -> PathBuf {
 
 /// What a launch file names the folder of its runtime by : the agent which reads the file puts its own folder there.
 const DIR: &str = "{dir}";
+/// What a launch file names the folder the runners work in by.
+const WORK: &str = "{work}";
 
 /// The text of the file which tells the agent of a sandbox how the runner of a runtime starts : its command, with
 /// `{dir}` where the folder of the runtime goes.
@@ -480,7 +509,17 @@ const DIR: &str = "{dir}";
 /// every sandbox it started ended at once, before it said what it is.
 #[must_use]
 pub fn launch_file(runtime: &dyn Runtime) -> Vec<u8> {
-    in_containers(runtime.launch(Path::new(DIR))).write().into_bytes()
+    launch_file_with(runtime, &How::default())
+}
+
+/// [`launch_file`] of a runner which is launched so ([`Runtime::launch_with`]). What the runner needs of the files of
+/// its container is added here : its own folder, the folder it works in, and the one of temporary files.
+#[must_use]
+pub fn launch_file_with(runtime: &dyn Runtime, how: &How<'_>) -> Vec<u8> {
+    let mut how = how.clone();
+    how.needs.read.extend([DIR, WORK, "/tmp"].map(str::to_owned));
+    how.needs.write.push("/tmp".to_owned());
+    in_containers(runtime.launch_with(Path::new(DIR), &how)).write().into_bytes()
 }
 
 /// A launch made with `{dir}` in the place of the folder of its runtime, as a container reads it : what it names below
@@ -547,22 +586,27 @@ mod tests {
             assert_eq!(default.name(), family.default_runtime());
         }
         let names: Vec<&str> = runtimes.all().iter().map(|runtime| runtime.name()).collect();
-        assert_eq!(names, ["node", "bun"]);
-        // JavaScript has two runtimes : Node.js and Bun.
+        assert_eq!(names, ["node", "bun", "deno"]);
+        // JavaScript has several runtimes : Node.js, Bun and Deno.
         let javascript: Vec<&str> = runtimes
             .all()
             .iter()
             .filter(|runtime| runtime.family() == Family::JavaScript)
             .map(|runtime| runtime.name())
             .collect();
-        assert_eq!(javascript, ["node", "bun"]);
+        assert_eq!(javascript, ["node", "bun", "deno"]);
+        // Deno is the one runtime which asks before its code reaches out of itself.
+        let asks: Vec<&str> =
+            runtimes.all().iter().filter(|runtime| runtime.has_permissions()).map(|runtime| runtime.name()).collect();
+        assert_eq!(asks, ["deno"]);
         // The runtime an account names for a family, when it is one of that family.
         let of = |family, named| runtimes.of_family(family, named).map(|runtime| runtime.name());
         assert_eq!(of(Family::JavaScript, Some("bun")), Some("bun"));
         assert_eq!(of(Family::JavaScript, None), Some("node"));
-        // A runtime API Maker does not run (Deno was one of them once) is none : the default one of the family.
-        assert!(runtimes.get("deno").is_none());
-        assert_eq!(of(Family::JavaScript, Some("deno")), Some("node"));
+        assert_eq!(of(Family::JavaScript, Some("deno")), Some("deno"));
+        // A runtime API Maker does not run is none : the default one of the family.
+        assert!(runtimes.get("tinygo").is_none());
+        assert_eq!(of(Family::JavaScript, Some("tinygo")), Some("node"));
         assert_eq!(of(Family::JavaScript, Some("python")), Some("node"));
         for other in ["python", "php", "dotnet", "go", "rust", "java", "kotlin"] {
             assert!(runtimes.get(other).is_none(), "{other}");
@@ -614,10 +658,11 @@ mod tests {
         let runtimes = Runtimes::built_in();
         let oldest: Vec<(&str, &str)> =
             runtimes.all().iter().map(|runtime| (runtime.name(), runtime.oldest_version())).collect();
-        assert_eq!(oldest, [("node", "20"), ("bun", "1.0")]);
+        assert_eq!(oldest, [("node", "20"), ("bun", "1.0"), ("deno", "2.6.8")]);
         let refused =
             |name: &str, version: &str| runtimes.get(name).and_then(|runtime| runtime.refuse_version(version));
-        for (name, old) in [("node", "18"), ("node", "19.9.0"), ("bun", "0.8.1")] {
+        for (name, old) in [("node", "18"), ("node", "19.9.0"), ("bun", "0.8.1"), ("deno", "1.46.3"), ("deno", "2.6.7")]
+        {
             let said = refused(name, old).unwrap_or_else(|| panic!("{name} {old} is taken"));
             assert!(said.contains(" and later are supported.") && said.contains(old), "{said}");
         }
@@ -632,6 +677,8 @@ mod tests {
             ("node", "22-bookworm"),
             ("bun", "1"),
             ("bun", "1.0.36"),
+            ("deno", "2.6.8"),
+            ("deno", "2.10.0"),
         ] {
             assert_eq!(refused(name, taken), None, "{name} {taken}");
         }
@@ -653,6 +700,7 @@ mod tests {
         runtimes.install(&home).expect("installed");
         assert!(home.join("node/runner.js").is_file());
         assert!(home.join("bun/runner.js").is_file());
+        assert!(home.join("deno/runner.cjs").is_file());
         // The agent of a sandbox reads how a runner starts from the file `launch` of its folder.
         let launch = std::fs::read_to_string(home.join("node/launch")).expect("the launch file");
         assert!(launch.starts_with("program node\narg {dir}/runner.js\n"), "{launch}");

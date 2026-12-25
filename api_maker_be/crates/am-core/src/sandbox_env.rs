@@ -3,8 +3,9 @@
 //! An account has the settings of each family of languages it uses (`environments.<family>` : the runtime code of the
 //! family runs on when it names none, the packages of the registry of the family, and the version and Dockerfile of
 //! that runtime), and one environment per group of separate sandboxes its custom APIs name
-//! (`separateSandboxSettings`). A family with several runtimes (TypeScript runs on Node.js and Bun) keeps the
-//! version and Dockerfile of each of its other runtimes under `runtimes` : every piece of code says which runtime
+//! (`separateSandboxSettings`). A family with several runtimes (TypeScript runs on Node.js, Bun and Deno) keeps the
+//! version and Dockerfile of each of its other runtimes (and what code may do on Deno : [`crate::sandbox_permissions`])
+//! under `runtimes` : every piece of code says which runtime
 //! runs it (`codeRuntime`), so one account can run code on all of them at once, each in sandboxes of its own.
 //! The packages are the ones of the family : whatever runtime runs the code, it finds them.
 //!
@@ -26,7 +27,8 @@
 //!   "environments": {
 //!     "javascript": { "runtime": "node", "version": "24", "packages": [{ "name": "lodash", "version": "4.17.21", "active": true }],
 //!                     "dockerfile": "",
-//!                     "runtimes": { "bun": { "version": "1.3", "dockerfile": "" } } }
+//!                     "runtimes": { "bun": { "version": "1.3", "dockerfile": "" },
+//!                                   "deno": { "version": "2.9.9", "permissions": { "net": ["api.stripe.com"], "run": false } } } }
 //!   }
 //! }
 //! ```
@@ -38,6 +40,7 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use am_sandbox::permissions::{Kind, Permissions};
 use am_sandbox::{Account, Environment, Family, Package, Runtime};
 use am_value::js::value::{as_number, id_text, is_truthy, to_text};
 use bson::{Bson, Document, doc};
@@ -45,6 +48,7 @@ use bson::{Bson, Document, doc};
 use crate::app::{App, collection};
 use crate::consts::{header, status};
 use crate::error::Thrown;
+use crate::{sandbox_functions, sandbox_permissions};
 
 /// How long what a build said is kept.
 const BUILD_SECONDS: u64 = 30 * 24 * 60 * 60;
@@ -132,7 +136,7 @@ pub fn runtime_of<'a>(
     }
 }
 
-/// The names of the runtimes of a family, as a person reads them : `node, bun`.
+/// The names of the runtimes of a family, as a person reads them : `node, bun, deno`.
 fn names_of(runtimes: &am_sandbox::Runtimes, family: Family) -> String {
     runtimes
         .all()
@@ -168,6 +172,9 @@ pub fn environment_of_runtime(app: &App, user: &Document, family: Family, named:
             if let Some(of_runtime) = of_runtime {
                 environment.version = text_of(of_runtime, "version").unwrap_or_default();
                 environment.dockerfile = text_of(of_runtime, "dockerfile");
+                if runtime.has_permissions() {
+                    environment.permissions = sandbox_permissions::read(of_runtime);
+                }
             }
             environment.packages = packages_of(stored.get("packages"), true);
         }
@@ -242,7 +249,7 @@ pub fn environment_of(
 /// The keys of `separateSandboxSettings` which only say something of the sandboxes of a group : named without a
 /// group, they would change nothing. The others (`dockerFileOfSandbox`, `packages`, `autoRestart`) were kept by API
 /// Maker 3 while the group was emptied to turn the sandboxes of the group off : they stay accepted without one.
-const ONLY_OF_A_GROUP: [&str; 3] = ["runtime", "version", "sandboxCount"];
+const ONLY_OF_A_GROUP: [&str; 4] = ["runtime", "version", "sandboxCount", sandbox_permissions::KEY];
 
 /// The most sandboxes of a group (`sandboxCount`) : as many as an account may have of an environment.
 const MOST_SANDBOXES: f64 = 50.0;
@@ -339,14 +346,17 @@ pub fn refuse_separate(
     {
         return Some(format!("{label} : {refused}"));
     }
+    if let Some(refused) = sandbox_permissions::refusal(environment.runtime.as_ref(), separate) {
+        return Some(refused);
+    }
     let dockerfile = text_of(separate, "dockerFileOfSandbox")?;
     Environment::refuse_dockerfile(&dockerfile).map(|refused| format!("dockerFileOfSandbox : {refused}"))
 }
 
 /// The environment of a group of separate sandboxes : the one of the runtime of the group as the settings of the
 /// account have it (`environment`), with what the group says of its version, Dockerfile and packages (the packages of
-/// the account too when it says so). Code of a group on another runtime has sandboxes of its own : the key names the
-/// group and the runtime.
+/// the account too when it says so). What a group says of its permissions (Deno) wins over what the account says, kind
+/// by kind. Code of a group on another runtime has sandboxes of its own : the key names the group and the runtime.
 fn of_group(
     mut environment: Environment,
     group: &str,
@@ -359,6 +369,9 @@ fn of_group(
     }
     if let Some(dockerfile) = text_of(separate, "dockerFileOfSandbox") {
         environment.dockerfile = Some(dockerfile);
+    }
+    if environment.runtime.has_permissions() {
+        environment.permissions = sandbox_permissions::read(separate).or(&environment.permissions);
     }
     let packages = separate.get_document("packages").ok();
     let all_of_account = packages.and_then(|packages| packages.get("allowAllPackagesOfAdmin")).is_some_and(is_truthy);
@@ -454,6 +467,7 @@ fn restart_of_group(separate: &Document) -> Option<f64> {
 ///
 /// - `version`, `dockerFileOfSandbox`, `sandboxCount`, `autoRestart` : what the first of them which names one says
 ///   (saving an API of a group which names another value than one of the others is refused, [`refuse_conflict`]) ;
+/// - `permissions` (Deno) : of each kind what the first of them says of it ;
 /// - `packages.sandboxPackages` : the packages of all of them, a package once, in the version the first of them names ;
 /// - `packages.allowAllPackagesOfAdmin` : the packages of the account too, as soon as one of them asks for them.
 fn merged(group: &str, runtime: Option<&str>, members: &[Member<'_>]) -> Document {
@@ -471,6 +485,12 @@ fn merged(group: &str, runtime: Option<&str>, members: &[Member<'_>]) -> Documen
     }
     if let Some(seconds) = members.iter().find_map(|member| restart_of_group(member.separate)) {
         merged.insert("autoRestart", doc! { "afterTheseMuchSeconds": seconds });
+    }
+    let permissions = members
+        .iter()
+        .fold(Permissions::default(), |said, member| said.or(&sandbox_permissions::read(member.separate)));
+    if !permissions.is_empty() {
+        merged.insert(sandbox_permissions::KEY, sandbox_permissions::written(&permissions));
     }
     let mut named = crate::FastSet::default();
     let mut packages = Vec::new();
@@ -642,6 +662,14 @@ fn conflict_of(
         {
             return said(other, format!("a restart after {theirs} seconds"));
         }
+        let (mine, theirs) = (sandbox_permissions::read(separate), sandbox_permissions::read(other.separate));
+        for kind in Kind::ALL {
+            if let (Some(mine), Some(theirs)) = (mine.get(kind), theirs.get(kind))
+                && !mine.is_same(theirs)
+            {
+                return said(other, format!("another permission of '{}' ({})", kind.name(), kind.label()));
+            }
+        }
         let versions: crate::FastMap<String, String> = own_packages(other.separate)
             .into_iter()
             .map(|(name, package)| (name, text_of(package, "version").unwrap_or_default()))
@@ -687,8 +715,10 @@ const FEWEST_IDLE_MINUTES: f64 = 0.5;
 const MOST_IDLE_MINUTES: f64 = 525_600.0;
 
 /// The settings of the sandboxes of an account which say how many there are on a server and how long one nothing used
-/// stays : the sandboxes read them at every run and every minute, so a change of them alone makes none anew.
-const LIMITS: [&str; 3] = ["sandboxCount", "removeSandboxInactiveSinceMinutes", "servers"];
+/// stays : the sandboxes read them at every run and every minute, so a change of them alone makes none anew. Nor does one
+/// of the Edge Functions of its project, which follow their settings themselves
+/// (`crate::supabase::functions::home::Homes::is_elsewhere`) : the code of the account runs on.
+const LIMITS: [&str; 4] = ["sandboxCount", "removeSandboxInactiveSinceMinutes", "servers", sandbox_functions::KEY];
 
 /// A sandbox count as a setting says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -840,7 +870,8 @@ pub async fn idle_of_accounts(app: &App) -> std::collections::HashMap<String, Du
 
 /// Whether the sandboxes of an account are made anew when its settings of the sandboxes go from `old` to `new`
 /// (`settings.sandbox`) : when what they are made of changed (environments, restart...), not when only how many there
-/// are and how long an idle one stays changed ([`LIMITS`]), which the sandboxes follow at their next run and minute.
+/// are and how long an idle one stays changed, or what the Edge Functions run in ([`LIMITS`]), which the sandboxes follow
+/// at their next run and minute.
 #[must_use]
 pub fn makes_sandboxes_anew(old: Option<&Bson>, new: Option<&Bson>) -> bool {
     // No settings are empty settings : an account which sets only how many sandboxes it has changed nothing else.
@@ -1004,6 +1035,9 @@ pub fn refusal(app: &App, sandbox: &Document) -> Option<String> {
     {
         return Some(refused);
     }
+    if let Some(refused) = sandbox.get(sandbox_functions::KEY).and_then(sandbox_functions::refusal) {
+        return Some(refused);
+    }
     let Ok(environments) = sandbox.get_document("environments") else { return None };
     for (name, stored) in environments {
         let Some(family) = Family::of_name(name) else {
@@ -1063,6 +1097,17 @@ pub fn refusal(app: &App, sandbox: &Document) -> Option<String> {
         let environment = environment_of_family(app, &user, family)?;
         if let Some(refused) = environment.refusal() {
             return Some(format!("{} : {refused}", family.label()));
+        }
+        // What code may do is said for a runtime which asks : for the default one of the family beside its version, for
+        // each other one under its name.
+        if let Some(refused) = sandbox_permissions::refusal(environment.runtime.as_ref(), stored) {
+            return Some(refused);
+        }
+        for other in &others {
+            let of_runtime = stored.get_document("runtimes").ok().and_then(|each| each.get_document(other.name()).ok());
+            if let Some(refused) = of_runtime.and_then(|own| sandbox_permissions::refusal(other.as_ref(), own)) {
+                return Some(refused);
+            }
         }
         for other in others.into_iter().filter(|other| other.name() != environment.runtime.name()) {
             let environment = environment_of_runtime(app, &user, family, Some(other.name()))?;
@@ -1270,9 +1315,10 @@ pub async fn environments_of_code(app: &App, user: &Document) -> Result<Vec<Envi
     Ok(environments_needed(app, user, found))
 }
 
-/// The environments whose images an account needs : the ones its code runs in ([`environments_of_code`]), and the ones
-/// of its groups of separate sandboxes ([`group_environments`]). What [`prepare_account`] makes ready, and what the
-/// removal of the images keeps ([`collect_garbage`]).
+/// The environments whose images an account needs : the ones its code runs in ([`environments_of_code`]), the ones of its
+/// groups of separate sandboxes ([`group_environments`]), and the one the Edge Functions of its Supabase project run in
+/// ([`sandbox_functions::needed`]). What [`prepare_account`] makes ready, and what the removal of the images keeps
+/// ([`collect_garbage`]).
 ///
 /// # Errors
 ///
@@ -1280,6 +1326,7 @@ pub async fn environments_of_code(app: &App, user: &Document) -> Result<Vec<Envi
 pub async fn environments_needed_by(app: &App, user: &Document) -> Result<Vec<Environment>, Thrown> {
     let mut environments = environments_of_code(app, user).await?;
     environments.extend(group_environments(app, user).await?);
+    environments.extend(sandbox_functions::needed(app, user));
     Ok(environments)
 }
 
@@ -1487,6 +1534,9 @@ pub fn collect_garbage(app: &Arc<App>) {
             loop {
                 every.tick().await;
                 let Some(app) = state.upgrade() else { return };
+                if let Err(error) = sandbox_functions::tidy(&app).await {
+                    tracing::warn!(?error, "whether the Edge Functions need their packages could not be worked out");
+                }
                 match wanted_images(&app).await {
                     Ok(wanted) => {
                         let removed = app.sandboxes.keep_images(&wanted).await;
@@ -1505,7 +1555,8 @@ pub fn collect_garbage(app: &Arc<App>) {
 }
 
 /// The runtimes of every family, as the admin panel offers them : `[{ family, label, language, editor, template,
-/// runtimes: [{ name, label, defaultVersion, oldestVersion, versions, registry, dockerfile, image }] }]`. `language`
+/// runtimes: [{ name, label, defaultVersion, oldestVersion, versions, registry, dockerfile, image, permissions? }] }]`.
+/// `permissions` : what code may be allowed on a runtime which asks ([`sandbox_permissions::offered`]). `language`
 /// is what code of the family is saved as (`codeLanguage`), `editor` the language of the code editors, `template`
 /// what a new piece of code starts as, `oldestVersion` the oldest version API Maker runs a runtime in.
 #[must_use]
@@ -1544,7 +1595,7 @@ pub fn catalog(app: &App) -> Bson {
 /// One runtime as the admin panel offers it.
 fn offered(runtime: &dyn Runtime) -> Document {
     let (repository, tag) = runtime.docker_hub();
-    doc! {
+    let mut offered = doc! {
         "name": runtime.name(),
         "label": runtime.label(),
         "defaultVersion": runtime.default_version(),
@@ -1554,7 +1605,11 @@ fn offered(runtime: &dyn Runtime) -> Document {
         "image": runtime.image_template(),
         "dockerHub": { "repository": repository, "tag": tag },
         "dockerfile": Environment::default_dockerfile(runtime),
+    };
+    if runtime.has_permissions() {
+        offered.insert(sandbox_permissions::KEY, sandbox_permissions::offered());
     }
+    offered
 }
 
 /// The versions of a runtime its official image has on Docker Hub, newest first, as far as Docker Hub answers, with
@@ -1823,8 +1878,13 @@ pub async fn overview(app: &Arc<App>, user: &Document) -> Result<Document, Throw
     let place = |family: Family| Family::ALL.iter().position(|each| *each == family).unwrap_or(usize::MAX);
     shown.sort_by_key(|(environment, is_default)| (place(environment.runtime.family()), !*is_default));
     // The environments code of the account runs in : only their images are made ready before a run needs them.
-    let needed: crate::FastSet<String> =
+    let mut needed: crate::FastSet<String> =
         environments_of_code(app, user).await?.into_iter().map(|environment| environment.key).collect();
+    // The Edge Functions of the project of the account, in a sandbox of their own.
+    if let Some(environment) = sandbox_functions::needed(app, user) {
+        needed.insert(environment.key.clone());
+        shown.push((environment, false));
+    }
     let mut environments = Vec::with_capacity(shown.len());
     for (environment, is_default) in shown {
         let running =
@@ -1880,6 +1940,8 @@ pub async fn overview(app: &Arc<App>, user: &Document) -> Result<Document, Throw
         "idleMinutes": minutes_of(idle),
         "defaultIdleMinutes": minutes_of(installation_idle(app)),
         "environments": environments,
+        // The Supabase project of the account this server runs : its Edge Functions, and where they run now.
+        "edgeFunctions": sandbox_functions::shown(app, user).await,
     })
 }
 
@@ -1937,18 +1999,29 @@ fn server_of(
 
 /// Makes the image of an environment of an account ready now (`POST /api/sites/sandbox/rebuild`) : its sandboxes are
 /// made anew on every server, and the images are built. `runtime` : the runtime of the family whose image is asked
-/// for, the one its code runs on by default when none is named.
+/// for, the one its code runs on by default when none is named. `of_functions` : the one of the Edge Functions of the
+/// project of the account.
 ///
 /// # Errors
 ///
 /// A family API Maker does not know, a runtime which is none of the family.
-pub async fn rebuild(app: &Arc<App>, user: &Document, family: &str, runtime: Option<&str>) -> Result<Document, Thrown> {
+pub async fn rebuild(
+    app: &Arc<App>,
+    user: &Document,
+    family: &str,
+    runtime: Option<&str>,
+    of_functions: bool,
+) -> Result<Document, Thrown> {
     let Some(family) = Family::of_name(family) else {
         return Err(Thrown::bad_request(format!("'{family}' is no family of languages.")));
     };
     let account = user.get_object_id("_id").map(|id| id.to_hex()).unwrap_or_default();
     app.events.cluster_event("REMOVE_SANDBOX_OF_ADMIN_USER", serde_json::json!({ "adminId": account })).await;
-    let environment = environment_of(app, user, family, runtime, None)?;
+    let of_functions = of_functions.then(|| sandbox_functions::environment(app, user)).flatten();
+    let environment = match of_functions {
+        Some(environment) => environment,
+        None => environment_of(app, user, family, runtime, None)?,
+    };
     let image =
         app.sandboxes.host().image_name(&environment).await.map_err(|error| Thrown::exception(error.to_string()))?;
     Ok(doc! { "family": family.name(), "runtime": environment.runtime.name(), "image": image, "status": status::OK })
@@ -2020,10 +2093,16 @@ mod tests {
         );
         assert!(bun.dockerfile.is_none());
         assert_eq!(bun.packages.len(), 1);
-        // A runtime of another family, or none at all, is the one of the family : Deno is none.
+        // Deno, which the settings say nothing of : it may do everything in its sandbox.
+        let deno = of(Some("deno"));
+        assert_eq!(
+            (deno.runtime.name(), deno.version(), deno.key.as_str()),
+            ("deno", deno.runtime.default_version(), "deno")
+        );
+        assert!(deno.permissions.is_empty() && deno.packages == node.packages);
+        // A runtime of another family, or none at all, is the one of the family.
         assert_eq!(of(Some("python")).runtime.name(), "node");
         assert_eq!(of(Some("tinygo")).runtime.name(), "node");
-        assert_eq!(of(Some("deno")), node);
         // Settings of its own win over the ones of the family for the default runtime too.
         let own = user(
             doc! { "environments": { "javascript": { "runtime": "bun", "version": "1.2", "runtimes": { "bun": { "version": "1.4" } } } } },
@@ -2034,6 +2113,52 @@ mod tests {
         let named: Vec<String> =
             named_environments(&app, &account).into_iter().map(|environment| environment.key).collect();
         assert_eq!(named, ["node", "bun"]);
+    }
+
+    /// What code on Deno may do : beside its version, for the default runtime of the family and for another one alike. A
+    /// group of separate sandboxes says it over that, kind by kind.
+    #[tokio::test]
+    async fn what_code_on_deno_may_do_is_said_beside_its_version_and_by_its_group() {
+        use am_sandbox::permissions::Allowed;
+
+        let (app, _root) = crate::testing::app().await;
+        let own = doc! { "version": "2.9.9", "permissions": { "net": ["api.stripe.com"], "run": false } };
+        let beside = user(doc! { "environments": { "javascript": { "runtimes": { "deno": own.clone() } } } });
+        let mut first = own;
+        first.insert("runtime", "deno");
+        let by_default = user(doc! { "environments": { "javascript": first } });
+        for account in [&beside, &by_default] {
+            let deno = environment_of_runtime(&app, account, Family::JavaScript, Some("deno")).expect("Deno");
+            assert_eq!(deno.permissions.key(), "net=api.stripe.com;run=-");
+            // Node.js asks nobody : nothing of it is its own.
+            let node = environment_of_runtime(&app, account, Family::JavaScript, Some("node")).expect("Node.js");
+            assert!(node.permissions.is_empty());
+        }
+        let group = doc! {
+            "enableSeparateSandboxForThis": "payments", "runtime": "deno", "permissions": { "run": ["ffmpeg"], "env": false },
+        };
+        let payments = environment_of(&app, &beside, Family::JavaScript, None, Some(&group)).expect("a group");
+        assert_eq!(payments.key, "group:payments:deno");
+        assert_eq!(payments.permissions.key(), "net=api.stripe.com;env=-;run=ffmpeg");
+        assert_eq!(payments.permissions.get(Kind::Run), Some(&Allowed::Only(vec!["ffmpeg".to_owned()])));
+
+        // The custom APIs of a group say it together : each kind once, or the same in each.
+        let member = |name: &'static str, permissions: Document| {
+            (name, doc! { "enableSeparateSandboxForThis": "payments", "permissions": permissions })
+        };
+        let said =
+            [member("pay", doc! { "net": ["b", "a"] }), member("refund", doc! { "net": ["a", "b"], "run": false })];
+        let members: Vec<Member<'_>> =
+            said.iter().map(|(name, separate)| Member { name, runtime: Some("deno"), separate }).collect();
+        let together = merged("payments", Some("deno"), &members);
+        assert_eq!(together.get_document("permissions").ok(), Some(&doc! { "net": ["b", "a"], "run": false }));
+        let saving = |permissions: Document| {
+            let separate = doc! { "enableSeparateSandboxForThis": "payments", "permissions": permissions };
+            conflict_of(&app, &beside, Family::JavaScript, ("payments", Some("deno"), &separate), &members)
+        };
+        assert_eq!(saving(doc! { "net": ["a", "b"], "read": false }), None);
+        let refused = saving(doc! { "run": true }).expect("another word for the same sandboxes");
+        assert!(refused.contains("'refund'") && refused.contains("another permission of 'run'"), "{refused}");
     }
 
     #[tokio::test]
@@ -2047,20 +2172,17 @@ mod tests {
         assert_eq!(name(Family::JavaScript, Some("NODE")), Ok("node"));
         assert_eq!(
             name(Family::JavaScript, Some("tinygo")),
-            Err("'tinygo' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun.".to_owned())
+            Err("'tinygo' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun, deno.".to_owned())
         );
-        // Deno is no runtime of API Maker : code which names it is told the ones which are.
-        assert_eq!(
-            name(Family::JavaScript, Some("deno")),
-            Err("'deno' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun.".to_owned())
-        );
+        assert_eq!(name(Family::JavaScript, Some("deno")), Ok("deno"));
         // The environment of code, and of code of a group of separate sandboxes.
         let of = |runtime: Option<&str>, separate: Option<&Document>| {
             environment_of(&app, &account, Family::JavaScript, runtime, separate)
         };
         assert_eq!(of(Some("node"), None).expect("an environment").key, "node");
         assert!(of(Some("python"), None).is_err());
-        assert!(of(Some("deno"), None).is_err());
+        assert!(of(Some("tinygo"), None).is_err());
+        assert_eq!(of(Some("deno"), None).expect("an environment").key, "deno");
         let group = doc! { "enableSeparateSandboxForThis": "reports" };
         assert_eq!(of(Some("node"), Some(&group)).expect("an environment").key, "group:reports");
         assert_eq!(of(Some("bun"), Some(&group)).expect("an environment").key, "group:reports:bun");
@@ -2069,13 +2191,14 @@ mod tests {
             "group:reports:bun",
             "the runtime of the account"
         );
-        assert!(of(Some("deno"), Some(&group)).is_err());
+        assert!(of(Some("tinygo"), Some(&group)).is_err());
+        assert_eq!(of(Some("deno"), Some(&group)).expect("an environment").key, "group:reports:deno");
         // The runtime the group names wins over the one of the code.
         let group = doc! { "enableSeparateSandboxForThis": "reports", "runtime": "bun" };
         let environment = of(Some("node"), Some(&group)).expect("an environment");
         assert_eq!((environment.runtime.name(), environment.key.as_str()), ("bun", "group:reports:bun"));
         // A group which names what is no runtime keeps the one of its code.
-        let group = doc! { "enableSeparateSandboxForThis": "reports", "runtime": "deno" };
+        let group = doc! { "enableSeparateSandboxForThis": "reports", "runtime": "tinygo" };
         let environment = of(Some("node"), Some(&group)).expect("an environment");
         assert_eq!((environment.runtime.name(), environment.key.as_str()), ("node", "group:reports"));
         // A group names a version of its runtime API Maker runs : an older one is refused in words.
@@ -2220,7 +2343,8 @@ mod tests {
         ];
         assert_eq!(keys(found), ["bun", "node"]);
         // A runtime which is none of the family of its code runs nothing.
-        let none = vec![(Family::JavaScript, Some("deno".to_owned())), (Family::JavaScript, Some("python".to_owned()))];
+        let none =
+            vec![(Family::JavaScript, Some("tinygo".to_owned())), (Family::JavaScript, Some("python".to_owned()))];
         assert_eq!(keys(none), Vec::<String>::new());
         // An account whose JavaScript runs on Bun needs no image of Node.js for it.
         let on_bun = user(doc! { "environments": { "javascript": { "runtime": "bun" } } });
@@ -2343,9 +2467,9 @@ mod tests {
             (Family::JavaScript, "node".to_owned()),
         ];
         assert_eq!(javascript(&environments_with(&app, &on_bun, named)), ["bun", "node"]);
-        // Code which names what is no runtime (it was saved when Deno was one) adds no environment.
+        // Code which names what is no runtime adds no environment.
         assert_eq!(
-            javascript(&environments_with(&app, &on_bun, vec![(Family::JavaScript, "deno".to_owned())])),
+            javascript(&environments_with(&app, &on_bun, vec![(Family::JavaScript, "tinygo".to_owned())])),
             ["bun"]
         );
         // An account which says nothing runs its JavaScript on Node.js.
@@ -2540,6 +2664,8 @@ mod tests {
         let limits = Bson::Document(doc! {
             "environments": environments.clone(), "sandboxCount": 0,
             "removeSandboxInactiveSinceMinutes": 0, "servers": [{ "server": "a:48246", "sandboxCount": 4 }],
+            // What the Edge Functions run in : the code of the account runs on, they follow it themselves.
+            "edgeFunctions": { "sandboxMemoryMb": 1024, "permissions": { "net": false } },
         });
         assert!(!makes_sandboxes_anew(Some(&before), Some(&limits)));
         assert!(!makes_sandboxes_anew(None, Some(&Bson::Document(doc! { "sandboxCount": 3, "servers": [] }))));
@@ -2644,15 +2770,25 @@ mod tests {
             ),
             None
         );
-        // Deno is no runtime of API Maker : neither the one of a family, nor one of its other ones.
+        // What code may do is said of Deno, wherever its settings are, and of no other runtime.
+        let deno =
+            |own: Document| doc! { "environments": { "javascript": { "runtimes": { "bun": {}, "deno": own } } } };
         assert_eq!(
-            refused(doc! { "environments": { "javascript": { "runtime": "deno" } } }).as_deref(),
-            Some("'deno' is no known runtime.")
+            refused(deno(doc! { "version": "2.9.9", "permissions": { "net": ["esm.sh"], "run": false } })),
+            None
         );
-        assert_eq!(
-            refused(doc! { "environments": { "javascript": { "runtimes": { "bun": {}, "deno": {} } } } }).as_deref(),
-            Some("'deno' is no known runtime.")
+        assert!(
+            refused(deno(doc! { "permissions": { "net": ["https://esm.sh/x"] } }))
+                .is_some_and(|said| said.starts_with("Network : 'https://esm.sh/x' is no host"))
         );
+        assert!(
+            refused(deno(doc! { "version": "1.46.3" })).is_some_and(|said| said.contains("Deno 1.46.3 is too old"))
+        );
+        let by_default =
+            doc! { "environments": { "javascript": { "runtime": "deno", "permissions": { "fly": true } } } };
+        assert!(refused(by_default).is_some_and(|said| said.starts_with("'fly' is no permission of Deno")));
+        let on_node = doc! { "environments": { "javascript": { "permissions": { "net": false } } } };
+        assert!(refused(on_node).is_some_and(|said| said.starts_with("Node.js has no permissions")));
         assert_eq!(
             refused(doc! { "environments": { "javascript": { "runtimes": { "python": {} } } } }).as_deref(),
             Some("'python' is no known runtime."),
@@ -2693,7 +2829,15 @@ mod tests {
             .iter()
             .filter_map(|runtime| runtime.as_document()?.get_str("name").ok())
             .collect();
-        assert_eq!(runtimes, ["node", "bun"]);
+        assert_eq!(runtimes, ["node", "bun", "deno"]);
+        // Deno alone asks before its code reaches out of itself : the page offers its permissions.
+        let asks: Vec<bool> = javascript
+            .get_array("runtimes")
+            .expect("runtimes")
+            .iter()
+            .filter_map(|runtime| Some(runtime.as_document()?.get_array("permissions").is_ok()))
+            .collect();
+        assert_eq!(asks, [false, false, true]);
         // The families with one runtime name it as their own.
         for family in &families[1..] {
             let family = family.as_document().expect("a family");
@@ -2766,10 +2910,17 @@ mod tests {
                 .and_then(|error| error.get_str("message").ok().map(str::to_owned))
                 .unwrap_or_default()
         };
-        let deno = preview(&app, &doc! { "family": "javascript", "runtime": "deno", "version": "2.9.7" })
+        let deno = preview(&app, &doc! { "family": "javascript", "runtime": "deno", "version": "2.9.8" })
+            .await
+            .expect("a preview");
+        assert_eq!(deno.get_str("baseImage").ok(), Some("denoland/deno:debian-2.9.8"));
+        let none = preview(&app, &doc! { "family": "javascript", "runtime": "tinygo", "version": "1" })
             .await
             .expect_err("no runtime");
-        assert_eq!(said(deno), "'deno' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun.");
+        assert_eq!(
+            said(none),
+            "'tinygo' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun, deno."
+        );
         let other =
             preview(&app, &doc! { "family": "javascript", "runtime": "python" }).await.expect_err("another family");
         assert!(said(other).starts_with("'python' is no known runtime."));
@@ -3101,12 +3252,22 @@ mod tests {
         };
         let javascript = |more: Document| refused(Family::JavaScript, group(more));
         assert_eq!(
-            javascript(doc! { "runtime": "deno" }).as_deref(),
-            Some("'deno' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun.")
+            javascript(doc! { "runtime": "tinygo" }).as_deref(),
+            Some("'tinygo' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun, deno.")
+        );
+        // What its code may do : of a group on Deno, and of a group alone.
+        assert_eq!(javascript(doc! { "runtime": "deno", "permissions": { "net": ["api.stripe.com"] } }), None);
+        assert!(
+            javascript(doc! { "permissions": { "net": ["api.stripe.com"] } })
+                .is_some_and(|said| said.starts_with("Node.js has no permissions"))
+        );
+        assert!(
+            refused(Family::JavaScript, doc! { "permissions": { "net": false } })
+                .is_some_and(|said| said.starts_with("separateSandboxSettings names its permissions but no group"))
         );
         assert_eq!(
             javascript(doc! { "runtime": "python" }).as_deref(),
-            Some("'python' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun.")
+            Some("'python' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun, deno.")
         );
         for count in [Bson::Int32(0), Bson::Int32(51), Bson::Double(2.5), Bson::String("many".to_owned())] {
             let said = javascript(doc! { "sandboxCount": count.clone() }).unwrap_or_default();

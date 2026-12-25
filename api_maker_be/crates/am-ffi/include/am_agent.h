@@ -1,7 +1,7 @@
 /*
  * The agent of a sandbox of API Maker, as a library of functions of C (crate am-ffi : libam_agent.so).
  *
- * The addon of Node.js and Bun (crate am-napi) loads it, and hands it the pipe to its backend when the runner
+ * The addon of Node.js, Bun and Deno (crate am-napi) loads it, and hands it the pipe to its backend when the runner
  * starts. See crates/am-embed for what an agent does.
  *
  * Texts are UTF-8, given by their first byte and their length : nothing ends with a zero byte, but the name of the

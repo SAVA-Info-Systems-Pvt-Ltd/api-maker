@@ -12,7 +12,7 @@
 #                   part of the server
 #   am_agent        the program of the sandboxes, linked statically : copied into every sandbox image
 #   am_agent.node, libam_agent.so
-#                   the core of API Maker as a library the runners of Node.js and Bun load : an addon of Node-API
+#                   the core of API Maker as a library the runners of Node.js, Bun and Deno load : an addon of Node-API
 #                   (crate am-napi), the door to the core, a library of functions of C (am-ffi). Both are copied into
 #                   the images of the sandboxes, whose runners then answer a request where its code runs
 #   libam_engine.so, am_engine.node
@@ -269,9 +269,9 @@ Installed by the API Maker installer : \`curl -fsSL https://apimaker.dev/v4/inst
 - \`am_tools\` : the compilers and the libraries the server starts when code is saved or a page of the admin panel asks
   for one (the server finds it next to itself) ; it ends when nothing asked for a while.
 - \`am_agent\` : the program of the sandboxes, copied into every sandbox image (the server finds it next to itself).
-- \`am_agent.node\`, \`libam_agent.so\` : API Maker itself as a library the runners of Node.js and Bun load, copied
-  into the images of the sandboxes (the server finds them next to itself) : a request which runs code of an account is
-  answered inside its sandbox.
+- \`am_agent.node\`, \`libam_agent.so\` : API Maker itself as a library the runners of Node.js, Bun and Deno load,
+  copied into the images of the sandboxes (the server finds them next to itself) : a request which runs code of an
+  account is answered inside its sandbox.
 - \`libam_engine.so\`, \`am_engine.node\` : API Maker as a library of an app, which the clients of every language
   load into the app's own process (they find it next to the server), and the addon of Node-API the client of
   JavaScript reaches it through.

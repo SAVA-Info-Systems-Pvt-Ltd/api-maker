@@ -36,8 +36,13 @@ const PROBE = `
         const read = (path: string) => { try { return fs.readFileSync(path, 'utf8').trim(); } catch (e) { return null; } };
         const load = (name: string) => { try { return typeof require(name); } catch (e) { return null; } };
         const versions: any = process.versions;
+        // Deno asks before its code reaches out of itself : the name of the error when it may not.
+        const tried = async (what: () => any) => { try { await what(); return 'done'; } catch (e) { return e.name; } };
         return {
             bun: versions.bun || null,
+            deno: versions.deno || null,
+            // (Nothing listens on that port of the sandbox : a fetch which is let through is a TypeError.)
+            ...(versions.deno ? { reaches: await tried(() => fetch('http://127.0.0.1:59999')), starts: await tried(() => new (globalThis as any).Deno.Command('echo').output()) } : {}),
             node: versions.node || null,
             marker: read('/opt/am-group'),
             isOdd: load('is-odd'),
@@ -94,6 +99,41 @@ class Body11 {
         return api;
     }
 
+    /** A custom API on Deno, in no group, which tries what its sandbox may forbid, and says each answer or the name of its error. */
+    denoWhichReaches() {
+        return {
+            apiDocs: '',
+            functionBasicInfo: settingsTs('sep_deno_reaches', ''),
+            functionCode: `
+                import * as T from 'types';
+                async function main(g: T.IAMGlobal) {
+                    const Deno: any = (globalThis as any).Deno;
+                    const tried = async (what: () => any) => { try { return await what(); } catch (error) { return error.name; } };
+                    return {
+                        version: Deno.version.deno.split('.')[0],
+                        server: await tried(async () => (await fetch('http://host.docker.internal:48246/ping')).status),
+                        elsewhere: await tried(async () => (await fetch('http://127.0.0.1:59999')).status),
+                        program: await tried(async () => new TextDecoder().decode((await new Deno.Command('echo', { args: ['ran'] }).output()).stdout).trim()),
+                        variable: await tried(() => process.env.IS_INSIDE_SANDBOX || 'none'),
+                        rows: await tried(async () => typeof (await g.sys.cache.getKey('sep_no_such_key'))),
+                    };
+                }
+                module.exports = main;
+            `,
+            codeLanguage: 'typescript',
+            codeRuntime: 'deno',
+        };
+    }
+
+    /** The settings of an account with a version for Deno, and what its code may do there. */
+    withDeno(settings: any, permissions: any) {
+        const changed = JSON.parse(JSON.stringify(settings || {}));
+        changed.sandbox = changed.sandbox || {};
+        changed.sandbox.environments = changed.sandbox.environments || {};
+        const javascript = changed.sandbox.environments.javascript = changed.sandbox.environments.javascript || { runtime: 'node', packages: [] };
+        javascript.runtimes = { ...(javascript.runtimes || {}), deno: { version: '2.9.9', permissions } };
+        return changed;
+    }
 }
 
 export default new Body11();

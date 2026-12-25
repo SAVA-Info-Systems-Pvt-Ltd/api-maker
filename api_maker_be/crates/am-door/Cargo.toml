@@ -1,6 +1,6 @@
 [package]
 name = "am-door"
-description = "How the thin agent library of Node.js and Bun reaches the core of API Maker : it finds the one library of the core (am-ffi), loads it, and calls its functions of C."
+description = "How the thin agent library of Node.js, Bun and Deno reaches the core of API Maker : it finds the one library of the core (am-ffi), loads it, and calls its functions of C."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

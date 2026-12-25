@@ -18,7 +18,7 @@ export interface IFilterLanguage {
     label: string;
     /** The family of the language : `javascript`, `python`, `dotnet`… */
     family: string;
-    /** The runtimes which run the language : Node.js and Bun for TypeScript, one for the others. */
+    /** The runtimes which run the language : Node.js, Bun and Deno for TypeScript, one for the others. */
     runtimes: { name: string; label: string }[];
 }
 

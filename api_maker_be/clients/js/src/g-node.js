@@ -1,5 +1,5 @@
 // `g` in Node.js : g.js, and the engine of the app's api_maker folder inside this process when no engine elsewhere is
-// named : each call is a call of the library of the engine (src/library.js), never HTTP. Bun takes this build too.
+// named : each call is a call of the library of the engine (src/library.js), never HTTP. Bun and Deno take this build too.
 import { projectFolder } from './engine.js'
 import { ObjectId, createGWith } from './g.js'
 import { engineOf } from './library.js'

@@ -58,8 +58,8 @@
 //! # The agent
 //!
 //! Every runner has the core of API Maker in its own process : the agent, a library the runner loads
-//! ([`agent::CoreKind`]) : an addon of Node-API for Node.js and
-//! Bun (crate `am-napi`), and a library of functions of C (`am-ffi`). That last one is the core (the crate `am-embed`),
+//! ([`agent::CoreKind`]) : an addon of Node-API for Node.js, Bun
+//! and Deno (crate `am-napi`), and a library of functions of C (`am-ffi`). That last one is the core (the crate `am-embed`),
 //! once : the addon is a thin door to it, and a runner which loads the door has the core next to it. A runner
 //! which has its library hands it the pipe when it starts, before it read a frame : the agent reads and writes the
 //! pipe from then on. The runner says so when it says who it is (`agent` of its `hello`), and is then handed what
@@ -90,12 +90,15 @@ pub mod agent;
 pub mod docker;
 mod environment;
 pub mod host;
+pub mod house;
 mod javascript;
 mod link;
 pub mod native;
+pub mod permissions;
 mod runtime;
 mod sandbox;
 pub mod sandboxes;
+pub mod through;
 pub mod value;
 
 use std::sync::Arc;
@@ -105,14 +108,14 @@ use futures_util::future::BoxFuture;
 
 pub use environment::{Environment, MARK_BASE_IMAGE, MARK_PACKAGES, MARK_RUNNER};
 pub use host::{Builds, Host, LocalHost, Nowhere, Start, Started};
-pub use javascript::{Bun, Node, TYPES_JS};
+pub use javascript::{Bun, DENO_QUIET, DENO_VERSION, Deno, Node, TYPES_JS};
 pub use link::{
     ASKED_BY_AGENT, HELD, Hello, IN_PARTS, Link, Printed, Reader, Writer, framed, head, kind_and_id, members,
     read_bytes, write_called,
 };
 pub use runtime::{
-    Family, Launch, NativeInstall, NativeStep, Package, Registry, Runtime, Runtimes, folder_of, install_one,
-    launch_file, quoted,
+    Family, How, Launch, NativeInstall, NativeStep, Package, Registry, Runtime, Runtimes, folder_of, install_one,
+    launch_file, launch_file_with, quoted,
 };
 pub use sandbox::Sandbox;
 pub use sandboxes::{

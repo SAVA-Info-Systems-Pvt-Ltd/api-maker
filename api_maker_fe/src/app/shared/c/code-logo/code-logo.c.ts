@@ -9,10 +9,11 @@ const LOGO_OF: { [name: string]: string } = {
     js: 'javascript',
     node: 'node',
     bun: 'bun',
+    deno: 'deno',
 };
 
 /**
- * The logo of a language (`typescript`, `javascript`) or of a runtime (`node`, `bun`).
+ * The logo of a language (`typescript`, `javascript`) or of a runtime (`node`, `bun`, `deno`).
  *
  * The logos are drawn here : no file is loaded for them, so a grid of a hundred rows shows its logos with its rows,
  * and each keeps its own colours in every theme. A name nobody drew a logo for shows the sign of code.

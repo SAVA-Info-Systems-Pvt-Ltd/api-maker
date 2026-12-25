@@ -1,5 +1,5 @@
 //! The functions of C of the agent of a sandbox : the core of API Maker as the library `libam_agent.so` (crate `am-ffi`)
-//! gives it to the thin library of Node.js and Bun (crate `am-napi`, through `am-door`). They are a crate of their
+//! gives it to the thin library of Node.js, Bun and Deno (crate `am-napi`, through `am-door`). They are a crate of their
 //! own so that the tests call them without loading anything, and `am-ffi` is nothing but a `cdylib`, which is what
 //! cargo gives a link-time optimization of the whole library.
 //!
@@ -7,7 +7,7 @@
 //! its backend when it starts ([`am_agent_attach`]) : from then on the agent ([`am_embed::Agent`]) reads and writes
 //! the pipe on threads of its own. What is for the code is handed to a function of the runner, from any thread
 //! (`listener` of [`am_agent_attach`]), and a call of `g.sys` is answered later, as a message ([`am_agent_call`]) : the
-//! addon of Node.js and Bun.
+//! addon of Node.js, Bun and Deno.
 //!
 //! `include/am_agent.h` says the same in C. Texts are UTF-8, given by their first byte and their length. What the
 //! library gives is its own ([`AmBytes`]) : it is given back with [`am_agent_free`].

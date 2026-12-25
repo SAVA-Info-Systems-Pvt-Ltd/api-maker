@@ -14,7 +14,7 @@ import { SandboxS } from '../models/sandbox.s';
 
 /** A runtime code of a language can run on. */
 export interface ICodeRuntime {
-    /** What the code is saved with (`codeRuntime`) : `node`, `bun`. */
+    /** What the code is saved with (`codeRuntime`) : `node`, `bun`, `deno`. */
     name: string;
     label: string;
 }
@@ -29,7 +29,7 @@ export interface ICodeLanguage {
     family: ESandboxFamily;
     /** What a new piece of code starts as. `null` for TypeScript : each kind of code has its own default. */
     template: string | null;
-    /** The runtimes which run the language : Node.js and Bun for TypeScript. */
+    /** The runtimes which run the language : Node.js, Bun and Deno for TypeScript. */
     runtimes: ICodeRuntime[];
     /** The runtime of the language when neither the code nor the settings of the account name one. */
     defaultRuntime: string;
@@ -49,6 +49,7 @@ export function otherLanguageLabel(codeLanguage?: string): string {
 const RUNTIME_LABELS: { [runtime: string]: string } = {
     node: 'Node.js',
     bun: 'Bun',
+    deno: 'Deno',
 };
 
 /** The family of each language, and the runtimes of each family with the one code runs on unless something says another first : what the backend answers too, known here so a list shows its languages at once. */
@@ -57,7 +58,7 @@ const FAMILY_OF_LANGUAGE: { [language: string]: ESandboxFamily } = {
     javascript: 'javascript',
 };
 const RUNTIMES_OF_FAMILY: { [family in ESandboxFamily]: string[] } = {
-    javascript: ['node', 'bun'],
+    javascript: ['node', 'bun', 'deno'],
 };
 
 /** The `codeLanguage` of a piece of code as it is compared and shown : TypeScript for code which names none. */

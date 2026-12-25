@@ -17,7 +17,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-0C53A4?style=flat-square" alt="License: Apache 2.0"/></a>
     <img src="https://img.shields.io/badge/Rust-nightly-DEA584?style=flat-square&logo=rust&logoColor=black" alt="Rust nightly"/>
     <img src="https://img.shields.io/badge/databases-PostgreSQL%20%7C%20MySQL%20%7C%20MariaDB%20%7C%20MongoDB-2FB36A?style=flat-square" alt="PostgreSQL, MySQL, MariaDB and MongoDB"/>
-    <img src="https://img.shields.io/badge/code-Node.js%20%7C%20Bun-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="Code on Node.js or Bun"/>
+    <img src="https://img.shields.io/badge/code-Node.js%20%7C%20Bun%20%7C%20Deno-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="Code on Node.js, Bun or Deno"/>
     <img src="https://img.shields.io/badge/Supabase-drop--in%20replacement-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Drop-in replacement for Supabase"/>
     <img src="https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker image for amd64 and arm64"/>
   </p>
@@ -53,8 +53,8 @@ The engine and the admin panel ([`../api_maker_fe`](../api_maker_fe)) are releas
     </td>
     <td width="33%" valign="top">
       <h3>Your code, in sandboxes</h3>
-      Custom APIs, hooks, events and schedulers in TypeScript or JavaScript, on Node.js or Bun. Each runs apart from the
-      engine, with the npm packages you choose.
+      Custom APIs, hooks, events and schedulers in TypeScript or JavaScript, on Node.js, Bun or Deno. Each runs apart
+      from the engine, with the npm packages you choose.
     </td>
     <td width="33%" valign="top">
       <h3>Supabase APIs</h3>
@@ -107,7 +107,7 @@ The engine and the admin panel ([`../api_maker_fe`](../api_maker_fe)) are releas
 | Supports | |
 |---|---|
 | **Databases** | PostgreSQL, MySQL, MariaDB and MongoDB. TiDB and Percona XtraDB connect as MySQL. The Supabase APIs run on PostgreSQL. |
-| **Your code** | TypeScript and JavaScript, on Node.js or Bun, in sandboxes (Docker containers) or in runners on the server itself. Edge Functions in Deno. |
+| **Your code** | TypeScript and JavaScript, on Node.js, Bun or Deno, in sandboxes (Docker containers) or in runners on the server itself. Edge Functions in a Deno sandbox. |
 | **Joins and deep populate** | Between the tables of one instance, its databases included. |
 | **Git** | One repository, the one of your project. Deployment hooks pull it into the server when your Git host or your CI calls them. |
 | **API Maker's own data** | An embedded SQLite file (`data/api_maker.db`) on one server, or MongoDB when several servers share it. |
@@ -123,7 +123,7 @@ flowchart LR
         server["HTTP server<br/>APIs + WebSockets"]
         core["Core<br/>permissions · validation · queries"]
         supa["Supabase APIs"]
-        sandbox["Sandboxes<br/>Node.js · Bun"]
+        sandbox["Sandboxes<br/>Node.js · Bun · Deno"]
     end
 
     tools["am_tools<br/>TypeScript compiler, code tools"]

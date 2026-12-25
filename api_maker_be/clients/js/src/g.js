@@ -10,8 +10,8 @@
 // so `g` belongs to code which runs on a server, never in a browser. The engine is found at the first call :
 // - `url` and `key` of the options (or SUPABASE_URL, and SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY) name an
 //   engine elsewhere : any runtime with `fetch` (Node.js, Bun, Deno, a worker).
-// - In Node.js and Bun (g-node.js), with a local URL or none, the engine of ./api_maker runs inside this process : each
-//   call is a call of the library of the engine (src/library.js), no HTTP and no key.
+// - In Node.js, Bun and Deno (g-node.js), with a local URL or none, the engine of ./api_maker runs inside this process :
+//   each call is a call of the library of the engine (src/library.js), no HTTP and no key.
 // The wire of an engine elsewhere : `POST <engine>/am/v1/sys/<call>`, the arguments as a list of JSON
 // (clients/spec/README.md).
 import { CACHE_METHODS, DB_METHODS, STREAM_METHODS, SYSTEM_METHODS } from './calls.js'

@@ -454,8 +454,8 @@ for arch in $windows_arches; do
         job "win32-$arch server" "/logs/win32-$arch-server.log" \
             compile "win32-$arch" "win32-$arch" server --profile "$profile" --target "$triple" -p api-maker-be --bin api_maker_be
         # The same libraries for the runners of Windows itself, which the server finds next to itself under the names cargo
-        # gives them (am_sandbox::CoreKind::built) : the addon of Node-API finds Node-API in node.exe or bun.exe when it is
-        # loaded.
+        # gives them (am_sandbox::CoreKind::built) : the addon of Node-API finds Node-API in node.exe, bun.exe or deno.exe
+        # when it is loaded.
         job "win32-$arch libraries" "/logs/win32-$arch-libs.log" \
             compile "win32-$arch" "win32-$arch" libs --profile "$profile" --target "$triple" -p am-napi -p am-ffi
     fi

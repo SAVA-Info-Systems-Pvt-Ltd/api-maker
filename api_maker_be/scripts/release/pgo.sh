@@ -22,7 +22,7 @@
 # builder), where compile_linux.sh looks for it.
 #
 # The agent libraries go the same way into <triple>.agents.profdata (--for=agents) : the core, libam_agent.so, and the
-# door of Node.js and Bun to it, which the runners of the sandboxes and of the machine of the server load.
+# door of Node.js, Bun and Deno to it, which the runners of the sandboxes and of the machine of the server load.
 # Built so that they count what runs, they are loaded by the runners of the machine of the server (runOnNativeProcess,
 # AM_NATIVE_CORE names them) : tools/bench/pgo_train_agents.mjs makes custom APIs of Node.js which run there,
 # whose agents answer what the code asks of `g.sys` themselves, and puts its load on them. The agent of a sandbox runs the

@@ -1,6 +1,6 @@
 [package]
 name = "am-embed"
-description = "The agent of a sandbox as the runner of Node.js and Bun embeds it : the core of API Maker which reads the pipe of its runner, and answers what the code of that runner asks of g.sys, called by the code in the process. The addon of Node-API (am-napi) and the library of C (am-ffi) are thin layers over it."
+description = "The agent of a sandbox as the runner of Node.js, Bun and Deno embeds it : the core of API Maker which reads the pipe of its runner, and answers what the code of that runner asks of g.sys, called by the code in the process. The addon of Node-API (am-napi) and the library of C (am-ffi) are thin layers over it."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

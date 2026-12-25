@@ -115,6 +115,23 @@
                 </div>
             </div>
 
+            <!-- What the code may do, on a runtime which asks : Deno -->
+            <div class="card sb-card" *ngIf="runtime.permissions?.length" data-test="sb-permissions">
+                <div class="card-header sb-head">
+                    <span class="sb-head-title"><i class="fas fa-shield-alt"></i> Permissions
+                        <app-help-tip-c label="Help : permissions of Deno" [width]="380">
+                            {{ runtime.label }} asks before its code reaches out of itself. Without a word here the code may do everything
+                            <b>inside its sandbox</b>, as on Node.js and Bun. What you hold back holds for the packages of the code too.
+                            <br>What the code of <b>g.sys</b> does (your databases, Redis, mails) is done by API Maker, and needs none of these.
+                        </app-help-tip-c>
+                    </span>
+                    <span class="sb-head-note">what code on {{ runtime.label }} may do</span>
+                </div>
+                <div class="card-body sb-section">
+                    <app-deno-permissions-c [offered]="runtime.permissions" of="code" [(permissions)]="environment.permissions"></app-deno-permissions-c>
+                </div>
+            </div>
+
             <!-- Packages -->
             <div class="card sb-card">
                 <div class="card-header sb-head">
@@ -218,6 +235,36 @@
         </div>
     </div>
 
+    <!-- ═══════════ Tab : Edge Functions of the Supabase project of the account ═══════════ -->
+    <div class="sb-pane" *ngIf="hasFunctions && catalog && environment && !loadError" id="sb-pane-functions" role="tabpanel" aria-labelledby="sb-tab-functions"
+         [hidden]="tab !== 'functions'" data-test="sb-pane-functions">
+        <div class="card sb-card">
+            <div class="card-header sb-head">
+                <span class="sb-head-title"><i class="fas fa-bolt"></i> Edge Functions</span>
+                <span class="sb-head-note">of your Supabase project · /functions/v1/…</span>
+                <a class="ml-auto" routerLink="/supabase/functions" data-test="sb-functions-page"><i class="fas fa-external-link-alt fa-fw"></i> The functions</a>
+            </div>
+            <div class="card-body sb-section">
+                <app-edge-functions-c [functions]="functions" [overview]="overview?.edgeFunctions" [info]="catalog.edgeFunctions" [denoImage]="denoImage" (denoSettings)="showDeno()"></app-edge-functions-c>
+            </div>
+        </div>
+        <div class="card sb-card" data-test="sb-functions-permissions">
+            <div class="card-header sb-head">
+                <span class="sb-head-title"><i class="fas fa-shield-alt"></i> Permissions
+                    <app-help-tip-c label="Help : permissions of the functions" [width]="380">
+                        Without a word here a function may do what it may on Supabase : call any host, read its own files and its secrets, write in
+                        /tmp. It starts no other program. Its own server (SUPABASE_URL, the database) is always there.
+                        <br>Allow a program here once the Dockerfile of Deno installs it : <b>ffmpeg</b>, <b>git</b>.
+                    </app-help-tip-c>
+                </span>
+                <span class="sb-head-note">what every function may do</span>
+            </div>
+            <div class="card-body sb-section">
+                <app-deno-permissions-c [offered]="functionsPermissionsOffered" of="functions" [(permissions)]="functionsPermissions"></app-deno-permissions-c>
+            </div>
+        </div>
+    </div>
+
     <!-- ═══════════ Tab : Images and sandboxes, of every language : the whole width of the page ═══════════ -->
     <div class="sb-pane" *ngIf="catalog && environment && !loadError" id="sb-pane-images" role="tabpanel" aria-labelledby="sb-tab-images"
          [hidden]="tab !== 'images'" data-test="sb-pane-images">
@@ -285,9 +332,10 @@
                     <ng-template pTemplate="body" let-row>
                         <tr [class.sb-shown]="isShown(row.environment)" [attr.data-key]="row.key" data-test="sb-image-row">
                             <td>
-                                <div class="g-cell" [title]="row.environment.isDefault ? 'Code which names no runtime runs on ' + (row.runtimeLabel || row.label) : 'Code which names ' + row.runtimeLabel + ' runs on it'">
-                                    <app-code-logo class="sb-cell-logo" [name]="row.environment.runtime" [size]="16"></app-code-logo>
-                                    <span class="g-name sb-image-name">{{ row.runtimeLabel || row.label }}</span>
+                                <div class="g-cell" [title]="runtimeTitle(row)">
+                                    <i *ngIf="isOfFunctions(row.environment)" class="fas fa-bolt fa-fw sb-cell-logo sb-functions-mark"></i>
+                                    <app-code-logo *ngIf="!isOfFunctions(row.environment)" class="sb-cell-logo" [name]="row.environment.runtime" [size]="16"></app-code-logo>
+                                    <span class="g-name sb-image-name">{{ isOfFunctions(row.environment) ? row.label : row.runtimeLabel || row.label }}</span>
                                     <i *ngIf="row.environment.isDefault" class="fas fa-star sb-default-mark" aria-label="default"></i>
                                 </div>
                             </td>

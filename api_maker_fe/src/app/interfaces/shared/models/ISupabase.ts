@@ -200,6 +200,8 @@ export interface ISbFunctionLine {
 export interface ISbFunctionsPage {
     functions: ISbFunction[];
     folder: string;
+    /** Where the functions run now : a sandbox of the account of the project, or processes of the server (`why` there is no sandbox). */
+    home?: { runIn: string; fromConfig: boolean; in: 'sandbox' | 'process'; sandbox?: { name: string; image: string } | null; version?: string | null; why?: string | null };
     /** The Deno the functions run in : `missing` until the engine downloaded it. */
     runtime: { version?: string; program?: string | null; from?: string; missing?: boolean; problem?: string };
     lines: ISbFunctionLine[];

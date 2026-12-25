@@ -23,7 +23,7 @@
 // way (see `enc` / `dec`) : a date arrives as a date.
 //
 // A runner whose image has the agent (`agent.node`, the core of API Maker as an addon of Node-API : crate `am-napi`,
-// loaded by Node.js and Bun alike) hands it the input and the output when it starts : the agent reads and
+// loaded by Node.js, Bun and Deno alike) hands it the input and the output when it starts : the agent reads and
 // writes them from then on, and hands this file what is for the code. The runner says in its `hello` that it has an
 // agent, and the backend then starts its core ({ t: 'agent', brief, sandbox }, a frame the agent reads itself) :
 // from then on a call of `g.sys` is a call of a function of the addon : the agent answers it in this process, and no
@@ -70,7 +70,7 @@ const printed = (chunk, encoding, callback) => {
 };
 process.stdout.write = printed;
 process.stderr.write = printed;
-// Bun prints from `console` without passing through `process.stdout` : the methods of `console` are replaced
+// Bun and Deno print from `console` without passing through `process.stdout` : the methods of `console` are replaced
 // too, so that what the code prints never gets between the frames, whatever runs it.
 {
     const util = require('node:util');
@@ -135,15 +135,40 @@ const toAgent = { local: true, send: message => agent.say(true, JSON.stringify(m
 // The packages of the accounts are installed in the folder the runner works in, not next to the runner.
 const requirePackage = Module.createRequire(path.join(process.cwd(), 'code-of-an-account.js'));
 
+const NAMED_BY_REGISTRY = /^(?:npm|jsr):\/?(@[^/@]+\/[^/@]+|[^/@]+)(?:@[^/]*)?(\/.*)?$/;
+
+/**
+ * The name `require` knows a package by. Deno, and the Edge Functions of Supabase, name one with its registry and its
+ * version (`npm:zod@3`, `jsr:@std/encoding@1/hex`) : code brought from there finds the package which is installed, on
+ * every runtime.
+ */
+function installedName(moduleName) {
+    const named = typeof moduleName === 'string' && NAMED_BY_REGISTRY.exec(moduleName);
+    return named ? named[1] + (named[2] || '') : moduleName;
+}
+
+// The folders `NODE_PATH` names (the packages of the folder API Maker runs in) : Node.js and Bun look there by themselves,
+// Deno does not.
+const requiresOfNodePath = (process.versions.deno ? process.env.NODE_PATH || '' : '').split(path.delimiter).filter(folder => folder)
+    .map(folder => Module.createRequire(path.join(path.basename(folder) === 'node_modules' ? path.dirname(folder) : folder, 'code-of-an-account.js')));
+
+/** What requires an installed package : the folder of the packages, else one of `NODE_PATH`, else the runner itself. */
+function whoRequires(installed) {
+    const found = [requirePackage, ...requiresOfNodePath].find(from => {
+        try {
+            from.resolve(installed);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    });
+    return found || require;
+}
+
 /** `require` of a package : from the folder of the packages, else what the runner itself reaches. */
 function requireInstalled(moduleName) {
-    let found = true;
-    try {
-        requirePackage.resolve(moduleName);
-    } catch (e) {
-        found = false;
-    }
-    return found ? requirePackage(moduleName) : require(moduleName);
+    const installed = installedName(moduleName);
+    return whoRequires(installed)(installed);
 }
 
 let ObjectId;
@@ -383,6 +408,13 @@ function isEmpty(value) {
     return true;
 }
 
+const PLACE_OF_DENO = /([^\s(),][^(),\n]*), <anonymous>:(\d+:\d+)/g;
+
+/** The stack of an error, its places as Node.js writes them : `(MainSandbox.ts:4:9)`, which Deno writes `(MainSandbox.ts, <anonymous>:4:9)`. */
+function stackOf(e) {
+    return typeof e.stack === 'string' && process.versions.deno ? e.stack.replace(PLACE_OF_DENO, '$1:$2') : e.stack;
+}
+
 function cloneError(e, isFromArrayRecursive) {
     if (Array.isArray(e)) return e.map(item => cloneError(item, true));
     if (typeof e === 'string') {
@@ -412,7 +444,7 @@ function cloneError(e, isFromArrayRecursive) {
         }
     }
     if (isEmpty(err) && e && e.message) err = new Error(e.message);
-    if (e && e.stack) err.stack = e.stack;
+    if (e && e.stack) err.stack = stackOf(e);
     if (e && e.code) err.code = e.code;
     if (e && e.systemMessage) err.systemMessage = e.systemMessage;
     if (e && e.field) err.field = e.field;
@@ -422,7 +454,7 @@ function cloneError(e, isFromArrayRecursive) {
 function handleSandboxError(e) {
     if (Array.isArray(e)) return e;
     if (e && e.name === 'AssertionError') {
-        if (e.stack && typeof e.stack === 'string') e.stack = e.stack.split('\n');
+        if (e.stack && typeof e.stack === 'string') e.stack = stackOf(e).split('\n');
         return [{ code: 500, ...e }];
     }
     const text = (e && e.message) || (e !== null && e !== undefined ? e.toString() : undefined);
@@ -649,6 +681,9 @@ const writtenAdmins = new Set();
  * and every utility class of its native code failed with EPERM.
  */
 function linkOnce(target, linkPath) {
+    // Deno asks `Module._load` (the hook below) for what a file requires, as Node.js does : no link is needed. It makes one
+    // only for code which may read and write every file.
+    if (process.versions.deno) return;
     try {
         fs.symlinkSync(target, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
     } catch (e) {
@@ -745,11 +780,8 @@ function compile(admin, code, sourceName) {
     }
     customRequire.resolve = moduleName => {
         if (moduleName === 'types' || moduleName === TYPES_OF_BEFORE) return typesPath;
-        try {
-            return requirePackage.resolve(moduleName);
-        } catch (e) {
-            return require.resolve(moduleName);
-        }
+        const installed = installedName(moduleName);
+        return whoRequires(installed).resolve(installed);
     };
     customRequire.cache = require.cache;
     customRequire.main = require.main;
@@ -2259,13 +2291,14 @@ async function ask(message, peer) {
     }
 }
 
-/** What runs this runner and its version : `node v22.17.0`, `bun 1.4.2`. */
+/** What runs this runner and its version : `node v22.17.0`, `bun 1.4.2`, `deno 2.9.9`. */
 function runtimeOf() {
     if (process.versions && process.versions.bun) return `bun ${process.versions.bun}`;
+    if (process.versions && process.versions.deno) return `deno ${process.versions.deno}`;
     return `node ${process.version}`;
 }
 
-/** The agent of this runner (`agent.node` next to this file), when the image has it : Node.js and Bun load it. */
+/** The agent of this runner (`agent.node` next to this file), when the image has it : Node.js, Bun and Deno load it. */
 function loadAgent() {
     const file = process.env.AM_AGENT_ADDON || path.join(ASSETS, 'agent.node');
     if (!fs.existsSync(file)) return null;

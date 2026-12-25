@@ -22,21 +22,44 @@ pub struct FunctionFound {
     pub verify_jwt: bool,
     /// The packages it imports (`npm:`, `jsr:`, `https:`) : Deno fetches them when the engine starts.
     pub packages: Vec<String>,
-    /// What it uses that a function does not have here (`Supabase.ai`, `Deno.openKv`…).
+    /// What it uses that needs something of a person (`Deno.Command`, `Deno.openKv`…), with what to do.
     pub unsupported: Vec<String>,
 }
 
-/// What a function does not have, and what to do instead. The functions run in Deno : the rest of it is there.
-const UNSUPPORTED: [(&str, &str); 6] = [
+/// What a function has once a person did something, or does not have, and what to do. The functions run in Deno : the rest of
+/// it is there.
+const UNSUPPORTED: [(&str, &str); 4] = [
     ("Deno.openKv", "Deno KV : a table, or Redis through a custom API"),
     ("Deno.cron", "Deno.cron : a scheduler of API Maker"),
-    ("Deno.Command", "subprocesses : a custom API in a sandbox"),
-    ("Deno.run(", "subprocesses : a custom API in a sandbox"),
-    ("EdgeRuntime.ai", "the models of Supabase's runtime : the API of a model, with fetch"),
-    ("Supabase.ai", "the models of Supabase's runtime : the API of a model, with fetch"),
+    (
+        "Deno.Command",
+        "other programs : Supabase runs none. Allow them in Sandbox Settings > Edge Functions, and install them in the Dockerfile of Deno",
+    ),
+    (
+        "Deno.run(",
+        "other programs, as Deno 1 started them : `new Deno.Command(…)`, allowed in Sandbox Settings > Edge Functions",
+    ),
 ];
 
-/// The packages and the unsupported parts of Deno a file of a function names.
+/// The model whose embeddings a function makes itself, as on Supabase : `new Supabase.ai.Session('gte-small')`.
+const OWN_MODEL: &str = "gte-small";
+
+/// The models a function asks for with `new Supabase.ai.Session(…)` which a server of the project has to have : their
+/// names, or nothing of a name when the code works it out.
+fn models_of(text: &str) -> Vec<Option<&str>> {
+    let mut found = Vec::new();
+    for (at, call) in text.match_indices("ai.Session(") {
+        let given = text[at + call.len()..].trim_start();
+        let quote = given.chars().next().filter(|first| matches!(first, '\'' | '"' | '`'));
+        let name = quote.and_then(|quote| given[1..].split(quote).next()).filter(|name| !name.contains("${"));
+        if name != Some(OWN_MODEL) && !found.contains(&name) {
+            found.push(name);
+        }
+    }
+    found
+}
+
+/// The packages a file of a function names, and what of Deno and of Supabase's runtime needs something of a person.
 #[must_use]
 pub fn deno_findings(text: &str) -> (Vec<String>, Vec<String>) {
     // Every specifier, in the order of the file. An address in the code may be one it fetches : an import alone is a
@@ -65,11 +88,17 @@ pub fn deno_findings(text: &str) -> (Vec<String>, Vec<String>) {
             packages.push(specifier);
         }
     }
-    let unsupported = UNSUPPORTED
+    let mut unsupported: Vec<String> = UNSUPPORTED
         .iter()
         .filter(|(call, _)| text.contains(call))
         .map(|(call, instead)| format!("{} ({instead})", call.trim_end_matches('(')))
         .collect();
+    unsupported.extend(models_of(text).into_iter().map(|model| {
+        let model = model.map_or_else(|| "a model".to_owned(), |name| format!("the model {name}"));
+        format!(
+            "Supabase.ai with {model} (as on Supabase : set the secret AI_INFERENCE_API_HOST to the address of an Ollama, or of a server which answers as OpenAI)"
+        )
+    }));
     (packages, unsupported)
 }
 
@@ -193,7 +222,7 @@ impl Report {
             }
         }
         if !self.functions.is_empty() {
-            text.push_str("\n## Edge Functions\n\nServed at `/functions/v1/<name>` from `edge_functions/<name>/`, run by Deno as they are. They are not custom APIs : the panel shows them in its Supabase section.\n\n| Function | verify_jwt | Packages |\n|---|---|---|\n");
+            text.push_str("\n## Edge Functions\n\nServed at `/functions/v1/<name>` from `edge_functions/<name>/`, run by Deno as they are : each a process of its own in a sandbox of the project, with the permissions a function has on Supabase (Sandbox Settings > Edge Functions of the panel changes them). They are not custom APIs : the panel shows them in its Supabase section.\n\n| Function | verify_jwt | Packages |\n|---|---|---|\n");
             for function in &self.functions {
                 let packages = if function.packages.is_empty() {
                     "-".to_owned()
@@ -387,7 +416,26 @@ mod tests {
             "import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'\nconst x = await import('https://esm.sh/zod@3')\nawait fetch('https://api.example.com/v1')\nDeno.upgradeWebSocket(req)\nnew Supabase.ai.Session('gte-small')",
         );
         assert_eq!(packages, ["https://deno.land/std@0.168.0/http/server.ts", "https://esm.sh/zod@3"]);
-        assert_eq!(unsupported, ["Supabase.ai (the models of Supabase's runtime : the API of a model, with fetch)"]);
+        assert!(unsupported.is_empty(), "a function makes the embeddings of gte-small itself : {unsupported:?}");
+    }
+
+    #[test]
+    fn a_function_says_what_it_needs_of_a_person() {
+        let needs = |text: &str| deno_findings(text).1;
+        // Another model is one of a server of the project, as on Supabase.
+        let models = needs(
+            "const a = new Supabase.ai.Session( 'mistral' )\nnew Supabase.ai.Session(\"gte-small\")\nnew EdgeRuntime.ai.Session('mistral')\nnew Supabase.ai.Session(model)\nnew Supabase.ai.Session(`x-${size}`)",
+        );
+        assert_eq!(models.len(), 2, "{models:?}");
+        assert!(models[0].starts_with("Supabase.ai with the model mistral (as on Supabase"), "{}", models[0]);
+        assert!(models[1].starts_with("Supabase.ai with a model (") && models[1].contains("AI_INFERENCE_API_HOST"));
+        // Another program : allowed and installed in the Sandbox Settings.
+        let programs = needs("await new Deno.Command('ffmpeg', { args: [] }).output()");
+        assert!(
+            programs.len() == 1
+                && programs[0].starts_with("Deno.Command (")
+                && programs[0].contains("Dockerfile of Deno")
+        );
     }
 
     #[test]

@@ -511,7 +511,7 @@ async fn what_an_account_keeps_goes_when_nobody_knows_where_its_tables_are() {
 
     // Its APIs answer nobody until its account is known : what they answered before the server stopped is still there.
     shop.fill().await;
-    *shop.context.account.write() = None;
+    shop.context.account.send_replace(None);
     shop.context.kept_answers.clear();
     write(12).await;
     assert_eq!(shop.kept().await, BTreeSet::new());

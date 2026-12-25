@@ -1106,19 +1106,9 @@ fn doctor(options: &Options, supabase: bool) -> Result<(), Failure> {
             }
             let functions = am_core::supabase::functions::names(&context);
             if !functions.is_empty() {
-                let deno = rt.block_on(am_core::supabase::functions::deno::find(&context.folder));
-                let (said, fine) = match &deno {
-                    Ok(deno) => match deno.program() {
-                        Some(program) => (program.display().to_string(), true),
-                        None => ("downloaded when the engine starts, once for this machine".to_owned(), true),
-                    },
-                    Err(why) => (why.clone(), false),
-                };
-                found(
-                    format!("Deno runs the {} Edge Functions : {said}", functions.len()),
-                    fine,
-                    "set AM_DENO_PATH to the program of a Deno 2 (https://deno.com), or unset it",
-                );
+                let (checked, fine, fix) =
+                    rt.block_on(am_core::supabase::functions::home::checked(&context, functions.len()));
+                found(checked, fine, fix);
             }
             for (checked, fine, fix) in messages(&context) {
                 found(checked, fine, fix);

@@ -246,7 +246,7 @@ pub struct Context {
     /// The local channel : the socket of `.run/` and the token a request there carries.
     pub local: Local,
     /// The id of the project's account (`[project] admin_path`), once it was found or made.
-    account: RwLock<Option<bson::oid::ObjectId>>,
+    account: tokio::sync::watch::Sender<Option<bson::oid::ObjectId>>,
     /// The items of `src/` were read into the project's account (or the account could not be had) : what its code
     /// reaches (its instances, its secrets) is there.
     read: tokio::sync::watch::Sender<bool>,
@@ -329,7 +329,7 @@ impl Context {
             realtime: realtime::Hub::default(),
             functions: Arc::default(),
             local: Local { socket: cli::socket_path(folder), token: uuid::Uuid::new_v4().simple().to_string() },
-            account: RwLock::new(None),
+            account: tokio::sync::watch::channel(None).0,
             read: tokio::sync::watch::channel(false).0,
             files: Arc::new(crate::project_files::Files::new(folder)),
             webhooks: webhooks::Webhooks::read(folder),
@@ -360,12 +360,30 @@ impl Context {
     /// The id of the project's account, once it was found or made.
     #[must_use]
     pub fn account(&self) -> Option<bson::oid::ObjectId> {
-        *self.account.read()
+        *self.account.borrow()
     }
 
     /// Notes the id of the project's account.
     pub fn set_account(&self, id: bson::oid::ObjectId) {
-        *self.account.write() = Some(id);
+        self.account.send_replace(Some(id));
+    }
+
+    /// The id of the project's account, waited for at most `patience` while the engine finds or makes it. `None` : it
+    /// could not be had, or not in time.
+    pub async fn wait_for_account(&self, patience: std::time::Duration) -> Option<bson::oid::ObjectId> {
+        if let Some(known) = self.account() {
+            return Some(known);
+        }
+        let (mut account, mut read) = (self.account.subscribe(), self.read.subscribe());
+        let known = async {
+            tokio::select! {
+                _ = account.wait_for(Option::is_some) => {}
+                // (Its items were read, or it could not be had.)
+                _ = read.wait_for(|read| *read) => {}
+            }
+        };
+        let _ = tokio::time::timeout(patience, known).await;
+        self.account()
     }
 
     /// Whether the items of `src/` were read into the project's account : the code's calls reach its instances.
@@ -814,6 +832,8 @@ pub async fn start(app: &Arc<App>, described: bool) -> Result<(), String> {
             tracing::warn!(%error, "the project's .run/engine.json could not be written : `attach` and `status` will not find this engine");
         }
     }
+    // The functions run in a sandbox of the account of the project, where the server has sandboxes.
+    context.functions.homes.attach(app);
     app.supabase.set(Arc::clone(&context));
     // Realtime across the processes of the installation, and the WebSocket events of the changes.
     context.realtime.attach(app, &context);

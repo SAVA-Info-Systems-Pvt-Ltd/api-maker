@@ -44,7 +44,7 @@
 .sb-card { margin: 0; border: 1px solid var(--sb-card-border); border-radius: 10px; box-shadow: 0 1px 3px var(--sb-shadow); overflow: visible; }
 .sb-card { border-bottom-left-radius: var(--am-page-radius) !important; border-bottom-right-radius: var(--am-page-radius) !important; }
 .sb-head { display: flex; align-items: center; gap: 8px; }
-.sb-head-title { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; font-weight: 700; color: var(--content-primary); white-space: nowrap; }
+.sb-head-title { flex: none; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; font-size: 13px; font-weight: 700; color: var(--content-primary); white-space: nowrap; }
 .sb-head-title > i { font-size: 12px; color: var(--content-link); }
 .sb-head-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--content-tertiary); }
 .sb-count-chip { min-width: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; color: var(--content-secondary); background: rgba(var(--sb-accent-rgb), .14); font-variant-numeric: tabular-nums; }
@@ -55,6 +55,9 @@
    PrimeNG, .g-action in the tables) : nothing here sizes or colours them. */
 /* The logo of the documentation as the heads of the cards show it : 20px high. */
 .sb-docs-logo { height: 20px; width: auto; }
+
+/* On a narrow page the note gives its room : the title and the link of a head stay whole. */
+.sb-head > a { flex: none; white-space: nowrap; }
 
 /* An action in the head of a card : a glyph on the line of the head, as in the other pages, which the keyboard reaches. */
 .sb-head > .float-right:focus { outline: none; }
@@ -152,6 +155,7 @@
 /* A dropdown of the filters reads like the fields beside it, not like the labels of the columns above it. */
 .sb-filter { display: block; text-transform: none; letter-spacing: normal; font-weight: 400; }
 .sb-cell-logo { flex: none; display: inline-flex; }
+.sb-functions-mark { width: 16px; justify-content: center; font-size: 13px; color: var(--g-green); }
 /* The name of a language keeps its room : its runtime gives way first, down to its logo. */
 .sb-image-name { flex: 0 0 auto; font-weight: 600; }
 /* The facts of the sandboxes of a row : one which no longer fits drops out whole onto a hidden second line (as the chips

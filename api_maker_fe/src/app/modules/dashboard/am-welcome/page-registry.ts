@@ -360,10 +360,10 @@ export const DASH_PAGES: IDashPage[] = [
         label: 'Sandbox Settings',
         section: EDashSection.OPERATIONS,
         size: 'sm',
-        description: 'Sandbox count, automatic restart and dependencies.',
+        description: 'Where code runs : languages, packages, permissions, sandboxes.',
         route: '/utility/sandbox-settings/main',
         icon: `${ICONS}/sandbox.svg`,
-        keywords: ['sandbox', 'settings'],
+        keywords: ['sandbox', 'settings', 'runtime', 'node.js', 'bun', 'deno', 'permissions', 'packages', 'dockerfile', 'edge functions'],
     },
     {
         label: 'Upgrade/Downgrade Engine',

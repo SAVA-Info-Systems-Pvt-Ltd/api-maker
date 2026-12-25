@@ -74,7 +74,7 @@ async fn answer(native: &Native, runtime: &str, toolchain: Option<&Toolchain>, c
         ..Job::default()
     };
     let ran = native
-        .run_with(runtime, &[], toolchain, &job, Arc::new(NoCalls), None)
+        .run_with(runtime, am_sandbox::native::Kit { toolchain, ..Default::default() }, &job, Arc::new(NoCalls), None)
         .await
         .unwrap_or_else(|error| panic!("the code of {runtime} did not run : {error}"));
     let errors = ran.res.get_array("errors").cloned().unwrap_or_default();

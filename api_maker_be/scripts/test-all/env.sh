@@ -28,6 +28,16 @@ export AM_TEST_POSTGRESQL='postgres://postgres:scratch@127.0.0.1:54417/postgres'
 # What runs in Docker, and what the registry of npm answers.
 export AM_TEST_SANDBOX_DOCKER=1 AM_TEST_LANGUAGES_IN_DOCKER=1 AM_TEST_SANDBOX_NPM=1
 
+# Deno, which the Edge Functions run on when they are processes of this machine : the one of the PATH, else the newest one an
+# engine of API Maker downloaded here. Without one those tests say so and do nothing ; the ones in Docker run all the same.
+if ! command -v deno >/dev/null 2>&1; then
+    AM_ALL_DENO="$(find "$HOME/Library/Caches/api_maker/deno" "${XDG_CACHE_HOME:-$HOME/.cache}/api_maker/deno" \
+        -maxdepth 2 -name deno -type f 2>/dev/null | sort -V | tail -1)"
+    [ -n "$AM_ALL_DENO" ] && export PATH="$(dirname "$AM_ALL_DENO"):$PATH"
+fi
+# The model of the embeddings of `Supabase.ai` (67 MB, downloaded once) is kept there, with the packages which run it.
+export AM_TEST_SUPABASE_AI="${AM_TEST_SUPABASE_AI:-${XDG_CACHE_HOME:-$HOME/.cache}/am-test-all/supabase-ai}"
+
 # The agents of this tree : the cores of the sandboxes (Linux) and of the native runners (this machine).
 export AM_TEST_SANDBOX_CORE="$SANDBOX_CORE" AM_SANDBOX_CORE="$SANDBOX_CORE"
 export AM_TEST_NATIVE_CORE="$TARGET/fast" AM_NATIVE_CORE="$TARGET/fast"

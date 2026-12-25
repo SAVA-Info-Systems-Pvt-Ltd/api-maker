@@ -8,9 +8,9 @@
 //     }
 import type { IAMGlobalLogger, IAMGlobalSys } from './types.js'
 
-/** Where `g` finds its engine : the engine of the api_maker folder inside this process (Node.js, Bun), else `url` and `key`. */
+/** Where `g` finds its engine : the engine of the api_maker folder inside this process (Node.js, Bun, Deno), else `url` and `key`. */
 export interface GOptions {
-    /** The engine's URL (default SUPABASE_URL). A URL of another machine is reached over HTTP ; a local one, or none, runs the engine of the folder inside this process in Node.js and Bun (no HTTP, no key). */
+    /** The engine's URL (default SUPABASE_URL). A URL of another machine is reached over HTTP ; a local one, or none, runs the engine of the folder inside this process in Node.js, Bun and Deno (no HTTP, no key). */
     url?: string
     /** The project's secret key for an engine reached by its URL : `sb_secret_…` or the `service_role` key (default SUPABASE_SECRET_KEY, else SUPABASE_SERVICE_ROLE_KEY). The engine in this process takes none. */
     key?: string

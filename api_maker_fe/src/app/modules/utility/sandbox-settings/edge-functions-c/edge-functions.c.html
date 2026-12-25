@@ -1,0 +1,132 @@
+<div class="ef">
+    <!-- Where they run now, as the server says it -->
+    <div class="ef-now" *ngIf="overview" [attr.data-in]="overview.in" data-test="ef-now">
+        <i class="fas fa-fw" [ngClass]="overview.in === 'sandbox' ? 'fa-cube' : 'fa-microchip'"></i>
+        <span *ngIf="overview.in === 'sandbox'">
+            <b>{{ overview.functions.length }}</b> function{{ overview.functions.length === 1 ? '' : 's' }} of <b>{{ overview.project }}</b> run in a sandbox of Deno<ng-container *ngIf="overview.version"> {{ overview.version }}</ng-container><ng-container *ngIf="overview.sandbox"> : <span class="ef-mono">{{ overview.sandbox.name }}</span></ng-container>
+        </span>
+        <span *ngIf="overview.in !== 'sandbox'">
+            <b>{{ overview.functions.length }}</b> function{{ overview.functions.length === 1 ? '' : 's' }} of <b>{{ overview.project }}</b> run as processes of the server
+        </span>
+        <span class="ef-names" *ngIf="names" [title]="names">{{ names }}</span>
+    </div>
+    <div class="ef-why" *ngIf="overview?.why" data-test="ef-why">
+        <i class="fas fa-exclamation-triangle fa-fw"></i> There is no sandbox : {{ overview.why }}. It is tried again every few minutes.
+    </div>
+
+    <div class="ef-form">
+        <div class="ef-field">
+            <span class="ef-label">Run in
+                <app-help-tip-c label="Help : where functions run">
+                    <b>Sandbox</b> : one container for all functions of the project, each function a process of its own in it. It sees its own
+                    files, its secrets and the network ; nothing of the server.
+                    <br><b>Process</b> : processes of the server itself. The permissions of Deno still hold.
+                    <br><b>Automatic</b> (the default) : a sandbox where Docker answers, else processes.
+                </app-help-tip-c>
+            </span>
+            <div class="ef-control">
+                <div class="btn-group btn-group-sm" role="radiogroup" aria-label="Where the Edge Functions run">
+                    <button *ngFor="let one of ways" type="button" role="radio" class="btn" [ngClass]="way.key === one.key ? 'btn-primary' : 'btn-outline-secondary'"
+                            [attr.aria-checked]="way.key === one.key" [disabled]="isFromConfig" (click)="chooseWay(one.key)" [attr.data-test]="'ef-' + one.key">
+                        <i class="fas fa-fw" [ngClass]="one.icon"></i> {{ one.label }}
+                    </button>
+                </div>
+            </div>
+            <div class="ef-hint" data-test="ef-way-hint">
+                <ng-container *ngIf="!isFromConfig">{{ way.hint }}</ng-container>
+                <ng-container *ngIf="isFromConfig">The <b>config.toml</b> of the project says it : <span class="ef-mono">run_in = "{{ overview.runIn }}"</span> below [edge_runtime]</ng-container>
+            </div>
+        </div>
+
+        <div class="ef-field">
+            <label class="ef-label" for="efMemory">Memory of a function
+                <app-help-tip-c label="Help : memory of a function">
+                    The most memory the code of one function takes. One which needs more ends, and the next call starts it again ; the other
+                    functions go on. On Supabase a function has {{ memoryOfSupabase }} MB. Empty : no limit of its own.
+                </app-help-tip-c>
+            </label>
+            <div class="ef-control">
+                <div class="ef-unit">
+                    <input id="efMemory" class="form-control form-control-sm" type="number" min="32" step="1" [ngModel]="functions.memoryMb" (ngModelChange)="set('memoryMb', $event)" placeholder="No limit" data-test="ef-memory">
+                    <span class="ef-unit-text">MB</span>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-secondary" (click)="set('memoryMb', memoryOfSupabase)" [disabled]="functions.memoryMb === memoryOfSupabase" data-test="ef-memory-supabase">
+                    As on Supabase
+                </button>
+            </div>
+            <div class="ef-hint">
+                <ng-container *ngIf="functions.memoryMb">A function which needs more than <b>{{ functions.memoryMb }} MB</b> ends, and starts again at the next call</ng-container>
+                <ng-container *ngIf="!functions.memoryMb">As much as Deno takes by itself</ng-container>
+            </div>
+        </div>
+
+        <div class="ef-field">
+            <label class="ef-label" for="efIdle">End an idle function after
+                <app-help-tip-c label="Help : idle functions">
+                    A function nobody called for this long ends, and gives its memory back. The next call starts it again, which takes a few
+                    hundredths of a second once its packages are there. <b>Never</b> (0) keeps it running.
+                </app-help-tip-c>
+            </label>
+            <div class="ef-control">
+                <div class="ef-unit" [class.is-off]="isNever">
+                    <input id="efIdle" class="form-control form-control-sm" type="number" min="0" step="any" [ngModel]="isNever ? null : functions.idleMinutes" (ngModelChange)="set('idleMinutes', $event)"
+                           [placeholder]="isNever ? 'Never' : 'Default · ' + defaultIdle + ' min'" data-test="ef-idle">
+                    <span class="ef-unit-text">min</span>
+                </div>
+                <button type="button" class="btn btn-sm" [ngClass]="isNever ? 'btn-primary' : 'btn-outline-secondary'" [attr.aria-pressed]="isNever" (click)="toggleNever()" data-test="ef-never">
+                    <i class="fas fa-infinity fa-fw"></i> Never
+                </button>
+            </div>
+            <div class="ef-hint">
+                <ng-container *ngIf="isNever">A function runs on once it was called : the next call never waits for its start</ng-container>
+                <ng-container *ngIf="!isNever">It ends after <b>{{ functions.idleMinutes || defaultIdle }} min</b> without a call</ng-container>
+            </div>
+        </div>
+
+        <ng-container *ngIf="hasSandbox">
+            <div class="ef-field">
+                <label class="ef-label" for="efSandboxMemory">Memory of the sandbox
+                    <app-help-tip-c label="Help : memory of the sandbox">
+                        The most memory the sandbox takes of its server : all functions of the project together, with what Deno needs for each.
+                        Empty : no limit.
+                    </app-help-tip-c>
+                </label>
+                <div class="ef-control">
+                    <div class="ef-unit">
+                        <input id="efSandboxMemory" class="form-control form-control-sm" type="number" min="128" step="1" [ngModel]="functions.sandboxMemoryMb" (ngModelChange)="set('sandboxMemoryMb', $event)" placeholder="No limit" data-test="ef-sandbox-memory">
+                        <span class="ef-unit-text">MB</span>
+                    </div>
+                </div>
+                <div class="ef-hint">All functions of the project together</div>
+            </div>
+            <div class="ef-field">
+                <label class="ef-label" for="efProcessors">Processors of the sandbox
+                    <app-help-tip-c label="Help : processors of the sandbox">
+                        The most processors the sandbox takes of its server : 1.5 is one and a half. Empty : no limit.
+                    </app-help-tip-c>
+                </label>
+                <div class="ef-control">
+                    <div class="ef-unit">
+                        <input id="efProcessors" class="form-control form-control-sm" type="number" min="0.1" step="0.1" [ngModel]="functions.sandboxProcessors" (ngModelChange)="set('sandboxProcessors', $event)" placeholder="No limit" data-test="ef-processors">
+                    </div>
+                </div>
+                <div class="ef-hint">{{ functions.sandboxProcessors ? 'At most ' + functions.sandboxProcessors + ' of the processors of the server' : 'Every processor of the server' }}</div>
+            </div>
+            <div class="ef-field">
+                <span class="ef-label">Deno
+                    <app-help-tip-c label="Help : the Deno of the functions">
+                        The version of Deno and its Dockerfile are the ones of your code on Deno, on the tab Languages. A program a function
+                        runs (ffmpeg, git) is installed there, and allowed below : Run other programs.
+                    </app-help-tip-c>
+                </span>
+                <div class="ef-control">
+                    <span class="ef-fact"><i class="fab fa-docker"></i> <b>{{ denoImage }}</b></span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" (click)="denoSettings.emit()" data-test="ef-deno">
+                        <i class="fas fa-sliders-h text-info fa-fw"></i> Version and Dockerfile
+                    </button>
+                </div>
+                <div class="ef-hint">The packages of a function are the ones its code names : npm:, jsr:, https://</div>
+            </div>
+        </ng-container>
+    </div>
+</div>

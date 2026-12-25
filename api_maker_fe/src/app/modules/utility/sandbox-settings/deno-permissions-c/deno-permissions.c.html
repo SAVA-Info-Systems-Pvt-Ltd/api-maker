@@ -1,0 +1,21 @@
+<div class="dp" data-test="dp">
+    <div class="dp-row" *ngFor="let info of offered; trackBy: trackByName" [attr.data-permission]="info.name" data-test="dp-row">
+        <div class="dp-label">
+            <span class="dp-name">{{ info.label }}</span>
+            <span class="dp-flag">--allow-{{ info.name }}</span>
+        </div>
+        <div class="btn-group btn-group-sm dp-states" role="radiogroup" [attr.aria-label]="info.label">
+            <button *ngFor="let state of states" type="button" role="radio" class="btn" [ngClass]="stateOf(info) === state.key ? 'btn-primary' : 'btn-outline-secondary'"
+                    [attr.aria-checked]="stateOf(info) === state.key" (click)="choose(info, state.key)" [attr.data-test]="'dp-' + state.key">{{ state.label }}</button>
+        </div>
+        <div class="dp-value">
+            <input *ngIf="stateOf(info) === 'some'" class="form-control form-control-sm dp-list" [ngModel]="textOf(info)" (ngModelChange)="type(info, $event)"
+                   [placeholder]="info.example" [attr.aria-label]="info.label + ' : only these'" spellcheck="false" autocomplete="off" data-test="dp-list">
+            <span *ngIf="stateOf(info) !== 'some'" class="dp-said">{{ said(info) }}</span>
+            <span *ngIf="!isSaid(info)" class="dp-default" title="Nothing is said of it : it stays as it is">default</span>
+        </div>
+    </div>
+    <button *ngIf="anySaid" type="button" class="btn btn-sm btn-outline-secondary dp-reset" (click)="reset()" data-test="dp-reset">
+        <i class="fas fa-undo text-warning fa-fw"></i> Back to the defaults
+    </button>
+</div>

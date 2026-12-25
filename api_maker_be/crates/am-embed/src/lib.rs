@@ -1,11 +1,11 @@
 //! The agent of a sandbox, as the runner embeds it.
 //!
-//! The code of an account runs in a runner : a process of Node.js or Bun. An **agent** is the core of API Maker
+//! The code of an account runs in a runner : a process of Node.js, Bun or Deno. An **agent** is the core of API Maker
 //! ([`am_core`]) loaded into that very process, through a native package :
 //!
 //! | Runtime | Package | Crate |
 //! |---|---|---|
-//! | Node.js, Bun | Node-API (NAPI-RS) | `am-napi` |
+//! | Node.js, Bun, Deno | Node-API (NAPI-RS) | `am-napi` |
 //!
 //! This crate is in one library, `am-ffi` : its functions of C (crate `am-agent-c`) hand the functions of this one to
 //! the addon of Node-API, a thin door to it (crate `am-door`). What

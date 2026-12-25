@@ -3,7 +3,7 @@
 # machine of the containers : Linux of the architecture of this machine, against the glibc of Ubuntu 22.04 (2.35),
 # which every image of the runtimes has or is newer than.
 #
-#   am_agent.node        an addon of Node-API (crate am-napi), the door of Node.js and Bun to the core
+#   am_agent.node        an addon of Node-API (crate am-napi), the door of Node.js, Bun and Deno to the core
 #   libam_agent.so       a library of functions of C (crate am-ffi), the core
 #
 #   scripts/dev/sandbox-core.sh          builds them, prints the folder they are in

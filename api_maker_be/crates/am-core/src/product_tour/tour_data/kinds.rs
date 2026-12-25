@@ -169,6 +169,22 @@ pub(crate) fn design(kind: Kind, table: &Table) -> Document {
     design
 }
 
+/// Whether a table read back from a server ([`am_ddl::existing`]) is one the tour made, and not one of the person which
+/// has its name : it has the comment of the table of the shop. A collection of MongoDB has no comment, but an index
+/// with a name the tour gives.
+#[must_use]
+pub(crate) fn is_made_by_the_tour(kind: Kind, table: &Table, found: &Document) -> bool {
+    if kind != Kind::MongoDb {
+        return found.get_str("comment").ok() == Some(table.about);
+    }
+    let names = |design: &Document| -> Vec<String> {
+        let indexes = design.get_array("indexes").into_iter().flatten().filter_map(Bson::as_document);
+        indexes.filter_map(|index| index.get_str("name").ok().map(str::to_owned)).collect()
+    };
+    let has = names(found);
+    names(&design(kind, table)).iter().any(|name| has.contains(name))
+}
+
 /// The design of the database the tour makes.
 #[must_use]
 pub(crate) fn database_design(kind: Kind, name: &str) -> Document {
@@ -365,6 +381,20 @@ mod tests {
                 let errors: Vec<_> = made.issues.iter().filter(|issue| issue.is_error()).collect();
                 assert!(errors.is_empty(), "{kind:?} {} : {errors:?}", table.name);
                 assert!(!made.statements.is_empty(), "{kind:?} {}", table.name);
+            }
+        }
+    }
+
+    /// A table the tour made is told from one of the person with the same name, on every kind of database.
+    #[test]
+    fn a_table_is_not_of_the_tour_for_its_name_alone() {
+        for kind in Kind::ALL {
+            for table in &TABLES {
+                let is_ours = |found: &Document| is_made_by_the_tour(kind, table, found);
+                assert!(is_ours(&design(kind, table)), "{kind:?} {}", table.name);
+                assert!(!is_ours(&doc! { "name": table.name }), "{kind:?} {}", table.name);
+                let own = doc! { "name": table.name, "comment": "Mine", "indexes": [{ "name": "email_1" }] };
+                assert!(!is_ours(&own), "{kind:?} {}", table.name);
             }
         }
     }

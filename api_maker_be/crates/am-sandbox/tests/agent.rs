@@ -411,6 +411,7 @@ async fn a_sandbox_is_reached_through_its_socket_and_through_its_port_where_noth
         port: None,
         patience: PATIENCE,
         token: "t0k".to_owned(),
+        limits: am_sandbox::house::Limits::default(),
     };
     // What the agent answers a runtime it has no runner for : who gets these words reached the agent.
     let no_runner = "No runner for the runtime 'cobol' in this sandbox.";
@@ -857,6 +858,7 @@ async fn sandboxes_an_earlier_process_left_behind_are_removed() {
         port: None,
         patience: PATIENCE,
         token: "t".to_owned(),
+        limits: am_sandbox::house::Limits::default(),
     };
     host.start(&left).await.expect("a sandbox");
     // One of another server stays.
@@ -943,7 +945,8 @@ async fn eight_at_once(sandboxes: &Sandboxes, account: &Account, job: &Job) -> V
 #[tokio::test]
 async fn what_runs_when_a_runner_started_runs_once_in_every_runner() {
     let bun: Arc<dyn Runtime> = Arc::new(am_sandbox::Bun);
-    for (runtime, installed) in [(node(), has_node()), (bun, has("bun"))] {
+    let deno: Arc<dyn Runtime> = Arc::new(am_sandbox::Deno);
+    for (runtime, installed) in [(node(), has_node()), (bun, has("bun")), (deno, has("deno"))] {
         if !installed {
             continue;
         }
@@ -1436,6 +1439,7 @@ async fn code_runs_in_a_container_of_its_own() {
         port: None,
         patience: Duration::from_secs(30),
         token: "a token".to_owned(),
+        limits: am_sandbox::house::Limits::default(),
     };
     let sandbox = Sandbox::start(&host, &start).await.expect("a sandbox");
     assert_eq!(host.names(&name).await, std::slice::from_ref(&name));
@@ -1474,11 +1478,11 @@ async fn every_runtime_of_javascript_runs_in_its_own_image() {
     let (sandboxes, _host, _) = docker_sandboxes(&docker, repository);
     let code = concat!(
         "module.exports = async g => ({\n",
-        " runtime: process.versions.bun ? 'bun' : 'node',\n",
+        " runtime: process.versions.bun ? 'bun' : process.versions.deno ? 'deno' : 'node',\n",
         " found: await g.sys.db.getById({ id: g.req.body.id }), shared: (g.shared.n = (g.shared.n || 0) + 1),\n",
         "});",
     );
-    for runtime in [node(), Arc::new(am_sandbox::Bun) as Arc<dyn Runtime>] {
+    for runtime in [node(), Arc::new(am_sandbox::Bun) as Arc<dyn Runtime>, Arc::new(am_sandbox::Deno)] {
         let name = runtime.name();
         let on = Account {
             id: ADMIN.to_owned(),
@@ -1624,7 +1628,7 @@ async fn the_packages_of_an_account_are_in_its_sandboxes_on_every_runtime() {
         Bson::Null,
     );
     let patience = Duration::from_secs(600);
-    for runtime in [node(), Arc::new(am_sandbox::Bun) as Arc<dyn Runtime>] {
+    for runtime in [node(), Arc::new(am_sandbox::Bun) as Arc<dyn Runtime>, Arc::new(am_sandbox::Deno)] {
         let name = runtime.name();
         // No package unless the account adds it : nothing is installed by default.
         let plain = Account {

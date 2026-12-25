@@ -3,7 +3,9 @@
 //! a deep read down three tables, a join on the name of a customer, a master save of an order with its lines, a phone
 //! kept encrypted, numbers the server counts), the facts which find it, a second call refused, and the removal of the
 //! database the tour made. A database the person has takes the tour data too : never next to a table of the same name,
-//! and it stays when the tour data goes.
+//! and it stays when the tour data goes. A table of the person with the name of one of the tour never goes with it. A
+//! connection string of PostgreSQL which names a database works in that one, whatever a call asks for : the tour data is
+//! made there or not at all.
 //!
 //! The test needs what a server needs (`tests/common`), and the servers of the kinds of database it tries : each kind
 //! whose variable is set, as for the tests of `am-core` :
@@ -77,6 +79,35 @@ impl Tried {
     fn table(&self, name: &str) -> String {
         format!("{}{name}", self.prefix)
     }
+
+    /// Two scripts, each with the database it runs in : a table of the person in the place of the reviews of the tour,
+    /// and the end of the database.
+    fn scripts(&self) -> [(String, String); 2] {
+        let name = &self.database;
+        let (swap, outside, drop) = match self.kind {
+            "MONGO_DB" => {
+                ("db.reviews.drop();\ndb.createCollection('reviews');", name.as_str(), "db.dropDatabase();".to_owned())
+            }
+            "POSTGRE_SQL_DB" => (
+                "DROP TABLE public.reviews;\nCREATE TABLE public.reviews (id integer PRIMARY KEY);",
+                "postgres",
+                format!("DROP DATABASE {name} WITH (FORCE);"),
+            ),
+            _ => (
+                "DROP TABLE reviews;\nCREATE TABLE reviews (id INT PRIMARY KEY);",
+                name.as_str(),
+                format!("DROP DATABASE {name};"),
+            ),
+        };
+        [(name.clone(), swap.to_owned()), (outside.to_owned(), drop)]
+    }
+}
+
+/// The server of PostgreSQL of this machine, without the database its connection string names.
+fn postgresql() -> Option<String> {
+    let server = std::env::var("AM_TEST_POSTGRESQL").ok()?;
+    let address = server.rsplit_once('/').filter(|(before, _)| !before.ends_with('/'));
+    Some(address.map_or(server.as_str(), |(before, _)| before).to_owned())
 }
 
 /// The kinds of database this machine has a server of.
@@ -111,14 +142,14 @@ fn kinds(mongodb: &str) -> Vec<Tried> {
             connection: server.replacen("mysql://", "mariadb://", 1),
         });
     }
-    if let Ok(server) = std::env::var("AM_TEST_POSTGRESQL") {
+    if let Some(connection) = postgresql() {
         found.push(Tried {
             instance: "postgresql",
             kind: "POSTGRE_SQL_DB",
             prefix: "public.",
             key: "id",
             database: named("tour_pg"),
-            connection: server,
+            connection,
         });
     }
     found
@@ -159,6 +190,63 @@ async fn instances(panel: &Panel, user: &str, kinds: &[Tried]) {
             "connectionString": format!("common.connectionString.{}", kind.instance), "maxPoolConnections": 10,
         });
         panel.data(Method::POST, "/api/sites/instances", Some(&instance)).await;
+    }
+}
+
+/// Writes another connection string into the default secret, in the place of one.
+async fn reconnect(panel: &Panel, user: &str, before: &str, after: &str) {
+    let secrets = panel.rows("secrets", user).await;
+    let secret = secrets.iter().find(|secret| secret["isDefault"] == json!(true)).expect("the default secret");
+    let code = from_the_way(secret["keysCode"].as_str().expect("its code"));
+    let quoted = |text: &str| serde_json::to_string(text).expect("a text");
+    assert_eq!(code.matches(&quoted(before)).count(), 1, "the secret holds {before}");
+    let code = code.replace(&quoted(before), &quoted(after));
+    let path = format!("/api/sites/secrets/{}", secret["_id"].as_str().expect("an id"));
+    panel.data(Method::PUT, &path, Some(&json!({ "keysCode": for_the_way(&code) }))).await;
+}
+
+/// What an account does with the tour, and with its servers beside it.
+struct OnServer<'a> {
+    panel: &'a Panel,
+    api_path: String,
+}
+
+impl OnServer<'_> {
+    async fn tour(&self, name: &str, body: Value) -> (u16, Value) {
+        tour(self.panel, &self.api_path, name, &body).await
+    }
+
+    /// Runs a script in a database, every statement of it : what each gave.
+    async fn run(&self, instance: &str, database: &str, script: &str) -> Vec<Value> {
+        let path = format!("/api/sites/instances/{}/table-designer/{instance}/run-script", self.api_path);
+        let body = json!({ "database": database, "script": script, "stopOnError": true });
+        let report = self.panel.data(Method::POST, &path, Some(&body)).await;
+        assert_eq!(report["failed"], json!(0), "{script} : {}", short(&report));
+        report["statements"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// The names of the tables an instance finds in a database, sorted.
+    async fn tables(&self, instance: &str, database: &str) -> Vec<String> {
+        let path = format!("/api/sites/instances/{}/get-collections", self.api_path);
+        let body = json!([{ "instanceName": instance, "database": database }]);
+        let listed = self.panel.data(Method::POST, &path, Some(&body)).await;
+        let lists = listed.as_array().expect("lists").iter().filter_map(Value::as_array).flatten();
+        let mut names: Vec<String> = lists.filter_map(|one| one["name"].as_str().map(str::to_owned)).collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// The databases of the server of [`FREE`].
+    async fn databases(&self) -> Vec<Value> {
+        let (_, plan) = self.tour("tour-data", json!({ "instance": FREE })).await;
+        plan["data"]["databases"].as_array().cloned().unwrap_or_else(|| panic!("{}", short(&plan)))
+    }
+
+    /// Removes the tour data of an instance : what was removed of it, and what could not be.
+    async fn remove(&self, instance: &str) -> (Value, Value) {
+        let (status, answer) = self.tour("remove-tour-data", json!({ "instance": instance })).await;
+        assert_eq!(status, 200, "{}", short(&answer));
+        (answer["data"]["removed"].clone(), answer["data"]["failed"].clone())
     }
 }
 
@@ -363,6 +451,23 @@ async fn tour_data_is_made_used_found_and_removed_on_every_kind_of_database() {
         let databases = plan["data"]["databases"].as_array().cloned().unwrap_or_default();
         assert!(!databases.contains(&json!(kind.database)), "{instance} : {}", short(&plan));
         assert!(plan["data"]["found"].as_array().is_some_and(Vec::is_empty), "{}", short(&plan));
+
+        // Once more, and a table of the person has the name of one of the tour by the time it is removed : the tables of
+        // the tour go, this one stays, and so does the database.
+        let account = OnServer { panel, api_path: api_path.clone() };
+        let body = json!({ "instance": instance, "database": kind.database });
+        let (status, added) = account.tour("add-tour-data", body).await;
+        assert_eq!(status, 200, "{instance} : {}", short(&added));
+        let [(inside, swap), (outside, drop)] = kind.scripts();
+        account.run(instance, &inside, &swap).await;
+        let (removed, failed) = account.remove(instance).await;
+        assert_eq!(failed, json!([]), "{instance}");
+        let done = &removed[0];
+        assert_eq!((&done["tables"], &done["databaseRemoved"]), (&json!(5), &json!(false)), "{instance} : {done}");
+        let why = done["why"].as_str().unwrap_or_default();
+        assert!(why.contains("holds tables of yours") && why.contains(&kind.table("reviews")), "{instance} : {why}");
+        assert_eq!(account.tables(instance, &kind.database).await, [kind.table("reviews")], "{instance}");
+        account.run(instance, &outside, &drop).await;
         tried.push(instance);
     }
 
@@ -403,5 +508,123 @@ async fn tour_data_is_made_used_found_and_removed_on_every_kind_of_database() {
     panel.data(Method::POST, &designer, Some(&script("db.dropDatabase();"))).await;
 
     eprintln!("tour data made, used and removed on : {}", tried.join(", "));
+    installation.end().await;
+}
+
+/// An instance of PostgreSQL whose calls work in the database they ask for.
+const FREE: &str = "postgresql";
+/// One whose connection string names a database. (The secret of a new account has a place for one connection string of
+/// PostgreSQL : this one is in the place of another.)
+const BOUND: &str = "mysql_8";
+
+/// A connection string of PostgreSQL which names a database works in that one, whatever a call asks for. The tour
+/// offers that database alone, and makes nothing when it is asked for another one. When a connection string comes to
+/// name a database once the tour data is there, the tables of the person in it are none of the tour, whatever their
+/// names ; the ones the tour made there, as it did before it knew, go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn tour_data_is_where_a_connection_string_of_postgresql_leads() {
+    let Some(address) = postgresql() else { return };
+    let Some(mut installation) = Installation::start("tour_data_named", &[]).await else { return };
+    let admin = installation.first_admin().await;
+    // A person made at the very end of a server start can get two default secrets : the start is over first.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let panel = &installation.panel;
+    let user = admin["_id"].as_str().expect("an id").to_owned();
+    let account = OnServer { panel, api_path: admin["apiPath"].as_str().expect("a path").to_owned() };
+    let [mine, old, other] = ["mine", "old", "other"].map(|name| format!("tour_{name}_{}", std::process::id()));
+    let named = format!("{address}/{mine}");
+    let instance = |instance, connection: &str| Tried {
+        instance,
+        kind: "POSTGRE_SQL_DB",
+        prefix: "public.",
+        key: "id",
+        database: String::new(),
+        connection: connection.to_owned(),
+    };
+    // (Not the text the other instance comes to have : each is found by it in the secret.)
+    let bound = format!("{named}?sslmode=disable");
+    instances(panel, &user, &[instance(FREE, &address), instance(BOUND, &bound)]).await;
+    account.run(FREE, "postgres", &format!("CREATE DATABASE {mine};")).await;
+    account.run(FREE, &mine, "CREATE TABLE public.notes (id integer PRIMARY KEY);").await;
+
+    // One database is offered, the one the connection string names, and it is no new one.
+    let (_, plan) = account.tour("tour-data", json!({ "instance": BOUND })).await;
+    let plan = &plan["data"];
+    assert_eq!(plan["connectsTo"], json!(mine), "{}", short(plan));
+    assert_eq!((&plan["database"], &plan["taken"]), (&json!(mine), &json!(true)), "{}", short(plan));
+    assert_eq!(plan["databases"], json!([mine]), "{}", short(plan));
+    let (_, plan) = account.tour("tour-data", json!({ "instance": FREE })).await;
+    let plan = &plan["data"];
+    assert_eq!((&plan["connectsTo"], &plan["database"]), (&Value::Null, &json!("tour_shop")), "{}", short(plan));
+    assert!(plan["databases"].as_array().is_some_and(|databases| databases.len() > 1), "{}", short(plan));
+
+    // Asked for a new database : nothing is made, neither that database nor a table in the one of the person.
+    let (status, refused) = account.tour("add-tour-data", json!({ "instance": BOUND, "database": other })).await;
+    assert_eq!(status, 400, "{}", short(&refused));
+    assert!(short(&refused).contains(&format!("names the database {mine}")), "{}", short(&refused));
+    assert!(!account.databases().await.contains(&json!(other)));
+    assert_eq!(account.tables(BOUND, &mine).await, ["public.notes"]);
+
+    // In the one of the person, beside its table, which stays when the tour data goes.
+    let body = json!({ "instance": BOUND, "database": mine, "existing": true });
+    let (status, added) = account.tour("add-tour-data", body).await;
+    assert_eq!(status, 200, "{}", short(&added));
+    assert_eq!((&added["data"]["made"], &added["data"]["rows"]), (&json!(false), &json!(166)), "{}", short(&added));
+    assert_eq!(account.tables(FREE, &mine).await.len(), 7);
+    let (removed, failed) = account.remove(BOUND).await;
+    assert_eq!((&removed[0]["tables"], &failed), (&json!(6), &json!([])), "{}", short(&removed));
+    assert_eq!(account.tables(FREE, &mine).await, ["public.notes"]);
+
+    // Tour data in a database of its own. Then the connection string comes to name the one of the person, which has
+    // tables of the same names : a removal takes none of them, and says what to do.
+    let body = json!({ "instance": FREE, "database": old });
+    let (status, added) = account.tour("add-tour-data", body.clone()).await;
+    assert_eq!((status, &added["data"]["made"]), (200, &json!(true)), "{}", short(&added));
+    let of_the_person = "CREATE TABLE public.customers (id integer PRIMARY KEY, name text);\n\
+                         INSERT INTO public.customers VALUES (1, 'mine');\n\
+                         CREATE TABLE public.orders (id integer PRIMARY KEY);";
+    account.run(BOUND, &mine, of_the_person).await;
+    reconnect(panel, &user, &address, &named).await;
+    let (removed, failed) = account.remove(FREE).await;
+    assert_eq!(removed, json!([]), "{}", short(&removed));
+    assert!(short(&failed).contains(&format!("names the database {mine} now")), "{}", short(&failed));
+    assert_eq!(account.tables(BOUND, &mine).await, ["public.customers", "public.notes", "public.orders"]);
+    let kept = account.run(BOUND, &mine, "SELECT name FROM public.customers;").await;
+    assert_eq!(kept[0]["rows"], json!([{ "name": "mine" }]));
+
+    // What it says to do does it.
+    reconnect(panel, &user, &named, &address).await;
+    let (removed, failed) = account.remove(FREE).await;
+    assert_eq!((&removed[0]["databaseRemoved"], &failed), (&json!(true), &json!([])), "{}", short(&removed));
+    assert!(!account.databases().await.contains(&json!(old)));
+
+    // As the tour left it before it knew : a database it made, and its tables in the one of the person. They are told
+    // by the comments the tour gives them.
+    let (status, added) = account.tour("add-tour-data", body).await;
+    assert_eq!(status, 200, "{}", short(&added));
+    let comments = "SELECT relname::text AS name, obj_description(oid, 'pg_class') AS about FROM pg_class \
+                    WHERE relnamespace = 'public'::regnamespace AND relkind = 'r';";
+    let told = account.run(FREE, &old, comments).await;
+    let told = told[0]["rows"].as_array().cloned().unwrap_or_default();
+    assert_eq!(told.len(), 6, "{told:?}");
+    let mut script = "DROP TABLE public.customers, public.orders;".to_owned();
+    for table in &told {
+        let (name, about) = (table["name"].as_str().expect("a name"), table["about"].as_str().expect("a comment"));
+        script.push_str(&format!("\nCREATE TABLE public.{name} (id integer PRIMARY KEY);"));
+        script.push_str(&format!("\nCOMMENT ON TABLE public.{name} IS '{about}';"));
+    }
+    account.run(BOUND, &mine, &script).await;
+    reconnect(panel, &user, &address, &named).await;
+    let (removed, failed) = account.remove(FREE).await;
+    assert_eq!(failed, json!([]), "{}", short(&failed));
+    assert_eq!((&removed[0]["tables"], &removed[0]["databaseRemoved"]), (&json!(6), &json!(false)));
+    let why = removed[0]["why"].as_str().unwrap_or_default();
+    assert!(why.contains(&old) && why.contains(&mine) && !why.contains("Left alone"), "{why}");
+    assert_eq!(account.tables(BOUND, &mine).await, ["public.notes"]);
+    reconnect(panel, &user, &named, &address).await;
+    assert!(account.databases().await.contains(&json!(old)), "a database nobody looked into is not removed");
+
+    let drop = format!("DROP DATABASE {mine} WITH (FORCE);\nDROP DATABASE {old} WITH (FORCE);");
+    account.run(FREE, "postgres", &drop).await;
     installation.end().await;
 }

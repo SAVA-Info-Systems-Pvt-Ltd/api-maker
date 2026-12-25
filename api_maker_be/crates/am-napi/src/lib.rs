@@ -1,5 +1,5 @@
-//! The agent of a sandbox of JavaScript : the door of Node.js and Bun to the core of API Maker, as an addon (NAPI-RS).
-//! Node.js and Bun load the same file : both speak Node-API.
+//! The agent of a sandbox of JavaScript : the door of Node.js, Bun and Deno to the core of API Maker, as an addon (NAPI-RS).
+//! All three load the same file : they speak Node-API.
 //!
 //! The runner (`runner.js`) loads this addon when its image has it, and hands it the pipe to its backend when it
 //! starts ([`attach`]). The addon is thin : the core is the library `libam_agent.so` next to it (crate `am-ffi`), which

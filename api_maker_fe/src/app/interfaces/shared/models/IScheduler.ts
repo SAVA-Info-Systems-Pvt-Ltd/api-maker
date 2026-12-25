@@ -12,7 +12,7 @@ export interface IScheduler extends IModelBase {
     schedulerCode: string; // monaco editor code will be in this.
     /** The language of the code (`typescript`, `javascript`) : TypeScript when absent. */
     codeLanguage?: string;
-    /** The runtime which runs the code (`node`, `bun`) : the one of the settings of the sandboxes when absent. */
+    /** The runtime which runs the code (`node`, `bun`, `deno`) : the one of the settings of the sandboxes when absent. */
     codeRuntime?: string;
     schedulerCodeJS: string; // JS code transpiled from TS
     schedulerCodeMap: string;

@@ -24,6 +24,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PROJECT = process.env.AM_TEST_LIBRARY_PROJECT
 const skip = !(PROJECT && process.env.AM_ENGINE_LIBRARY) && 'AM_TEST_LIBRARY_PROJECT and AM_ENGINE_LIBRARY name no project and library'
 
+const noDeno = spawnSync('deno', ['--version']).status !== 0 && 'Deno is not on this machine'
+
 const made = []
 after(() => {
     for (const folder of made) rmSync(folder, { recursive: true, force: true })
@@ -203,6 +205,26 @@ test('an app whose work is done ends, its engine with it', { skip, timeout: 3000
     assert.equal(ran.status, 0, ran.stderr)
     assert.match(ran.stdout, /answered 200/)
     assert.ok(Date.now() - began < 60000, 'it ended by itself')
+})
+
+test('an app on Deno has the engine in its process too, with three permissions', { skip: skip || noDeno, timeout: 300000 }, () => {
+    const script = `
+        import { createG } from './src/g-node.js'
+        import { createClient } from './src/index.js'
+        import { engineOf } from './src/library.js'
+        const project = ${JSON.stringify(path.resolve(PROJECT))}
+        const { keys } = await engineOf(project).describe()
+        const supabase = createClient('http://127.0.0.1:54321', keys.service_role, { apiMaker: { project } })
+        const { status } = await supabase.from('notes').select('id').limit(1)
+        const g = createG({ project, engine: 'local' })
+        const rows = await g.sys.db.gen.getAllGen({ instance: 'supabase', database: 'postgres', collection: 'public.notes' })
+        console.log('answered', status, Array.isArray(rows), 'on Deno', Deno.version.deno)
+    `
+    const permissions = ['--no-prompt', '--allow-ffi', '--allow-read', '--allow-env']
+    // The script comes on its standard input : its imports are read from the folder it runs in, the one of the client.
+    const ran = spawnSync('deno', ['run', ...permissions, '-'], { input: script, cwd: path.join(HERE, '..'), encoding: 'utf8', timeout: 120000, env: process.env })
+    assert.equal(ran.status, 0, ran.stderr)
+    assert.match(ran.stdout, /answered 200 true on Deno 2\./)
 })
 
 test('an app ended by a signal it does not listen to closes its engine first', { skip, timeout: 300000 }, async () => {

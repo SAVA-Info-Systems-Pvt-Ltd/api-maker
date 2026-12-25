@@ -273,6 +273,8 @@ export interface ITourDataPlan {
     problem?: string | null;
     /** A database of the name the tour makes is there already. */
     taken?: boolean;
+    /** The database the connection string names, when every call works in that one : tour data goes nowhere else. */
+    connectsTo?: string | null;
     /** The databases the server has, for a person who may not make one. */
     databases?: string[] | null;
 }

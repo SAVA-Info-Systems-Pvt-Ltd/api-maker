@@ -49,7 +49,7 @@ which pass alone. Stages run one after the other, in the order given.
 
 | Step | What it proves |
 | --- | --- |
-| `native-languages` | Node.js and Bun list their releases and install here, and code runs on them (`~/.cache/am-test-all/native-languages`) |
+| `native-languages` | Node.js, Bun and Deno list their releases and install here, and code runs on them (`~/.cache/am-test-all/native-languages`) |
 | `postgres-tls` | A PostgreSQL which takes TLS, with a self-signed certificate : `require` refuses it, `no-verify` goes over TLS, `disable` does not, a wrong password is said so |
 | `measures` | The measurements kept as ignored tests, for the numbers in their logs |
 | `writers` | `tools/js/compile_types.sh`, `copy_editor_types.sh`, `bundle_local_client.sh` write the same bytes : fails, and leaves them written, when a generated file was stale |
@@ -63,6 +63,8 @@ which pass alone. Stages run one after the other, in the order given.
 - Port 48246 free : stop the server of development first (`scripts/dev/rust.sh stop`).
 - For `live`, `GITHUB_TOKEN` when a step runs twice within an hour : without it GitHub answers 60 requests an hour from one
   address.
+- Deno, for the Edge Functions which run as processes : the one of the `PATH`, else one an engine of API Maker downloaded on
+  this machine. Without it they are tried in Docker only.
 
 `AM_TEST_ALL_FOLDER` names another folder of a run.
 

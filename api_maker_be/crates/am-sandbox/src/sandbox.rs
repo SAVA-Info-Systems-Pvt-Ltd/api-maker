@@ -262,6 +262,17 @@ impl Sandbox {
         *self.runner_pid.lock()
     }
 
+    /// How the server reaches what listens in this sandbox : through its agent, with its token.
+    #[must_use]
+    pub fn through_agent(&self) -> crate::through::ThroughAgent {
+        crate::through::ThroughAgent {
+            socket: self.socket.clone(),
+            address: self.address,
+            port: self.port,
+            token: self.token.clone(),
+        }
+    }
+
     /// The number of a runner which was just opened in this sandbox, in the order they are numbered : 1 for the first.
     pub(crate) fn number_runner(&self) -> usize {
         self.numbered.fetch_add(1, Ordering::AcqRel) + 1
@@ -462,6 +473,7 @@ mod tests {
             port: None,
             patience: Duration::from_secs(1),
             token: String::new(),
+            limits: crate::house::Limits::default(),
         };
         Sandbox::start(&host, &start).await.expect("a sandbox")
     }

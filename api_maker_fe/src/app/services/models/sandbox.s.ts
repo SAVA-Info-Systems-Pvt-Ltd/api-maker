@@ -44,8 +44,7 @@ export class SandboxS {
         }).toPromise();
     }
 
-    /** The sandboxes of a family made anew on every server, and its image built. */
-    /** Makes the sandboxes of a runtime of a family anew (the runtime the family runs on by default when none is named). */
+    /** Makes the sandboxes of a runtime of a family anew on every server, and its image (the runtime the family runs on by default when none is named). */
     rebuild(family: ESandboxFamily, runtime?: string) {
         return this.http.post<IAPIResponse<{ family: string; image: string }>>(`${this.base()}/rebuild`, runtime ? { family, runtime } : { family }).toPromise();
     }

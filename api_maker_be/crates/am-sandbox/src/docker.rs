@@ -533,6 +533,12 @@ impl Docker {
             .collect();
         Ok(names)
     }
+
+    /// Removes a volume : `false` when there is none of that name, something uses it, or the engine did not answer.
+    pub async fn remove_volume(&self, name: &str) -> bool {
+        let path = format!("/volumes/{}", escaped(name));
+        self.ask(Method::DELETE, &path, None).await.is_ok_and(|(status, _)| status == 204)
+    }
 }
 
 /// One request on one connection.
@@ -978,6 +984,10 @@ impl DockerHost {
     /// The core an image of an environment is built with : the library the runner of its runtime loads, when there
     /// is one for the machine of the containers, with the core next to it when that library is a door to it.
     async fn core_of(&self, environment: &Environment) -> Option<ImageCore<'_>> {
+        // A sandbox which houses programs of the backend has no runner to load one.
+        if environment.house.is_some() {
+            return None;
+        }
         let kind = environment.runtime.core()?;
         let library = self.core(kind).await?;
         // A door without the core opens on nothing : the runner has no agent, as when the library is missing.
@@ -1124,7 +1134,7 @@ impl Host for DockerHost {
                 "Image": &start.image,
                 "Env": env,
                 "ExposedPorts": exposed,
-                "HostConfig": host_config(binds, bindings),
+                "HostConfig": host_config(binds, bindings, start.limits),
             };
             let id = match docker.run(&start.name, &config).await {
                 // Something took the port since it was found free.
@@ -1225,6 +1235,10 @@ impl Host for DockerHost {
             }
             removed
         })
+    }
+
+    fn remove_volume<'a>(&'a self, name: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(self.docker.remove_volume(name))
     }
 
     fn core_kind<'a>(&'a self, environment: &'a Environment) -> BoxFuture<'a, Option<CoreKind>> {
@@ -1364,15 +1378,20 @@ const MOST_PROCESSES: i64 = 4096;
 /// only the capabilities a runner needs to work as root in its own folders and to stop its own processes.
 ///
 /// `no-new-privileges` keeps a program from gaining rights through the set-user-id bit, and Docker's default seccomp
-/// profile stays on.
-fn host_config(binds: Vec<String>, bindings: Document) -> Document {
+/// profile stays on. `limits` : the most memory (without more of it as swap) and the most processors it may take.
+fn host_config(binds: Vec<String>, bindings: Document, limits: crate::house::Limits) -> Document {
+    let memory = limits.memory.and_then(|memory| i64::try_from(memory).ok()).unwrap_or(0);
+    #[expect(clippy::cast_possible_truncation, reason = "a few processors, in billionths")]
+    let processors = limits.processors.filter(|count| *count > 0.0).map_or(0, |count| (count * 1e9).round() as i64);
     doc! {
         "Privileged": false,
         "CapDrop": ["ALL"],
         "CapAdd": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL"],
         "SecurityOpt": ["no-new-privileges"],
         "PidsLimit": MOST_PROCESSES,
-        "Memory": 0,
+        "Memory": memory,
+        "MemorySwap": memory,
+        "NanoCpus": processors,
         "Binds": binds,
         "PortBindings": bindings,
         "ExtraHosts": ["host.docker.internal:host-gateway"],
@@ -1455,7 +1474,7 @@ mod tests {
 
     #[test]
     fn a_sandbox_is_not_privileged_and_keeps_few_capabilities() {
-        let config = host_config(vec!["/a:/b".to_owned()], Document::new());
+        let config = host_config(vec!["/a:/b".to_owned()], Document::new(), crate::house::Limits::default());
         assert_eq!(config.get_bool("Privileged").ok(), Some(false));
         assert_eq!(config.get_array("CapDrop").ok().map(Vec::len), Some(1));
         let capabilities = config.get_array("CapAdd").expect("capabilities");
@@ -1463,6 +1482,13 @@ mod tests {
             assert!(!capabilities.contains(&Bson::String(reaches_the_machine.to_owned())), "{reaches_the_machine}");
         }
         assert_eq!(config.get_i64("PidsLimit").ok(), Some(MOST_PROCESSES));
+        assert_eq!((config.get_i64("Memory").ok(), config.get_i64("NanoCpus").ok()), (Some(0), Some(0)), "no limit");
+        // The limits of a house : memory without more of it as swap, processors in billionths.
+        let limits = crate::house::Limits { memory: Some(512 << 20), processors: Some(1.5) };
+        let limited = host_config(Vec::new(), Document::new(), limits);
+        assert_eq!(limited.get_i64("Memory").ok(), Some(512 << 20));
+        assert_eq!(limited.get_i64("MemorySwap").ok(), Some(512 << 20));
+        assert_eq!(limited.get_i64("NanoCpus").ok(), Some(1_500_000_000));
         assert!(config.get_array("SecurityOpt").is_ok_and(|said| !said.is_empty()));
     }
 

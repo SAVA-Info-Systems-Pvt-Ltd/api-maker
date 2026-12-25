@@ -3,7 +3,7 @@
 //! sandbox finds there what it shares with the server : the packages installed in the folder of the server, and the
 //! uploads.
 //!
-//! A test does nothing on a machine without the runtimes it runs (`node`, `bun`).
+//! A test does nothing on a machine without the runtimes it runs (`node`, `bun`, `deno`).
 //!
 //! Each test moves this process into a folder of its own first, which holds what the folder of API Maker holds when it
 //! runs from its sources : the manifest of cargo of a workspace. A test runs in the folder of this crate otherwise, and
@@ -145,10 +145,11 @@ async fn the_code_of_a_sandbox_of_this_machine_finds_the_packages_of_the_server_
     write(&uploads.join("note.txt"), "noted");
     let binds = vec![format!("{}:{}/uploads", uploads.display(), am_sandbox::agent::WORK)];
     let (sandboxes, host) = local_sandboxes(&moved.root, binds);
-    let javascript = "module.exports = async g => { const fs = require('fs'); fs.writeFileSync(`uploads/from-${typeof Bun === 'undefined' ? 'node' : 'bun'}.txt`, 'written'); return [require('shared-package'), fs.readFileSync('uploads/note.txt', 'utf8')]; };";
+    let javascript = "module.exports = async g => { const fs = require('fs'); fs.writeFileSync(`uploads/from-${typeof Bun !== 'undefined' ? 'bun' : typeof Deno !== 'undefined' ? 'deno' : 'node'}.txt`, 'written'); return [require('shared-package'), fs.readFileSync('uploads/note.txt', 'utf8')]; };";
     let codes = [
         (Arc::new(am_sandbox::Node) as Arc<dyn Runtime>, javascript, bson!(["shared", "noted"])),
         (Arc::new(am_sandbox::Bun), javascript, bson!(["shared", "noted"])),
+        (Arc::new(am_sandbox::Deno), javascript, bson!(["shared", "noted"])),
     ];
     let mut written = Vec::new();
     for (runtime, code, expected) in codes {

@@ -104,10 +104,10 @@ async fn every_language_has_checked_builds_for_every_platform() {
 
 /// A piece of code which answers what runs it, for each language.
 fn code_of(id: &str) -> &'static str {
-    if id == "bun" {
-        "module.exports = async g => Bun.version;"
-    } else {
-        "module.exports = async g => process.version;"
+    match id {
+        "bun" => "module.exports = async g => Bun.version;",
+        "deno" => "module.exports = async g => Deno.version.deno;",
+        _ => "module.exports = async g => process.version;",
     }
 }
 
@@ -164,7 +164,13 @@ async fn the_native_code_of_every_language_runs_on_a_version_installed_from_its_
         };
         let started = std::time::Instant::now();
         let ran = native
-            .run_with(id, &[], Some(&toolchain), &job, Arc::new(NoCalls), None)
+            .run_with(
+                id,
+                am_sandbox::native::Kit { toolchain: Some(&toolchain), ..Default::default() },
+                &job,
+                Arc::new(NoCalls),
+                None,
+            )
             .await
             .unwrap_or_else(|error| panic!("the code of {id} did not run on {} : {error}", toolchain.label));
         let errors = ran.res.get_array("errors").cloned().unwrap_or_default();

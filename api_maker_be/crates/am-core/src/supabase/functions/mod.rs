@@ -1,5 +1,5 @@
-//! Edge Functions : `/functions/v1/<name>`, answered as Supabase's gateway answers, the function run by Deno ([`worker`],
-//! [`deno`]).
+//! Edge Functions : `/functions/v1/<name>`, answered as Supabase's gateway answers, the function run by Deno ([`worker`]),
+//! in a sandbox of the project or as a process of this machine ([`home`], [`deno`]).
 //!
 //! What the gateway does, before the function (recorded against Supabase CLI 3.6) :
 //! - A CORS preflight is answered there, as for every endpoint (`super::gateway_preflight`) ; another `OPTIONS` goes
@@ -18,6 +18,9 @@
 //! a WebSocket ([`socket`]).
 
 pub mod deno;
+pub mod files;
+pub mod home;
+pub mod process;
 pub mod settings;
 pub mod worker;
 
@@ -54,10 +57,10 @@ pub async fn handle(context: &Context, asked: &Asked, now: i64) -> Answer {
         };
         match forward(context, &at, asked).await {
             Ok(answer) => return answer,
-            Err(Failed::NotThere) if !last => {}
+            Err(Failed::NotThere) if !last => context.functions.ends(&name, &at).await,
             Err(Failed::TooLong(patience)) => {
                 tracing::warn!(function = %name, "functions : no answer within {} s", patience.as_secs());
-                if !is_alive(context, &at).await {
+                if !is_alive(&at).await {
                     tracing::warn!(function = %name, "functions : it does not give way any more : it is ended");
                     context.functions.kill(&name, &at).await;
                 }
@@ -66,6 +69,10 @@ pub async fn handle(context: &Context, asked: &Asked, now: i64) -> Answer {
             }
             Err(failed) => {
                 tracing::warn!(?failed, function = %name, "functions : the call failed");
+                if matches!(failed, Failed::NotThere) {
+                    // It runs and listens no more : the next call starts it.
+                    context.functions.kill(&name, &at).await;
+                }
                 break;
             }
         }
@@ -104,24 +111,27 @@ pub async fn ready(context: &Context, name: &str) -> Result<(), String> {
     context.functions.place(context, name, &code).await.map(|_| ())
 }
 
-/// Fetches what the functions of a project need, one after the other : Deno, then the packages of each. Said in the log
-/// of the engine, where a function which can not be loaded is seen before somebody calls it.
+/// Fetches what the functions of a project need, one after the other : their sandbox or Deno, then the packages of each.
+/// Said in the log of the engine, where a function which can not be loaded is seen before somebody calls it.
 pub async fn fetch(context: &Context) {
     let names = names(context);
     if names.is_empty() {
         return;
     }
-    if let Err(why) = deno::program(&context.folder).await {
-        tracing::warn!("functions : {why}");
-        return;
-    }
+    let home = match context.functions.prepare(context).await {
+        Ok(home) => home,
+        Err(why) => {
+            tracing::warn!("functions : {why}");
+            return;
+        }
+    };
     for name in &names {
         let Some(code) = code_of(context, name) else { continue };
         if let Err(why) = context.functions.fetch(context, name, &code).await {
             tracing::warn!(function = %name, "functions : it can not be loaded : {why}");
         }
     }
-    tracing::info!("✅ Edge Functions of the project : {}", names.join(", "));
+    tracing::info!("✅ Edge Functions of the project, {home} : {}", names.join(", "));
 }
 
 fn not_found() -> Reply {
@@ -286,7 +296,11 @@ pub fn secrets(context: &Context) -> Vec<crate::env_secrets::EnvSecret> {
     let engine =
         |name: &str, value: String| EnvSecret { name: name.to_owned(), value, source: source::ENGINE.to_owned() };
     let mut values: Vec<EnvSecret> = vec![
-        engine("SUPABASE_URL", format!("http://127.0.0.1:{}", context.project.port)),
+        // Where the engine listens : one in the process of an app took a port itself.
+        engine(
+            "SUPABASE_URL",
+            format!("http://127.0.0.1:{}", context.functions.homes.port().unwrap_or(context.project.port)),
+        ),
         engine("SUPABASE_ANON_KEY", keys.anon_key.clone()),
         engine("SUPABASE_SERVICE_ROLE_KEY", keys.service_role_key.clone()),
         engine("SUPABASE_DB_URL", context.db_url.clone()),
@@ -452,7 +466,7 @@ fn headers_of(headers: &hyper::HeaderMap) -> Vec<(String, String)> {
 async fn forward(context: &Context, at: &Place, asked: &Asked) -> Result<Answer, Failed> {
     let patience = super::auth::seconds_of(context.project.text("edge_runtime.timeout"), PATIENCE).max(1);
     let patience = Duration::from_secs(patience.unsigned_abs());
-    let answered = tokio::time::timeout(patience, context.functions.client().request(sent(at, asked)?)).await;
+    let answered = tokio::time::timeout(patience, at.client().request(sent(at, asked)?)).await;
     let answer = answered
         .map_err(|_| Failed::TooLong(patience))?
         .map_err(|error| if error.is_connect() { Failed::NotThere } else { Failed::Broken(why_of(&error)) })?;
@@ -476,14 +490,14 @@ fn why_of(error: &dyn std::error::Error) -> String {
 }
 
 /// Whether a function still gives way to another request : a loop without an end does not.
-async fn is_alive(context: &Context, at: &Place) -> bool {
+async fn is_alive(at: &Place) -> bool {
     let request = hyper::Request::builder()
         .uri(format!("http://127.0.0.1:{}/", at.port))
         .header("x-am-function-token", &at.token)
         .header("x-am-alive", "?")
         .body(Full::new(Bytes::new()));
     let Ok(request) = request else { return false };
-    let answered = tokio::time::timeout(ALIVE_WITHIN, context.functions.client().request(request)).await;
+    let answered = tokio::time::timeout(ALIVE_WITHIN, at.client().request(request)).await;
     answered.is_ok_and(|answer| answer.is_ok())
 }
 
@@ -518,7 +532,7 @@ pub async fn socket(context: &Context, asked: &Asked, now: i64) -> Result<Socket
     headers.insert("host", hyper::header::HeaderValue::from_static("127.0.0.1"));
     headers.insert("connection", hyper::header::HeaderValue::from_static("Upgrade"));
     headers.insert("upgrade", hyper::header::HeaderValue::from_static("websocket"));
-    let stream = tokio::net::TcpStream::connect(("127.0.0.1", at.port)).await.map_err(|why| broken(why.to_string()))?;
+    let stream = at.connect().await.map_err(|why| broken(why.to_string()))?;
     let (mut sender, connection) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
         .await
         .map_err(|why| broken(why.to_string()))?;
@@ -554,4 +568,4 @@ pub fn listed(context: &Context) -> Value {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

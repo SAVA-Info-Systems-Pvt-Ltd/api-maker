@@ -1,5 +1,5 @@
 //! The calls of `g.sys` the code of every runtime makes, answered by the server ([`super::Sys`]) on a real
-//! installation : the code of a custom API in TypeScript (Node.js and Bun) reads values of its secret (one path, a list of paths, another secret), keeps a key in the cache, reads it back and
+//! installation : the code of a custom API in TypeScript (Node.js, Bun and Deno) reads values of its secret (one path, a list of paths, another secret), keeps a key in the cache, reads it back and
 //! removes it, hashes a text, encrypts an object and a text and decrypts them (with the keys of the secret, and with
 //! an algorithm and a secret it names), and works with the rows of a table of MongoDB through its generated APIs
 //! (`g.sys.db.gen`) : saves several rows, counts them, finds some by a query in an order, reads one by its id, changes
@@ -107,6 +107,7 @@ async fn reach(runtime: &Arc<dyn Runtime>, account: &str) -> Option<Reached> {
         port: None,
         patience: Duration::from_secs(120),
         token: uuid::Uuid::new_v4().simple().to_string(),
+        limits: am_sandbox::house::Limits::default(),
     };
     let sandbox = Sandbox::start(&host, &start).await.expect("a sandbox");
     let link = sandbox.link(runtime.as_ref(), PATIENCE, None).await.expect("a runner");
@@ -169,7 +170,7 @@ async fn installation(name: &str) -> Option<Installation> {
 /// The code of the custom API in a runtime : `DB` is the database of its rows, `KEY` the key it keeps in the cache.
 fn code_of(language: &str, database: &str, key: &str) -> String {
     let code = match language {
-        "node" | "bun" => {
+        "node" | "bun" | "deno" => {
             r"module.exports = async function main(g) {
     const s = g.sys.system, c = g.sys.cache, db = g.sys.db;
     const at = { instance: 'db', database: 'DB', collection: 'items' };
@@ -320,4 +321,5 @@ macro_rules! in_every_language {
 in_every_language!(
     the_calls_of_typescript_on_node_are_answered_by_the_server => "node",
     the_calls_of_typescript_on_bun_are_answered_by_the_server => "bun",
+    the_calls_of_typescript_on_deno_are_answered_by_the_server => "deno",
 );

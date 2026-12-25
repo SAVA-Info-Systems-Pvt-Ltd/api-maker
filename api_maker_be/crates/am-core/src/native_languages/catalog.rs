@@ -1,6 +1,6 @@
 //! The languages the native code of the accounts runs with, and the systems and processors their builds are for.
 //!
-//! A language is a runtime of API Maker (`node`, `bun`) : the program its runner is started with, the oldest version
+//! A language is a runtime of API Maker (`node`, `bun`, `deno`) : the program its runner is started with, the oldest version
 //! API Maker runs code on, who publishes its builds, and where the programs of a build are once it is unpacked
 //! ([`Layout`]).
 
@@ -145,7 +145,7 @@ pub struct Language {
 }
 
 /// Every language, in the order the Sandbox Settings list their families.
-pub const LANGUAGES: [Language; 2] = [
+pub const LANGUAGES: [Language; 3] = [
     Language {
         id: "node",
         name: "Node.js",
@@ -169,6 +169,18 @@ pub const LANGUAGES: [Language; 2] = [
         from: "github.com/oven-sh/bun",
         homepage: "https://bun.sh",
         packages: "bun add installs the packages of the Sandbox Settings with this Bun",
+    },
+    Language {
+        id: "deno",
+        name: "Deno",
+        family: Family::JavaScript,
+        what: "runtime",
+        program: "deno",
+        oldest: "2.6.8",
+        recommended: "2.9",
+        from: "github.com/denoland/deno",
+        homepage: "https://deno.com",
+        packages: "deno install installs the packages of the Sandbox Settings with this Deno, of npm and of JSR",
     },
 ];
 
@@ -194,6 +206,7 @@ pub fn layout(id: &str, platform: Platform) -> Layout {
     match id {
         "node" if platform.is_windows() => plain("", "node.exe".to_owned()),
         "node" => plain("bin", "bin/node".to_owned()),
+        "deno" => plain("", platform.exe("deno")),
         _ => plain("", platform.exe("bun")),
     }
 }
@@ -216,7 +229,7 @@ mod tests {
             assert!(super::super::version::is_valid(language.oldest) || language.oldest.contains('.'));
             assert_eq!(get(language.id), Some(&language));
         }
-        assert_eq!(get("deno"), None);
+        assert_eq!(get("tinygo"), None);
     }
 
     #[test]
@@ -239,5 +252,9 @@ mod tests {
         assert_eq!(layout("node", windows).exe, "node.exe");
         assert_eq!(layout("bun", mac).exe, "bun");
         assert_eq!(layout("bun", windows).exe, "bun.exe");
+        assert_eq!(
+            (layout("deno", linux).exe, layout("deno", windows).exe),
+            ("deno".to_owned(), "deno.exe".to_owned())
+        );
     }
 }

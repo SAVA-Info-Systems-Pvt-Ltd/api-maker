@@ -3,7 +3,7 @@
 //!
 //! - by the generated APIs (`/api/gen`) : a row saved, read by its id, changed by its id, found by a query, removed ;
 //! - by the APIs of a schema (`/api/schema`) : the same, the schema made of the table as the panel makes it ;
-//! - by the code of custom APIs (TypeScript on Node.js and on Bun) : the same calls through `g.sys.db`, in the
+//! - by the code of custom APIs (TypeScript on Node.js, on Bun and on Deno) : the same calls through `g.sys.db`, in the
 //!   sandboxes of the account, and on the runners of the machine of the server (`runOnNativeProcess`) for the runtimes
 //!   this machine has ; what the code is answered is what it answers with, and that is what the APIs of the schema
 //!   answer ;
@@ -23,8 +23,8 @@
 //! MongoDB is the one of the installation (`AM_TEST_MONGODB`), in a database of its own. The servers are expected to
 //! be recent : MySQL 9, MariaDB 11.7, PostgreSQL with pgvector (their vectors).
 //!
-//! The runtimes : `AM_TEST_DATA_TYPES_LANGUAGES=node` tries only those (both otherwise) ; the runners of this machine
-//! are tried for the ones it has (`node`, `bun`). When the agent libraries are
+//! The runtimes : `AM_TEST_DATA_TYPES_LANGUAGES=node` tries only those (all of them otherwise) ; the runners of this machine
+//! are tried for the ones it has (`node`, `bun`, `deno`). When the agent libraries are
 //! given (`AM_SANDBOX_CORE` for the sandboxes, `AM_NATIVE_CORE` for this machine, built from these very sources),
 //! the test also checks that the agents answered the calls of the code, not the server.
 
@@ -236,7 +236,7 @@ fn kinds(mongodb: &str) -> Vec<Tried> {
 /// finds it by a query and removes it, and answers with what it read (`{ got, updated, found }`).
 fn code_of(language: &str) -> &'static str {
     match language {
-        "node" | "bun" => {
+        "node" | "bun" | "deno" => {
             "async function main(g) {\n    const b = g.req.body;\n    await g.sys.db.saveSingleOrMultiple(b.save);\n    const got = await g.sys.db.getById(b.get);\n    const updated = await g.sys.db.updateById(b.update);\n    const found = await g.sys.db.query(b.query);\n    await g.sys.db.removeById(b.remove);\n    return { got, updated, found };\n}\nmodule.exports = main;\n"
         }
         other => panic!("no code in {other}"),
@@ -248,6 +248,7 @@ fn language_of(runtime: &str) -> (&'static str, Option<&'static str>) {
     match runtime {
         "node" => ("typescript", Some("node")),
         "bun" => ("typescript", Some("bun")),
+        "deno" => ("typescript", Some("deno")),
         other => panic!("no language for {other}"),
     }
 }
@@ -257,6 +258,7 @@ fn on_this_machine(runtime: &str) -> bool {
     let (program, version) = match runtime {
         "node" => ("node", "--version"),
         "bun" => ("bun", "--version"),
+        "deno" => ("deno", "--version"),
         _ => return false,
     };
     std::process::Command::new(program).arg(version).output().is_ok_and(|output| output.status.success())
@@ -504,7 +506,7 @@ async fn every_complex_type_goes_through_the_apis_and_the_code_of_every_runtime(
 
     // The code of custom APIs on every runtime, in the sandboxes of the account and on this machine.
     let languages: Vec<String> = std::env::var("AM_TEST_DATA_TYPES_LANGUAGES").map_or_else(
-        |_| ["node", "bun"].map(str::to_owned).to_vec(),
+        |_| ["node", "bun", "deno"].map(str::to_owned).to_vec(),
         |said| said.split(',').map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned).collect(),
     );
     let agents_in_sandboxes = std::env::var_os("AM_SANDBOX_CORE").is_some();

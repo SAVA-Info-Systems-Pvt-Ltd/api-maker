@@ -1,8 +1,15 @@
 //! The gateway of the functions as Supabase's answers (recorded against Supabase CLI 3.6), where functions are found,
 //! what they read from their environment, and functions run by Deno : those tests need one (`AM_DENO_PATH`, or the
 //! engine's own already downloaded), else they do nothing. They download nothing.
+//!
+//! The functions which run do so three times ([`wherever_they_run`]) : as processes of this machine, in a sandbox which is
+//! one of this machine too, and in one of Docker, when `AM_TEST_SANDBOX_DOCKER` says that it is there (its image is built,
+//! nothing of it stays).
+
+use std::sync::Arc;
 
 use super::*;
+use crate::app::App;
 
 /// A project with functions where Supabase keeps them, and one the importer wrote.
 fn project() -> (tempfile::TempDir, Context) {
@@ -221,6 +228,20 @@ fn functions_read_supabase_names_and_their_secrets_only() {
     assert!(value("HOME").is_none());
 }
 
+/// An engine in the process of an app listens on a port it took itself, not on the one of the project : its functions
+/// find their project there.
+#[tokio::test]
+async fn a_function_finds_its_project_where_the_engine_listens() {
+    let (_app, context) = project();
+    let url = || environment(&context).into_iter().find(|(name, _)| name == "SUPABASE_URL").map(|(_, value)| value);
+    assert_eq!(url().as_deref(), Some("http://127.0.0.1:54999"));
+    let Some((app, _root)) = crate::testing::app_on_store_with("functions_port", &[("am__port", "40123")]).await else {
+        return;
+    };
+    context.functions.homes.attach(&app);
+    assert_eq!(url().as_deref(), Some("http://127.0.0.1:40123"));
+}
+
 #[test]
 fn a_function_is_told_where_the_caller_found_it() {
     let told = |headers: &[(&str, &str)]| {
@@ -253,7 +274,7 @@ const OWN_FILE: (&str, &str) =
 
 #[test]
 fn a_function_reads_its_own_env_file_over_the_shared_values() {
-    let project = Functioning::new(SHARED, &[OWN_FILE]);
+    let project = Functioning::made(SHARED, &[OWN_FILE]);
     let of = |function: &str, variable: &str| {
         let values = environment_for(&project.context, function);
         values.iter().find(|(name, _)| name == variable).map(|(_, value)| value.clone())
@@ -277,17 +298,16 @@ fn a_function_reads_its_own_env_file_over_the_shared_values() {
     assert_eq!(of("pay", "STRIPE_KEY").as_deref(), Some("sk_test_2"));
 }
 
-#[tokio::test]
-async fn a_function_runs_with_its_own_variables() {
-    if !has_deno().await {
+async fn a_function_runs_with_its_own_variables(way: Way) {
+    if !way.is_there().await {
         return;
     }
     let read =
         "Deno.serve(() => new Response(`${Deno.env.get('STRIPE_KEY') ?? 'none'} ${Deno.env.get('FROM_CONFIG')}`))\n";
-    let project = Functioning::new(SHARED, &[OWN_FILE, ("pay/index.ts", read), ("hello/index.ts", read)]);
+    let project = Functioning::new(way, SHARED, &[OWN_FILE, ("pay/index.ts", read), ("hello/index.ts", read)]).await;
     assert_eq!(project.ask("pay").await, (200, "sk_test_1 its own".to_owned()));
     assert_eq!(project.ask("hello").await, (200, "none shared".to_owned()));
-    project.context.functions.stop().await;
+    project.end().await;
 }
 
 /// Whether a Deno is there : a test of a whole call is skipped without it.
@@ -299,14 +319,170 @@ async fn has_deno() -> bool {
     there
 }
 
+/// Where the functions of a test run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Way {
+    /// As processes of this machine.
+    Process,
+    /// In a sandbox which is a process of this machine itself.
+    Sandbox,
+    /// In a sandbox of Docker.
+    Docker,
+}
+
+impl Way {
+    /// Whether the functions of a test can run that way here.
+    pub(crate) async fn is_there(self) -> bool {
+        match self {
+            Self::Process => has_deno().await,
+            Self::Sandbox => cfg!(unix) && has_deno().await,
+            Self::Docker => {
+                std::env::var_os("AM_TEST_SANDBOX_DOCKER").is_some()
+                    && am_sandbox::docker::Docker::local().is_there().await
+            }
+        }
+    }
+
+    /// The module its tests are in.
+    fn module(self) -> &'static str {
+        match self {
+            Self::Process => "as_processes",
+            Self::Sandbox => "in_a_sandbox_of_this_machine",
+            Self::Docker => "in_a_sandbox_of_docker",
+        }
+    }
+
+    /// Gives a project the server whose sandboxes its functions run in. `functions` : the settings the account of the
+    /// project has for them.
+    pub(crate) async fn give(self, context: &Context, functions: bson::Document) -> Option<Server> {
+        if self == Self::Process {
+            return None;
+        }
+        // Sandboxes, images and volumes of their own : a server of this machine has others.
+        let some = uuid::Uuid::new_v4().simple().to_string();
+        let port = 20_000 + u16::from_str_radix(&some[..4], 16).unwrap() % 20_000;
+        let port_text = port.to_string();
+        let mut more =
+            vec![("am__port", port_text.as_str()), ("am__sandbox__imageName__sandboxNode", "am/test-functions")];
+        if self == Self::Sandbox {
+            more.push(("AM_SANDBOX_HOST", "local"));
+        }
+        let (app, root) = crate::testing::app_on_store_with(&format!("functions_{some}"), &more).await?;
+        let id = bson::oid::ObjectId::new();
+        let server = Server { app, _root: root, id, port, is_docker: self == Self::Docker };
+        server.says(functions).await;
+        context.set_account(id);
+        context.functions.homes.attach(&server.app);
+        Some(server)
+    }
+}
+
+/// A server whose sandboxes the functions of a project run in.
+pub(crate) struct Server {
+    pub(crate) app: Arc<App>,
+    _root: tempfile::TempDir,
+    pub(crate) id: bson::oid::ObjectId,
+    pub(crate) port: u16,
+    is_docker: bool,
+}
+
+impl Server {
+    /// The account of the project says this of its functions, as if it was saved : they follow it themselves.
+    pub(crate) async fn says(&self, functions: bson::Document) {
+        let mut said = bson::doc! { "runIn": "sandbox" };
+        said.extend(functions);
+        let user = bson::doc! {
+            "_id": self.id, "name": "fns", "userType": "ADMIN", "apiPath": "fns", "active": true,
+            "settings": { "sandbox": { "edgeFunctions": said } },
+        };
+        let users = self.app.meta.database().collection::<bson::Document>(crate::app::collection::USERS);
+        users.delete_many(bson::doc! { "_id": self.id }).await.unwrap();
+        users.insert_one(&user).await.unwrap();
+        self.app.meta.cache().invalidate(crate::app::collection::USERS);
+    }
+
+    /// The names of the sandboxes of the functions now.
+    pub(crate) async fn sandboxes(&self) -> Vec<String> {
+        let shown = self.app.sandboxes.snapshot(Some(&self.id.to_hex())).await;
+        assert!(shown.iter().all(|sandbox| sandbox.environment == crate::sandbox_functions::ENVIRONMENT), "{shown:?}");
+        shown.into_iter().map(|sandbox| sandbox.name).collect()
+    }
+}
+
+/// Nothing of a test stays, also of one which failed.
+impl Drop for Server {
+    fn drop(&mut self) {
+        if !self.is_docker {
+            return;
+        }
+        let docker = |args: &[&str]| {
+            let output = std::process::Command::new("docker").args(args).output();
+            output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default()
+        };
+        let name = format!("name=AM____{}____", self.port);
+        for container in docker(&["ps", "-aq", "--filter", &name]).split_whitespace() {
+            docker(&["rm", "-f", container]);
+        }
+        docker(&["volume", "rm", "-f", &crate::sandbox_functions::volume(&self.id.to_hex())]);
+    }
+}
+
+/// The tests of functions which run, each way they can.
+macro_rules! wherever_they_run {
+    ($($test:ident)*) => {
+        wherever_they_run! { @ as_processes Process $($test)* }
+        wherever_they_run! { @ in_a_sandbox_of_this_machine Sandbox $($test)* }
+        wherever_they_run! { @ in_a_sandbox_of_docker Docker $($test)* }
+    };
+    (@ $module:ident $way:ident $($test:ident)*) => {
+        mod $module {
+            $(
+                #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+                async fn $test() {
+                    super::$test(super::Way::$way).await;
+                }
+            )*
+        }
+    };
+}
+
+wherever_they_run! {
+    a_function_runs_with_its_own_variables
+    a_function_runs_in_deno
+    every_way_to_serve_is_asked
+    an_answer_comes_as_it_is_made
+    a_function_may_be_a_web_socket
+    a_function_which_is_broken_says_why
+    what_goes_on_after_an_answer_comes_to_its_end
+    a_function_sees_its_own_secrets_and_files_alone
+    a_function_trusts_the_authority_the_engine_is_told_of
+    a_loop_without_an_end_is_ended
+    the_settings_of_a_function_are_the_ones_of_supabase
+    calls_at_once_start_a_function_once
+    a_function_ends_when_the_engine_goes
+    what_the_account_says_of_its_functions_is_followed
+    a_function_without_an_end_to_its_memory_ends_alone
+    the_models_of_a_server_are_asked_as_on_supabase
+    the_embeddings_of_supabase_are_the_same
+    private_packages_come_from_their_registry
+}
+
 /// A project with functions of the test : `(path below supabase/functions, text)`, and settings of Supabase.
-struct Functioning {
-    app: tempfile::TempDir,
-    context: Context,
+pub(crate) struct Functioning {
+    pub(crate) app: tempfile::TempDir,
+    pub(crate) context: Context,
+    pub(crate) server: Option<Server>,
 }
 
 impl Functioning {
-    fn new(settings: &str, files: &[(&str, &str)]) -> Self {
+    pub(crate) async fn new(way: Way, settings: &str, files: &[(&str, &str)]) -> Self {
+        let mut made = Self::made(settings, files);
+        made.server = way.give(&made.context, bson::Document::new()).await;
+        made
+    }
+
+    /// Without a server.
+    pub(crate) fn made(settings: &str, files: &[(&str, &str)]) -> Self {
         // Not where temporary files are : a function may read those.
         let program = std::env::current_exe().unwrap();
         let app = tempfile::tempdir_in(program.parent().unwrap()).unwrap();
@@ -324,24 +500,32 @@ impl Functioning {
             write(app.path(), path, text);
         }
         let context = Context::of_folder(&std::fs::canonicalize(&own).unwrap(), &|_| None).unwrap();
-        Self { app, context }
+        Self { app, context, server: None }
     }
 
-    fn write(&self, path: &str, text: &str) {
+    /// The end of the test : its functions end, and so does their sandbox.
+    pub(crate) async fn end(self) {
+        self.context.functions.stop().await;
+        if let Some(server) = &self.server {
+            server.app.sandboxes.shutdown().await;
+        }
+    }
+
+    pub(crate) fn write(&self, path: &str, text: &str) {
         // The time of a file is told in milliseconds.
         std::thread::sleep(Duration::from_millis(20));
         write(self.app.path(), path, text);
     }
 
     /// Asks a function with the key of the project : the status, and the text of the answer.
-    async fn ask(&self, path: &str) -> (u16, String) {
+    pub(crate) async fn ask(&self, path: &str) -> (u16, String) {
         let key = self.context.keys.publishable[0].clone();
         let asked = asked("GET", &format!("/functions/v1/{path}"), &[("host", "api.test:54321"), ("apikey", &key)]);
         let reply = handle(&self.context, &asked, 0).await;
         (reply.status, String::from_utf8_lossy(&reply.body).into_owned())
     }
 
-    fn lines(&self, name: &str) -> Vec<String> {
+    pub(crate) fn lines(&self, name: &str) -> Vec<String> {
         let lines = self.context.functions.lines(Some(name));
         lines.iter().filter_map(|line| line["text"].as_str().map(str::to_owned)).collect()
     }
@@ -364,12 +548,12 @@ fn write(app: &Path, path: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-#[tokio::test]
-async fn a_function_runs_in_deno() {
-    if !has_deno().await {
+async fn a_function_runs_in_deno(way: Way) {
+    if !way.is_there().await {
         return;
     }
     let (app, context) = project();
+    let server = way.give(&context, bson::Document::new()).await;
     let mut call =
         asked("POST", "/functions/v1/hello/a/b?name=Deno", &[("host", "example.test:54321"), ("apikey", "anything")]);
     call.body = Bytes::from_static(b"raw body");
@@ -378,8 +562,20 @@ async fn a_function_runs_in_deno() {
     assert_eq!(header(&reply, "x-made-by"), Some("hello"));
     assert_eq!(
         body(&reply),
-        json!({ "greeting": "Hello Deno!", "path": "/hello/a/b", "body": "raw body", "secret": "from-env-file", "home": null })
+        json!({
+            "greeting": "Hello Deno!", "path": "/hello/a/b", "body": "raw body", "secret": "from-env-file",
+            // The folder of the person who runs the engine is not told ; the one of a sandbox is the sandbox's.
+            "home": if way == Way::Process { Value::Null } else { body(&reply)["home"].clone() },
+        })
     );
+    let homes = context.functions.homes.describe(&context).await;
+    match &server {
+        Some(server) => {
+            assert_eq!((&homes["in"], &homes["why"]), (&json!("sandbox"), &Value::Null), "{homes}");
+            assert_eq!(server.sandboxes().await, [homes["sandbox"]["name"].as_str().unwrap_or_default()]);
+        }
+        None => assert_eq!((&homes["in"], &homes["sandbox"]), (&json!("process"), &Value::Null), "{homes}"),
+    }
     // The status of the function is kept.
     let teapot = handle(&context, &asked("GET", "/functions/v1/hello?fail", &[]), 0).await;
     assert_eq!(teapot.status, 418);
@@ -402,14 +598,16 @@ async fn a_function_runs_in_deno() {
     assert_eq!(context.functions.state("imported"), (false, None), "nobody called it");
     context.functions.stop().await;
     assert_eq!(context.functions.state("guarded"), (false, None));
+    if let Some(server) = &server {
+        server.app.sandboxes.shutdown().await;
+    }
 }
 
-#[tokio::test]
-async fn every_way_to_serve_is_asked() {
-    if !has_deno().await {
+async fn every_way_to_serve_is_asked(way: Way) {
+    if !way.is_there().await {
         return;
     }
-    let project = Functioning::new(
+    let project = Functioning::new(way,
         "",
         &[
             (
@@ -437,7 +635,7 @@ async fn every_way_to_serve_is_asked() {
             ),
             ("plain/index.js", "export default (request) => new Response(`plain ${new URL(request.url).pathname}`)\n"),
         ],
-    );
+    ).await;
     let (status, typed) = project.ask("typed?x=1").await;
     assert_eq!(status, 200, "{typed}");
     let typed: Value = serde_json::from_str(&typed).unwrap();
@@ -451,15 +649,14 @@ async fn every_way_to_serve_is_asked() {
     assert_eq!(project.ask("older?a=c").await, (200, "older ?a=c 127.0.0.1".to_owned()), "again");
     assert_eq!(project.ask("node/deep?q=1").await, (200, "node GET /node/deep?q=1 api.test:54321".to_owned()));
     assert_eq!(project.ask("plain/x").await, (200, "plain /plain/x".to_owned()));
-    project.context.functions.stop().await;
+    project.end().await;
 }
 
-#[tokio::test]
-async fn an_answer_comes_as_it_is_made() {
-    if !has_deno().await {
+async fn an_answer_comes_as_it_is_made(way: Way) {
+    if !way.is_there().await {
         return;
     }
-    let project = Functioning::new(
+    let project = Functioning::new(way,
         "",
         &[(
             "events/index.ts",
@@ -467,7 +664,7 @@ async fn an_answer_comes_as_it_is_made() {
              to.enqueue(new TextEncoder().encode(`data: ${left}\\n\\n`))\n      await new Promise((done) => setTimeout(done, 400))\n    },\n\
              cancel: () => console.log('the caller went'),\n  })\n  return new Response(body, { headers: { 'content-type': 'text/event-stream' } })\n})\n",
         )],
-    );
+    ).await;
     let key = project.context.keys.publishable[0].clone();
     let call = asked("GET", "/functions/v1/events", &[("apikey", &key)]);
     let Answer::Streamed { status, headers, mut body } = super::handle(&project.context, &call, 0).await else {
@@ -489,16 +686,15 @@ async fn an_answer_comes_as_it_is_made() {
     assert!(body.frame().await.is_some());
     drop(body);
     assert!(project.wrote("events", "the caller went").await, "{:?}", project.lines("events"));
-    project.context.functions.stop().await;
+    project.end().await;
 }
 
-#[tokio::test]
-async fn a_function_may_be_a_web_socket() {
+async fn a_function_may_be_a_web_socket(way: Way) {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    if !has_deno().await {
+    if !way.is_there().await {
         return;
     }
-    let project = Functioning::new(
+    let project = Functioning::new(way,
         "\n[functions.talk]\nverify_jwt = false\n",
         &[(
             "talk/index.ts",
@@ -506,7 +702,7 @@ async fn a_function_may_be_a_web_socket() {
              const { socket, response } = Deno.upgradeWebSocket(req)\n  const name = new URL(req.url).searchParams.get('name')\n\
              socket.onmessage = (event) => socket.send(`${name} heard ${event.data}`)\n  return response\n})\n",
         )],
-    );
+    ).await;
     let key = "dGhlIHNhbXBsZSBub25jZQ==";
     let call = asked(
         "GET",
@@ -537,15 +733,14 @@ async fn a_function_may_be_a_web_socket() {
     let nobody = asked("GET", "/functions/v1/no-such", &[("upgrade", "websocket")]);
     let Err(answer) = socket(&project.context, &nobody, 0).await else { panic!("a socket") };
     assert_eq!(answer.whole().await.status, 404);
-    project.context.functions.stop().await;
+    project.end().await;
 }
 
-#[tokio::test]
-async fn a_function_which_is_broken_says_why() {
-    if !has_deno().await {
+async fn a_function_which_is_broken_says_why(way: Way) {
+    if !way.is_there().await {
         return;
     }
-    let project = Functioning::new(
+    let project = Functioning::new(way,
         "",
         &[
             ("broken/index.ts", "import { x } from './missing.ts'\nDeno.serve(() => new Response(x))\n"),
@@ -555,7 +750,7 @@ async fn a_function_which_is_broken_says_why() {
             ),
             ("silent/index.ts", "console.log('I do nothing')\n"),
         ],
-    );
+    ).await;
     let (status, refused) = project.ask("broken").await;
     assert_eq!(
         (status, refused.as_str()),
@@ -589,12 +784,11 @@ async fn a_function_which_is_broken_says_why() {
         "{:?}",
         project.lines("silent")
     );
-    project.context.functions.stop().await;
+    project.end().await;
 }
 
-#[tokio::test]
-async fn what_goes_on_after_an_answer_comes_to_its_end() {
-    if !has_deno().await {
+async fn what_goes_on_after_an_answer_comes_to_its_end(way: Way) {
+    if !way.is_there().await {
         return;
     }
     let file = |version: &str| {
@@ -603,7 +797,7 @@ async fn what_goes_on_after_an_answer_comes_to_its_end() {
              return new Response('{version}')\n}})\naddEventListener('beforeunload', (event) => console.log('{version} ends :', (event as CustomEvent).detail.reason))\n"
         )
     };
-    let project = Functioning::new("", &[("tasks/index.ts", &file("one"))]);
+    let project = Functioning::new(way, "", &[("tasks/index.ts", &file("one"))]).await;
     assert_eq!(project.ask("tasks").await, (200, "one".to_owned()));
     // Replaced while its task goes on : the new one answers, the old one ends after its task.
     project.write("tasks/index.ts", &file("two"));
@@ -616,12 +810,11 @@ async fn what_goes_on_after_an_answer_comes_to_its_end() {
     assert!(project.wrote("tasks", "two ends : termination").await, "it hears that the engine goes");
 }
 
-#[tokio::test]
-async fn a_function_sees_its_own_secrets_and_files_alone() {
-    if !has_deno().await {
+async fn a_function_sees_its_own_secrets_and_files_alone(way: Way) {
+    if !way.is_there().await {
         return;
     }
-    let project = Functioning::new(
+    let project = Functioning::new(way,
         "\n[functions.look]\nstatic_files = [\"./pages/*.html\"]\n\n[edge_runtime.secrets]\nMINE = \"yes\"\n",
         &[
             (
@@ -638,7 +831,7 @@ async fn a_function_sees_its_own_secrets_and_files_alone() {
             ),
             ("look/note.txt", "a note"),
         ],
-    );
+    ).await;
     std::fs::create_dir_all(project.app.path().join("supabase/pages")).unwrap();
     std::fs::write(project.app.path().join("supabase/pages/mail.html"), "<p>").unwrap();
     let (status, seen) = project.ask("look").await;
@@ -651,22 +844,34 @@ async fn a_function_sees_its_own_secrets_and_files_alone() {
     let proxies = |name: &str| name.to_ascii_lowercase().ends_with("_proxy");
     let visible: Vec<&str> =
         seen["names"].as_array().unwrap().iter().filter_map(Value::as_str).filter(|name| !proxies(name)).collect();
-    assert_eq!(visible, names);
+    if way == Way::Process {
+        assert_eq!(visible, names);
+    } else {
+        // The variables of its sandbox are there too (`PATH`), but the ones of API Maker and of Deno.
+        assert!(names.iter().all(|name| visible.contains(&name.as_str())), "{visible:?}");
+        assert!(!visible.iter().any(|name| name.starts_with("AM_") || name.starts_with("DENO_")), "{visible:?}");
+        assert!(visible.contains(&"PATH"), "{visible:?}");
+    }
     assert!(names.contains(&"MINE".to_owned()));
     assert_eq!((&seen["own"], &seen["page"], &seen["temporary"]), (&json!("a note"), &json!("<p>"), &json!("kept")));
-    for refused in ["settings", "hosts", "elsewhere", "program"] {
+    for refused in ["hosts", "program"] {
         assert_eq!(seen[refused], json!("NotCapable"), "{refused}");
     }
-    project.context.functions.stop().await;
+    // The settings of the engine : not allowed beside it, not there at all in a sandbox.
+    assert_eq!(seen["settings"], json!(if way == Way::Process { "NotCapable" } else { "NotFound" }));
+    // (The folder of a sandbox of this machine is one of temporary files.)
+    if way != Way::Sandbox {
+        assert_eq!(seen["elsewhere"], json!("NotCapable"));
+    }
+    project.end().await;
 }
 
 /// An authority of one's own (a mail server, a proxy of a company) : the variables of Deno which name it are read, and
 /// the function does not see them.
-#[tokio::test]
-async fn a_function_trusts_the_authority_the_engine_is_told_of() {
+async fn a_function_trusts_the_authority_the_engine_is_told_of(way: Way) {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-    if !has_deno().await {
+    if !way.is_there().await {
         return;
     }
     let Some((file, key)) = std::env::var_os("DENO_CERT").zip(std::env::var_os("AM_TEST_KEY")) else {
@@ -676,9 +881,12 @@ async fn a_function_trusts_the_authority_the_engine_is_told_of() {
         let (file, key) = (folder.path().join("authority.pem"), folder.path().join("key.der"));
         std::fs::write(&file, made.cert.pem()).unwrap();
         std::fs::write(&key, made.signing_key.serialize_der()).unwrap();
-        let test = "supabase::functions::tests::a_function_trusts_the_authority_the_engine_is_told_of";
+        let test = format!(
+            "supabase::functions::tests::{}::a_function_trusts_the_authority_the_engine_is_told_of",
+            way.module()
+        );
         let told = [("DENO_CERT", file.as_os_str()), ("AM_TEST_KEY", key.as_os_str())];
-        assert!(crate::testing::ran_alone_with(test, &told));
+        assert!(crate::testing::ran_alone_with(&test, &told));
         return;
     };
     let pem = std::fs::read_to_string(file).unwrap();
@@ -703,27 +911,26 @@ async fn a_function_trusts_the_authority_the_engine_is_told_of() {
             let _ = stream.shutdown().await;
         }
     });
-    let code = format!(
-        "Deno.serve(async () => Response.json([await (await fetch('https://localhost:{port}/')).text(), Deno.env.get('DENO_CERT') ?? null]))\n"
-    );
-    let project = Functioning::new("", &[("trusts/index.ts", &code)]);
+    // (A server of this machine, which a secret names : a sandbox has it at the same address.)
+    let server = format!("\n[edge_runtime.secrets]\nMAILS = \"https://localhost:{port}/\"\n");
+    let code = "Deno.serve(async () => Response.json([await (await fetch(Deno.env.get('MAILS')!)).text(), Deno.env.get('DENO_CERT') ?? null]))\n";
+    let project = Functioning::new(way, &server, &[("trusts/index.ts", code)]).await;
     let (status, said) = project.ask("trusts").await;
     assert_eq!((status, said.as_str()), (200, "[\"fine\",null]"), "{:?}", project.lines("trusts"));
-    project.context.functions.stop().await;
+    project.end().await;
 }
 
-#[tokio::test]
-async fn a_loop_without_an_end_is_ended() {
-    if !has_deno().await {
+async fn a_loop_without_an_end_is_ended(way: Way) {
+    if !way.is_there().await {
         return;
     }
-    let project = Functioning::new(
+    let project = Functioning::new(way,
         "\n[edge_runtime]\ntimeout = \"1s\"\n",
         &[(
             "loops/index.ts",
             "Deno.serve(async (req) => { if (req.url.includes('spin')) while (true) {} ; if (req.url.includes('slow')) await new Promise((done) => setTimeout(done, 2500)); return new Response('ok') })\n",
         )],
-    );
+    ).await;
     assert_eq!(project.ask("loops").await, (200, "ok".to_owned()));
     let code = code_of(&project.context, "loops").unwrap();
     let place = async || project.context.functions.place(&project.context, "loops", &code).await.unwrap().token;
@@ -737,17 +944,17 @@ async fn a_loop_without_an_end_is_ended() {
     assert_eq!(project.ask("loops?spin").await, (546, limit.to_owned()));
     assert_eq!(project.ask("loops").await, (200, "ok".to_owned()));
     assert_ne!(place().await, first);
-    project.context.functions.stop().await;
+    project.end().await;
 }
 
-#[tokio::test]
-async fn the_settings_of_a_function_are_the_ones_of_supabase() {
-    if !has_deno().await {
+async fn the_settings_of_a_function_are_the_ones_of_supabase(way: Way) {
+    if !way.is_there().await {
         return;
     }
     let says = |from: &str| format!("export const who = '{from}'\n");
     let entry = "import { who } from 'who'\nDeno.serve(() => new Response(who))\n";
     let project = Functioning::new(
+        way,
         "\n[functions.named]\nimport_map = \"./maps/named.json\"\n\n[functions.off]\nenabled = false\n",
         &[
             ("_shared/one.ts", &says("deno.json")),
@@ -764,7 +971,8 @@ async fn the_settings_of_a_function_are_the_ones_of_supabase() {
             ("named/deno.json", r#"{ "imports": { "who": "../_shared/one.ts" } }"#),
             ("off/index.ts", entry),
         ],
-    );
+    )
+    .await;
     // The app around them has settings of its own, which are not theirs.
     std::fs::write(project.app.path().join("package.json"), r#"{ "dependencies": { "who": "file:./nowhere" } }"#)
         .unwrap();
@@ -783,49 +991,363 @@ async fn the_settings_of_a_function_are_the_ones_of_supabase() {
     }
     assert_eq!(project.ask("off").await, (404, "Function not found".to_owned()));
     assert_eq!(names(&project.context), ["config", "map", "named", "shared"]);
-    project.context.functions.stop().await;
+    project.end().await;
 }
 
-#[tokio::test]
-async fn calls_at_once_start_a_function_once() {
-    if !has_deno().await {
+async fn calls_at_once_start_a_function_once(way: Way) {
+    if !way.is_there().await {
         return;
     }
-    let project =
-        Functioning::new("", &[("once/index.ts", "console.log('started')\nDeno.serve(() => new Response('ok'))\n")]);
+    let project = Functioning::new(
+        way,
+        "",
+        &[("once/index.ts", "console.log('started')\nDeno.serve(() => new Response('ok'))\n")],
+    )
+    .await;
     let asked = futures_util::future::join_all((0..20).map(|_| project.ask("once"))).await;
     assert!(asked.iter().all(|answer| *answer == (200, "ok".to_owned())), "{asked:?}");
     assert_eq!(project.lines("once"), ["started"]);
-    project.context.functions.stop().await;
+    project.end().await;
 }
 
-#[tokio::test]
-async fn a_function_ends_when_the_engine_goes() {
-    if !has_deno().await {
+async fn a_function_ends_when_the_engine_goes(way: Way) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    if !way.is_there().await {
         return;
     }
-    let project = Functioning::new("", &[("stays/index.ts", "Deno.serve(() => new Response('ok'))\n")]);
+    let project = Functioning::new(way, "", &[("stays/index.ts", "Deno.serve(() => new Response('ok'))\n")]).await;
     assert_eq!(project.ask("stays").await.0, 200);
     let code = code_of(&project.context, "stays").unwrap();
     let at = project.context.functions.place(&project.context, "stays", &code).await.unwrap();
-    assert!(tokio::net::TcpStream::connect(("127.0.0.1", at.port)).await.is_ok());
-    // A stranger on this machine is told nothing.
-    let stranger = crate::fetch::Asked {
-        method: "GET".to_owned(),
-        url: format!("http://127.0.0.1:{}/stays", at.port),
-        headers: Vec::new(),
-        body: Vec::new(),
-    };
-    let answer = crate::fetch::once(stranger, Duration::from_secs(5), 1000).await.unwrap();
-    assert_eq!((answer.status, answer.body.as_slice()), (403, br#"{"message":"Not the engine"}"#.as_slice()));
+    assert!(at.connect().await.is_ok());
+    // A stranger is told nothing : one of this machine, or of the sandbox.
+    let mut stranger = at.connect().await.unwrap();
+    stranger.write_all(b"GET /stays HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").await.unwrap();
+    let mut answer = String::new();
+    stranger.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 403") && answer.ends_with(r#"{"message":"Not the engine"}"#), "{answer}");
+    if way == Way::Docker {
+        assert!(
+            tokio::net::TcpStream::connect(("127.0.0.1", at.port)).await.is_err(),
+            "no port of it is this machine's"
+        );
+    }
     drop(project);
     let mut gone = false;
     for _ in 0..100 {
-        if tokio::net::TcpStream::connect(("127.0.0.1", at.port)).await.is_err() {
+        if at.connect().await.is_err() {
             gone = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(gone, "the function did not end");
+}
+
+/// The account of the project says what its functions may do, and what they may take : what it saves is followed by the
+/// functions which run. Another sandbox is made when this one may take more, or less, of its machine ; they go there
+/// once it is ready.
+async fn what_the_account_says_of_its_functions_is_followed(way: Way) {
+    if !way.is_there().await {
+        return;
+    }
+    let project = Functioning::new(
+        way,
+        "",
+        &[(
+            "may/index.ts",
+            "const tried = async (what: () => unknown) => { try { return await what() } catch (error) { return (error as Error).name } }\n\
+             Deno.serve(async () => Response.json([\n  await tried(async () => new TextDecoder().decode((await new Deno.Command('sh', { args: ['-c', 'echo ran'], clearEnv: true }).output()).stdout)),\n\
+             await tried(async () => (await fetch('http://nowhere.invalid')).status),\n  Deno.env.get('SUPABASE_FUNCTION_SLUG'),\n]))\n",
+        )],
+    )
+    .await;
+    let Some(server) = &project.server else { return project.end().await };
+    // As on Supabase : no other program, any host (this one is none).
+    assert_eq!(project.ask("may").await, (200, r#"["NotCapable","TypeError","may"]"#.to_owned()));
+    let before = server.sandboxes().await;
+    server.says(bson::doc! { "permissions": { "run": ["sh"], "net": ["api.example.com"] }, "memoryMb": 128 }).await;
+    let mut said = (0, String::new());
+    for _ in 0..200 {
+        said = project.ask("may").await;
+        if said.1.contains("ran") {
+            break;
+        }
+        // The function as it was answers meanwhile.
+        assert_eq!(said.0, 200, "{said:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(said, (200, r#"["ran\n","NotCapable","may"]"#.to_owned()), "{:?}", project.lines("may"));
+    assert_eq!(server.sandboxes().await, before, "what a function may do makes no sandbox anew");
+    // The sandbox itself may take less : another one takes its place, and no call fails meanwhile.
+    let less = bson::doc! { "permissions": { "run": ["sh"] }, "sandboxMemoryMb": 512, "sandboxProcessors": 1.5 };
+    server.says(less).await;
+    let mut after = before.clone();
+    for _ in 0..200 {
+        let said = project.ask("may").await;
+        assert_eq!(said.0, 200, "{said:?}");
+        after = server.sandboxes().await;
+        if after.len() == 1 && after != before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(after.len() == 1 && after != before, "{before:?} {after:?}");
+    assert_eq!(project.ask("may").await.1, r#"["ran\n","TypeError","may"]"#);
+    // Processes of the machine of the server : the sandbox is not kept for them, and a program they may start is found.
+    if has_deno().await {
+        server.says(bson::doc! { "runIn": "process", "permissions": { "run": ["sh"], "net": false } }).await;
+        for _ in 0..200 {
+            let said = project.ask("may").await;
+            assert_eq!(said.0, 200, "{said:?}");
+            if server.sandboxes().await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(server.sandboxes().await, Vec::<String>::new());
+        assert_eq!(project.ask("may").await, (200, r#"["ran\n","NotCapable","may"]"#.to_owned()));
+    }
+    project.end().await;
+}
+
+/// A function which takes more memory than it may ends alone : the next call starts it again, and no other one notices.
+async fn a_function_without_an_end_to_its_memory_ends_alone(way: Way) {
+    if !way.is_there().await {
+        return;
+    }
+    let project = Functioning::new(
+        way,
+        "",
+        &[
+            (
+                "takes/index.ts",
+                "Deno.serve((req) => { if (!req.url.includes('all')) return new Response('ok'); const kept: unknown[] = []; while (true) kept.push(new Array(1e5).fill(kept.length)) })\n",
+            ),
+            ("other/index.ts", "let asked = 0\nDeno.serve(() => new Response(String(++asked)))\n"),
+        ],
+    )
+    .await;
+    let Some(server) = &project.server else { return project.end().await };
+    server.says(bson::doc! { "memoryMb": 64 }).await;
+    assert_eq!(project.ask("other").await, (200, "1".to_owned()));
+    assert_eq!(project.ask("takes").await, (200, "ok".to_owned()));
+    let error = r#"{"code":"WORKER_ERROR","message":"Function exited due to an error (please check logs)"}"#;
+    assert_eq!(project.ask("takes?all").await, (500, error.to_owned()));
+    assert!(project.wrote("takes", "JavaScript out of memory").await, "{:?}", project.lines("takes"));
+    assert_eq!(project.ask("takes").await, (200, "ok".to_owned()));
+    assert_eq!(project.ask("other").await, (200, "2".to_owned()), "it still runs");
+    project.end().await;
+}
+
+/// A server of this machine which answers each request with what `answer` makes of its first line, its headers and its body.
+async fn serving(answer: impl Fn(&str, &str) -> String + Send + Sync + 'static) -> u16 {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listening = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listening.local_addr().unwrap().port();
+    let answer = Arc::new(answer);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listening.accept().await {
+            let answer = Arc::clone(&answer);
+            tokio::spawn(async move {
+                let mut asked = Vec::new();
+                let mut piece = [0_u8; 4096];
+                let (head, body) = loop {
+                    let Ok(read) = stream.read(&mut piece).await else { return };
+                    asked.extend_from_slice(&piece[..read]);
+                    let text = String::from_utf8_lossy(&asked).into_owned();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        if read == 0 {
+                            return;
+                        }
+                        continue;
+                    };
+                    let length = head.to_ascii_lowercase().split_once("content-length: ").map(|(_, rest)| {
+                        rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<usize>().unwrap()
+                    });
+                    if body.len() >= length.unwrap_or(0) || read == 0 {
+                        break (head.to_owned(), body.to_owned());
+                    }
+                };
+                let _ = stream.write_all(answer(&head, &body).as_bytes()).await;
+                let _ = stream.shutdown().await;
+            });
+        }
+    });
+    port
+}
+
+fn answered(status: &str, kind: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// `new Supabase.ai.Session('mistral')` : a server of the project's own (`AI_INFERENCE_API_HOST`), Ollama or one which
+/// answers as OpenAI, whole or as the answer is made.
+async fn the_models_of_a_server_are_asked_as_on_supabase(way: Way) {
+    if !way.is_there().await {
+        return;
+    }
+    let port = serving(|head, body| {
+        let asked: Value = serde_json::from_str(body).unwrap_or_default();
+        let (stream, model) = (asked["stream"] == true, asked["model"].as_str().unwrap_or_default());
+        if model == "missing" {
+            return answered("404 Not Found", "application/json", r#"{"error":"model 'missing' not found"}"#);
+        }
+        if head.starts_with("POST /api/generate ") {
+            let said = format!("{model} heard {}", asked["prompt"].as_str().unwrap_or_default());
+            return if stream {
+                let lines = said.split(' ').map(|word| format!("{}\n", json!({ "response": word, "done": false })));
+                let lines = lines.collect::<String>() + &format!("{}\n", json!({ "response": "", "done": true }));
+                answered("200 OK", "application/x-ndjson", &lines)
+            } else {
+                answered("200 OK", "application/json", &json!({ "response": said, "done": true }).to_string())
+            };
+        }
+        assert!(head.starts_with("POST /v1/chat/completions "), "{head}");
+        let key =
+            if head.to_ascii_lowercase().contains("authorization: bearer sk-mine") { "with a key" } else { "alone" };
+        let said = format!("{} {key}", asked["messages"][0]["content"].as_str().unwrap_or_default());
+        if !stream {
+            let choice = json!({ "message": { "content": said }, "finish_reason": "stop" });
+            return answered("200 OK", "application/json", &json!({ "choices": [choice] }).to_string());
+        }
+        let event = |delta: Value, finish: Value| {
+            format!("data: {}\n\n", json!({ "choices": [{ "delta": delta, "finish_reason": finish }] }))
+        };
+        let events =
+            event(json!({ "content": said }), Value::Null) + &event(json!({}), json!("stop")) + "data: [DONE]\n\n";
+        answered("200 OK", "text/event-stream", &events)
+    })
+    .await;
+    let settings = format!(
+        "\n[edge_runtime.secrets]\nAI_INFERENCE_API_HOST = \"http://localhost:{port}\"\nAI_INFERENCE_API_KEY = \"sk-mine\"\n"
+    );
+    let asks = r"
+const said = async (what: () => Promise<unknown>) => { try { return await what() } catch (error) { return (error as Error).message } }
+const all = async (pieces: AsyncIterable<any>, of: (piece: any) => string) => { const found: string[] = []; for await (const piece of pieces) found.push(of(piece)); return found }
+Deno.serve(async () => {
+    const [llm, openai] = [new Supabase.ai.Session('mistral'), new EdgeRuntime.ai.Session('gpt')]
+    const chat = { messages: [{ role: 'user', content: 'Hi' }] }
+    return Response.json([
+        (await llm.run('Hello there')).response,
+        await all(await llm.run('you', { stream: true }), (piece) => piece.response),
+        (await openai.run(chat, { mode: 'openaicompatible' })).choices[0].message.content,
+        await all(await openai.run(chat, { mode: 'openaicompatible', stream: true }), (piece) => piece.choices[0].delta.content ?? 'end'),
+        await said(() => new Supabase.ai.Session('missing').run('x')),
+        await said(() => llm.run('x', { mode: 'telepathy' })),
+    ])
+})
+";
+    let project = Functioning::new(way, &settings, &[("asks/index.ts", asks), ("alone/index.ts", "Deno.serve(async () => { Deno.env.delete('AI_INFERENCE_API_HOST'); try { await new Supabase.ai.Session('mistral').run('x'); return new Response('ran') } catch (error) { return new Response((error as Error).message) } })\n")]).await;
+    let (status, said) = project.ask("asks").await;
+    assert_eq!(status, 200, "{said} {:?}", project.lines("asks"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&said).unwrap(),
+        json!([
+            "mistral heard Hello there",
+            ["mistral", "heard", "you", ""],
+            "Hi with a key",
+            ["Hi with a key", "end"],
+            "Failed to fetch inference API host. Status 404: Not Found",
+            "invalid mode: telepathy",
+        ])
+    );
+    let (_, alone) = project.ask("alone").await;
+    assert!(alone.contains("Set the secret AI_INFERENCE_API_HOST"), "{alone}");
+    project.end().await;
+}
+
+/// `new Supabase.ai.Session('gte-small')` makes the embeddings Supabase's runtime makes. It downloads the model (67 MB, once
+/// for the folder `AM_TEST_SUPABASE_AI` names, where the packages of Deno are kept) : run on purpose.
+async fn the_embeddings_of_supabase_are_the_same(way: Way) {
+    let Some(kept) = std::env::var_os("AM_TEST_SUPABASE_AI").map(PathBuf::from).filter(|_| way != Way::Docker) else {
+        return;
+    };
+    if !way.is_there().await {
+        return;
+    }
+    let embeds = r"
+const model = new Supabase.ai.Session('gte-small')
+Deno.serve(async (req) => {
+    const one = async (text: string, more = {}) => await model.run(text, { mean_pool: true, normalize: true, ...more }) as number[]
+    const [hello, world, rows] = await Promise.all([one('Hello world'), one('Hallo, world!'), one('Hello world', { mean_pool: false })])
+    const of = (a: number[], b: number[]) => a.reduce((sum, x, at) => sum + x * b[at], 0)
+    return Response.json([hello.length, hello.slice(0, 3).map((x) => x.toFixed(4)), of(hello, hello).toFixed(4), of(hello, world) > 0.8, rows.length / 384])
+})
+";
+    let project = Functioning::new(way, "", &[("embeds/index.ts", embeds)]).await;
+    let code = code_of(&project.context, "embeds").unwrap();
+    {
+        // One of the two ways downloads the model, the other one finds it. The folder is copied into the project : Deno
+        // follows no link out of what a function may read.
+        static ONE_AFTER_THE_OTHER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _alone = ONE_AFTER_THE_OTHER.lock().await;
+        let packages = project.context.folder.join(".run/functions/deno");
+        let copy = |from: &Path, to: &Path| {
+            std::fs::create_dir_all(to).unwrap();
+            let copied = std::process::Command::new("cp").arg("-R").arg(from.join(".")).arg(to).status();
+            assert!(copied.unwrap().success());
+        };
+        let is_there = kept.join("npm").is_dir();
+        if is_there {
+            copy(&kept, &packages);
+        }
+        let functions = &project.context.functions;
+        functions.fetch(&project.context, "embeds", &code).await.expect("the model is fetched before a call");
+        if !is_there {
+            copy(&packages, &kept);
+        }
+    }
+    let (status, said) = project.ask("embeds").await;
+    assert_eq!(status, 200, "{said} {:?}", project.lines("embeds"));
+    // (The numbers of onnxruntime with the whole model, as Supabase's runtime runs it.)
+    assert_eq!(said, r#"[384,["-0.0308","0.0008","0.0357"],"1.0000",true,128]"#);
+    project.end().await;
+}
+
+/// A private package of a function : its `.npmrc` names the registry of the package, and the secret which opens it.
+async fn private_packages_come_from_their_registry(way: Way) {
+    if !way.is_there().await {
+        return;
+    }
+    let asked = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let keeps = Arc::clone(&asked);
+    let port = serving(move |head, _| {
+        let token =
+            head.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("authorization: ").map(str::to_owned));
+        keeps.lock().push(format!("{} {}", head.lines().next().unwrap_or_default(), token.unwrap_or_default()));
+        answered("404 Not Found", "application/json", "{}")
+    })
+    .await;
+    let npmrc = format!("@acme:registry=http://127.0.0.1:{port}/\n//127.0.0.1:{port}/:_authToken=${{NPM_TOKEN}}\n");
+    let settings =
+        format!("\n[edge_runtime.secrets]\nNPM_TOKEN = \"npm_secret\"\nREGISTRY = \"http://127.0.0.1:{port}/\"\n");
+    let uses = |name: &str| format!("import x from 'npm:@acme/{name}@1'\nDeno.serve(() => new Response(x))\n");
+    let project = Functioning::new(
+        way,
+        &settings,
+        &[
+            ("plain/index.ts", uses("plain").as_str()),
+            ("plain/.npmrc", npmrc.as_str()),
+            ("configured/index.ts", uses("configured").as_str()),
+            ("configured/deno.json", "{}"),
+            ("configured/.npmrc", npmrc.as_str()),
+        ],
+    )
+    .await;
+    for name in ["plain", "configured"] {
+        let code = code_of(&project.context, name).unwrap();
+        let why =
+            project.context.functions.fetch(&project.context, name, &code).await.expect_err("there is no package");
+        assert!(why.contains(&format!("@acme/{name}")), "{why}");
+        assert_eq!(project.ask(name).await.0, 503);
+        let asked = std::mem::take(&mut *asked.lock());
+        assert!(asked.len() >= 2, "{asked:?}");
+        let expected = format!("GET /@acme%2f{name} HTTP/1.1 bearer npm_secret");
+        assert!(asked.iter().all(|line| line.eq_ignore_ascii_case(&expected)), "{asked:?}");
+    }
+    project.end().await;
 }

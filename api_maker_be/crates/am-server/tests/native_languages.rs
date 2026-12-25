@@ -243,7 +243,7 @@ async fn the_account_installs_its_version_of_a_language_and_its_native_code_runs
         .iter()
         .filter_map(|language| language["id"].as_str())
         .collect();
-    assert_eq!(ids, ["node", "bun"]);
+    assert_eq!(ids, ["node", "bun", "deno"]);
     assert_eq!(overview["chosen"], json!({}));
     assert_eq!(overview["folder"], json!(folder_text));
     // The releases of the publisher, for the platform of the server : read again from it, since the releases are kept

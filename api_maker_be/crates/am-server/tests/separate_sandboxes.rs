@@ -232,7 +232,7 @@ async fn the_custom_apis_of_a_group_on_bun_share_its_sandboxes() {
     );
     assert_eq!(
         refused(&installation, &python).await,
-        (400, "'python' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun.".to_owned())
+        (400, "'python' is no known runtime. The runtimes of JavaScript / TypeScript : node, bun, deno.".to_owned())
     );
     let alone = body_of(&user, "bun_alone", "separateSandboxSettings: { runtime: 'bun' },", PROBE);
     let (status, message) = refused(&installation, &alone).await;

@@ -22,8 +22,9 @@ The score on top is the share that works as it did on Supabase. The values of Va
 | A role made in this database only (`create role`) | The role exists where the migration ran. On another database, make it there the same way. Requests run as `anon`, `authenticated` or `service_role` : a role of your own needs a group of the account only when the server's own APIs must know it. |
 | An Edge Function uses `Deno.openKv` | Keep the data in a table, or in the cache through a custom API. |
 | … uses `Deno.cron` | A pg_cron job in a migration, or a [scheduler](https://docs.apimaker.dev/v4/docs/apis-all/schedulers/user-created-schedulers-api.html) of the account. |
-| … uses `Deno.Command`, subprocesses | A custom API, which runs in a sandbox. |
-| … uses `EdgeRuntime.ai`, `Supabase.ai` | Call the API of a model with `fetch` (OpenAI, Ollama…). |
+| … uses `Deno.Command` (other programs, which Supabase runs none of) | In the panel's Sandbox Settings : tab *Edge Functions*, *Run other programs*, *Only* the program ; then install it in the Dockerfile of Deno (tab *Languages*, JavaScript / TypeScript, Deno). |
+| … uses `Supabase.ai` with another model than `gte-small` | As on Supabase : the secret `AI_INFERENCE_API_HOST`, the address of an Ollama or of a server which answers as OpenAI (`mode: 'openaicompatible'`, its key in `AI_INFERENCE_API_KEY`). The embeddings of `gte-small` need nothing : they are the ones Supabase makes, so the vectors of the database stay valid. |
+| The functions ran on Deno 1 on Supabase | They run on Deno 2 here : call each one once, and read what the log says of one which does not start (`Deno.run` is `new Deno.Command` now). |
 | `types/database.types.ts` was not written | The database did not answer : `npx api-maker supabase gen types typescript` writes it later. |
 
 *Mails, SMS and the hooks of Auth* says who sends the mails and SMS, and what to set before people use the app on the
@@ -42,7 +43,7 @@ version goes beside it (`<file>.import`), and the report says so. Merge the two 
 | Path | From |
 |---|---|
 | `migrations/` | each migration, its SQL as it is |
-| `edge_functions/<name>/`, `edge_functions/_shared/` | the Edge Functions and what they share ; their `.env` stays where it is |
+| `edge_functions/<name>/`, `edge_functions/_shared/` | the Edge Functions and what they share, with their `deno.json`, import maps, `deno.lock` and `.npmrc` ; their `.env` stays where it is |
 | `src/instances/`, `src/groups/` | the database of the project, and a group per role |
 | `src/web_socket_events/` | a WebSocket event per table of the realtime publication, and per webhook |
 | `types/database.types.ts` | the `Database` type, when the database answers |

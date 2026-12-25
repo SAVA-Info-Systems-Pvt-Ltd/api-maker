@@ -1,6 +1,6 @@
 [package]
 name = "am-ffi"
-description = "The core of API Maker as a library of functions of C, the one big library of the agents of the sandboxes : the thin library of Node.js and Bun loads it for them. It reads the databases itself and answers a request where its code runs."
+description = "The core of API Maker as a library of functions of C, the one big library of the agents of the sandboxes : the thin library of Node.js, Bun and Deno loads it for them. It reads the databases itself and answers a request where its code runs."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

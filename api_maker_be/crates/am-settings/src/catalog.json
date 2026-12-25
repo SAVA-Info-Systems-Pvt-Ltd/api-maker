@@ -640,7 +640,7 @@
             "label": "Sandboxes on the machine",
             "readFrom": "env",
             "example": "local",
-            "description": "local : the sandboxes are processes of the machine instead of Docker containers. Node.js and Bun have to be installed, and nothing keeps the code of an account apart from the machine : for development and for a machine of one account."
+            "description": "local : the sandboxes are processes of the machine instead of Docker containers. Node.js, Bun or Deno (what the code runs on) has to be installed, and nothing keeps the code of an account apart from the machine : for development and for a machine of one account."
         },
         {
             "name": "AM_SANDBOX_UNIX",

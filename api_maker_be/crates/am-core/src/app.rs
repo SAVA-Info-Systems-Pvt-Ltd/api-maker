@@ -668,8 +668,8 @@ impl App {
 /// next to this program, else one this machine builds for the machine of the containers
 /// (`am_sandbox::agent::Supply`). `AM_SANDBOX_AGENT_BUILDER` names the image it is compiled in inside Docker.
 ///
-/// The core of API Maker for the runners (the agent of a runner : an addon of Node-API for Node.js and Bun, and the
-/// library of functions of C it loads : `am_sandbox::agent::CoreKind`) is looked for where `AM_SANDBOX_CORE` (or
+/// The core of API Maker for the runners (the agent of a runner : an addon of Node-API for Node.js, Bun and Deno, and
+/// the library of functions of C it loads : `am_sandbox::agent::CoreKind`) is looked for where `AM_SANDBOX_CORE` (or
 /// `--sandboxCore`) says : the file of the addon of Node-API, with the other library next to it, or the folder which
 /// holds both. Else next to this program (`am_agent.node`, `libam_agent.so`), as the releases deliver them, else where a developer built them for the machine of the containers
 /// (`target/sandbox/`, `scripts/dev/sandbox-core.sh`). Every server looks for it : no setting turns that off. A
@@ -771,12 +771,17 @@ fn sandbox_config(settings: &Settings, builds: Arc<dyn am_sandbox::Builds>) -> a
         host,
         container_prefix: format!("AM____{port}____user____"),
         binds,
-        // What code can ask the environment : that it runs in a sandbox, and the heap Node.js may take. Nothing of the
+        // What code can ask the environment : that it runs in a sandbox, and the heap Node.js and Deno may take. Nothing of the
         // backend is in it.
         env: [
             Some("IS_INSIDE_SANDBOX=true".to_owned()),
             Some(format!(
                 "NODE_OPTIONS=--max-old-space-size={}",
+                crate::machine::sandbox_max_old_space_mb(am.sandbox.sandbox_max_old_space_mb)
+            )),
+            // The same for Deno, which reads the options of its engine under a name of its own.
+            Some(format!(
+                "DENO_V8_FLAGS=--max-old-space-size={}",
                 crate::machine::sandbox_max_old_space_mb(am.sandbox.sandbox_max_old_space_mb)
             )),
             // How many threads the agent of a sandbox works with, when who starts the server says so (`AM_AGENT_THREADS`).

@@ -100,7 +100,12 @@ pub async fn handle(
     person: Option<&Document>,
 ) -> Result<Bson, Thrown> {
     match name {
-        Name::Catalog => Ok(doc! { "families": crate::sandbox_env::catalog(app), "registries": registries() }.into()),
+        Name::Catalog => Ok(doc! {
+            "families": crate::sandbox_env::catalog(app),
+            "registries": registries(),
+            "edgeFunctions": crate::sandbox_functions::offered(),
+        }
+        .into()),
         Name::Overview => {
             let user = account_of(app, request, person).await?;
             crate::sandbox_env::overview(app, &user).await.map(Bson::Document)
@@ -118,7 +123,8 @@ pub async fn handle(
         Name::Rebuild => {
             let user = account_of(app, request, person).await?;
             let runtime = Some(asked(request, "runtime")).filter(|runtime| !runtime.is_empty());
-            crate::sandbox_env::rebuild(app, &user, &asked(request, "family"), runtime.as_deref())
+            let of_functions = asked(request, "environment") == crate::sandbox_functions::ENVIRONMENT;
+            crate::sandbox_env::rebuild(app, &user, &asked(request, "family"), runtime.as_deref(), of_functions)
                 .await
                 .map(Bson::Document)
         }

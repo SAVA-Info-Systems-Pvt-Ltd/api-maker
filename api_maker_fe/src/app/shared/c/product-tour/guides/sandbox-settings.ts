@@ -8,7 +8,7 @@ export const SANDBOX_SETTINGS: ITourGuide = {
         {
             at: '[data-test="sb-tab-languages"]',
             title: 'Runtime & packages',
-            say: 'Node.js or Bun, its version, and the npm packages your code gets.',
+            say: 'Node.js, Bun or Deno, its version, and the npm packages your code gets.',
         },
         {
             at: '[data-test="sb-tab-images"]',

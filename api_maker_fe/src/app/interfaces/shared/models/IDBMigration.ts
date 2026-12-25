@@ -8,7 +8,7 @@ export interface IDBMigration extends IModelBase {
     dbMigrationScriptCodeMap: string; // JS code converted from TS will be in this.
     /** The language of the code (`typescript`, `javascript`) : TypeScript when absent. */
     codeLanguage?: string;
-    /** The runtime which runs the code (`node`, `bun`) : the one of the settings of the sandboxes when absent. */
+    /** The runtime which runs the code (`node`, `bun`, `deno`) : the one of the settings of the sandboxes when absent. */
     codeRuntime?: string;
     dbMigrationTimeoutInMinutes: number;
     user: string; // _id of IUser

@@ -237,6 +237,19 @@ test('the page Edge Functions says what runs, why one does not start, and what t
     assert.match(words(at('sb-function-lines')), /What a function prints with console\.log shows here\./);
     current.fixture.destroy();
     current = null;
+    // In a sandbox : its name once it is there, and where that is set.
+    const HOME = { runIn: 'automatic', fromConfig: false, in: 'sandbox', sandbox: { name: 'AM____48246____user____41000', image: 'am/sandbox-rs:1' }, version: '2.9.9', why: null };
+    const housed = await draw(parts.SbPageC, { functions: { ...FUNCTIONS, home: HOME, runtime: { version: '2.9.9', program: null, from: 'sandbox', missing: false } } }, { page: 'functions' });
+    assert.match(words(housed.at('sb-functions-runtime')), /^They run in a sandbox of Deno 2\.9\.9, each in a process of its own\. AM____48246____user____41000/);
+    assert.ok(housed.at('sb-functions-settings'));
+    assert.equal(housed.at('sb-functions-why'), null);
+    current.fixture.destroy();
+    current = null;
+    const alone = await draw(parts.SbPageC, { functions: { ...FUNCTIONS, home: { ...HOME, in: 'process', sandbox: null, why: 'Docker does not answer' } } }, { page: 'functions' });
+    assert.match(words(alone.at('sb-functions-runtime')), /^They run in Deno, each in a process of its own\./);
+    assert.match(words(alone.at('sb-functions-why')), /They have no sandbox, and run on the server itself : Docker does not answer$/);
+    current.fixture.destroy();
+    current = null;
     // No Deno yet, or one which can not be used.
     const later = await draw(parts.SbPageC, { functions: { ...FUNCTIONS, runtime: { version: '2.9.9', program: null, missing: true } } }, { page: 'functions' });
     assert.match(words(later.at('sb-functions-runtime')), /The engine downloads it when a function needs it\.$/);

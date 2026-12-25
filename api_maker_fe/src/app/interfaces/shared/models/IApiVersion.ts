@@ -25,7 +25,7 @@ export interface IApiHook {
     hookCode?: string;
     /** The language of the code of the hook : TypeScript when absent. */
     codeLanguage?: string;
-    /** The runtime which runs the code (`node`, `bun`) : the one of the settings of the sandboxes when absent. */
+    /** The runtime which runs the code (`node`, `bun`, `deno`) : the one of the settings of the sandboxes when absent. */
     codeRuntime?: string;
     hookCodeJS?: string;
     hookCodeMap?: string;

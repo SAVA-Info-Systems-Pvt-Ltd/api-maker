@@ -1910,7 +1910,7 @@ export interface ICustomApiSettingsTypes extends IAuthTokenInfoCommon {
     reqQueryParametersSchema?: ISchemaTypeCustomApi;
 
     /**
-     * Execute code on the machine of the server (a runner of its runtime : Node.js or Bun) instead of a sandbox.
+     * Execute code on the machine of the server (a runner of its runtime : Node.js, Bun or Deno) instead of a sandbox.
      *
      * Benefits:
      * - Faster execution (no sandbox overhead)
@@ -2018,6 +2018,29 @@ export interface IFileUploadSettingsValidations {
 }
 
 /**
+ * What code on Deno may do, by the names of Deno's own options (`net` : `--allow-net`). Each is true (all of it), false
+ * (nothing), or a list (only these).
+ */
+export interface IDenoPermissions {
+    /** The network : hosts, with a port or without (`api.stripe.com`, `10.0.0.5:8080`, `*.example.com`). */
+    net?: boolean | string[];
+    /** Files which are read : files and folders. */
+    read?: boolean | string[];
+    /** Files which are written : files and folders. */
+    write?: boolean | string[];
+    /** The variables of the environment, by their names (`STRIPE_KEY`, `AWS_*`). */
+    env?: boolean | string[];
+    /** Other programs, by their names (`ffmpeg`) : the Dockerfile of the sandbox installs them. */
+    run?: boolean | string[];
+    /** Native libraries : files and folders. */
+    ffi?: boolean | string[];
+    /** What the machine says of itself (`hostname`, `cpus`). */
+    sys?: boolean | string[];
+    /** The hosts code is imported from by its address (`esm.sh`) : packages of npm and JSR need none. */
+    import?: boolean | string[];
+}
+
+/**
  * Configuration for dedicated sandbox environments.
  */
 export interface ISeparateSandboxSettings {
@@ -2038,12 +2061,12 @@ export interface ISeparateSandboxSettings {
     enableSeparateSandboxForThis?: string;
 
     /**
-     * The runtime of this sandbox : 'node' or 'bun'. It wins over the runtime the code names. The runtime of the Sandbox Settings when absent, with
+     * The runtime of this sandbox : 'node', 'bun' or 'deno'. It wins over the runtime the code names. The runtime of the Sandbox Settings when absent, with
      * the version and Dockerfile the Sandbox Settings keep for that runtime.
      * Needs enableSeparateSandboxForThis.
      * @example 'bun'
      */
-    runtime?: 'node' | 'bun';
+    runtime?: 'node' | 'bun' | 'deno';
 
     /**
      * The version of the image of the runtime : any tag of its official image. The version of the Sandbox Settings
@@ -2051,6 +2074,14 @@ export interface ISeparateSandboxSettings {
      * @example '24'
      */
     version?: string;
+
+    /**
+     * What the code of these sandboxes may do, for sandboxes of Deno : each permission is true (all of it), false (nothing)
+     * or a list (only these). One which is left out is the one of the Sandbox Settings, where the code may do everything
+     * inside its sandbox unless they say otherwise. Needs enableSeparateSandboxForThis.
+     * @example { net: ['api.stripe.com'], run: false }
+     */
+    permissions?: IDenoPermissions;
 
     /**
      * The most sandboxes of this group at a time, on each server : a whole number from 1 to 50. The sandbox count of
@@ -4068,7 +4099,7 @@ export interface ICodeRunByResponse {
     publishToRedis?: boolean; // true = if request received by redis.
     enableSeparateSandboxForThis: string;
     allowAllPackagesOfAdmin: boolean;
-    runtime?: string; // The runtime which ran the code : node or bun.
+    runtime?: string; // The runtime which ran the code : node, bun or deno.
     runOnNativeProcess?: boolean; // true = the code ran on the native process of the server (runOnNativeProcess), not in a sandbox.
 }
 

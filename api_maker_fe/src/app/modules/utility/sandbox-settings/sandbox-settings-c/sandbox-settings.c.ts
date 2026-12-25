@@ -9,6 +9,7 @@ import { IAPIResponse } from '../../../../../assets/schema-types/types';
 import { IUser, IUserSettings } from '../../../../interfaces/shared/models/IUser';
 import {
     ESandboxFamily,
+    FUNCTIONS_ENVIRONMENT,
     ISandboxBuild,
     ISandboxCapacity,
     ISandboxCatalog,
@@ -16,9 +17,12 @@ import {
     ISandboxEnvironments,
     ISandboxFamilyInfo,
     ISandboxFoundPackage,
+    ISandboxFunctions,
     ISandboxOverview,
     ISandboxOverviewEnvironment,
     ISandboxPackage,
+    ISandboxPermissionInfo,
+    ISandboxPermissions,
     ISandboxRegistryInfo,
     ISandboxRunning,
     ISandboxRuntimeInfo,
@@ -30,6 +34,8 @@ import { SandboxS } from '../../../../services/models/sandbox.s';
 import { UserS } from '../../../../services/models/user.s';
 import { AllowedOriginC } from '../allowed-origin-c/allowed-origin.c';
 import { MOST_IDLE_MINUTES, MOST_SANDBOXES } from '../sandbox-capacity-c/sandbox-capacity.c';
+import { functionsPayload } from '../edge-functions-c/edge-functions.c';
+import { cleanPermissions } from '../sandbox-permissions';
 import { editor } from '../../../../../types/monaco/monaco';
 import { MonacoEditorProxy } from 'common/app/interfaces/shared/MonacoEditorProxy';
 import { EQueryParam } from 'common/app/enums/EQueryParam';
@@ -131,6 +137,8 @@ interface IVersionChoice {
 
 /** No versions : one list for every package whose versions are not known, so a dropdown is not handed a new one at every look. */
 const NO_VERSIONS: string[] = [];
+/** No permissions : a server of before offers none. */
+const NO_PERMISSIONS: ISandboxPermissionInfo[] = [];
 
 /** A text and an editor to read it in : the final Dockerfile, the log of a build. */
 interface IReader {
@@ -141,7 +149,7 @@ interface IReader {
 }
 
 /** A tab of the page : what the address says (`am_sandbox_tab`), its name, its icon, and its part of the documentation. */
-export type TSandboxTab = 'languages' | 'images' | 'origins';
+export type TSandboxTab = 'languages' | 'functions' | 'images' | 'origins';
 
 export interface ISandboxTab {
     key: TSandboxTab;
@@ -160,6 +168,12 @@ export const SANDBOX_TABS: ISandboxTab[] = [
         docs: 'languages',
     },
     {
+        key: 'functions',
+        label: 'Edge Functions',
+        icon: 'fa-bolt',
+        docs: 'edge-functions',
+    },
+    {
         key: 'images',
         label: 'Images and sandboxes',
         icon: 'fa-network-wired',
@@ -173,11 +187,14 @@ export const SANDBOX_TABS: ISandboxTab[] = [
     },
 ];
 
+/** The tabs of an account whose Supabase project no server runs : it has no functions. */
+const TABS_WITHOUT_FUNCTIONS = SANDBOX_TABS.filter(o => o.key !== 'functions');
+
 /** The page of the documentation of Sandbox Settings : each tab has its part of it. */
 const DOCS_PAGE = 'https://docs.apimaker.dev/v4/docs/settings/sandboxSettings.html';
 
-/** What the Save of the page saves, in two parts : the languages, and the sandboxes on the servers. */
-type TSavedPart = 'languages' | 'sandboxes';
+/** What the Save of the page saves, in parts : the languages, the Edge Functions, the sandboxes on the servers. */
+type TSavedPart = 'languages' | 'functions' | 'sandboxes';
 
 /** The tab an address names : the languages unless it names another one. */
 export function tabOf(named: string | null | undefined): TSandboxTab {
@@ -252,13 +269,16 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
     };
 
     autoRestartSeconds: number = null;
-    /** What was saved last, to tell what changed : the languages, and the sandboxes on the servers. */
+    /** What the Edge Functions of the Supabase project of the account run in, and what they may do. */
+    functions: ISandboxFunctions = {};
+    functionsPermissions: ISandboxPermissions = {};
+    /** What was saved last, to tell what changed : the languages, the Edge Functions, the sandboxes on the servers. */
     private saved: { [part in TSavedPart]: string } = {
         languages: '',
+        functions: '',
         sandboxes: '',
     };
 
-    readonly tabs = SANDBOX_TABS;
     /** The tab shown : every tab stays made while another one is shown, so nothing it holds is lost. */
     tab: TSandboxTab = 'languages';
 
@@ -357,6 +377,17 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
 
     // ───────────────────────────────── the tabs ─────────────────────────────────
 
+    /** The tabs of the page : the one of the Edge Functions when the account has some. */
+    get tabs(): ISandboxTab[] {
+        return this.hasFunctions ? SANDBOX_TABS : TABS_WITHOUT_FUNCTIONS;
+    }
+
+    /** Whether the page shows the Edge Functions : a server runs the Supabase project of the account, or their settings
+     * were saved while one did. */
+    get hasFunctions(): boolean {
+        return !!this.overview?.edgeFunctions || !!Object.keys(this.settings?.sandbox?.edgeFunctions || {}).length;
+    }
+
     /** Another tab is shown, and the address says it in place : a reload, or a link copied, opens it again ; Back
      * leaves the page, as it did before the tabs. */
     chooseTab(tab: TSandboxTab) {
@@ -371,10 +402,10 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
         return `${DOCS_PAGE}#${this.tabs.find(o => o.key === this.tab)?.docs || 'languages'}`;
     }
 
-    /** Whether a tab holds changes which are not saved : the languages, or the sandboxes on the servers. The allowed
-     * origins are saved as soon as they change. */
+    /** Whether a tab holds changes which are not saved : the languages, the Edge Functions, or the sandboxes on the
+     * servers. The allowed origins are saved as soon as they change. */
     dirtyTab(tab: TSandboxTab): boolean {
-        const part: TSavedPart = tab === 'languages' ? 'languages' : tab === 'images' ? 'sandboxes' : null;
+        const part: TSavedPart = tab === 'images' ? 'sandboxes' : tab === 'languages' || tab === 'functions' ? tab : null;
         return !!part && !this.loading && !!this.catalog && this.snapshotOf(part) !== this.saved[part];
     }
 
@@ -408,6 +439,8 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
             // The versions of the runtime which is shown : its dropdown offers the ones of Docker Hub from the start.
             this.loadRuntimeVersions(this.runtime?.name);
             await this.loadOverview();
+            // An address which names the tab of the functions, of an account without any.
+            if (!this.tabs.some(o => o.key === this.tab)) this.tab = 'languages';
         } catch (e) {
             this.loadError = e?.error?.errors?.[0]?.message || e?.message || 'The settings of the sandboxes could not be read.';
         } finally {
@@ -442,12 +475,16 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
                     active: o.active !== false,
                 })),
                 dockerfile: shown.dockerfile,
+                permissions: shown.permissions,
             };
             this.customDockerfile[family.family] = !!shown.dockerfile;
         }
+        this.functions = _.cloneDeep(sandbox.edgeFunctions) || {};
+        this.functionsPermissions = this.functions.permissions || {};
         this.originRows = [...(settings.allowedOrigins || [])].sort().map(name => ({ name }));
         this.saved = {
             languages: this.snapshotOf('languages'),
+            functions: this.snapshotOf('functions'),
             sandboxes: this.snapshotOf('sandboxes'),
         };
     }
@@ -500,6 +537,7 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
         return {
             version: of?.version || '',
             dockerfile: of?.dockerfile || '',
+            permissions: { ...(of?.permissions || {}) },
         };
     }
 
@@ -628,10 +666,31 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
 
     /** The state of the images and sandboxes of a family : of the runtime which is shown, else of the first of its runtimes. */
     overviewOf(family: ESandboxFamily): ISandboxOverviewEnvironment {
-        const ofFamily = (this.overview?.environments || []).filter(o => o.family === family);
+        const ofFamily = (this.overview?.environments || []).filter(o => o.family === family && !this.isOfFunctions(o));
         const shown = this.environments[family]?.runtime;
         // Before the settings are saved the server knows the runtime the family ran on : it is shown for the list of languages.
         return ofFamily.find(o => o.runtime === shown) || (family === this.selected ? undefined : ofFamily[0]) || ofFamily.find(o => !shown);
+    }
+
+    /** Whether an environment is the one of the Edge Functions : a sandbox of their own, beside the one of the code. */
+    isOfFunctions(environment: ISandboxOverviewEnvironment): boolean {
+        return environment.key === FUNCTIONS_ENVIRONMENT;
+    }
+
+    /** The image of Deno, as the settings which are edited have it : the Edge Functions run in it too. */
+    get denoImage(): string {
+        const deno = this.familyInfo('javascript')?.runtimes.find(o => o.name === 'deno');
+        if (!deno) return '';
+        const environment = this.environments.javascript;
+        const version = environment?.runtime === 'deno' ? environment.version : this.parked.javascript?.deno?.version;
+        return deno.image.replace('{version}', (version || '').trim() || deno.defaultVersion);
+    }
+
+    /** The settings of Deno are shown : its version and its Dockerfile are the ones of the Edge Functions too. */
+    showDeno() {
+        this.chooseTab('languages');
+        const deno = this.familyInfo('javascript')?.runtimes.find(o => o.name === 'deno');
+        if (deno) this.chooseRuntime(deno);
     }
 
     /** The states of the image of a family on every server, this server first. */
@@ -667,7 +726,8 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
         for (const environment of overview?.environments || []) {
             const family = this.familyInfo(environment.family);
             const runtime = family?.runtimes.find(o => o.name === environment.runtime);
-            const label = family?.label || environment.family;
+            const ofFunctions = this.isOfFunctions(environment);
+            const label = ofFunctions ? 'Edge Functions' : family?.label || environment.family;
             const runtimeLabel = family?.runtimes.length > 1 ? runtime?.label || environment.runtime : '';
             const builds = environment.builds || {};
             const ids = [...new Set([...Object.keys(builds), ...Object.keys(servers).filter(isLive), ...(here ? [here] : [])])];
@@ -676,7 +736,7 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
                 const build = builds[serverId] || null;
                 const sandboxes = this.sandboxesOf(environment, serverId, here);
                 rows.push({
-                    key: `${environment.family}:${environment.runtime}@${serverId}`,
+                    key: `${ofFunctions ? FUNCTIONS_ENVIRONMENT : `${environment.family}:${environment.runtime}`}@${serverId}`,
                     environment,
                     label,
                     runtimeLabel,
@@ -725,6 +785,17 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
         return choices;
     }
 
+    /** The permissions the backend offers for the Edge Functions : the ones of Deno. */
+    get functionsPermissionsOffered(): ISandboxPermissionInfo[] {
+        return this.familyInfo('javascript')?.runtimes.find(o => o.name === 'deno')?.permissions || NO_PERMISSIONS;
+    }
+
+    /** Which code runs on the runtime of a row. */
+    runtimeTitle(row: IImageRow): string {
+        if (this.isOfFunctions(row.environment)) return `The Edge Functions of your Supabase project run on ${row.runtimeLabel}, in a sandbox of their own`;
+        return row.environment.isDefault ? `Code which names no runtime runs on ${row.runtimeLabel}` : `Code which names ${row.runtimeLabel} runs on it`;
+    }
+
     /** What the sandboxes of a row are, one line for each : for the title of its cell. */
     sandboxesTitle(row: IImageRow): string {
         return (row.sandboxes || [])
@@ -756,7 +827,7 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
 
     /** Whether the cards of the language chosen show this runtime. */
     isShown(environment: ISandboxOverviewEnvironment): boolean {
-        return environment.family === this.selected && environment.runtime === this.environment?.runtime;
+        return environment.family === this.selected && environment.runtime === this.environment?.runtime && !this.isOfFunctions(environment);
     }
 
     /** One state for a family : failed somewhere, building somewhere, ready, not built yet, or no code of it yet. */
@@ -785,7 +856,7 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
 
     /** What changed since the last save. */
     get isDirty(): boolean {
-        return this.dirtyTab('languages') || this.dirtyTab('images');
+        return this.dirtyTab('languages') || this.dirtyTab('functions') || this.dirtyTab('images');
     }
 
     since(milliseconds: number): string {
@@ -820,12 +891,14 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
         parked[environment.runtime] = {
             version: environment.version,
             dockerfile: this.customDockerfile[this.selected] ? environment.dockerfile : '',
+            permissions: environment.permissions || {},
         };
         const chosen = parked[runtime.name] || this.runtimeSettings({});
         delete parked[runtime.name];
         environment.runtime = runtime.name;
         environment.version = chosen.version;
         environment.dockerfile = chosen.dockerfile;
+        environment.permissions = chosen.permissions || {};
         this.customDockerfile[this.selected] = !!chosen.dockerfile;
         this.packageVersions = {};
         this.loadRuntimeVersions(runtime.name);
@@ -1047,6 +1120,7 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
             ...this.cleanRuntime(family, environment.runtime, {
                 version: environment.version,
                 dockerfile,
+                permissions: environment.permissions,
             }),
         };
     }
@@ -1055,10 +1129,13 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
     private cleanRuntime(family: ESandboxFamily, runtime: string, of: ISandboxRuntimeSettings): ISandboxRuntimeSettings {
         const info = this.familyInfo(family)?.runtimes.find(o => o.name === runtime);
         const dockerfile = of?.dockerfile || '';
-        return {
+        const clean: ISandboxRuntimeSettings = {
             version: (of?.version || '').trim(),
             dockerfile: dockerfile.trim() === (info?.dockerfile || '').trim() ? '' : dockerfile,
         };
+        const permissions = info?.permissions?.length ? cleanPermissions(of?.permissions) : undefined;
+        if (permissions) clean.permissions = permissions;
+        return clean;
     }
 
     /**
@@ -1073,6 +1150,7 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
         others[shown.runtime] = {
             version: shown.version,
             dockerfile: shown.dockerfile,
+            ...(shown.permissions ? { permissions: shown.permissions } : {}),
         };
         const own = others[byDefault] || this.runtimeSettings({});
         delete others[byDefault];
@@ -1082,17 +1160,28 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
             packages: shown.packages,
             dockerfile: own.dockerfile,
         };
+        if (cleanPermissions(own.permissions)) payload.permissions = own.permissions;
         const runtimes: { [runtime: string]: ISandboxRuntimeSettings } = {};
         for (const name of Object.keys(others).sort()) {
             const of = others[name];
-            if (of.version || of.dockerfile) runtimes[name] = of;
+            if (of.version || of.dockerfile || of.permissions) runtimes[name] = of;
         }
         if (Object.keys(runtimes).length) payload.runtimes = runtimes;
         return payload;
     }
 
-    /** A part of what the Save saves, as a text : the environments of the languages, or the sandboxes on the servers. */
+    /** The settings of the Edge Functions as they are saved : only what is said of them. */
+    private functionsPayload(): ISandboxFunctions {
+        const payload = functionsPayload(this.functions);
+        const permissions = cleanPermissions(this.functionsPermissions);
+        if (permissions) payload.permissions = permissions;
+        return payload;
+    }
+
+    /** A part of what the Save saves, as a text : the environments of the languages, the Edge Functions, or the sandboxes
+     * on the servers. */
     private snapshotOf(part: TSavedPart): string {
+        if (part === 'functions') return JSON.stringify(this.functionsPayload());
         if (part === 'sandboxes') {
             return JSON.stringify({
                 count: this.capacity.sandboxCount || 0,
@@ -1128,6 +1217,8 @@ export class SandboxSettingsC implements OnInit, OnDestroy {
             'settings.sandbox.servers': this.serversPayload(),
             'settings.sandbox.automaticSandboxRestartInSeconds': this.autoRestartSeconds || null,
             'settings.sandbox.environments': environments,
+            // An account without Edge Functions is left without settings for them.
+            ...(this.hasFunctions ? { 'settings.sandbox.edgeFunctions': this.functionsPayload() } : {}),
             'settings.allowedOrigins': this.allowedOrigins(),
         };
         this.saving = true;

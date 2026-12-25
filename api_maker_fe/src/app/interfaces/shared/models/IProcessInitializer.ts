@@ -7,7 +7,7 @@ export interface IProcessInitializer extends IModelBase {
     processInitializerCodeMap: string; // JS code converted from TS will be in this.
     /** The language of the code (`typescript`, `javascript`) : TypeScript when absent. */
     codeLanguage?: string;
-    /** The runtime which runs the code (`node`, `bun`) : the one of the settings of the sandboxes when absent. */
+    /** The runtime which runs the code (`node`, `bun`, `deno`) : the one of the settings of the sandboxes when absent. */
     codeRuntime?: string;
     processInitializerTimeoutInMinutes: number;
     order: number; // Order in which script will be executed.

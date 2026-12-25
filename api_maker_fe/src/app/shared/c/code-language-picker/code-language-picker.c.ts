@@ -19,8 +19,8 @@ interface IRuntimeChoice {
 
 /**
  * Which language a piece of code is written in and which runtime runs it : the languages and the runtimes the
- * backend has, each with its logo. A language with one runtime shows only itself; TypeScript also offers Node.js
- * and Bun, and "Default" for the runtime the settings of the sandboxes name.
+ * backend has, each with its logo. A language with one runtime shows only itself; TypeScript also offers Node.js,
+ * Bun and Deno, and "Default" for the runtime the settings of the sandboxes name.
  *
  * Code which does not choose for itself (`lockedBy`) shows what was chosen for it, and says by what : a hook is
  * written in the language of its API, and the Basic Info of an item is TypeScript (`languageOnly` : API Maker runs

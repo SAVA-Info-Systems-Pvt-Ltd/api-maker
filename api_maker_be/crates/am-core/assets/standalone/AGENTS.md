@@ -14,7 +14,7 @@ Secrets and the settings of the installation are not in git : ask the person.
 - Two gates guard every API. The application token (`x-am-authorization`, an API user) and its groups decide which
   APIs it calls. The person token and the settings of a table (`rowAccess: 'owner'`), or a pre hook, decide which rows.
 - Never skip a finding of the security report : skipping is the team's decision, on the report page.
-- Code is TypeScript or JavaScript. An API and all its hooks run on one runtime (Node.js or Bun).
+- Code is TypeScript or JavaScript. An API and all its hooks run on one runtime (Node.js, Bun or Deno).
 - After every change : save it, read what the server answers, run the test cases.
 
 ## Make a change live

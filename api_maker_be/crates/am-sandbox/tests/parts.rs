@@ -27,7 +27,7 @@
 //! come as.
 //!
 //! ```sh
-//! cargo test -p am-sandbox --test parts -- javascript       # on Node.js and on Bun
+//! cargo test -p am-sandbox --test parts -- javascript       # on Node.js, on Bun and on Deno
 //! # Writes what the runner leaves into parts/cases.json :
 //! AM_TEST_PARTS_RECORD=1 cargo test -p am-sandbox --test parts -- javascript_on_node
 //! ```
@@ -998,6 +998,16 @@ async fn javascript_on_node_holds_to_the_run_in_parts() {
 async fn javascript_on_bun_holds_to_the_run_in_parts() {
     holds_to_the_run_in_parts(&Language { name: "javascript", extension: "js", runtime: || Arc::new(am_sandbox::Bun) })
         .await;
+}
+
+#[tokio::test]
+async fn javascript_on_deno_holds_to_the_run_in_parts() {
+    holds_to_the_run_in_parts(&Language {
+        name: "javascript",
+        extension: "js",
+        runtime: || Arc::new(am_sandbox::Deno),
+    })
+    .await;
 }
 
 /// The file of the cases itself : every case says what goes in and what is expected, and is kept in the layout a

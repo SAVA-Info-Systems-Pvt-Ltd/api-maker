@@ -9,6 +9,9 @@
 //! |---|---|
 //! | `{"t":"ping","token":…}` | `{"t":"pong"}`, then the connection closes : the backend learns that the sandbox is up (the port a container publishes takes connections before anything listens behind it). |
 //! | `{"t":"open","runtime":…,"token":…}` | Nothing : the agent starts the runner of that runtime and gives it the connection as its standard input and output. From then on the backend talks to the runner. |
+//! | `{"t":"start","token":…}` | `{"t":"starting"}` : from then on the backend sends files for the folder the runners work in, and a program which is started there ([`guest`]) : an Edge Function of a Supabase project. |
+//! | `{"t":"port","port":"8000","token":…}` | `{"t":"connected"}` : from then on the connection is the one of this port of the loopback of the container, where a program the backend started listens. |
+//! | `{"t":"forward","port":"54321","token":…}` | `{"t":"forwarding"}` : this port of the loopback of the container leads to the machine of the backend. The connection waits ; once a program of the container connected there, `{"t":"taken"}`, and it is the one of that program. The backend has a few of them wait, and opens another one for each which was taken. |
 //! | anything else | `{"t":"refused","message":…}`, then the connection closes. |
 //!
 //! A frame is 4 bytes (the length, big endian) and that many bytes of UTF-8 JSON. The token is the one the
@@ -32,14 +35,15 @@
 // The locks of the workspace are the ones of `parking_lot` (clippy.toml) : this file has the standard library alone.
 #![allow(clippy::disallowed_types, reason = "the standard library alone, as said above : its `Mutex`")]
 
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead as _, BufReader, Write as _};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 /// The port the agent listens on inside its container.
@@ -135,6 +139,55 @@ pub enum Asked {
     Ping,
     /// The runner of this runtime.
     Open(String),
+    /// A program which is started in the sandbox, with its files ([`guest`]).
+    Start,
+    /// A port of the loopback of the container.
+    Port(u16),
+    /// A port of the loopback of the container which leads to the machine of the backend.
+    Forward(u16),
+}
+
+/// The frames of a connection which starts a program in the sandbox (`{"t":"start"}`), after its first one : a byte
+/// which says what the frame is, then what it holds. The program is a guest of the sandbox, not a runner : it works in
+/// the folder the runners work in, with the environment of the container, and speaks no frames. It ends with its
+/// connection, and so do the programs it started.
+pub mod guest {
+    /// From the backend : a file, as `<path>\n<content>`. The path is one below the folder the runners work in.
+    pub const FILE: u8 = b'f';
+    /// From the backend : a file or a folder which goes (`<path>`).
+    pub const REMOVE: u8 = b'd';
+    /// From the backend : a variable of the environment of the program (`<NAME>=<value>`, whatever the value holds).
+    pub const VARIABLE: u8 = b'v';
+    /// From the backend : the folder the program works in, below the one the runners work in.
+    pub const FOLDER: u8 = b'w';
+    /// From the backend : the program is started ([`super::Launch::write`] ; `{work}` : the folder the runners work in).
+    pub const LAUNCH: u8 = b'x';
+    /// From the backend : what the program reads on its standard input.
+    pub const INPUT: u8 = b'i';
+    /// From the backend : the end of that input.
+    pub const INPUT_ENDS: u8 = b'e';
+    /// From the agent : the files are there and the program runs.
+    pub const STARTED: u8 = b's';
+    /// From the agent : what the program wrote on its standard output.
+    pub const OUTPUT: u8 = b'o';
+    /// From the agent : what it wrote on its standard error.
+    pub const ERRORS: u8 = b'r';
+    /// From the agent : it ended, with this exit code (empty : a signal ended it).
+    pub const ENDED: u8 = b'q';
+    /// From the agent : a file could not be written or the program not be started, in words. Then the connection closes.
+    pub const REFUSED: u8 = b'n';
+    /// The longest of these frames : a file of a function is a page of code, a picture, a model at most.
+    pub const MOST: usize = 256 * 1024 * 1024;
+
+    /// A frame of this kind.
+    #[must_use]
+    pub fn frame(kind: u8, holds: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::with_capacity(holds.len() + 5);
+        frame.extend_from_slice(&u32::try_from(holds.len() + 1).unwrap_or(u32::MAX).to_be_bytes());
+        frame.push(kind);
+        frame.extend_from_slice(holds);
+        frame
+    }
 }
 
 /// A message as a frame : its length, then the message.
@@ -171,6 +224,46 @@ pub fn open_frame(runtime: &str, token: Option<&str>) -> Vec<u8> {
     framed(message.as_bytes())
 }
 
+/// The frame which opens a connection to start a program in the sandbox ([`guest`]).
+#[must_use]
+pub fn start_frame(token: Option<&str>) -> Vec<u8> {
+    named_frame("start", None, token)
+}
+
+/// The frame which opens a connection to a port of the loopback of the container.
+#[must_use]
+pub fn port_frame(port: u16, token: Option<&str>) -> Vec<u8> {
+    named_frame("port", Some(port), token)
+}
+
+/// The frame of a connection which waits for a program of the container that connects to this port of its loopback.
+#[must_use]
+pub fn forward_frame(port: u16, token: Option<&str>) -> Vec<u8> {
+    named_frame("forward", Some(port), token)
+}
+
+fn named_frame(name: &str, port: Option<u16>, token: Option<&str>) -> Vec<u8> {
+    let mut message = format!(r#"{{"t":"{name}""#);
+    if let Some(port) = port {
+        message.push_str(&format!(r#","port":"{port}""#));
+    }
+    if let Some(token) = token {
+        message.push_str(r#","token":"#);
+        json_string(&mut message, token);
+    }
+    message.push('}');
+    framed(message.as_bytes())
+}
+
+/// What an agent answers a connection which starts a program with, without its length : [`guest`] is what follows.
+pub const STARTING: &[u8] = br#"{"t":"starting"}"#;
+/// What an agent answers a connection to a port with, without its length : what follows is the port's.
+pub const CONNECTED: &[u8] = br#"{"t":"connected"}"#;
+/// What an agent answers a connection which waits for a program with, without its length.
+pub const FORWARDING: &[u8] = br#"{"t":"forwarding"}"#;
+/// What it says on such a connection once a program connected, without its length : what follows is the program's.
+pub const TAKEN: &[u8] = br#"{"t":"taken"}"#;
+
 /// What an agent answers a ping with, without its length.
 pub const PONG: &[u8] = br#"{"t":"pong"}"#;
 
@@ -198,6 +291,14 @@ pub fn asked(frame: &[u8], token: Option<&str>) -> Result<Asked, String> {
                 Ok(Asked::Open(runtime.to_owned()))
             } else {
                 Err(format!("'{runtime}' is no name of a runtime."))
+            }
+        }
+        Some("start") => Ok(Asked::Start),
+        Some(kind @ ("port" | "forward")) => {
+            let named = field("port").unwrap_or_default();
+            match named.parse::<u16>() {
+                Ok(port) if port > 0 => Ok(if kind == "port" { Asked::Port(port) } else { Asked::Forward(port) }),
+                _ => Err(format!("'{named}' is no port.")),
             }
         }
         _ => Err(refused()),
@@ -399,7 +500,42 @@ struct State {
     since: Mutex<Instant>,
     /// The agent is ending : connections are not served any more.
     ending: AtomicBool,
+    /// The ports of the loopback of the container which lead to the machine of the backend.
+    forwarded: Mutex<HashMap<u16, Arc<Forwarded>>>,
 }
+
+/// A port of the loopback of the container which leads to the machine of the backend : the connections of the backend
+/// which wait for a program of the container, the oldest first.
+#[derive(Debug, Default)]
+struct Forwarded {
+    waiting: Mutex<VecDeque<mpsc::Sender<TcpStream>>>,
+    come: Condvar,
+}
+
+impl Forwarded {
+    /// Hands the connection of a program to a connection of the backend which waits : the next one which comes, within
+    /// [`FORWARD_PATIENCE`], when none does. A connection of the backend which was hung up meanwhile is passed over.
+    fn hand_over(&self, mut program: TcpStream) {
+        let until = Instant::now() + FORWARD_PATIENCE;
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            while let Some(takes) = waiting.pop_front() {
+                match takes.send(program) {
+                    Ok(()) => return,
+                    Err(mpsc::SendError(back)) => program = back,
+                }
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            waiting = self.come.wait_timeout(waiting, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+}
+
+/// How long a program which connects to a forwarded port waits for a connection of the backend.
+const FORWARD_PATIENCE: Duration = Duration::from_secs(10);
 
 impl State {
     fn opened(&self) {
@@ -524,6 +660,7 @@ impl Agent {
             served: AtomicBool::new(false),
             since: Mutex::new(Instant::now()),
             ending: AtomicBool::new(false),
+            forwarded: Mutex::default(),
         });
         Ok(Self {
             listener,
@@ -752,8 +889,326 @@ fn connection<W: Wire>(mut socket: W, options: &Options, state: &State) -> io::R
             state.served.store(true, Ordering::Release);
             open(socket, &runtime, options, state)
         }
+        Ok(Asked::Start) => {
+            state.served.store(true, Ordering::Release);
+            start(socket, options, state)
+        }
+        Ok(Asked::Port(port)) => connect_port(socket, port),
+        Ok(Asked::Forward(port)) => {
+            state.served.store(true, Ordering::Release);
+            forward(socket, port, state)
+        }
         Err(message) => refuse(socket, &message),
     }
+}
+
+/// Hands a connection to a port of the loopback of the container.
+fn connect_port<W: Wire>(mut socket: W, port: u16) -> io::Result<()> {
+    let program = match TcpStream::connect((Ipv4Addr::LOCALHOST, port)) {
+        Ok(program) => program,
+        Err(error) => return refuse(socket, &format!("Nothing answers on the port {port} of the sandbox : {error}")),
+    };
+    let _ = program.set_nodelay(true);
+    socket.write_all(&framed(CONNECTED))?;
+    relay(&socket, &program)
+}
+
+/// A connection of the backend waits for a program of the container which connects to `port` of its loopback, and is
+/// the one of that program from then on. The port is listened on from the first connection which asks for it on.
+fn forward<W: Wire>(mut socket: W, port: u16, state: &State) -> io::Result<()> {
+    let forwarded = {
+        let mut all = state.forwarded.lock().unwrap_or_else(PoisonError::into_inner);
+        match all.get(&port) {
+            Some(forwarded) => Arc::clone(forwarded),
+            None => {
+                let forwarded = Arc::new(Forwarded::default());
+                if let Err(error) = listen_for(port, &forwarded) {
+                    drop(all);
+                    return refuse(socket, &format!("The port {port} of the sandbox can not be listened on : {error}"));
+                }
+                all.insert(port, Arc::clone(&forwarded));
+                forwarded
+            }
+        }
+    };
+    socket.write_all(&framed(FORWARDING))?;
+    let (takes, taken) = mpsc::channel();
+    forwarded.waiting.lock().unwrap_or_else(PoisonError::into_inner).push_back(takes);
+    forwarded.come.notify_one();
+    loop {
+        match taken.recv_timeout(LOOK_EVERY) {
+            Ok(program) => {
+                let _ = program.set_nodelay(true);
+                socket.write_all(&framed(TAKEN))?;
+                return relay(&socket, &program);
+            }
+            // (One which goes leaves its place : a program is handed to the next one.)
+            Err(_) if state.ending.load(Ordering::Acquire) || is_hung_up(&socket) => return Ok(()),
+            Err(_) => {}
+        }
+    }
+}
+
+/// Listens on a port of the loopback of the container (of IPv6 too, where there is one : `localhost` may be either), and
+/// hands each program which connects to a connection of the backend which waits.
+fn listen_for(port: u16, forwarded: &Arc<Forwarded>) -> io::Result<()> {
+    let first = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    let second = TcpListener::bind((IpAddr::V6(Ipv6Addr::LOCALHOST), port)).ok();
+    for listener in std::iter::once(first).chain(second) {
+        let forwarded = Arc::clone(forwarded);
+        std::thread::Builder::new().name("am-agent-forward".to_owned()).spawn(move || {
+            for accepted in listener.incoming() {
+                let Ok(program) = accepted else {
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                };
+                // A program which waits for the backend holds up no other one.
+                let forwarded = Arc::clone(&forwarded);
+                let _ = std::thread::Builder::new()
+                    .name("am-agent-forwarding".to_owned())
+                    .spawn(move || forwarded.hand_over(program));
+            }
+        })?;
+    }
+    Ok(())
+}
+
+/// Whether the backend hung up a connection nothing is read from.
+#[cfg(unix)]
+fn is_hung_up<W: Wire>(socket: &W) -> bool {
+    use std::os::fd::AsRawFd as _;
+
+    let Ok(watched) = socket.copy().map(Wire::into_descriptor) else { return true };
+    sys::hung_up(watched.as_raw_fd(), 0).unwrap_or(true)
+}
+
+/// (An agent which is no program of a container forwards nothing : its machine is the one of its backend.)
+#[cfg(not(unix))]
+fn is_hung_up<W: Wire>(_socket: &W) -> bool {
+    false
+}
+
+/// Reads a frame of a connection which starts a program : its kind and what it holds. `None` : the backend hung up.
+fn guest_frame(socket: &mut impl io::Read) -> io::Result<Option<(u8, Vec<u8>)>> {
+    let mut head = [0_u8; 5];
+    match socket.read_exact(&mut head) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+    if length == 0 || length > guest::MOST {
+        return Err(io::Error::other("a frame is too long, or holds nothing"));
+    }
+    let mut holds = vec![0_u8; length - 1];
+    socket.read_exact(&mut holds)?;
+    Ok(Some((head[4], holds)))
+}
+
+/// A path of a frame below the folder the runners work in : nothing which leads out of it.
+fn below(work: &Path, path: &[u8]) -> Result<PathBuf, String> {
+    let named = std::str::from_utf8(path).map_err(|_| "the path of a file is no text".to_owned())?;
+    let path = Path::new(named);
+    let stays = path.components().all(|part| matches!(part, std::path::Component::Normal(_)));
+    if named.is_empty() || !stays {
+        return Err(format!("'{named}' is no path below the folder of the sandbox"));
+    }
+    Ok(work.join(path))
+}
+
+/// Writes a file of a program (`<path>\n<content>`) : whoever reads it meanwhile reads the old one or the new one.
+fn write_file(work: &Path, holds: &[u8]) -> Result<(), String> {
+    let at = holds.iter().position(|byte| *byte == b'\n').ok_or("a file has no path")?;
+    let path = below(work, &holds[..at])?;
+    let said = |error: io::Error| format!("{} : {error}", path.display());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(said)?;
+    }
+    let mut making = path.clone().into_os_string();
+    making.push(".am-new");
+    std::fs::write(&making, &holds[at + 1..]).map_err(said)?;
+    std::fs::rename(&making, &path).map_err(said)
+}
+
+fn remove_file(work: &Path, holds: &[u8]) -> Result<(), String> {
+    let path = below(work, holds)?;
+    let gone = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+    match gone {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(format!("{} : {error}", path.display())),
+        _ => Ok(()),
+    }
+}
+
+/// Starts a program with its files on a connection of the backend ([`guest`]).
+fn start<W: Wire>(mut socket: W, options: &Options, state: &State) -> io::Result<()> {
+    let Some(work) = options.work.clone().filter(|work| work.is_dir()) else {
+        return refuse(socket, "This sandbox has no folder to work in.");
+    };
+    socket.write_all(&framed(STARTING))?;
+    let mut variables: Vec<(String, String)> = Vec::new();
+    let mut folder = work.clone();
+    loop {
+        let Some((kind, holds)) = guest_frame(&mut socket)? else { return Ok(()) };
+        let done = match kind {
+            guest::FILE => write_file(&work, &holds),
+            guest::REMOVE => remove_file(&work, &holds),
+            guest::FOLDER => below(&work, &holds).map(|found| folder = found),
+            guest::VARIABLE => match String::from_utf8_lossy(&holds).split_once('=') {
+                Some((name, value)) if !name.is_empty() => {
+                    variables.push((name.to_owned(), value.to_owned()));
+                    Ok(())
+                }
+                _ => Err("a variable has no name".to_owned()),
+            },
+            guest::LAUNCH => {
+                let text = String::from_utf8_lossy(&holds).into_owned();
+                match Launch::parse(&text, "", &path_text(&work)) {
+                    Ok(launch) => {
+                        let mut command = Command::new(&launch.program);
+                        command
+                            .args(&launch.args)
+                            // The token is the backend's : the program has no use for it.
+                            .env_remove(TOKEN_VARIABLE)
+                            .env_remove(SOCKET_VARIABLE)
+                            .envs(launch.env.iter().map(|(name, value)| (name, value)))
+                            .envs(variables.iter().map(|(name, value)| (name, value)))
+                            .current_dir(&folder);
+                        return host_guest(socket, command, &launch.program, state);
+                    }
+                    Err(message) => Err(message),
+                }
+            }
+            other => Err(format!("a frame of a kind which is none ({other})")),
+        };
+        if let Err(message) = done {
+            socket.write_all(&guest::frame(guest::REFUSED, message.as_bytes()))?;
+            return end_of(&socket);
+        }
+    }
+}
+
+/// Runs a program of the backend : what the backend sends is its input, what it writes goes to the backend, and it ends
+/// with the connection, with every program it started (they are one group).
+fn host_guest<W: Wire>(mut socket: W, mut command: Command, program: &str, state: &State) -> io::Result<()> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            socket.write_all(&guest::frame(guest::REFUSED, format!("{program} : {error}").as_bytes()))?;
+            return end_of(&socket);
+        }
+    };
+    let answers = Arc::new(Mutex::new(socket.copy()?));
+    let say_to = |answers: &Mutex<W>, kind: u8, holds: &[u8]| {
+        answers.lock().unwrap_or_else(PoisonError::into_inner).write_all(&guest::frame(kind, holds))
+    };
+    say_to(&answers, guest::STARTED, &[])?;
+    let mut writing = Vec::new();
+    let outputs: [(u8, Option<Box<dyn io::Read + Send>>); 2] = [
+        (guest::OUTPUT, child.stdout.take().map(|output| Box::new(output) as Box<dyn io::Read + Send>)),
+        (guest::ERRORS, child.stderr.take().map(|output| Box::new(output) as Box<dyn io::Read + Send>)),
+    ];
+    for (kind, output) in outputs {
+        let Some(mut output) = output else { continue };
+        let answers = Arc::clone(&answers);
+        writing.push(std::thread::Builder::new().name("am-agent-guest-output".to_owned()).spawn(move || {
+            let mut piece = vec![0_u8; 16 * 1024];
+            while let Ok(read) = output.read(&mut piece) {
+                if read == 0 || say_to(&answers, kind, &piece[..read]).is_err() {
+                    return;
+                }
+            }
+        })?);
+    }
+    // What the backend sends is the input of the program ; its end is the end of the program.
+    let gone = Arc::new(AtomicBool::new(false));
+    let (mut input, hung_up) = (child.stdin.take(), Arc::clone(&gone));
+    let mut from_backend = socket.copy()?;
+    let reading = std::thread::Builder::new().name("am-agent-guest-input".to_owned()).spawn(move || {
+        while let Ok(Some((kind, holds))) = guest_frame(&mut from_backend) {
+            match kind {
+                guest::INPUT => {
+                    // (A program which reads no more has closed it.)
+                    let written = input.as_mut().map(|input| input.write_all(&holds).and_then(|()| input.flush()));
+                    if matches!(written, Some(Err(_))) {
+                        input = None;
+                    }
+                }
+                guest::INPUT_ENDS => input = None,
+                _ => {}
+            }
+        }
+        hung_up.store(true, Ordering::Release);
+    })?;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if gone.load(Ordering::Acquire) || state.ending.load(Ordering::Acquire) {
+            break None;
+        }
+        std::thread::sleep(LOOK_EVERY / 5);
+    };
+    // What it started goes with it, also when it ended by itself : nothing of it writes to the connection any more.
+    #[cfg(unix)]
+    sys::end_group(child.id());
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    for written in writing {
+        let _ = written.join();
+    }
+    let code = status.and_then(|status| status.code()).map(|code| code.to_string()).unwrap_or_default();
+    let _ = say_to(&answers, guest::ENDED, code.as_bytes());
+    let _ = socket.no_more();
+    let until = Instant::now() + REFUSED_PATIENCE;
+    while !gone.load(Ordering::Acquire) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = socket.hang_up();
+    let _ = reading.join();
+    Ok(())
+}
+
+/// Ends a connection whose last word was written : the backend reads it, and closes its side ; for a moment at most.
+fn end_of<W: Wire>(socket: &W) -> io::Result<()> {
+    socket.no_more()?;
+    let mut reads = socket.copy()?;
+    let until = Instant::now() + REFUSED_PATIENCE;
+    let mut dropped = [0_u8; 4096];
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || socket.patience(Some(left)).is_err() {
+            break;
+        }
+        match reads.read(&mut dropped) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    let _ = socket.hang_up();
+    Ok(())
+}
+
+/// The bytes of a connection go to what listens in the container (`engine`) and back, until either side ends : then both
+/// are closed.
+fn relay<W: Wire>(socket: &W, engine: &TcpStream) -> io::Result<()> {
+    let (mut from_backend, mut to_engine) = (socket.copy()?, engine.try_clone()?);
+    let up = std::thread::Builder::new().name("am-agent-relay".to_owned()).spawn(move || {
+        let _ = io::copy(&mut from_backend, &mut to_engine);
+        let _ = to_engine.shutdown(Shutdown::Write);
+    })?;
+    let (mut from_engine, mut to_backend) = (engine.try_clone()?, socket.copy()?);
+    let _ = io::copy(&mut from_engine, &mut to_backend);
+    let _ = socket.hang_up();
+    let _ = engine.shutdown(Shutdown::Both);
+    let _ = up.join();
+    Ok(())
 }
 
 /// Starts the runner of a runtime on a connection.
@@ -871,29 +1326,16 @@ fn refuse<W: Wire>(mut socket: W, message: &str) -> io::Result<()> {
     // refused. So the answer is ended, what the backend wrote is read and dropped until it closes its side (it does
     // once it read the answer), and only then the connection is closed. For a moment at most : a connection which
     // stays open is closed all the same.
-    socket.no_more()?;
-    let until = Instant::now() + REFUSED_PATIENCE;
-    let mut dropped = [0_u8; 1024];
-    loop {
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() || socket.patience(Some(left)).is_err() {
-            break;
-        }
-        match socket.read(&mut dropped) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => break,
-        }
-    }
-    let _ = socket.hang_up();
-    Ok(())
+    end_of(&socket)
 }
 
 /// What the operating system is asked directly : whether the other side of a socket hung up, without reading
 /// what it sent (that is the runner's to read), and no huge pages for the runners.
 #[cfg(unix)]
-#[allow(unsafe_code, reason = "calls of the C library the standard library does not offer : poll, recv and prctl")]
+#[allow(
+    unsafe_code,
+    reason = "calls of the C library the standard library does not offer : poll, recv, prctl and kill"
+)]
 mod sys {
     use std::ffi::{c_int, c_short};
 
@@ -915,6 +1357,18 @@ mod sys {
         fn recv(socket: c_int, buffer: *mut std::ffi::c_void, length: usize, flags: c_int) -> isize;
         #[cfg(target_os = "linux")]
         fn prctl(option: c_int, ...) -> c_int;
+        fn kill(process: c_int, signal: c_int) -> c_int;
+    }
+
+    /// Ends the processes of a group (`SIGKILL`) : the ones a program of the backend started, whose group is its own.
+    pub(super) fn end_group(leader: u32) {
+        const SIGKILL: c_int = 9;
+        let Ok(group) = c_int::try_from(leader) else { return };
+        // (0 and 1 are no group of a program : `kill(-1)` would end every process it may.)
+        if group > 1 {
+            // SAFETY: `kill` takes two numbers and touches nothing of the caller ; a group which is gone is an error.
+            let _ = unsafe { kill(-group, SIGKILL) };
+        }
     }
 
     /// Transparent huge pages off for this process and every runner it starts (`PR_SET_THP_DISABLE` : the flag is
@@ -1039,6 +1493,229 @@ pub fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    /// Reads one frame of an agent : its length, then that many bytes.
+    #[cfg(unix)]
+    fn read_frame(stream: &mut TcpStream) -> Vec<u8> {
+        use std::io::Read as _;
+
+        let mut length = [0_u8; 4];
+        stream.read_exact(&mut length).expect("a frame");
+        let mut frame = vec![0_u8; u32::from_be_bytes(length) as usize];
+        stream.read_exact(&mut frame).expect("its bytes");
+        frame
+    }
+
+    /// An agent in this process, which works in a folder of its own.
+    #[cfg(unix)]
+    struct Working {
+        address: SocketAddr,
+        stopper: Stopper,
+        serving: Option<std::thread::JoinHandle<()>>,
+        work: PathBuf,
+    }
+
+    #[cfg(unix)]
+    impl Working {
+        fn new(name: &str) -> Self {
+            let work = std::env::temp_dir().join(format!("am-agent-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&work);
+            std::fs::create_dir_all(&work).expect("a folder");
+            let agent = Agent::bind(Options {
+                address: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                work: Some(work.clone()),
+                token: Some("the token".to_owned()),
+                wait_for_first: Duration::from_secs(60),
+                ..Options::default()
+            })
+            .expect("bound");
+            let address = agent.local_addr().expect("its address");
+            let stopper = agent.stopper();
+            let serving = Some(std::thread::spawn(move || agent.serve()));
+            Self { address, stopper, serving, work }
+        }
+
+        /// A connection whose first frame is `frame`, with what the agent answered it.
+        fn asks(&self, frame: &[u8]) -> (TcpStream, String) {
+            use std::io::Write as _;
+
+            let mut stream = TcpStream::connect(self.address).expect("the agent is reached");
+            stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a patience");
+            stream.write_all(frame).expect("asked");
+            let answer = String::from_utf8(read_frame(&mut stream)).expect("text");
+            (stream, answer)
+        }
+
+        /// A connection which starts a program, with these frames sent.
+        fn starts(&self, frames: &[(u8, &[u8])]) -> TcpStream {
+            use std::io::Write as _;
+
+            let (mut stream, answer) = self.asks(&start_frame(Some("the token")));
+            assert_eq!(answer.as_bytes(), STARTING);
+            for (kind, holds) in frames {
+                stream.write_all(&guest::frame(*kind, holds)).expect("sent");
+            }
+            stream
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Working {
+        fn drop(&mut self) {
+            self.stopper.stop();
+            let _ = self.serving.take().map(std::thread::JoinHandle::join);
+            let _ = std::fs::remove_dir_all(&self.work);
+        }
+    }
+
+    /// What a program says until it ended : its output, its errors, and its last frame.
+    #[cfg(unix)]
+    fn heard(stream: &mut TcpStream) -> (String, String, (u8, String)) {
+        let (mut output, mut errors) = (String::new(), String::new());
+        loop {
+            let (kind, holds) = guest_frame(stream).expect("a frame").expect("not the end yet");
+            let text = String::from_utf8_lossy(&holds).into_owned();
+            match kind {
+                guest::OUTPUT => output.push_str(&text),
+                guest::ERRORS => errors.push_str(&text),
+                guest::STARTED => {}
+                last => return (output, errors, (last, text)),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_of_the_backend_runs_in_the_sandbox_with_its_files_and_variables() {
+        use std::io::Write as _;
+
+        let agent = Working::new("guest");
+        let launch = Launch {
+            program: "sh".to_owned(),
+            args: vec![
+                "-c".to_owned(),
+                "cat part.txt; printf '%s' \"$KEY\"; echo {work} >&2; read said; echo \"read $said\"; exit 7"
+                    .to_owned(),
+            ],
+            env: vec![("FROM_LAUNCH".to_owned(), "1".to_owned())],
+        };
+        let mut stream = agent.starts(&[
+            (guest::FILE, b"app/deep/part.txt\nthe\nfile\n"),
+            (guest::FILE, b"app/old.txt\ngoes"),
+            (guest::REMOVE, b"app/old.txt"),
+            (guest::REMOVE, b"app/never-there"),
+            (guest::VARIABLE, b"KEY=-----BEGIN KEY-----\nline=two\n"),
+            (guest::FOLDER, b"app/deep"),
+            (guest::LAUNCH, launch.write().as_bytes()),
+            (guest::INPUT, b"hel"),
+            (guest::INPUT, b"lo\n"),
+        ]);
+        let (output, errors, ended) = heard(&mut stream);
+        assert_eq!(output, "the\nfile\n-----BEGIN KEY-----\nline=two\nread hello\n");
+        assert_eq!(errors.trim(), path_text(&agent.work));
+        assert_eq!(ended, (guest::ENDED, "7".to_owned()));
+        assert!(agent.work.join("app/deep/part.txt").is_file() && !agent.work.join("app/old.txt").exists());
+        // What can not be done is said, and nothing is written out of the folder.
+        for (frames, says) in [
+            (vec![(guest::FILE, b"../out.txt\nx".as_slice())], "no path below"),
+            (vec![(guest::FILE, b"/etc/am-out\nx".as_slice())], "no path below"),
+            (vec![(guest::VARIABLE, b"no value".as_slice())], "no name"),
+            (vec![(guest::LAUNCH, b"program am-no-such-program\n".as_slice())], "am-no-such-program"),
+            (vec![(b'?', b"".as_slice())], "of a kind which is none"),
+        ] {
+            let mut stream = agent.starts(&frames);
+            let (_, _, (kind, said)) = heard(&mut stream);
+            assert!(kind == guest::REFUSED && said.contains(says), "{said}");
+        }
+        // The program ends with its connection, and so does what it started.
+        let mark = agent.work.join("alive");
+        let runs = format!("(while true; do date > '{}'; sleep 0.05; done) & echo up; wait", mark.display());
+        let launch = Launch { program: "sh".to_owned(), args: vec!["-c".to_owned(), runs], env: Vec::new() };
+        let mut stream = agent.starts(&[(guest::LAUNCH, launch.write().as_bytes())]);
+        assert_eq!(guest_frame(&mut stream).expect("a frame").expect("started").0, guest::STARTED);
+        assert_eq!(guest_frame(&mut stream).expect("a frame"), Some((guest::OUTPUT, b"up\n".to_vec())));
+        stream.flush().expect("nothing waits");
+        drop(stream);
+        let until = Instant::now() + Duration::from_secs(10);
+        while !agent.stopper.serves_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let _ = std::fs::remove_file(&mark);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!mark.exists(), "what the program started writes no more");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_port_of_the_sandbox_is_reached_and_a_port_of_the_backend_is_there() {
+        use std::io::{Read as _, Write as _};
+
+        let agent = Working::new("ports");
+        // Something listens in the sandbox : it answers what it is sent in capitals.
+        let program = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a program");
+        let port = program.local_addr().expect("its port").port();
+        std::thread::spawn(move || {
+            for accepted in program.incoming() {
+                let Ok(mut stream) = accepted else { return };
+                let mut piece = [0_u8; 64];
+                while let Ok(read) = stream.read(&mut piece) {
+                    if read == 0 || stream.write_all(&piece[..read].to_ascii_uppercase()).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        let (mut stream, answer) = agent.asks(&port_frame(port, Some("the token")));
+        assert_eq!(answer.as_bytes(), CONNECTED);
+        stream.write_all(b"hello").expect("written");
+        let mut said = [0_u8; 5];
+        stream.read_exact(&mut said).expect("answered");
+        assert_eq!(&said, b"HELLO");
+        drop(stream);
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|free| free.local_addr()).expect("a port");
+        let (_, answer) = agent.asks(&port_frame(free.port(), Some("the token")));
+        assert!(answer.contains("Nothing answers on the port"), "{answer}");
+        for frame in [port_frame(port, None), forward_frame(port, Some("wrong")), start_frame(None)] {
+            assert!(agent.asks(&frame).1.contains("refused"), "nothing without the token");
+        }
+
+        // A port which leads to the backend : two of its connections wait, a program of the sandbox takes the first.
+        let forwarded = free.port();
+        let (hung_up, answer) = agent.asks(&forward_frame(forwarded, Some("the token")));
+        assert_eq!(answer.as_bytes(), FORWARDING);
+        let (mut waits, answer) = agent.asks(&forward_frame(forwarded, Some("the token")));
+        assert_eq!(answer.as_bytes(), FORWARDING);
+        // One the backend gave up is passed over.
+        drop(hung_up);
+        std::thread::sleep(LOOK_EVERY * 3);
+        let mut program = TcpStream::connect((Ipv4Addr::LOCALHOST, forwarded)).expect("the port is there");
+        program.set_read_timeout(Some(Duration::from_secs(20))).expect("a patience");
+        assert_eq!(read_frame(&mut waits), TAKEN);
+        program.write_all(b"GET").expect("written");
+        let mut asked = [0_u8; 3];
+        waits.read_exact(&mut asked).expect("the backend reads it");
+        waits.write_all(b"200").expect("answered");
+        let mut answered = [0_u8; 3];
+        program.read_exact(&mut answered).expect("the program reads it");
+        assert_eq!((&asked, &answered), (b"GET", b"200"));
+        // A program which comes before a connection of the backend waits for one.
+        let mut early = TcpStream::connect((Ipv4Addr::LOCALHOST, forwarded)).expect("the port is there");
+        early.write_all(b"early").expect("written");
+        std::thread::sleep(Duration::from_millis(100));
+        let (mut late, answer) = agent.asks(&forward_frame(forwarded, Some("the token")));
+        assert_eq!(answer.as_bytes(), FORWARDING);
+        assert_eq!(read_frame(&mut late), TAKEN);
+        let mut asked = [0_u8; 5];
+        late.read_exact(&mut asked).expect("the backend reads it");
+        assert_eq!(&asked, b"early");
+        // The end of one side is the end of the other.
+        drop(late);
+        assert_eq!(early.read(&mut [0_u8; 8]).expect("the end"), 0);
+        // A port something listens on already is not taken from it.
+        let (_, answer) = agent.asks(&forward_frame(port, Some("the token")));
+        assert!(answer.contains("can not be listened on"), "{answer}");
+    }
+
     #[test]
     fn the_program_of_a_container_does_not_start_without_its_token() {
         let with = |token: Option<&str>| Options { token: token.map(str::to_owned), ..Options::default() };
@@ -1094,6 +1771,13 @@ mod tests {
         );
         assert!(asked(br#"{"t":"open","runtime":""}"#, None).is_err());
         assert!(asked(br#"{"t":"open","runtime":"Bun"}"#, None).is_err());
+        assert_eq!(asked(&body(start_frame(None)), None), Ok(Asked::Start));
+        assert_eq!(asked(&body(port_frame(8000, None)), None), Ok(Asked::Port(8000)));
+        assert_eq!(asked(&body(forward_frame(54321, Some("t"))), Some("t")), Ok(Asked::Forward(54321)));
+        for none in ["0", "65536", "-1", "http"] {
+            let frame = format!(r#"{{"t":"port","port":"{none}"}}"#);
+            assert_eq!(asked(frame.as_bytes(), None), Err(format!("'{none}' is no port.")));
+        }
     }
 
     #[test]

@@ -56,7 +56,11 @@
                 The server of {{ plan.instance }} does not answer : {{ plan.problem }}
                 {{ sampleOnly ? 'Connect a database of yours first : the step before this one does it.' : 'Check its connection on Instance API.' }}
             </p>
-            <p class="cc-note" *ngIf="plan.reachable && plan.taken">A database {{ plan.database }} is there already : pick a database you have, or remove it first.</p>
+            <p class="cc-note" *ngIf="plan.reachable && plan.taken && !plan.connectsTo">A database {{ plan.database }} is there already : pick a database you have, or remove it first.</p>
+            <p class="cc-note" *ngIf="plan.reachable && plan.connectsTo" data-test="tour-data-connects-to">
+                The connection string of {{ plan.instance }} names the database {{ plan.connectsTo }}, so every call works in that one.
+                {{ places.length ? 'The tour data goes there, next to your tables. Remove it, and only its own tables go.' : 'The server keeps it for itself : name another one in the connection string.' }}
+            </p>
 
             <div class="cc-group" data-test="tour-data-tables">
                 <div class="cc-group__title"><i class="fas fa-table"></i> A small shop : {{ plan.tables?.length }} tables, {{ rows }} rows</div>

@@ -1,11 +1,12 @@
-// What runs an Edge Function (API Maker) : the engine starts one Deno for each function, with a file which imports this
-// one, then the function (see `worker.rs`). Here is what Supabase's runtime has and Deno has not (`EdgeRuntime`), and the
-// way the requests come : the function serves with `Deno.serve`, `export default { fetch }`, the `serve` of the old
-// standard library or a server of `node:http` (Express), and each of them is given the requests of the engine.
+// What runs an Edge Function (API Maker) : the engine starts one Deno for each function, in a sandbox or on its own machine,
+// with a file which imports this one, then the function (see `worker.rs`). Here is what Supabase's runtime has and Deno has
+// not (`EdgeRuntime`, `Supabase.ai`), and the way the requests come : the function serves with `Deno.serve`, `export default
+// { fetch }`, the `serve` of the old standard library or a server of `node:http` (Express), and each of them is given the
+// requests of the engine.
 //
 // The engine says who the function is on the first line of the standard input, and reads on the standard output where it
-// listens. It answers the engine alone, on this machine. It ends by itself when it has had nothing to do for a while, and
-// when the engine goes : the engine holds its standard input.
+// listens. It answers the engine alone, on the machine or in the sandbox it runs in. It ends by itself when it has had
+// nothing to do for a while, and when the engine goes : the engine holds its standard input.
 //
 // Nothing here is waited for at the top : the function's own module would start before it.
 
@@ -20,6 +21,8 @@ interface Asked {
     idle: number
     /** The names of the environment the function has : its secrets. */
     env: string[]
+    /** It runs in a sandbox : what the image of the sandbox has in its environment is for it too. */
+    sandbox: boolean
 }
 
 type Handler = (request: Request, info: Deno.ServeHandlerInfo) => Response | Promise<Response>
@@ -47,8 +50,11 @@ if (['DENO_CERT', 'DENO_TLS_CA_STORE', 'NODE_EXTRA_CA_CERTS'].some((name) => env
 // the system reads three of them while the function runs : Winsock finds its providers under %SystemRoot% at the first socket
 // (without it : os error 10106), and a temporary file goes into %TMP% or %TEMP%. They name folders of the machine, no secret.
 const forWindows = (name: string) => Deno.build.os === 'windows' && /^(SystemRoot|TEMP|TMP)$/i.test(name)
+// In a sandbox nothing of the server is there : `PATH` leads to the programs its Dockerfile installed. What is API Maker's and
+// Deno's own goes there too.
+const isOfSandbox = (name: string) => asked.sandbox && !/^(AM_|DENO_|NPM_CONFIG_|JSR_URL$|NODE_OPTIONS$|NODE_EXTRA_CA_CERTS$|IS_INSIDE_SANDBOX$)/i.test(name)
 for (const name of Object.keys(env.toObject())) {
-    if (!asked.env.includes(name) && !/^(https?|no|all)_proxy$/i.test(name) && !forWindows(name)) env.delete(name)
+    if (!asked.env.includes(name) && !/^(https?|no|all)_proxy$/i.test(name) && !forWindows(name) && !isOfSandbox(name)) env.delete(name)
 }
 
 // ---- What Supabase's runtime has ----------------------------------------------------------------------------------------
@@ -68,8 +74,138 @@ function working<T>(work: Promise<T>): Promise<T> {
 
 const failed = (what: string, error: unknown) => console.error(`${asked.name} : ${what}`, error)
 
+// ---- The models (`Supabase.ai`) : `gte-small` in a worker of the function (`ai.ts`), another one at a server the project names.
+
+interface AiOptions {
+    /** `gte-small` : the mean of the rows of the words (default), of the length 1 (default). */
+    mean_pool?: boolean
+    normalize?: boolean
+    /** Another model : its answer as it is made, how long it may take in seconds (60), what the server speaks (`ollama`). */
+    stream?: boolean
+    timeout?: number
+    mode?: 'ollama' | 'openaicompatible'
+    signal?: AbortSignal
+}
+interface Embeddings {
+    worker: Worker
+    ready: Promise<void>
+    waiting: Map<number, { found: (embedding: number[]) => void; failed: (error: Error) => void }>
+    asked: number
+}
+let embeddings: Embeddings | undefined
+
+/** The worker of `gte-small` : one for the function, whatever the sessions it makes. The first one ever fetches the model. */
+function startedEmbeddings(): Embeddings {
+    if (embeddings) return embeddings
+    const waiting: Embeddings['waiting'] = new Map()
+    const worker = new Worker(new URL('./ai.ts', import.meta.url), { type: 'module', name: 'gte-small' })
+    const ready = new Promise<void>((is, isNot) => {
+        worker.onmessage = ({ data }) => {
+            if (data.ready) return is()
+            const asker = waiting.get(data.id)
+            waiting.delete(data.id)
+            if ('error' in data) asker?.failed(new Error(data.error))
+            else asker?.found(data.found)
+        }
+        worker.onerror = (event) => {
+            event.preventDefault()
+            const why = new Error(`The model gte-small is not ready : ${event.message}`)
+            isNot(why)
+            for (const asker of waiting.values()) asker.failed(why)
+            // The next one who asks tries again.
+            embeddings = undefined
+        }
+    })
+    // (Said to who asks, not as a promise nobody waited for.)
+    ready.catch(() => {})
+    return embeddings = { worker, ready, waiting, asked: 0 }
+}
+
+async function embedded(text: string, options: AiOptions): Promise<number[]> {
+    const started = startedEmbeddings()
+    await started.ready
+    const id = ++started.asked
+    return await new Promise((found, failed) => {
+        started.waiting.set(id, { found, failed })
+        started.worker.postMessage({ id, text: String(text), meanPool: options.mean_pool ?? true, normalize: options.normalize ?? true })
+    })
+}
+
+/** An answer of a model as it is made : a line of JSON each (Ollama), or an event each (OpenAI). */
+async function* messagesOf(body: ReadableStream<Uint8Array>, isOllama: boolean) {
+    // deno-lint-ignore no-explicit-any
+    const read = (line: string): any => {
+        const text = (isOllama ? line : line.startsWith('data:') ? line.slice(5) : '').trim()
+        return text && text !== '[DONE]' ? JSON.parse(text) : undefined
+    }
+    let held = ''
+    for await (const piece of body.pipeThrough(new TextDecoderStream() as unknown as ReadableWritablePair<string, Uint8Array>)) {
+        const lines = (held + piece).split('\n')
+        held = lines.pop()!
+        for (const line of lines) {
+            const message = read(line)
+            if (!message) continue
+            if (message.error) throw new Error(message.error.message ?? message.error)
+            yield message
+            if (isFinished(message, isOllama)) return
+        }
+    }
+    const last = read(held)
+    if (last) yield last
+    if (!last || !isFinished(last, isOllama)) throw new Error('Did not receive done or success response in stream.')
+}
+
+/** Whether a message is the last one : of an answer which is whole. */
+// deno-lint-ignore no-explicit-any
+function isFinished(message: any, isOllama: boolean): boolean {
+    if (isOllama) return message.done === true
+    const reason = message.choices?.[0]?.finish_reason
+    if (reason && reason !== 'stop') throw new Error('Expected a completed response.')
+    return !!reason
+}
+
+class Session {
+    #model: string
+    constructor(model: string) {
+        this.#model = model
+        if (model === 'gte-small') startedEmbeddings()
+    }
+
+    async run(prompt: string | Record<string, unknown>, options: AiOptions = {}): Promise<unknown> {
+        if (this.#model === 'gte-small') return await working(embedded(prompt as string, options))
+        const host = env.get('AI_INFERENCE_API_HOST')
+        if (!host) {
+            throw new Error(
+                `Supabase.ai.Session("${this.#model}") : no server has this model. Set the secret AI_INFERENCE_API_HOST to the address of an ` +
+                    'Ollama, or of a server which answers as OpenAI. (gte-small needs none.)',
+            )
+        }
+        const mode = options.mode ?? 'ollama'
+        if (mode !== 'ollama' && mode !== 'openaicompatible') throw new TypeError(`invalid mode: ${mode}`)
+        const [isOllama, stream] = [mode === 'ollama', options.stream ?? false]
+        const within = AbortSignal.timeout((typeof options.timeout === 'number' ? options.timeout : 60) * 1000)
+        const headers: Record<string, string> = { 'content-type': 'application/json' }
+        const key = env.get('AI_INFERENCE_API_KEY')
+        if (key) headers.authorization = `Bearer ${key}`
+        const answer = await fetch(new URL(isOllama ? '/api/generate' : '/v1/chat/completions', host), {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ model: this.#model, stream, ...(isOllama ? { prompt } : prompt as Record<string, unknown>) }),
+            signal: options.signal instanceof AbortSignal ? AbortSignal.any([options.signal, within]) : within,
+        })
+        if (!answer.ok) throw new Error(`Failed to fetch inference API host. Status ${answer.status}: ${answer.statusText}`)
+        if (stream) return messagesOf(answer.body!, isOllama)
+        const whole = await answer.json()
+        if (whole.error) throw new Error(whole.error.message ?? whole.error)
+        if (!isFinished(whole, isOllama)) throw new Error('Expected a completed response.')
+        return whole
+    }
+}
+const ai = { Session }
+
 Object.defineProperty(globalThis, 'EdgeRuntime', {
     value: {
+        ai,
         /** A task which goes on after the answer : the function does not end before it. */
         waitUntil<T>(task: Promise<T>): Promise<T> {
             working(Promise.resolve(task)).catch((error) => failed('a task of EdgeRuntime.waitUntil failed :', error))
@@ -77,20 +213,7 @@ Object.defineProperty(globalThis, 'EdgeRuntime', {
         },
     },
 })
-Object.defineProperty(globalThis, 'Supabase', {
-    value: {
-        ai: {
-            Session: class {
-                constructor(model: string) {
-                    throw new Error(
-                        `Supabase.ai.Session("${model}") : the models of Supabase's own runtime are not part of API Maker. ` +
-                            'Call the API of a model instead (OpenAI, Ollama…) with fetch or its npm package.',
-                    )
-                }
-            },
-        },
-    },
-})
+Object.defineProperty(globalThis, 'Supabase', { value: { ai } })
 
 /** The end of the function : it hears why (`beforeunload`), as on Supabase. */
 function end(reason: string): never {

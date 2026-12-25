@@ -221,8 +221,11 @@
                     <i class="fas fa-fw" [ngClass]="data.runtime?.problem ? 'fa-exclamation-triangle' : 'fa-microchip'"></i>
                     <span *ngIf="data.runtime?.problem">{{ data.runtime.problem }}</span>
                     <span *ngIf="!data.runtime?.problem && data.runtime?.missing">They run in Deno. The engine downloads it when a function needs it.</span>
-                    <span *ngIf="!data.runtime?.problem && !data.runtime?.missing">They run in Deno, each in a process of its own. <span class="g-mono g-sub">{{ data.runtime?.program }}</span></span>
+                    <span *ngIf="!data.runtime?.problem && !data.runtime?.missing && data.home?.in !== 'sandbox'">They run in Deno, each in a process of its own. <span class="g-mono g-sub">{{ data.runtime?.program }}</span></span>
+                    <span *ngIf="data.home?.in === 'sandbox'">They run in a sandbox of Deno {{ data.home.version }}, each in a process of its own. <span class="g-mono g-sub">{{ data.home.sandbox?.name || 'It starts with the first call.' }}</span></span>
+                    <a class="ml-2" *ngIf="data.home" routerLink="/utility/sandbox-settings/main" [queryParams]="{ am_sandbox_tab: 'functions' }" data-test="sb-functions-settings">What they run in, and what they may do</a>
                 </div>
+                <div class="dlg-note" *ngIf="data.home?.why" data-test="sb-functions-why"><i class="fas fa-exclamation-triangle fa-fw"></i><span>{{ data.home.in === 'sandbox' ? 'They do not start' : 'They have no sandbox, and run on the server itself' }} : {{ data.home.why }}</span></div>
                 <div class="card kit-card-wrap">
                     <div class="card-header kit-card-header"><span><i class="fas fa-bolt text-warning fa-fw"></i> Functions <span class="dlg-seg__count">{{ data.functions.length }}</span></span></div>
                     <p-table [value]="data.functions" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-functions">

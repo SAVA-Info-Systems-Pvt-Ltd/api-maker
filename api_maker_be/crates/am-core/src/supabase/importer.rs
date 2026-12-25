@@ -368,12 +368,13 @@ pub async fn import(folder: &Path, options: Options) -> Result<Report, String> {
     let functions = supabase.join("functions");
     for entry in sorted_entries(&functions) {
         let name = entry.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        if name.starts_with('.') {
+        if name.starts_with('.') && name != NPMRC {
             continue;
         }
         if entry.is_file() {
-            // `deno.json`, `import_map.json` of the functions : beside the converted ones. The secrets stay where they are.
-            if matches!(name.as_str(), "deno.json" | "deno.jsonc" | "import_map.json") {
+            // `deno.json`, `import_map.json`, `.npmrc` of the functions : beside the converted ones. The secrets stay where they
+            // are.
+            if matches!(name.as_str(), "deno.json" | "deno.jsonc" | "import_map.json" | "deno.lock" | NPMRC) {
                 made.push(Made {
                     path: format!("edge_functions/{name}"),
                     source: format!("supabase/functions/{name}"),
@@ -415,6 +416,15 @@ pub async fn import(folder: &Path, options: Options) -> Result<Report, String> {
             let verify_jwt = project.functions.get(&name).is_none_or(|settings| settings.verify_jwt);
             report.functions.push(FunctionFound { name, verify_jwt, packages, unsupported });
         }
+    }
+
+    if project.number("edge_runtime.deno_version") == Some(1) && !report.functions.is_empty() {
+        report.notes.push(
+            "The functions ran on Deno 1 on Supabase (`[edge_runtime] deno_version = 1`), and run on Deno 2 here : one which uses what \
+             Deno 2 left out (`Deno.run`, `Deno.serveHttp` of its own, import assertions `assert { … }`) says so in the log of the engine as \
+             it starts."
+                .to_owned(),
+        );
     }
 
     // The settings, the files of the folder.
@@ -927,12 +937,15 @@ fn sorted_entries(folder: &Path) -> Vec<PathBuf> {
     entries
 }
 
+/// The settings of npm of a function : where its private packages are.
+const NPMRC: &str = ".npmrc";
+
 /// The files of a folder and of its folders, in order ; `node_modules` and dot files aside.
 fn files_of(folder: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for path in sorted_entries(folder) {
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        if name.starts_with('.') || name == "node_modules" {
+        if (name.starts_with('.') && name != NPMRC) || name == "node_modules" {
             continue;
         }
         if path.is_dir() {
@@ -1082,6 +1095,53 @@ mod tests {
     /// The settings of a person : a database which is not there (127.0.0.1:1 refuses at once), the webhooks kept.
     const SETTINGS: &str =
         "[db]\nurl = \"postgresql://postgres:postgres@127.0.0.1:1/postgres\"\n\n[webhooks]\nmode = \"database\"\n";
+
+    /// What Deno needs for a function comes with it : its settings, its lock file, the registry of its private packages. Its
+    /// secrets stay where they are.
+    #[tokio::test]
+    async fn what_a_function_needs_of_deno_comes_with_it() {
+        let app = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = app.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("supabase/config.toml", "project_id = \"shop\"\n\n[edge_runtime]\ndeno_version = 1\n");
+        for file in
+            [".npmrc", ".env", "import_map.json", "_shared/db.ts", "pay/deno.json", "pay/deno.lock", "pay/.npmrc"]
+        {
+            write(&format!("supabase/functions/{file}"), "{}");
+        }
+        for file in ["pay/.env", "pay/.DS_Store", "pay/node_modules/x/index.js"] {
+            write(&format!("supabase/functions/{file}"), "{}");
+        }
+        write(
+            "supabase/functions/pay/index.ts",
+            "await new Deno.Command('ffmpeg').output()\nnew Supabase.ai.Session('gte-small')\n",
+        );
+        write("api_maker/config.toml", SETTINGS);
+        let folder = app.path().join("api_maker");
+        let report = import(&folder, Options::default()).await.unwrap();
+        let functions = folder.join("edge_functions");
+        for there in [
+            ".npmrc",
+            "import_map.json",
+            "_shared/db.ts",
+            "pay/index.ts",
+            "pay/deno.json",
+            "pay/deno.lock",
+            "pay/.npmrc",
+        ] {
+            assert!(functions.join(there).is_file(), "{there}");
+        }
+        for not_there in [".env", "pay/.env", "pay/.DS_Store", "pay/node_modules"] {
+            assert!(!functions.join(not_there).exists(), "{not_there}");
+        }
+        let [pay] = &report.functions[..] else { panic!("one function : {:?}", report.functions) };
+        assert!(pay.unsupported.len() == 1 && pay.unsupported[0].starts_with("Deno.Command"), "{:?}", pay.unsupported);
+        assert!(report.notes.iter().any(|note| note.starts_with("The functions ran on Deno 1")), "{:?}", report.notes);
+        assert!(report.markdown().contains("in a sandbox of the project"));
+    }
 
     #[tokio::test]
     async fn the_sample_imports_whole() {

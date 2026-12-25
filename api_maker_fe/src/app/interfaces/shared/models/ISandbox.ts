@@ -8,9 +8,34 @@
 /** The families of languages : the code of the languages of a family runs on the same runtimes. */
 export type ESandboxFamily = 'javascript';
 
+/** How much of a permission of Deno is allowed : all of it, only what a list names, nothing. */
+export type TSandboxAllowed = boolean | string[];
+
+/**
+ * What code on Deno may do, by the names of Deno's own options (`net` : `--allow-net`). A permission which is left out
+ * stays as it is where the code runs ([`ISandboxPermissionInfo`]).
+ */
+export interface ISandboxPermissions {
+    [name: string]: TSandboxAllowed;
+}
+
+/** A permission of Deno as the backend offers it. */
+export interface ISandboxPermissionInfo {
+    /** `net`, `read`, `write`, `env`, `run`, `ffi`, `sys`, `import`. */
+    name: string;
+    /** What a person calls it : `Network`. */
+    label: string;
+    /** What a list of it holds : `api.stripe.com, 10.0.0.5:8080`. */
+    example: string;
+    /** Whether custom code may do it when the account says nothing. */
+    code: boolean;
+    /** Whether an Edge Function may do it when the account says nothing, as on Supabase. */
+    functions: boolean;
+}
+
 /** A runtime as the backend offers it (`GET /api/sites/sandbox/catalog`). */
 export interface ISandboxRuntimeInfo {
-    /** `node`, `bun` : what an environment stores. */
+    /** `node`, `bun`, `deno` : what an environment stores. */
     name: string;
     /** What a person calls it : `Node.js`. */
     label: string;
@@ -27,6 +52,8 @@ export interface ISandboxRuntimeInfo {
     dockerHub: { repository: string; tag: string };
     /** The Dockerfile a new environment starts as, with the markers the backend fills in. */
     dockerfile: string;
+    /** What its code may be allowed, for a runtime which asks before its code reaches out of itself : Deno. */
+    permissions?: ISandboxPermissionInfo[];
 }
 
 export interface ISandboxFamilyInfo {
@@ -52,6 +79,50 @@ export interface ISandboxRegistryInfo {
 export interface ISandboxCatalog {
     families: ISandboxFamilyInfo[];
     registries: ISandboxRegistryInfo[];
+    /** What is offered for the Edge Functions of a Supabase project. */
+    edgeFunctions?: ISandboxFunctionsInfo;
+}
+
+/** What the Edge Functions run in : a sandbox where Docker answers else processes, a sandbox alone, processes. */
+export type TFunctionsRunIn = 'automatic' | 'sandbox' | 'process';
+
+export interface ISandboxFunctionsInfo {
+    runIn: TFunctionsRunIn[];
+    /** How long a function with nothing to do runs on when nothing is said, in minutes. */
+    idleMinutes: number;
+    /** The memory a function has on Supabase, in MB. */
+    memoryMbOfSupabase: number;
+}
+
+/** What the Edge Functions of the Supabase project of an account run in (`settings.sandbox.edgeFunctions`). */
+export interface ISandboxFunctions {
+    /** Absent : automatic. */
+    runIn?: TFunctionsRunIn;
+    /** The most memory the code of one function takes, in MB. */
+    memoryMb?: number | null;
+    /** Minutes a function with nothing to do runs on : 0 for ever, absent the default. */
+    idleMinutes?: number | null;
+    /** The most memory, in MB, and the most processors the sandbox of the functions takes of its server. */
+    sandboxMemoryMb?: number | null;
+    sandboxProcessors?: number | null;
+    /** What a function may do, over what it may on Supabase. */
+    permissions?: ISandboxPermissions;
+}
+
+/** The Supabase project of the account the server which answered runs : its functions, and where they run now. */
+export interface ISandboxFunctionsOverview {
+    project: string;
+    functions: string[];
+    /** What is asked for : by the account, or by the `config.toml` of the project (`fromConfig`). */
+    runIn: TFunctionsRunIn;
+    fromConfig: boolean;
+    /** Where they run now. */
+    in: 'sandbox' | 'process';
+    sandbox?: { name: string; image: string } | null;
+    /** The Deno of the sandbox. */
+    version?: string | null;
+    /** Why they have no sandbox though they should. */
+    why?: string | null;
 }
 
 /** A package an environment installs. */
@@ -63,12 +134,14 @@ export interface ISandboxPackage {
     active: boolean;
 }
 
-/** What is set for one runtime : its version and its Dockerfile. */
+/** What is set for one runtime : its version, its Dockerfile, and what its code may do. */
 export interface ISandboxRuntimeSettings {
     /** Empty for the default version of the runtime. */
     version: string;
     /** Empty for the default Dockerfile of the runtime. */
     dockerfile: string;
+    /** What its code may do, for a runtime which asks (Deno). */
+    permissions?: ISandboxPermissions;
 }
 
 /** The environment of a family, as it is stored. */
@@ -108,7 +181,12 @@ export interface ISandboxRunning {
     image: string;
 }
 
+/** The environment of the Edge Functions among the ones of an account (`ISandboxOverviewEnvironment.key`). */
+export const FUNCTIONS_ENVIRONMENT = 'edge_functions';
+
 export interface ISandboxOverviewEnvironment {
+    /** What tells it from the others : its runtime, or `edge_functions`. */
+    key?: string;
     family: ESandboxFamily;
     runtime: string;
     /** Whether code of the family which names no runtime runs here. */
@@ -163,6 +241,8 @@ export interface ISandboxOverview {
     /** How long it stays there when the account says nothing (Deployment settings), in minutes : 0 never. */
     defaultIdleMinutes?: number;
     environments: ISandboxOverviewEnvironment[];
+    /** The Supabase project of the account the server runs : none for a server which runs none of the account. */
+    edgeFunctions?: ISandboxFunctionsOverview | null;
 }
 
 /** What an account keeps for one server (`settings.sandbox.servers`) : the ones of every server, otherwise. */
@@ -219,7 +299,7 @@ export interface INativeChosen {
 
 /** A language of the native code (`GET /api/sites/sandbox/native-languages`). */
 export interface INativeLanguage {
-    /** The runtime it is : `node`, `bun` */
+    /** The runtime it is : `node`, `bun`, `deno` */
     id: string;
     name: string;
     family: ESandboxFamily;

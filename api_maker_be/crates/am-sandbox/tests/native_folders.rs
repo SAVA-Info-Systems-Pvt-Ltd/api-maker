@@ -1,7 +1,7 @@
 //! The folders the runners of this machine (`runOnNativeProcess`) work in : the one of the server, where the code finds
 //! the packages installed there.
 //!
-//! A test does nothing on a machine without the runtimes it runs (`node`, `bun`).
+//! A test does nothing on a machine without the runtimes it runs (`node`, `bun`, `deno`).
 
 #![expect(clippy::expect_used, reason = "a test states what it expects")]
 
@@ -85,6 +85,7 @@ async fn the_code_of_a_runner_finds_the_packages_of_the_folder_of_the_server() {
     let codes = [
         (&am_sandbox::Node as &dyn Runtime, "module.exports = async g => require('shared-package');"),
         (&am_sandbox::Bun, "module.exports = async g => require('shared-package');"),
+        (&am_sandbox::Deno, "module.exports = async g => require('shared-package');"),
     ];
     for (runtime, code) in codes {
         if installed(runtime) {
@@ -93,7 +94,7 @@ async fn the_code_of_a_runner_finds_the_packages_of_the_folder_of_the_server() {
     }
     // None of them works in a folder below the one of the server.
     let server = folder.0.join("server");
-    for name in ["node", "bun"] {
+    for name in ["node", "bun", "deno"] {
         assert!(!server.join(name).exists(), "{name}");
     }
 }

@@ -86,6 +86,7 @@ md-5 = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
+tower-service = { workspace = true }
 percent-encoding = { workspace = true }
 png = { workspace = true }
 qrcode = { workspace = true }

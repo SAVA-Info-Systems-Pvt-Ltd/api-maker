@@ -61,7 +61,8 @@ function refused(no: number, id: string, testName: string, name: string, separat
  * - the sandbox count of a group, and `x-am-run-in-sandbox` among its sandboxes ; its restart (`autoRestart`), without
  *   a call failing ;
  * - code on the machine of the server runs on the runtime of its group, with the packages of its group, else with the
- *   packages of the Sandbox Settings (npm).
+ *   packages of the Sandbox Settings (npm) ;
+ * - code on Deno may do what its group, or the Sandbox Settings of the account, say (`permissions`).
  *
  * The first call of a group builds the image of its sandboxes. The rows on the machine of the server need Node.js and
  * Bun there. The bodies are in test/data/ts/Body11.ts.
@@ -365,6 +366,161 @@ const data: ISheetFileFormat = {
                         expect(resp.data.inSandbox).eql(false);
                         expect(resp.meta.runBy[0].runOnNativeProcess).eql(true);
                     `,
+                },
+                {
+                    TestName: '22A to 22E : a group on Deno, and what its code may do',
+                },
+                save(
+                    6673,
+                    '22A',
+                    'Save a custom API in a group on Deno, whose code may reach no host and start no program',
+                    `require('../data/ts/Body11').default.api('sep_deno', "{ enableSeparateSandboxForThis: 'sep_deno', runtime: 'deno', permissions: { net: false, run: false } }");`,
+                    'sep_deno',
+                ),
+                {
+                    No: 6674,
+                    Id: '22B',
+                    TestName: 'Call it : it runs on Deno, in the sandbox of its group',
+                    Url: '/custom-api/$admin_path/sep_deno',
+                    Headers: { 'x-am-meta': true },
+                    StatusCode: 200,
+                    Success: true,
+                    RetryTillMillis: 240000,
+                    PreHook: `finalUrl = finalUrl.replace('$admin_path', ST.g.adminUser.apiPath);`,
+                    Validate: `
+                        expect(resp.data.deno.startsWith('2.'), resp.data.deno).eql(true);
+                        expect(resp.data.bun).eql(null);
+                        expect(resp.data.inSandbox).eql(true);
+                        expect([resp.data.reaches, resp.data.starts]).eql(['NotCapable', 'NotCapable']);
+                        for (const by of resp.meta.runBy) {
+                            expect(by.enableSeparateSandboxForThis).eql('sep_deno');
+                            expect(by.runtime).eql('deno');
+                        }
+                    `,
+                },
+                refused(
+                    6675,
+                    '22C',
+                    'Another custom API of the group which says otherwise what the code may do : refused, with the one which says it',
+                    'sep_deno_other',
+                    `{ enableSeparateSandboxForThis: 'sep_deno', runtime: 'deno', permissions: { net: true } }`,
+                    `The custom API 'sep_deno' of the group 'sep_deno' names`,
+                    true,
+                ),
+                refused(
+                    6676,
+                    '22D',
+                    'Permissions of a group which runs Node.js : refused, only Deno asks',
+                    'sep_node_permissions',
+                    `{ enableSeparateSandboxForThis: 'sep_node_asks', permissions: { net: false } }`,
+                    'Node.js has no permissions : its code may do everything inside its sandbox.',
+                    true,
+                ),
+                refused(
+                    6677,
+                    '22E',
+                    'Permissions without a group would change nothing : refused, with what to do',
+                    'sep_no_group_permissions',
+                    `{ permissions: { net: false } }`,
+                    'separateSandboxSettings names its permissions but no group',
+                    true,
+                ),
+                {
+                    TestName: '22F to 22L : the code of the account on Deno, and what the Sandbox Settings allow it',
+                },
+                {
+                    No: 6666,
+                    Id: '22F',
+                    TestName: 'Save a custom API on Deno which reaches out of its sandbox, in no group',
+                    Url: '/sites/functions',
+                    Body: `require('../data/ts/Body11').default.denoWhichReaches();`,
+                    StatusCode: 200,
+                    Success: true,
+                    PreHook: `body.user = ST.g.adminUser._id.toString();`,
+                    Validate: `expect(resp.data.codeRuntime).eql('deno');`,
+                    PostHook: `this.temp['sep_ids'] = [...(this.temp['sep_ids'] || []), resp.data._id];`,
+                },
+                {
+                    No: 6667,
+                    Id: '22G',
+                    TestName: 'Without a word of the account it may do everything in its sandbox, as on Node.js : the network, another program, the variables',
+                    Url: '/custom-api/$admin_path/sep_deno_reaches',
+                    StatusCode: 200,
+                    Success: true,
+                    RetryTillMillis: 240000,
+                    PreHook: `finalUrl = finalUrl.replace('$admin_path', ST.g.adminUser.apiPath);`,
+                    Validate: `
+                        expect(resp.data.version).eql('2');
+                        expect(resp.data.server).eql(200);
+                        // (Nothing answers there : it was let through.)
+                        expect(resp.data.elsewhere).eql('TypeError');
+                        expect(resp.data.program).eql('ran');
+                        expect(resp.data.variable).eql('true');
+                    `,
+                },
+                {
+                    No: 6668,
+                    Id: '22H',
+                    TestName: 'The account says what its code on Deno may do : one host, no other program, no variable',
+                    Url: '/sites/users/$admin_id',
+                    Method: 'put',
+                    Body: {},
+                    StatusCode: 200,
+                    Success: true,
+                    PreHook: `
+                        finalUrl = finalUrl.replace('$admin_id', ST.g.adminUser._id);
+                        body.settings = require('../data/ts/Body11').default.withDeno(this.temp['sep_settings'], { net: ['host.docker.internal'], run: false, env: false });
+                    `,
+                    Validate: `
+                        const deno = resp.data.settings.sandbox.environments.javascript.runtimes.deno;
+                        expect(deno).eql({ version: '2.9.9', permissions: { net: ['host.docker.internal'], run: false, env: false } });
+                    `,
+                },
+                {
+                    No: 6669,
+                    Id: '22I',
+                    TestName: 'Deno holds its code to that ; what API Maker does for the code (g.sys) needs none of it',
+                    Url: '/custom-api/$admin_path/sep_deno_reaches',
+                    StatusCode: 200,
+                    Success: true,
+                    RetryTillMillis: 120000,
+                    PreHook: `finalUrl = finalUrl.replace('$admin_path', ST.g.adminUser.apiPath);`,
+                    Validate: `
+                        expect(resp.data.server).eql(200);
+                        expect(resp.data.elsewhere).eql('NotCapable');
+                        expect(resp.data.program).eql('NotCapable');
+                        // (A variable it may not read is not there, as one which was never set.)
+                        expect(resp.data.variable).eql('none');
+                        expect(resp.data.rows).to.be.oneOf(['object', 'undefined']);
+                    `,
+                },
+                {
+                    No: 6670,
+                    Id: '22J',
+                    TestName: 'A permission Deno does not have is refused',
+                    Url: '/sites/users/$admin_id',
+                    Method: 'put',
+                    Body: {},
+                    Success: false,
+                    PreHook: `
+                        finalUrl = finalUrl.replace('$admin_id', ST.g.adminUser._id);
+                        body.settings = require('../data/ts/Body11').default.withDeno(this.temp['sep_settings'], { network: true });
+                    `,
+                    Validate: `expect(resp.errors[0].message.startsWith("'network' is no permission of Deno : net, read, write, env, run, ffi, sys, import"), resp.errors[0].message).eql(true);`,
+                },
+                {
+                    No: 6671,
+                    Id: '22K',
+                    TestName: 'A host of the list is written without its https://',
+                    Url: '/sites/users/$admin_id',
+                    Method: 'put',
+                    Body: {},
+                    Success: false,
+                    PreHook: `
+                        finalUrl = finalUrl.replace('$admin_id', ST.g.adminUser._id);
+                        body.settings = require('../data/ts/Body11').default.withDeno(this.temp['sep_settings'], { net: ['https://api.stripe.com/v1'] });
+                    `,
+                    Validate: `expect(resp.errors[0].message).contains("'https://api.stripe.com/v1' is no host");`,
                 },
                 {
                     No: 5639,

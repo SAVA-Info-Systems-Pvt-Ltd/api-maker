@@ -3,7 +3,7 @@
 <!-- /names:title -->
 
 supabase-js, with API Maker as the engine. The same client : `createClient(url, key, options)` takes supabase-js's
-arguments and gives supabase-js's client. In Node.js, the first `createClient` of a local URL runs the engine of the
+arguments and gives supabase-js's client. In Node.js, Bun and Deno, the first `createClient` of a local URL runs the engine of the
 app's `api_maker/` folder inside the app's process : supabase-js's requests (its `fetch`) and its Realtime (its
 transport) reach it by calls of the engine's library, never over HTTP. In a browser, a worker or an edge runtime it is
 supabase-js against the URL it is given.
@@ -25,6 +25,8 @@ const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_AN
   machine may (a cluster of Node.js runs an engine in each process).
 - `API_MAKER=off` : plain supabase-js against `SUPABASE_URL` : back to Supabase in one variable. A URL of another
   machine is reached over HTTP.
+- On Deno : `deno add npm:<this package>`, and `--allow-ffi --allow-read --allow-env` beside the permissions of your app.
+  The library is loaded into the process, so the permissions of Deno do not hold the engine.
 - The library of the engine (`libam_engine`, and `am_engine.node` next to it) comes with the engine package ;
   `AM_ENGINE_LIBRARY` names another one. One engine for a folder in a process ; it stops with the process. Its log :
   `api_maker/.run/app.log`.
@@ -50,7 +52,7 @@ await g.sys.cache.setKey('greeting', 'hello', 60)
 ```
 
 - `g` is for code on a server, never in a browser.
-- In Node.js, with a local URL or none, each call is a call of the library of the engine of `./api_maker`, in the
+- In Node.js, Bun and Deno, with a local URL or none, each call is a call of the library of the engine of `./api_maker`, in the
   process, with no key : the engine `createClient` runs. `createG({ url, key })` (or `SUPABASE_URL` and
   `SUPABASE_SECRET_KEY`) reaches an engine of another machine with the project's **secret key** : any runtime with
   `fetch` (Node.js, Bun, Deno, an edge function).

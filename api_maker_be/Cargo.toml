@@ -94,6 +94,7 @@ tokio = { version = "1.53", features = ["rt-multi-thread", "net", "io-util", "ti
 # serving.
 hyper = { version = "1.12", features = ["http1", "http2", "server", "client"] }
 hyper-util = { version = "0.1.21", features = ["tokio", "server", "server-graceful", "client", "client-legacy", "http1", "http2", "service"] }
+tower-service = "0.3.3"
 http = "1.5"
 http-body = "1.0"
 http-body-util = "0.1.5"

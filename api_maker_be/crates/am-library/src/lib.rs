@@ -7,7 +7,7 @@
 //!
 //! | Language | How it calls the library |
 //! |---|---|
-//! | Node.js, Bun | the addon `am_engine.node` (crate `am-engine-napi`) |
+//! | Node.js, Bun, Deno | the addon `am_engine.node` (crate `am-engine-napi`) |
 //! | Python | `ctypes` |
 //! | Go | cgo |
 //! | Rust | `libloading` |

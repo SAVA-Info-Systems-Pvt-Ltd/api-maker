@@ -18,7 +18,7 @@ image.
 
 **Databases** : MySQL, MariaDB, PostgreSQL and MongoDB.
 
-**Languages of your code** : TypeScript and JavaScript (Node.js, Bun).
+**Languages of your code** : TypeScript and JavaScript (Node.js, Bun, Deno).
 
 - Website : <https://apimaker.dev>
 - Docs : <https://docs.apimaker.dev>

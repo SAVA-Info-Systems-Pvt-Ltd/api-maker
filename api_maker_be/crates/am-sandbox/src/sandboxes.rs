@@ -350,14 +350,40 @@ struct Entry {
     sandbox: Sandbox,
     /// The image the sandbox was started from.
     image: String,
+    /// The programs of the backend it houses, when it is a house ([`crate::house`]).
+    guests: Option<Arc<crate::house::Guests>>,
+    /// The most a house may take of its machine.
+    limits: crate::house::Limits,
     created: Instant,
     /// When it started, by the clock of this machine : what the servers of an installation compare to find the oldest
     /// sandboxes of an account ([`Sandboxes::taking_runs`]).
     born: std::time::SystemTime,
-    used: parking_lot::Mutex<Instant>,
+    used: Arc<parking_lot::Mutex<Instant>>,
     /// The sandbox is not given to new runs any more.
     retired: std::sync::atomic::AtomicBool,
 }
+
+impl Entry {
+    /// The programs of the backend which run in it.
+    fn guests(&self) -> usize {
+        self.guests.as_ref().map_or(0, |guests| guests.running())
+    }
+
+    /// It takes no more programs of the backend.
+    fn is_over(&self) {
+        if let Some(guests) = &self.guests {
+            guests.over.store(true, Ordering::Release);
+        }
+    }
+}
+
+/// The most the sandboxes of an account may take of their machine : a house has limits, the others none.
+fn limits_of(account: &Account) -> crate::house::Limits {
+    account.environment.house.as_ref().map(|plan| plan.limits).unwrap_or_default()
+}
+
+/// How long a house which gave its place to another one waits for its last guest, at the most.
+const LAST_GUEST: Duration = Duration::from_secs(15 * 60);
 
 /// A sandbox which takes runs, as the servers of an installation tell each other ([`Sandboxes::taking_runs`]) : the
 /// runs of `x-am-run-in-sandbox` go to the oldest ones of an account, on whichever server they are.
@@ -521,6 +547,8 @@ fn image_key(environment: &Environment) -> String {
         hash.add(package.version.as_bytes());
     }
     hash.add(environment.dockerfile.as_deref().unwrap_or_default().as_bytes());
+    hash.add(environment.permissions.key().as_bytes());
+    hash.add(&[u8::from(environment.house.is_some())]);
     format!("{:016x}", hash.value())
 }
 
@@ -778,14 +806,14 @@ impl Sandboxes {
             // The time it waited for its toolchain (a version being installed) is counted : the code may take what is
             // left, at least a second, never more than its own time.
             let patience = patience.saturating_sub(asked.elapsed()).max(Duration::from_secs(1)).min(patience);
-            let toolchain = toolchain.as_ref();
-            let mut ran =
-                self.native.run_with(runtime, packages, toolchain, job, Arc::clone(&calls), Some(patience)).await?;
+            let kit = native::Kit {
+                packages,
+                toolchain: toolchain.as_ref(),
+                permissions: Some(&account.environment.permissions),
+            };
+            let mut ran = self.native.run_with(runtime, kit, job, Arc::clone(&calls), Some(patience)).await?;
             if let Some(classes) = classes.filter(|_| ran.missing_classes) {
-                ran = self
-                    .native
-                    .run_with(runtime, packages, toolchain, &with_classes(classes), calls, Some(patience))
-                    .await?;
+                ran = self.native.run_with(runtime, kit, &with_classes(classes), calls, Some(patience)).await?;
             }
             return Ok((ran, RanBy { port: None, handed: false, waited: Duration::ZERO }));
         }
@@ -1079,6 +1107,58 @@ impl Sandboxes {
         Ok(self.native.runner(runtime, &[]).await?.link().there())
     }
 
+    /// The sandbox of an environment which houses programs of the backend ([`crate::Environment::house`]), started when
+    /// there is none, and anew when its image or its limits changed : programs which run in the one before stay there until
+    /// they end.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Sandbox`] when it can not be made ready.
+    pub async fn house(&self, account: &Account) -> Result<crate::house::House, Error> {
+        if self.inside.is_some() {
+            return Err(Error::Sandbox("an agent of a sandbox houses no programs".to_owned()));
+        }
+        let (entry, _) = self.sandbox_of(account).await?;
+        let Some(guests) = &entry.guests else {
+            return Err(Error::Sandbox("this sandbox houses no programs".to_owned()));
+        };
+        *entry.used.lock() = Instant::now();
+        Ok(crate::house::House {
+            name: entry.sandbox.name.clone(),
+            image: entry.image.clone(),
+            limits: entry.limits,
+            through: entry.sandbox.through_agent(),
+            guests: Arc::clone(guests),
+            used: Arc::clone(&entry.used),
+            is_here: self.config.host.sees_this_machine(),
+        })
+    }
+
+    /// The sandbox of a house, when it is still one of its account.
+    fn entry_of(&self, key: &str, house: &crate::house::House) -> Option<Arc<Entry>> {
+        self.pool_of(key).entries.lock().iter().find(|entry| entry.sandbox.name == house.name).cloned()
+    }
+
+    /// Nobody asks for a house any more : it takes no more programs, and goes with its last guest.
+    pub async fn close(&self, account: &Account, house: &crate::house::House) {
+        let key = account.pool_key();
+        if let Some(entry) = self.entry_of(&key, house) {
+            self.retire(&key, &entry).await;
+        }
+    }
+
+    /// The sandbox of a house does not answer any more : it is removed, and the next one who asks for a house of the
+    /// account gets a new one.
+    pub async fn leave(&self, account: &Account, house: &crate::house::House) {
+        let key = account.pool_key();
+        if let Some(entry) = self.entry_of(&key, house) {
+            tracing::warn!(admin = %account.id, container = %house.name, "a sandbox does not answer any more : it is removed");
+            if self.take_out(&key, &entry) {
+                entry.sandbox.remove().await;
+            }
+        }
+    }
+
     fn pool_of(&self, key: &str) -> Arc<Pool> {
         Arc::clone(self.pools.lock().entry(key.to_owned()).or_default())
     }
@@ -1115,14 +1195,17 @@ impl Sandboxes {
             let waiting = pool.changed.notified();
             tokio::pin!(waiting);
             waiting.as_mut().enable();
-            // A sandbox of another image is not used any more : it goes once its runs are over.
+            // A sandbox of another image is not used any more : it goes once its runs are over. Nor is a house which may take
+            // more, or less, of the machine than the account says now : it goes with its last guest.
             let outdated: Vec<Arc<Entry>> = {
                 let entries = pool.entries.lock();
-                let old = |entry: &&Arc<Entry>| entry.image != image && !entry.retired.load(Ordering::Acquire);
+                let is_other = |entry: &Entry| entry.image != image || entry.limits != limits_of(account);
+                let old = |entry: &&Arc<Entry>| is_other(entry) && !entry.retired.load(Ordering::Acquire);
                 entries.iter().filter(old).cloned().collect()
             };
             for entry in outdated {
-                tracing::info!(admin = %account.id, port = entry.sandbox.port, "a sandbox of an older image is removed");
+                let why = if entry.image == image { "with other limits" } else { "of an older image" };
+                tracing::info!(admin = %account.id, port = entry.sandbox.port, "a sandbox {why} is removed");
                 self.retire(&key, &entry).await;
             }
             // A sandbox which took runs for as long as the account says gives its place to a new one, without a run
@@ -1221,8 +1304,9 @@ impl Sandboxes {
                 started = self.start(account, &again).await;
             }
         }
-        // What runs in a sandbox when it started runs before the sandbox takes runs.
-        if let (Ok((sandbox, _)), Some(starting)) = (&started, self.starting.get()) {
+        // What runs in a sandbox when it started runs before the sandbox takes runs. (No runner starts in a house.)
+        let is_house = account.environment.house.is_some();
+        if let (Ok((sandbox, _)), Some(starting)) = (&started, self.starting.get().filter(|_| !is_house)) {
             let runtime = &account.environment.runtime;
             match sandbox.link(runtime.as_ref(), self.config.start_patience, self.printed_of(account)).await {
                 Ok(link) => {
@@ -1245,9 +1329,11 @@ impl Sandboxes {
             Arc::new(Entry {
                 sandbox,
                 image,
+                guests: is_house.then(Arc::default),
+                limits: limits_of(account),
                 created: now,
                 born: std::time::SystemTime::now(),
-                used: parking_lot::Mutex::new(now),
+                used: Arc::new(parking_lot::Mutex::new(now)),
                 retired: std::sync::atomic::AtomicBool::new(false),
             })
         });
@@ -1271,14 +1357,23 @@ impl Sandboxes {
             // The name says which port the sandbox answers on (`AM____<server>____user____<port>____<account>`).
             let port = crate::docker::free_port().map_err(|error| Error::Sandbox(format!("no free port : {error}")))?;
             let env = self.config.env.clone();
+            // A house has what its programs keep, and nothing of this machine.
+            let (binds, limits) = match &account.environment.house {
+                Some(plan) => {
+                    let volume = plan.volume.iter().filter(|_| !self.config.host.sees_this_machine());
+                    (volume.map(|(volume, inside)| format!("{volume}:{inside}")).collect(), plan.limits)
+                }
+                None => (self.config.binds.clone(), crate::house::Limits::default()),
+            };
             let start = Start {
                 name: format!("{}{port}____{}", self.config.container_prefix, account.id),
                 image: image.clone(),
-                binds: self.config.binds.clone(),
+                binds,
                 env,
                 port: Some(port),
                 patience: self.config.start_patience,
                 token: uuid::Uuid::new_v4().simple().to_string(),
+                limits,
             };
             attempts += 1;
             match Sandbox::start(&self.config.host, &start).await {
@@ -1333,17 +1428,38 @@ impl Sandboxes {
         self.config.host.keep_images(&kept).await
     }
 
-    /// Takes a sandbox out of use, and removes it at once : what still runs in it ends ([`Error::Gone`]).
+    /// Takes a sandbox out of use, and removes it at once : what still runs in it ends ([`Error::Gone`]). A house is
+    /// removed once its last guest ended.
     async fn retire(&self, key: &str, entry: &Arc<Entry>) {
         if self.take_out(key, entry) {
-            entry.sandbox.remove().await;
+            Self::removed_after_its_guests(entry).await;
         }
+    }
+
+    /// Removes a sandbox : at once, or in the background once the programs of the backend which run in it ended.
+    async fn removed_after_its_guests(entry: &Arc<Entry>) {
+        if entry.guests() == 0 {
+            entry.sandbox.remove().await;
+            return;
+        }
+        let entry = Arc::clone(entry);
+        tokio::spawn(async move {
+            let until = Instant::now() + LAST_GUEST;
+            while entry.guests() > 0 && Instant::now() < until {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            entry.sandbox.remove().await;
+        });
     }
 
     /// Retires a sandbox whose runs may go on : it takes no more runs from now on, and is removed once the runs in it
     /// are over, each in its own time. At once when none is.
     async fn retire_when_idle(&self, key: &str, entry: &Arc<Entry>) {
         if !self.take_out(key, entry) {
+            return;
+        }
+        if entry.guests.is_some() {
+            Self::removed_after_its_guests(entry).await;
             return;
         }
         if entry.sandbox.is_idle().await {
@@ -1363,6 +1479,7 @@ impl Sandboxes {
         if entry.retired.swap(true, Ordering::AcqRel) {
             return false;
         }
+        entry.is_over();
         let pool = self.pool_of(key);
         pool.entries.lock().retain(|kept| !Arc::ptr_eq(kept, entry));
         pool.changed.notify_waiters();
@@ -1404,7 +1521,8 @@ impl Sandboxes {
             pool.changed.notify_waiters();
             for entry in entries {
                 entry.retired.store(true, Ordering::Release);
-                entry.sandbox.remove().await;
+                entry.is_over();
+                Self::removed_after_its_guests(&entry).await;
             }
         }
     }
@@ -1441,7 +1559,9 @@ impl Sandboxes {
             let kept_for = idle.get(account).copied().unwrap_or(self.config.idle);
             let entries: Vec<Arc<Entry>> = pool.entries.lock().clone();
             for entry in entries {
-                let unused = entry.used.lock().elapsed() >= kept_for && entry.sandbox.running().await == 0;
+                let unused = entry.used.lock().elapsed() >= kept_for
+                    && entry.guests() == 0
+                    && entry.sandbox.running().await == 0;
                 if !unused && !entry.sandbox.is_broken().await {
                     continue;
                 }
@@ -1509,7 +1629,8 @@ impl Sandboxes {
                     name: entry.sandbox.name.clone(),
                     port: entry.sandbox.port,
                     image: entry.image.clone(),
-                    runners: entry.sandbox.runners().await,
+                    // (Each program of the backend a house has is a process of its own, as a runner is.)
+                    runners: entry.sandbox.runners().await + entry.guests(),
                     opening: entry.sandbox.opening(),
                     running: entry.sandbox.running().await,
                     age: entry.created.elapsed(),

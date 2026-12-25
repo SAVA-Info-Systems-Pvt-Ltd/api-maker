@@ -279,7 +279,7 @@ fn what_an_admin_chose_is_read_and_what_a_save_sends_is_checked() {
     );
     let said = |sent: Bson| refusal(&sent).unwrap_or_default();
     assert!(said(bson::bson!("node")).contains("is an object"));
-    assert!(said(bson::bson!({ "deno": { "versions": ["2.0.0"] } })).contains("'deno' is no language"));
+    assert!(said(bson::bson!({ "tinygo": { "versions": ["0.40.0"] } })).contains("'tinygo' is no language"));
     assert!(said(bson::bson!({ "node": { "versions": ["18.20.0"] } })).contains("Node.js 18.20.0 is too old"));
     assert!(said(bson::bson!({ "node": { "versions": ["25.0.0-rc.1"] } })).contains("is no released version"));
     assert!(said(bson::bson!({ "node": { "versions": ["24.1.0", "24.1.0"] } })).contains("listed twice"));
@@ -359,6 +359,45 @@ async fn the_releases_of_node_are_read_from_its_index_and_its_checksums() {
         (of_windows[0].assets[0].format, of_windows[0].assets[0].name.as_str()),
         (Format::Zip, "node-v26.1.0-win-x64.zip")
     );
+}
+
+#[tokio::test]
+async fn the_releases_on_github_are_read_with_their_checksums() {
+    let hash = "e".repeat(64);
+    let bun = format!(
+        r#"[{{"tag_name":"bun-v1.3.1","draft":false,"prerelease":false,"published_at":"2026-10-10T00:00:00Z","assets":[
+            {{"name":"bun-linux-x64.zip","size":31000000,"digest":"sha256:{hash}","browser_download_url":"https://github.com/oven-sh/bun/releases/download/bun-v1.3.1/bun-linux-x64.zip"}},
+            {{"name":"bun-linux-x64-baseline.zip","size":31000000,"digest":"sha256:{hash}","browser_download_url":"https://github.com/b.zip"}}]}},
+            {{"tag_name":"bun-v1.4.0-canary","draft":false,"prerelease":true,"assets":[]}}]"#
+    );
+    let deno = format!(
+        r#"[{{"tag_name":"v2.9.9","draft":false,"prerelease":false,"published_at":"2026-12-07T00:00:00Z","assets":[
+            {{"name":"deno-x86_64-unknown-linux-gnu.zip","size":46000000,"digest":"sha256:{hash}","browser_download_url":"https://github.com/denoland/deno/releases/download/v2.9.9/deno-x86_64-unknown-linux-gnu.zip"}},
+            {{"name":"denort-x86_64-unknown-linux-gnu.zip","size":1,"digest":"sha256:{hash}","browser_download_url":"https://github.com/d.zip"}}]}},
+            {{"tag_name":"v2.9.8","draft":false,"prerelease":false,"published_at":"2026-10-21T00:00:00Z","assets":[
+            {{"name":"deno-x86_64-unknown-linux-gnu.zip","size":46000000,"browser_download_url":"https://github.com/without-a-checksum.zip"}}]}},
+            {{"tag_name":"v2.6.0","draft":false,"prerelease":false,"published_at":"2025-12-10T00:00:00Z","assets":[
+            {{"name":"deno-x86_64-unknown-linux-gnu.zip","size":46000000,"digest":"sha256:{hash}","browser_download_url":"https://github.com/older.zip"}}]}}]"#
+    );
+    let main = publisher(HashMap::from([
+        ("/github/repos/oven-sh/bun/releases?per_page=30".to_owned(), ok(bun)),
+        ("/github/repos/denoland/deno/releases?per_page=40".to_owned(), ok(deno)),
+    ]))
+    .await;
+    let endpoints = official(&main.base);
+    let linux = Platform::parse("linux-x64").expect("a platform");
+
+    let bun = sources::releases(&endpoints, "bun", linux).await.expect("listed");
+    assert_eq!(bun.len(), 1);
+    assert_eq!(bun[0].version, "1.3.1");
+    assert_eq!(bun[0].assets[0].sha256.as_deref(), Some(hash.as_str()));
+    assert!(bun[0].baseline.is_some(), "the build for processors without AVX2");
+
+    // Deno : the build of the program alone, with a checksum, and of a version code runs on.
+    let deno = sources::releases(&endpoints, "deno", linux).await.expect("listed");
+    assert_eq!(deno.iter().map(|release| release.version.as_str()).collect::<Vec<_>>(), ["2.9.9"]);
+    assert_eq!((deno[0].assets[0].name.as_str(), deno[0].assets[0].strip), ("deno-x86_64-unknown-linux-gnu.zip", 0));
+    assert!(deno[0].recommended && deno[0].is_checked());
 }
 
 /// The key of the build of Node.js of a platform in the index of nodejs.org, and the name of its file.

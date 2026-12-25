@@ -3,7 +3,7 @@
 //! and a runner of the runtime works there for every account with the same packages ; the code of the accounts which
 //! name none runs on the runner which works in the folder of the server, as before.
 //!
-//! - On this machine, for each runtime it has (`node`, `bun`) : the code finds its packages, and the packages of the
+//! - On this machine, for each runtime it has (`node`, `bun`, `deno`) : the code finds its packages, and the packages of the
 //!   folder of the server too, the code of an account without packages does not find them, two accounts with the same
 //!   packages share a runner, a runner nothing ran on ends and the next one finds the packages where they were
 //!   installed, and a package the registry does not have is said in words.
@@ -81,9 +81,33 @@ async fn answer(native: &Native, runtime: &str, packages: &[Package], code: &str
 /// process.
 const JAVASCRIPT: &str = "module.exports = async g => { const has = (name) => { try { require(name); return true; } catch (e) { return false; } }; return [has('is-odd'), require('shared-package'), process.pid]; };";
 
+/// Code which names a package as Deno and the Edge Functions of Supabase do (`npm:is-odd@3`) finds the one which is
+/// installed, on every runtime ; a package of JSR is there on Deno alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_code_of_javascript_names_a_package_with_its_registry() {
+    const CODE: &str = "module.exports = async g => { const get = (name) => { try { return typeof require(name); } catch (e) { return e.message.split('\\n')[0]; } }; return { npm: get('npm:is-odd@3.0.1'), any: get('npm:/is-odd'), plain: get('is-odd'), below: get('npm:is-odd@3/package.json'), resolved: require.resolve('npm:is-odd@3') === require.resolve('is-odd'), jsr: get('jsr:@std/encoding@1/hex'), absent: get('npm:lodash@4') }; };";
+    for runtime in ["node", "bun", "deno"] {
+        if !installed(runtime) {
+            continue;
+        }
+        let folder = Folder::new(&format!("{runtime}-named"));
+        let native = runners(&folder.0);
+        let packages = vec![Package::new("is-odd", "3.0.1"), Package::new("jsr:@std/encoding", "^1.0.0")];
+        let said = answer(&native, runtime, &packages, CODE).await.expect("the code ran");
+        let said = said.as_document().expect("an object").clone();
+        for name in ["npm", "any", "plain"] {
+            assert_eq!(said.get_str(name).ok(), Some("function"), "{runtime} {name} : {said}");
+        }
+        assert_eq!(said.get_str("below").ok(), Some("object"), "{runtime} : {said}");
+        assert_eq!(said.get_bool("resolved").ok(), Some(true), "{runtime} : {said}");
+        assert_eq!(said.get_str("jsr").ok() == Some("object"), runtime == "deno", "{runtime} : {said}");
+        assert!(said.get_str("absent").is_ok_and(|said| said.contains("'lodash'")), "{runtime} : {said}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_code_of_javascript_on_this_machine_finds_the_packages_of_its_account() {
-    for runtime in ["node", "bun"] {
+    for runtime in ["node", "bun", "deno"] {
         if !installed(runtime) {
             continue;
         }
@@ -135,7 +159,7 @@ async fn the_code_of_javascript_on_this_machine_finds_the_packages_of_its_accoun
         let missing = vec![Package::new("am-no-such-package-0b5e7c", "1.0.0")];
         match answer(&native, runtime, &missing, JAVASCRIPT).await {
             Err(Error::Start(said)) => {
-                let label = if runtime == "node" { "Node.js" } else { "Bun" };
+                let label = Runtimes::built_in().get(runtime).expect("a runtime").label();
                 assert!(
                     said.starts_with(&format!("the packages of {label} could not be installed on this server : ")),
                     "{said}"
@@ -195,9 +219,17 @@ fn the_packages_of_every_runtime_install_with_the_tools_of_a_linux_of_it() {
         return;
     }
     let runtimes = Runtimes::built_in();
-    let cases: [(&str, &str, Package, &str); 2] = [
+    let cases: [(&str, &str, Package, &str); 4] = [
         ("node", "node:24-slim", Package::new("is-odd", "3.0.1"), "node_modules/is-odd/package.json"),
         ("bun", "oven/bun:1-slim", Package::new("is-even", "1.0.0"), "node_modules/is-even/package.json"),
+        ("deno", "denoland/deno:debian-2.9.9", Package::new("is-even", "1.0.0"), "node_modules/is-even/package.json"),
+        // A package of JSR, which Deno alone installs.
+        (
+            "deno",
+            "denoland/deno:debian-2.9.9",
+            Package::new("jsr:@std/encoding", "^1.0.0"),
+            "node_modules/@std/encoding/package.json",
+        ),
     ];
     let tools_root = Folder::new("tools");
     for (name, image, package, made) in cases {

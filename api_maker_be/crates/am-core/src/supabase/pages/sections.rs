@@ -146,7 +146,8 @@ pub async fn storage_page(app: &App, context: &Context) -> Result<Value, Thrown>
 const LINES_SHOWN: usize = 300;
 
 /// The page Edge Functions : each function, its address, whether it needs a user's JWT, its entry, whether it runs or why
-/// it does not start ; the Deno they run in ; the last lines they wrote.
+/// it does not start ; where they run (`home` : a sandbox of the account of the project, or processes of this machine) and
+/// the Deno they run in ; the last lines they wrote.
 pub async fn functions_page(app: &App, context: &Context) -> Value {
     let api = api_of(app);
     let listed: Vec<Value> = functions::names(context)
@@ -168,13 +169,18 @@ pub async fn functions_page(app: &App, context: &Context) -> Value {
             })
         })
         .collect();
-    let runtime = match functions::deno::find(&context.folder).await {
-        Ok(found) => found.describe(),
-        Err(why) => json!({ "problem": why }),
+    let home = context.functions.homes.describe(context).await;
+    let runtime = if home["in"] == "sandbox" {
+        json!({ "version": home["version"], "program": null, "from": "sandbox", "missing": false })
+    } else {
+        match functions::deno::find(&context.folder).await {
+            Ok(found) => found.describe(),
+            Err(why) => json!({ "problem": why }),
+        }
     };
     let mut lines = context.functions.lines(None);
     lines.drain(..lines.len().saturating_sub(LINES_SHOWN));
-    json!({ "functions": listed, "folder": functions::FOLDER, "runtime": runtime, "lines": lines })
+    json!({ "functions": listed, "folder": functions::FOLDER, "home": home, "runtime": runtime, "lines": lines })
 }
 
 /// The tables of the publication, each with the name of its WebSocket event as the engine sends it

@@ -1,7 +1,7 @@
-//! The runner of JavaScript with a real Node.js and Bun : code is run, `g` is what the code of an account
+//! The runner of JavaScript with a real Node.js, Bun and Deno : code is run, `g` is what the code of an account
 //! expects, and what `g.sys` is asked for comes back to this process.
 //!
-//! Every test runs once for each runtime (`code_gets_the_request…::node`, `…::bun`), and does nothing on
+//! Every test runs once for each runtime (`code_gets_the_request…::node`, `…::bun`, `…::deno`), and does nothing on
 //! a machine without that runtime.
 
 #![expect(clippy::expect_used, reason = "a test states what it expects")]
@@ -65,16 +65,78 @@ macro_rules! on_every_runtime {
                         super::$test(runner).await;
                     }
                 }
+
+                #[tokio::test]
+                async fn deno() {
+                    if let Some(runner) = super::runner(&am_sandbox::Deno).await {
+                        super::$test(runner).await;
+                    }
+                }
             }
         )*
     };
+}
+
+/// What its account allows holds for code on Deno, and the runner itself works with nothing allowed : it reads its own
+/// files, writes the utility classes, runs code and says what it is.
+#[tokio::test]
+async fn deno_does_what_its_account_allows_and_nothing_else() {
+    use am_sandbox::How;
+    use am_sandbox::permissions::{Allowed, Kind, Permissions};
+
+    if !installed(&am_sandbox::Deno) {
+        return;
+    }
+    const CODE: &str = "const Tax = require('utils/Tax');\nconst said = async (run) => { try { return await run(); } catch (e) { return e.name; } };\nmodule.exports = async g => ({\n  tax: Tax.of(200),\n  net: await said(() => fetch(`http://127.0.0.1:${g.req.body.port}/`).then(() => 'answered')),\n  other: await said(() => fetch(`http://127.0.0.2:${g.req.body.port}/`).then(() => 'answered')),\n  read: await said(() => require('fs').readFileSync('/etc/hosts', 'utf8').length > 0),\n  write: await said(() => require('fs').writeFileSync('/am-not-allowed', 'x')),\n  run: await said(() => new Deno.Command('ls', { clearEnv: true, env: { PATH: '/bin:/usr/bin' } }).outputSync().code),\n  env: process.env.HOME === undefined,\n});";
+    // A port nothing listens on : a request which is allowed fails there, one which is not is never made.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|free| free.local_addr()).expect("a port").port();
+    let folder = std::env::temp_dir().join(format!("am-sandbox-test-{}", uuid::Uuid::new_v4()));
+    let home = folder.join("runners");
+    let work = folder.join("work");
+    let options = Options { temp: Some(work.clone()), working_folder: Some(work), ..Options::default() };
+    let answered = async |said: &Permissions| {
+        let how = How { permissions: Some(said), ..How::default() };
+        let runner = Runner::start_in(&am_sandbox::Deno, &home, &options, None, None, None, &[], None, how)
+            .await
+            .expect("the runner works with what it is left");
+        assert!(runner.runtime().starts_with("deno "), "{}", runner.runtime());
+        let mut asked = job(vec![code(CODE)], doc! { "body": { "port": i32::from(port) } });
+        let tax = "module.exports = { of: total => total * 0.2 };";
+        asked.classes = Some(vec![doc! { "name": "Tax", "folderPath": "utils/", "utilityClassCodeJS": tax }]);
+        let ran = runner.run(&asked, Arc::new(NoCalls), Some(Duration::from_secs(20))).await.expect("a run");
+        assert_eq!(errors(&ran), []);
+        ran.res.get_document("output").expect("an answer").clone()
+    };
+    let mut nothing = Permissions::default();
+    for kind in Kind::ALL {
+        nothing.set(kind, Allowed::Nothing);
+    }
+    let refused = "NotCapable";
+    let said = answered(&nothing).await;
+    assert_eq!(
+        said,
+        doc! { "tax": 40, "net": refused, "other": refused, "read": refused, "write": refused, "run": refused, "env": true }
+    );
+    // One host, one file and one program : each allows itself alone. (The program gets an environment of its own : cargo
+    // gives its tests a path of libraries, with which Deno starts no program unless every one is allowed.)
+    let mut some = nothing.clone();
+    some.set(Kind::Net, Allowed::Only(vec![format!("127.0.0.1:{port}")]));
+    some.set(Kind::Read, Allowed::Only(vec!["/etc/hosts".to_owned()]));
+    some.set(Kind::Run, Allowed::Only(vec!["ls".to_owned()]));
+    some.set(Kind::Env, Allowed::Everything);
+    let said = answered(&some).await;
+    assert_eq!(
+        said,
+        doc! { "tax": 40, "net": "TypeError", "other": refused, "read": true, "write": refused, "run": 0, "env": false }
+    );
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 /// The runner knows a utility class of an account by its folder (`temp` of the ones it works in). Its own files are none
 /// when the server is in a folder which is called so.
 #[tokio::test]
 async fn a_runner_works_below_a_folder_called_temp() {
-    for runtime in [&am_sandbox::Node as &dyn Runtime, &am_sandbox::Bun] {
+    for runtime in [&am_sandbox::Node as &dyn Runtime, &am_sandbox::Bun, &am_sandbox::Deno] {
         let Some(runner) = runner_below(runtime, "temp").await else { continue };
         let ran =
             run(&runner, vec![code("module.exports = async g => require('path').basename('/a/b');")], doc! {}).await;
@@ -115,7 +177,11 @@ fn errors(ran: &Ran) -> Vec<Document> {
 
 async fn code_gets_the_request_and_what_it_returns_is_the_output(runner: Runner) {
     // The runner says which runtime runs it, and its version.
-    assert!(["node v", "bun "].iter().any(|start| runner.runtime().starts_with(start)), "{}", runner.runtime());
+    assert!(
+        ["node v", "bun ", "deno "].iter().any(|start| runner.runtime().starts_with(start)),
+        "{}",
+        runner.runtime()
+    );
 
     let ran = run(
         &runner,
@@ -473,7 +539,7 @@ fn function_call(code: &str, name: &str, value: Option<Bson>, row: Bson) -> Bson
 
 async fn a_function_of_a_schema_is_called_with_a_value_and_its_row(runner: Runner) {
     let there = runner.link().there();
-    assert!(["node", "bun"].contains(&there.runtime()), "{}", there.runtime());
+    assert!(["node", "bun", "deno"].contains(&there.runtime()), "{}", there.runtime());
     let called = async |code: &str, value: Option<Bson>, row: Bson| {
         there.ask("function", function_call(code, "conversionFunc", value, row)).await
     };
@@ -525,7 +591,7 @@ async fn a_function_of_a_schema_is_called_with_a_value_and_its_row(runner: Runne
     let Err(Wrong::Exception { message, .. }) = called("() => { throw null; }", Some(bson!(1)), bson!({})).await else {
         panic!("an exception")
     };
-    // In the words of the engine of the runtime : V8 (Node.js) or JavaScriptCore (Bun).
+    // In the words of the engine of the runtime : V8 (Node.js, Deno) or JavaScriptCore (Bun).
     assert!(
         ["Cannot read properties of null (reading 'message')", "null is not an object (evaluating 'e.message')"]
             .contains(&message.as_str()),

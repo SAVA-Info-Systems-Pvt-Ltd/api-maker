@@ -37,15 +37,15 @@ are made by the server. `sandbox.codeInServer: false` sends that code to its san
 |---|---|---|
 | **Server** | `crates/am-server`, `crates/am-core` | Answers requests. Starts the sandboxes and sends them code (`am-core/src/code.rs`). |
 | **Launcher** | `crates/am-agent`, the program `/opt/am/agent` in every image | Listens on port 4632 (and on a Unix socket, `/run/am/s`, when the server shares a folder with the container). Starts one runner per connection and gives it the connection as its input and output. |
-| **Runner** | `crates/am-sandbox/assets/<language>` | A process of the runtime of the code : Node.js or Bun. Runs the code and gives it `g`. |
+| **Runner** | `crates/am-sandbox/assets/<language>` | A process of the runtime of the code : Node.js, Bun or Deno. Runs the code and gives it `g`. |
 | **Agent** | `crates/am-embed`, with `am-core` inside | API Maker itself, loaded into the process of the runner. Connects to the main database, to Redis and to the databases of the instances, and answers `g.sys`. |
 
-The agent is the library of the core (`libam_agent.so`), with a thin door Node.js and Bun load. The server puts them
+The agent is the library of the core (`libam_agent.so`), with a thin door Node.js, Bun and Deno load. The server puts them
 next to the runner when it builds an image :
 
 | Runtimes | Loaded through | Crate | File |
 |---|---|---|---|
-| Node.js, Bun | Node-API (NAPI-RS) | `am-napi` | `am_agent.node` |
+| Node.js, Bun, Deno | Node-API (NAPI-RS) | `am-napi` | `am_agent.node` |
 | (the core the door loads) | functions of C | `am-ffi` | `libam_agent.so` |
 
 ## A request, step by step
@@ -110,7 +110,7 @@ every account (`crates/am-sandbox/src/native.rs`). It has an agent as a sandbox 
 5. What the code prints goes to the log of the server, as before (`{t:'out', text}`) : this runner has no console of
    an account. `changed` and `settle` reach it as they reach the agents of the sandboxes.
 
-The runners of Node.js and Bun work in the folder of the server (`appRoot` when it has a `node_modules`, else the
+The runners of Node.js, Bun and Deno work in the folder of the server (`appRoot` when it has a `node_modules`, else the
 folder the server was started in) : the code finds the packages installed there.
 
 The libraries for this machine are looked for once per kind (`am_sandbox::native::Cores`) : where `AM_NATIVE_CORE` (or
@@ -202,7 +202,7 @@ its log, and answers `g.sys` itself until the libraries are built again.
 | The frames, the launcher, a real container | `crates/am-sandbox/tests` (`agent.rs`, `runner.rs`, `languages.rs`, `parts.rs`, `typed.rs`) |
 | The runners of the machine of the server and their agent : the library handed, the agent started once for every account, `changed`, `settle` | `crates/am-sandbox/tests/native_agent.rs`, `crates/am-sandbox/src/native.rs` (which library is one for this machine) |
 | The same with the real libraries, MongoDB and Redis : the code of two accounts per runtime, the server answers no call | `crates/am-core/src/native_agent_tests.rs` (`AM_TEST_MONGODB`, `AM_TEST_REDIS`, `AM_TEST_NATIVE_CORE`) |
-| The folders those runners work in : the packages of the folder of the server for Node.js and Bun | `crates/am-sandbox/tests/native_folders.rs`, `crates/am-sandbox/src/native.rs` (`working_folder_of`) |
+| The folders those runners work in : the packages of the folder of the server for Node.js, Bun and Deno | `crates/am-sandbox/tests/native_folders.rs`, `crates/am-sandbox/src/native.rs` (`working_folder_of`) |
 | The agent over a pipe | `crates/am-embed/src/tests.rs`, `crates/am-agent-c/tests` |
 | The settings have no switch for the agent | `crates/am-settings/src/lib.rs`, `crates/am-core/src/agent.rs` |
 | Every API through a running server and its sandboxes | `api-tests/` (`npm run test-single`) |

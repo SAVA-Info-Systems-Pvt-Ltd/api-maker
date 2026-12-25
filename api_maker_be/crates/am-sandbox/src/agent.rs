@@ -133,7 +133,7 @@ pub enum Program {
 /// is a door has the core next to it ([`CoreKind::is_door`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CoreKind {
-    /// An addon of Node-API (crate `am-napi`) : Node.js and Bun.
+    /// An addon of Node-API (crate `am-napi`) : Node.js, Bun and Deno.
     Napi,
     /// A library of functions of C (crate `am-ffi`), the core itself.
     Ffi,
@@ -203,8 +203,8 @@ impl CoreKind {
         }
     }
 
-    /// Whether the runner of this kind on this machine loads a file of this name as it is named : Node.js and Bun take
-    /// an addon only from a file whose name ends with `.node`. A library of functions of C is loaded whatever its name.
+    /// Whether the runner of this kind on this machine loads a file of this name as it is named : Node.js, Bun and Deno
+    /// take an addon only from a file whose name ends with `.node`. A library of functions of C is loaded whatever its name.
     #[must_use]
     pub fn loads_as_named(self, file: &Path) -> bool {
         self.loads_as_named_on(file, std::env::consts::OS)
@@ -671,7 +671,7 @@ mod tests {
         let built: Vec<String> = CoreKind::ALL.iter().map(|kind| kind.built()).collect();
         assert_eq!(built, ["am_napi", "am_ffi"].map(|name| format!("{prefix}{name}{suffix}")));
 
-        // Node.js and Bun load an addon only from a `.node` : a library of another name is copied for them. The
+        // Node.js, Bun and Deno load an addon only from a `.node` : a library of another name is copied for them. The
         // functions of C load a library of any name.
         for os in ["linux", "macos"] {
             for (kind, name, as_named) in [

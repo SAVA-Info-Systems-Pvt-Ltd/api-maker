@@ -1,4 +1,4 @@
-import { ISandboxEnvironments, ISandboxServerSettings } from './ISandbox';
+import { ISandboxEnvironments, ISandboxFunctions, ISandboxServerSettings } from './ISandbox';
 import { EUserType } from '../../../enums/shared/EUserType';
 import { EGitSyncType } from '../../../enums/shared/git/EGitSyncType';
 import { IModelBase } from './IModelBase';
@@ -76,6 +76,8 @@ export interface IUserSettingsSandbox {
     automaticSandboxRestartInSeconds: number;
     /** Where the code of each family of languages runs : its runtime, version, packages and Dockerfile. */
     environments?: ISandboxEnvironments;
+    /** What the Edge Functions of the Supabase project of the account run in. */
+    edgeFunctions?: ISandboxFunctions;
     /** Before the environments : the packages of npm of the account. Read for the environment of JavaScript until it is saved. */
     dependencies: ILibraryDependencies;
     dependenciesUI: ILibraryDependencies; // it is calculated property only for UI

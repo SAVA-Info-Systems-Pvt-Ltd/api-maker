@@ -31,7 +31,7 @@ One tile *Supabase* on the dashboard of the project's account opens its pages :
 | Overview | the addresses and the keys (the secret ones in part) |
 | Auth | how people sign in, the users |
 | Storage | buckets, files, the S3 protocol |
-| Edge Functions | each function, its file, `verify_jwt`, whether it runs, the last lines it wrote |
+| Edge Functions | each function, its file, `verify_jwt`, whether it runs and where (their sandbox, or why there is none), the last lines it wrote |
 | Realtime | the tables which send their changes, the channels |
 | Secrets | the secrets of the functions : names and digests, read only |
 | Mail and SMS | how the mails and SMS of Auth go out, a test of each, the messages the catcher keeps |

@@ -828,8 +828,8 @@ fn marked(value: &Bson, user: &Bson) -> Bson {
 /// `adminUserUpdated` : when the settings of the sandboxes of an account changed, its sandboxes are made anew on every
 /// server, and the images of its environments are built there in the background (`crate::sandbox_env::prepare_account`).
 /// The images are named after what they are made of : nothing about them is kept with the account. How many sandboxes
-/// there are and how long an idle one stays make none anew : the sandboxes follow them at their next run and minute
-/// ([`crate::sandbox_env::makes_sandboxes_anew`]).
+/// there are, how long an idle one stays and what the Edge Functions run in make none anew : the sandboxes follow the
+/// first two at their next run and minute, the functions the last one ([`crate::sandbox_env::makes_sandboxes_anew`]).
 async fn sandboxes_changed(app: &Arc<App>, old: Option<&Document>, id: &Bson) -> Result<(), Thrown> {
     let filter = generic::cast_filter(Model::Users, &doc! { "_id": id.clone() })?;
     let Some(person) = app.find_one(crate::app::collection::USERS, filter).await? else {

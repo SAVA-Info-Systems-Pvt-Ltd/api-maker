@@ -1,5 +1,5 @@
-//! API Maker as a library of an app of Node.js or Bun : the addon (`am_engine.node`) through which the client of
-//! JavaScript reaches the engine of the app's project folder, in the app's own process, without the network.
+//! API Maker as a library of an app of Node.js, Bun or Deno : the addon (`am_engine.node`) through which the client
+//! of JavaScript reaches the engine of the app's project folder, in the app's own process, without the network.
 //!
 //! The addon is thin : the engine is the library `libam_engine` (crate `am-engine`), which the client names
 //! ([`load`]) and this addon loads and calls. A request, a call of `g.sys`, a piece of a stream are sent with a number

@@ -4,6 +4,7 @@
 //! |---|---|---|
 //! | Node.js | `nodejs.org/dist/index.json` | `SHASUMS256.txt` of each release |
 //! | Bun | the releases of `oven-sh/bun` on GitHub | SHA-256 of each file, given by GitHub |
+//! | Deno | the releases of `denoland/deno` on GitHub | SHA-256 of each file, given by GitHub |
 
 use std::time::Duration;
 
@@ -145,12 +146,20 @@ pub fn label(id: &str, version: &str) -> String {
 
 /// What a build takes on the disk for a byte downloaded, measured on the builds of October 2026.
 fn unpack_ratio(id: &str) -> f64 {
-    if id == "bun" { 2.3 } else { 3.6 }
+    match id {
+        "bun" => 2.3,
+        "deno" => 2.4,
+        _ => 3.6,
+    }
 }
 
 /// What a build of a language takes to download (October 2026), until its files say their own size.
 fn typical_download(id: &str) -> u64 {
-    let mib: u64 = if id == "bun" { 31 } else { 52 };
+    let mib: u64 = match id {
+        "bun" => 31,
+        "deno" => 40,
+        _ => 52,
+    };
     mib << 20
 }
 
@@ -203,7 +212,11 @@ fn recommend(id: &str, list: &mut [Release]) {
 /// A publisher which could not be reached, or whose answer could not be read : said in words.
 pub async fn releases(endpoints: &Endpoints, id: &str, platform: Platform) -> Result<Vec<Release>, String> {
     let Some(language) = catalog::get(id) else { return Err(format!("'{id}' is no language of the native code.")) };
-    let mut list = if id == "bun" { bun(endpoints, platform).await? } else { node(endpoints, platform).await? };
+    let mut list = match id {
+        "bun" => bun(endpoints, platform).await?,
+        "deno" => deno(endpoints, platform).await?,
+        _ => node(endpoints, platform).await?,
+    };
     list.retain(|release| {
         version::is_valid(&release.version)
             && !version::is_prerelease(&release.version)
@@ -448,6 +461,41 @@ async fn bun(endpoints: &Endpoints, platform: Platform) -> Result<Vec<Release>, 
     }
     list.retain(Release::is_checked);
     Ok(newest("bun", list, 3))
+}
+
+async fn deno(endpoints: &Endpoints, platform: Platform) -> Result<Vec<Release>, String> {
+    let arch = if platform.arch == Arch::Arm64 { "aarch64" } else { "x86_64" };
+    let system = match platform.os {
+        Os::Mac => "apple-darwin",
+        Os::Linux => "unknown-linux-gnu",
+        Os::Windows => "pc-windows-msvc",
+    };
+    let wanted = format!("deno-{arch}-{system}.zip");
+    let mut list = Vec::new();
+    for release in github_releases(endpoints, "denoland/deno", 40).await? {
+        let version = string_at(&release, "tag_name").trim_start_matches('v').to_owned();
+        let assets = release.get("assets").and_then(Value::as_array).cloned().unwrap_or_default();
+        let Some(asset) = assets.iter().find(|asset| string_at(asset, "name") == wanted) else { continue };
+        list.push(Release {
+            id: "deno".to_owned(),
+            version,
+            line: String::new(),
+            date: day_of(string_at(&release, "published_at")),
+            tags: Vec::new(),
+            // The archive holds the program alone, in no folder.
+            assets: vec![github_asset(asset, Format::Zip, 0)],
+            baseline: None,
+            from: "github.com/denoland/deno".to_owned(),
+            note: String::new(),
+            recommended: false,
+            download_bytes: 0,
+            disk_bytes: 0,
+            estimated: false,
+            checksum: String::new(),
+        });
+    }
+    list.retain(Release::is_checked);
+    Ok(newest("deno", list, 3))
 }
 
 #[cfg(test)]

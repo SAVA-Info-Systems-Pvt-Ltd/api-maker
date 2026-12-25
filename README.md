@@ -73,7 +73,7 @@ Build, test, secure and deploy it all from the **admin panel**.
     </td>
     <td width="33%" valign="top">
       <h3>Your logic, your language</h3>
-      Custom APIs, hooks, events and schedulers in TypeScript or JavaScript, in sandboxes on Node.js or Bun.
+      Custom APIs, hooks, events and schedulers in TypeScript or JavaScript, in sandboxes on Node.js, Bun or Deno.
     </td>
     <td width="33%" valign="top">
       <h3>No plan, no meter</h3>
@@ -115,7 +115,7 @@ Build, test, secure and deploy it all from the **admin panel**.
 | **Self-hosting** | About a dozen containers behind a gateway | One process answers every API; Deno starts for your Edge Functions |
 | **Billing** | A plan, then usage above its quotas: active users, egress, storage, Realtime, add-ons | No plan and no meter: you pay for your server |
 | **Your domain** | `*.supabase.co`, or a custom domain | Your own domain and server, in the country you choose |
-| **Edge Functions** | Deno on Supabase's edge runtime, with its CPU limits | The same files in Deno, on your server, with no 2-second CPU limit |
+| **Edge Functions** | Deno on Supabase's edge runtime, with its CPU limits | The same files in a Deno sandbox on your server, with no 2-second CPU limit |
 | **Emails and SMS of Auth** | Your own provider (the built-in mail server is for tests) | Your own provider, set up by one command; nothing to set up on your computer |
 | **Going back** | n/a | `api-maker supabase restore` |
 
@@ -158,7 +158,7 @@ flowchart LR
     end
     pg[("PostgreSQL<br/>your tables, RLS, auth.users")]
     redis[("Redis")]
-    deno["Deno<br/>your Edge Functions"]
+    deno["Deno sandbox<br/>your Edge Functions"]
     files[("Folder or your S3 bucket")]
 
     app --> am
@@ -190,8 +190,8 @@ The languages are those GitHub shows for each repository of Supabase, read on 18
 
 What is not Rust, said plainly:
 
-- **Your code.** Custom APIs, hooks, events and schedulers are TypeScript or JavaScript, in sandboxes on Node.js or Bun.
-  Edge Functions run in Deno.
+- **Your code.** Custom APIs, hooks, events and schedulers are TypeScript or JavaScript, in sandboxes on Node.js, Bun or
+  Deno. Edge Functions run in Deno, in a sandbox of their own.
 - **The admin panel** in [`api_maker_fe/`](api_maker_fe) is Angular.
 - **The client libraries** in [`api_maker_be/clients`](api_maker_be/clients) are written in the language each one serves.
 
@@ -250,7 +250,7 @@ desktop app, does the same.
 | **Auth** (GoTrue) | `/auth/v1`: email and password, magic links, email codes, phone sign-in, anonymous sign-ins, OAuth providers (PKCE and implicit), ID tokens (Apple, Google, Azure, Facebook, Keycloak, Kakao), SAML SSO, passkeys, MFA with TOTP and WebAuthn, all seven Auth hooks |
 | **Storage** | `/storage/v1`: public buckets, signed URLs, signed uploads, image transformations, resumable uploads (TUS), the S3 protocol. Files in a folder or in your own S3 bucket |
 | **Realtime** | Database changes, broadcast and presence, on the same channels |
-| **Edge Functions** | `/functions/v1`: your files as they are, in Deno, with `npm:` and `jsr:` packages, streaming, WebSockets, `verify_jwt` and secrets |
+| **Edge Functions** | `/functions/v1`: your files as they are, in a Deno sandbox, with `npm:` and `jsr:` packages, private ones too, streaming, WebSockets, `verify_jwt`, secrets, and `Supabase.ai` with the same `gte-small` embeddings |
 | **GraphQL** | `pg_graphql` at `/graphql/v1`, as the role of the caller |
 | **Cron, Queues, Vault, pgvector** | They stay in PostgreSQL and work as before. Queues through `rpc()`, with a Queues page in the panel |
 | **Settings** | `supabase/config.toml` or `supabase/config.jsonc`, with `env(NAME)` and the `.env` files |
@@ -288,7 +288,7 @@ built on Supabase, runs on API Maker with one line changed, and its 1,389 tests 
 | Auth | A phone as the second factor, codes by WhatsApp, Web3 wallets, sign-in with X (Twitter), CAPTCHA, Auth as an OAuth server for other apps, encrypted SAML assertions (signed ones are read) |
 | Storage | `listV2()`, analytics buckets, vector buckets |
 | Realtime | The replay of old broadcasts |
-| Edge Functions | `Supabase.ai`, `Deno.openKv`, `Deno.cron`, starting other programs. The import report names the functions that use them |
+| Edge Functions | `Deno.openKv` and `Deno.cron`. The import report names the functions that use them |
 | Platform | Branching, the Management API, the hosted services of supabase.com around the project |
 
 Supabase's APIs run on PostgreSQL only, as on Supabase. The up-to-date list is on the
@@ -303,7 +303,8 @@ The same installation is a full backend engine. Everything below works next to y
   secure REST APIs at once: filters, sorting, paging, counts, aggregates, joins between tables and deep populate of
   references, with validation, access control and caching built in.
 - **Your own APIs in TypeScript or JavaScript.** A custom API, a hook, an event or a scheduler is one function, live as
-  soon as you save it. It runs in a sandbox on Node.js or Bun, with the npm packages you choose.
+  soon as you save it. It runs in a sandbox on Node.js, Bun or Deno, with the npm packages you choose. On Deno you also
+  say what the code may do: which hosts it calls, which files it reads, which programs it starts.
 - **Real-time WebSockets.** Live updates for web and mobile apps, on APIs, tables and your own events.
 - **SSR websites in TSX**, served by the engine.
 - **Security you can check.** Tokens, API users, groups and field rules; sign-in with Google, Azure, AWS Cognito or your
@@ -332,7 +333,7 @@ More on each feature: [apimaker.dev/features](https://apimaker.dev/features).
 | | |
 |---|---|
 | **Databases** | PostgreSQL, MySQL, MariaDB and MongoDB. TiDB and Percona XtraDB connect as MySQL. Supabase's APIs run on PostgreSQL. |
-| **Your code** | TypeScript and JavaScript, on Node.js or Bun: in sandboxes (Docker containers), or in runners on the server itself. Edge Functions in Deno. |
+| **Your code** | TypeScript and JavaScript, on Node.js, Bun or Deno: in sandboxes (Docker containers), or in runners on the server itself. Edge Functions in a Deno sandbox. |
 | **Joins and deep populate** | Between the tables of one instance, its databases included. |
 | **API Maker's own data** | An embedded SQLite file on one server (no database to run for it), or MongoDB when several servers share it. |
 | **Clients** | `supabase-js`, or the Supabase SDK of any language (it talks HTTP); client libraries for JavaScript and TypeScript, Python, Go, Rust, C# and .NET, Kotlin and Java, and PHP ([api_maker_be/clients](api_maker_be/clients)). |
@@ -551,7 +552,11 @@ Storage with `npx api-maker supabase storage pull`.
 <details>
 <summary><strong>Does it run my Edge Functions?</strong></summary>
 
-Yes, as they are, in Deno: `npm:` and `jsr:` packages, streaming answers, WebSockets, `verify_jwt` and secrets.
+Yes, as they are, in Deno: `npm:` and `jsr:` packages, private ones too, streaming answers, WebSockets, `verify_jwt` and
+secrets. `Supabase.ai` makes the same `gte-small` embeddings, so the vectors you moved stay valid.
+
+They run in a Docker sandbox of the project, each a process of its own with the permissions a function has on Supabase.
+You can allow more, or less, in the admin panel. Without Docker they run on the server itself.
 
 </details>
 
