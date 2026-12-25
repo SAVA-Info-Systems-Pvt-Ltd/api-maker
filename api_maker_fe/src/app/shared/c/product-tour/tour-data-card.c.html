@@ -17,7 +17,7 @@
         <div class="cc-group cc-group--changed" *ngIf="removed?.failed?.length" data-test="tour-data-remove-failed">
             <div class="cc-group__title"><i class="fas fa-exclamation-triangle"></i> Stays</div>
             <ul class="cc-names">
-                <li *ngFor="let one of removed.failed; trackBy: trackByValue"><b>{{ one.instance }} · {{ one.database }}</b> <span>{{ one.why }}</span></li>
+                <li *ngFor="let one of removed.failed; trackBy: trackByValue"><b>{{ one.instance }} · {{ one.database }}</b>&ngsp;<span>{{ one.why }}</span></li>
             </ul>
         </div>
 

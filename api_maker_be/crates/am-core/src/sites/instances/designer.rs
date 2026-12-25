@@ -429,6 +429,27 @@ pub(crate) async fn table_read(
     Ok(am_ddl::existing::design_of(kind, &owner, &name, &rows))
 }
 
+/// What the catalog of a database says of a table itself, its comment among it, without its columns and what hangs on
+/// them : one question, where [`table_read`] asks one for each part (seven of them). A
+/// collection of MongoDB is read as a whole.
+pub(crate) async fn table_itself(
+    app: &App,
+    am: &AmData,
+    engine: &Arc<dyn Engine>,
+    kind: Kind,
+    database: &str,
+    table: &str,
+) -> Result<Read, Thrown> {
+    if kind == Kind::MongoDb {
+        return collection_read(app, am, engine, database, table).await;
+    }
+    let (owner, name) = owner_and_table(kind, database, table);
+    let mut queries = am_ddl::existing::queries(kind, &owner, &name);
+    queries.retain(|query| query.name == "table");
+    let rows = catalog_rows(app, am, engine, &queries).await?;
+    Ok(am_ddl::existing::design_of(kind, &owner, &name, &rows))
+}
+
 /// `POST /:apiPath/table-designer/:instanceName/describe` : a table there is (`{ database, table }`) as the
 /// designer edits it, every field filled, with what of it the designer does not show (`notes`).
 pub(super) async fn describe(app: &App, request: &ApiRequest, api_path: &str) -> Result<Bson, Thrown> {

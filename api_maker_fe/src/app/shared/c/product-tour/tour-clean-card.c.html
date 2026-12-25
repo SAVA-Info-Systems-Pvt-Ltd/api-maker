@@ -10,7 +10,7 @@
             <div class="cc-group cc-group--changed" *ngIf="changed.length" data-test="tour-clean-changed">
                 <div class="cc-group__title"><i class="fas fa-pen"></i> You edited these. They go too.</div>
                 <ul class="cc-names">
-                    <li *ngFor="let item of changed; trackBy: trackByName"><b>{{ item.name }}</b> <span>{{ item.kind }}</span></li>
+                    <li *ngFor="let item of changed; trackBy: trackByName"><b>{{ item.name }}</b>&ngsp;<span>{{ item.kind }}</span></li>
                 </ul>
             </div>
 
@@ -25,7 +25,7 @@
         <div class="cc-group" *ngIf="kept.length" data-test="tour-clean-kept">
             <div class="cc-group__title"><i class="fas fa-shield-alt"></i> Stays</div>
             <ul class="cc-names">
-                <li *ngFor="let item of kept; trackBy: trackByName"><b>{{ item.name }}</b> <span>{{ item.why }}</span></li>
+                <li *ngFor="let item of kept; trackBy: trackByName"><b>{{ item.name }}</b>&ngsp;<span>{{ item.why }}</span></li>
             </ul>
         </div>
 
@@ -44,13 +44,13 @@
         <div class="cc-group" *ngIf="done.kept.length">
             <div class="cc-group__title"><i class="fas fa-shield-alt"></i> Stays</div>
             <ul class="cc-names">
-                <li *ngFor="let item of done.kept; trackBy: trackByName"><b>{{ item.name }}</b> <span>{{ item.why }}</span></li>
+                <li *ngFor="let item of done.kept; trackBy: trackByName"><b>{{ item.name }}</b>&ngsp;<span>{{ item.why }}</span></li>
             </ul>
         </div>
         <div class="cc-group cc-group--changed" *ngIf="done.failed.length" data-test="tour-clean-failed">
             <div class="cc-group__title"><i class="fas fa-exclamation-triangle"></i> Could not be removed</div>
             <ul class="cc-names">
-                <li *ngFor="let item of done.failed; trackBy: trackByName"><b>{{ item.name }}</b> <span>{{ item.why }}</span></li>
+                <li *ngFor="let item of done.failed; trackBy: trackByName"><b>{{ item.name }}</b>&ngsp;<span>{{ item.why }}</span></li>
             </ul>
         </div>
     </ng-container>

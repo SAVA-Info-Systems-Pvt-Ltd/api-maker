@@ -5,7 +5,7 @@
 //   node --test tests/product-tour/tour-render.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { angular, modules, load, settle, words } = require('../render/angular');
+const { angular, modules, load, settle, text, words } = require('../render/angular');
 
 const PRIME = ['primeng/inputswitch', 'primeng/progressbar', 'primeng/progressspinner', 'primeng/tooltip', 'primeng/dropdown', '@angular/router', 'rxjs'];
 
@@ -443,6 +443,7 @@ test('the clean start card names what goes, what was edited and what stays, then
     await settle(fixture);
     assert.match(words(byTest(fixture, 'tour-clean-changed')), /DefaultUtils/);
     assert.match(words(byTest(fixture, 'tour-clean-kept')), /Something you made uses it/);
+    assert.match(text(byTest(fixture, 'tour-clean-kept')), / Something you made uses it/, 'a space between the name and the reason');
     assert.match(words(byTest(fixture, 'tour-clean-card')), /3 sample items/);
     assert.match(words(byTest(fixture, 'tour-clean-card')), /2 Custom API/);
 
@@ -816,6 +817,26 @@ test('a removal says what it left alone, and why', async () => {
         tour.engine.stop();
         fixture.destroy();
     }
+});
+
+test('tour data which can not be removed stays in the card, with the reason', async () => {
+    const facts = connected();
+    withTourData(facts);
+    const backend = server({}, facts);
+    const why = 'The connection string of pg names the database app now, where no tour data is. Take the name out of the connection string, then remove the tour data again.';
+    backend.api.removeTourData = async () => ({ data: { removed: [], failed: [{ instance: 'pg', database: 'tour_shop', why }] } });
+    const tour = await setUp(backend);
+    await tour.engine.refresh();
+    await tour.engine.start(tour.engine.sections[0].steps.find((one) => one.id === 'tour-data'));
+    const fixture = await tour.draw(tour.TourCoachC);
+    await settle(fixture, 4);
+    byTest(fixture, 'tour-data-remove-pg').click();
+    await settle(fixture, 6);
+    assert.match(text(byTest(fixture, 'tour-data-remove-failed')), /Stays *pg · tour_shop The connection string of pg names the database app now, where no tour data is\./);
+    assert.ok(!byTest(fixture, 'tour-data-removed'), 'nothing was removed');
+    assert.ok(byTest(fixture, 'tour-data-remove-pg'), 'it can be removed once the connection string is right');
+    tour.engine.stop();
+    fixture.destroy();
 });
 
 test('the dialog suggests tour data for a database of the person which has none', async () => {

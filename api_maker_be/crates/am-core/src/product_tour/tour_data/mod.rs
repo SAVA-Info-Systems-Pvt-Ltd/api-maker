@@ -885,7 +885,7 @@ async fn look(app: &App, account: &Account, instance: &Eligible, database: &str)
             there.others += 1;
             continue;
         };
-        let read = crate::sites::instances::designer::table_read(app, &am, &engine, kind, database, &name).await?;
+        let read = crate::sites::instances::designer::table_itself(app, &am, &engine, kind, database, &name).await?;
         if kinds::is_made_by_the_tour(kind, table, &read.design) {
             there.ours.push(table.name);
         } else {
