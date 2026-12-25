@@ -22,9 +22,9 @@ export const P9: ITourSection = {
         {
             id: 'speed-numbers',
             title: 'See the speed for yourself',
-            what: 'A load test on a small server shows how many calls one machine can take. Three more compare it with other tools, on the same server.',
+            what: 'A load test on a small server shows how many calls one machine can take. Three more compare it with other tools, on the same server, and one measures a real app.',
             doIt: ['Watch the load test.', 'Watch the comparison with a tool you know.'],
-            videos: ['why-rust', 'api-maker-vs-supabase', 'api-maker-vs-hasura', 'api-maker-vs-directus'],
+            videos: ['why-rust', 'api-maker-vs-supabase', 'api-maker-vs-hasura', 'api-maker-vs-directus', 'midday-on-api-maker'],
             docs: ['v4/docs/benchmarks/index'],
         },
     ],

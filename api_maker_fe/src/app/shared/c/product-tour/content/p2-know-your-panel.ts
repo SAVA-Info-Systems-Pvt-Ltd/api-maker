@@ -87,9 +87,9 @@ export const P2: ITourSection = {
         {
             id: 'whole-product',
             title: 'See the whole product',
-            what: 'Three videos show the whole product from far away. Watch one when you have time.',
+            what: 'Three videos show the whole product from far away, and one a real app which runs on it. Watch one when you have time.',
             doIt: ['Pick a video and watch it.'],
-            videos: ['what-is-api-maker', 'trailer', 'full-demo'],
+            videos: ['what-is-api-maker', 'trailer', 'full-demo', 'atomic-crm-on-api-maker'],
             docs: ['v4/docs/getting-started/how-it-works'],
         },
     ],
