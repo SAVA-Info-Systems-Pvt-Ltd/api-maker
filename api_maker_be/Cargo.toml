@@ -216,7 +216,7 @@ qrcode = { version = "0.15", default-features = false }
 # every program than `aws-lc-rs`) : they take P-384 before X25519 for the exchange of keys, which `ring` does several times
 # slower, on every handshake of the drivers, and call the provider of `ring` deprecated (it has no post-quantum
 # algorithms). 0.23.47 has every fix there is (GHSA-2mjx-qc3c-rqvc the last one).
-rustls = { version = ">=0.23.47, <0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls = { version = ">=0.23.47, <0.23.50", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 webpki-roots = "1"
 
