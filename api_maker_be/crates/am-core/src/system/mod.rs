@@ -382,10 +382,10 @@ fn run(app: &Arc<App>, mut request: ApiRequest, api: SystemApi, runs_for: For) -
                 // The file a caller asked another server for (`download`) is the answer itself : it goes out as it
                 // is, and nothing is written or kept, as for the file a custom API answers with.
                 let file = match (&result, runs_for, api) {
-                    (Ok(envelope), For::Caller, SystemApi::CallExternalApi) => {
-                        external::downloaded(&crate::files::folder_of(&app.settings.app_root), envelope.get("data"))
-                            .await
-                    }
+                    (Ok(envelope), For::Caller, SystemApi::CallExternalApi) => match apis::uploads_of(app, &am) {
+                        Ok(uploads) => external::downloaded(&uploads, envelope.get("data")).await,
+                        Err(_) => None,
+                    },
                     _ => None,
                 };
                 match (file, result) {

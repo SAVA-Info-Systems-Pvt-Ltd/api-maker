@@ -246,6 +246,7 @@ impl Backend {
             host: Arc::new(Nowhere) as Arc<dyn Host>,
             container_prefix: "AM____test____user____".to_owned(),
             binds: Vec::new(),
+            own_binds: Vec::new(),
             env: Vec::new(),
             start_patience: Duration::from_secs(20),
             idle: Duration::from_secs(300),

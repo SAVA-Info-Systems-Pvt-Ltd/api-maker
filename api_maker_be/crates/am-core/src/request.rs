@@ -207,6 +207,9 @@ pub struct Internals {
     /// call as well (`SET app.tenant`). `None` for a request which arrived, and for what API Maker does by itself
     /// ([`Common::sender`] says it for those too).
     pub sender: Option<Sender>,
+    /// The code which makes this call runs on the machine of the server (`runOnNativeProcess`) : the files it names are in
+    /// the folder of the uploads of the server, not in the one of its account.
+    pub on_the_machine: bool,
 }
 
 impl Internals {

@@ -758,7 +758,7 @@ fn sandbox_config(settings: &Settings, builds: Arc<dyn am_sandbox::Builds>) -> a
         }
         None => Arc::new(host),
     };
-    let binds = uploads_binds(&settings.app_root);
+    let uploads = uploads_binds(&settings.app_root);
     am_sandbox::Config {
         runtimes: am_sandbox::Runtimes::built_in(),
         home: scratch.join("runners"),
@@ -768,12 +768,15 @@ fn sandbox_config(settings: &Settings, builds: Arc<dyn am_sandbox::Builds>) -> a
             working_folder: has_packages.then(|| settings.app_root.clone()),
             patience: Duration::from_secs(20),
             cores: Some(Arc::new(native_cores)),
-            // A runner which works in a folder of its own finds the uploads there, as the code of a sandbox does.
-            shared: am_sandbox::host::below_work(&binds),
+            // A runner which works in a folder of its own finds the uploads there, as the code of a sandbox does : the
+            // folder of the server, because it runs the code of every account.
+            shared: am_sandbox::host::below_work(&uploads),
         },
         host,
         container_prefix: format!("AM____{port}____user____"),
-        binds,
+        binds: Vec::new(),
+        // The code of an account sees the files of its account, and none of another one ([`crate::files::own_folder`]).
+        own_binds: uploads,
         // What code can ask the environment : that it runs in a sandbox, and the heap Node.js and Deno may take. Nothing of the
         // backend is in it.
         env: [
@@ -835,10 +838,6 @@ fn native_places(
     places
 }
 
-/// The folder of the files which were sent to the APIs (`uploads` in the folder the backend runs in), as the
-/// sandboxes see it : `uploads` in the folder their code works in, and where a sandbox of the Node.js backend
-/// has it. The folder is made when it is not there : a container can not be started with a folder which is
-/// missing.
 /// What a variable says, in the settings of the server or in its environment : nothing when it is not set.
 fn said(settings: &Settings, name: &str) -> Option<String> {
     settings.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|value| !value.is_empty())
@@ -884,6 +883,11 @@ fn folder_of_sockets(
         .then(|| scratch.to_owned())
 }
 
+/// The folder of the files which were sent to the APIs (`uploads` in the folder the backend runs in), as the
+/// sandboxes see it : `uploads` in the folder their code works in, and where a sandbox of the Node.js backend
+/// has it. Each account has a part of it for itself, which its sandboxes see in its place
+/// ([`am_sandbox::Config::own_binds`]). The folder is made when it is not there : a container can not be started with a
+/// folder which is missing.
 fn uploads_binds(app_root: &std::path::Path) -> Vec<String> {
     let uploads = crate::files::folder_of(app_root);
     if let Err(error) = std::fs::create_dir_all(&uploads) {

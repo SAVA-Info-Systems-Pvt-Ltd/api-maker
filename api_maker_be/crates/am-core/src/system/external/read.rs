@@ -324,8 +324,8 @@ fn ending_in(name: &str) -> &str {
 /// only once it is whole.
 #[derive(Debug)]
 pub(super) struct Saving {
-    /// The folder of the uploads, without links in its path.
-    root: PathBuf,
+    /// The name of the file in the folder of the uploads.
+    name: String,
     /// Where the file is written.
     pub(super) written: PathBuf,
 }
@@ -349,8 +349,8 @@ impl Saving {
         };
         tokio::fs::create_dir_all(uploads).await.map_err(failed)?;
         let root = tokio::fs::canonicalize(uploads).await.map_err(failed)?;
-        let written = root.join(format!(".am-download-{}.part", uuid::Uuid::new_v4().simple()));
-        Ok(Self { root, written })
+        let name = format!(".am-download-{}.part", uuid::Uuid::new_v4().simple());
+        Ok(Self { written: root.join(&name), name })
     }
 
     /// Removes what was written : the call gives no file.
@@ -387,31 +387,25 @@ impl Saving {
         url: &str,
         bytes: Option<Vec<u8>>,
     ) -> Outcome<Document> {
-        let failed = |error: std::io::Error| {
-            Thrown::exception(format!("The file which was downloaded could not be written : {error}"))
-        };
+        // (The code sees the folder, and may know the name of the file by now : what has that name is no file to write to.)
         if let Some(bytes) = bytes {
-            tokio::fs::write(&self.written, bytes).await.map_err(failed)?;
+            files::write_new(uploads, self.name.clone(), bytes).await?;
         }
         let name = asked.name.as_deref().and_then(file_name).unwrap_or_else(|| name_of(headers, url));
         // Where the call says, a folder it names with the name of the file in it, or a place of its own : a name
         // nobody else has, with the ending of the file, so what reads it knows what it is.
-        let (root, relative) = match asked.path.as_deref() {
+        let place = match asked.path.as_deref() {
             Some(folder) if folder.ends_with('/') => files::to_write(uploads, &format!("{folder}{name}")).await?,
             Some(place) => files::to_write(uploads, place).await?,
-            None => {
-                (self.root.clone(), PathBuf::from(format!("{}{}", uuid::Uuid::new_v4().simple(), ending_in(&name))))
-            }
+            None => PathBuf::from(format!("{}{}", uuid::Uuid::new_v4().simple(), ending_in(&name))),
         };
-        let place = root.join(&relative);
-        tokio::fs::rename(&self.written, &place).await.map_err(failed)?;
-        let size = tokio::fs::metadata(&place).await.map_err(failed)?.len();
+        let size = files::put(uploads, &self.name, &place).await?;
         let content_type = Some(content_type_of(headers))
             .filter(|kind| !kind.is_empty())
             .or_else(|| mime_of(&name).map(str::to_owned))
             .unwrap_or_else(|| "application/octet-stream".to_owned());
         let path: Vec<String> =
-            relative.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
+            place.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
         Ok(doc! {
             "path": path.join("/"),
             "name": name,

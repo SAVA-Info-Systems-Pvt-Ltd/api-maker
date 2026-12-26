@@ -99,6 +99,7 @@ fn local_sandboxes(root: &Path, binds: Vec<String>) -> (Arc<Sandboxes>, Arc<Loca
         host: Arc::clone(&host) as Arc<dyn Host>,
         container_prefix: "AM____local____user____".to_owned(),
         binds,
+        own_binds: Vec::new(),
         env: Vec::new(),
         start_patience: PATIENCE,
         idle: PATIENCE,

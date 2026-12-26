@@ -13,7 +13,7 @@ body:
     attributes:
       label: Version of API Maker
       description: "`api-maker --version`, or the version the sign-in page and the header of the admin panel show."
-      placeholder: 4.8.0
+      placeholder: 4.8.1
     validations:
       required: true
   - type: dropdown

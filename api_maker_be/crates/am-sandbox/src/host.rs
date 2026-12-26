@@ -438,6 +438,19 @@ pub fn bound(bind: &str) -> Option<(PathBuf, String)> {
     (!outside.is_empty() && !inside.is_empty()).then(|| (PathBuf::from(outside), inside.to_owned()))
 }
 
+/// The part of a folder of this machine which is an account's own ([`crate::Config::own_binds`]), bound where the folder is :
+/// `/srv/uploads:/opt/am/work/uploads` is `/srv/uploads/a1:/opt/am/work/uploads` for the account `a1`. `None` for an id
+/// which is no name of a folder : it could lead to the part of another account, or out of the folder.
+#[must_use]
+pub fn own_bind(bind: &str, account: &str) -> Option<String> {
+    let at = bind.rfind(":/")?;
+    let (outside, inside) = (&bind[..at], &bind[at..]);
+    let is_name = !account.is_empty()
+        && account.len() <= 100
+        && account.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '-' || letter == '_');
+    (is_name && !outside.is_empty()).then(|| format!("{}{inside}", Path::new(outside).join(account).to_string_lossy()))
+}
+
 /// The folders bound below the folder the runners of a container work in ([`Start::binds`]) : each folder of this
 /// machine with its place in that folder (`uploads`). A runner which works in a folder of its own finds them there as
 /// links : the one of a sandbox of a [`LocalHost`], and one of this machine ([`crate::native::Options::shared`]).

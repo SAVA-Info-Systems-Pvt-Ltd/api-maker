@@ -122,6 +122,13 @@ fn extension_of(name: &str) -> &str {
     }
 }
 
+/// Removes the files of a request no code of its API saw, when it sent any.
+pub(super) async fn unseen(files: Option<&Document>) {
+    if let Some(files) = files {
+        remove_all(files).await;
+    }
+}
+
 /// Removes the files of a request (`removeAllUploadedFiles`).
 pub(super) async fn remove_all(files: &Document) {
     for list in files.values() {

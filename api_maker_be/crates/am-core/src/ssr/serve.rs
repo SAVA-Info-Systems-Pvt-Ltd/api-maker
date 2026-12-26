@@ -217,6 +217,15 @@ pub async fn serve(app: &Arc<App>, mut request: Request) -> Response {
             return Response::plain(503, "The website can not be read right now.");
         }
     };
+    // A page hands the files of its form to an API of its account : the code of a sandbox finds them in the folder of the
+    // account.
+    if let Some(files) = &mut request.files {
+        let own = crate::files::own_folder(&crate::files::folder_of(&app.settings.app_root), build.account);
+        if let Err(error) = crate::files::hand_over(files, &own).await {
+            tracing::warn!(%error, site = %request.site, "the files of a form could not be handed to a website");
+            return Response::plain(500, "The files of the form could not be kept.");
+        }
+    }
     Serving::new(app, build, request, shown.as_ref()).answer().await
 }
 

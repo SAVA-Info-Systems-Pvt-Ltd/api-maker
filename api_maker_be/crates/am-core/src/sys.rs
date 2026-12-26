@@ -67,6 +67,8 @@ pub struct Sys {
     for_request: OnceLock<u64>,
     /// The number of the program outside of the server which makes the calls, when one does ([`Sender::caller`]).
     caller: Option<u64>,
+    /// The code runs on the machine of the server ([`Internals::on_the_machine`]).
+    on_the_machine: bool,
 }
 
 /// What went wrong where code runs, as what a call throws : a list of errors as it is, an error of the language as
@@ -231,7 +233,15 @@ impl Sys {
             made_of: None,
             for_request: OnceLock::new(),
             caller: None,
+            on_the_machine: false,
         }
+    }
+
+    /// `g.sys` of code which runs on the machine of the server (`runOnNativeProcess`), and in no sandbox.
+    #[must_use]
+    pub(crate) fn on_the_machine(mut self, is: bool) -> Self {
+        self.on_the_machine = is;
+        self
     }
 
     /// `g.sys` whose calls are made for answers which are kept once they are made ([`crate::cache::for_answers`]).
@@ -956,6 +966,7 @@ impl Sys {
                 for_answers: self.for_answers.clone(),
                 made_of: self.made_of.clone(),
                 sender: Some(self.sender()),
+                on_the_machine: self.on_the_machine,
                 ..Internals::default()
             },
             request_id: request_id.clone(),

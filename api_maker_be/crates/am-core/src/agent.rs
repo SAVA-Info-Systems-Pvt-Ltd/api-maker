@@ -725,7 +725,8 @@ impl Calls for Asked {
                         .quiet(asked.get_bool("quiet").unwrap_or(false))
                         .for_answers(asked.get_str("forAnswers").ok().map(Arc::from))
                         .made_of(made_of.clone())
-                        .for_request(request_told(&asked));
+                        .for_request(request_told(&asked))
+                        .on_the_machine(there.agent().is_some_and(|agent| agent.native));
                     let called = sys.call(&call, of_call, there).await;
                     // (Only the agent knows how long code goes on whose request has no id here.)
                     if let Some(number) = request_told(&asked) {

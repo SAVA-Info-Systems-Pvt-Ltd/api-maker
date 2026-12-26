@@ -55,9 +55,9 @@ pub(super) async fn run(app: &Arc<App>, request: &ApiRequest, am: &mut Common, a
         SystemApi::RemoveRedisKey => remove_keys(app, am.user_id(), &request.body).await,
         // The requests leave from where the code which asks for them runs. For a caller outside they leave from
         // this machine : the runner of this machine sends them. The files a call sends and downloads are the ones
-        // of the folder of the uploads, which the code and the backend share.
+        // of the folder of the uploads the code works with, for a caller outside the one of the account.
         SystemApi::CallExternalApi => {
-            let uploads = crate::files::folder_of(&app.settings.app_root);
+            let uploads = uploads_of(app, am)?;
             match &request.there {
                 Some(there) => super::external::run(there, &uploads, &request.body).await,
                 None => {
@@ -67,6 +67,18 @@ pub(super) async fn run(app: &Arc<App>, request: &ApiRequest, am: &mut Common, a
             }
         }
     }
+}
+
+/// The folder of the uploads the files are in which a call names : the one of the account of the request, the one of the
+/// server for code which runs on its machine (`runOnNativeProcess`). In a sandbox, whose agent this process is then, there
+/// is one folder of the uploads : the one of the account, where every sandbox has it.
+pub(super) fn uploads_of(app: &App, am: &Common) -> Outcome<std::path::PathBuf> {
+    let uploads = crate::files::folder_of(&app.settings.app_root);
+    if am.internals.on_the_machine || app.agent.is_some() {
+        return Ok(uploads);
+    }
+    let Some(account) = am.user_id() else { return Err(Thrown::exception("The request has no account.")) };
+    Ok(crate::files::own_folder(&uploads, account))
 }
 
 /// What is wrong with data for tables (`isValidDataForTable`) : each item of the body names a table and gives

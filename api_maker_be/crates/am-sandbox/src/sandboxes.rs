@@ -52,6 +52,10 @@ pub struct Config {
     pub container_prefix: String,
     /// Folders of this machine every sandbox sees : `this machine:container`.
     pub binds: Vec<String>,
+    /// Folders of this machine of which every account has a part of its own, the folder named by its id : the sandboxes
+    /// of an account see that part, in the place of the folder, and nothing of the parts of the others. Written as
+    /// [`Config::binds`] are (`/srv/uploads:/opt/am/work/uploads` : the sandboxes of `a1` see `/srv/uploads/a1` there).
+    pub own_binds: Vec<String>,
     /// Variables of the environment of every sandbox.
     pub env: Vec<String>,
     /// How long a sandbox may take to start.
@@ -630,20 +634,45 @@ impl Sandboxes {
         self.inside.is_some()
     }
 
-    /// Where code which runs at `place` finds the file or the folder `path` of this machine : its place in the sandbox,
-    /// for a sandbox which sees only the folders of this machine it is given ([`Config::binds`] : a container), by
-    /// the first of them `path` is in. The files a form sent to a custom API are in the folder of the uploads, which
-    /// a container has at `/opt/am/work/uploads`.
+    /// The folders of this machine the sandboxes of an account see : the ones of every sandbox, and the parts which are
+    /// the account's own ([`Config::own_binds`]). An id which names no folder has no part.
+    fn binds_of(&self, account: &str) -> Vec<String> {
+        let own = self.config.own_binds.iter().filter_map(|bind| crate::host::own_bind(bind, account));
+        self.config.binds.iter().cloned().chain(own).collect()
+    }
+
+    /// [`Sandboxes::binds_of`] for a sandbox which starts now : the parts of the account are made where they are not there
+    /// (a container can not be started with a folder which is missing, or gets one made by its engine, which is not
+    /// ours). A sandbox goes without a part which can not be made.
+    async fn made_binds_of(&self, account: &str) -> Vec<String> {
+        let mut binds = self.config.binds.clone();
+        for bind in self.config.own_binds.iter().filter_map(|bind| crate::host::own_bind(bind, account)) {
+            let Some((folder, _)) = crate::host::bound(&bind) else { continue };
+            match tokio::fs::create_dir_all(&folder).await {
+                Ok(()) => binds.push(bind),
+                Err(error) => {
+                    tracing::warn!(admin = account, folder = %folder.display(), %error, "a folder of an account can not be made : its sandboxes go without it");
+                }
+            }
+        }
+        binds
+    }
+
+    /// Where code of `account` which runs at `place` finds the file or the folder `path` of this machine : its place in
+    /// the sandbox, for a sandbox which sees only the folders of this machine it is given ([`Config::binds`],
+    /// [`Config::own_binds`] : a container), by the first of them `path` is in. The files a form sent to a custom API
+    /// are in the folder of the uploads of its account, which a container has at `/opt/am/work/uploads`.
     ///
     /// `None` where the code sees the files of this machine where they are (a runner of this machine, a sandbox of a
     /// host which says so : [`Host::sees_this_machine`], the runner of this process when it is the agent of a
-    /// sandbox), and for a path which is in no folder a sandbox is given, or which leads out of one (`..`).
+    /// sandbox), and for a path which is in no folder a sandbox of the account is given, or which leads out of one
+    /// (`..`).
     #[must_use]
-    pub fn seen_at(&self, place: Place, path: &std::path::Path) -> Option<String> {
+    pub fn seen_at(&self, place: Place, account: &str, path: &std::path::Path) -> Option<String> {
         if !self.sees_through_binds(place) {
             return None;
         }
-        self.config.binds.iter().filter_map(|bind| crate::host::bound(bind)).find_map(|(outside, inside)| {
+        self.binds_of(account).iter().filter_map(|bind| crate::host::bound(bind)).find_map(|(outside, inside)| {
             let rest = path.strip_prefix(&outside).ok()?;
             let mut seen = inside;
             for part in rest.components() {
@@ -655,17 +684,18 @@ impl Sandboxes {
         })
     }
 
-    /// The file or the folder of this machine which code that ran at `place` names `path` : the way back of
+    /// The file or the folder of this machine which code of `account` that ran at `place` names `path` : the way back of
     /// [`Sandboxes::seen_at`], by the first folder a sandbox is given whose place in the sandbox `path` is in.
     ///
     /// `None` where the code sees the files of this machine where they are, and for a path which is in no folder a
-    /// sandbox is given, or which leads out of one (`..`) : nothing outside of those folders is ever named.
+    /// sandbox of the account is given, or which leads out of one (`..`) : nothing outside of those folders is ever
+    /// named.
     #[must_use]
-    pub fn of_this_machine(&self, place: Place, path: &str) -> Option<std::path::PathBuf> {
+    pub fn of_this_machine(&self, place: Place, account: &str, path: &str) -> Option<std::path::PathBuf> {
         if !self.sees_through_binds(place) {
             return None;
         }
-        self.config.binds.iter().filter_map(|bind| crate::host::bound(bind)).find_map(|(outside, inside)| {
+        self.binds_of(account).iter().filter_map(|bind| crate::host::bound(bind)).find_map(|(outside, inside)| {
             let rest = path.strip_prefix(inside.as_str())?;
             if !(rest.is_empty() || rest.starts_with('/')) {
                 return None;
@@ -683,7 +713,7 @@ impl Sandboxes {
     }
 
     /// Whether code which runs at `place` sees the folders of this machine at the places its sandbox is given them
-    /// ([`Config::binds`]), not where they are.
+    /// ([`Config::binds`], [`Config::own_binds`]), not where they are.
     fn sees_through_binds(&self, place: Place) -> bool {
         place == Place::Sandbox && self.inside.is_none() && !self.config.host.sees_this_machine()
     }
@@ -1456,7 +1486,7 @@ impl Sandboxes {
                     let volume = plan.volume.iter().filter(|_| !self.config.host.sees_this_machine());
                     volume.map(|(volume, inside)| format!("{volume}:{inside}")).collect()
                 }
-                None => self.config.binds.clone(),
+                None => self.made_binds_of(&account.id).await,
             };
             let start = Start {
                 name: format!("{}{port}____{}", self.config.container_prefix, account.id),
@@ -1928,10 +1958,10 @@ mod tests {
             native: native::Options::default(),
             host,
             container_prefix: "AM____test____".to_owned(),
-            binds: vec![
+            binds: vec!["/srv/other:/opt/am/other:ro".to_owned()],
+            own_binds: vec![
                 "/srv/api maker/uploads:/opt/am/work/uploads".to_owned(),
                 "/srv/api maker/uploads:/usr/src/app/uploads".to_owned(),
-                "/srv/other:/opt/am/other:ro".to_owned(),
             ],
             env: Vec::new(),
             start_patience: Duration::from_secs(1),
@@ -1974,41 +2004,47 @@ mod tests {
     #[test]
     fn a_container_sees_a_file_of_this_machine_where_it_is_bound() {
         let containers = Sandboxes::shared(given_uploads(Arc::new(crate::host::Nowhere)));
-        let seen = |path: &str| containers.seen_at(Place::Sandbox, std::path::Path::new(path));
+        let seen = |path: &str| containers.seen_at(Place::Sandbox, "a1", std::path::Path::new(path));
         // The file a form sent, its folder, and a folder below it : at the first place the folder is bound.
-        let file = "/srv/api maker/uploads/0123456789abcdef0123456789abcdef";
+        let file = "/srv/api maker/uploads/a1/0123456789abcdef0123456789abcdef";
         assert_eq!(seen(file).as_deref(), Some("/opt/am/work/uploads/0123456789abcdef0123456789abcdef"));
-        assert_eq!(seen("/srv/api maker/uploads").as_deref(), Some("/opt/am/work/uploads"));
+        assert_eq!(seen("/srv/api maker/uploads/a1").as_deref(), Some("/opt/am/work/uploads"));
         assert_eq!(
-            seen("/srv/api maker/uploads/reports/a b.pdf").as_deref(),
+            seen("/srv/api maker/uploads/a1/reports/a b.pdf").as_deref(),
             Some("/opt/am/work/uploads/reports/a b.pdf")
         );
         assert_eq!(seen("/srv/other/x").as_deref(), Some("/opt/am/other/x"));
-        // What is in no folder a sandbox is given, or leads out of one, is seen nowhere.
+        // What is in no folder a sandbox is given, or leads out of one, is seen nowhere : the folder of another account
+        // and what is beside the folders of the accounts are such places.
         for nowhere in [
+            "/srv/api maker/uploads",
+            "/srv/api maker/uploads/0123456789abcdef0123456789abcdef",
+            "/srv/api maker/uploads/b2/a",
+            "/srv/api maker/uploads/a1/../b2/a",
+            "/srv/api maker/uploads/a11/a",
             "/srv/api maker/uploadsX/a",
             "/srv/api maker",
             "/etc/passwd",
-            "/srv/api maker/uploads/../.env",
-            "uploads/a",
+            "uploads/a1/a",
             "",
         ] {
             assert_eq!(seen(nowhere), None, "{nowhere}");
         }
 
         // The way back : where the code names a file of the folder, at either place the folder is bound.
-        let back = |path: &str| containers.of_this_machine(Place::Sandbox, path);
+        let back = |path: &str| containers.of_this_machine(Place::Sandbox, "a1", path);
         let here = |path: &str| Some(PathBuf::from(path));
         assert_eq!(back("/opt/am/work/uploads/0123456789abcdef0123456789abcdef"), here(file));
-        assert_eq!(back("/opt/am/work/uploads"), here("/srv/api maker/uploads"));
-        assert_eq!(back("/opt/am/work/uploads/reports/./a.pdf"), here("/srv/api maker/uploads/reports/a.pdf"));
-        assert_eq!(back("/usr/src/app/uploads/a.txt"), here("/srv/api maker/uploads/a.txt"));
+        assert_eq!(back("/opt/am/work/uploads"), here("/srv/api maker/uploads/a1"));
+        assert_eq!(back("/opt/am/work/uploads/reports/./a.pdf"), here("/srv/api maker/uploads/a1/reports/a.pdf"));
+        assert_eq!(back("/usr/src/app/uploads/a.txt"), here("/srv/api maker/uploads/a1/a.txt"));
         for nowhere in [
+            "/opt/am/work/uploads/../b2/a",
             "/opt/am/work/uploads/../../../etc/passwd",
             "/opt/am/work/uploads/reports/../../x",
             "/opt/am/work/uploadsX/a",
             "/opt/am/work/a.txt",
-            "/srv/api maker/uploads/a",
+            "/srv/api maker/uploads/a1/a",
             "uploads/a",
         ] {
             assert_eq!(back(nowhere), None, "{nowhere}");
@@ -2018,8 +2054,24 @@ mod tests {
         assert_eq!(back(&seen_file), here(file));
 
         // Code on this machine sees the files where they are : nothing moves.
-        assert_eq!(containers.seen_at(Place::Native, std::path::Path::new(file)), None);
-        assert_eq!(containers.of_this_machine(Place::Native, "/opt/am/work/uploads/a"), None);
+        assert_eq!(containers.seen_at(Place::Native, "a1", std::path::Path::new(file)), None);
+        assert_eq!(containers.of_this_machine(Place::Native, "a1", "/opt/am/work/uploads/a"), None);
+    }
+
+    #[test]
+    fn an_account_has_a_part_of_its_own_and_an_id_which_names_no_folder_has_none() {
+        let containers = Sandboxes::shared(given_uploads(Arc::new(crate::host::Nowhere)));
+        assert_eq!(
+            containers.binds_of("a1"),
+            [
+                "/srv/other:/opt/am/other:ro",
+                "/srv/api maker/uploads/a1:/opt/am/work/uploads",
+                "/srv/api maker/uploads/a1:/usr/src/app/uploads",
+            ]
+        );
+        for nobody in ["", ".", "..", "../b2", "a1/..", "a1:/etc", "a1\\..", "a 1", "ä1"] {
+            assert_eq!(containers.binds_of(nobody), ["/srv/other:/opt/am/other:ro"], "{nobody:?}");
+        }
     }
 
     #[test]
@@ -2028,13 +2080,13 @@ mod tests {
         let root = std::env::temp_dir().join(format!("am-sandbox-seen-local-{}", std::process::id()));
         let local = crate::host::LocalHost::new(Runtimes::of([]), root.clone()).expect("a host");
         let sandboxes = Sandboxes::shared(given_uploads(Arc::new(local)));
-        let file = std::path::Path::new("/srv/api maker/uploads/a");
-        assert_eq!(sandboxes.seen_at(Place::Sandbox, file), None);
-        assert_eq!(sandboxes.of_this_machine(Place::Sandbox, "/opt/am/work/uploads/a"), None);
+        let file = std::path::Path::new("/srv/api maker/uploads/a1/a");
+        assert_eq!(sandboxes.seen_at(Place::Sandbox, "a1", file), None);
+        assert_eq!(sandboxes.of_this_machine(Place::Sandbox, "a1", "/opt/am/work/uploads/a"), None);
         let _ = std::fs::remove_dir_all(root);
         // The agent of a sandbox runs code in its own runner : it sees what its sandbox sees, as it is.
         let inside = Sandboxes::inside(given_uploads(Arc::new(crate::host::Nowhere)), Arc::new(NoRunner));
-        assert_eq!(inside.seen_at(Place::Sandbox, file), None);
-        assert_eq!(inside.of_this_machine(Place::Sandbox, "/opt/am/work/uploads/a"), None);
+        assert_eq!(inside.seen_at(Place::Sandbox, "a1", file), None);
+        assert_eq!(inside.of_this_machine(Place::Sandbox, "a1", "/opt/am/work/uploads/a"), None);
     }
 }

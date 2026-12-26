@@ -725,17 +725,31 @@ async fn run_pieces(
                 .for_answers(for_answers.clone())
                 .made_of(made_of.clone())
                 .for_request(for_request)
+                .on_the_machine(place == Place::Native)
                 .answered(answered),
         );
         // A runner takes the utility classes of the account which are written in its family of languages.
         let classes = Classes::of(app, user, family).await?;
-        // The files a form sent are where the runner finds them : a container sees the folder of the uploads at a
-        // place of its own. What the run leaves in the request is put back as this machine has it.
+        // The files a form sent are where the runner finds them : a container sees the folder of the uploads of its
+        // account at a place of its own, code on this machine works with the folder of this server. What the run leaves
+        // in the request is put back as it was before it.
         let sandboxes = &app.sandboxes;
-        let moved = crate::files::move_uploaded(req, |path| sandboxes.seen_at(place, std::path::Path::new(path)));
+        let on_the_machine = match user.get_object_id("_id") {
+            Ok(id) if place == Place::Native => {
+                let uploads = crate::files::folder_of(&app.settings.app_root);
+                crate::files::for_the_machine(req, &uploads, &crate::files::own_folder(&uploads, id))
+            }
+            _ => Vec::new(),
+        };
+        let moved =
+            crate::files::move_uploaded(req, |path| sandboxes.seen_at(place, &admin, std::path::Path::new(path)))
+                || !on_the_machine.is_empty();
         let back = |req: &mut Document| {
-            crate::files::move_uploaded(req, |path| {
-                sandboxes.of_this_machine(place, path).map(|found| found.display().to_string())
+            crate::files::move_uploaded(req, |path| match place {
+                Place::Native => on_the_machine.iter().find(|(now, _)| now == path).map(|(_, before)| before.clone()),
+                Place::Sandbox => {
+                    sandboxes.of_this_machine(place, &admin, path).map(|found| found.display().to_string())
+                }
             })
         };
         let mut job = Job {
@@ -778,9 +792,7 @@ async fn run_pieces(
         let (mut ran, by) = ran.map_err(|error| could_not_run(&error, timeout_ms))?;
         // A file the code put in the request in its sandbox (one it wrote to the folder of the uploads) is named as this
         // machine has it, as the files of the form are.
-        if place == Place::Sandbox {
-            back(&mut ran.req);
-        }
+        back(&mut ran.req);
         // What was counted goes to the session of the account, never further than that.
         app.coverage.collect(&user_id, &mut ran.res);
         *waited_ms = waited_ms.saturating_add(u64::try_from(by.waited.as_millis()).unwrap_or(u64::MAX));

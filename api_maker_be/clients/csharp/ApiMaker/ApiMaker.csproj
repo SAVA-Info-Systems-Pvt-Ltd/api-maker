@@ -13,7 +13,7 @@
     <PackageId>api-maker-client</PackageId>
     <AssemblyName>ApiMaker</AssemblyName>
     <RootNamespace>ApiMaker</RootNamespace>
-    <Version>4.8.0</Version>
+    <Version>4.8.1</Version>
     <Authors>SAVA Info Systems</Authors>
     <Description>Keep your Supabase client of .NET, and run your project on the API Maker engine of your app's api_maker/ folder.</Description>
     <PackageTags>supabase;api-maker;postgrest;backend</PackageTags>

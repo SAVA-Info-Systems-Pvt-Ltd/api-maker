@@ -32,6 +32,7 @@ fn sandboxes(host: Arc<dyn Host>) -> (Arc<Sandboxes>, String) {
         container_prefix: prefix.clone(),
         // The folder of the uploads is for the runners : a house is given nothing of it.
         binds: vec![format!("{}:/opt/am/work/uploads", std::env::temp_dir().display())],
+        own_binds: Vec::new(),
         env: vec!["IS_INSIDE_SANDBOX=true".to_owned()],
         start_patience: PATIENCE,
         idle: Duration::from_secs(300),

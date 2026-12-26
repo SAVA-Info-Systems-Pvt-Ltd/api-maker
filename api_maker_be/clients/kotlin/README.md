@@ -9,7 +9,7 @@ Keep your Supabase client of Kotlin (supabase-kt), and run your project on the A
 From Maven Central, in `build.gradle.kts` :
 
 ```kotlin
-implementation("dev.apimaker:api-maker-client:4.8.0")
+implementation("dev.apimaker:api-maker-client:4.8.1")
 ```
 <!-- /names:install -->
 

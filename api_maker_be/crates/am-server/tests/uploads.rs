@@ -1,6 +1,6 @@
 //! Large bodies and large files, through a whole server, to the code of a custom API wherever it runs : in a sandbox of
-//! its account (a container, which sees the folder of the uploads at `/opt/am/work/uploads`) and on the machine of the
-//! server (`runOnNativeProcess`).
+//! its account (a container, which sees the folder of the uploads of its account at `/opt/am/work/uploads`) and on the
+//! machine of the server (`runOnNativeProcess`).
 //!
 //! - A file of a form arrives whole, byte for byte, however long it is, as far as `uploadLimit` lets the form be (a
 //!   form is not held to `bodyLimit` : its files are written to the folder of the uploads as they arrive). The code
@@ -190,13 +190,17 @@ async fn first_answer(port: u16, api_path: &str, name: &str) -> Value {
     }
 }
 
-/// The files of the folder of the uploads.
+/// The files of the folder of the uploads, the ones in the folders of the accounts too.
 fn files_in(folder: &std::path::Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(folder)
-        .map(|entries| {
-            entries.filter_map(Result::ok).map(|entry| entry.file_name().to_string_lossy().into_owned()).collect()
-        })
-        .unwrap_or_default();
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.path().is_dir() {
+            names.extend(files_in(&entry.path()).into_iter().map(|inside| format!("{name}/{inside}")));
+        } else {
+            names.push(name);
+        }
+    }
     names.sort();
     names
 }
@@ -280,15 +284,18 @@ async fn large_files_and_bodies_reach_the_code_whole_in_a_sandbox_and_on_the_mac
                     assert_eq!(real, host_uploads.join(&filename), "{name} {original}");
                     assert_eq!(std::fs::canonicalize(said("destination")).ok(), Some(host_uploads.clone()), "{name}");
                 } else {
-                    // In a container : where the container sees the folder of the uploads, and in the folder its
-                    // code works in.
+                    // In a container : where the container sees the folder of the uploads of its account, and in the
+                    // folder its code works in.
                     assert_eq!(said("path"), format!("/opt/am/work/uploads/{filename}"), "{name} {original}");
                     assert_eq!(said("destination"), "/opt/am/work/uploads", "{name} {original}");
                     assert_eq!(said("shaByName"), sha(content), "{name} {original} : as uploads/{filename}");
                 }
-                // The file is in the folder of the uploads of the server, whole.
-                assert!(std::fs::read(uploads.join(&filename)).expect("in the folder of the uploads") == *content);
-                std::fs::remove_file(uploads.join(&filename)).expect("the file of the form");
+                // The file is in the folder of the uploads of the server, whole : in the one of the account when a
+                // sandbox reads it, and nowhere else.
+                let wanted = if native { filename.clone() } else { format!("{user}/{filename}") };
+                assert!(std::fs::read(uploads.join(&wanted)).expect("in the folder of the uploads") == *content);
+                std::fs::remove_file(uploads.join(&wanted)).expect("the file of the form");
+                assert!(!files_in(&uploads).iter().any(|left| left.contains(&filename)), "{name} {original}");
             }
         }
     }

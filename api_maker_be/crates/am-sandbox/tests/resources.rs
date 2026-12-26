@@ -80,6 +80,7 @@ fn sandboxes_on(host: Arc<dyn Host>, root: &std::path::Path, prefix: &str, runne
         host,
         container_prefix: prefix.to_owned(),
         binds: Vec::new(),
+        own_binds: Vec::new(),
         env: variables(),
         start_patience: PATIENCE,
         idle: Duration::MAX,

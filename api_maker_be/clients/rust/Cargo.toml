@@ -1,6 +1,6 @@
 [package]
 name = "api-maker-client"
-version = "4.8.0"
+version = "4.8.1"
 edition = "2024"
 description = "Keep your Supabase client of Rust, and run your project on the API Maker engine of your app's api_maker/ folder."
 license = "Apache-2.0"

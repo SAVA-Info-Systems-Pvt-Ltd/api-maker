@@ -111,8 +111,9 @@ zip = { workspace = true }
 tar = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-# The processor time of the process (`quiet`).
-rustix = { workspace = true, features = ["time"] }
+# The processor time of the process (`quiet`), the folder of the uploads as it is reached while the code of an account writes
+# to it (`files::beneath`).
+rustix = { workspace = true, features = ["fs", "time"] }
 
 [build-dependencies]
 am-packed = { workspace = true, features = ["build"] }

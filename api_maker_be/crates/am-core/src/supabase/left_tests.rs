@@ -28,8 +28,9 @@ impl Database {
         }
         // (The roles of the API are the ones of the whole server.)
         for role in ["anon", "authenticated", "service_role"] {
+            // Another test may make the same role at this moment.
             let makes = format!(
-                "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') THEN CREATE ROLE {role} NOLOGIN; END IF; END $$"
+                "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') THEN CREATE ROLE {role} NOLOGIN; END IF; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$"
             );
             rows(&admin, &makes, &[], false).await.expect("a role");
         }

@@ -125,37 +125,31 @@ fn run(app: &Arc<App>, mut request: ApiRequest, runs_for: For) -> BoxFuture<'_, 
     Box::pin(async move {
         // The files a form sent, which are on the disk already : a request which is answered before any code of the
         // API ran (no such account or API, a caller who may not call it, a body its schema refuses, a kept answer)
-        // leaves none of them behind. No code saw their names : nothing can need them.
-        let sent_files = request.files.clone();
-        let sent_files = sent_files.as_ref();
-        let unseen = || async move {
-            if let Some(files) = sent_files {
-                uploads::remove_all(files).await;
-            }
-        };
+        // leaves none of them behind ([`uploads::unseen`]). No code saw their names : nothing can need them.
+        let mut sent_files = request.files.take();
         // The code the admin panel tests, read before anything else (`getCodeHashObject`, `getTestingCode`).
         let code_hash = code_hash_of(&request);
         let testing = match testing_code(app, &request, &code_hash).await {
             Ok(testing) => testing,
             Err(done) => {
-                unseen().await;
+                uploads::unseen(sent_files.as_ref()).await;
                 return Ran::Done(done);
             }
         };
         app.cycles.hold(&request.cycle_id());
-        let ran = match filled(app, &mut request, &code_hash, testing.as_ref()).await {
+        let ran = match filled(app, &mut request, &mut sent_files, &code_hash, testing.as_ref()).await {
             Filled::NotDone(what) => {
-                unseen().await;
+                uploads::unseen(sent_files.as_ref()).await;
                 Ran::NotDone(what)
             }
             Filled::Answered(done) => {
-                unseen().await;
+                uploads::unseen(sent_files.as_ref()).await;
                 Ran::Done(done)
             }
             Filled::Ready(mut am, api) => {
                 let result = answer(app, &mut request, &mut am, &api, runs_for, testing.as_ref()).await;
                 if !am.code.ran_code {
-                    unseen().await;
+                    uploads::unseen(sent_files.as_ref()).await;
                 }
                 match result {
                     Err(failure) if matches!(failure.thrown, Thrown::NotDone(_)) && !am.code.ran_code => {
@@ -401,9 +395,15 @@ enum Filled {
 }
 
 /// Finds out who sends the request, which API it is for and whether it may call it (`FillDataUtils.fillData`,
-/// for custom APIs).
+/// for custom APIs). `sent_files` : the files a form sent with it, which are where the code of the API finds them then.
 #[expect(clippy::too_many_lines, reason = "the steps of one check, in the order the errors of a request are found")]
-async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document, testing: Option<&Testing>) -> Filled {
+async fn filled(
+    app: &Arc<App>,
+    request: &mut ApiRequest,
+    sent_files: &mut Option<Document>,
+    code_hash: &Document,
+    testing: Option<&Testing>,
+) -> Filled {
     let early = |thrown: Thrown| Filled::Answered(Box::new(fill::early_answer(thrown)));
     // The `authorization` header is the one of the admin panel.
     let person = match fill::admin_panel(app, request).await {
@@ -483,16 +483,25 @@ async fn filled(app: &Arc<App>, request: &mut ApiRequest, code_hash: &Document, 
     // The files sent with the request are checked against the settings of the API, and are fields of its body
     // (`validateFileUpload`, then `body[fieldName] = req.files[fieldName]`). Code the admin panel tests is given none :
     // they go at once.
-    if let Some(files) = request.files.take() {
+    if let Some(files) = sent_files {
         if testing_path {
-            uploads::remove_all(&files).await;
+            uploads::remove_all(files).await;
         } else {
-            if let Err(thrown) = uploads::check(&api, &files).await {
+            if let Err(thrown) = uploads::check(&api, files).await {
                 return early(thrown);
             }
+            // Code of a sandbox sees the folder of its account, and nothing beside it. (Code which runs on the machine of
+            // the server finds the files where the form left them.)
+            if Places::of(&api).sandbox {
+                let own = files::own_folder(&files::folder_of(&app.settings.app_root), user_id);
+                if let Err(error) = files::hand_over(files, &own).await {
+                    let message = format!("The files of the request could not be handed to the code : {error}");
+                    return early(Thrown::exception(message));
+                }
+            }
             if let Bson::Document(body) = &mut request.body {
-                for (field, list) in files {
-                    body.insert(field, list);
+                for (field, list) in files.iter() {
+                    body.insert(field.clone(), list.clone());
                 }
             }
         }
@@ -679,6 +688,36 @@ fn hooks_of(api: &Document) -> (Vec<Document>, Vec<Document>) {
     (pre, post)
 }
 
+/// Where the code runs which answers the requests of a custom API : its own, and the one of the hooks of its versions.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Places {
+    /// Some of it in a sandbox of the account.
+    sandbox: bool,
+    /// Some of it on the machine of the server (`runOnNativeProcess`).
+    machine: bool,
+}
+
+impl Places {
+    /// The places of the code of an API and of the hooks of its versions.
+    fn of(api: &Document) -> Self {
+        let (pre, post) = hooks_of(api);
+        let mut places = Self::default();
+        for code in std::iter::once(api).chain(&pre).chain(&post) {
+            places.add(code.get("runOnNativeProcess").unwrap_or(&Bson::Undefined));
+        }
+        places
+    }
+
+    /// One more piece of code, by its `runOnNativeProcess`.
+    fn add(&mut self, native: &Bson) {
+        if is_truthy(native) {
+            self.machine = true;
+        } else {
+            self.sandbox = true;
+        }
+    }
+}
+
 /// The hooks of the versions of a custom API, in the sandboxes of the API : the ones of its group of separate
 /// sandboxes when it names one (`separateSandboxSettings`). The code of an API and its hooks
 /// run for one request in one place, and what a hook leaves in `g.shared` is there for the others.
@@ -745,6 +784,8 @@ async fn answer(
     let failed = |am: &Common, thrown: Thrown| failure_of(am, thrown);
     // The test of a hook from the admin panel runs the code alone : without the hooks of the versions.
     let test_hook = request.internals.tries_a_hook;
+    // Where the code ran which made the answer.
+    let mut places = Places::default();
 
     let (pre, post) = hooks_of(api);
     // The code of the API and the hooks of its versions run for one request : they are one language on one runtime,
@@ -759,6 +800,7 @@ async fn answer(
     am.code.ran = true;
     let codes = if test_hook { Vec::new() } else { in_its_sandboxes(hooks::codes_of(am, pre.iter(), "pre_hook"), api) };
     if !codes.is_empty() {
+        codes.iter().for_each(|code| places.add(&code.native));
         let ran = hooks::run_codes(app, request, am, &mut Query::Sent, &codes).await;
         ran.map_err(|thrown| failed(am, thrown))?;
     }
@@ -843,6 +885,7 @@ async fn answer(
         }];
         let post = hooks::codes_of(am, am.code.post_hooks.iter(), "post_hook");
         codes.extend(in_its_sandboxes(post, api));
+        codes.iter().for_each(|code| places.add(&code.native));
         // Rows the code hands back without looking at them go into the answer as they are written, when nothing
         // on the way to the caller looks at them either.
         am.code.keeps_rows = keeps_rows(app, request, am, runs_for).await;
@@ -880,8 +923,7 @@ async fn answer(
             Err(thrown) => return Err(failed_with(am, &output, thrown)),
         };
         if let Some(wanted) = wanted {
-            let uploads = files::folder_of(&app.settings.app_root);
-            match files::open(&uploads, wanted).await {
+            match files::open(&folders_of(app, am, places), wanted).await {
                 Ok(Some(sending)) => return Ok(Made::Files(Box::new(sending))),
                 Ok(None) => {}
                 Err(thrown) => return Err(failed_with(am, &output, thrown)),
@@ -916,6 +958,15 @@ async fn answer(
         })?;
     }
     Ok(Made::Written(Written::Envelope(envelope)))
+}
+
+/// The folders of the uploads the code of an answer may have written a file to, which it names for its caller : code of a
+/// sandbox has the one of its account and sees no other, code on the machine of the server works with the one of the
+/// server. An API may have code at both.
+fn folders_of(app: &App, am: &Common, places: Places) -> Vec<std::path::PathBuf> {
+    let uploads = files::folder_of(&app.settings.app_root);
+    let own = am.user_id().map(|id| files::own_folder(&uploads, id));
+    own.filter(|_| places.sandbox).into_iter().chain(places.machine.then_some(uploads)).collect()
 }
 
 /// Whether rows the code of the API hands back without looking at them (`return await g.sys.db.getAll(…)`) can go

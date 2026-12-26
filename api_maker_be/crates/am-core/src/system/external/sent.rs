@@ -594,10 +594,10 @@ impl Content {
             let found = files::to_read(uploads, place).await?;
             let name = match text("fileName")? {
                 Some(name) => name,
-                None => found.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                None => found.name.clone(),
             };
             let content_type = text("contentType")?.or_else(|| mime_of(&name).map(str::to_owned));
-            return Ok(Some(Self { bytes: read(&found, place).await?, name: Some(name), content_type }));
+            return Ok(Some(Self { bytes: read(found, place).await?, name: Some(name), content_type }));
         }
         if let Some(content) = named.get("content").filter(|content| !is_nullish(content)) {
             let bytes = match (content, text("encoding")?.as_deref()) {
@@ -623,7 +623,7 @@ impl Content {
             let name = text("originalname")?.unwrap_or_else(|| place.clone());
             let content_type =
                 text("mimetype")?.filter(|kind| !kind.is_empty()).or_else(|| mime_of(&name).map(str::to_owned));
-            return Ok(Some(Self { bytes: read(&found, place).await?, name: Some(name), content_type }));
+            return Ok(Some(Self { bytes: read(found, place).await?, name: Some(name), content_type }));
         }
         if let (Some(Bson::String(kind)), Some(Bson::Array(data))) = (named.get("type"), named.get("data"))
             && kind == "Buffer"
@@ -643,12 +643,9 @@ fn byte_of(value: &Bson) -> Option<u8> {
     u8::try_from(whole).ok()
 }
 
-async fn read(found: &Path, named: &str) -> Outcome<Vec<u8>> {
-    let length = tokio::fs::metadata(found).await.map(|found| found.len()).unwrap_or(0);
-    not_too_long(usize::try_from(length).unwrap_or(usize::MAX))?;
-    tokio::fs::read(found)
-        .await
-        .map_err(|error| Thrown::exception(format!("The file '{named}' could not be read : {error}")))
+async fn read(found: files::Found, named: &str) -> Outcome<Vec<u8>> {
+    not_too_long(usize::try_from(found.length).unwrap_or(usize::MAX))?;
+    found.read().await.map_err(|error| Thrown::exception(format!("The file '{named}' could not be read : {error}")))
 }
 
 /// A part of a form of several parts.

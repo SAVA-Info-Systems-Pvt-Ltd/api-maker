@@ -164,6 +164,8 @@ struct Installed {
     root: tempfile::TempDir,
     /// The token of an API user of `shop`.
     token: String,
+    /// The account `shop`.
+    account: ObjectId,
 }
 
 impl Installed {
@@ -239,12 +241,12 @@ impl Installed {
         let serving = tokio::spawn(server.serve(async move {
             let _ = stopped.await;
         }));
-        Some(Self { address, state, stop: Some(stop), serving: Some(serving), root, token })
+        Some(Self { address, state, stop: Some(stop), serving: Some(serving), root, token, account })
     }
 
-    /// The folder of the uploads of the installation.
+    /// The folder of the uploads of the account `shop`.
     fn uploads(&self) -> std::path::PathBuf {
-        am_core::files::folder_of(self.root.path())
+        am_core::files::own_folder(&am_core::files::folder_of(self.root.path()), self.account)
     }
 
     /// What is in the folder of the uploads, in order.

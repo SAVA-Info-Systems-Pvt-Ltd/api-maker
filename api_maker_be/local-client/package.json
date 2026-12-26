@@ -1,6 +1,6 @@
 {
     "name": "api-maker-local-client-source",
-    "version": "4.8.0",
+    "version": "4.8.1",
     "private": true,
     "description": "The source of the local client of API Maker. The server carries it bundled (crates/am-core/assets/standalone/localClient.js).",
     "scripts": {

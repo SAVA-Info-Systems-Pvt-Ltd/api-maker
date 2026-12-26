@@ -5,7 +5,6 @@
 //!   removed with the folders they leave empty (`startSchedulerToRemoveOldMulterFiles`), the consoles of the accounts
 //!   which grew beyond `maxCharsToStoreInConsoleLogs` emptied; the last by one process of the installation per run.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -29,8 +28,6 @@ const CONSOLES_CLAIM: &str = "AM:important:lock:console-logs-trim";
 const CONSOLES_CLAIM_HOLD: Duration = Duration::from_secs(25 * 60);
 /// The most a console keeps when the settings name nothing (`maxCharsToStoreInConsoleLogsDefault`).
 const CONSOLE_MOST: u64 = 15_000_000;
-/// The folder of the uploads, in the folder of the installation (`SandboxUtils.uploads`).
-const UPLOADS: &str = "uploads";
 /// What every process is told on (`publishClusterEvent`), and the event of a change of the settings of the root
 /// user.
 const CLUSTER_CHANNEL: &str = "CLUSTER_EVENTS";
@@ -47,13 +44,14 @@ pub fn start(app: &Arc<App>) {
             // A moment of the minute of this server : the servers do not all walk the folder at once.
             let wait = u64::from(uuid::Uuid::new_v4().as_bytes()[0]) * 60_000 / 255;
             tokio::time::sleep(Duration::from_millis(wait)).await;
-            let folder = std::path::absolute(&app.settings.app_root)
-                .unwrap_or_else(|_| app.settings.app_root.clone())
-                .join(UPLOADS);
+            // `cleanupUploadsDirectory` : the files older than that, then the folders they leave empty.
+            let folder = crate::files::folder_of(&app.settings.app_root);
             let older_than = Duration::from_secs(app.settings.am.uploaded_file_remove_older_than_this_time_in_seconds);
-            if let Err(error) =
-                tokio::task::spawn_blocking(move || clean_uploads(&folder, older_than, SystemTime::now())).await
-            {
+            let sweep = move || {
+                let in_use = |account: &str| app.sandboxes.accounts().iter().any(|used| used == account);
+                crate::files::sweep(&folder, older_than, SystemTime::now(), &in_use);
+            };
+            if let Err(error) = tokio::task::spawn_blocking(sweep).await {
                 tracing::warn!(%error, "the uploads could not be cleaned");
             }
         });
@@ -203,42 +201,6 @@ async fn remove_logs_beyond(app: &Arc<App>, most: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// The files and folders under a folder, the folders after what is in them (`GetAllFilesOfDirectory.main` :
-/// every path, sorted backwards).
-fn files_and_folders(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    walk(folder, &mut found)?;
-    found.sort_by(|left, right| right.to_string_lossy().encode_utf16().cmp(left.to_string_lossy().encode_utf16()));
-    Ok(found)
-}
-
-fn walk(folder: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(folder)? {
-        let entry = entry?;
-        let path = entry.path();
-        // A link is not followed : it is a file of the folder.
-        if entry.file_type()?.is_dir() {
-            walk(&path, found)?;
-        }
-        found.push(path);
-    }
-    Ok(())
-}
-
-/// `cleanupUploadsDirectory` : the files older than `older_than` removed, then the folders left empty.
-fn clean_uploads(folder: &Path, older_than: Duration, now: SystemTime) {
-    let Ok(found) = files_and_folders(folder) else { return };
-    for path in found {
-        let Ok(about) = std::fs::metadata(&path) else { continue };
-        if about.is_dir() {
-            // Only an empty folder goes.
-            let _ = std::fs::remove_dir(&path);
-        } else if about.modified().is_ok_and(|modified| modified + older_than < now) {
-            let _ = std::fs::remove_file(&path);
-        }
-    }
-}
-
 /// `clearConsoleLogsLargerThanAllowed` : the console of every account in use which reached the most it may keep,
 /// emptied.
 async fn trim_consoles(app: &Arc<App>) {
@@ -292,27 +254,6 @@ fn grouped_indian(number: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn old_uploads_go_with_the_folders_they_leave_empty() {
-        let root = std::env::temp_dir().join(format!("am-uploads-{}", uuid::Uuid::new_v4()));
-        let old = root.join("a").join("old.txt");
-        let new = root.join("b").join("new.txt");
-        std::fs::create_dir_all(old.parent().expect("a folder")).expect("folders");
-        std::fs::create_dir_all(new.parent().expect("a folder")).expect("folders");
-        std::fs::create_dir_all(root.join("empty")).expect("an empty folder");
-        std::fs::write(&old, "old").expect("a file");
-        std::fs::write(&new, "new").expect("a file");
-        // An hour from now, every file is older than half an hour but the one written later.
-        let later = SystemTime::now() + Duration::from_secs(3600);
-        std::fs::File::options().write(true).open(&new).expect("open").set_modified(later).expect("a time");
-        clean_uploads(&root, Duration::from_secs(1800), later);
-        assert!(!old.exists() && !root.join("a").exists(), "the old file and its folder");
-        assert!(new.exists(), "the new file");
-        assert!(!root.join("empty").exists(), "an empty folder");
-        assert!(root.exists(), "the folder of the uploads itself stays");
-        std::fs::remove_dir_all(&root).expect("removed");
-    }
 
     #[test]
     fn numbers_are_grouped_as_en_in_groups_them() {

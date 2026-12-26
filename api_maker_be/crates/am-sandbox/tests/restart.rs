@@ -76,6 +76,7 @@ fn local_sandboxes(root: &std::path::Path) -> (Arc<Sandboxes>, Arc<LocalHost>) {
         host: Arc::clone(&host) as Arc<dyn Host>,
         container_prefix: "AM____restart____user____".to_owned(),
         binds: Vec::new(),
+        own_binds: Vec::new(),
         env: Vec::new(),
         start_patience: PATIENCE,
         idle: PATIENCE,
