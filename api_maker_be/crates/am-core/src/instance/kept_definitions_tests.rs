@@ -183,12 +183,9 @@ async fn shop_of(name: &str, port: &str) -> Option<Shop> {
     Shop::open_with(name, Keeping::OnlyThe("orders"), &settings).await
 }
 
-async fn close(shop: Shop, port: &str) {
+async fn close(shop: Shop) {
     shop.app.sandboxes.shutdown().await;
     shop.close().await;
-    for folder in [format!("sandboxes-{port}"), format!("server-{port}")] {
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join(folder));
-    }
 }
 
 /// The schema of a table and the one of a table its rows refer to, and the hooks which can be put before and after an API of a
@@ -268,7 +265,7 @@ async fn an_answer_is_made_anew_once_a_schema_or_a_hook_it_is_made_with_changes(
         let remove = async || drop(shop.save(model, Operation::Remove, Some(&id), Document::new()).await);
         wrong.extend(shop.wrong_after(&format!("{level}, removed"), shows, ask, remove).await);
     }
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(wrong.is_empty(), "{} : {wrong:#?}", wrong.len());
 }
 
@@ -354,7 +351,7 @@ async fn an_answer_is_made_anew_once_what_its_code_shares_changes() {
     let other = custom_api("other", &[], &database, "return [orders[0].name, 'other'];");
     let another = async || drop(shop.save(Model::CustomApis, Operation::Create, None, other).await);
     wrong.extend(shop.wrong_after("another custom API", Shows::Nothing, ask, another).await);
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(wrong.is_empty(), "{} : {wrong:#?}", wrong.len());
 }
 
@@ -385,7 +382,7 @@ async fn an_answer_is_made_anew_once_a_secret_its_code_reads_changes() {
             assert!(answer.contains(expected), "{expected} : {answer}");
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
 }
 
 /// Settings which say that answers are kept, saved without it and with it again : what was kept before is not given once
@@ -491,7 +488,7 @@ async fn an_answer_is_none_once_settings_or_an_instance_are_saved() {
     let change = async || drop(shop.save(Model::SystemApiHooks, Operation::Change, Some(&id), hooks("two")).await);
     wrong.extend(shop.wrong_after("the hooks of a system API, changed", Shows::ItsWords, ask, change).await);
 
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(wrong.is_empty(), "{} : {wrong:#?}", wrong.len());
 }
 
@@ -594,7 +591,7 @@ async fn an_answer_is_made_anew_once_the_rights_of_who_asks_change() {
     };
     wrong.extend(shop.wrong_after("a group more", Shows::ItsWords, ask, others).await);
 
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(wrong.is_empty(), "{} : {wrong:#?}", wrong.len());
 }
 

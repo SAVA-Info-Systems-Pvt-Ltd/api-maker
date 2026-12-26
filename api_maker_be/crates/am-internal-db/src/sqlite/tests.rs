@@ -149,8 +149,20 @@ async fn a_temporary_store_leaves_no_file() {
     let store = memory().await;
     let file = store.file().expect("a file").to_path_buf();
     store.collection::<Document>("c").insert_one(doc! { "a": 1 }).await.expect("inserted");
+    let left = || {
+        let named = |suffix: &&str| Path::new(&format!("{}{suffix}", file.display())).exists();
+        ["", "-wal", "-shm"].into_iter().filter(named).collect::<Vec<_>>()
+    };
+    assert_eq!(left(), ["", "-wal", "-shm"]);
     drop(store);
-    assert!(eventually(5, async || !file.exists()).await, "removed when the store is dropped");
+    // At once : a process which ends right after leaves nothing. (Windows removes a file once nothing has it open.)
+    if cfg!(unix) {
+        assert_eq!(left(), Vec::<&str>::new(), "removed when the store is dropped");
+    }
+    assert!(eventually(5, async || left().is_empty()).await, "removed when the store is dropped");
+    // Its threads close their connections after that : they make no file again.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(left(), Vec::<&str>::new());
 }
 
 #[tokio::test]

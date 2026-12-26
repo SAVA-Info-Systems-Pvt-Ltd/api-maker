@@ -210,7 +210,7 @@ async fn an_api_which_is_closed_is_open_to_the_panel_of_its_account_only() {
             }
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(wrong.is_empty(), "{} : {wrong:#?}", wrong.len());
 }
 
@@ -268,7 +268,7 @@ async fn what_the_panel_reads_of_a_closed_table_is_kept_for_nobody_else() {
             }
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(wrong.is_empty(), "{} : {wrong:#?}", wrong.len());
 }
 
@@ -312,7 +312,7 @@ async fn the_panel_of_another_account_is_a_caller_like_any() {
             expect(caller, api, "is told of the logs", has_logs, caller.is_panel);
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(wrong.is_empty(), "{} : {wrong:#?}", wrong.len());
 }
 
@@ -374,7 +374,7 @@ async fn code_which_is_only_tried_runs_in_the_account_whose_panel_sent_it() {
         let said = tries("other", text::TEST_HOOK_PATH, &hash, &other).await;
         assert!(said.contains("tried by other"), "{tail} : {said}");
     }
-    close(shop, PORT).await;
+    close(shop).await;
 }
 
 /// The page of API testing calls an API as an API user of the account, with a token which says that it was made for a test. It is
@@ -425,7 +425,7 @@ async fn a_token_which_was_made_to_test_an_api_is_taken_from_the_panel_of_its_ac
             }
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(wrong.is_empty(), "{} : {wrong:#?}", wrong.len());
 }
 
@@ -483,7 +483,7 @@ async fn code_calls_the_apis_of_its_own_account_only() {
             }
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(wrong.is_empty(), "{} : {wrong:#?}", wrong.len());
 }
 
@@ -558,7 +558,7 @@ async fn what_a_hook_writes_into_the_parameters_names_no_other_account() {
             }
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(wrong.is_empty(), "{} : {wrong:#?}", wrong.len());
 }
 
@@ -594,7 +594,7 @@ async fn an_api_whose_hook_changes_its_parameters_is_called_again_by_the_same_re
     let Handled::Answer(answer) = Box::pin(super::handle(&shop.app, request, api)).await else { panic!("an answer") };
     let said = text_of(&answer);
     let left = shop.app.cycles.len();
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(said.contains("read, read, read, read"), "{said}");
     assert_eq!(left, 0);
 }

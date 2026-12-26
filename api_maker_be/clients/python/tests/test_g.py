@@ -13,6 +13,7 @@ import datetime
 import decimal
 import json
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -328,6 +329,7 @@ class Streams(unittest.TestCase):
 class Engine(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="am-g-python-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.fakes = []
 
     def tearDown(self):

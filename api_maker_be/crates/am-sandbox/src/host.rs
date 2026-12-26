@@ -238,6 +238,9 @@ impl Host for LocalHost {
             let socket =
                 (self.sockets && cfg!(unix) && socket.as_os_str().len() <= crate::docker::MOST_OF_A_SOCKET_PATH)
                     .then_some(socket);
+            // What its runners write is in its folder, and goes with it : a runner which is ended takes nothing away itself.
+            let mut env = of_runners(&start.env);
+            env.push(("AM_RUNNER_TEMP_IN".to_owned(), work.display().to_string()));
             let options = am_agent::Options {
                 address: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, start.port.unwrap_or(0))),
                 socket,
@@ -249,7 +252,7 @@ impl Host for LocalHost {
                 // No container holds its runners : only what each may take is watched, not what they take together.
                 runner_memory: said_mb(&start.env, am_agent::RUNNER_MEMORY_VARIABLE),
                 in_container: false,
-                env: of_runners(&start.env),
+                env,
             };
             let agent = am_agent::Agent::bind(options).map_err(|error| match (error.kind(), start.port) {
                 (std::io::ErrorKind::AddrInUse, Some(port)) => Error::PortTaken(port),

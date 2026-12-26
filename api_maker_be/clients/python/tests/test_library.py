@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -64,6 +65,7 @@ class Wire(unittest.TestCase):
 class Found(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="am-library-")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
 
     def test_the_library_is_the_one_named_else_next_to_the_program_else_in_the_engine_package(self):
         (self.root / "bin").mkdir()

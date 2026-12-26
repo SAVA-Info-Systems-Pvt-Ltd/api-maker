@@ -117,12 +117,9 @@ async fn shop_of(name: &str, port: &str) -> Option<Shop> {
     Shop::open_with(name, Keeping::OnlyThe("orders"), &settings).await
 }
 
-async fn close(shop: Shop, port: &str) {
+async fn close(shop: Shop) {
     shop.app.sandboxes.shutdown().await;
     shop.close().await;
-    for folder in [format!("sandboxes-{port}"), format!("server-{port}")] {
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join(folder));
-    }
 }
 
 /// Every way code reads rows, in a hook which runs after the API and in one which runs before it, in the server itself and in
@@ -193,7 +190,7 @@ async fn an_answer_goes_with_the_tables_the_code_of_its_hooks_read() {
             }
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
     assert!(wrong.is_empty(), "{} of {tried} : {wrong:#?}", wrong.len());
     assert_eq!(tried, 22);
 }
@@ -268,7 +265,7 @@ async fn what_code_only_writes_and_what_a_custom_api_reads_is_no_part_of_an_answ
     assert_eq!(ask().await, first, "its settings do not name the customers");
     shop.write("orders", plain(K::UpdateById)).await;
     assert_ne!(ask().await, first, "they name the orders");
-    close(shop, PORT).await;
+    close(shop).await;
 }
 
 /// The hooks of a system API whose answers are kept.
@@ -314,7 +311,7 @@ async fn the_answer_of_a_system_api_goes_with_the_tables_its_hooks_read() {
             shop.fill(table).await;
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
 }
 
 /// A place of code which is asked nothing.
@@ -434,5 +431,5 @@ async fn a_server_tells_its_agents_what_it_read_for_an_answer() {
     let answered = answered.as_document().expect("both");
     assert_eq!(answered.get(MADE_OF), Some(&told));
     assert_eq!(answered.get_array("value").expect("rows").len(), 3);
-    close(shop, PORT).await;
+    close(shop).await;
 }

@@ -3,6 +3,7 @@
 
 #![allow(dead_code, reason = "each test uses a part")]
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +15,39 @@ use am_sandbox::{Environment, Host, Link, Runtime, Runtimes, Sandbox, Start};
 
 const ADMIN: &str = "608ea15e890e0c4d20101a4d";
 const PATIENCE: Duration = Duration::from_secs(60);
+
+/// A folder of the test which calls this, with a name of its own (`am-sandbox-<name>-…`). It is not made yet. It goes
+/// when the test ends, however it ends : [`goes_with_the_test`].
+pub(crate) fn folder(name: &str) -> PathBuf {
+    goes_with_the_test(std::env::temp_dir().join(format!("am-sandbox-{name}-{}", uuid::Uuid::new_v4().simple())))
+}
+
+/// Takes a folder away when the thread of the test ends : its runtime is gone then, with everything of the test which
+/// could still write there (its sandboxes, its runners). Gives the folder back.
+pub(crate) fn goes_with_the_test(folder: PathBuf) -> PathBuf {
+    thread_local! {
+        static FOLDERS: RefCell<Vec<Goes>> = const { RefCell::new(Vec::new()) };
+    }
+    FOLDERS.with_borrow_mut(|folders| folders.push(Goes(folder.clone())));
+    folder
+}
+
+/// A folder which goes with this value.
+struct Goes(PathBuf);
+
+impl Drop for Goes {
+    fn drop(&mut self) {
+        // What a runner started may outlive it for a moment and write there meanwhile : tried again.
+        for _ in 0..50 {
+            match std::fs::remove_dir_all(&self.0) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                _ => return,
+            }
+        }
+    }
+}
 
 /// Where the runner of a language is : on this machine, or in a sandbox which goes with this value.
 pub(crate) struct Reached {
@@ -78,7 +112,7 @@ pub(crate) async fn reach(runtime: &Arc<dyn Runtime>) -> Option<Reached> {
     });
     if installed && std::env::var_os("AM_TEST_LANGUAGES_IN_DOCKER").is_none() {
         // What is printed goes to the log of a runner of this machine : only a sandbox sends it on.
-        let folder = std::env::temp_dir().join(format!("am-sandbox-{}-{}", runtime.name(), uuid::Uuid::new_v4()));
+        let folder = folder(runtime.name());
         let home = folder.join("runners");
         Runtimes::built_in().install(&home).expect("the files of the runners");
         // A compiled language builds its runner first, in a folder of its own.

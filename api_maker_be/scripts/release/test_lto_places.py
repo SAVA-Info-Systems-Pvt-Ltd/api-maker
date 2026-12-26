@@ -180,7 +180,7 @@ class OldStatesTests(unittest.TestCase):
             compiled(40, "build/serde/one", "lib-serde")
             compiled(0, "build/serde/two", "lib-serde")
             before = {str(path.relative_to(quick)) for path in [*quick.glob("incremental/*"), *quick.glob("build/*/*")]}
-            done = subprocess.run(["bash", "-c", '. "$1"; cargo_build "$2" true', "bash", str(WRAPPER.parent / "jobs.sh"),
+            done = subprocess.run(["bash", "-c", '. "$1"; trap jobs_end EXIT; cargo_build "$2" true', "bash", str(WRAPPER.parent / "jobs.sh"),
                                    str(quick.parent.parent)], capture_output=True, text=True, check=False)
             self.assertEqual((done.returncode, done.stderr), (0, ""))
             left = {str(path.relative_to(quick)) for path in [*quick.glob("incremental/*"), *quick.glob("build/*/*")]}
@@ -199,7 +199,7 @@ class OldStatesTests(unittest.TestCase):
                 log.write_text("error: internal compiler error (of the build before)\n")
                 cargo.write_text(f"echo run >>{runs}\n[ $(wc -l <{runs}) = 1 ] || exit 0\n"
                                  f"echo {shlex.quote(said)} >>{log}\nexit 101\n")
-                done = subprocess.run(["bash", "-c", '. "$1"; sleep() { :; }; job_log=$2 cargo_build "$3" bash "$4"', "bash",
+                done = subprocess.run(["bash", "-c", '. "$1"; trap jobs_end EXIT; sleep() { :; }; job_log=$2 cargo_build "$3" bash "$4"', "bash",
                                        str(WRAPPER.parent / "jobs.sh"), str(log), folder, str(cargo)],
                                       capture_output=True, text=True, check=False)
                 self.assertEqual((done.returncode, len(runs.read_text().split())), (0, 2) if again else (1, 1), done.stderr)

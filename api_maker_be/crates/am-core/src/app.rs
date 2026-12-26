@@ -687,7 +687,10 @@ fn sandbox_config(settings: &Settings, builds: Arc<dyn am_sandbox::Builds>) -> a
     use am_sandbox::docker::{Docker, DockerHost};
 
     let am = &settings.am;
-    let scratch = std::env::temp_dir().join("api-maker");
+    // The servers of this machine share this folder. A server of a test of this crate has what is its own in the folder of the
+    // test, which goes with the test : nothing of it meets a server which runs on this machine.
+    let shared = std::env::temp_dir().join("api-maker");
+    let scratch = if cfg!(test) { settings.app_root.clone() } else { shared.clone() };
     // The port tells the servers of one machine apart : each has its own containers and its own folders.
     let port = settings.am.port;
     let named = settings
@@ -699,7 +702,7 @@ fn sandbox_config(settings: &Settings, builds: Arc<dyn am_sandbox::Builds>) -> a
     let agent = am_sandbox::agent::Supply {
         named,
         beside: crate::program::path().map(|program| program.with_file_name("am_agent")),
-        cache: scratch.join("agent"),
+        cache: shared.join("agent"),
         builder: settings.env.get("AM_SANDBOX_AGENT_BUILDER").cloned().unwrap_or_default(),
     };
     // The packages code which runs on this machine asks for are found from the folder the backend runs in. (The runners

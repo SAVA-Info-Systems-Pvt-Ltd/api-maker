@@ -30,6 +30,8 @@ use am_sandbox::{
 use bson::{Bson, bson, doc};
 use futures_util::future::BoxFuture;
 
+mod common;
+
 const ADMIN: &str = "608ea15e890e0c4d20101a4d";
 const OTHER_ADMIN: &str = "608ea15e890e0c4d20101a3d";
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -42,14 +44,34 @@ fn has_node() -> bool {
     has("node")
 }
 
+/// A folder of a test ([`common::folder`]) goes once the thread of the test ends, with all that is in it.
+#[test]
+fn a_folder_of_a_test_goes_with_the_test() {
+    let test = std::thread::spawn(|| {
+        let folder = common::folder("goes");
+        std::fs::create_dir_all(folder.join("a").join("b")).expect("a folder");
+        std::fs::write(folder.join("a").join("file"), "text").expect("a file");
+        assert!(folder.is_dir());
+        folder
+    });
+    let folder = test.join().expect("the thread of a test");
+    assert!(!folder.exists(), "{} is left", folder.display());
+}
+
+/// The variable which has the runners of an agent write in this folder : a runner which is ended takes nothing away.
+fn runners_write_in(folder: &std::path::Path) -> (String, String) {
+    ("AM_RUNNER_TEMP_IN".to_owned(), folder.display().to_string())
+}
+
 /// An agent on a thread of this process, on a free port, with the runners of the built-in runtimes. Gives its
 /// address and the thread it serves on.
 fn agent(linger: Duration, token: Option<&str>) -> (SocketAddr, std::thread::JoinHandle<()>) {
-    let home = std::env::temp_dir().join(format!("am-sandbox-agent-{}", uuid::Uuid::new_v4()));
+    let home = common::folder("agent");
     Runtimes::built_in().install(&home).expect("the files of the runners");
     let options = Options {
         address: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         socket: None,
+        env: vec![runners_write_in(&home)],
         home,
         work: None,
         token: token.map(str::to_owned),
@@ -209,15 +231,17 @@ async fn a_runtime_without_a_runner_is_refused_in_words() {
 /// the thread it serves on.
 #[cfg(unix)]
 fn agent_at_a_socket(linger: Duration, token: Option<&str>) -> (PathBuf, SocketAddr, std::thread::JoinHandle<()>) {
-    let home = std::env::temp_dir().join(format!("am-sandbox-agent-{}", uuid::Uuid::new_v4()));
+    let home = common::folder("agent");
     Runtimes::built_in().install(&home).expect("the files of the runners");
     // (A short name : the path of a socket has little room.)
-    let folder = std::env::temp_dir().join(format!("am-s-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]));
+    let short = format!("am-s-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let folder = common::goes_with_the_test(std::env::temp_dir().join(short));
     std::fs::create_dir_all(&folder).expect("a folder for the socket");
     let socket = folder.join("s");
     let options = Options {
         address: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         socket: Some(socket.clone()),
+        env: vec![runners_write_in(&home)],
         home,
         work: None,
         token: token.map(str::to_owned),
@@ -300,7 +324,6 @@ async fn an_agent_answers_at_its_socket_as_on_its_port() {
     // The backend goes : the agent ends, and nothing is left where its socket was.
     assert!(ended(&serving, Duration::from_secs(10)).await, "the agent ended");
     assert!(!socket.exists(), "the socket is gone with its agent");
-    let _ = std::fs::remove_dir_all(socket.parent().expect("its folder"));
 }
 
 #[cfg(unix)]
@@ -338,7 +361,6 @@ async fn what_an_agent_refuses_is_said_through_its_socket_as_through_its_port() 
         );
     }
     assert!(ended(&serving, Duration::from_secs(15)).await, "the agent ended");
-    let _ = std::fs::remove_dir_all(socket.parent().expect("its folder"));
 }
 
 #[cfg(unix)]
@@ -350,7 +372,7 @@ async fn an_agent_which_can_not_listen_at_its_socket_serves_its_port_alone() {
         let options = Options {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
             socket: Some(socket.clone()),
-            home: std::env::temp_dir().join(format!("am-sandbox-agent-{}", uuid::Uuid::new_v4())),
+            home: common::folder("agent"),
             work: None,
             token: None,
             wait_for_first: Duration::from_millis(300),
@@ -451,12 +473,11 @@ async fn a_sandbox_is_reached_through_its_socket_and_through_its_port_where_noth
     let sandbox = Sandbox::start(&host, &start).await.expect("a sandbox");
     assert_eq!(reached(sandbox.connect("cobol", PATIENCE, None).await), no_runner);
     assert!(ended(&serving, Duration::from_secs(10)).await, "the agent ended");
-    let _ = std::fs::remove_dir_all(socket.parent().expect("its folder"));
 }
 
 #[tokio::test]
 async fn an_agent_nobody_connects_to_ends() {
-    let home = std::env::temp_dir().join(format!("am-sandbox-agent-{}", uuid::Uuid::new_v4()));
+    let home = common::folder("agent");
     let options = Options {
         address: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         socket: None,
@@ -481,7 +502,7 @@ fn local_sandboxes(idle: Duration) -> (Arc<Sandboxes>, Arc<LocalHost>, String) {
 
 /// [`local_sandboxes`] whose sandboxes have up to `runners` runners each.
 fn local_sandboxes_with(idle: Duration, runners: usize) -> (Arc<Sandboxes>, Arc<LocalHost>, String) {
-    let folder = std::env::temp_dir().join(format!("am-sandboxes-{}", uuid::Uuid::new_v4()));
+    let folder = common::folder("local");
     let host = Arc::new(LocalHost::new(Runtimes::built_in(), folder.join("sandbox")).expect("the runners of the host"));
     let prefix =
         format!("AM____l{}____user____", uuid::Uuid::new_v4().simple().to_string().get(..6).unwrap_or_default());
@@ -840,7 +861,7 @@ async fn a_lower_sandbox_count_lets_the_newest_sandboxes_go_once_their_runs_are_
 
 #[tokio::test]
 async fn a_runtime_this_backend_does_not_have_is_said() {
-    let folder = std::env::temp_dir().join(format!("am-sandboxes-{}", uuid::Uuid::new_v4()));
+    let folder = common::folder("local");
     // A host with no runtime of JavaScript but Bun.
     let host = LocalHost::new(Runtimes::of([Arc::new(am_sandbox::Bun) as Arc<dyn Runtime>]), folder).expect("a host");
     let missing = Environment::plain(node());
@@ -1387,7 +1408,7 @@ fn supply() -> Supply {
 
 /// Sandboxes in containers whose images have a repository of their own.
 fn docker_sandboxes(docker: &Docker, repository: &str) -> (Arc<Sandboxes>, Arc<DockerHost>, String) {
-    let folder = std::env::temp_dir().join(format!("am-sandboxes-{}", uuid::Uuid::new_v4()));
+    let folder = common::folder("docker");
     let prefix =
         format!("AM____t{}____user____", uuid::Uuid::new_v4().simple().to_string().get(..6).unwrap_or_default());
     let host = Arc::new(DockerHost::new(docker.clone(), repository, supply(), None));
@@ -1694,7 +1715,7 @@ async fn the_server_is_never_taken_for_the_program_of_the_containers() {
         let bytes = std::fs::read(&named).expect("the launcher named");
         assert_eq!(supply().program(&docker).await.expect("an agent"), Program::File(Arc::new(bytes)));
     }
-    let folder = std::env::temp_dir().join(format!("am-server-as-agent-{}", uuid::Uuid::new_v4().simple()));
+    let folder = common::folder("server-as-agent");
     std::fs::create_dir_all(&folder).expect("a folder");
     let server = folder.join("api_maker_be");
     let bytes = linked_dynamically(machine);
@@ -1713,5 +1734,4 @@ async fn the_server_is_never_taken_for_the_program_of_the_containers() {
         }
         Program::Image(image) => assert!(docker.has_image(&image).await.expect("asked"), "{image}"),
     }
-    let _ = std::fs::remove_dir_all(&folder);
 }

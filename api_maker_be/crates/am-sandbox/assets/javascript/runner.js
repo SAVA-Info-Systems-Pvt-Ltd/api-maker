@@ -648,8 +648,10 @@ function realFolder(folder) {
         }
     }
 }
-// The files of the utility classes are known by the paths `require` and the coverage of V8 give them.
-const TEMP = path.join(realFolder(process.env.AM_RUNNER_TEMP || fs.mkdtempSync(path.join(os.tmpdir(), 'am-runner-'))), 'temp');
+// The files of the utility classes are known by the paths `require` and the coverage of V8 give them. A runner which is not
+// told its folder (`AM_RUNNER_TEMP`) makes one of its own, below `AM_RUNNER_TEMP_IN` when it is told that one : the folder
+// of a sandbox which is no container, which goes with the sandbox.
+const TEMP = path.join(realFolder(process.env.AM_RUNNER_TEMP || fs.mkdtempSync(path.join(process.env.AM_RUNNER_TEMP_IN || os.tmpdir(), 'am-runner-'))), 'temp');
 const typesPath = path.join(ASSETS, 'types.js');
 /** `store-types` : what code saved before imports the enums of the requests from. They are in `types`. */
 const TYPES_OF_BEFORE = 'store-types';

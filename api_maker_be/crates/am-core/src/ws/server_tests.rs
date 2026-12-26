@@ -764,7 +764,8 @@ async fn a_tab_of_the_panel_is_let_in_for_the_account_of_its_person() {
 async fn the_local_client_and_the_tabs_register_for_what_they_are_told() {
     // The local client of this test runs the test cases of its account, which starts a sandbox of the account : one
     // and no more (its Sandbox settings), so that none is still being started when the test removes what it started.
-    let Some((app, _root)) = crate::testing::installation_with("ws_sync_events", &[]).await else {
+    let here = crate::testing::code_runs_here();
+    let Some((app, _root)) = crate::testing::installation_with("ws_sync_events", here).await else {
         return;
     };
     let shop = account(&app, "ADMIN", "shop").await;

@@ -109,7 +109,7 @@ async fn who_an_authorization_header_of_its_own_names_is_given_no_answer_of_anot
             assert_eq!((said.status, said.is_kept), (200, is_kept), "{token} : {said:?}");
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
 }
 
 /// The page of API testing tries a hook of a version alone : the code of the API runs without the hooks of its versions, and the
@@ -209,7 +209,7 @@ async fn only_the_panel_of_its_account_is_answered_by_an_api_without_its_hooks()
         assert_eq!((said.status, said.is_kept), (200, is_kept), "{said:?}");
         assert_eq!(said.text.contains("of the shop"), !hides_it, "{said:?}");
     }
-    close(shop, PORT).await;
+    close(shop).await;
 }
 
 /// The page of API testing runs the code of its editor in the place of the code of an API. Code which is not saved is no answer
@@ -265,13 +265,10 @@ async fn code_which_is_only_tried_answers_the_one_who_tries_it() {
     // The code of the editor is the one which is saved : it is the API, and the page says that its answer was kept.
     is(&try_code(source.clone(), doc! {}).await, "saved after its hook", true, "the code as it is saved");
     is(&try_code(source.clone(), doc! { "l": "typescript" }).await, "saved after its hook", true, "its language named");
-    close(shop, PORT).await;
+    close(shop).await;
 }
 
-pub(super) async fn close(shop: Shop, port: &str) {
+pub(super) async fn close(shop: Shop) {
     shop.app.sandboxes.shutdown().await;
     shop.close().await;
-    for folder in [format!("sandboxes-{port}"), format!("server-{port}")] {
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join(folder));
-    }
 }

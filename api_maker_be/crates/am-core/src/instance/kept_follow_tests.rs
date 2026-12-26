@@ -491,9 +491,6 @@ pub(super) async fn with_code_on_a_server_of(
     }
     let settings = [("AM_SANDBOX_HOST", "local"), ("am__port", port)];
     on_each(of_kind(kind, name), name, &settings, test).await;
-    for folder in [format!("sandboxes-{port}"), format!("server-{port}")] {
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join(folder));
-    }
 }
 
 /// The same with the code of the machine of the server (`runOnNativeProcess`), whose runners have an agent of their own : the
@@ -515,9 +512,6 @@ pub(super) async fn with_agents_on_a_server_of(
         wrong
     };
     on_each(of_kind(kind, name), name, &settings, with_agents).await;
-    for folder in [format!("sandboxes-{port}"), format!("server-{port}")] {
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join(folder));
-    }
 }
 
 fn of_kind(kind: &str, name: &str) -> Vec<Server> {

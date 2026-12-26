@@ -54,10 +54,29 @@ pub(crate) async fn app_with(more: &[(&str, &str)]) -> (Arc<App>, tempfile::Temp
     (App::new(settings, meta), root)
 }
 
+/// Takes the folder a runner of a test worked in away, once the runner is stopped. What it started may outlive it for a
+/// moment and write there meanwhile : tried again.
+pub(crate) fn remove_folder(folder: &std::path::Path) {
+    for _ in 0..50 {
+        match std::fs::remove_dir_all(folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            _ => return,
+        }
+    }
+}
+
 /// Whether Node.js is installed on this machine : a server whose sandboxes are processes of it (`AM_SANDBOX_HOST=local`)
 /// can run code then.
 pub(crate) fn has_node() -> bool {
     std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success())
+}
+
+/// The settings of an installation which runs code of an account on the Node.js of this machine, when it has one : a sandbox
+/// of Docker would be a container of the server of development of this machine by its name, and an image for it.
+pub(crate) fn code_runs_here() -> &'static [(&'static str, &'static str)] {
+    if has_node() { &[("AM_SANDBOX_HOST", "local")] } else { &[] }
 }
 
 /// The store of the test `name` : `AM_TEST_STORE` when it names a MongoDB (a scratch database of the test's own), else

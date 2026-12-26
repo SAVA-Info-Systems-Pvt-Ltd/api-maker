@@ -5,6 +5,7 @@ tests/test_library.py runs it), API_MAKER=off and remote mode start nothing.
 """
 
 import os
+import shutil
 import stat
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9s
 class Client(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="am-python-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         (self.root / "api_maker").mkdir()
         (self.root / "api_maker" / "config.toml").write_text('[project]\nname = "demo"\n')
         self.program = self.root / "api_maker_be"

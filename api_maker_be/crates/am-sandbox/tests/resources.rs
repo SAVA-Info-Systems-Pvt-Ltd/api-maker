@@ -72,21 +72,6 @@ fn variables() -> Vec<String> {
         .to_vec()
 }
 
-/// A folder of a test : it goes with it.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new() -> Self {
-        Self(std::env::temp_dir().join(format!("am-sandbox-resources-{}", uuid::Uuid::new_v4().simple())))
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn sandboxes_on(host: Arc<dyn Host>, root: &std::path::Path, prefix: &str, runners: usize) -> Arc<Sandboxes> {
     Sandboxes::shared(Config {
         runtimes: Runtimes::built_in(),
@@ -124,12 +109,11 @@ fn in_containers(docker: Docker, name: &str, runners: usize) -> (Arc<Sandboxes>,
         None => host,
     };
     let prefix = format!("AM____res{name}{}____user____", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-    let folder = Folder::new();
-    (sandboxes_on(Arc::new(host), &folder.0, &prefix, runners), Goes(prefix, folder))
+    (sandboxes_on(Arc::new(host), &common::folder("resources"), &prefix, runners), Goes(prefix))
 }
 
-/// The containers of a test, by what their names start with, and its folder : they go with it, also when it fails.
-struct Goes(String, #[expect(dead_code, reason = "goes with the test")] Folder);
+/// The containers of a test, by what their names start with : they go with it, also when it fails.
+struct Goes(String);
 
 impl Drop for Goes {
     fn drop(&mut self) {
@@ -307,12 +291,12 @@ fn has_node() -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-fn on_this_machine(runners: usize) -> (Arc<Sandboxes>, Arc<LocalHost>, Folder) {
-    let folder = Folder::new();
-    let host = LocalHost::new(Runtimes::built_in(), folder.0.join("host")).expect("the runners of the host");
+fn on_this_machine(runners: usize) -> (Arc<Sandboxes>, Arc<LocalHost>) {
+    let folder = common::folder("resources");
+    let host = LocalHost::new(Runtimes::built_in(), folder.join("host")).expect("the runners of the host");
     let host = Arc::new(host);
     let there = Arc::clone(&host) as Arc<dyn Host>;
-    (sandboxes_on(there, &folder.0, "AM____reslocal____user____", runners), host, folder)
+    (sandboxes_on(there, &folder, "AM____reslocal____user____", runners), host)
 }
 
 /// The heap a runner of Node.js has, and its process.
@@ -325,7 +309,7 @@ async fn a_change_of_the_resources_makes_every_sandbox_anew_and_no_run_fails() {
     if !has_node() {
         return;
     }
-    let (sandboxes, host, _folder) = on_this_machine(1);
+    let (sandboxes, host) = on_this_machine(1);
     let small = account("node", Resources { memory_mb: Some(512), ..Resources::default() });
     let large = account("node", Resources { memory_mb: Some(2048), ..Resources::default() });
     let heap = |res: &Document| number(res.get_document("output").expect("an answer").get("heap")).expect("a heap");
@@ -386,7 +370,7 @@ async fn a_runner_which_ends_takes_only_its_own_runs_with_it() {
     if !has_node() {
         return;
     }
-    let (sandboxes, host, _folder) = on_this_machine(8);
+    let (sandboxes, host) = on_this_machine(8);
     let three = account("node", Resources { runners: Some(3), ..Resources::default() });
     // Three runs at a time open three runners, and never more, though the machine would have eight.
     let busy = async || {
@@ -439,7 +423,7 @@ async fn code_which_fills_the_heap_of_its_runtime_is_told_so() {
     if !has_node() {
         return;
     }
-    let (sandboxes, _host, _folder) = on_this_machine(1);
+    let (sandboxes, _host) = on_this_machine(1);
     let small = account("node", Resources { memory_mb: Some(256), ..Resources::default() });
     let ended = run(&sandboxes, &small, KEEPS, 600).await;
     assert!(matches!(&ended, Err(Error::OutOfMemory(OutOfMemory::Sandbox(Some(256))))), "{ended:?}");

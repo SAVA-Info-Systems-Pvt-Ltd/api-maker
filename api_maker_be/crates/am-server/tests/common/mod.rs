@@ -17,6 +17,7 @@
 #![allow(clippy::print_stderr, reason = "says why a test did nothing")]
 #![allow(clippy::expect_used, reason = "a test says what it expects")]
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -201,8 +202,43 @@ async fn answer_git(mut stream: TcpStream, root: &Path) {
     let _ = stream.write_all(&cgi_body).await;
 }
 
+/// The folders a server keeps by its port, among the ones of the servers of this machine : what its runners write, the
+/// sandboxes which are processes of this machine, the sockets of the ones which are containers.
+struct FoldersOf(u16);
+
+impl Drop for FoldersOf {
+    fn drop(&mut self) {
+        for name in ["server", "sandboxes", "links"] {
+            let folder = std::env::temp_dir().join("api-maker").join(format!("{name}-{}", self.0));
+            // What a runner started may outlive it for a moment and write there meanwhile : tried again.
+            for _ in 0..50 {
+                match std::fs::remove_dir_all(&folder) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+}
+
+/// The folders of the server on `port`, one the system gave the test, go when the thread of the test ends : its servers are
+/// stopped then.
+fn folders_go_with_the_test(port: u16) {
+    thread_local! {
+        static PORTS: RefCell<Vec<FoldersOf>> = const { RefCell::new(Vec::new()) };
+    }
+    PORTS.with_borrow_mut(|ports| {
+        if ports.iter().all(|one| one.0 != port) {
+            ports.push(FoldersOf(port));
+        }
+    });
+}
+
 /// The settings of a server of a new installation on `port`, in the folder `root`.
 pub(crate) fn settings(needs: &Needs, root: &Path, port: u16, more: &[(&str, &str)]) -> Arc<Settings> {
+    folders_go_with_the_test(port);
     let mut process_env: EnvMap = std::env::vars().filter(|(name, _)| !name.starts_with("am__")).collect();
     let redis = format!(r#"{{nodes: [{{port: {}, host: "{}", pass: ""}}]}}"#, needs.redis_port, needs.redis_host);
     let own = [

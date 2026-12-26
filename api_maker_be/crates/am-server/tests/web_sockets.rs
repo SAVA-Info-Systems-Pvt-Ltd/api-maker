@@ -1535,6 +1535,8 @@ async fn the_clients_of_a_server_which_was_killed_are_let_in_by_the_one_which_st
     }
     let Some(redis) = services() else { return };
     let count = i64::try_from(CLIENTS).expect("a small number");
+    // (A process which is killed leaves its temporary files : they are in a folder of this test, and go with it.)
+    let temporary = tempfile::tempdir().expect("a temporary folder");
     let mut killed = tokio::process::Command::new(std::env::current_exe().expect("the program of the tests"))
         .args([
             "the_clients_of_a_server_which_was_killed_are_let_in_by_the_one_which_starts_in_its_place",
@@ -1542,6 +1544,7 @@ async fn the_clients_of_a_server_which_was_killed_are_let_in_by_the_one_which_st
             "--nocapture",
         ])
         .env(KILLED_SERVER, NAME)
+        .env("TMPDIR", temporary.path())
         .stdout(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()

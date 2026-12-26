@@ -542,9 +542,6 @@ async fn an_answer_whose_own_code_writes_what_it_depends_on_is_kept() {
     }
     shop.app.sandboxes.shutdown().await;
     shop.close().await;
-    for folder in [format!("sandboxes-{PORT}"), format!("server-{PORT}")] {
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join(folder));
-    }
 }
 
 /// The settings of a table and of a whole database are saved : what was kept under them goes, the answers which are being

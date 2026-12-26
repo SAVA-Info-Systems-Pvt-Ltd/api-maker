@@ -364,7 +364,7 @@ mod tests {
         let project = Functioning::new(Way::Sandbox, "", &[("counts/index.ts", counts)]).await;
         let server = project.server.as_ref().expect("a server");
         // The folder its sandboxes work in is a file.
-        let folder = std::env::temp_dir().join("api-maker").join(format!("sandboxes-{}", server.port));
+        let folder = server.root.path().join(format!("sandboxes-{}", server.port));
         let aside = folder.with_extension("aside");
         std::fs::rename(&folder, &aside).expect("moved");
         std::fs::write(&folder, "in the way").expect("written");

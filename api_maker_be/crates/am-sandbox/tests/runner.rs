@@ -18,6 +18,8 @@ use am_sandbox::{
 use bson::{Bson, Document, bson, doc};
 use futures_util::future::BoxFuture;
 
+mod common;
+
 const ADMIN: &str = "608ea15e890e0c4d20101a4d";
 
 /// Whether this machine has the program of a runtime.
@@ -38,7 +40,7 @@ async fn runner_below(runtime: &dyn Runtime, name: &str) -> Option<Runner> {
     if !installed(runtime) {
         return None;
     }
-    let folder = std::env::temp_dir().join(format!("am-sandbox-test-{}", uuid::Uuid::new_v4())).join(name);
+    let folder = common::folder("test").join(name);
     let home = folder.join("runners");
     Runtimes::built_in().install(&home).expect("the files of the runner");
     let options =
@@ -90,7 +92,7 @@ async fn deno_does_what_its_account_allows_and_nothing_else() {
     const CODE: &str = "const Tax = require('utils/Tax');\nconst said = async (run) => { try { return await run(); } catch (e) { return e.name; } };\nmodule.exports = async g => ({\n  tax: Tax.of(200),\n  net: await said(() => fetch(`http://127.0.0.1:${g.req.body.port}/`).then(() => 'answered')),\n  other: await said(() => fetch(`http://127.0.0.2:${g.req.body.port}/`).then(() => 'answered')),\n  read: await said(() => require('fs').readFileSync('/etc/hosts', 'utf8').length > 0),\n  write: await said(() => require('fs').writeFileSync('/am-not-allowed', 'x')),\n  run: await said(() => new Deno.Command('ls', { clearEnv: true, env: { PATH: '/bin:/usr/bin' } }).outputSync().code),\n  env: process.env.HOME === undefined,\n});";
     // A port nothing listens on : a request which is allowed fails there, one which is not is never made.
     let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|free| free.local_addr()).expect("a port").port();
-    let folder = std::env::temp_dir().join(format!("am-sandbox-test-{}", uuid::Uuid::new_v4()));
+    let folder = common::folder("test");
     let home = folder.join("runners");
     let work = folder.join("work");
     let options = Options { temp: Some(work.clone()), working_folder: Some(work), ..Options::default() };
@@ -129,7 +131,6 @@ async fn deno_does_what_its_account_allows_and_nothing_else() {
         said,
         doc! { "tax": 40, "net": "TypeError", "other": refused, "read": true, "write": refused, "run": 0, "env": false }
     );
-    let _ = std::fs::remove_dir_all(&folder);
 }
 
 /// The runner knows a utility class of an account by its folder (`temp` of the ones it works in). Its own files are none
@@ -1014,7 +1015,7 @@ impl Runtime for Program {
 
 #[tokio::test]
 async fn a_program_which_is_no_runner_is_not_used() {
-    let home = std::env::temp_dir().join(format!("am-sandbox-test-{}", uuid::Uuid::new_v4()));
+    let home = common::folder("test");
     let missing = Program("am-no-such-program", &[]);
     assert!(matches!(Runner::start(&missing, &home, &Options::default()).await, Err(Error::Start(_))));
     // A program which says nothing.
@@ -1034,7 +1035,7 @@ async fn the_declarations_of_the_packages_of_the_account_are_read_for_the_code_e
     if !installed(&am_sandbox::Node) {
         return;
     }
-    let folder = std::env::temp_dir().join(format!("am-sandbox-test-{}", uuid::Uuid::new_v4()));
+    let folder = common::folder("test");
     let home = folder.join("runners");
     Runtimes::built_in().install(&home).expect("the files of the runner");
     // The packages are installed in the folder the runner works in.
@@ -1053,7 +1054,7 @@ async fn the_declarations_of_the_packages_of_the_account_are_read_for_the_code_e
     write(&modules.join("@scope/whole/node_modules/dep/index.d.ts"), "export {};");
     std::os::unix::fs::symlink(modules.join("typed/dist/index.d.ts"), modules.join("@scope/whole/linked.d.ts"))
         .expect("a link");
-    let options = Options { working_folder: Some(work.clone()), ..Options::default() };
+    let options = Options { temp: Some(folder.join("temp")), working_folder: Some(work.clone()), ..Options::default() };
     let runner = Runner::start(&am_sandbox::Node, &home, &options).await.expect("a runner");
     let there = runner.link().there();
 
@@ -1093,8 +1094,6 @@ async fn the_declarations_of_the_packages_of_the_account_are_read_for_the_code_e
         matches!(&wrong, Err(Wrong::Exception { message, .. }) if message.starts_with("The \"path\" argument must be of type string")),
         "{wrong:?}"
     );
-    drop(runner);
-    std::fs::remove_dir_all(&folder).expect("removed");
 }
 
 /// The small tests of a test case file whose mocks answer with values, errors and functions, as many times as they

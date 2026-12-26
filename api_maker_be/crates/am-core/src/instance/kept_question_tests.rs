@@ -162,7 +162,7 @@ async fn what_code_read_without_the_hooks_of_a_table_is_given_to_no_caller() {
             assert_eq!(said.contains("first"), asks_code, "code {asks_code}, code first {code_first} : {said}");
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
 }
 
 /// The database of a table can not be used, and code answers that something it needs is not there : who asks once it can be is
@@ -203,7 +203,7 @@ async fn a_failure_of_the_moment_is_no_answer_for_the_next_one_who_asks() {
             assert_eq!(text_of(&first) == text_of(&second), is_kept, "{status} : {}", text_of(&second));
         }
     }
-    close(shop, PORT).await;
+    close(shop).await;
 }
 
 /// An answer which is given again has the status and the headers its code gave it. A cookie was for the one who asked first.
@@ -233,13 +233,10 @@ async fn a_kept_answer_has_the_headers_its_code_gave_it() {
     }
     assert_eq!(named(&first, "set-cookie").as_deref(), Some("who=first"));
     assert_eq!(named(&second, "set-cookie"), None, "{second:?}");
-    close(shop, PORT).await;
+    close(shop).await;
 }
 
-async fn close(shop: Shop, port: &str) {
+async fn close(shop: Shop) {
     shop.app.sandboxes.shutdown().await;
     shop.close().await;
-    for folder in [format!("sandboxes-{port}"), format!("server-{port}")] {
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join(folder));
-    }
 }

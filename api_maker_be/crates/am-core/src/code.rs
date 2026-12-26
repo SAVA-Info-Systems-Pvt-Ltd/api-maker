@@ -1641,7 +1641,6 @@ mod tests {
         run(&app, "CUSTOM_APIS", &user, std::slice::from_ref(&pid), &mut next, 20_000).await.expect("a run after");
         assert_ne!(runner_of(&next), before, "the runner which held the code was ended");
         app.sandboxes.shutdown().await;
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join("server-47993"));
     }
 
     /// What ran the code, for a caller who asks with `x-am-meta` : a sandbox says its port, and a run handed on to one
@@ -1766,7 +1765,6 @@ mod tests {
             assert_eq!(exchange.res.get("runBy"), None, "{not_asked}");
         }
         app.sandboxes.shutdown().await;
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join("server-47994"));
     }
 
     /// Code which runs in the server itself ([`crate::lean`]) is given the time of its item too : what it asked of
@@ -2010,6 +2008,5 @@ mod tests {
         }
         app.sandboxes.shutdown().await;
         crate::testing::drop_database(&app).await;
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join("sandboxes-47991"));
     }
 }

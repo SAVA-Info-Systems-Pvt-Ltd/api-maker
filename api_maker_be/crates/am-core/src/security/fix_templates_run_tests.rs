@@ -61,7 +61,7 @@ impl Drop for Reached {
         // The runner stops before its folder goes.
         drop(self.runner.take());
         if let Some(folder) = &self.folder {
-            let _ = std::fs::remove_dir_all(folder);
+            crate::testing::remove_folder(folder);
         }
     }
 }

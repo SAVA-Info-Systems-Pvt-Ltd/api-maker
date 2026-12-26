@@ -2,6 +2,7 @@
 
 #![expect(clippy::expect_used, reason = "test helpers state what they expect, like the tests themselves")]
 
+use std::cell::RefCell;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
@@ -27,11 +28,17 @@ fn settings() -> Arc<Settings> {
     settings_with(&[])
 }
 
-/// The settings of the tests, with more of them. The folder they name is gone : a test which looks at the folder of
-/// the uploads has one of its own ([`settings_in`]).
+/// The settings of the tests, with more of them. The folder they name goes when the thread of the test ends, once its
+/// server is gone (which makes the folder of the uploads in it). A test which looks at that folder has one of its own
+/// ([`settings_in`]).
 fn settings_with(more: &[(&str, &str)]) -> Arc<Settings> {
+    thread_local! {
+        static ROOTS: RefCell<Vec<tempfile::TempDir>> = const { RefCell::new(Vec::new()) };
+    }
     let root = tempfile::tempdir().expect("temporary folder");
-    settings_in(root.path(), more)
+    let settings = settings_in(root.path(), more);
+    ROOTS.with_borrow_mut(|roots| roots.push(root));
+    settings
 }
 
 /// The settings of the tests, with more of them, for a server which runs in `root`.

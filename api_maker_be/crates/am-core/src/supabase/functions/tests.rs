@@ -369,7 +369,7 @@ impl Way {
         }
         let (app, root) = crate::testing::app_on_store_with(&format!("functions_{some}"), &more).await?;
         let id = bson::oid::ObjectId::new();
-        let server = Server { app, _root: root, id, port, is_docker: self == Self::Docker };
+        let server = Server { app, root, id, port, is_docker: self == Self::Docker };
         server.says(functions).await;
         context.set_account(id);
         context.functions.homes.attach(&server.app);
@@ -380,7 +380,7 @@ impl Way {
 /// A server whose sandboxes the functions of a project run in.
 pub(crate) struct Server {
     pub(crate) app: Arc<App>,
-    _root: tempfile::TempDir,
+    pub(crate) root: tempfile::TempDir,
     pub(crate) id: bson::oid::ObjectId,
     pub(crate) port: u16,
     is_docker: bool,

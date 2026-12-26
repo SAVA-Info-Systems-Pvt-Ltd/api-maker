@@ -188,7 +188,9 @@ fn a_page_does_not_wait_long_for_a_table_which_was_waited_for_in_vain() {
 #[test]
 fn a_token_which_can_not_be_read_right_now_is_not_in_the_way_of_the_others() {
     crate::testing::on_a_worker_stack(async || {
-        let Some((app, _root)) = crate::testing::installation("ssr_visitor_two").await else { return };
+        // (The code of a provider of the account runs in its sandbox.)
+        let here = crate::testing::code_runs_here();
+        let Some((app, _root)) = crate::testing::installation_with("ssr_visitor_two", here).await else { return };
         let settings = PEOPLE.replace("'customers'", "'customers', 'own'");
         let files = [("pages/mine.tsx", MINE), ("pages/api/in.ts", SIGNS_IN), ("pages/api/takes.ts", TAKES)];
         website(&app, &settings, &files).await;
@@ -248,6 +250,7 @@ fn a_token_which_can_not_be_read_right_now_is_not_in_the_way_of_the_others() {
             assert_eq!(refused.status, status, "{code} : {}", text(&refused));
             assert_eq!(session(&carl), signed_in, "{code}");
         }
+        app.sandboxes.remove_account(&owner.get_object_id("_id").expect("an id").to_hex()).await;
         rows.drop().await.expect("removed");
     });
 }

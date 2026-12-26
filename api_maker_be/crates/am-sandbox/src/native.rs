@@ -645,6 +645,8 @@ impl Runner {
             command.env(kind.variable(), core);
         }
         if let Some(temp) = &options.temp {
+            // Several runners may start at once : it is there for each.
+            let _ = std::fs::create_dir_all(temp);
             command.env("AM_RUNNER_TEMP", temp);
         }
         // What the caller adds to its environment.

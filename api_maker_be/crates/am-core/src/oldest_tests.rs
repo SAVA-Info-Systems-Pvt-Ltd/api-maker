@@ -424,9 +424,4 @@ async fn every_run_which_asks_for_the_oldest_sandbox_meets_it_on_whichever_serve
     first.sandboxes.shutdown().await;
     second.sandboxes.shutdown().await;
     crate::testing::drop_database(&first).await;
-    for port in [47961, 47962, 47963] {
-        for folder in [format!("sandboxes-{port}"), format!("server-{port}")] {
-            let _ = std::fs::remove_dir_all(std::env::temp_dir().join("api-maker").join(folder));
-        }
-    }
 }

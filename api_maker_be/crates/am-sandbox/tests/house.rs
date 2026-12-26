@@ -14,12 +14,14 @@ use am_sandbox::house::{Ended, Guest, House, Limits, NotStarted, Plan, Program};
 use am_sandbox::{Account, Config, Deno, Environment, Host, Launch, LocalHost, Runtimes, Sandboxes, native};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
+mod common;
+
 const ADMIN: &str = "608ea15e890e0c4d20101a4d";
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Sandboxes on a host, whose names start with a prefix of their own.
 fn sandboxes(host: Arc<dyn Host>) -> (Arc<Sandboxes>, String) {
-    let folder = std::env::temp_dir().join(format!("am-houses-{}", uuid::Uuid::new_v4()));
+    let folder = common::folder("houses");
     let some = uuid::Uuid::new_v4().simple().to_string();
     let prefix = format!("AM____h{}____user____", some.get(..6).unwrap_or_default());
     let sandboxes = Sandboxes::shared(Config {
@@ -40,7 +42,7 @@ fn sandboxes(host: Arc<dyn Host>) -> (Arc<Sandboxes>, String) {
 }
 
 fn local() -> (Arc<Sandboxes>, String) {
-    let folder = std::env::temp_dir().join(format!("am-houses-{}", uuid::Uuid::new_v4()));
+    let folder = common::folder("houses");
     sandboxes(Arc::new(LocalHost::new(Runtimes::built_in(), folder).expect("a host")))
 }
 

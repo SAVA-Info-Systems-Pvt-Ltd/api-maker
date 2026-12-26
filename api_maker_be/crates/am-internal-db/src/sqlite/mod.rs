@@ -319,6 +319,17 @@ struct Shared {
     _files: Option<Arc<TemporaryFiles>>,
 }
 
+impl Drop for Shared {
+    fn drop(&mut self) {
+        // A temporary store ends with its last handle, and its files with it. Its threads close their connections after
+        // this, and a process which ends meanwhile would leave the files. (Windows removes no file which is open : they go
+        // with the last connection there.)
+        if self.temporary {
+            remove_files(&self.path);
+        }
+    }
+}
+
 /// The embedded store.
 #[derive(Clone)]
 pub(crate) struct SqliteBackend {

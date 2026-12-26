@@ -163,9 +163,14 @@ async fn the_code_of_a_sandbox_of_this_machine_finds_the_packages_of_the_server_
     for file in &written {
         assert_eq!(std::fs::read_to_string(uploads.join(file)).expect("written"), "written", "{file}");
     }
-    // The folder of the server is as it was, and so are the packages and the uploads once the sandboxes are gone.
+    // What a runner of JavaScript writes of its own is in the folder of its sandbox.
+    let folders: Vec<PathBuf> = host.running().iter().map(|name| host.folder_of(name).expect("a folder")).collect();
+    let has_own = |folder: &&PathBuf| entries(folder).iter().any(|entry| entry.starts_with("am-runner-"));
+    assert_eq!(folders.iter().filter(has_own).count(), written.len(), "{folders:?}");
+    // It goes with the sandbox. The folder of the server is as it was, and so are the packages and the uploads.
     sandboxes.shutdown().await;
     assert!(host.running().is_empty());
+    assert!(folders.iter().all(|folder| !folder.exists()), "{folders:?}");
     assert_eq!(entries(&moved.app()), ["Cargo.toml", "node_modules"]);
     assert!(moved.app().join("node_modules").join("shared-package").join("index.js").is_file());
     assert_eq!(std::fs::read_to_string(uploads.join("note.txt")).expect("the uploads"), "noted");
