@@ -473,21 +473,6 @@ impl Scope {
 
     /// The pipeline of an aggregation : it starts from the rows of the person, and reads no other collection.
     fn pipeline(&self, body: &mut Bson) -> Outcome<()> {
-        /// Stages which have to be the first one, and read more than rows of the collection or read them by themselves.
-        const ONLY_FIRST: [&str; 12] = [
-            "$geoNear",
-            "$search",
-            "$searchMeta",
-            "$vectorSearch",
-            "$rankFusion",
-            "$documents",
-            "$collStats",
-            "$indexStats",
-            "$planCacheStats",
-            "$listSearchIndexes",
-            "$changeStream",
-            "$currentOp",
-        ];
         let Bson::Array(stages) = body else { return Ok(()) };
         let documents: Vec<Document> = stages.iter().filter_map(Bson::as_document).cloned().collect();
         if !pipeline::read_by(&documents).is_empty() || pipeline::written_by(&documents).is_some() {
@@ -495,8 +480,10 @@ impl Scope {
                 "An aggregation which reads or writes another collection can not be limited to your own rows.",
             ));
         }
+        // A stage which has to be the first one reads more than rows of the collection, or finds them by itself. (A search of
+        // text is a condition : the one of the person goes beside it.)
         if let Some(stage) =
-            documents.iter().flat_map(Document::keys).find(|stage| ONLY_FIRST.contains(&stage.as_str()))
+            documents.iter().flat_map(Document::keys).find(|stage| pipeline::First::of(stage).is_some())
         {
             return Err(refused(format!("The stage {stage} can not be limited to your own rows.")));
         }

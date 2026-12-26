@@ -10,7 +10,7 @@
 pub mod access;
 pub(crate) mod across;
 pub mod after;
-mod asked;
+pub(crate) mod asked;
 #[cfg(test)]
 mod asked_live_tests;
 pub(crate) mod columns;

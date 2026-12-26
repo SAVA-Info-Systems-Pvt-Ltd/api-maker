@@ -241,9 +241,19 @@ fn what_can_not_be_limited_is_refused() {
         bson!([{ "$out": "copy" }]),
         bson!([{ "$geoNear": { "near": [0, 0] } }]),
         bson!([{ "$indexStats": {} }]),
+        bson!([{ "$scoreFusion": { "input": {} } }]),
+        bson!([{ "$listCatalog": {} }]),
+        bson!([{ "$queryStats": {} }]),
     ] {
         assert_eq!(status_of(&scope.pipeline(&mut stages.clone())), Some(403), "{stages}");
     }
+    // MongoDB searches a text in the first stage only : the condition of the person goes into that one.
+    let mut stages = bson!([{ "$match": { "$text": { "$search": "tea" } } }, { "$limit": 5 }]);
+    scope.pipeline(&mut stages).expect("a pipeline");
+    assert_eq!(
+        stages,
+        bson!([{ "$match": { "$and": [{ "$text": { "$search": "tea" } }, { "user_id": 7 }] } }, { "$limit": 5 }])
+    );
     let operation = |operation: Document| scope.list_operation(&operation);
     assert_eq!(status_of(&operation(doc! { "operation": "push", "path": "tags", "dataToPush": 1 })), None);
     assert_eq!(status_of(&operation(doc! { "operation": "push", "path": "user_id", "dataToPush": 1 })), Some(403));

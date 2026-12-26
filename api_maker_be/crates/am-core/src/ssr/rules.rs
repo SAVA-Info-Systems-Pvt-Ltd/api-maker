@@ -15,11 +15,15 @@
 //! and never change nor remove one ; `update` and `delete` are the others. All three by default.
 //!
 //! What would read another table on the way is checked too : `deep` names tables, which need a rule of `read` ;
-//! a path through a column which refers to another table (`customer_id.email` in `select`, `find` or `sort`) needs
-//! one for that table.
+//! a path through a column which refers to another table (`customer_id.email` in `select`, `find` or `sort`, or in the
+//! first `$match` of an aggregation) needs one for that table.
 
 use bson::{Bson, Document, doc};
 use serde_json::Value;
+
+use crate::instance::asked::choosing;
+use crate::instance::flat;
+use crate::instance::pipeline::{First, searches_text};
 
 /// The rules of the data of a website : `data` of `site.config.ts`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -375,16 +379,16 @@ pub fn plan(
     let mut query = query.clone();
     let mut row_condition = None;
     match kind {
+        Kind::Read if method_name == "aggregate" => {
+            let asked = query.get_array("aggregateQuery").cloned().unwrap_or_default();
+            if condition.is_some() || rule.fields.is_some() {
+                let stages = keep_stages(asked, condition.as_ref(), rule.fields.as_deref(), &table)?;
+                query.insert("aggregateQuery", stages);
+            }
+        }
         Kind::Read => {
             if let Some(condition) = &condition {
                 match method_name {
-                    "aggregate" => {
-                        let mut stages = vec![Bson::Document(doc! { "$match": condition.clone() })];
-                        if let Some(Bson::Array(asked)) = query.get("aggregateQuery") {
-                            stages.extend(asked.iter().cloned());
-                        }
-                        query.insert("aggregateQuery", stages);
-                    }
                     "getAll" | "distinct" => {
                         // The query string of these is no place for a condition : the rows are found by `find`.
                         let mut params = query.get_document("queryParams").ok().cloned().unwrap_or_default();
@@ -402,7 +406,7 @@ pub fn plan(
                 }
             }
             if let Some(fields) = &rule.fields {
-                keep_to_fields(&mut query, method_name, fields, condition.is_some(), &table)?;
+                keep_to_fields(&mut query, method_name, fields, &table)?;
             }
         }
         Kind::ReadOne => {
@@ -530,16 +534,63 @@ fn force(row: &mut Document, forced: &Document) {
     }
 }
 
-/// A read of many rows kept to the columns of its rule, as each call takes them : `select` of a query, `select` of
-/// the query string of `getAll`, a `$project` stage right after the rows are found for `aggregate` (the later stages
-/// see no other column), the one column of `distinct` among them ; a count gives no column.
-fn keep_to_fields(
-    query: &mut Document,
-    method: &str,
-    fields: &[String],
-    matched_first: bool,
+/// The stages of an aggregation kept to the rule of its table : the rows of the rule are found first, and the stages after that
+/// see its columns only. A stage MongoDB takes in the first place only stays there : what is not of the rule is left out right
+/// behind it, and a search of text gets the condition beside it. So do the stages which choose among the rows by columns of the
+/// rule and order them : MongoDB reads an index for `$sort` only while nothing but a `$match` is in front of it.
+fn keep_stages(
+    mut stages: Vec<Bson>,
+    condition: Option<&Document>,
+    fields: Option<&[String]>,
     table: &Table<'_>,
-) -> Result<(), Refused> {
+) -> Result<Vec<Bson>, Refused> {
+    let first = stages.first_mut().and_then(Bson::as_document_mut);
+    let gives = first.as_ref().and_then(|stage| stage.keys().next()).and_then(|stage| First::of(stage));
+    let mut place = 0;
+    let mut condition = condition;
+    match (gives, first) {
+        (Some(First::Rows), _) => place = 1,
+        // It gives no row, so no column of one.
+        (Some(First::Known | First::Counts), _) if condition.is_none() => return Ok(stages),
+        (Some(_), Some(stage)) => {
+            let (stage, Table { instance, database, name }) = (stage.keys().next().cloned().unwrap_or_default(), table);
+            return Err(Refused::new(
+                403,
+                format!(
+                    "{stage} tells of all of {instance}/{database}/{name}, and the website reads a part of it (its rule in data.read of site.config.ts)."
+                ),
+            ));
+        }
+        (None, Some(stage)) if searches_text(stage) => {
+            if let Some(condition) = condition.take() {
+                let asked = stage.get("$match").cloned();
+                stage.insert("$match", and(asked, condition));
+            }
+            place = 1;
+        }
+        _ => {}
+    }
+    if let Some(condition) = condition {
+        stages.insert(place, Bson::Document(doc! { "$match": condition.clone() }));
+        place += 1;
+    }
+    if let Some(fields) = fields {
+        // (Below a column can be another table : `customer_id.email`.)
+        let is_given = |path: &str| !path.contains('.') && fields.iter().any(|field| field == path);
+        place += choosing(stages.iter().skip(place).map_while(Bson::as_document), is_given);
+        let mut project: Document = fields.iter().map(|field| (field.clone(), Bson::Int32(1))).collect();
+        if !fields.iter().any(|field| field == "_id") {
+            project.insert("_id", 0);
+        }
+        stages.insert(place, Bson::Document(doc! { "$project": project }));
+    }
+    Ok(stages)
+}
+
+/// A read of many rows kept to the columns of its rule, as each call takes them : `select` of a query, `select` of
+/// the query string of `getAll`, the one column of `distinct` among them ; a count gives no column. (An aggregation :
+/// [`keep_stages`].)
+fn keep_to_fields(query: &mut Document, method: &str, fields: &[String], table: &Table<'_>) -> Result<(), Refused> {
     match method {
         "count" => {}
         "getAll" => {
@@ -562,21 +613,6 @@ fn keep_to_fields(
                     ),
                 ));
             }
-        }
-        "aggregate" => {
-            let mut project = Document::new();
-            for field in fields {
-                project.insert(field.as_str(), 1);
-            }
-            if !fields.iter().any(|field| field == "_id") {
-                project.insert("_id", 0);
-            }
-            let mut stages = match query.get("aggregateQuery") {
-                Some(Bson::Array(stages)) => stages.clone(),
-                _ => Vec::new(),
-            };
-            stages.insert(usize::from(matched_first), Bson::Document(doc! { "$project": project }));
-            query.insert("aggregateQuery", stages);
         }
         _ => {
             query.insert("select", select_within(query.get("select"), fields));
@@ -674,9 +710,11 @@ fn check_joins(rules: &Rules, query: &Document, table: &Table<'_>, links: &Links
     if let Some(deep) = query.get("deep") {
         check_deep(deep, table, &readable)?;
     }
-    for key in ["find", "select", "sort"] {
+    let first = query.get_array("aggregateQuery").ok().and_then(|stages| stages.first()?.as_document()?.get("$match"));
+    let first = first.and_then(|asked| flat::flatten(&mut asked.clone(), false).ok()).map(Bson::Document);
+    for asked in [query.get("find"), query.get("select"), query.get("sort"), first.as_ref()] {
         let mut paths = Vec::new();
-        collect_paths(query.get(key), &mut paths);
+        collect_paths(asked, &mut paths);
         for path in paths {
             let Some((first, _)) = path.trim_start_matches('-').split_once('.') else { continue };
             if let Some(other) = links.table_of(first)
@@ -975,6 +1013,59 @@ mod tests {
     }
 
     #[test]
+    fn a_stage_which_has_to_be_the_first_one_of_an_aggregation_stays_there() {
+        let rules = rules(&json!({
+            "read": [
+                { "table": "mongodb/shop/orders", "where": { "customer_id": "$user.customer_id" } },
+                { "table": "mongodb/shop/products", "fields": ["_id", "name"] },
+                { "table": "mongodb/shop/customers", "where": { "customer_id": "$user.customer_id" }, "fields": ["_id"] },
+                "mongodb/shop/categories",
+            ],
+        }));
+        let stages = |table: &str, asked: &Bson| {
+            let asked = query(table, doc! { "aggregateQuery": asked });
+            let plan = plan(&rules, "aggregate", &asked, Some(&ann()), &Links::default());
+            plan.map(|plan| plan.query.get("aggregateQuery").cloned().unwrap_or(Bson::Null)).map_err(|said| said.status)
+        };
+        let near = bson::bson!({ "$geoNear": { "near": [1, 2], "distanceField": "far" } });
+        let own = bson::bson!({ "$match": { "customer_id": 1001_i32 } });
+        let (names, ids) =
+            (bson::bson!({ "$project": { "_id": 1, "name": 1 } }), bson::bson!({ "$project": { "_id": 1 } }));
+        // The rows a stage finds by itself are the ones of the rule right behind it.
+        for (table, wanted) in [
+            ("orders", bson::bson!([near.clone(), own.clone(), { "$limit": 5 }])),
+            ("products", bson::bson!([near.clone(), { "$limit": 5 }, names.clone()])),
+            ("customers", bson::bson!([near.clone(), own, { "$limit": 5 }, ids.clone()])),
+            ("categories", bson::bson!([near.clone(), { "$limit": 5 }])),
+        ] {
+            assert_eq!(stages(table, &bson::bson!([near.clone(), { "$limit": 5 }])), Ok(wanted), "{table}");
+        }
+        // A search of text is one condition with the rule.
+        let text = bson::bson!({ "$match": { "$text": { "$search": "tea" } } });
+        let both =
+            bson::bson!({ "$match": { "$and": [{ "$text": { "$search": "tea" } }, { "customer_id": 1001_i32 }] } });
+        assert_eq!(stages("customers", &bson::bson!([text.clone()])), Ok(bson::bson!([both, ids])));
+        assert_eq!(stages("products", &bson::bson!([text.clone()])), Ok(bson::bson!([text, names.clone()])));
+        // An index is read for the order of the rows as long as nothing is in front : by columns of the rule it stays there.
+        let newest = |by: &str| bson::bson!([{ "$match": { "name": "tea" } }, { "$sort": { by: 1 } }, { "$limit": 5 }]);
+        let (Ok(Bson::Array(by_name)), Ok(Bson::Array(by_price))) =
+            (stages("products", &newest("name")), stages("products", &newest("price")))
+        else {
+            panic!("let through")
+        };
+        assert_eq!((by_name.len(), by_name[3].clone()), (4, names.clone()));
+        assert_eq!((by_price.len(), by_price[1].clone()), (4, names), "no column of the rule");
+        // What tells of the table tells of all its rows, and has none of its columns.
+        for stage in ["$collStats", "$searchMeta", "$planCacheStats", "$changeStream"] {
+            let asked = bson::bson!([{ stage: {} }]);
+            assert_eq!(stages("orders", &asked), Err(403), "{stage}");
+            let gives_no_row = matches!(stage, "$collStats" | "$searchMeta");
+            assert_eq!(stages("products", &asked), if gives_no_row { Ok(asked.clone()) } else { Err(403) }, "{stage}");
+            assert_eq!(stages("categories", &asked), Ok(asked.clone()), "{stage}");
+        }
+    }
+
+    #[test]
     fn what_a_call_reads_on_the_way_is_listed_too() {
         let links = Links::of(
             Some(&doc! {
@@ -1002,6 +1093,14 @@ mod tests {
                 .message
                 .contains("secrets")
         );
+        // The conditions of the first stage of an aggregation go on in other tables too, however they are written.
+        let by_card = |matched: Document| {
+            let asked = query("orders", doc! { "aggregateQuery": [{ "$match": matched }, { "$limit": 5 }] });
+            plan(&shop(), "aggregate", &asked, Some(&ann()), &links).map_err(|refused| refused.status)
+        };
+        assert_eq!(by_card(doc! { "payment_id.card_number": "4111" }), Err(403));
+        assert_eq!(by_card(doc! { "$or": [{ "payment_id": { "card_number": "4111" } }] }), Err(403));
+        assert!(by_card(doc! { "customer_id": { "country": "IN" }, "payment_id": "p1" }).is_ok());
     }
 
     #[test]

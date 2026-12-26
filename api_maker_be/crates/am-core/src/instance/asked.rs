@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use bson::{Bson, Document, doc};
 
+use super::pipeline::{First, searches_text};
 use super::{columns, flat, join, read, schema};
 use crate::app::App;
 use crate::aqp;
@@ -74,11 +75,15 @@ fn refused(column: Option<&str>) -> Thrown {
         }
         None => "This request filters, sorts or groups by a column your groups do not let you read.".to_owned(),
     };
+    not_readable(message, "Ask by the columns the API gives you, or let the group read this one.")
+}
+
+fn not_readable(message: String, action: &str) -> Thrown {
     Thrown::Errors(vec![doc! {
         "code": status::FORBIDDEN,
         "message": message,
         "type": "columnNotReadable",
-        "action": "Ask by the columns the API gives you, or let the group read this one.",
+        "action": action,
     }])
 }
 
@@ -88,6 +93,10 @@ struct Named {
     paths: Vec<String>,
     /// What reads a row as a whole : `$where`, `$text`, `$$ROOT`.
     whole: bool,
+    /// The values the index holds which a row was found by (`{ $meta: "indexKey" }`), whatever was left out of the row since.
+    index_key: bool,
+    /// The rows close to a place, without the column which says where they are (`$geoNear` with no `key`).
+    unnamed_place: bool,
 }
 
 impl Named {
@@ -112,9 +121,11 @@ impl Named {
                 queries.for_each(|query| self.find(query, below));
             } else if key == "$expr" {
                 self.expression(value);
-            } else if matches!(key.as_str(), "$where" | "$text" | "$jsonSchema") {
-                self.whole = true;
-            } else if !flat::is_operator(key) {
+            } else if flat::is_operator(key) {
+                // `$where`, `$text`, `$jsonSchema`, and the ones MongoDB takes though nobody writes them down
+                // (`$_internalSchemaXor: [{ … }]`) : they can ask every column. These ask none.
+                self.whole |= !matches!(key.as_str(), "$comment" | "$sampleRate" | "$alwaysTrue" | "$alwaysFalse");
+            } else {
                 let path = format!("{below}{key}");
                 self.add(&path);
                 self.operands(value, &path);
@@ -150,6 +161,7 @@ impl Named {
                 for (operator, operand) in parts {
                     match operator.as_str() {
                         "$literal" => {}
+                        "$meta" => self.index_key |= operand.as_str() == Some("indexKey"),
                         // A column by its name as a text.
                         "$getField" | "$setField" | "$unsetField" => {
                             let name = operand.as_document().and_then(|of| of.get("field")).unwrap_or(operand);
@@ -220,6 +232,92 @@ impl Named {
         }
     }
 
+    /// Whether nothing is asked but columns which `may_be_asked`.
+    fn keeps_to(&self, may_be_asked: impl Fn(&str) -> bool) -> bool {
+        !self.whole && !self.index_key && self.paths.iter().all(|path| may_be_asked(path))
+    }
+
+    /// What a stage of an aggregation asks.
+    fn stage(&mut self, stage: &Document) {
+        for (operator, given) in stage {
+            let of = |name: &str| given.as_document().and_then(|given| given.get(name));
+            match operator.as_str() {
+                "$match" => self.condition(given),
+                "$sort" => {
+                    read::sort_of(Some(given)).keys().for_each(|name| self.add(name));
+                    self.expression(given);
+                }
+                // The stages which find the rows themselves : their conditions, and the columns they find by.
+                "$geoNear" => {
+                    of("query").into_iter().for_each(|query| self.condition(query));
+                    match of("key").and_then(Bson::as_str) {
+                        Some(key) => self.add(key),
+                        None => self.unnamed_place = true,
+                    }
+                    self.expression(given);
+                }
+                "$search" | "$searchBeta" | "$searchMeta" => {
+                    let mut search = Self::default();
+                    search.search(given);
+                    // One which names no column asks all the columns of its index.
+                    self.whole |= search.whole || search.paths.is_empty();
+                    search.paths.iter().for_each(|path| self.add(path));
+                }
+                "$vectorSearch" => {
+                    ["filter", "parentFilter"].into_iter().filter_map(of).for_each(|filter| self.condition(filter));
+                    self.search_path(of("path").unwrap_or(&Bson::Null));
+                }
+                "$rankFusion" | "$scoreFusion" => {
+                    let pipelines = of("input").and_then(Bson::as_document).and_then(|input| input.get("pipelines"));
+                    let pipelines = pipelines.and_then(Bson::as_document).into_iter().flat_map(Document::values);
+                    let stages = pipelines.filter_map(Bson::as_array).flatten().filter_map(Bson::as_document);
+                    stages.for_each(|stage| self.stage(stage));
+                    self.expression(given);
+                }
+                _ => self.expression(given),
+            }
+        }
+    }
+
+    /// A condition as a stage has it, its nested objects written as paths.
+    fn condition(&mut self, given: &Bson) {
+        match flat::flatten(&mut given.clone(), false) {
+            Ok(flat) => self.find(&flat, ""),
+            Err(_) => self.whole = true,
+        }
+    }
+
+    /// The columns a search of Atlas asks : each of its operators names them by a `path`, at any depth. One which asks in a language
+    /// of its own (`queryString`), by rows which are like the wanted ones, or by a pattern of names can ask every column.
+    fn search(&mut self, given: &Bson) {
+        match given {
+            Bson::Array(items) => items.iter().for_each(|item| self.search(item)),
+            Bson::Document(parts) => {
+                for (name, part) in parts {
+                    match name.as_str() {
+                        "queryString" | "moreLikeThis" => self.whole = true,
+                        "sort" => self.list(Some(part)),
+                        name if name == "path" || name.ends_with("Path") => self.search_path(part),
+                        _ => self.search(part),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The `path` of a search : `"title"`, `["title", "note"]`, `{ value: "title", multi: "english" }`, `{ wildcard: "t*" }`.
+    fn search_path(&mut self, path: &Bson) {
+        match path {
+            Bson::String(path) => self.add(path),
+            Bson::Array(paths) => paths.iter().for_each(|path| self.search_path(path)),
+            other => match other.as_document().and_then(|path| path.get_str("value").ok()) {
+                Some(path) => self.add(path),
+                None => self.whole = true,
+            },
+        }
+    }
+
     /// What a query asks : its conditions, its order, its groups.
     fn query(&mut self, query: &Document) -> Outcome<()> {
         for name in ["find", "having"] {
@@ -249,7 +347,7 @@ pub(super) async fn check(app: &App, request: &mut ApiRequest, am: &AmData, api:
     let Some(root) = am.schema.clone() else { return Ok(()) };
     let instance = am.instance.get_str("name").unwrap_or_default().to_owned();
     if api.kind == Kind::Aggregate {
-        return pipeline(am, &instance, &root, &mut request.body);
+        return pipeline(app, am, &instance, &root, &mut request.body).await;
     }
     let mut named = Named::default();
     match api.kind {
@@ -330,11 +428,8 @@ async fn held(app: &App, am: &AmData, root: &Arc<Document>, instance: &str, name
 }
 
 /// An aggregation of MongoDB works on rows without the hidden columns, and is refused when it names one : a pipeline can
-/// give a column any name.
-fn pipeline(am: &AmData, instance: &str, root: &Document, body: &mut Bson) -> Outcome<()> {
-    /// Stages which have to be the first one.
-    const ONLY_FIRST: [&str; 6] =
-        ["$geoNear", "$search", "$searchMeta", "$vectorSearch", "$rankFusion", "$changeStream"];
+/// give a column any name. The stages which find the rows, choose among them and order them stay in front ([`place_in`]).
+async fn pipeline(app: &App, am: &AmData, instance: &str, root: &Arc<Document>, body: &mut Bson) -> Outcome<()> {
     let Bson::Array(stages) = body else { return Ok(()) };
     let documents: Vec<Document> = stages.iter().filter_map(Bson::as_document).cloned().collect();
     let table = root.get_str("collectionName").unwrap_or_default();
@@ -357,38 +452,91 @@ fn pipeline(am: &AmData, instance: &str, root: &Document, body: &mut Bson) -> Ou
             return Err(refused(None));
         }
     }
-    let Some(hidden) = hidden else { return Ok(()) };
-    let mut named = Named::default();
+    let mut asked: Vec<Named> = Vec::with_capacity(documents.len());
     for stage in &documents {
-        for (operator, given) in stage {
-            match operator.as_str() {
-                "$match" => {
-                    let mut find = given.clone();
-                    if let Ok(flat) = flat::flatten(&mut find, false) {
-                        named.find(&flat, "");
-                    }
-                }
-                "$sort" | "$sortByCount" | "$unset" | "$project" | "$group" | "$bucket" | "$bucketAuto" | "$set"
-                | "$addFields" => {
-                    if operator == "$sort" {
-                        named.list(Some(given));
-                    }
-                    named.expression(given);
-                }
-                _ => named.expression(given),
-            }
-        }
+        let mut named = Named::default();
+        named.stage(stage);
+        asked.push(named);
     }
-    if let Some(path) = named.paths.iter().find(|path| hidden.covers(path)) {
-        return hidden.check(path);
+    let Some(hidden) = hidden else { return Ok(()) };
+    if asked.iter().any(|named| named.unnamed_place) {
+        let places = places_of(app, am).await?;
+        let nears = asked.iter_mut().filter(|named| named.unnamed_place);
+        nears.for_each(|named| places.iter().for_each(|column| named.add(column)));
     }
+    let Some(place) = place_in(&documents, &asked, &hidden)? else { return Ok(()) };
     let without: Document = hidden.columns.iter().map(|column| (column.clone(), Bson::Int32(0))).collect();
-    let starts_alone = documents
-        .first()
-        .and_then(|stage| stage.keys().next())
-        .is_some_and(|stage| ONLY_FIRST.contains(&stage.as_str()));
-    stages.insert(usize::from(starts_alone), Bson::Document(doc! { "$project": outermost(without) }));
+    stages.insert(place, Bson::Document(doc! { "$project": outermost(without) }));
     Ok(())
+}
+
+/// The columns of the table MongoDB has an index of places for : `$geoNear` goes by it, and only has to name it when there are
+/// several.
+async fn places_of(app: &App, am: &AmData) -> Outcome<Vec<String>> {
+    let (database, table) = (am.common.base_param("dbUser"), am.common.base_param("collection"));
+    let indexes = am.engine.catalog().indexes(app, am, database, table).await?;
+    let columns = indexes.iter().flat_map(|index| &index.key);
+    let is_of_places = |kind: &Bson| kind.as_str().is_some_and(|kind| kind.starts_with("2d"));
+    Ok(columns.filter(|(_, kind)| is_of_places(kind)).map(|(column, _)| column.clone()).collect())
+}
+
+/// Where the stage goes in a pipeline which leaves the hidden columns out of its rows : behind the stages at the start which find
+/// rows, choose among them and order them ([`choosing`]), before the first one which does more. The start is where they have to
+/// be : MongoDB takes some of them in the first place only ([`First`], a search of text) and reads an index for `$sort` nowhere
+/// else, and a condition on another table is followed there only ([`read::aggregate`]). They see the rows as they are, so one
+/// which asks a hidden column does not stay.
+///
+/// `None` for a pipeline which gives no row : a number of MongoDB with the name of a hidden column is not that column. (The rows
+/// of a table which a later stage reads are looked at before.)
+///
+/// # Errors
+///
+/// A stage which asks a hidden column, or would tell of one all the same (403).
+fn place_in(stages: &[Document], asked: &[Named], hidden: &Hidden<'_>) -> Outcome<Option<usize>> {
+    let first = stages.first().and_then(|stage| stage.keys().next()).and_then(|stage| Some((stage, First::of(stage)?)));
+    match first {
+        Some((_, First::Known)) => return Ok(None),
+        Some((stage, First::Others)) => {
+            return Err(not_readable(
+                format!(
+                    "The stage {stage} shows what others ask for or write, also of columns your groups do not let you read."
+                ),
+                "Ask as an API user whose groups let it read every column of the table.",
+            ));
+        }
+        _ => {}
+    }
+    if asked.iter().any(|named| named.index_key) {
+        return Err(not_readable(
+            "{ $meta: \"indexKey\" } shows every column of an index, also the ones your groups do not let you read."
+                .to_owned(),
+            "Leave it out, or let the group read every column of the table.",
+        ));
+    }
+    for path in asked.iter().flat_map(|named| &named.paths).filter(|path| hidden.covers(path)) {
+        hidden.check(path)?;
+    }
+    let stays_first = first.is_some() || stages.first().is_some_and(searches_text);
+    if stays_first && asked.first().is_some_and(|named| !named.keeps_to(|path| !hidden.covers(path))) {
+        return Err(refused(None));
+    }
+    if first.is_some_and(|(_, gives)| gives == First::Counts) {
+        return Ok(None);
+    }
+    let place = usize::from(stays_first);
+    Ok(Some(place + choosing(stages.iter().skip(place), |path| !hidden.covers(path))))
+}
+
+/// How many stages at the start only choose among the rows and order them, asking nothing but columns which `may_be_asked` :
+/// they hand the rows on as they are, and what leaves columns out of these can as well come behind them.
+pub(crate) fn choosing<'s>(stages: impl Iterator<Item = &'s Document>, may_be_asked: impl Fn(&str) -> bool) -> usize {
+    let chooses = |stage: &&Document| {
+        let mut named = Named::default();
+        named.stage(stage);
+        stage.keys().all(|name| matches!(name.as_str(), "$match" | "$sort" | "$limit" | "$skip" | "$sample"))
+            && named.keeps_to(&may_be_asked)
+    };
+    stages.take_while(chooses).count()
 }
 
 /// A projection which leaves columns out names each once : not `address` and `address.city`.
@@ -443,7 +591,7 @@ mod tests {
         ] {
             assert_eq!(
                 named(&query),
-                Named { paths: expected.into_iter().map(str::to_owned).collect(), whole: false },
+                Named { paths: expected.into_iter().map(str::to_owned).collect(), ..Named::default() },
                 "{query}"
             );
         }
@@ -451,9 +599,12 @@ mod tests {
             bson!({ "$where": "this.a" }),
             bson!({ "$text": { "$search": "x" } }),
             bson!({ "$expr": { "$eq": ["$$ROOT", 1] } }),
+            bson!({ "$_internalSchemaXor": [{ "a": 1 }] }),
+            bson!({ "$_internalPath": { "a": 1 } }),
         ] {
             assert!(named(&bson!({ "find": whole.clone() })).whole, "{whole}");
         }
+        assert!(!named(&bson!({ "find": { "$comment": "nightly", "$sampleRate": 0.5 } })).whole);
     }
 
     #[test]
@@ -477,10 +628,120 @@ mod tests {
             named.list_operation(operation.as_document().expect("an operation"));
             assert_eq!(
                 named,
-                Named { paths: expected.into_iter().map(str::to_owned).collect(), whole: false },
+                Named { paths: expected.into_iter().map(str::to_owned).collect(), ..Named::default() },
                 "{operation}"
             );
         }
+    }
+
+    /// Where the projection goes in a pipeline of a table whose `password`, `count`, `address.code` and `spot` are hidden. `Err` : the
+    /// pipeline is refused, with 403.
+    fn place(stages: &Bson) -> Result<Option<usize>, String> {
+        let readable = || doc! { "allowRead": true };
+        let rules = doc! { "name": readable(), "age": readable(), "address": readable(), "address.city": readable(), "place": readable() };
+        let columns = ["password", "count", "address.code", "spot"].map(str::to_owned).to_vec();
+        let schema = Document::new();
+        let hidden = Hidden { rules: vec![&rules], columns, schema: &schema };
+        let stages: Vec<Document> =
+            stages.as_array().into_iter().flatten().filter_map(Bson::as_document).cloned().collect();
+        let mut asked = Vec::new();
+        for stage in &stages {
+            let mut named = Named::default();
+            named.stage(stage);
+            asked.push(named);
+        }
+        place_in(&stages, &asked, &hidden).map_err(|thrown| match thrown {
+            Thrown::Errors(errors) => {
+                assert_eq!(errors[0].get("code"), Some(&Bson::from(status::FORBIDDEN)));
+                errors[0].get_str("message").unwrap_or_default().to_owned()
+            }
+            other => panic!("{other:?}"),
+        })
+    }
+
+    #[test]
+    fn the_stages_at_the_start_of_a_pipeline_stay_there() {
+        for (stages, wanted) in [
+            (bson!([]), Some(0)),
+            (bson!([{ "$group": { "_id": "$name" } }]), Some(0)),
+            // MongoDB reads an index for these, as long as nothing is in front of them.
+            (bson!([{ "$match": { "name": "a" } }, { "$sort": { "age": -1 } }, { "$limit": 5 }]), Some(3)),
+            (bson!([{ "$sort": "-age,name" }, { "$skip": 5 }, { "$group": { "_id": "$age" } }]), Some(2)),
+            (
+                bson!([{ "$sample": { "size": 5 } }, { "$project": { "name": 1 } }, { "$match": { "name": "a" } }]),
+                Some(1),
+            ),
+            // What looks at whole rows gets them without the hidden columns.
+            (bson!([{ "$match": { "age": 5 } }, { "$match": { "$expr": { "$ne": ["$$ROOT", 1] } } }]), Some(1)),
+            (bson!([{ "$match": { "$jsonSchema": { "required": ["password"] } } }]), Some(0)),
+            (bson!([{ "$match": { "$_internalSchemaXor": [{ "password": "x" }] } }]), Some(0)),
+            // A column with a hidden one in it may be asked, without that one.
+            (bson!([{ "$match": { "address": { "$ne": Bson::Null } } }, { "$limit": 5 }]), Some(0)),
+            (bson!([{ "$match": { "address.city": "Pune" } }, { "$limit": 5 }]), Some(2)),
+            // MongoDB takes these in the first place only.
+            (bson!([{ "$geoNear": { "key": "place", "query": { "age": 5 } } }, { "$limit": 5 }]), Some(2)),
+            (bson!([{ "$search": { "text": { "path": "name", "query": "a" } } }, { "$limit": 5 }]), Some(2)),
+            (bson!([{ "$vectorSearch": { "path": "name", "filter": { "age": { "$gt": 5 } } } }]), Some(1)),
+            (bson!([{ "$rankFusion": { "input": { "pipelines": { "a": [{ "$sort": { "age": 1 } }] } } } }]), Some(1)),
+            // They give no row : what they tell can have the name of a hidden column.
+            (bson!([{ "$collStats": { "count": {} } }, { "$project": { "rows": "$count" } }]), None),
+            (bson!([{ "$indexStats": {} }]), None),
+            (bson!([{ "$listSearchIndexes": {} }]), None),
+            (bson!([{ "$searchMeta": { "exists": { "path": "name" } } }]), None),
+        ] {
+            assert_eq!(place(&stages), Ok(wanted), "{stages}");
+        }
+    }
+
+    #[test]
+    fn a_stage_at_the_start_which_asks_or_tells_what_is_hidden_is_refused() {
+        for stages in [
+            bson!([{ "$match": { "password": "x" } }]),
+            bson!([{ "$sort": "-password" }]),
+            bson!([{ "$sort": { "age": 1 } }, { "$group": { "_id": "$password" } }]),
+            // The rows are found by it, before anything can be left out of them.
+            bson!([{ "$match": { "$text": { "$search": "x" } } }]),
+            bson!([{ "$match": { "$and": [{ "age": 5 }, { "$text": { "$search": "x" } }] } }]),
+            bson!([{ "$geoNear": { "key": "place", "query": { "password": { "$regex": "^a" } } } }]),
+            bson!([{ "$geoNear": { "key": "spot" } }]),
+            bson!([{ "$search": { "compound": { "must": [{ "regex": { "path": "password", "query": "a.*" } }] } } }]),
+            bson!([{ "$search": { "text": { "path": ["name", { "value": "password", "multi": "en" }], "query": "a" } } }]),
+            bson!([{ "$search": { "text": { "path": { "wildcard": "*" }, "query": "a" } } }]),
+            bson!([{ "$search": { "queryString": { "defaultPath": "name", "query": "password:a*" } } }]),
+            bson!([{ "$search": { "moreLikeThis": { "like": { "password": "a" } } } }]),
+            bson!([{ "$search": { "text": { "path": "name", "query": "a" }, "highlight": { "path": "password" } } }]),
+            bson!([{ "$search": { "text": { "path": "name", "query": "a" }, "sort": { "password": 1 } } }]),
+            bson!([{ "$search": { "somethingNew": { "query": "a" } } }]),
+            bson!([{ "$searchMeta": { "facet": { "facets": { "f": { "type": "string", "path": "password" } } } } }]),
+            bson!([{ "$vectorSearch": { "path": "password" } }]),
+            bson!([{ "$vectorSearch": { "path": "name", "filter": { "password": "x" } } }]),
+            bson!([{ "$vectorSearch": { "filter": { "age": 5 } } }]),
+            bson!([{ "$rankFusion": { "input": { "pipelines": { "a": [{ "$match": { "password": "x" } }, { "$sort": { "age": 1 } }] } } } }]),
+            bson!([{ "$scoreFusion": { "input": { "pipelines": { "a": [{ "$match": { "$expr": { "$eq": ["$$ROOT", 1] } } }] } } } }]),
+            // What others ask for and write.
+            bson!([{ "$planCacheStats": {} }]),
+            bson!([{ "$changeStream": {} }]),
+            bson!([{ "$currentOp": {} }]),
+            // The key of an index holds every column of it.
+            bson!([{ "$match": { "name": "a" } }, { "$project": { "k": { "$meta": "indexKey" } } }]),
+            bson!([{ "$group": { "_id": { "$meta": "indexKey" } } }]),
+        ] {
+            assert!(place(&stages).is_err(), "{stages}");
+        }
+        assert!(place(&bson!([{ "$sort": { "age": 1 } }, { "$project": { "s": { "$meta": "sortKey" } } }])).is_ok());
+    }
+
+    #[test]
+    fn rows_close_to_a_place_are_found_by_a_column_even_when_none_is_named() {
+        let near = |key: Option<&str>| {
+            let mut near = doc! { "near": [1, 2], "distanceField": "far" };
+            near.extend(key.map(|key| ("key".to_owned(), Bson::from(key))));
+            let mut named = Named::default();
+            named.stage(&doc! { "$geoNear": near });
+            named
+        };
+        assert_eq!(near(None), Named { unnamed_place: true, ..Named::default() });
+        assert_eq!(near(Some("place")), Named { paths: vec!["place".to_owned()], ..Named::default() });
     }
 
     #[test]

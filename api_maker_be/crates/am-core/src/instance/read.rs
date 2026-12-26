@@ -365,7 +365,12 @@ pub async fn aggregate(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData
                     }])
                     .into());
                 }
-                stage.insert("$match", of_stage.remove("find").unwrap_or(Bson::Undefined));
+                // The ids the rows of another table gave are texts : the column can hold them as ids, or as texts.
+                let mut find = of_stage.remove("find").unwrap_or(Bson::Undefined);
+                if let Bson::Document(find) = &mut find {
+                    ids_as_both(find);
+                }
+                stage.insert("$match", find);
             }
         }
         // A sort order can be written as `-age,name`.

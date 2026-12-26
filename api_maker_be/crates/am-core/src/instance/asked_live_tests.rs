@@ -4,11 +4,16 @@
 //!
 //! The servers are the ones of [`super::row_owner_live_tests`].
 
+use std::sync::Arc;
+
+use am_sandbox::Calls as _;
 use bson::{Bson, Document, bson, doc};
 
 use super::row_owner_live_tests::{Site, api};
+use super::where_statements_run_tests::Runner;
 use crate::app::collection;
-use crate::consts::InstanceApiKind as K;
+use crate::consts::{InstanceApiKind as K, header};
+use crate::sys::Sys;
 
 /// Columns only : `(may read, may write)`.
 fn rules(columns: &[(&str, bool, bool)]) -> Document {
@@ -31,6 +36,10 @@ async fn with_hidden_columns(site: &mut Site) -> String {
         let lists = doc! {
             "properties.tags": ["string"], "properties.items": [{ "name": "string", "price": "number" }],
             "properties.parts": [{ "name": "string", "cost": "number" }],
+            // The group does not list these, so they are hidden : a number MongoDB keeps of a collection has the same name, a
+            // place, and a part of a column the group may read.
+            "properties.count": "number", "properties.spot": ["number"],
+            "properties.box": { "size": "number", "code": "string" },
         };
         let orders = doc! { "collectionName": "orders" };
         of(collection::SCHEMAS).update_one(orders, doc! { "$set": lists }).await.expect("the lists of an order");
@@ -44,6 +53,7 @@ async fn with_hidden_columns(site: &mut Site) -> String {
         ("items.price", false, true),
     ]));
     orders.extend(rules(&[("parts.name", true, true), ("parts.cost", false, false)]));
+    orders.extend(rules(&[("box", true, true), ("box.size", true, true)]));
     let people =
         rules(&[(key, true, false), ("user_type", true, false), ("email", false, false), ("password", false, false)]);
     let mut tables = Document::new();
@@ -65,6 +75,24 @@ async fn with_hidden_columns(site: &mut Site) -> String {
         "_id": bson::oid::ObjectId::new(), "guid": "narrow", "user": account, "active": true, "name": "narrow", "username": "narrow", "apiPath": "shop",
         "groupNames": ["some columns"], "apiUserPasswordChangedAt": bson::DateTime::now(),
     };
+    of(collection::API_USERS).insert_one(api_user.clone()).await.expect("the API user");
+    site.app.meta.cache().invalidate_all();
+    crate::system::token::for_api_user(&site.app, &api_user).await.expect("signed").expect("a token")
+}
+
+/// A third API user, whose group hides columns of the persons and says nothing of the orders. Gives its token.
+async fn with_hidden_persons(site: &Site) -> String {
+    let of = |name: &str| site.app.meta.database().collection::<Document>(name);
+    let mut group =
+        of(collection::GROUPS).find_one(doc! { "name": "some columns" }).await.expect("read").expect("a group");
+    group.extend(doc! { "_id": bson::oid::ObjectId::new(), "name": "no persons" });
+    let tables = group.get_document_mut("fields").and_then(|fields| fields.get_document_mut("db"));
+    tables.and_then(|databases| databases.get_document_mut(&site.database)).expect("the tables").remove("orders");
+    of(collection::GROUPS).insert_one(group).await.expect("the group");
+    let mut api_user = of(collection::API_USERS).find_one(doc! { "guid": "narrow" }).await.expect("read").expect("one");
+    api_user.extend(doc! {
+        "_id": bson::oid::ObjectId::new(), "guid": "other", "name": "other", "username": "other", "groupNames": ["no persons"],
+    });
     of(collection::API_USERS).insert_one(api_user.clone()).await.expect("the API user");
     site.app.meta.cache().invalidate_all();
     crate::system::token::for_api_user(&site.app, &api_user).await.expect("signed").expect("a token")
@@ -344,6 +372,183 @@ async fn in_documents(site: &mut Site, token: &str) {
     site.check(
         "an aggregation on what is there",
         site.ids(&said.data) == [1],
+        &format!("{} {} {}", said.status, said.data, said.message),
+    );
+    first_stages(site, token).await;
+}
+
+/// What `g.sys.db.aggregate` says to a migration script which is tried in the panel, with the token of the API user who is
+/// chosen there : the rows, or the errors it throws.
+async fn by_a_script(site: &Site, token: &str, stages: &Bson) -> (bool, String) {
+    let req = doc! { "headers": { header::AUTHORIZATION_AM: token }, "params": { "apiPath": "shop" } };
+    let sys = Sys::new(Arc::clone(&site.app), "MIGRATION_SCRIPT", "shop", &req);
+    let asks = doc! { "instance": "db", "database": &site.database, "collection": "orders", "aggregateQuery": stages };
+    match sys.call("db.aggregate", vec![Bson::Document(asks)], Arc::new(Runner)).await.outcome {
+        Ok(rows) => (true, am_value::json::to_string(&rows)),
+        Err(errors) => (false, am_value::json::to_string(&Bson::Array(errors))),
+    }
+}
+
+/// What a pipeline starts with. A stage MongoDB takes in the first place only stays there. The ones which tell of the table
+/// give none of its rows : what they give is there as it is, also a number with the name of a hidden column. The ones which
+/// find the rows themselves give them without what is hidden.
+async fn first_stages(site: &mut Site, token: &str) {
+    let stored = crate::testing::mongodb_of_instances().await.database(&site.database).collection::<Document>("orders");
+    let place = doc! { "type": "Point", "coordinates": [72.5, 23.0] };
+    let more =
+        doc! { "place": &place, "spot": [72.5, 23.0], "box": { "size": 5, "code": "hush" }, "note": "green tea" };
+    stored.update_many(doc! {}, doc! { "$set": more }).await.expect("a place");
+    let index = |keys: Document| mongodb::IndexModel::builder().keys(keys).build();
+    stored.create_index(index(doc! { "place": "2dsphere" })).await.expect("an index");
+
+    let name = format!("{}.orders", site.database);
+    for (stages, wanted) in [
+        // A migration script asks so what MongoDB calls its database.
+        (bson!([{ "$collStats": { "count": {} } }, { "$project": { "ns": 1 } }]), format!(r#"[{{"ns":"{name}"}}]"#)),
+        (bson!([{ "$collStats": { "count": {} } }, { "$project": { "count": 1 } }]), r#"[{"count":3}]"#.to_owned()),
+        (
+            bson!([{ "$collStats": { "count": {} } }, { "$project": { "_id": 0, "rows": "$count" } }]),
+            r#"[{"rows":3}]"#.to_owned(),
+        ),
+        (
+            bson!([{ "$indexStats": {} }, { "$sort": { "name": 1 } }, { "$project": { "name": 1 } }]),
+            r#"[{"name":"_id_"},{"name":"place_2dsphere"}]"#.to_owned(),
+        ),
+    ] {
+        let said = asked(site, token, K::Aggregate, (None, Document::new(), stages.clone())).await;
+        let shows = am_value::json::to_string(&said.data);
+        site.check(
+            "a stage which tells of the table",
+            said.status == 200 && shows == wanted,
+            &format!("{stages} : {} {shows} {}", said.status, said.message),
+        );
+        let said = by_a_script(site, token, &stages).await;
+        site.check(
+            "a stage which tells of the table, for a script",
+            said == (true, wanted),
+            &format!("{stages} : {said:?}"),
+        );
+    }
+
+    // The rows, without what is hidden of them : found by a place, chosen, in the order of a column. The ones of a place come by an
+    // index nobody names, and a condition of the first stage goes on in another table.
+    let near = |more: Document| {
+        let mut near = doc! { "near": &place, "distanceField": "far" };
+        near.extend(more);
+        bson!({ "$geoNear": near })
+    };
+    let (one, two) = (site.id(1), site.id(2));
+    for (stages, wanted) in [
+        (bson!([near(doc! {})]), vec![1, 2, 3]),
+        (bson!([near(doc! { "key": "place" }), { "$match": { "_id": &one } }]), vec![1]),
+        (bson!([{ "$sort": "-_id" }, { "$limit": 2 }]), vec![2, 3]),
+        (bson!([{ "$match": { "_id": { "$in": [&one, &two] } } }, { "$sort": { "_id": 1 } }, { "$skip": 1 }]), vec![2]),
+        (bson!([{ "$match": { "customer_id": { "user_type": "CUSTOMER" } } }]), vec![1, 2, 3]),
+        // A column with a hidden part, by its own name and by another one.
+        (bson!([{ "$match": { "box": { "$ne": Bson::Null } } }, { "$set": { "tags": "$box" } }]), vec![1, 2, 3]),
+    ] {
+        let said = asked(site, token, K::Aggregate, (None, Document::new(), stages.clone())).await;
+        let shows = am_value::json::to_string(&said.data);
+        let is_hidden = !["open", "total", "hush", "spot"].iter().any(|hidden| shows.contains(hidden));
+        site.check(
+            "the rows of a first stage",
+            site.ids(&said.data) == wanted && is_hidden,
+            &format!("{stages} : {} {shows} {}", said.status, said.message),
+        );
+    }
+    stored.create_index(index(doc! { "note": "text" })).await.expect("an index");
+    let text = bson!([{ "$match": { "$text": { "$search": "green" } } }, { "$sort": { "_id": 1 } }]);
+    let all_rights = site.app_token.clone();
+    let said = asked(site, &all_rights, K::Aggregate, (None, Document::new(), text.clone())).await;
+    site.check(
+        "a search of text",
+        site.ids(&said.data) == [1, 2, 3],
+        &format!("{} {} {}", said.status, said.data, said.message),
+    );
+
+    stored.create_index(index(doc! { "spot": "2d" })).await.expect("an index");
+    // Somebody asked for a hidden column : MongoDB keeps the question, with its value.
+    for _ in 0..3 {
+        stored.find(doc! { "status": "open", "total": { "$gt": 1 } }).await.expect("asked");
+    }
+    let hidden_place =
+        doc! { "$geoNear": { "near": [72.5, 23.0], "distanceField": "far", "includeLocs": "tags", "key": "spot" } };
+    for stages in [
+        // The index of a text can have every column in it.
+        text,
+        // A condition, a place and the key of an index : asked before anything is left out of a row, or in spite of it.
+        bson!([near(doc! { "query": { "status": { "$regex": "^o" } } })]),
+        bson!([hidden_place]),
+        bson!([{ "$match": { "_id": &one } }, { "$project": { "tags": { "$meta": "indexKey" } } }]),
+        bson!([{ "$match": { "customer_id": { "email": { "$regex": "^d" } } } }]),
+        bson!([{ "$planCacheStats": {} }]),
+        // The rows of a table which come in later.
+        bson!([{ "$collStats": { "count": {} } }, { "$unionWith": "orders" }]),
+        bson!([{ "$indexStats": {} }, { "$facet": { "a": [{ "$unionWith": { "coll": "people", "pipeline": [] } }] } }]),
+        bson!([{ "$collStats": { "count": {} } }, { "$lookup": { "from": "orders", "pipeline": [], "as": "rows" } }]),
+    ] {
+        let said = asked(site, token, K::Aggregate, (None, Document::new(), stages.clone())).await;
+        site.check(
+            "a first stage which would show what is hidden",
+            said.status == 403,
+            &format!("{stages} : {} {} {}", said.status, said.data, said.message),
+        );
+        let said = by_a_script(site, token, &stages).await;
+        site.check(
+            "a first stage which would show what is hidden to a script",
+            !said.0 && said.1.contains("403"),
+            &format!("{stages} : {said:?}"),
+        );
+    }
+    // The one index of places which is left is the one of a hidden column : `$geoNear` goes by it without naming it.
+    stored.drop_index("place_2dsphere").await.expect("dropped");
+    let by_index = bson!([{ "$geoNear": { "near": [72.5, 23.0], "distanceField": "far" } }]);
+    let said = asked(site, token, K::Aggregate, (None, Document::new(), by_index)).await;
+    site.check(
+        "a hidden place nobody names",
+        said.status == 403,
+        &format!("{} {} {}", said.status, said.data, said.message),
+    );
+
+    // Whoever may read all of the orders may ask them all of this, but no hidden column of the persons.
+    let other = with_hidden_persons(site).await;
+    for (find, status) in [
+        (doc! { "customer_id": { "user_type": "CUSTOMER" }, "status": "open" }, 200),
+        (doc! { "customer_id": { "email": { "$regex": "^d" } } }, 403),
+        (doc! { "$or": [{ "status": "open" }, { "customer_id.password": "pw" }] }, 403),
+    ] {
+        let said =
+            asked(site, &other, K::Aggregate, (None, Document::new(), bson!([{ "$match": find.clone() }]))).await;
+        site.check(
+            "a condition on another table in the first stage",
+            said.status == status && (status != 200 || site.ids(&said.data) == [1, 2, 3]),
+            &format!("{find} : {} {} {}", said.status, said.data, said.message),
+        );
+    }
+    // Operators nobody writes down ask a column as well as the others, wherever a condition is. (An aggregation asks them of rows
+    // which are without it.)
+    let xor = doc! { "$_internalSchemaXor": [{ "status": { "$regex": "^o" } }] };
+    let said = asked(site, token, K::Aggregate, (None, Document::new(), bson!([{ "$match": xor.clone() }]))).await;
+    site.check(
+        "an operator nobody writes down, in an aggregation",
+        said.status == 200 && said.data == bson!([]),
+        &format!("{} {} {}", said.status, said.data, said.message),
+    );
+    for kind in [K::Query, K::Count, K::GetAll] {
+        let asks = doc! { "find": xor.clone() };
+        let said = asked(site, token, kind, question(kind, &asks)).await;
+        site.check(
+            "an operator nobody writes down",
+            said.status == 403,
+            &format!("{kind:?} : {} {} {}", said.status, said.data, said.message),
+        );
+    }
+    // A stage has one name : with two of them it is none of the stages it names.
+    let two = bson!([{ "$collStats": { "count": {} }, "$project": { "customer_id": { "$objectToArray": "$$ROOT" } } }]);
+    let said = asked(site, token, K::Aggregate, (None, Document::new(), two)).await;
+    site.check(
+        "a first stage with two names",
+        said.status != 200 && !am_value::json::to_string(&said.data).contains("open"),
         &format!("{} {} {}", said.status, said.data, said.message),
     );
 }
