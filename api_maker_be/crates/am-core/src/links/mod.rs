@@ -44,7 +44,7 @@ use crate::app::{App, collection};
 use crate::cache::{ONCE_MORE_AFTER, Place};
 use crate::error::{Outcome, Thrown};
 use crate::instance::written;
-use crate::request::{AmData, Common};
+use crate::request::AmData;
 
 /// How long a database may take to say how its tables hang together.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -621,15 +621,10 @@ impl Links {
         Some(larger)
     }
 
-    /// The database the tables of a request are in which asks for `asked` : a connection string of PostgreSQL can name another
-    /// one, and that one is it for every request.
+    /// The database the tables of a request are in which asks for `asked` : for one which asks for none, the one its connection
+    /// string names (PostgreSQL).
     pub(crate) fn database(&self, app: &App, am: &AmData, asked: &str) -> String {
         self.instance(app, am).server.database(asked).to_owned()
-    }
-
-    /// [`Self::database`] of an instance of an account, for whoever sends nothing to it : no driver is loaded for that.
-    pub(crate) fn database_of(&self, app: &App, common: &Common, instance: &Arc<Document>, asked: &str) -> String {
-        self.instances.of(app, common, instance).server.database(asked).to_owned()
     }
 
     /// The instances of the account which are on the server of the one of a request, this one first.

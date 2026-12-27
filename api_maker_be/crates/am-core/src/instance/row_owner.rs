@@ -288,6 +288,14 @@ async fn keys_of(app: &Arc<App>, am: &Common, step: &Step, values: &[Bson]) -> O
 }
 
 impl Scope {
+    /// The condition the rows of the person meet, for a pipeline of another table which reads them. A value of the person is a
+    /// text : one which reads as an id stands for the id and for the text.
+    pub(super) fn seen_rows(&self) -> Document {
+        let mut find = self.find.clone();
+        super::read::ids_as_both(&mut find);
+        find
+    }
+
     /// Always one which was read : [`scope`] gives no other.
     fn owner(&self) -> &RowOwner {
         match &*self.declared {

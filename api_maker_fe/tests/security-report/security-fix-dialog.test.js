@@ -51,7 +51,7 @@ function load(file) {
 }
 
 const { SecurityFixDialogC } = load(COMPONENT);
-const { ESecurityActionKind, ESecurityCategory, ESecuritySeverity } = load(path.join(ROOT, 'src/app/enums/shared/security/ESecurityReport'));
+const { ESecurityActionKind, ESecurityCategory, ESecuritySeverity, SECURITY_API_FAMILIES } = load(path.join(ROOT, 'src/app/enums/shared/security/ESecurityReport'));
 
 function dialog() {
     const previews = [];
@@ -283,6 +283,33 @@ test('the way a group is narrowed : a flag which can not be frozen is only turne
     assert.equal(component.params.mode, 'freeze');
     component.pickMode('off');
     assert.equal(component.params.mode, 'off');
+});
+
+test('a group narrowed without some APIs says which, and asks for just that', async () => {
+    const { component } = dialog();
+    const asked = [];
+    const without = ['SCHEMA_POST_AGGREGATE', 'GEN_POST_AGGREGATE'];
+    const freeze = { kind: ESecurityActionKind.NARROW_GROUP, label: 'Freeze to an allow-list without aggregate', params: { groupId: 'g1', flag: 'allInstanceApis', mode: 'freeze', without } };
+    component.show(FINDING, freeze, async (request) => { asked.push(request); return true; });
+    assert.equal(component.leftOut, 'Aggregate', 'one word for the API with a schema and the one without');
+    component.pickMode('off');
+    assert.equal(component.leftOut, 'Aggregate', 'also when the flag is only turned off');
+    component.pickMode('freeze');
+    await component.submit();
+    assert.equal(asked.length, 1);
+    const { groupId, flag, mode } = asked[0].params;
+    assert.deepEqual({ groupId, flag, mode, without: asked[0].params.without }, { groupId: 'g1', flag: 'allInstanceApis', mode: 'freeze', without });
+    // Many APIs are said in a few words, not one by one.
+    const generated = { ...freeze, params: { ...freeze.params, without: SECURITY_API_FAMILIES.QUERY_FIND.concat(SECURITY_API_FAMILIES.BODY_FIND, SECURITY_API_FAMILIES.STAMP_OWNER, SECURITY_API_FAMILIES.UNSCOPABLE).filter(id => id.startsWith('GEN_')) } };
+    component.show(FINDING, generated, async () => true);
+    assert.equal(component.leftOut, 'generated APIs');
+    component.show(FINDING, ACTIONS.narrow, async () => true);
+    assert.equal(component.leftOut, '', 'nothing is left out of any other');
+    const narrow = block(fs.readFileSync(TEMPLATE, 'utf8'), '<!-- NARROW_GROUP -->', '<!-- REVOKE_GRANT -->');
+    const said = [...narrow.matchAll(/leftOut \? '([^']+)' \+ leftOut/g)].map(match => match[1]);
+    assert.deepEqual(said, ['Explicit grants, without ', 'Explicit grants stay, without '], 'both ways say it');
+    // (A tile shows about 46 letters on one line.)
+    for (const words of said) assert.ok((words + 'generated APIs').length <= 46, words);
 });
 
 test('what the hook still needs is named, and only for the row scoping hook', () => {

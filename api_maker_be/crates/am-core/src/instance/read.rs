@@ -14,7 +14,7 @@ use mongodb::Collection;
 use mongodb::options::{CollectionOptions, ReadPreference, SelectionCriteria};
 
 use super::columns::{self, Sending};
-use super::convert::ids_dates_and_regexes;
+use super::convert::{conditions_inside, ids_dates_and_regexes};
 use super::fills::Fills;
 use super::hooks::{self, Part, Query};
 use super::join::{self, Joined};
@@ -184,8 +184,7 @@ pub async fn count(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData) ->
 
     let joined = prepare_find(app, request, am, &mut body, Part::Body).await?;
     let mut count = if joined == Joined::MatchesNothing {
-        // As the Node.js backend has it : a query which can match nothing counts an empty list.
-        Bson::Array(Vec::new())
+        Bson::Int32(0)
     } else {
         let started = now_millis();
         let count = count_of(app, am, body.get("find")).await;
@@ -359,12 +358,8 @@ pub async fn aggregate(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData
                 let mut deep_errors = std::mem::take(&mut am.deep_errors);
                 let joined = join::fill(app, am, &request.headers, &mut of_stage, &mut deep_errors).await;
                 am.deep_errors = deep_errors;
-                if joined? == Joined::MatchesNothing {
-                    return Err(Thrown::Errors(vec![doc! {
-                        "stack": format!("Error: {}", join::INVALID_QUERY), "message": join::INVALID_QUERY,
-                    }])
-                    .into());
-                }
+                // (A condition which can match nothing says so to MongoDB : the stages behind it can give rows all the same.)
+                joined?;
                 // The ids the rows of another table gave are texts : the column can hold them as ids, or as texts.
                 let mut find = of_stage.remove("find").unwrap_or(Bson::Undefined);
                 if let Bson::Document(find) = &mut find {
@@ -380,6 +375,7 @@ pub async fn aggregate(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData
                 stage.insert("$sort", sort);
             }
         }
+        conditions_inside(stage);
     }
     let mut pipeline: Vec<Document> = Vec::with_capacity(stages.len());
     for stage in stages {
@@ -527,7 +523,7 @@ pub(super) fn filter_by_id(am: &AmData, primary_key: &str, id: Bson, find: Optio
 }
 
 /// The texts of a condition which read as ids of MongoDB : the id and the text both match.
-fn ids_as_both(find: &mut Document) {
+pub(super) fn ids_as_both(find: &mut Document) {
     let both = |text: &str| schema::object_id(text).map(|id| [Bson::from(text), Bson::ObjectId(id)]);
     for (key, value) in find.iter_mut() {
         match value {
@@ -683,7 +679,7 @@ pub(crate) async fn count_of(app: &Arc<App>, am: &AmData, find: Option<&Bson>) -
 
 /// The rows of a query, and the number of rows it matches when it asks for it ([`total_of`]). A collection of
 /// documents is asked for both at the same time ([`counted_at_once`]) : the time of the query is the one of its rows.
-/// A query which can match nothing reads no row, and is counted all the same.
+/// A query which can match nothing reads no row and counts none.
 async fn rows_and_total(
     app: &Arc<App>,
     am: &mut AmData,
@@ -692,9 +688,8 @@ async fn rows_and_total(
     joined: Joined,
 ) -> Api<(Bson, Slot)> {
     if joined == Joined::MatchesNothing {
-        let rows = Bson::Array(Vec::new());
-        let total = total_of(app, am, query).await.map_err(|thrown| with_rows(thrown, &rows, &Slot::Absent))?;
-        return Ok((rows, total));
+        let is_counted = query.get("getTotalCount").is_some_and(is_truthy);
+        return Ok((Bson::Array(Vec::new()), if is_counted { Slot::Value(Bson::Int32(0)) } else { Slot::Absent }));
     }
     let to_count = counted_at_once(am, query);
     let shared: &AmData = am;
@@ -1014,6 +1009,14 @@ pub(super) async fn selection(app: &App, am: &AmData, query: &mut Document) -> O
     if query.get("select").is_none_or(is_empty) {
         return Ok(None);
     }
+    // Without a schema the conditions of a list which is matched are taken for what they look like, as the ones of `find`.
+    if am.schema.is_none()
+        && let Some(Bson::Document(selected)) = query.get_mut("select")
+    {
+        for (_, shaped) in selected.iter_mut().filter(|(_, shaped)| schema::shaping(shaped) == Some("$elemMatch")) {
+            ids_dates_and_regexes(shaped);
+        }
+    }
     let select = match deep::select_of(app, am, query, am.schema.as_deref(), None, None).await? {
         Bson::Document(projection) if !projection.is_empty() => Some(projection),
         _ => None,
@@ -1070,9 +1073,58 @@ fn to_f64(number: i64) -> f64 {
 /// How many rows match (`MongodbOps.count`).
 pub(super) async fn count_rows(collection: &Collection<Document>, mut find: Document) -> Outcome<Bson> {
     mongo::as_the_driver_sends(&mut find);
-    let count = collection.count_documents(find).await.map_err(mongo::exception)?;
+    let count = if is_for_a_query_alone(&find) {
+        let mut count = 0_u64;
+        let mut rows = collection.find(find).projection(doc! { "_id": 1 }).await.map_err(mongo::exception)?;
+        while rows.advance().await.map_err(mongo::exception)? {
+            count += 1;
+        }
+        count
+    } else {
+        collection.count_documents(find).await.map_err(mongo::exception)?
+    };
     #[expect(clippy::cast_precision_loss, reason = "a number of rows")]
     Ok(am_value::json5::number_value(count as f64))
+}
+
+/// Whether a condition holds an operator MongoDB takes in a query and in no stage of an aggregation, which a count and the
+/// different values of a column are asked with : `$where`, and the ones which order the rows by a place.
+fn is_for_a_query_alone(find: &Document) -> bool {
+    fn holds(value: &Bson) -> bool {
+        match value {
+            Bson::Document(parts) => is_for_a_query_alone(parts),
+            Bson::Array(items) => items.iter().any(holds),
+            _ => false,
+        }
+    }
+    find.iter().any(|(key, value)| match key.as_str() {
+        "$where" | "$near" | "$nearSphere" => true,
+        "$expr" | "$jsonSchema" | "$comment" | "$text" => false,
+        _ => holds(value),
+    })
+}
+
+/// A condition as a stage of an aggregation takes it : one which is for a query alone ([`is_for_a_query_alone`]) is asked first,
+/// and the rows it finds are named.
+///
+/// # Errors
+///
+/// What MongoDB answers, and more rows than can be named.
+async fn for_a_stage(collection: &Collection<Document>, find: Document) -> Outcome<Document> {
+    /// So many ids are named at most : a command of MongoDB has 16 MB of room.
+    const MOST: usize = 400_000;
+    if !is_for_a_query_alone(&find) {
+        return Ok(find);
+    }
+    let found = collection.find(find).projection(doc! { "_id": 1 }).limit(i64::try_from(MOST).unwrap_or(i64::MAX) + 1);
+    let rows = found.await.map_err(mongo::exception)?.try_collect::<Vec<Document>>().await.map_err(mongo::exception)?;
+    if rows.len() > MOST {
+        return Err(Thrown::bad_request(format!(
+            "$where, $near and $nearSphere find more than {MOST} rows here : ask for fewer of them, with a $maxDistance or one more condition."
+        )));
+    }
+    let ids: Vec<Bson> = rows.into_iter().filter_map(|mut row| row.remove("_id")).collect();
+    Ok(doc! { "_id": { "$in": ids } })
 }
 
 /// The different values of columns (`MongodbOps.distinct`) : one object per combination, sorted by the columns,
@@ -1105,9 +1157,10 @@ async fn distinct_rows(
     let mut find = find;
     mongo::as_the_driver_sends(&mut find);
     let collection = collection_of(app, am).await?;
-    let pipeline = vec![doc! { "$match": find }, doc! { "$group": { "_id": group } }, doc! { "$sort": sort }];
     let started = now_millis();
     let rows = async {
+        let find = for_a_stage(&collection, find).await?;
+        let pipeline = vec![doc! { "$match": find }, doc! { "$group": { "_id": group } }, doc! { "$sort": sort }];
         let cursor = collection.aggregate(pipeline).allow_disk_use(true).await.map_err(mongo::exception)?;
         cursor.try_collect::<Vec<Document>>().await.map_err(mongo::exception)
     }

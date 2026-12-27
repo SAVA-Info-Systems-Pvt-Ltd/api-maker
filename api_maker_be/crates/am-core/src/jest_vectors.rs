@@ -978,8 +978,10 @@ fn as_the_node_backend_wrote_them(findings: &mut Vec<Document>) {
     ];
     // The findings only this crate makes : a later hook which throws the scoping away, a public system API, a token
     // of Google or Azure taken for any application, a users table each person may write, the columns only the system
-    // should decide.
-    const ONLY_HERE: [&str; 6] = [
+    // should decide, a pipeline of the caller, a closed field the generated APIs give.
+    const ONLY_HERE: [&str; 8] = [
+        "GROUP_AGGREGATE_APIS",
+        "GROUP_CLOSED_FIELDS_OPEN",
         "ROW_SCOPE_UNDONE_BY_LATER_HOOK",
         "SYSTEM_API_PUBLIC",
         "SSO_AUDIENCE_NOT_CHECKED",
@@ -998,6 +1000,21 @@ fn as_the_node_backend_wrote_them(findings: &mut Vec<Document>) {
         if finding.get_str("type").ok() == Some("CUSTOM_API_PUBLIC") {
             finding.insert("remediation", "Keep public custom APIs few, small and explicit about what they return. Everything else should be TOKEN_ACCESS.");
             finding.insert("docsUrl", Bson::Undefined);
+            if let Ok(evidence) = finding.get_array_mut("evidence") {
+                evidence.truncate(1);
+            }
+        }
+        // Settings which are public open the pipelines of MongoDB too : what is said of them is said here only.
+        if finding.get_str("type").ok() == Some("INSTANCE_API_PUBLIC") {
+            for (part, from) in
+                [("description", " The aggregate API is open too."), ("remediation", " Write a custom API")]
+            {
+                let before =
+                    finding.get_str(part).unwrap_or_default().split(from).next().unwrap_or_default().to_owned();
+                finding.insert(part, before);
+            }
+            finding.insert("suggestedCode", Bson::Undefined);
+            finding.insert("suggestedCodeLanguage", Bson::Undefined);
             if let Ok(evidence) = finding.get_array_mut("evidence") {
                 evidence.truncate(1);
             }
@@ -1679,9 +1696,10 @@ pub(crate) mod changed {
     ];
 
     /// Every kind of finding there is.
-    const KINDS_OF_FINDINGS: [&str; 30] = [
+    const KINDS_OF_FINDINGS: [&str; 31] = [
         "API_USER_NO_GROUPS",
         "CUSTOM_API_PUBLIC",
+        "GROUP_AGGREGATE_APIS",
         "GROUP_ALL_FIELDS",
         "GROUP_ALL_INSTANCES",
         "GROUP_ALL_SYSTEM_APIS",

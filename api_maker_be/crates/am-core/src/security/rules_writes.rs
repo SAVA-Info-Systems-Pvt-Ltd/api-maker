@@ -130,7 +130,7 @@ fn closes(group: &Group, collection: &Collection, column: &str) -> bool {
 }
 
 /// Whether what a group lists of the columns of a table counts for nothing, because the group opens the table whole.
-fn opens_every_column(group: &Group, collection: &Collection) -> bool {
+pub(super) fn opens_every_column(group: &Group, collection: &Collection) -> bool {
     let lists = |list: &str, id: &str| group.granted(list).iter().any(|known| known == id);
     let database = format!("{}:{}", collection.instance_name, collection.database_name);
     let table = collection_id(&collection.instance_name, &collection.database_name, &collection.collection_name);

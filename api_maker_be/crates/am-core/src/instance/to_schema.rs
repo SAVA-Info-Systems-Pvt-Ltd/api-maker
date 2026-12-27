@@ -26,7 +26,7 @@ use am_value::json5::number_value;
 use am_value::moment;
 use bson::{Bson, Document, doc, oid::ObjectId};
 
-use super::convert::{like_of, regex_of};
+use super::convert::{add_pattern, like_of, options_in_one_place, regex_of};
 use super::flat::{are_operators, is_logical, is_operator};
 use super::path::values_at;
 use crate::consts::status;
@@ -230,7 +230,9 @@ impl Run<'_> {
                 continue;
             }
             if is_operator(&key) {
-                if key == "$elemMatch" {
+                if key == "$expr" {
+                    expression(properties, value);
+                } else if key == "$elemMatch" {
                     if let Some(Bson::Array(of_items)) = properties {
                         self.convert_keys(of_items.first(), value, previous_key, nested)?;
                     } else {
@@ -474,10 +476,16 @@ impl Run<'_> {
                             let regex = if key == "$like" { like_of(pattern) } else { regex_of(pattern) };
                             if let Some(regex) = regex {
                                 object.remove(&key);
-                                object.insert("$regex", regex);
+                                add_pattern(object, regex);
+                                options_in_one_place(object);
                             }
-                        } else if key == "$like" || text.starts_with('%') || text.ends_with('%') {
-                            // `%` at an end : the pattern of `LIKE` which `$regex` always took here.
+                        } else if key == "$regex"
+                            && !object.contains_key("$options")
+                            && !object.contains_key("$like")
+                            && (text.starts_with('%') || text.ends_with('%'))
+                        {
+                            // `%` at an end : the pattern of `LIKE` which `$regex` always took here. (With `$options`, or
+                            // beside a `$like`, the builder reads it as one itself.)
                             let pattern = text.clone();
                             object.remove(&key);
                             object.insert("$like", pattern);
@@ -551,10 +559,7 @@ impl Run<'_> {
                     }
                     *operand = Bson::Array(numbers);
                 }
-                Bson::String(text) => {
-                    if text.starts_with("~~") {
-                        return value;
-                    }
+                Bson::String(_) => {
                     let number = to_number(operand);
                     if number.is_nan() {
                         let shown = operand.clone();
@@ -722,6 +727,80 @@ impl Run<'_> {
             }
         }
         value
+    }
+}
+
+/// The values an expression (`$expr`) compares a column with, as the types the schema gives the column, in place : a date and
+/// an id are texts in JSON, and no database takes such a text for one beside a column. `{ $gt: ["$created", "2024-02-29"] }`
+/// compares dates, wherever in the expression it stands. What is no value of the type stays as it was written.
+fn expression(properties: Option<&Bson>, value: &mut Bson) {
+    /// The type of the column a side names (`"$created"`).
+    fn kind_of(properties: Option<&Bson>, side: &Bson) -> Option<String> {
+        let path = side.as_str()?.strip_prefix('$').filter(|path| !path.is_empty() && !path.starts_with('$'))?;
+        let node = properties?;
+        let found = values_at(node, path);
+        let property = at_positions(node, path).or_else(|| found.first().map(AsRef::as_ref))?;
+        let kind = match property {
+            Bson::Document(property) => property.get("__type")?.clone(),
+            // A list of values : what it is compared with is one of them, or a list of them.
+            Bson::Array(_) => kind_of_values(property)?,
+            other => other.clone(),
+        };
+        kind.as_str().map(str::to_owned)
+    }
+    fn typed(side: &mut Bson, kind: &str) {
+        match side {
+            // Another column, a variable of MongoDB.
+            Bson::String(text) if text.starts_with('$') => {}
+            Bson::Array(items) => items.iter_mut().for_each(|item| typed(item, kind)),
+            Bson::Document(object) => {
+                if let Some(literal) = object.get_mut("$literal") {
+                    let literal = std::mem::take(literal);
+                    // (A text which starts with `$` is a value here.)
+                    object.insert("$literal", value_as(&literal, kind).unwrap_or(literal));
+                }
+            }
+            other => {
+                if let Some(value) = value_as(other, kind) {
+                    *other = value;
+                }
+            }
+        }
+    }
+    fn value_as(value: &Bson, kind: &str) -> Option<Bson> {
+        match (kind, value) {
+            ("date", Bson::String(_)) => moment::parse_iso(value).map(date_of),
+            ("objectId", Bson::String(text)) => super::schema::object_id(text).map(Bson::ObjectId),
+            ("number", Bson::String(_)) => Some(to_number(value)).filter(|number| !number.is_nan()).map(number_value),
+            ("string", number) if as_number(number).is_some() => Some(Bson::String(lodash_to_string(number))),
+            _ => None,
+        }
+    }
+    match value {
+        Bson::Array(items) => items.iter_mut().for_each(|item| expression(properties, item)),
+        Bson::Document(object) => {
+            for (operator, operand) in object.iter_mut() {
+                if operator == "$literal" {
+                    continue;
+                }
+                let compares =
+                    matches!(operator.as_str(), "$eq" | "$ne" | "$gt" | "$gte" | "$lt" | "$lte" | "$cmp" | "$in");
+                if let Bson::Array(sides) = operand
+                    && let [left, right] = sides.as_mut_slice()
+                    && compares
+                {
+                    let (of_left, of_right) = (kind_of(properties, left), kind_of(properties, right));
+                    if let Some(kind) = of_right {
+                        typed(left, &kind);
+                    }
+                    if let Some(kind) = of_left {
+                        typed(right, &kind);
+                    }
+                }
+                expression(properties, operand);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1164,6 +1243,49 @@ mod tests {
     }
 
     #[test]
+    fn what_an_expression_compares_a_column_with_gets_the_type_of_the_column() {
+        let day = "2020-01-02T03:04:05.678Z";
+        for (expression, typed) in [
+            (bson!({ "$gt": ["$created", day] }), bson!({ "$gt": ["$created", super::tests::day()] })),
+            (bson!({ "$lte": [day, "$created"] }), bson!({ "$lte": [super::tests::day(), "$created"] })),
+            (bson!({ "$eq": ["$owner", ID] }), bson!({ "$eq": ["$owner", id()] })),
+            (bson!({ "$ne": ["$orders.placed", day] }), bson!({ "$ne": ["$orders.placed", super::tests::day()] })),
+            (bson!({ "$in": ["$owner", [ID, "x"]] }), bson!({ "$in": ["$owner", [id(), "x"]] })),
+            (bson!({ "$in": [ID, "$owner_ids"] }), bson!({ "$in": [id(), "$owner_ids"] })),
+            (bson!({ "$eq": ["$customer_id", "8"] }), bson!({ "$eq": ["$customer_id", 8] })),
+            (bson!({ "$eq": ["$first_name", 8] }), bson!({ "$eq": ["$first_name", "8"] })),
+            (
+                bson!({ "$gt": ["$created", { "$literal": day }] }),
+                bson!({ "$gt": ["$created", { "$literal": super::tests::day() }] }),
+            ),
+            // Wherever in the expression it stands.
+            (
+                bson!({ "$and": [{ "$not": [{ "$lt": ["$created", day] }] }, { "$cond": [{ "$eq": ["$owner", ID] }, true, false] }] }),
+                bson!({ "$and": [{ "$not": [{ "$lt": ["$created", super::tests::day()] }] }, { "$cond": [{ "$eq": ["$owner", id()] }, true, false] }] }),
+            ),
+        ] {
+            assert_eq!(converted(bson!({ "$expr": expression.clone() })), Ok(bson!({ "$expr": typed.clone() })));
+            // And wherever the expression stands.
+            assert_eq!(
+                converted(bson!({ "$or": [{ "$nor": [{ "$expr": expression }] }, { "customer_id": "7" }] })),
+                Ok(bson!({ "$or": [{ "$nor": [{ "$expr": typed }] }, { "customer_id": 7 }] }))
+            );
+        }
+        // No value of the type, two columns, a text which is said to be one of no column, and what compares nothing.
+        for same in [
+            bson!({ "$gt": ["$created", "soon"] }),
+            bson!({ "$gt": ["$created", "$orders.placed"] }),
+            bson!({ "$gt": ["$nowhere", day] }),
+            bson!({ "$gt": ["$$NOW", day] }),
+            bson!({ "$gt": [{ "$toDate": "$first_name" }, day] }),
+            bson!({ "$gte": ["$first_name", day] }),
+            bson!({ "$literal": { "$gt": ["$created", day] } }),
+        ] {
+            assert_eq!(converted(bson!({ "$expr": same.clone() })), Ok(bson!({ "$expr": same })));
+        }
+    }
+
+    #[test]
     fn the_operators_of_a_list_of_values_are_given_values_of_the_list() {
         assert_eq!(
             converted(bson!({
@@ -1341,6 +1463,26 @@ mod tests {
             converted_for(Family::Sql, find).expect("valid"),
             bson!({ "first_name": { "$like": "jo%" }, "address.city": { "$like": "%pur" } })
         );
+        // With `$options` beside it : one place for all of them in MongoDB, and the words as they are for the builder of SQL.
+        let find = bson!({ "first_name": { "$regex": "%jo", "$options": "im" } });
+        assert_eq!(converted(find.clone()).expect("valid"), bson!({ "first_name": { "$regex": regex("jo$", "ims") } }));
+        assert_eq!(converted_for(Family::Sql, find.clone()).expect("valid"), find);
+        // Both on one column : both are asked, in whatever order they come.
+        for find in [
+            bson!({ "first_name": { "$regex": "%jo", "$like": "j_%" } }),
+            bson!({ "first_name": { "$like": "j_%", "$regex": "%jo" } }),
+        ] {
+            assert_eq!(converted_for(Family::Sql, find.clone()).expect("valid"), find);
+            let Ok(Bson::Document(asked)) = converted(find) else { panic!("valid") };
+            let operators = asked.get_document("first_name").expect("operators");
+            let expression = operators.get("$regex").cloned().expect("one of them");
+            let other = operators.get_array("$all").expect("the other")[0].clone();
+            let mut patterns = [expression, other].map(|pattern| pattern.to_string());
+            patterns.sort();
+            let mut wanted = [regex("jo$", "is"), regex("^j.", "is")].map(|pattern| pattern.to_string());
+            wanted.sort();
+            assert_eq!(patterns, wanted);
+        }
         // What a regular expression reads as more than itself is a character of the pattern.
         assert_eq!(
             converted(bson!({ "first_name": { "$like": "%a.b(c)%" } })).expect("valid"),

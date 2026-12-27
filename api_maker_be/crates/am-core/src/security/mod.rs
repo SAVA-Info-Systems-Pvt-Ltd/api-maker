@@ -77,6 +77,18 @@ pub fn all_instance_api_ids() -> Vec<&'static str> {
     API_FAMILIES.iter().flat_map(|(_, ids)| ids.iter().copied()).collect()
 }
 
+/// The instance APIs only MongoDB has, by the ends of their ids : an SQL database answers them with an error.
+const OF_MONGODB_ONLY: [&str; 3] = ["_POST_AGGREGATE", "_PUT_REPLACE_BY_ID", "_ARRAY_OPERATIONS"];
+
+/// The ids of the instance APIs a table has, by the type of its instance : with a schema and without, 34 for MongoDB and 28 for
+/// an SQL database.
+#[must_use]
+pub fn instance_api_ids_of(instance_type: &str) -> Vec<&'static str> {
+    let is_there =
+        |api: &&str| instance_type == "MONGO_DB" || !OF_MONGODB_ONLY.iter().any(|ending| api.ends_with(ending));
+    all_instance_api_ids().into_iter().filter(is_there).collect()
+}
+
 /// Instance APIs which write or delete many rows in one call.
 pub const BULK_WRITE_API_IDS: [&str; 4] =
     ["SCHEMA_POST_QUERY_DELETE", "SCHEMA_UPDATE_MANY", "GEN_POST_QUERY_DELETE", "GEN_UPDATE_MANY"];
@@ -206,5 +218,8 @@ mod tests {
         assert_eq!(api_family("GEN_POST_COUNT"), Some("BODY_FIND"));
         assert_eq!(api_family("EXECUTE_PLAIN_QUERY"), None);
         assert_eq!(all_instance_api_ids().len(), 34);
+        assert_eq!((instance_api_ids_of("MONGO_DB").len(), instance_api_ids_of("MYSQL").len()), (34, 28));
+        assert!(instance_api_ids_of("POSTGRESQL").contains(&"GEN_GET_ALL"));
+        assert!(!instance_api_ids_of("POSTGRESQL").iter().any(|api| api.ends_with("AGGREGATE")));
     }
 }

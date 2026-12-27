@@ -2462,8 +2462,9 @@ pub async fn query_delete(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmD
     request.headers.insert(header::REQUEST_ID, am.common.request_id.clone());
     let answered = hooks::before_on_body(app, request, &mut am.common, &mut body).await?;
 
-    if body.get("find").is_none_or(is_empty) {
-        // Everything is not removed by leaving the query out.
+    if body.get("find").is_none_or(super::flat::is_for_every_row) {
+        // Everything is not removed by leaving the query out, nor by one which says nothing (`{ "$and": [{}] }`), or which
+        // says so among others (`{ "$or": [{}, { "a": 1 }] }`).
         let sent = if is_truthy(&request.body) { request.body.clone() } else { Bson::Document(Document::new()) };
         let message = message("AM_00049", &[]);
         return Err(Thrown::Errors(vec![

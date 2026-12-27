@@ -401,14 +401,14 @@
                                         <span class="dlg-tile__ico"><i class="fas fa-snowflake"></i></span>
                                         <span class="dlg-tile__text">
                                             <span class="dlg-tile__name">Freeze</span>
-                                            <span class="dlg-tile__sub">Today's reach becomes explicit grants</span>
+                                            <span class="dlg-tile__sub">{{ leftOut ? 'Explicit grants, without ' + leftOut : 'Today\'s reach becomes explicit grants' }}</span>
                                         </span>
                                     </button>
                                     <button type="button" class="dlg-tile" role="radio" data-mode="off" [class.is-on]="params.mode === 'off'" [attr.aria-checked]="params.mode === 'off'" (click)="pickMode('off')">
                                         <span class="dlg-tile__ico"><i class="fas fa-toggle-off"></i></span>
                                         <span class="dlg-tile__text">
                                             <span class="dlg-tile__name">Turn the flag off only</span>
-                                            <span class="dlg-tile__sub">The explicit grants stay as they are</span>
+                                            <span class="dlg-tile__sub">{{ leftOut ? 'Explicit grants stay, without ' + leftOut : 'The explicit grants stay as they are' }}</span>
                                         </span>
                                     </button>
                                 </div>

@@ -19,6 +19,8 @@ pub mod convert;
 pub mod deep;
 pub mod fill;
 pub mod fills;
+#[cfg(test)]
+mod find_live_tests;
 pub mod flat;
 pub mod hooks;
 pub mod join;
@@ -42,6 +44,10 @@ pub(crate) mod kept_sources_tests;
 mod kept_statements_tests;
 #[cfg(test)]
 mod kept_trips_tests;
+#[cfg(test)]
+mod mongo_operators_live_tests;
+#[cfg(test)]
+mod named_database_live_tests;
 mod nested;
 #[cfg(test)]
 mod open_transactions_tests;
@@ -54,6 +60,7 @@ pub(crate) mod row_owner;
 #[cfg(test)]
 pub(crate) mod row_owner_live_tests;
 pub mod schema;
+pub(crate) mod seen;
 pub mod shape;
 pub mod sql;
 pub(crate) mod statements;
@@ -808,7 +815,7 @@ fn run(app: &Arc<App>, mut request: ApiRequest, kind: InstanceApi, to: To) -> Bo
                 am.to_caller = to == To::Caller;
                 am.to_code = to == To::Code;
                 // A question about a column its groups hide from the caller is refused, before a hook adds its own.
-                let refused = if asked::may_be_hidden(&am) {
+                let refused = if asked::is_due(&request, &am, kind) {
                     asked::check(app, &mut request, &am, kind).await.err()
                 } else {
                     None

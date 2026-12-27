@@ -45,6 +45,10 @@
                             </div>
 
                             <div class="g-node-right">
+                                <!-- its caller sends the whole pipeline : the security report finds every group which opens it -->
+                                <span class="g-chip g-chip--warn" *ngIf="isDependentOnGroup && (dataItem.id === EAPIId.SCHEMA_POST_AGGREGATE || dataItem.id === EAPIId.GEN_POST_AGGREGATE)"
+                                      pTooltip="The caller sends the whole pipeline : what is computed, which tables are joined, how long the database works. Leave it off, take the few values a caller may choose in a custom API, and call g.sys.db.aggregate there. The security report finds every group which opens it."
+                                      tooltipPosition="left"><i class="fas fa-exclamation-triangle mr-1"></i>From custom APIs only</span>
                                 <!-- pre and post hook counts read as one pair, like every other grid -->
                                 <div *ngIf="!dataItem.level1" class="g-hooks">
                                     <span class="g-hooks-n cursor-pointer" [class.g-hooks-n--zero]="!dataItem.preHookCount"

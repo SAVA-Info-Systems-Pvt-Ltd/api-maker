@@ -169,7 +169,7 @@ pub(crate) struct Server {
     pub(super) kind: Option<Kind>,
     /// The addresses it answers at.
     addresses: BTreeSet<String>,
-    /// PostgreSQL : the database its connections are to, whatever a request names.
+    /// PostgreSQL : the database its connection string names, which a request works on that names none.
     database: Option<String>,
 }
 
@@ -187,7 +187,7 @@ impl Server {
 
     /// The database a request works on which asks for this one.
     pub(crate) fn database<'a>(&'a self, asked: &'a str) -> &'a str {
-        self.database.as_deref().unwrap_or(asked)
+        if asked.is_empty() { self.database.as_deref().unwrap_or(asked) } else { asked }
     }
 
     /// Whether a connection string names an address of it.
@@ -291,7 +291,8 @@ mod tests {
         };
         let first = of(user, &instance, Some(&secret));
         assert!(Arc::ptr_eq(&first, &of(user, &instance, Some(&secret))), "it is worked out once");
-        assert_eq!(first.server.database("asked"), "first");
+        // The one the connection string names is for who asks for none.
+        assert_eq!((first.server.database(""), first.server.database("asked")), ("first", "asked"));
         // One which was saved is another one, whether it says something else or not.
         let as_it_was = Arc::new(instance.as_ref().clone());
         for (what, other) in [
@@ -308,7 +309,7 @@ mod tests {
         // What follows from a document which is gone goes once there are many, and is never taken for the one of another.
         for at in 0..3 * MANY {
             let database = format!("db{at}");
-            assert_eq!(of(user, &shop(&database), None).server.database("asked"), database);
+            assert_eq!(of(user, &shop(&database), None).server.database(""), database);
             assert!(app.links.instances.len() <= MANY, "{at}");
         }
         // The ones in use stay, however many there are.
@@ -334,8 +335,10 @@ mod tests {
         assert!(Arc::ptr_eq(&own, &app.links.table(&app, &plain, "Main", "public.Orders")));
         // The key has the names as they are asked by, the counters the ones of the server.
         assert_eq!(own.key, format!("AM:temp:user:{}:instance-api:shop:Main:public.Orders", user.to_hex()));
-        assert_eq!((own.database.as_str(), &own.table), ("Real", &("real".to_owned(), "orders".to_owned())));
-        assert_eq!(own.counters.to_vec(), place_of(&plain).counters("Real", "public.Orders"));
+        assert_eq!((own.database.as_str(), &own.table), ("Main", &("main".to_owned(), "orders".to_owned())));
+        assert_eq!(own.counters.to_vec(), place_of(&plain).counters("Main", "public.Orders"));
+        // One which names no database is of the one the connection string names.
+        assert_eq!(app.links.table(&app, &plain, "", "Orders").table, ("real".to_owned(), "orders".to_owned()));
         for (database, name) in [("Main", "Orders"), ("Mainpublic", ".Orders"), ("other", "public.Orders")] {
             let other = app.links.table(&app, &plain, database, name);
             assert!(own.number != other.number && own.key != other.key, "{database} {name}");
@@ -384,6 +387,6 @@ mod tests {
         assert!(members.is_at("mongodb://c:3,b:2/shop") && !members.is_at("mongodb://c:3") && !members.is_at("?"));
         assert!(!members.is(&server(Kind::MongoDb, "mongodb://c:2")));
         let named = Server { database: Some("real".to_owned()), ..Server::default() };
-        assert_eq!((named.database("asked"), one.database("asked")), ("real", "asked"));
+        assert_eq!((named.database(""), named.database("asked"), one.database("")), ("real", "asked", ""));
     }
 }

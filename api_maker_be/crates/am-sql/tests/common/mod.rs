@@ -6,7 +6,7 @@
 
 #![expect(clippy::expect_used, clippy::panic, reason = "test helpers state what they expect")]
 
-use am_sql::{Built, Error, Result};
+use am_sql::{Built, Dialect, Error, Options, Result};
 use am_value::js::value::as_number;
 use bson::{Bson, Document};
 
@@ -61,21 +61,37 @@ fn values_of(values: &Bson) -> Vec<Bson> {
     }
 }
 
-/// Whether the conditions of a query (`$where`) say what this crate answers otherwise than json-sql-builder2
-/// 1.0.24, on purpose :
+/// Whether a query says what this crate answers otherwise than json-sql-builder2 1.0.24, on purpose. Its conditions (`$where`) :
 ///
 /// - an operator of MongoDB the builder of Node.js does not know (`$nor`, `$expr`, `$comment`, `$exists`,
 ///   `$regex` with `$options`, `$mod`, the operators of bits), or a regular expression in the place of a value ;
 /// - `null` which is compared : `= NULL` is true of no row, `IS NULL` is what is meant ;
 /// - a list without values, or with `null` among them : `IN ()` is no SQL ;
-/// - `$not` before anything but `IN`, `LIKE` and `BETWEEN` alone : `NOT > ?` is no SQL, `NOT (a > ?)` is.
-pub(crate) fn beyond(query: &Document) -> bool {
-    query.get("$where").is_some_and(goes_beyond)
+/// - `$not` before anything but `IN`, `LIKE` and `BETWEEN` alone : `NOT > ?` is no SQL, `NOT (a > ?)` is ;
+/// - an object without operators, and a list without conditions among others : the column is left alone, and `()` is no SQL ;
+/// - an object or a list where one value stands : it is refused in words ;
+/// - a character of a text which `LIKE` reads as more than itself.
+///
+/// And everywhere in it, when a text stands for no more than itself : `~~column`, and the names `@variable` and `ALL`.
+pub(crate) fn beyond(dialect: Dialect, query: &Document, options: Options) -> bool {
+    query.get("$where").is_some_and(|conditions| goes_beyond(dialect, conditions))
+        || (!options.allow_inline_sql && stands_for_more(&Bson::Document(query.clone())))
 }
 
-fn goes_beyond(value: &Bson) -> bool {
+fn stands_for_more(value: &Bson) -> bool {
     match value {
-        Bson::Array(items) => items.iter().any(goes_beyond),
+        Bson::String(text) => text.starts_with("~~") || text.starts_with('@') || text == "ALL",
+        Bson::Array(items) => items.iter().any(stands_for_more),
+        Bson::Document(object) => {
+            object.iter().any(|(key, value)| key.starts_with('@') || key == "ALL" || stands_for_more(value))
+        }
+        _ => false,
+    }
+}
+
+fn goes_beyond(dialect: Dialect, value: &Bson) -> bool {
+    match value {
+        Bson::Array(items) => items.iter().any(|item| goes_beyond(dialect, item)),
         Bson::Document(object) => object.iter().any(|(key, value)| {
             let column = !key.starts_with('$') && key != "__";
             match (key.as_str(), value) {
@@ -87,9 +103,42 @@ fn goes_beyond(value: &Bson) -> bool {
                 | ("$eq" | "$ne", Bson::Null)
                 | ("$not", Bson::RegularExpression(_)) => true,
                 (_, Bson::Null | Bson::RegularExpression(_)) if column => true,
-                ("$in" | "$nin", Bson::Array(list)) if list.is_empty() || list.contains(&Bson::Null) => true,
+                // Nothing is asked : a value which is not there, an object without operators, a list without values.
+                (_, Bson::Undefined) | ("$in" | "$nin" | "$not" | "$", Bson::Null) => true,
+                (_, Bson::Document(nothing)) if nothing.is_empty() => true,
+                (_, Bson::Array(nothing)) if nothing.is_empty() => true,
+                ("$and" | "$or", Bson::Array(list))
+                    if list.iter().any(|item| *item == Bson::Document(Document::new())) =>
+                {
+                    true
+                }
+                (_, Bson::Document(operators))
+                    if column && (operators.contains_key("$and") || operators.contains_key("$or")) =>
+                {
+                    true
+                }
+                ("$in" | "$nin", Bson::Array(list))
+                    if list.contains(&Bson::Null) || list.contains(&Bson::Undefined) =>
+                {
+                    true
+                }
                 ("$not", Bson::Document(negated)) if !is_one_word_of_sql(negated) => true,
-                _ => goes_beyond(value),
+                ("$eq" | "$ne" | "$gt" | "$gte" | "$lt" | "$lte" | "$in" | "$nin", Bson::Document(_))
+                | ("$and" | "$or", Bson::Document(_) | Bson::Boolean(_) | Bson::String(_) | Bson::DateTime(_))
+                | ("$not", Bson::Array(_)) => true,
+                (_, Bson::String(text)) if text.is_empty() && dialect.empty_text_is_null => true,
+                ("$in" | "$nin", Bson::Array(list))
+                    if dialect.empty_text_is_null && list.contains(&Bson::String(String::new())) =>
+                {
+                    true
+                }
+                ("$like", Bson::String(text)) if text.contains(['\\', '[']) => true,
+                ("$contains" | "$startsWith" | "$endsWith", Bson::String(text))
+                    if text.contains(['%', '_', '\\', '[']) =>
+                {
+                    true
+                }
+                _ => goes_beyond(dialect, value),
             }
         }),
         _ => false,
@@ -152,7 +201,11 @@ impl Tally {
             (None, Err(Error::Message(text) | Error::TypeError(text))) => {
                 self.failures.push(format!("{label}\n  expected a statement\n  got the error {text}"));
             }
-            (Some(error), Err(Error::Unsupported)) => {
+            (None, Err(Error::Refused(text))) => {
+                self.failures.push(format!("{label}\n  expected a statement\n  refused : {text}"));
+            }
+            // (Refused in other words than the real builder has.)
+            (Some(error), Err(Error::Unsupported | Error::Refused(_))) => {
                 self.refused += 1;
                 self.refused_silently.push((label.to_owned(), error.to_owned()));
             }

@@ -51,6 +51,39 @@ pub fn is_logical(key: &str) -> bool {
     key == "$and" || key == "$or" || key == "$nor"
 }
 
+/// Whether a query says nothing about the rows, so that it is one for every row : it is empty, or holds a note (`$comment`)
+/// and lists of queries which say nothing (`{ "$and": [{}] }`). `$or` of no query is not one of them : it matches no row.
+#[must_use]
+pub fn says_nothing(find: &Bson) -> bool {
+    let Bson::Document(find) = find else { return am_value::js::value::is_empty(find) };
+    find.iter().all(|(key, value)| match (key.as_str(), value) {
+        ("$comment", _) | (_, Bson::Undefined) => true,
+        ("$and" | "$or" | "$nor", Bson::Null) => true,
+        ("$or", Bson::Array(none)) if none.is_empty() => false,
+        ("$and" | "$or" | "$nor", Bson::Array(queries)) => {
+            queries.iter().all(|one| matches!(one, Bson::Document(_)) && says_nothing(one))
+        }
+        _ => false,
+    })
+}
+
+/// Whether a query finds every row though its words may not tell : it says nothing ([`says_nothing`]), or it is an `$or` with a
+/// query which does (`{ "$or": [{}, { "a": 1 }] }`). MongoDB takes the empty one for every row ; an SQL database is not asked
+/// it. Who removes rows by such a query did not mean to empty the table.
+#[must_use]
+pub fn is_for_every_row(find: &Bson) -> bool {
+    let Bson::Document(parts) = find else { return says_nothing(find) };
+    parts.iter().all(|(key, value)| match (key.as_str(), value) {
+        ("$or", Bson::Array(queries)) => {
+            queries.iter().any(|one| matches!(one, Bson::Document(_)) && is_for_every_row(one))
+        }
+        ("$and", Bson::Array(queries)) => {
+            queries.iter().all(|one| matches!(one, Bson::Document(_)) && is_for_every_row(one))
+        }
+        _ => says_nothing(&Bson::Document(Document::from_iter([(key.clone(), value.clone())]))),
+    })
+}
+
 /// The operators which are asked of the row as a whole, with what is no query of columns : it is handed on as
 /// it is.
 fn is_whole(key: &str) -> bool {
@@ -99,7 +132,9 @@ fn process(flat: &mut Document, query: &mut Bson, prefix: &mut Vec<String>, stri
     for key in keys_of(query) {
         let operator = is_operator(&key);
         let Some(value) = value_mut(query, &key) else { continue };
-        if operator && is_whole(&key) {
+        // An operator of the row as a whole (`$sampleRate`, or one nobody knows) belongs to no column.
+        let of_the_row = prefix.is_empty() && depth == 0 && !matches!(value, Bson::Array(_) | Bson::Document(_));
+        if operator && (is_whole(&key) || of_the_row) {
             flat.insert(path_of(prefix, &key), value.clone());
             continue;
         }
@@ -194,6 +229,55 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn an_empty_query_in_an_or_makes_it_one_for_every_row() {
+        for every in [
+            bson!({}),
+            Bson::Undefined,
+            bson!({ "$or": [{}, { "a": 1 }] }),
+            bson!({ "$or": [{ "a": 1 }, { "$and": [] }] }),
+            bson!({ "$and": [{ "$or": [{ "a": 1 }, {}] }, {}], "$comment": "a note" }),
+        ] {
+            assert!(is_for_every_row(&every), "{every}");
+        }
+        for some in [
+            bson!({ "$or": [] }),
+            bson!({ "$or": [{ "a": 1 }, { "b": 2 }] }),
+            bson!({ "b": 2, "$or": [{}, { "a": 1 }] }),
+            bson!({ "$and": [{ "$or": [{}, { "a": 1 }] }, { "b": 2 }] }),
+        ] {
+            assert!(!is_for_every_row(&some), "{some}");
+        }
+        // For an SQL database the empty one says nothing : the others are what is asked.
+        assert!(!says_nothing(&bson!({ "$or": [{}, { "a": 1 }] })));
+    }
+
+    #[test]
+    fn a_query_of_empty_queries_is_one_for_every_row() {
+        for nothing in [
+            bson!({}),
+            Bson::Undefined,
+            Bson::Null,
+            bson!({ "$comment": "a note" }),
+            bson!({ "$and": [] }),
+            bson!({ "$nor": [], "$or": null }),
+            bson!({ "$and": [{}, { "$or": [{}] }] }),
+        ] {
+            assert!(says_nothing(&nothing), "{nothing}");
+        }
+        // `$or` of none matches no row, and everything else says something.
+        for something in [
+            bson!({ "$or": [] }),
+            bson!({ "$and": [{ "$or": [] }] }),
+            bson!({ "a": null }),
+            bson!({ "$and": [{}, { "a": 1 }] }),
+            bson!({ "$expr": { "$gt": ["$a", "$b"] } }),
+            bson!({ "$or": ["1=1"] }),
+        ] {
+            assert!(!says_nothing(&something), "{something}");
+        }
+    }
+
     fn flat(mut query: Bson) -> Bson {
         Bson::Document(flatten(&mut query, true).expect("a valid query"))
     }
@@ -228,8 +312,10 @@ mod tests {
     #[test]
     fn an_operator_next_to_columns_stands_for_the_whole_object() {
         assert_eq!(flat(bson!({ "a": { "$gt": 5, "b": 1 } })), bson!({ "a": { "$gt": 5, "b": 1 }, "a.b": 1 }));
-        // As the Node.js backend has it, for an operator MongoDB does not have.
-        assert_eq!(flat(bson!({ "$unknown": "x", "a": 1 })), bson!({ "": { "$unknown": "x", "a": 1 }, "a": 1 }));
+        // One of the row as a whole belongs to no column : the database says what it does not know.
+        for operator in ["$sampleRate", "$alwaysFalse", "$unknown"] {
+            assert_eq!(flat(bson!({ operator: 1, "a": { "b": 1 } })), bson!({ operator: 1, "a.b": 1 }));
+        }
     }
 
     #[test]

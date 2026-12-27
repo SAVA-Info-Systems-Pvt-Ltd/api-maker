@@ -190,6 +190,17 @@ pub struct Scanned {
     pub caller_check: CallerCheck,
 }
 
+/// What of a call of the database the caller writes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Written {
+    /// All of it.
+    Query,
+    /// Its filter.
+    Filter,
+    /// Stages of its pipeline.
+    Stages,
+}
+
 /// The kinds of findings of the code, for the report and the page.
 pub const RULES: [&str; 21] = [
     "CODE_HARDCODED_SECRET",
@@ -1287,11 +1298,12 @@ impl Scanning<'_> {
         })
     }
 
-    /// The filter of a call of `g.sys.db` written by the caller : `find: g.req.body.find`, `g.sys.db.query(g.req.body)`.
+    /// The filter of a call of `g.sys.db` written by the caller : `find: g.req.body.find`, `g.sys.db.query(g.req.body)`,
+    /// and the pipeline of an aggregate, or a stage of it.
     fn caller_filters(&mut self) {
         let root = self.root().to_owned();
         let mut found = Vec::new();
-        for (call, _) in self.calls_of_db() {
+        for (call, method) in self.calls_of_db() {
             let range = self.call_with_builders(call);
             // The whole query from the request.
             let whole = call.args.first().is_some_and(|first| {
@@ -1306,16 +1318,28 @@ impl Scanning<'_> {
                         && chain.tokens.end >= first.end
                 })
             });
+            // Stages of the caller read any table : the person the code puts into a stage of its own does not hold them.
+            if method == "aggregate" && (whole || self.caller_writes_stages(&range)) {
+                found.push((call.clone(), Written::Stages));
+                continue;
+            }
             // `find: g.req.body.find`, `queryParams: g.req.query` : the filter (or all of the query) as the caller wrote it.
             let filter = ["find", "queryparams"]
                 .iter()
-                .find_map(|key| self.value_of_key(&range, key).filter(|value| self.is_request_value(value)));
+                .filter_map(|key| self.value_of_key(&range, key))
+                .chain(self.matched_in(&range))
+                .any(|value| self.is_request_value(&value));
             // What the code put the person into is no filter of the caller alone : `g.req.query.find.owner_id = me`.
-            if (whole || filter.is_some()) && !self.is_about_the_person(&range) {
-                found.push((call.clone(), whole));
+            if (whole || filter) && !self.is_about_the_person(&range) {
+                found.push((call.clone(), if whole { Written::Query } else { Written::Filter }));
             }
         }
-        for (call, whole) in found {
+        for (call, written) in found {
+            if written == Written::Stages {
+                self.caller_writes_a_pipeline(&call);
+                continue;
+            }
+            let whole = written == Written::Query;
             let severity = self.worse_when_public("HIGH");
             let issue = self.found(
                 "CODE_CALLER_CONTROLS_FILTER",
@@ -1328,6 +1352,50 @@ impl Scanning<'_> {
             );
             issue.attack = Some("curl -X POST \"$BASE/api/custom-api/$ADMIN/<path>\" -H \"x-am-authorization: $APP_TOKEN\" -H \"content-type: application/json\" -d '{\"find\": {}}'".to_owned());
         }
+    }
+
+    /// The pipeline of an aggregate of `g.sys.db` comes from the caller.
+    fn caller_writes_a_pipeline(&mut self, call: &Call) {
+        let severity = self.worse_when_public("CRITICAL");
+        let issue = self.found(
+            "CODE_CALLER_CONTROLS_FILTER",
+            severity,
+            call.tokens.start,
+            call.tokens.end,
+            "The caller writes the pipeline of the database".to_owned(),
+            "Stages of this aggregate come from the request as they are, and code reaches every table and every row : with $lookup, $unionWith and $graphLookup the caller reads any table of the database, and with $merge and $out it changes and replaces them.".to_owned(),
+            "Write every stage in the code. Take only the values a caller may choose from the request (a status, a range of dates), check that each is a text, a number or a date, and put it where the pipeline compares with it.".to_owned(),
+        );
+        issue.attack = Some("# the rows of a table the code never names :\ncurl -X POST \"$BASE/api/custom-api/$ADMIN/<path>\" -H \"x-am-authorization: $APP_TOKEN\" -H \"content-type: application/json\" -d '{\"pipeline\": [{\"$limit\": 1}, {\"$unionWith\": \"users\"}]}'".to_owned());
+    }
+
+    /// Whether the caller writes stages of the pipeline of a call : all of them (`aggregateQuery: g.req.body.stages`), or some
+    /// (`[{ $match: … }, ...g.req.body.stages]`).
+    fn caller_writes_stages(&self, range: &Range<usize>) -> bool {
+        let tokens = &self.source.tokens;
+        let Some(value) = self.value_of_key(range, "aggregatequery") else { return false };
+        if self.is_request_value(&value) {
+            return true;
+        }
+        value.into_iter().find(|at| tokens[*at].is("[")).is_some_and(|open| {
+            self.source.arguments(open).into_iter().any(|stage| {
+                let is_spread = tokens[stage.start].is("...");
+                self.is_request_value(&(stage.start + usize::from(is_spread)..stage.end))
+            })
+        })
+    }
+
+    /// What the stages `$match` of a pipeline compare with : `$match: …`, `'$match': …`.
+    fn matched_in(&self, range: &Range<usize>) -> Vec<Range<usize>> {
+        let tokens = &self.source.tokens;
+        let is_match = |token: &Token| {
+            (token.kind == Kind::Ident && token.text == "$match") || (token.is_literal() && token.value == "$match")
+        };
+        range
+            .clone()
+            .filter(|at| is_match(&tokens[*at]) && self.source.at(at + 1).is_some_and(|next| next.is(":")))
+            .map(|at| self.source.value_after(at + 1))
+            .collect()
     }
 
     /// The value of a key of a call : `find: …`, `find=…`, `Find = …`, `Find: …`, `.find(…)`, `"find" => …`.

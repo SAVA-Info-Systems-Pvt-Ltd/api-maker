@@ -56,8 +56,8 @@ fn check(text: &str) {
         let options = Options { allow_inline_sql: vector[1] != Bson::Boolean(true) };
         let Bson::Document(query) = decode(&vector[2]) else { panic!("a query") };
         let expected: &Document = vector[3].as_document().expect("a result");
-        let beyond = beyond(&query);
-        tally.compare(&format!("{dialect:?} {}", vector[2]), expected, select(dialect, &query, options), beyond);
+        let beyond = beyond(dialect, &query, options);
+        tally.compare(&format!("{} {}", dialect.name, vector[2]), expected, select(dialect, &query, options), beyond);
     }
     assert!(checked > 0, "no vector of a known dialect");
     tally.check(checked);

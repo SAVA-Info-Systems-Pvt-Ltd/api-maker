@@ -9,7 +9,9 @@ set -uo pipefail
 source "$(dirname "$0")/env.sh"
 
 MONGO=am_test_all_mongo REDIS=am_test_all_redis MYSQL=am_test_all_mysql MARIA=am_test_all_maria PG=am_test_all_pg
-ALL="$MONGO $REDIS $MYSQL $MARIA $PG"
+# (One which asks who signs in : what a login may not do says the database.)
+MONGO_LOGINS=am_test_all_mongo_logins
+ALL="$MONGO $MONGO_LOGINS $REDIS $MYSQL $MARIA $PG"
 
 running() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = "true" ]; }
 
@@ -43,6 +45,8 @@ wait_for() {
 up() {
     local failed=0
     start "$MONGO" -p 127.0.0.1:27197:27197 mongo:8.0 --replSet rs0 --port 27197 --bind_ip_all
+    start "$MONGO_LOGINS" -e MONGO_INITDB_ROOT_USERNAME=root -e MONGO_INITDB_ROOT_PASSWORD=scratch \
+        -p 127.0.0.1:27198:27017 mongo:8.0
     start "$REDIS" -p 127.0.0.1:6497:6379 redis:7.0.9-alpine
     start "$MYSQL" -e MYSQL_ROOT_PASSWORD=scratch -p 127.0.0.1:33417:3306 mysql:9.4
     start "$MARIA" -e MARIADB_ROOT_PASSWORD=scratch -p 127.0.0.1:33418:3306 mariadb:12.1
@@ -53,6 +57,8 @@ up() {
         "try { rs.status() } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27197' }] }) }" >/dev/null
     wait_for 'its replica set' 60 docker exec "$MONGO" mongosh --quiet --port 27197 --eval \
         'if (!db.hello().isWritablePrimary) quit(1)' || failed=1
+    wait_for 'MongoDB with logins' 60 docker exec "$MONGO_LOGINS" mongosh --quiet -u root -p scratch \
+        --eval 'db.runCommand({ ping: 1 })' || failed=1
     wait_for Redis 30 docker exec "$REDIS" redis-cli ping || failed=1
     wait_for MySQL 120 docker exec "$MYSQL" mysql -uroot -pscratch -e 'select 1' || failed=1
     wait_for MariaDB 120 docker exec "$MARIA" mariadb -uroot -pscratch -e 'select 1' || failed=1

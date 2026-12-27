@@ -138,7 +138,7 @@ export function describeSecurityGrant(value: string): { label: string; method: s
     };
 }
 
-/** One name on the page : the schema API and its gen twin (schema-less MongoDB) share it. */
+/** One name on the page : the schema API and its gen twin (which follows no schema) share it. */
 export interface ISecurityApiChip {
     key: string;
     label: string;

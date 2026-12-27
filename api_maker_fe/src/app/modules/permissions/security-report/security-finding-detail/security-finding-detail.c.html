@@ -82,7 +82,7 @@
                             </span>
                         </div>
                     </div>
-                    <div class="fd-apis-foot" *ngIf="p.hasTwins">A name stands for the schema API and its gen twin (the schema-less MongoDB API) when both are reachable.</div>
+                    <div class="fd-apis-foot" *ngIf="p.hasTwins">A name stands for the schema API and its gen twin (<code>/api/gen</code>, which follows no schema) when both are reachable.</div>
                 </div>
             </div>
 
@@ -147,7 +147,7 @@
                 <div class="fd-remedy"><i class="fas fa-lightbulb"></i><div>{{ finding.remediation }}</div></div>
                 <ng-container *ngIf="finding.suggestedCode">
                     <div class="fd-code-head">
-                        <i class="fas fa-file-code"></i> Suggested code <span class="lang">{{ codeLanguage() }}</span><span class="ro">read only{{ fixActions().length ? ', the fix below installs it' : '' }}</span>
+                        <i class="fas fa-file-code"></i> Suggested code <span class="lang">{{ codeLanguage() }}</span><span class="ro">read only{{ isInstalledByAFix() ? ', the fix below installs it' : '' }}</span>
                         <span class="copy" (click)="copy(finding.suggestedCode, 'Code')"><i class="far fa-copy"></i> Copy</span>
                     </div>
                     <div class="fd-editor">

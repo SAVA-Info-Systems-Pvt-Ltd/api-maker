@@ -781,15 +781,39 @@ fn instance_info(instance: &Document) -> Document {
     doc! { "_id": to_text(&lean(instance.get("_id").unwrap_or(&Bson::Null))), "name": given(instance, "name"), "type": given(instance, "type"), "reachable": false, "databases": [] }
 }
 
+/// The databases of an instance which do not tell their tables, and what their server says of each. As a warning : how many
+/// they are, the first names, and why.
+fn not_told(instance: &str, closed: &[(String, String)]) -> Option<String> {
+    /// How many are named.
+    const NAMED: usize = 5;
+    let (_, why) = closed.first()?;
+    let why = why.trim_end_matches('.');
+    let names: Vec<String> = closed.iter().take(NAMED).map(|(name, _)| format!("\"{name}\"")).collect();
+    let names = names.join(", ");
+    Some(match closed.len() {
+        1 => format!(
+            "Database {names} of instance \"{instance}\" could not be listed : {why}. Only its collections already known were scanned."
+        ),
+        count => {
+            let more = if count > NAMED { format!(" and {} more", count - NAMED) } else { String::new() };
+            format!(
+                "{count} databases of instance \"{instance}\" could not be listed : {names}{more}. The first one : {why}. Only their collections already known were scanned."
+            )
+        }
+    })
+}
+
 /// The databases a live instance holds, and their tables as collections without a schema, kept where no schema
-/// describes them. The databases are told as far as they were listed, also when the listing fails after them.
+/// describes them. The databases are told as far as they were listed, also when the listing fails after them. One which does
+/// not tell its tables (its login may not open it, it is offline, or gone since) is put into `closed` with what its server
+/// says ([`not_told`]), and the others are listed all the same.
 async fn list_live(
     app: &Arc<App>,
     am: &crate::request::Common,
     instances: &[Document],
     instance: &Arc<Document>,
     own_databases: &[Option<String>; 2],
-    databases: &mut Vec<String>,
+    (databases, closed): (&mut Vec<String>, &mut Vec<(String, String)>),
     collections: &mut Vec<Found>,
 ) -> Outcome<()> {
     let name = text(instance, "name");
@@ -808,7 +832,14 @@ async fn list_live(
             databases.push(database.clone());
         }
         let of_database = request_of_database(am, instance, &engine, &database);
-        for table in engine.catalog().tables(app, &of_database, &database).await? {
+        let tables = match engine.catalog().tables(app, &of_database, &database).await {
+            Ok(tables) => tables,
+            Err(thrown) => {
+                closed.push((database, message_of(&thrown)));
+                continue;
+            }
+        };
+        for table in tables {
             if table.is_empty() {
                 continue;
             }
@@ -832,7 +863,8 @@ async fn list_live(
 
 /// The instances of the account as the snapshot has them. When the live databases are asked for (`live`), each
 /// server is listed ([`list_live`]) within [`LIVE_CATALOG_TIMEOUT`] : what it holds is added to the collections,
-/// and a server which does not answer is told in the warnings.
+/// and a server which does not answer is told in the warnings, as a database which does not. The second part of the answer is
+/// those databases, each with the name of its instance.
 async fn instance_infos(
     app: &Arc<App>,
     am: &crate::request::Common,
@@ -840,16 +872,18 @@ async fn instance_infos(
     live: bool,
     collections: &mut Vec<Found>,
     warnings: &mut Vec<String>,
-) -> Vec<Document> {
+) -> (Vec<Document>, crate::FastSet<(String, String)>) {
     let own_databases = own_databases(app).await;
     let mut infos: Vec<Document> = Vec::new();
+    let mut all_closed = crate::FastSet::default();
     for instance in instances {
         let mut info = instance_info(instance);
         if live {
             let name = text(instance, "name");
             let instance = Arc::new(instance.clone());
-            let mut databases: Vec<String> = Vec::new();
-            let listing = list_live(app, am, instances, &instance, &own_databases, &mut databases, collections);
+            let (mut databases, mut closed): (Vec<String>, Vec<(String, String)>) = Default::default();
+            let found = (&mut databases, &mut closed);
+            let listing = list_live(app, am, instances, &instance, &own_databases, found, collections);
             let listed = tokio::time::timeout(LIVE_CATALOG_TIMEOUT, listing).await;
             info.insert(
                 "databases",
@@ -868,20 +902,23 @@ async fn instance_infos(
                     LIVE_CATALOG_TIMEOUT.as_secs()
                 )),
             }
+            warnings.extend(not_told(&name, &closed));
+            all_closed.extend(closed.into_iter().map(|(database, _)| (name.clone(), database)));
         }
         infos.push(info);
     }
-    infos
+    (infos, all_closed)
 }
 
 /// What the live databases say of their tables ([`live_catalog`]), put into the collections : the databases the groups
 /// reach, of the servers which answered, each server within [`LIVE_CATALOG_TIMEOUT`]. A database which does not tell is
-/// told in the warnings, and its tables stay as they are known.
+/// told in the warnings, and its tables stay as they are known. One which did not tell its tables before (`closed`) is not
+/// asked again.
 async fn read_catalogs(
     app: &Arc<App>,
     am: &crate::request::Common,
     (instances, groups): (&[Document], &[Document]),
-    infos: &[Document],
+    (infos, closed): (&[Document], &crate::FastSet<(String, String)>),
     collections: &mut [Found],
     warnings: &mut Vec<String>,
 ) {
@@ -900,7 +937,10 @@ async fn read_catalogs(
                 .find(|info| text(info, "name") == name)
                 .and_then(|info| info.get_array("databases").ok())
                 .map(|names| {
-                    names.iter().map(to_text).filter(|of| live_catalog::is_reached(groups, &name, of)).collect()
+                    let is_asked = |of: &String| {
+                        live_catalog::is_reached(groups, &name, of) && !closed.contains(&(name.clone(), of.clone()))
+                    };
+                    names.iter().map(to_text).filter(is_asked).collect()
                 })
                 .unwrap_or_default();
             let count = databases.len();
@@ -1846,10 +1886,11 @@ pub async fn snapshot(
     let mut collections = collections_of_schemas(&read.schemas, &read.instances);
     let live = settings.get("includeLiveCatalog").is_some_and(is_truthy);
     let am = crate::instance::context::of_account(app, Arc::clone(user)).await?;
-    let mut instance_infos = instance_infos(app, &am, &read.instances, live, &mut collections, warnings).await;
+    let (mut instance_infos, closed) =
+        instance_infos(app, &am, &read.instances, live, &mut collections, warnings).await;
     if live {
         let of_account = (read.instances.as_slice(), read.groups.as_slice());
-        read_catalogs(app, &am, of_account, &instance_infos, &mut collections, warnings).await;
+        read_catalogs(app, &am, of_account, (&instance_infos, &closed), &mut collections, warnings).await;
     }
     tie_to_instances(&mut instance_infos, &mut collections);
 
@@ -3008,6 +3049,28 @@ mod tests {
         assert!(super::snapshot(&app, &Arc::new(doc! {}), &doc! {}, &mut warnings).await.is_err());
         let _ = live.drop().await;
         crate::testing::drop_database(&app).await;
+    }
+
+    #[test]
+    fn databases_which_do_not_tell_their_tables_are_told_in_one_warning() {
+        let closed = |count: usize| -> Vec<(String, String)> {
+            (1..=count).map(|at| (format!("db{at}"), format!("permission denied for database \"db{at}\"."))).collect()
+        };
+        assert_eq!(super::not_told("pg", &[]), None);
+        assert_eq!(
+            super::not_told("pg", &closed(1)).as_deref(),
+            Some(
+                "Database \"db1\" of instance \"pg\" could not be listed : permission denied for database \"db1\". Only its collections already known were scanned."
+            )
+        );
+        assert_eq!(
+            super::not_told("pg", &closed(2)).as_deref(),
+            Some(
+                "2 databases of instance \"pg\" could not be listed : \"db1\", \"db2\". The first one : permission denied for database \"db1\". Only their collections already known were scanned."
+            )
+        );
+        let many = super::not_told("pg", &closed(40)).unwrap_or_default();
+        assert!(many.contains("\"db5\" and 35 more. The first one : ") && !many.contains("\"db6\""), "{many}");
     }
 
     /// The schemas of an account as the panel keeps them, with relations and virtual fields, scanned : what `deep` and

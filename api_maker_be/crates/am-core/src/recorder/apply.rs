@@ -635,7 +635,7 @@ async fn make_database(
             if renamed && kind == Kind::PostgreSql {
                 engine.retire();
             }
-            let at = crate::sites::instances::designer::outside(kind, &was);
+            let at = crate::sites::instances::designer::goes_outside(app, &am, kind, &was).await;
             let statements = statements_of_made(kind, made, &at)?;
             let report = engine
                 .catalog()
@@ -657,7 +657,7 @@ async fn make_database(
             let (am, engine) = crate::sites::instances::reach(app, user, instance, &database, "")
                 .await
                 .map_err(|thrown| Failure::of(&thrown))?;
-            let at = crate::sites::instances::designer::outside(kind, &database);
+            let at = crate::sites::instances::designer::goes_outside(app, &am, kind, &database).await;
             let statements = statements_of_made(kind, &made, &at)?;
             // The connections this server keeps open to the database go first : PostgreSQL removes no database a
             // connection is open to.

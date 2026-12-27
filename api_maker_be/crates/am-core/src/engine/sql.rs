@@ -93,6 +93,17 @@ pub trait SqlDriver: std::fmt::Debug + Send + Sync {
     /// When the name is not one of a table.
     fn table(&self, database: &str, name: &str) -> Outcome<String>;
 
+    /// Makes the values of conditions ones the columns of the table of the request can be compared with
+    /// ([`super::columns::fit_values`]) : asked only when a condition holds a value for which the columns have to be known
+    /// ([`super::columns::asks_for_columns`]).
+    ///
+    /// # Errors
+    ///
+    /// What the catalog of the database answers.
+    fn fit_values<'a>(&'a self, _app: &'a App, _am: &'a AmData, _find: &'a mut Document) -> BoxFuture<'a, Outcome<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Runs a statement which reads, and gives its rows as the driver of the Node.js backend gives them.
     fn rows<'a>(&'a self, app: &'a App, am: &'a AmData, statement: &'a Built) -> BoxFuture<'a, Outcome<Vec<Bson>>>;
 
@@ -226,11 +237,6 @@ pub trait SqlDriver: std::fmt::Debug + Send + Sync {
         written.affected
     }
 
-    /// The table of a distinct query of a body, where the Node.js backend names it another way than elsewhere.
-    fn table_of_distinct_query(&self, _am: &AmData, table: String) -> String {
-        table
-    }
-
     /// The error for what was thrown once a statement was sent and is no error of the driver, when the
     /// database has its own form for it.
     fn error_after_statement(&self, _exception: &Exception) -> Option<ResponseError> {
@@ -279,17 +285,18 @@ pub fn table<D: SqlDriver + ?Sized>(driver: &D, am: &AmData) -> Outcome<String> 
 }
 
 /// How the builder reads every query of a request, whether a caller sent it or the code of an account made it : a
-/// text which starts with `__:` is a value like any other, never SQL, in the place of a value as in the place of a
-/// name, and a text among conditions (`$or: ["1=1"]`) is refused. Nothing of a query goes into a statement as it is :
-/// what json-sql-builder2 pasted in as SQL (`__:1=1 OR 1=1`) is a parameter here, and matches the rows which hold
-/// that text.
+/// value is a value and a name is the name of a column, whatever they start with, and a text among conditions
+/// (`$or: ["1=1"]`) is refused. Nothing of a query goes into a statement as it is : what json-sql-builder2 pasted in
+/// as SQL (`__:1=1 OR 1=1`) or read as another column (`{ password: "~~password" }`, true of every row) is a parameter
+/// here, and matches the rows which hold that text.
 pub const OPTIONS: Options = Options { allow_inline_sql: false };
 
 /// The statement the builder made, or what it throws.
 ///
 /// # Errors
 ///
-/// The message of the builder as an exception, and [`Thrown::NotDone`] for a form it does not build yet.
+/// The message of the builder as an exception, an error for the client for a query it refuses in its own words, and
+/// [`Thrown::NotDone`] for a form it does not build yet.
 pub fn built(result: am_sql::Result<Built>) -> Outcome<Built> {
     match result {
         Ok(built) => Ok(built),
@@ -303,6 +310,7 @@ pub fn built(result: am_sql::Result<Built>) -> Outcome<Built> {
             exception.stack = Some(format!("TypeError: {text}"));
             Err(Thrown::from(exception))
         }
+        Err(am_sql::Error::Refused(text)) => Err(Thrown::bad_request(text)),
         Err(am_sql::Error::Unsupported) => Err(Thrown::NotDone("form of an SQL query")),
     }
 }

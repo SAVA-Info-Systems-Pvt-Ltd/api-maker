@@ -93,13 +93,14 @@ pub(crate) fn of_table(
             put(&mut tree, &path, allowed);
         }
         let who = Who { username: &username, group: group.get("name").map(to_text).unwrap_or_default() };
+        let listed = Listed { columns, tree: &tree, properties: schema.get("properties") };
         match &mut *data {
             Bson::Array(rows) => {
                 for row in rows.iter_mut() {
-                    one(&who, sending, columns, &tree, row)?;
+                    one(&who, sending, &listed, row)?;
                 }
             }
-            row => one(&who, sending, columns, &tree, row)?,
+            row => one(&who, sending, &listed, row)?,
         }
     }
     Ok(())
@@ -286,12 +287,19 @@ fn opens_all(group: &Document, instance: &str, database: &str, collection: &str)
         || (of_table && all("allFields"))
 }
 
-fn one(who: &Who<'_>, sending: Sending, columns: &Document, tree: &Document, row: &mut Bson) -> Outcome<()> {
-    for (path, allowed) in columns {
+/// What a group lists of a table : the columns by their paths, the same as a tree, and what the schema says of them.
+struct Listed<'a> {
+    columns: &'a Document,
+    tree: &'a Document,
+    properties: Option<&'a Bson>,
+}
+
+fn one(who: &Who<'_>, sending: Sending, listed: &Listed<'_>, row: &mut Bson) -> Outcome<()> {
+    for (path, allowed) in listed.columns {
         let path: Vec<&str> = path.split('.').collect();
         column(who, sending, allowed, row, &path)?;
     }
-    not_listed(sending, row, tree)
+    not_listed(sending, row, listed.tree, listed.properties)
 }
 
 /// What a group says about one column, applied to one row (`deleteProperty`).
@@ -337,19 +345,33 @@ fn column(who: &Who<'_>, sending: Sending, allowed: &Bson, row: &mut Bson, path:
 
 /// What a group does not list is not there for its users (`removeDataPropertyNotInFieldObj`). A text in a list is a value of
 /// its column, and has no columns of its own. (The Node.js backend read it letter by letter, and a row with such a list was
-/// an error for these users.)
-fn not_listed(sending: Sending, data: &mut Bson, tree: &Document) -> Outcome<()> {
+/// an error for these users.) Nor has a column of free data (`EType.json`) : who may read it reads what is in it, and nobody
+/// can list that.
+fn not_listed(sending: Sending, data: &mut Bson, tree: &Document, properties: Option<&Bson>) -> Outcome<()> {
     let object = match data {
         Bson::Document(object) => object,
-        Bson::Array(items) => return items.iter_mut().try_for_each(|item| not_listed(sending, item, tree)),
+        Bson::Array(items) => {
+            return items.iter_mut().try_for_each(|item| not_listed(sending, item, tree, properties));
+        }
         _ => return Ok(()),
     };
+    // (What the schema says of the items of a list is in a list too.)
+    let of_items = |property: &'_ Bson| property.as_array().and_then(|items| items.first()).cloned();
+    let described = properties.map(|properties| of_items(properties).unwrap_or_else(|| properties.clone()));
     let keys: Vec<String> = object.keys().cloned().collect();
     for key in keys {
         let Some(value) = object.get_mut(&key).filter(|value| !matches!(value, Bson::Undefined)) else { continue };
         if let Some(listed) = tree.get(&key).filter(|listed| is_truthy(listed)) {
+            let property = described.as_ref().and_then(Bson::as_document).and_then(|of| of.get(&key));
+            let is_free = |property: &Bson| {
+                super::schema::is_json(property)
+                    || property.as_array().and_then(|items| items.first()).is_some_and(super::schema::is_json)
+            };
+            if property.is_some_and(is_free) {
+                continue;
+            }
             let none = Document::new();
-            not_listed(sending, value, listed.as_document().unwrap_or(&none))?;
+            not_listed(sending, value, listed.as_document().unwrap_or(&none), property)?;
         } else if sending == Sending::User {
             object.remove(&key);
         } else {
@@ -406,6 +428,28 @@ mod tests {
             }
             other => panic!("an error for the caller, not {other:?}"),
         }
+    }
+
+    #[test]
+    fn what_is_in_a_column_of_free_data_belongs_to_the_column() {
+        let schema = doc! {
+            "databaseName": "inventory", "collectionName": "customers",
+            "properties": { "name": "string", "meta": { "__type": "json" }, "box": { "inside": "json", "size": "number" }, "notes": [{ "__type": "json" }] },
+        };
+        let yes = || doc! { "allowRead": true, "allowWrite": true };
+        let columns = doc! { "name": yes(), "meta": yes(), "box.inside": yes(), "notes": yes() };
+        let row = bson!({ "name": "a", "meta": { "color": "blue", "parts": [{ "deep": 1 }] }, "box": { "inside": { "x": 5 } }, "notes": [{ "by": "b" }] });
+        for sending in [Sending::User, Sending::Save] {
+            let user = user(vec![group(columns.clone(), doc! { "allFields": false })]);
+            let mut data = row.clone();
+            of_table(Some(&user), "mongodb", &schema, sending, &mut data).expect("the caller may");
+            assert_eq!(data, row);
+        }
+        // What is beside it is what it was.
+        let user = user(vec![group(columns, doc! { "allFields": false })]);
+        let mut data = bson!({ "name": { "first": "a" }, "box": { "inside": { "x": 5 }, "size": 7 }, "secret": 1 });
+        of_table(Some(&user), "mongodb", &schema, Sending::User, &mut data).expect("read");
+        assert_eq!(data, bson!({ "name": {}, "box": { "inside": { "x": 5 } } }));
     }
 
     #[test]

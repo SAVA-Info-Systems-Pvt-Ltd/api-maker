@@ -83,6 +83,10 @@ export enum ESecurityFindingType {
     GROUP_ALL_WEB_SOCKET_EVENTS = 'GROUP_ALL_WEB_SOCKET_EVENTS',
     GROUP_DANGEROUS_SYSTEM_API = 'GROUP_DANGEROUS_SYSTEM_API',
     GROUP_BULK_WRITE_APIS = 'GROUP_BULK_WRITE_APIS',
+    /** A group opens the aggregate API : its callers send pipelines of their own to MongoDB. */
+    GROUP_AGGREGATE_APIS = 'GROUP_AGGREGATE_APIS',
+    /** Fields a group closes, which the generated APIs give all the same : they follow no schema and know no rules of fields. */
+    GROUP_CLOSED_FIELDS_OPEN = 'GROUP_CLOSED_FIELDS_OPEN',
     GROUP_UNUSED = 'GROUP_UNUSED',
     API_USER_NO_GROUPS = 'API_USER_NO_GROUPS',
     /** The settings of a database say that it is unused, and groups still open its tables. */
@@ -208,7 +212,7 @@ export enum ESecurityActionKind {
     REQUIRE_PERSON_TOKEN = 'REQUIRE_PERSON_TOKEN',
     /** Put a column of the users table into the "select" of a DB token provider, so the token carries it and a hook can read it. */
     ADD_TOKEN_FIELD = 'ADD_TOKEN_FIELD',
-    /** Turn a broad flag of a group off, keeping today's reach as an explicit allow-list when asked to. */
+    /** Turn a broad flag of a group off, keeping today's reach (all of it, or without some APIs) as an explicit allow-list when asked to. */
     NARROW_GROUP = 'NARROW_GROUP',
     /** Take one or more explicit grants away from a group. */
     REVOKE_GRANT = 'REVOKE_GRANT',
@@ -350,7 +354,7 @@ export enum ESecurityApiFamily {
     UNSCOPABLE = 'UNSCOPABLE',
 }
 
-/** The instance API ids of every family, schema and gen alike (the gen APIs are the schema-less MongoDB ones). */
+/** The instance API ids of every family, schema and gen alike. An SQL database has all but aggregate, replace by id and array operations. */
 export const SECURITY_API_FAMILIES: { [family: string]: string[] } = {
     [ESecurityApiFamily.QUERY_FIND]: [
         'SCHEMA_GET_ALL', 'SCHEMA_GET_ALL_STREAM', 'SCHEMA_GET_BY_ID', 'SCHEMA_PUT_UPDATE_BY_ID', 'SCHEMA_PUT_REPLACE_BY_ID', 'SCHEMA_DEL_DELETE_BY_ID',

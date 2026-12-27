@@ -11,10 +11,6 @@
 //! a schema holds it. A second line says when the tour made the database : only then does a removal remove the
 //! database, and only when it holds no table of the person. A database the person had is never removed.
 //!
-//! A connection string of PostgreSQL which names a database works in that one, whatever a call asks for
-//! ([`connects_to`]) : tour data goes there, beside the tables the person has, and no other database is offered or
-//! taken.
-//!
 //! A table goes with the tour data only when the tour made it ([`kinds::is_made_by_the_tour`]), never for its name
 //! alone.
 
@@ -251,13 +247,6 @@ async fn reach(
     crate::sites::instances::reach(app, &account.document, Arc::clone(&instance.document), database, "").await
 }
 
-/// The database every call of an instance works in, when its connection string names one (PostgreSQL) : whatever
-/// database the call asks for. `None` : a call works in the one it asks for.
-async fn connects_to(app: &App, account: &Account, instance: &Eligible) -> Result<Option<String>, Thrown> {
-    let (am, _) = reach(app, account, instance, "").await?;
-    Ok(Some(app.links.database(app, &am, "")).filter(|named| !named.is_empty()))
-}
-
 /// The databases of the server of an instance, but the ones it keeps for itself.
 async fn databases_of(app: &App, account: &Account, instance: &Eligible) -> Result<Vec<String>, Thrown> {
     let (am, engine) = reach(app, account, instance, "").await?;
@@ -288,8 +277,7 @@ fn tables_of(kind: Kind) -> Vec<Bson> {
 }
 
 /// `tour-data` : the instances tour data can go on, what it would be on one (`{ instance }`, else the first of the
-/// person's own which has none), the databases its server has, and the tour data on the account. `connectsTo` is the
-/// database the connection string of the instance names, when every call works in that one : it is the only one offered.
+/// person's own which has none), the databases its server has, and the tour data on the account.
 ///
 /// # Errors
 ///
@@ -333,18 +321,11 @@ pub(crate) async fn listed(app: &Arc<App>, user: &Document, body: &Document) -> 
     answer.insert("database", database);
     answer.insert("tables", tables_of(kind));
     answer.insert("notes", kinds::notes(kind));
-    answer.insert("connectsTo", Bson::Null);
     match databases_of(app, &account, instance).await {
-        Ok(mut names) => {
-            let named = connects_to(app, &account, instance).await?;
+        Ok(names) => {
             answer.insert("reachable", true);
             answer.insert("problem", Bson::Null);
-            answer.insert("taken", named.is_some() || names.iter().any(|name| same_name(kind, name, database)));
-            if let Some(named) = named {
-                names.retain(|name| same_name(kind, name, &named));
-                answer.insert("database", named.as_str());
-                answer.insert("connectsTo", named);
-            }
+            answer.insert("taken", names.iter().any(|name| same_name(kind, name, database)));
             answer.insert("databases", names);
         }
         Err(thrown) => {
@@ -592,6 +573,7 @@ async fn fill(
             let statements = runnable(kind, &generated).map_err(refused)?;
             let outside = crate::sites::instances::designer::outside(kind, database);
             let (am, engine) = reach(app, account, instance, &outside).await?;
+            let outside = crate::sites::instances::designer::goes_outside(app, &am, kind, database).await;
             if let Err(why) = run(app, &am, &engine, &outside, &statements, false).await {
                 made.database = false;
                 return Err(refused(format!(
@@ -657,6 +639,7 @@ async fn drop_database(app: &App, account: &Account, instance: &Eligible, databa
         (runnable(kind, &generated)?, crate::sites::instances::designer::outside(kind, database))
     };
     let (am, engine) = reach(app, account, instance, &place).await.map_err(|thrown| said(&thrown))?;
+    let place = crate::sites::instances::designer::goes_outside(app, &am, kind, database).await;
     engine.retire();
     let ran = run(app, &am, &engine, &place, &statements, false).await;
     engine.retire();
@@ -764,15 +747,6 @@ async fn add_held(app: &Arc<App>, place: &Place<'_>, existing: bool) -> Result<D
     let (account, instance, database) = (place.account, place.instance, place.database.as_str());
     let kind = instance.kind;
     let names: Vec<String> = TABLES.iter().map(|table| kinds::table_name(kind, table.name)).collect();
-    // Tables asked for in another database than the one the connection string names would be made in that one.
-    if let Some(named) = connects_to(app, account, instance).await?
-        && !same_name(kind, &named, database)
-    {
-        return Err(refused(format!(
-            "The connection string of {} names the database {named} : every call works in that one. Put the tour data in {named}, or take the name out of the connection string.",
-            instance.name
-        )));
-    }
     // Schemas of these tables, tour data or not : nothing the person has is written over.
     let schemas = common::of_account(app, Model::Schemas, &account.id).await?;
     let taken: Vec<String> = schemas
@@ -857,7 +831,7 @@ async fn add_held(app: &Arc<App>, place: &Place<'_>, existing: bool) -> Result<D
 
 // ── Removing it ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/// The tables a removal finds where the calls of an instance work.
+/// The tables a removal finds in the database of tour data.
 #[derive(Default)]
 struct There {
     /// The ones the tour made.
@@ -866,20 +840,38 @@ struct There {
     others: usize,
     /// The ones among those which have the name of a table of the shop.
     alike: Vec<String>,
-    /// The database the calls work in, when it is not the one the tour data is in.
-    elsewhere: Option<String>,
+    /// The ones the tour made in another database than it said, and which one that is ([`look`]).
+    elsewhere: Option<(String, Vec<&'static str>)>,
 }
 
-/// Looks for the tables of tour data in its database. A name alone makes no table one of the tour : the instance may
-/// lead to another server by now, or to another database, where the person has an `orders` of their own. (Before
-/// 25 December 2026 a removal took it. The tour also made its tables in the database a connection string names, and
-/// said they were in the one it had made : they are found there, and go.)
+/// Looks for the tables of tour data. A name alone makes no table one of the tour : the instance may lead to another server by
+/// now, where the person has an `orders` of their own. (Before 25 December 2026 a removal took it.)
+///
+/// They are in the database the tour says. Every call of an instance of PostgreSQL whose connection string names a database worked
+/// in that one before, so the tour made its tables there, and said they were in the one it had made : when none is where it says,
+/// they are looked for there.
 async fn look(app: &App, account: &Account, instance: &Eligible, database: &str) -> Result<There, Thrown> {
+    let mut there = look_into(app, account, instance, database).await?;
+    if !there.ours.is_empty() {
+        return Ok(there);
+    }
+    let (am, _) = reach(app, account, instance, "").await?;
+    let named = app.links.database(app, &am, "");
+    if !named.is_empty()
+        && !same_name(instance.kind, &named, database)
+        && let Ok(before) = look_into(app, account, instance, &named).await
+        && !before.ours.is_empty()
+    {
+        there.elsewhere = Some((named, before.ours));
+    }
+    Ok(there)
+}
+
+/// The tables of a database, told apart.
+async fn look_into(app: &App, account: &Account, instance: &Eligible, database: &str) -> Result<There, Thrown> {
     let kind = instance.kind;
     let (am, engine) = reach(app, account, instance, database).await?;
-    let works_in = app.links.database(app, &am, database);
-    let elsewhere = (!same_name(kind, &works_in, database)).then_some(works_in);
-    let mut there = There { elsewhere, ..There::default() };
+    let mut there = There::default();
     for name in engine.catalog().tables(app, &am, database).await? {
         let Some(table) = shop_table_of(kind, &name) else {
             there.others += 1;
@@ -941,29 +933,29 @@ async fn remove_held(app: &Arc<App>, account: &Account, body: &Document) -> Resu
             continue;
         };
         let database = group.database.as_str();
-        let There { ours, others, alike, elsewhere } = match look(app, account, instance, database).await {
+        let There { mut ours, others, alike, elsewhere } = match look(app, account, instance, database).await {
             Ok(there) => there,
             Err(thrown) => {
                 failed.push(Bson::Document(told(&format!("The server does not answer : {}", said(&thrown)))));
                 continue;
             }
         };
-        if let Some(works_in) = elsewhere.as_ref().filter(|_| ours.is_empty()) {
-            failed.push(Bson::Document(told(&format!(
-                "The connection string of {} names the database {works_in} now, where no tour data is. Take the name out of the connection string, then remove the tour data again.",
-                instance.name
-            ))));
-            continue;
-        }
-        let whole = group.made && others == 0 && elsewhere.is_none();
-        let refusals = if whole {
+        let (mut is_gone, mut refusals) = (false, Vec::new());
+        if group.made && others == 0 {
             match drop_database(app, account, instance, database).await {
-                Ok(()) => Vec::new(),
-                Err(why) => ours.iter().map(|table| (*table, why.clone())).collect(),
+                Ok(()) => is_gone = true,
+                Err(why) if ours.is_empty() => {
+                    failed.push(Bson::Document(told(&format!("The database {database} stays : {why}"))));
+                }
+                Err(why) => refusals.extend(ours.iter().map(|table| (*table, why.clone()))),
             }
         } else {
-            drop_tables(app, account, instance, database, &ours).await
-        };
+            refusals = drop_tables(app, account, instance, database, &ours).await;
+        }
+        if let Some((there, theirs)) = elsewhere {
+            refusals.extend(drop_tables(app, account, instance, &there, &theirs).await);
+            ours.extend(theirs);
+        }
         // A schema goes with its table : one whose table could not go stays, so the two still agree.
         for (id, table) in &group.schemas {
             let base = shop_table_of(kind, table).map(|table| table.name);
@@ -978,12 +970,7 @@ async fn remove_held(app: &Arc<App>, account: &Account, body: &Document) -> Resu
             failed.push(Bson::Document(told(&format!("The table {table} stays : {why}"))));
         }
         let mut why = Vec::new();
-        if let Some(works_in) = elsewhere.filter(|_| group.made) {
-            why.push(format!(
-                "The database {database} stays : the connection string of {} names {works_in}, so the tour can not look into it.",
-                instance.name
-            ));
-        } else if group.made && others > 0 {
+        if group.made && others > 0 {
             why.push(format!("The database {database} stays : it holds tables of yours."));
         }
         if !alike.is_empty() {
@@ -993,7 +980,7 @@ async fn remove_held(app: &Arc<App>, account: &Account, body: &Document) -> Resu
             "instance": &group.instance,
             "database": database,
             "tables": i64::try_from(ours.len() - refusals.len()).unwrap_or(0),
-            "databaseRemoved": whole && refusals.is_empty(),
+            "databaseRemoved": is_gone,
         };
         if !why.is_empty() {
             done.insert("why", why.join(" "));

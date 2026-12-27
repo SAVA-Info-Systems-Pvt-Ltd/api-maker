@@ -307,11 +307,5 @@ async fn what_is_saved_is_told_without_the_driver_of_any_database() {
         }
         assert!(app.engines.loaded().is_empty(), "loaded : {:?}, kept : {is_kept}", app.engines.loaded());
     }
-    // The counters of a table of PostgreSQL name the database its connection string leads to.
-    let account = app.find_one(collection::USERS, doc! { "_id": user }).await.expect("read").expect("the account");
-    let real = async |kind: &str| crate::instance::written::real_database(&app, &account, kind, "main").await;
-    assert_eq!(real("POSTGRE_SQL_DB").await, "named");
-    assert_eq!(real("MYSQL_DB").await, "main");
-    assert!(app.engines.loaded().is_empty(), "loaded : {:?}", app.engines.loaded());
     crate::testing::drop_database(&app).await;
 }

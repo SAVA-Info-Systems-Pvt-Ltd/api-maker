@@ -16,6 +16,7 @@ use super::schema;
 use crate::app::App;
 use crate::consts::status;
 use crate::engine::Engine;
+use crate::engine::columns::{Doubts, asks_for_columns};
 pub use crate::engine::sql::{Insert, Inserted};
 use crate::engine::sql::{OPTIONS, SqlDriver, Write, built, lists_and_objects_as_json, table};
 use crate::error::{Outcome, Thrown};
@@ -61,8 +62,8 @@ pub async fn find_rows(
 ) -> Outcome<Vec<Bson>> {
     let engine = engine_of(am);
     let driver = driver_of(&engine)?;
-    let object = find_object(driver, am, query, select, from_body)?;
-    run(driver, app, am, &object).await
+    let mut object = find_object(driver, am, query, select, from_body)?;
+    run(driver, app, am, &mut object).await
 }
 
 /// [`find_rows`], written as a JSON list ([`SqlDriver::rendered_rows`]).
@@ -80,7 +81,8 @@ pub async fn rendered_rows(
 ) -> Outcome<crate::response::Rendered> {
     let engine = engine_of(am);
     let driver = driver_of(&engine)?;
-    let object = find_object(driver, am, query, select, from_body)?;
+    let mut object = find_object(driver, am, query, select, from_body)?;
+    fit(driver, app, am, &mut object).await?;
     let statement = select_statement(driver, &object)?;
     let texts = json_texts(driver, app, am).await?;
     if texts.is_empty() {
@@ -127,6 +129,16 @@ async fn read_json_of_answer(driver: &dyn SqlDriver, app: &App, am: &AmData, ans
     }
 }
 
+/// The conditions of a query object as its database can be asked them ([`SqlDriver::fit_values`]).
+async fn fit(driver: &dyn SqlDriver, app: &App, am: &AmData, object: &mut Document) -> Outcome<()> {
+    // (With a schema a date is one already.)
+    let doubts = Doubts { numbers: driver.dialect().reads_types, moments: am.schema.is_none() };
+    match object.get_mut("$where") {
+        Some(Bson::Document(find)) if asks_for_columns(find, doubts) => driver.fit_values(app, am, find).await,
+        _ => Ok(()),
+    }
+}
+
 /// The rows a query asks for, handed over as they arrive (`getAllStream` and `queryStream` of the SQL kinds) :
 /// the statement of [`find_rows`], read a bunch at a time.
 ///
@@ -143,7 +155,8 @@ pub async fn stream_rows(
 ) -> Outcome<Bunches> {
     let engine = engine_of(am);
     let driver = driver_of(&engine)?;
-    let object = find_object(driver, am, query, select, from_body)?;
+    let mut object = find_object(driver, am, query, select, from_body)?;
+    fit(driver, app, am, &mut object).await?;
     let statement = select_statement(driver, &object)?;
     let texts = json_texts(driver, app, am).await?;
     let rows = driver.stream(app, am, statement).await?;
@@ -208,7 +221,7 @@ pub async fn find_one(
     object.insert("$from", table(driver, am)?);
     object.insert("$where", filter);
     driver.page(am, query, &mut object);
-    let mut rows = run(driver, app, am, &object).await?;
+    let mut rows = run(driver, app, am, &mut object).await?;
     Ok(if rows.is_empty() { Bson::Null } else { rows.swap_remove(0) })
 }
 
@@ -266,6 +279,7 @@ pub async fn delete_one(
     object.insert("$from", table(driver, am)?);
     // "One row at most" is said by each database in its own words : in the query, or in the statement.
     driver.shape(Write::DeleteOne, &mut object);
+    fit(driver, app, am, &mut object).await?;
     let mut statement = built(am_sql::delete(driver.dialect(), &object, OPTIONS))?;
     driver.finish(Write::DeleteOne, &mut statement, Some(&key));
     am.common.rows.delete();
@@ -382,6 +396,7 @@ pub async fn update_statement(
     object.insert("$where", filter);
     object.insert("$table", table(driver, am)?);
     driver.shape(Write::UpdateOne, &mut object);
+    fit(driver, app, am, &mut object).await?;
     let mut statement = built(am_sql::update(driver.dialect(), &object, OPTIONS))?;
     driver.finish(Write::UpdateOne, &mut statement, Some(&key));
     Ok((statement, key))
@@ -439,6 +454,7 @@ pub async fn update_many(app: &App, am: &mut AmData, columns: &Bson, find: &Bson
     object.insert("$where", find.clone());
     object.insert("$table", table(driver, am)?);
     driver.shape(Write::UpdateMany, &mut object);
+    fit(driver, app, am, &mut object).await?;
     let mut statement = built(am_sql::update(driver.dialect(), &object, OPTIONS))?;
     let key = am.schema.as_deref().and_then(schema::primary_key);
     driver.finish(Write::UpdateMany, &mut statement, key.as_deref());
@@ -463,6 +479,7 @@ pub async fn delete_many(app: &App, am: &mut AmData, find: &Bson) -> Outcome<u64
     object.insert("$where", find.clone());
     object.insert("$from", table(driver, am)?);
     driver.shape(Write::DeleteMany, &mut object);
+    fit(driver, app, am, &mut object).await?;
     let mut statement = built(am_sql::delete(driver.dialect(), &object, OPTIONS))?;
     let key = am.schema.as_deref().and_then(schema::primary_key);
     driver.finish(Write::DeleteMany, &mut statement, key.as_deref());
@@ -484,7 +501,7 @@ pub async fn count_rows(app: &App, am: &AmData, find: &Bson) -> Outcome<Bson> {
     let mut object = doc! { "count": { "$count": "*" } };
     object.insert("$where", find.clone());
     object.insert("$from", table(driver, am)?);
-    let rows = run(driver, app, am, &object).await?;
+    let rows = run(driver, app, am, &mut object).await?;
     let count = rows.first().and_then(Bson::as_document).and_then(|row| row.get("count").or_else(|| row.get("COUNT")));
     Ok(count.cloned().unwrap_or(Bson::Undefined))
 }
@@ -526,12 +543,8 @@ pub async fn distinct_rows(
         _ => {}
     }
     object.insert("$orderBy", ordered);
-    let mut from = table(driver, am)?;
-    if from_body {
-        from = driver.table_of_distinct_query(am, from);
-    }
-    object.insert("$from", from);
-    run(driver, app, am, &object).await
+    object.insert("$from", table(driver, am)?);
+    run(driver, app, am, &mut object).await
 }
 
 /// The statement of a query object which reads rows. A form of query the builder does not build yet is
@@ -545,7 +558,8 @@ fn select_statement(driver: &dyn SqlDriver, object: &Document) -> Outcome<Built>
 }
 
 /// Builds the statement of a query object and runs it on the database of the request.
-async fn run(driver: &dyn SqlDriver, app: &App, am: &AmData, object: &Document) -> Outcome<Vec<Bson>> {
+async fn run(driver: &dyn SqlDriver, app: &App, am: &AmData, object: &mut Document) -> Outcome<Vec<Bson>> {
+    fit(driver, app, am, object).await?;
     let statement = select_statement(driver, object)?;
     let texts = json_texts(driver, app, am).await?;
     let mut rows = driver.rows(app, am, &statement).await?;

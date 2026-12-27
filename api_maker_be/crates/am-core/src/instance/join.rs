@@ -25,9 +25,6 @@ use crate::error::{Outcome, ResponseError, Thrown};
 use crate::messages::message;
 use crate::request::{AmData, Internals};
 
-/// The message of the error which says that a query can match nothing.
-pub const INVALID_QUERY: &str = "AM_INVALID_QUERY_FOUND";
-
 /// What became of the joins of a query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Joined {
@@ -448,12 +445,12 @@ pub fn fill<'a>(
             }
         }
 
-        // The queries of `$and`, `$or` and `$nor` have joins of their own. Each one is worked on in its place :
-        // when a query of `$and` further in can match nothing, the list stays as far as it got, as the Node.js
-        // backend leaves it.
+        // The queries of `$and`, `$or` and `$nor` have joins of their own. Each one is worked on in its place.
         //
         // A query which can match nothing leaves nothing of an `$and`. Of an `$or` it is one way less to match
-        // (nothing is left when every one of them is), and of a `$nor` it is one query less to keep rows out.
+        // (nothing is left when every one of them is), and of a `$nor` it is one query less to keep rows out. What is
+        // left is a query again in every case, and one which says the same : where nothing can match, the conditions
+        // which say so stay in it.
         let keys: Vec<String> =
             query.get_document("find").map(|find| find.keys().cloned().collect()).unwrap_or_default();
         for key in keys.into_iter().filter(|key| is_logical(key)) {
@@ -463,7 +460,8 @@ pub fn fill<'a>(
             };
             let mut filled: Vec<Bson> = Vec::with_capacity(count);
             let all = key == "$and";
-            let mut left_out = false;
+            // The queries which can match nothing.
+            let mut never: Vec<Bson> = Vec::new();
             for index in 0..count {
                 let Some(one) = item_mut(query, &key, index).map(std::mem::take) else { continue };
                 if is_empty(&one) {
@@ -475,45 +473,38 @@ pub fn fill<'a>(
                     put_back(query, &key, index, one);
                     continue;
                 };
-                let has_joins = inner.get("find_join").is_some_and(|joins| !is_empty(joins));
-                let mut joined = Ok(Joined::Filled);
-                if has_joins {
-                    joined = fill(app, am, headers, &mut inner, deep_errors).await;
-                }
+                // Its joins, and the ones of the lists in it : it is a query again then, whatever it says.
+                let mut joined = fill(app, am, headers, &mut inner, deep_errors).await;
                 if matches!(joined, Ok(Joined::Filled)) {
                     match inner.get("find") {
                         Some(find) if !is_empty(find) => match is_valid(find) {
-                            Ok(true) => {
-                                // The Node.js backend runs the joins a second time here, which changes nothing.
-                                if !has_joins {
-                                    joined = fill(app, am, headers, &mut inner, deep_errors).await;
-                                }
-                                if matches!(joined, Ok(Joined::Filled)) {
-                                    filled.push(inner.get("find").cloned().unwrap_or(Bson::Undefined));
-                                }
-                            }
-                            Ok(false) if all => matches_nothing = true,
-                            Ok(false) => left_out = true,
+                            Ok(true) => filled.push(find.clone()),
+                            Ok(false) => joined = Ok(Joined::MatchesNothing),
                             Err(thrown) => joined = Err(thrown),
                         },
-                        _ => filled.push(Bson::Document(inner.clone())),
+                        // (One which says nothing : `{}`.)
+                        Some(nothing) => filled.push(nothing.clone()),
+                        None => filled.push(Bson::Document(inner.clone())),
                     }
                 }
+                let asked = inner.get("find").cloned();
                 put_back(query, &key, index, Bson::Document(inner));
-                match joined {
-                    Ok(Joined::Filled) => {}
-                    Ok(Joined::MatchesNothing) if !all => left_out = true,
-                    other => return other,
+                if joined? == Joined::MatchesNothing {
+                    never.extend(asked);
                 }
             }
             let Ok(find) = query.get_document_mut("find") else { continue };
-            if left_out && filled.is_empty() && key == "$nor" {
-                // None of its queries can match : it keeps no row out.
-                find.remove(&key);
-                continue;
+            // (An empty query is a way to match for every row, for MongoDB : an SQL database is not asked it.)
+            let is_a_way = |one: &Bson| am.is_documents() || !super::flat::says_nothing(one);
+            if key == "$nor" {
+                // One which can match nothing keeps no row out. It stays in the list : a list of such ones alone is true of
+                // every row, which is another thing than a list of nothing.
+                filled.append(&mut never);
+            } else if !never.is_empty() && (all || !filled.iter().any(is_a_way)) {
+                // Nothing is left of an `$and` with one of them, and no way to match of an `$or` which has no other.
+                matches_nothing = true;
+                filled.append(&mut never);
             }
-            // No way to match is left of an `$or`.
-            matches_nothing |= left_out && filled.is_empty();
             find.insert(key, filled);
         }
 
@@ -750,8 +741,10 @@ mod tests {
         let some = || one(bson!({ "b": 1 }));
 
         // Nothing is left of an `$and`.
-        let (joined, _) = filled(doc! { "$and": [nothing(), some()] }).await;
+        let (joined, find) = filled(doc! { "$and": [nothing(), some()] }).await;
         assert_eq!(joined, Joined::MatchesNothing);
+        // (The query still says so : what it is counted with, and what the logs show.)
+        assert_eq!(find, doc! { "$and": [{ "b": 1 }, { "a": { "$in": [] } }] });
 
         // Of an `$or` it is one way less to match : the others stay.
         let (joined, find) = filled(doc! { "$or": [nothing(), some()], "c": 2 }).await;
@@ -759,27 +752,44 @@ mod tests {
         let (joined, find) = filled(doc! { "$or": [some(), nothing(), one(bson!({ "d": 3 }))] }).await;
         assert_eq!((joined, find), (Joined::Filled, doc! { "$or": [{ "b": 1 }, { "d": 3 }] }));
         // No way to match is left when every one of them is gone.
-        let (joined, _) = filled(doc! { "$or": [nothing(), nothing()] }).await;
+        let (joined, find) = filled(doc! { "$or": [nothing(), nothing()] }).await;
         assert_eq!(joined, Joined::MatchesNothing);
+        assert_eq!(find, doc! { "$or": [{ "a": { "$in": [] } }, { "a": { "$in": [] } }] });
 
-        // Of a `$nor` it is one query less to keep rows out, and none of them keeps none out.
+        // Of a `$nor` it is one which keeps no row out. It stays in the list : `$nor` of such ones alone is true of every row, and
+        // so it is inside another list, where nothing would be left out (`{ "$nor": [{}, { "$nor": [nothing] }] }`).
+        let never = || bson!({ "a": { "$in": [] } });
         let (joined, find) = filled(doc! { "$nor": [nothing(), some()], "c": 2 }).await;
-        assert_eq!((joined, find), (Joined::Filled, doc! { "$nor": [{ "b": 1 }], "c": 2 }));
+        assert_eq!((joined, find), (Joined::Filled, doc! { "$nor": [{ "b": 1 }, never()], "c": 2 }));
         let (joined, find) = filled(doc! { "$nor": [nothing()], "c": 2 }).await;
-        assert_eq!((joined, find), (Joined::Filled, doc! { "c": 2 }));
-        let (joined, find) = filled(doc! { "$nor": [nothing(), nothing()] }).await;
-        assert_eq!((joined, find), (Joined::Filled, doc! {}));
+        assert_eq!((joined, find), (Joined::Filled, doc! { "$nor": [never()], "c": 2 }));
+        let (joined, find) = filled(doc! { "$nor": [one(bson!({})), one(bson!({ "$nor": [nothing()] }))] }).await;
+        assert_eq!((joined, find), (Joined::Filled, doc! { "$nor": [{}, { "$nor": [never()] }] }));
 
         // A list inside a list : what is left of the inner one decides for the outer one.
         let (joined, find) = filled(doc! { "$or": [one(bson!({ "$and": [nothing(), some()] })), some()] }).await;
         assert_eq!((joined, find), (Joined::Filled, doc! { "$or": [{ "b": 1 }] }));
-        let (joined, _) = filled(doc! { "$and": [one(bson!({ "$or": [nothing()] })), some()] }).await;
+        let (joined, find) = filled(doc! { "$and": [one(bson!({ "$or": [nothing()] })), some()] }).await;
         assert_eq!(joined, Joined::MatchesNothing);
+        // Every query of the list is a query again, the ones after it too.
+        assert_eq!(find, doc! { "$and": [{ "b": 1 }, { "$or": [{ "a": { "$in": [] } }] }] });
+        // (The query says itself that it can match nothing, before its lists do.)
+        let by_itself = one(bson!({ "a": { "$in": [] }, "$or": [some(), some()] }));
+        let (joined, find) = filled(doc! { "$and": [by_itself] }).await;
+        assert_eq!(joined, Joined::MatchesNothing);
+        assert_eq!(find, doc! { "$and": [{ "a": { "$in": [] }, "$or": [{ "b": 1 }, { "b": 1 }] }] });
+        let two = one(bson!({ "$nor": [some()], "$or": [one(bson!({ "a": { "$in": [] } }))] }));
+        let (joined, find) = filled(doc! { "$and": [two, one(bson!({ "$or": [some()] }))] }).await;
+        assert_eq!(joined, Joined::MatchesNothing);
+        assert_eq!(
+            find,
+            doc! { "$and": [{ "$or": [{ "b": 1 }] }, { "$nor": [{ "b": 1 }], "$or": [{ "a": { "$in": [] } }] }] }
+        );
         let (joined, find) = filled(doc! { "$and": [one(bson!({ "$nor": [nothing()] })), some()] }).await;
         assert_eq!(joined, Joined::Filled);
         assert_eq!(find.get_array("$and").expect("a list").last(), Some(&bson!({ "b": 1 })));
         let (joined, find) = filled(doc! { "$nor": [one(bson!({ "$or": [nothing()] })), some()] }).await;
-        assert_eq!((joined, find), (Joined::Filled, doc! { "$nor": [{ "b": 1 }] }));
+        assert_eq!((joined, find), (Joined::Filled, doc! { "$nor": [{ "b": 1 }, { "$or": [never()] }] }));
 
         // `$nin` of no values keeps every row : the query stays.
         let (joined, find) = filled(doc! { "$or": [one(bson!({ "a": { "$nin": [] } })), some()] }).await;

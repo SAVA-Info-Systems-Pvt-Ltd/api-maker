@@ -428,7 +428,10 @@ impl Context {
         if let Some(pool) = self.pool.get() {
             return Ok(Arc::clone(pool));
         }
-        let made = Pools::default().get(&self.db_url, "postgres", self.most_connections).map_err(|thrown| {
+        // (The database its URL names.)
+        let named = crate::engine::postgres::database_named_by(&self.db_url);
+        let database = if named.is_some() { "" } else { "postgres" };
+        let made = Pools::default().get(&self.db_url, database, self.most_connections).map_err(|thrown| {
             ApiError::new(503, "PGRST000", format!("The database can not be reached : {}", said(&thrown)))
         })?;
         Ok(Arc::clone(self.pool.get_or_init(|| made)))

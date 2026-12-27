@@ -36,6 +36,7 @@ import {
     SECURITY_HOOK_VERDICTS,
     SECURITY_SEVERITIES,
     describeSecurityGrant,
+    getSecurityApiLabel,
     securityActionIcon,
 } from '../security-report-labels';
 import { SecurityReportS } from '../services/security-report.s';
@@ -775,6 +776,13 @@ export class SecurityFixDialogC {
     /** The identities as strings for the dropdown. */
     identityLabel(choice: ISecurityIdentityChoice): string {
         return choice.label;
+    }
+
+    /** The APIs a narrowed group does not keep, in words : "Aggregate", "generated APIs". */
+    get leftOut(): string {
+        const without = this.params.without || [];
+        if (without.length > 4 && without.every(id => id.startsWith('GEN_'))) return 'generated APIs';
+        return [...new Set(without.map(id => getSecurityApiLabel(id)))].join(', ');
     }
 
     pickMode(mode: 'freeze' | 'off') {

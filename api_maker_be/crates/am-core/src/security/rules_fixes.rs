@@ -280,7 +280,7 @@ impl<'a> Fixes<'a> {
     }
 
     /// `NARROW_GROUP` : the flag off in the YAML of the group ; frozen, the flags below it off too, and what the
-    /// group reaches today written as explicit grants, the ones it does not have yet.
+    /// group reaches today written as explicit grants, the ones it does not have yet. `without` : APIs it does not keep.
     fn narrow_group(&mut self, params: &Document) -> Option<Document> {
         let flag = text_of(params, "flag");
         let (group, file) = self.group(params)?;
@@ -289,6 +289,10 @@ impl<'a> Fixes<'a> {
         }
         let mut changes = Changes::default();
         changes.set(&file, &format!("apisRegex.{flag}"), false);
+        let without = texts_of(params, "without");
+        let is_left_out = |api: &String| super::grants_one_of(api, &without);
+        let revoked: Vec<String> = group.granted("supportedApiNames").into_iter().filter(is_left_out).collect();
+        changes.values("REMOVE", &file, "queryParams.supportedApiNames", revoked);
         if params.get_str("mode").ok() != Some("freeze") || !super::is_freezable(&flag) {
             return changes.done();
         }
@@ -296,13 +300,16 @@ impl<'a> Fixes<'a> {
             changes.set(&file, &format!("apisRegex.{below}"), false);
         }
         let snapshot = self.snapshot;
-        let grants =
-            self.frozen.entry(group.id.clone()).or_insert_with(|| super::freeze_grants(snapshot, &group.id)).clone();
+        let grants = self
+            .frozen
+            .entry(group.id.clone())
+            .or_insert_with(|| super::freeze_grants(snapshot, &group.id, &[]))
+            .clone();
         for field in ["instanceNames", "databaseNames", "collectionNames", "supportedApiNames"] {
             let mut seen: HashSet<String> = group.granted(field).into_iter().collect();
             let added: Vec<String> = grants
                 .iter()
-                .filter(|(of, _)| *of == field)
+                .filter(|(of, value)| *of == field && !(field == "supportedApiNames" && is_left_out(value)))
                 .filter(|(_, value)| seen.insert(value.clone()))
                 .map(|(_, value)| value.clone())
                 .collect();

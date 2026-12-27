@@ -202,6 +202,8 @@ fn a_tag_is_dropped_on_every_server() {
         let settings = [("am__uniqueServerId", "one")];
         let Some((app, _root)) = crate::testing::installation_with(name, &settings).await else { return };
         let (other, _other_root) = crate::testing::another_server(&app, &[("am__uniqueServerId", "two")]).await;
+        // (The pages which are kept go with a flush of another test, which every server on this Redis hears.)
+        let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
         let redis = std::env::var("AM_TEST_REDIS").expect("a Redis");
         let (host, port) = redis.split_once(':').expect("a host and a port");
         let mut hear = Vec::new();

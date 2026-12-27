@@ -79,13 +79,13 @@ const KEYS: &str = "SELECT kcu.*, tco.constraint_type, tco.is_deferrable, tco.in
 const REFERENCES: &str = "select kcu.table_name as foreign_table, rel_kcu.table_name as primary_table,                           kcu.column_name as fk_column, rel_kcu.column_name as pk_column, kcu.constraint_name,                           rel_kcu.table_schema as primary_schema                           from information_schema.table_constraints tco                           join information_schema.key_column_usage kcu                           on tco.constraint_schema = kcu.constraint_schema                           and tco.constraint_name = kcu.constraint_name                           join information_schema.referential_constraints rco                           on tco.constraint_schema = rco.constraint_schema                           and tco.constraint_name = rco.constraint_name                           join information_schema.key_column_usage rel_kcu                           on rco.unique_constraint_schema = rel_kcu.constraint_schema                           and rco.unique_constraint_name = rel_kcu.constraint_name                           and kcu.position_in_unique_constraint = rel_kcu.ordinal_position                           where tco.constraint_type = 'FOREIGN KEY'                           and kcu.table_schema = $1 and kcu.table_name = $2                           order by kcu.table_schema, kcu.table_name, kcu.ordinal_position;";
 
 /// The columns of a table which hold JSON values.
-const JSON_COLUMNS: &str = "select column_name from information_schema.columns where table_schema = $1 and table_name = $2 and data_type in ('json', 'jsonb');";
+const COLUMNS_TO_KNOW: &str = "select column_name, data_type from information_schema.columns where table_schema = $1 and table_name = $2 and data_type in ('json', 'jsonb', 'smallint', 'integer', 'bigint', 'timestamp without time zone', 'timestamp with time zone');";
 
 /// PostgreSQL.
 #[derive(Debug, Default)]
 pub struct PostgreSql {
     pools: Pools,
-    /// What the catalogs said of the columns which hold JSON values, by table.
+    /// What the catalogs said of the columns which hold JSON values, whole numbers and dates, by table.
     columns: columns::Remembered,
 }
 
@@ -109,8 +109,15 @@ impl PostgreSql {
             let (schema, table) = schema_and_table(name, DEFAULT_SCHEMA)?;
             let pool = self.pool(app, am).await?;
             let named = [Some(schema), Some(table)];
-            let found = objects(rows_for(&pool, am, JSON_COLUMNS, &named, true).await?, local_to_utc)?;
-            Ok(found.iter().map(|row| (catalog::text(row, "column_name").to_owned(), columns::Holds::Json)).collect())
+            let found = objects(rows_for(&pool, am, COLUMNS_TO_KNOW, &named, true).await?, local_to_utc)?;
+            let holds = |row: &Bson| match catalog::text(row, "data_type") {
+                "smallint" => columns::Holds::Whole(16),
+                "integer" => columns::Holds::Whole(32),
+                "bigint" => columns::Holds::Whole(64),
+                kind if kind.starts_with("timestamp") => columns::Holds::Moment,
+                _ => columns::Holds::Json,
+            };
+            Ok(found.iter().map(|row| (catalog::text(row, "column_name").to_owned(), holds(row))).collect())
         };
         // (In a transaction of its own a request can have changed the table, for nobody else yet.)
         if held::anybody() && self.is_in_a_transaction(app, am, database).await {
@@ -451,11 +458,20 @@ impl Catalog for PostgreSql {
 
     fn databases_with_stats<'a>(&'a self, app: &'a App, am: &'a AmData) -> BoxFuture<'a, Outcome<Vec<Document>>> {
         Box::pin(async move {
+            // The ones this login may connect to, as the other kinds list theirs. The size of another one is refused, and with
+            // it the whole list was ; and on a server several share, its name is nobody else's business. (By its number : one
+            // which is removed at this moment has no size.)
             let sql = "SELECT
                         t1.datname AS database,
-                        pg_size_pretty ( pg_database_size ( t1.datname ) ) AS db_size
-                     FROM pg_database t1
-                     ORDER BY pg_database_size ( t1.datname ) DESC;";
+                        pg_size_pretty ( t1.size ) AS db_size
+                     FROM (
+                        SELECT
+                            datname,
+                            CASE WHEN has_database_privilege ( oid, 'CONNECT' ) THEN pg_database_size ( oid ) END AS size
+                        FROM pg_database
+                     ) t1
+                     WHERE t1.size IS NOT NULL
+                     ORDER BY t1.size DESC, t1.datname;";
             // The database of the connection string.
             let pool = self.pools.get(&connection_string(app, am).await?, "", max_connections(am))?;
             let listed = objects(rows_for(&pool, am, sql, &[], true).await?, local_to_utc)?;
@@ -807,6 +823,13 @@ impl SqlDriver for PostgreSql {
         Box::pin(async move { Ok(columns::json_of(&*self.columns_of(app, am).await?)) })
     }
 
+    fn fit_values<'a>(&'a self, app: &'a App, am: &'a AmData, find: &'a mut Document) -> BoxFuture<'a, Outcome<()>> {
+        Box::pin(async move {
+            columns::fit_values(find, &*self.columns_of(app, am).await?);
+            Ok(())
+        })
+    }
+
     fn adapt<'a>(&'a self, _app: &'a App, _am: &'a AmData, rows: Vec<&'a mut Document>) -> BoxFuture<'a, Outcome<()>> {
         Box::pin(async move {
             // A list, an object and bytes go as they are : their texts are made for the types the server gives
@@ -832,11 +855,6 @@ impl SqlDriver for PostgreSql {
     fn ids_of_inserted(&self, written: &Written, key: &str, _sent: &dyn Fn(usize) -> Option<Bson>) -> Vec<Bson> {
         let of = |row: &Bson| row.as_document().and_then(|row| row.get(key)).cloned().unwrap_or(Bson::Undefined);
         written.rows.iter().map(of).collect()
-    }
-
-    fn table_of_distinct_query(&self, am: &AmData, table: String) -> String {
-        // As the Node.js backend names the table here : with the database in front.
-        format!("{}.{table}", am.common.base_param("dbUser"))
     }
 }
 
@@ -1098,8 +1116,8 @@ impl Pools {
         Self { held: Arc::new(Held::new(unused)), places: PlacesOf::new(unused), ..Self::default() }
     }
 
-    /// The pool for a connection string (`postgres://user:password@host:port/database`). A connection string
-    /// which names no database connects to `database`.
+    /// The pool for a connection string (`postgres://user:password@host:port/database`) and the database which is asked for. The
+    /// one the connection string names is for who asks for none.
     ///
     /// # Errors
     ///
@@ -1111,7 +1129,7 @@ impl Pools {
             return Ok(Arc::clone(pool));
         }
         let mut target = Target::parse(connection_string)?;
-        if target.database.is_empty() {
+        if !database.is_empty() {
             database.clone_into(&mut target.database);
         }
         let most = max.clamp(1, 200);
@@ -1552,7 +1570,7 @@ impl Keeps for Pool {
     }
 }
 
-/// The database a connection string names : its connections are to that one, whatever database is asked for.
+/// The database a connection string names : the one its connections are to when none is asked for.
 pub(crate) fn database_named_by(connection_string: &str) -> Option<String> {
     Target::parse(connection_string).ok().map(|target| target.database).filter(|database| !database.is_empty())
 }
@@ -3776,6 +3794,19 @@ mod tests {
         let of_extension = |udt: &str| indexes::Column { udt_name: Some(udt.to_owned()), ..column("USER-DEFINED") };
         assert_eq!(engine.unindexable(&of_extension("geometry")).as_deref(), Some("geometry needs a GiST index"));
         assert_eq!(engine.unindexable(&of_extension("mood")), None, "an enum is held by a B-tree");
+    }
+
+    #[test]
+    fn a_connection_goes_to_the_database_which_is_asked_for() {
+        let pools = Pools::default();
+        let of = |text: &str, database: &str| pools.get(text, database, 5).expect("a pool").target.database.clone();
+        let named = "postgres://u:p@127.0.0.1:5432/inventory?sslmode=disable";
+        assert_eq!(of(named, "other"), "other");
+        assert_eq!(of(named, "inventory"), "inventory");
+        // The one the connection string names is for who asks for none.
+        assert_eq!(of(named, ""), "inventory");
+        assert_eq!(of("postgres://u:p@127.0.0.1:5432", "other"), "other");
+        assert_eq!(of("postgres://u:p@127.0.0.1:5432", ""), "");
     }
 
     #[test]

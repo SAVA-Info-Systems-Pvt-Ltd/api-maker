@@ -3,9 +3,8 @@
 //! a deep read down three tables, a join on the name of a customer, a master save of an order with its lines, a phone
 //! kept encrypted, numbers the server counts), the facts which find it, a second call refused, and the removal of the
 //! database the tour made. A database the person has takes the tour data too : never next to a table of the same name,
-//! and it stays when the tour data goes. A table of the person with the name of one of the tour never goes with it. A
-//! connection string of PostgreSQL which names a database works in that one, whatever a call asks for : the tour data is
-//! made there or not at all.
+//! and it stays when the tour data goes. A table of the person with the name of one of the tour never goes with it. The
+//! tour data is in the database it is asked for, whichever one a connection string of PostgreSQL names.
 //!
 //! The test needs what a server needs (`tests/common`), and the servers of the kinds of database it tries : each kind
 //! whose variable is set, as for the tests of `am-core` :
@@ -511,18 +510,17 @@ async fn tour_data_is_made_used_found_and_removed_on_every_kind_of_database() {
     installation.end().await;
 }
 
-/// An instance of PostgreSQL whose calls work in the database they ask for.
+/// An instance of PostgreSQL whose connection string names no database.
 const FREE: &str = "postgresql";
 /// One whose connection string names a database. (The secret of a new account has a place for one connection string of
 /// PostgreSQL : this one is in the place of another.)
 const BOUND: &str = "mysql_8";
 
-/// A connection string of PostgreSQL which names a database works in that one, whatever a call asks for. The tour
-/// offers that database alone, and makes nothing when it is asked for another one. When a connection string comes to
-/// name a database once the tour data is there, the tables of the person in it are none of the tour, whatever their
-/// names ; the ones the tour made there, as it did before it knew, go.
+/// Tour data is in the database it is asked for, whichever one a connection string of PostgreSQL names : a new one, or one of the
+/// person beside its tables. Every call of such an instance worked in the database of its connection string before, so the tour
+/// made its tables there, and said they were in the one it had made : a removal finds them there, and takes none of the person.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-async fn tour_data_is_where_a_connection_string_of_postgresql_leads() {
+async fn tour_data_is_in_the_database_it_is_asked_for_whichever_one_a_connection_string_names() {
     let Some(address) = postgresql() else { return };
     let Some(mut installation) = Installation::start("tour_data_named", &[]).await else { return };
     let admin = installation.first_admin().await;
@@ -547,23 +545,23 @@ async fn tour_data_is_where_a_connection_string_of_postgresql_leads() {
     account.run(FREE, "postgres", &format!("CREATE DATABASE {mine};")).await;
     account.run(FREE, &mine, "CREATE TABLE public.notes (id integer PRIMARY KEY);").await;
 
-    // One database is offered, the one the connection string names, and it is no new one.
-    let (_, plan) = account.tour("tour-data", json!({ "instance": BOUND })).await;
-    let plan = &plan["data"];
-    assert_eq!(plan["connectsTo"], json!(mine), "{}", short(plan));
-    assert_eq!((&plan["database"], &plan["taken"]), (&json!(mine), &json!(true)), "{}", short(plan));
-    assert_eq!(plan["databases"], json!([mine]), "{}", short(plan));
-    let (_, plan) = account.tour("tour-data", json!({ "instance": FREE })).await;
-    let plan = &plan["data"];
-    assert_eq!((&plan["connectsTo"], &plan["database"]), (&Value::Null, &json!("tour_shop")), "{}", short(plan));
-    assert!(plan["databases"].as_array().is_some_and(|databases| databases.len() > 1), "{}", short(plan));
+    // A new database is offered, and the ones of the server, whether the connection string names one or not.
+    for instance in [BOUND, FREE] {
+        let (_, plan) = account.tour("tour-data", json!({ "instance": instance })).await;
+        let plan = &plan["data"];
+        assert_eq!(plan["database"], json!("tour_shop"), "{}", short(plan));
+        let databases = plan["databases"].as_array().cloned().unwrap_or_default();
+        assert!(databases.len() > 1 && databases.contains(&json!(mine)), "{}", short(plan));
+    }
 
-    // Asked for a new database : nothing is made, neither that database nor a table in the one of the person.
-    let (status, refused) = account.tour("add-tour-data", json!({ "instance": BOUND, "database": other })).await;
-    assert_eq!(status, 400, "{}", short(&refused));
-    assert!(short(&refused).contains(&format!("names the database {mine}")), "{}", short(&refused));
-    assert!(!account.databases().await.contains(&json!(other)));
+    // A new one is made, holds the tables, and goes with them. The one the connection string names is left alone.
+    let (status, added) = account.tour("add-tour-data", json!({ "instance": BOUND, "database": other })).await;
+    assert_eq!((status, &added["data"]["made"]), (200, &json!(true)), "{}", short(&added));
+    assert_eq!(account.tables(FREE, &other).await.len(), 6);
     assert_eq!(account.tables(BOUND, &mine).await, ["public.notes"]);
+    let (removed, failed) = account.remove(BOUND).await;
+    assert_eq!((&removed[0]["databaseRemoved"], &failed), (&json!(true), &json!([])), "{}", short(&removed));
+    assert!(!account.databases().await.contains(&json!(other)));
 
     // In the one of the person, beside its table, which stays when the tour data goes.
     let body = json!({ "instance": BOUND, "database": mine, "existing": true });
@@ -576,7 +574,7 @@ async fn tour_data_is_where_a_connection_string_of_postgresql_leads() {
     assert_eq!(account.tables(FREE, &mine).await, ["public.notes"]);
 
     // Tour data in a database of its own. Then the connection string comes to name the one of the person, which has
-    // tables of the same names : a removal takes none of them, and says what to do.
+    // tables of the same names : the tour data goes with its database, and none of those.
     let body = json!({ "instance": FREE, "database": old });
     let (status, added) = account.tour("add-tour-data", body.clone()).await;
     assert_eq!((status, &added["data"]["made"]), (200, &json!(true)), "{}", short(&added));
@@ -586,20 +584,15 @@ async fn tour_data_is_where_a_connection_string_of_postgresql_leads() {
     account.run(BOUND, &mine, of_the_person).await;
     reconnect(panel, &user, &address, &named).await;
     let (removed, failed) = account.remove(FREE).await;
-    assert_eq!(removed, json!([]), "{}", short(&removed));
-    assert!(short(&failed).contains(&format!("names the database {mine} now")), "{}", short(&failed));
+    assert_eq!((&removed[0]["databaseRemoved"], &failed), (&json!(true), &json!([])), "{}", short(&removed));
+    assert!(!account.databases().await.contains(&json!(old)));
     assert_eq!(account.tables(BOUND, &mine).await, ["public.customers", "public.notes", "public.orders"]);
     let kept = account.run(BOUND, &mine, "SELECT name FROM public.customers;").await;
     assert_eq!(kept[0]["rows"], json!([{ "name": "mine" }]));
 
-    // What it says to do does it.
-    reconnect(panel, &user, &named, &address).await;
-    let (removed, failed) = account.remove(FREE).await;
-    assert_eq!((&removed[0]["databaseRemoved"], &failed), (&json!(true), &json!([])), "{}", short(&removed));
-    assert!(!account.databases().await.contains(&json!(old)));
-
-    // As the tour left it before it knew : a database it made, and its tables in the one of the person. They are told
+    // As the tour left it before : a database it made, empty, and its tables in the one of the person. They are told
     // by the comments the tour gives them.
+    reconnect(panel, &user, &named, &address).await;
     let (status, added) = account.tour("add-tour-data", body).await;
     assert_eq!(status, 200, "{}", short(&added));
     let comments = "SELECT relname::text AS name, obj_description(oid, 'pg_class') AS about FROM pg_class \
@@ -614,17 +607,21 @@ async fn tour_data_is_where_a_connection_string_of_postgresql_leads() {
         script.push_str(&format!("\nCOMMENT ON TABLE public.{name} IS '{about}';"));
     }
     account.run(BOUND, &mine, &script).await;
+    let names: Vec<String> =
+        told.iter().map(|table| format!("public.{}", table["name"].as_str().expect("a name"))).collect();
+    account.run(FREE, &old, &format!("DROP TABLE {} CASCADE;", names.join(", "))).await;
     reconnect(panel, &user, &address, &named).await;
     let (removed, failed) = account.remove(FREE).await;
     assert_eq!(failed, json!([]), "{}", short(&failed));
-    assert_eq!((&removed[0]["tables"], &removed[0]["databaseRemoved"]), (&json!(6), &json!(false)));
-    let why = removed[0]["why"].as_str().unwrap_or_default();
-    assert!(why.contains(&old) && why.contains(&mine) && !why.contains("Left alone"), "{why}");
+    assert_eq!(
+        (&removed[0]["tables"], &removed[0]["databaseRemoved"]),
+        (&json!(6), &json!(true)),
+        "{}",
+        short(&removed)
+    );
     assert_eq!(account.tables(BOUND, &mine).await, ["public.notes"]);
-    reconnect(panel, &user, &named, &address).await;
-    assert!(account.databases().await.contains(&json!(old)), "a database nobody looked into is not removed");
+    assert!(!account.databases().await.contains(&json!(old)));
 
-    let drop = format!("DROP DATABASE {mine} WITH (FORCE);\nDROP DATABASE {old} WITH (FORCE);");
-    account.run(FREE, "postgres", &drop).await;
+    account.run(FREE, "postgres", &format!("DROP DATABASE {mine} WITH (FORCE);")).await;
     installation.end().await;
 }

@@ -39,6 +39,7 @@ const DOCS_RBAC: &str = "https://docs.apimaker.dev/v4/docs/authorization/handle-
 const DOCS_GROUPS: &str = "https://docs.apimaker.dev/v4/docs/apis-security/api-group-permission.html";
 const DOCS_AMDB: &str = "https://docs.apimaker.dev/v4/docs/authorization/AMDB.html";
 const DOCS_SECRETS: &str = "https://docs.apimaker.dev/v4/docs/secrets/secrets.html#auth-token-info";
+const DOCS_AGGREGATE: &str = "https://docs.apimaker.dev/v4/docs/apis-all/schema-apis/auto-generated-schema-based-aggregate-api.html#from-a-custom-api";
 const DOCS_COLLECTION_SETTINGS: &str = "https://docs.apimaker.dev/v4/docs/settings/collectionSettings.html";
 const DOCS_CODE_SCAN: &str = "https://docs.apimaker.dev/v4/docs/apis-security/api-security-report.html#the-code-scan";
 const DOCS_SYSTEM_API_SETTINGS: &str = "https://docs.apimaker.dev/v4/docs/settings/systemApiSettings.html";
@@ -990,7 +991,6 @@ pub fn exposures(snapshot: &Snapshot) -> Vec<(String, Exposure)> {
 
 /// [`exposures`] through the grants of some of the groups only.
 fn exposures_through(snapshot: &Snapshot, groups: &[&Group]) -> Vec<(String, Exposure)> {
-    let all_api_ids = super::all_instance_api_ids();
     // The kind of an instance by its name : the last instance of a name, as a search from the end finds it.
     let kinds: crate::FastMap<&str, &str> =
         snapshot.instances.iter().map(|known| (known.name.as_str(), known.kind.as_str())).collect();
@@ -1029,9 +1029,9 @@ fn exposures_through(snapshot: &Snapshot, groups: &[&Group]) -> Vec<(String, Exp
         }
     }
 
-    // The APIs of an instance : every one for MongoDB, the ones of schemas for the others.
-    let apis_of_others: Vec<&str> = all_api_ids.iter().copied().filter(|api| api.starts_with("SCHEMA_")).collect();
-    let apis_of_mongo: Vec<&str> = all_api_ids;
+    // The APIs of a table : MongoDB has a few more than the others.
+    let apis_of_mongo = super::instance_api_ids_of("MONGO_DB");
+    let apis_of_others = super::instance_api_ids_of("");
     let set_of = |apis: &[&'static str]| -> crate::FastSet<&'static str> { apis.iter().copied().collect() };
     let (mongo_set, others_set) = (set_of(&apis_of_mongo), set_of(&apis_of_others));
 
@@ -1096,9 +1096,10 @@ fn exposures_through(snapshot: &Snapshot, groups: &[&Group]) -> Vec<(String, Exp
 /// What freezing a broad flag of a group writes as explicit grants (`NARROW_GROUP`, mode `freeze`) : what the group
 /// of this id reaches today through its grants alone, collection by collection, as the lists of the group take it
 /// (`instanceNames`, `databaseNames` as `instance:database`, `collectionNames` and `supportedApiNames` as
-/// `instance:database:collection[:API]`), in the order they are found, a value as often as it is met.
+/// `instance:database:collection[:API]`), in the order they are found, a value as often as it is met. `without` : the APIs
+/// which are left out, by their ids.
 #[must_use]
-pub fn freeze_grants(snapshot: &Snapshot, group_id: &str) -> Vec<(&'static str, String)> {
+pub fn freeze_grants(snapshot: &Snapshot, group_id: &str, without: &[String]) -> Vec<(&'static str, String)> {
     let groups: Vec<&Group> = snapshot.groups.iter().filter(|group| group.id == group_id).collect();
     let mut grants = Vec::new();
     for (_, exposure) in exposures_through(snapshot, &groups) {
@@ -1107,11 +1108,17 @@ pub fn freeze_grants(snapshot: &Snapshot, group_id: &str) -> Vec<(&'static str, 
         grants.push(("instanceNames", of.instance_name.clone()));
         grants.push(("databaseNames", format!("{}:{}", of.instance_name, of.database_name)));
         grants.push(("collectionNames", collection.clone()));
-        for (api, _) in &exposure.apis {
+        for (api, _) in exposure.apis.iter().filter(|(api, _)| !without.contains(api)) {
             grants.push(("supportedApiNames", format!("{collection}:{api}")));
         }
     }
     grants
+}
+
+/// Whether a grant of an API (`instance:database:collection:API`) is of one of these APIs.
+#[must_use]
+pub fn grants_one_of(grant: &str, apis: &[String]) -> bool {
+    grant.rsplit(':').next().is_some_and(|api| apis.iter().any(|one| one == api))
 }
 
 /// The flags of a group which go off with a flag that is frozen : the ones below it, else nothing is narrowed.
@@ -1267,6 +1274,9 @@ pub fn evaluated(snapshot: &Snapshot) -> Evaluated {
     let used: Vec<&Group> = snapshot.groups.iter().filter(|group| !snapshot.is_unused(group)).collect();
     let exposures = exposures_through(snapshot, &used);
     let mut findings = group_rules(snapshot);
+    let called = called_with_tokens(snapshot, &exposures);
+    findings.extend(aggregate::opened_by_groups(snapshot, &called));
+    findings.extend(fields::open_in_generated_apis(snapshot, &called));
     findings.extend(api_user_rules(snapshot));
     let (of_the_rows, sees_all_rows) = row_gate_rules(snapshot, &exposures);
     findings.extend(of_the_rows);
@@ -1845,6 +1855,12 @@ fn unused(granting: &Granting<'_>) -> Vec<Finding<'static>> {
     }]
 }
 
+/// The line of evidence about a group which is switched off : it grants all the same.
+fn state_of(group: &Group) -> Option<Bson> {
+    const OFF: &str = "switched off (active is false, the Groups page hides it), yet its grants apply to every API user and person whose groups name it";
+    (!group.active).then(|| evidence("State", OFF))
+}
+
 /// The rules of the API gate : what each group grants ([`GROUP_RULES`]). A group whose `active` is false grants as
 /// much as any other (a request reads the groups by their names alone), and its findings say so : the Groups page
 /// hides it.
@@ -1865,12 +1881,7 @@ fn group_rules(snapshot: &Snapshot) -> Vec<Document> {
             GROUP_RULES.iter().flat_map(|rule| rule(&granting)).collect()
         };
         for mut finding in found {
-            if !group.active {
-                finding.evidence.push(evidence(
-                    "State",
-                    "switched off (active is false, the Groups page hides it), yet its grants apply to every API user and person whose groups name it",
-                ));
-            }
+            finding.evidence.extend(state_of(group));
             findings.push(finding.into_document());
         }
     }
@@ -4663,16 +4674,29 @@ fn public_access_rules(
                 Bson::String(git_path(crate::git::kinds::SyncType::InstanceApiSettings, name, ".config.ts"))
             }),
         );
+        // The aggregate API among them : what is open is any pipeline, and the code which takes its place is shown.
+        let pipelines = aggregate::where_public(snapshot, setting);
+        let mut description = "apiAccessType IS_PUBLIC : no API user token, no person token, no group check. Anyone on the internet who finds the URL reads, writes and deletes the rows.".to_owned();
+        let mut remediation = "Set apiAccessType to TOKEN_ACCESS. Public reads belong in a custom API which returns exactly the fields the public may see.".to_owned();
+        let mut proof = vec![evidence("Settings", setting.name.clone().unwrap_or_else(|| setting.id.clone()))];
+        let mut code = None;
+        if let Some(pipelines) = pipelines {
+            description.push_str(&pipelines.description);
+            remediation.push(' ');
+            remediation.push_str(pipelines.remediation);
+            proof.push(pipelines.proof);
+            code = pipelines.code;
+        }
         findings.push(
             Finding {
                 kind: "INSTANCE_API_PUBLIC",
                 category: "PUBLIC_ACCESS",
                 severity: "CRITICAL",
                 title: format!("{} {place} is public", if is_database || is_collection { "Every API of" } else { "The" }),
-                description: "apiAccessType IS_PUBLIC : no API user token, no person token, no group check. Anyone on the internet who finds the URL reads, writes and deletes the rows.".to_owned(),
+                description,
                 target,
-                evidence: vec![evidence("Settings", setting.name.clone().unwrap_or_else(|| setting.id.clone()))],
-                remediation: "Set apiAccessType to TOKEN_ACCESS. Public reads belong in a custom API which returns exactly the fields the public may see.",
+                evidence: proof,
+                remediation: "",
                 actions: vec![
                     doc! {
                         "kind": "REQUIRE_TOKEN_ACCESS",
@@ -4686,10 +4710,10 @@ fn public_access_rules(
                 key: vec!["INSTANCE_API_PUBLIC".to_owned(), instance.clone(), database.clone(), collection.clone(), setting.api_id.clone()],
                 docs: Some(DOCS_COLLECTION_SETTINGS),
                 attack: None,
-                code: None,
+                code,
                 reviews: None,
             }
-            .into_document(),
+            .into_document_with_remediation(remediation),
         );
     }
     findings.extend(public::custom_apis(snapshot, checks).into_iter().map(Finding::into_document));
@@ -5101,7 +5125,6 @@ mod exposure_tests {
     /// The exposures as they were worked out before the grants of the groups were read once into sets : lists searched
     /// from the start. The two must agree on everything, in the same order.
     fn exposures_by_lists(snapshot: &Snapshot) -> Vec<(String, Exposure)> {
-        let all_api_ids = super::super::all_instance_api_ids();
         let type_of = |instance: &str| {
             snapshot
                 .instances
@@ -5146,9 +5169,7 @@ mod exposure_tests {
         let mut out: Vec<(String, Exposure)> = Vec::new();
         for (id, collection) in catalog {
             let database_id = format!("{}:{}", collection.instance_name, collection.database_name);
-            let is_mongo = collection.instance_type == "MONGO_DB";
-            let api_ids_of_instance: Vec<&str> =
-                all_api_ids.iter().copied().filter(|api| is_mongo || api.starts_with("SCHEMA_")).collect();
+            let api_ids_of_instance = super::super::instance_api_ids_of(&collection.instance_type);
             for group in &snapshot.groups {
                 let has_instance = group.granted("instanceNames").contains(&collection.instance_name);
                 let has_database = group.granted("databaseNames").contains(&database_id);
@@ -6925,6 +6946,10 @@ mod row_tests;
 
 #[path = "rules_access.rs"]
 mod access;
+#[path = "rules_aggregate.rs"]
+mod aggregate;
+#[path = "rules_fields.rs"]
+mod fields;
 #[path = "rules_fixes.rs"]
 mod fixes;
 #[path = "rules_public.rs"]

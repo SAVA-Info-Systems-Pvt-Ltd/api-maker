@@ -39,6 +39,10 @@ pub enum Holds {
     Shape(Shape, u32),
     /// Bytes.
     Bytes,
+    /// Whole numbers of so many bits (PostgreSQL : what a condition compares them with has to know, [`fit_values`]).
+    Whole(u8),
+    /// A date with a time (what a condition compares it with has to know, [`fit_values`]).
+    Moment,
 }
 
 /// The kinds of shapes of MySQL and MariaDB.
@@ -80,7 +84,7 @@ impl Shape {
     }
 }
 
-/// The columns of a table which hold such values, by their names. A column of plain values is not in it.
+/// The columns of a table which hold such values, by their names. A column of other plain values is not in it.
 pub type Columns = HashMap<String, Holds>;
 
 /// How long what a catalog said of a table is taken as it is.
@@ -138,6 +142,146 @@ pub fn json_of(held: &Columns) -> Vec<String> {
         held.iter().filter(|(_, holds)| **holds == Holds::Json).map(|(name, _)| name.clone()).collect();
     names.sort_unstable();
     names
+}
+
+/// Whether a number is one of a column of whole numbers of so many bits.
+fn fits(number: f64, bits: u8) -> bool {
+    let most = 2_f64.powi(i32::from(bits) - 1);
+    number.fract() == 0.0 && (-most..most).contains(&number)
+}
+
+/// The moment a text writes in full, with its time and its zone, as JSON has a date : `2024-02-29T10:20:30.000Z`. A day alone, and
+/// a time without a zone, is no one moment.
+fn moment_of(text: &str) -> Option<bson::DateTime> {
+    let bytes = text.as_bytes();
+    let digits = |from: usize, to: usize| bytes.get(from..to).is_some_and(|part| part.iter().all(u8::is_ascii_digit));
+    let signs = [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':')].iter().all(|(at, sign)| bytes.get(*at) == Some(sign));
+    let is_day = signs && digits(0, 4) && digits(5, 7) && digits(8, 10) && digits(11, 13) && digits(14, 16);
+    let zone = bytes.get(16..).unwrap_or_default();
+    let is_in_a_zone = zone.ends_with(b"Z")
+        || zone.len() >= 6 && matches!(zone[zone.len() - 6], b'+' | b'-') && zone[zone.len() - 3] == b':';
+    (is_day && is_in_a_zone).then(|| am_value::js::date::parse(text)).flatten().map(bson::DateTime::from_millis)
+}
+
+/// What a condition can hold which the columns of the table have to be known for ([`fit_values`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Doubts {
+    /// A number not every column of whole numbers can hold, for a database which reads a value as the type of the column
+    /// beside it ([`am_sql::Dialect::reads_types`]). (The smallest whole numbers have 16 bits.)
+    pub numbers: bool,
+    /// A moment written as a text, for an API without a schema, which would have said what is a date.
+    pub moments: bool,
+}
+
+/// Whether the columns of the table have to be known for a condition. Without a value in doubt nobody asks for them.
+#[must_use]
+pub fn asks_for_columns(find: &Document, doubts: Doubts) -> bool {
+    fn doubtful(value: &Bson, doubts: Doubts) -> bool {
+        match value {
+            Bson::Document(object) => asks_for_columns(object, doubts),
+            Bson::Array(items) => items.iter().any(|item| doubtful(item, doubts)),
+            Bson::String(text) => doubts.moments && moment_of(text).is_some(),
+            other => doubts.numbers && as_number(other).is_some_and(|number| !fits(number, 16)),
+        }
+    }
+    // (The builder writes the numbers of an expression itself.)
+    find.iter().any(|(key, value)| match key.as_str() {
+        "$comment" | "$mod" => false,
+        "$expr" => doubtful(value, Doubts { numbers: false, ..doubts }),
+        _ => doubtful(value, doubts),
+    })
+}
+
+/// The values a condition compares columns with, as the database can compare them, in place :
+///
+/// - A number a column of whole numbers can not hold (`1.5`, or one which is too big) is marked as a number of any kind
+///   ([`am_sql::NUMBER`]) : PostgreSQL reads a value as the type of the column beside it, and refuses the statement for such a
+///   one. The column is compared with it all the same : no whole number is `1.5`, and every one of 32 bits is less than
+///   `3000000000`.
+/// - A moment written as a text beside a column of dates with a time is that moment : a database reads the text as a time of its
+///   own zone, or not at all.
+pub fn fit_values(find: &mut Document, held: &Columns) {
+    /// One value beside a column. Gives whether it is another one now.
+    fn fitted(value: &mut Bson, holds: Holds) -> bool {
+        match (holds, &*value) {
+            (Holds::Moment, Bson::String(text)) => {
+                let Some(moment) = moment_of(text) else { return false };
+                *value = Bson::DateTime(moment);
+                true
+            }
+            (Holds::Whole(bits), number) => {
+                let is_one = as_number(number).is_some_and(|number| number.is_finite() && !fits(number, bits));
+                if is_one {
+                    let number = std::mem::take(value);
+                    *value = Bson::Document(Document::from_iter([(am_sql::NUMBER.to_owned(), number)]));
+                }
+                is_one
+            }
+            _ => false,
+        }
+    }
+    fn operators(of: &mut Document, holds: Holds) {
+        for (operator, operand) in of.iter_mut() {
+            match (operator.as_str(), operand) {
+                ("$eq" | "$ne" | "$gt" | "$gte" | "$lt" | "$lte", value) => {
+                    fitted(value, holds);
+                }
+                ("$in" | "$nin", Bson::Array(list)) => {
+                    for value in list {
+                        fitted(value, holds);
+                    }
+                }
+                ("$between", Bson::Document(ends)) => {
+                    for (_, value) in ends.iter_mut() {
+                        fitted(value, holds);
+                    }
+                }
+                ("$not", Bson::Document(negated)) => operators(negated, holds),
+                _ => {}
+            }
+        }
+    }
+    /// The moments an expression compares a column with (`{ $gt: ["$seen", "2024-02-29T10:20:30.000Z"] }`).
+    fn expression(value: &mut Bson, held: &Columns) {
+        match value {
+            Bson::Array(items) => items.iter_mut().for_each(|item| expression(item, held)),
+            Bson::Document(object) => {
+                for (_, operand) in object.iter_mut() {
+                    if let Bson::Array(sides) = operand
+                        && let [left, right] = sides.as_mut_slice()
+                    {
+                        let is_date = |side: &Bson| {
+                            let column = side.as_str().and_then(|text| text.strip_prefix('$'));
+                            column.is_some_and(|column| held.get(column) == Some(&Holds::Moment))
+                        };
+                        if is_date(left) {
+                            fitted(right, Holds::Moment);
+                        } else if is_date(right) {
+                            fitted(left, Holds::Moment);
+                        }
+                    }
+                    expression(operand, held);
+                }
+            }
+            _ => {}
+        }
+    }
+    for (key, value) in find.iter_mut() {
+        match value {
+            Bson::Array(list) if matches!(key.as_str(), "$and" | "$or" | "$nor") => {
+                list.iter_mut().filter_map(Bson::as_document_mut).for_each(|find| fit_values(find, held));
+            }
+            value if key == "$expr" => expression(value, held),
+            value => {
+                let Some(holds) = held.get(key.as_str()).copied() else { continue };
+                if let Bson::Document(of) = value {
+                    operators(of, holds);
+                } else if fitted(value, holds) && matches!(value, Bson::Document(_)) {
+                    *value = Bson::Document(Document::from_iter([("$eq".to_owned(), std::mem::take(value))]));
+                }
+            }
+        }
+    }
 }
 
 /// The key of a table for [`Remembered`] : the server, the database and the table.
@@ -411,6 +555,87 @@ fn list_of<T>(value: &Bson, item: impl Fn(&Bson) -> Option<T>) -> Option<Vec<T>>
 
 #[cfg(test)]
 mod tests {
+    /// The columns of a table, and what becomes of a condition on them : whether they were asked for, and the condition.
+    fn fitted(find: Bson, doubts: Doubts) -> (bool, Bson) {
+        let held: Columns = [
+            ("small".to_owned(), Holds::Whole(16)),
+            ("whole".to_owned(), Holds::Whole(32)),
+            ("big".to_owned(), Holds::Whole(64)),
+            ("data".to_owned(), Holds::Json),
+            ("seen".to_owned(), Holds::Moment),
+        ]
+        .into();
+        let Bson::Document(mut find) = find else { panic!("an object") };
+        let asks = asks_for_columns(&find, doubts);
+        fit_values(&mut find, &held);
+        (asks, Bson::Document(find))
+    }
+
+    #[test]
+    fn a_number_a_column_of_whole_numbers_can_not_hold_is_marked() {
+        use bson::bson;
+        let numbers = Doubts { numbers: true, moments: false };
+        let fitted = |find: Bson| fitted(find, numbers);
+        // Numbers every such column can hold : nobody asks what the columns are.
+        let plain = bson!({ "whole": 5, "small": { "$in": [1, -32768] }, "words": "1.5", "data": { "$exists": true } });
+        assert_eq!(fitted(plain.clone()), (false, plain));
+        // A column of another kind takes any number.
+        assert_eq!(fitted(bson!({ "price": 1.5 })), (true, bson!({ "price": 1.5 })));
+        assert_eq!(
+            fitted(bson!({ "whole": 1.5, "small": 40000, "big": { "$lte": 3_000_000_000_i64 } })).1,
+            bson!({ "whole": { "$eq": { "$number": 1.5 } }, "small": { "$eq": { "$number": 40000 } }, "big": { "$lte": 3_000_000_000_i64 } })
+        );
+        assert_eq!(
+            fitted(bson!({
+                "$or": [{ "whole": { "$in": [1, 2.5, null], "$ne": 7 } }, { "$nor": [{ "whole": { "$not": { "$gt": 1e10 } } }] }],
+                "whole": { "$between": { "$min": 0.5, "$max": 9 }, "$mod": [2, 0] },
+            }))
+            .1,
+            bson!({
+                "$or": [
+                    { "whole": { "$in": [1, { "$number": 2.5 }, null], "$ne": 7 } },
+                    { "$nor": [{ "whole": { "$not": { "$gt": { "$number": 1e10 } } } }] },
+                ],
+                "whole": { "$between": { "$min": { "$number": 0.5 }, "$max": 9 }, "$mod": [2, 0] },
+            })
+        );
+        // What the builder writes itself (`$expr`), and what is no comparison, asks nothing.
+        let find = doc! { "$expr": { "$gt": ["$a", 1.5] }, "a": { "$mod": [40000, 1.5] } };
+        assert!(!asks_for_columns(&find, numbers));
+        assert!(!asks_for_columns(&doc! { "a": 1.5 }, Doubts { numbers: false, moments: true }));
+    }
+
+    #[test]
+    fn a_moment_beside_a_column_of_dates_is_one() {
+        use bson::bson;
+        let moments = Doubts { numbers: false, moments: true };
+        let fitted = |find: Bson| fitted(find, moments);
+        let text = "2024-02-29T10:20:30.000Z";
+        let date = bson::DateTime::from_millis(1_709_202_030_000);
+        assert_eq!(fitted(bson!({ "seen": text })), (true, bson!({ "seen": date })));
+        assert_eq!(
+            fitted(bson!({
+                "$or": [{ "seen": { "$gte": "2024-02-29T15:50:30+05:30", "$ne": null } }, { "seen": { "$in": [text, "x"] } }],
+                "seen": { "$not": { "$between": { "$min": text, "$max": "2024-02-29T10:20Z" } } },
+                "$expr": { "$and": [{ "$gt": ["$seen", text] }, { "$lt": [text, "$seen"] }, { "$eq": ["$words", text] }] },
+            })),
+            (
+                true,
+                bson!({
+                    "$or": [{ "seen": { "$gte": date, "$ne": null } }, { "seen": { "$in": [date, "x"] } }],
+                    "seen": { "$not": { "$between": { "$min": date, "$max": bson::DateTime::from_millis(1_709_202_000_000) } } },
+                    "$expr": { "$and": [{ "$gt": ["$seen", date] }, { "$lt": [date, "$seen"] }, { "$eq": ["$words", text] }] },
+                })
+            )
+        );
+        // A column of texts keeps the text, and a day alone or a time without a zone is no one moment.
+        assert_eq!(fitted(bson!({ "words": text })), (true, bson!({ "words": text })));
+        for text in ["2024-02-29", "2024-02-29T10:20:30", "2024-02-29 10:20:30Z", "2024-13-29T10:20:30Z", "soon", ""] {
+            let find = bson!({ "seen": text });
+            assert_eq!(fitted(find.clone()), (false, find), "{text}");
+        }
+    }
+
     use bson::bson;
 
     use super::*;

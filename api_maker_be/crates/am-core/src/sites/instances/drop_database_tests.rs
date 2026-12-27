@@ -247,6 +247,40 @@ async fn on_a_server_postgresql_removes_a_database_the_panel_read_and_one_anothe
     site.end().await;
 }
 
+/// A connection string of PostgreSQL can name a database. The statements about another one run in there, where its login may be ;
+/// the ones about that one itself run outside of it, as nobody renames or removes the database they are in.
+#[tokio::test]
+async fn on_a_server_postgresql_renames_and_removes_a_database_whichever_one_the_connection_string_names() {
+    let Ok(server) = std::env::var("AM_TEST_POSTGRESQL") else { return };
+    let server: String = server.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+    let test = "dd_pn";
+    let name = |what: &str| format!("{test}_{what}_{}", std::process::id());
+    let (mine, other, renamed) = (name("mine"), name("other"), name("to"));
+    let Some(site) = Installation::of(test, "POSTGRE_SQL_DB", &format!("{server}/{mine}")).await else { return };
+    let of = postgresql();
+    of.make(&site, &mine).await;
+    let account = doc! { "_id": bson::oid::ObjectId::parse_str(&site.account).expect("an id") };
+    let user = site.app.find_one(crate::app::collection::USERS, account).await.expect("read").expect("the account");
+    let db = Bson::String("db".to_owned());
+    let instance = super::active_instance(&site.app, &db, user.get_object_id("_id").expect("an id")).await;
+    let instance = instance.expect("read").expect("the instance");
+    let (am, _) = super::reach(&site.app, &user, instance, &mine, "").await.expect("the server");
+    for (database, place) in [(&other, mine.as_str()), (&mine, "postgres")] {
+        let found = super::designer::goes_outside(&site.app, &am, am_ddl::Kind::PostgreSql, database).await;
+        assert_eq!(found, place, "the statements about {database}");
+    }
+
+    Box::pin(renamed_after_it_was_read(&site, test, &of, &other, &renamed)).await;
+    Box::pin(removed_after_it_was_read(&site, test, &of, &other)).await;
+    of.read(&site, &mine).await;
+    Box::pin(renamed_after_it_was_read(&site, test, &of, &mine, &renamed)).await;
+    Box::pin(removed_after_it_was_read(&site, test, &of, &mine)).await;
+    for database in [&mine, &other, &renamed] {
+        let _ = of.clean(&site, database).await;
+    }
+    site.end().await;
+}
+
 #[tokio::test]
 async fn on_a_server_a_database_the_panel_read_is_renamed_by_every_kind_which_renames_one() {
     let kinds = [

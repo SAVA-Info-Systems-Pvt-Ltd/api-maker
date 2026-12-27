@@ -532,6 +532,19 @@ pub(crate) fn outside(kind: Kind, database: &str) -> String {
     }
 }
 
+/// [`outside`] for a statement which is run now. PostgreSQL : in the database the connection string names, which its login may open,
+/// unless it is the one the statement is about.
+pub(crate) async fn goes_outside(app: &App, am: &AmData, kind: Kind, database: &str) -> String {
+    if kind == Kind::PostgreSql {
+        let text = crate::engine::connection_string(app, am).await.ok();
+        let named = text.and_then(|text| crate::engine::postgres::database_named_by(&text));
+        if let Some(named) = named.filter(|named| named != database) {
+            return named;
+        }
+    }
+    outside(kind, database)
+}
+
 /// `POST /:apiPath/table-designer/:instanceName/drop-table` : the statement which removes a table (`{ database,
 /// table, cascade, ifExists }`), and what became of it when the body says to run it (`run`). The schemas of the
 /// account are the panel's to remove. A table removed is recorded when the body says where (`record`).
@@ -679,7 +692,8 @@ pub(super) async fn alter_database(
     if renamed && kind == Kind::PostgreSql {
         engine.retire();
     }
-    let report = run_made(app, &am, &engine, kind, &outside(kind, &database), made, false).await?;
+    let place = goes_outside(app, &am, kind, &database).await;
+    let report = run_made(app, &am, &engine, kind, &place, made, false).await?;
     let ran = all_ran(&report);
     answer.insert("report", report);
     if ran && renamed {
@@ -734,7 +748,8 @@ pub(super) async fn drop_database(
     // The connections this server keeps open to the database go first : PostgreSQL removes no database a connection
     // is open to, and the pages of the panel which read its tables left theirs in the pools.
     engine.retire();
-    let report = run_made(app, &am, &engine, kind, &outside(kind, &database), &made, false).await?;
+    let place = goes_outside(app, &am, kind, &database).await;
+    let report = run_made(app, &am, &engine, kind, &place, &made, false).await?;
     let ran = all_ran(&report);
     if ran {
         engine.retire();

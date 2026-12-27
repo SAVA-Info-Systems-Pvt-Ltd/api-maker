@@ -205,6 +205,7 @@ fn columns_of(found: &[Bson]) -> Columns {
         let holds = match data_type.as_str() {
             "vector" => Holds::Vector,
             "json" => Holds::Json,
+            "datetime" | "timestamp" => Holds::Moment,
             "binary" | "varbinary" | "tinyblob" | "blob" | "mediumblob" | "longblob" | "bit" => Holds::Bytes,
             other => match columns::Shape::of_type(other) {
                 Some(shape) => Holds::Shape(shape, srid_of(&catalog::value(row, "SRS_ID")).unwrap_or(0)),
@@ -886,6 +887,13 @@ impl SqlDriver for MySql {
         true
     }
 
+    fn fit_values<'a>(&'a self, app: &'a App, am: &'a AmData, find: &'a mut Document) -> BoxFuture<'a, Outcome<()>> {
+        Box::pin(async move {
+            columns::fit_values(find, &*self.columns_of(app, am).await?);
+            Ok(())
+        })
+    }
+
     fn json_columns<'a>(&'a self, app: &'a App, am: &'a AmData) -> BoxFuture<'a, Outcome<Vec<String>>> {
         Box::pin(async move { Ok(columns::json_of(&*self.columns_of(app, am).await?)) })
     }
@@ -923,7 +931,7 @@ impl SqlDriver for MySql {
                         Some(Holds::Vector) => columns::vector_bytes(value),
                         Some(Holds::Shape(shape, srid)) => columns::shape_bytes(value, *shape, *srid),
                         Some(Holds::Bytes) => am_sql::postgres::buffer_of(value),
-                        Some(Holds::Json) | None => None,
+                        Some(Holds::Json | Holds::Whole(_) | Holds::Moment) | None => None,
                     };
                     if let Some(made) = made {
                         *value = columns::bound(columns::bytes(made));

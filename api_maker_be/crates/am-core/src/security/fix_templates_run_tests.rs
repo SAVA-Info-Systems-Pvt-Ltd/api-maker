@@ -23,7 +23,7 @@ use am_sandbox::{
 use bson::{Bson, Document, bson, doc};
 use futures_util::future::BoxFuture;
 
-use super::{RowScopeHook, ThroughStep, row_scope_hook_code};
+use super::{RowScopeHook, ThroughStep, aggregate_api_code, caller_check_code, row_scope_hook_code};
 use crate::security::code::patch;
 
 const ADMIN: &str = "608ea15e890e0c4d20101a4d";
@@ -734,6 +734,152 @@ async fn the_hook_through_the_rows_of_the_person_scopes_rows_in_every_language()
         let code = runnable(&through_hook_with(family, 1, Some("written_by")), family).await;
         scopes_through_as_its_typescript_does(family, link, &code).await;
         stamps_who_wrote_a_row(family, link, &code).await;
+        reached.leave().await;
+    }
+}
+
+/// A MongoDB which answers every aggregate with one row, and keeps what it was asked.
+#[derive(Default)]
+struct Counted {
+    asked: parking_lot::Mutex<Vec<Document>>,
+}
+
+impl Calls for Counted {
+    fn call<'a>(&'a self, api: &'a str, args: Vec<Bson>, there: Arc<dyn There>) -> BoxFuture<'a, Called> {
+        Box::pin(async move {
+            if api != "db.aggregate" {
+                return NoCalls.call(api, args, there).await;
+            }
+            self.asked.lock().push(args.first().and_then(Bson::as_document).cloned().unwrap_or_default());
+            Called { outcome: Ok(bson!([{ "_id": "Pune", "count": 3 }])), logs: Vec::new(), written: None }
+        })
+    }
+}
+
+/// Every language whose runner can be reached : the custom API which takes the place of an aggregate API runs the
+/// pipeline of its code with the value of the caller, and refuses an operator in the place of the value before anything
+/// is asked of the database.
+#[tokio::test]
+async fn the_code_in_the_place_of_an_aggregate_api_runs_in_every_language() {
+    let runtimes = Runtimes::built_in();
+    for family in Family::ALL {
+        let Some(runtime) = runtimes.of_family(family, None).cloned() else { continue };
+        let Some(reached) = reach(&runtime).await else {
+            eprintln!("{} : no runner here (AM_TEST_SANDBOX_DOCKER=1 starts a sandbox for it)", family.label());
+            continue;
+        };
+        let name = family.label();
+        let code = aggregate_api_code(family, ["mongodb", "shop", "orders"], "status", "city");
+        let code = runnable(&code, family).await;
+        let link = reached.link();
+
+        let database = Arc::new(Counted::default());
+        let given = doc! { "body": { "status": "it's \"PAID\"" } };
+        let answered = ran_with(link, &code, "CUSTOM_API", None, given, Arc::clone(&database) as Arc<dyn Calls>).await;
+        assert!(errors(&answered).is_empty(), "{name} : {:?}", errors(&answered));
+        let asked = database.asked.lock().clone();
+        let [asked] = &asked[..] else { panic!("{name} : one aggregate, not {asked:?}") };
+        let of = |key: &str| asked.get_str(key).unwrap_or_default().to_owned();
+        assert_eq!([of("instance"), of("database"), of("collection")], ["mongodb", "shop", "orders"], "{name}");
+        let stages = am_value::json::to_string(asked.get("aggregateQuery").expect("a pipeline"));
+        let sorted = |text: &str| {
+            let mut letters: Vec<char> = text.chars().collect();
+            letters.sort_unstable();
+            letters
+        };
+        let expected = r#"[{"$match":{"status":"it's \"PAID\""}},{"$group":{"_id":"$city","count":{"$sum":1}}},{"$sort":{"count":-1}},{"$limit":100}]"#;
+        // (A map of some languages keeps no order of its keys.)
+        assert_eq!(sorted(&stages), sorted(expected), "{name} : {stages}");
+        let rows = answered.res.get("output").map(am_value::json::to_string).unwrap_or_default();
+        assert!(rows.contains("Pune"), "{name} : {rows}");
+
+        for body in [doc! { "status": { "$ne": Bson::Null } }, doc! {}] {
+            let database = Arc::new(Counted::default());
+            let given = doc! { "body": body.clone() };
+            let refused =
+                ran_with(link, &code, "CUSTOM_API", None, given, Arc::clone(&database) as Arc<dyn Calls>).await;
+            assert_eq!(status(&refused), Some(400.0), "{name} : {body} : {:?}", refused.res);
+            assert_eq!(
+                errors(&refused)[0].get_str("message").ok(),
+                Some("Please give the status as a text."),
+                "{name}"
+            );
+            assert!(database.asked.lock().is_empty(), "{name} : nothing is asked");
+        }
+        eprintln!("{name} : runs");
+        reached.leave().await;
+    }
+}
+
+/// The secrets of an account, and its check of signatures : only `good` is one. Keeps what it was asked to check.
+#[derive(Default)]
+struct Signatures {
+    checked: parking_lot::Mutex<Vec<Document>>,
+}
+
+impl Calls for Signatures {
+    fn call<'a>(&'a self, api: &'a str, args: Vec<Bson>, there: Arc<dyn There>) -> BoxFuture<'a, Called> {
+        Box::pin(async move {
+            let answer = match api {
+                "system.getSecret" => Bson::from(format!("the {}", args.first().map(to_text_of).unwrap_or_default())),
+                "system.verifySignature" => {
+                    let asked = args.first().and_then(Bson::as_document).cloned().unwrap_or_default();
+                    let is_good = asked.get_str("signature").ok() == Some("good");
+                    self.checked.lock().push(asked);
+                    Bson::Boolean(is_good)
+                }
+                _ => return NoCalls.call(api, args, there).await,
+            };
+            Called { outcome: Ok(answer), logs: Vec::new(), written: None }
+        })
+    }
+}
+
+/// Every language whose runner can be reached : the first lines the report shows for a public custom API let the caller
+/// through whose signature (or key) is right, and refuse every other one with 401.
+#[tokio::test]
+async fn the_check_of_a_public_api_runs_in_every_language() {
+    let runtimes = Runtimes::built_in();
+    for family in Family::ALL {
+        let Some(runtime) = runtimes.of_family(family, None).cloned() else { continue };
+        let Some(reached) = reach(&runtime).await else {
+            eprintln!("{} : no runner here (AM_TEST_SANDBOX_DOCKER=1 starts a sandbox for it)", family.label());
+            continue;
+        };
+        let (name, link) = (family.label(), reached.link());
+        for (is_signature, header, secret, wrong) in [
+            (true, "x-signature", "the partner.webhookSecret", "Wrong signature."),
+            (false, "x-api-key", "the partner.apiKey", "Wrong key."),
+        ] {
+            let code = runnable(&caller_check_code(family, is_signature), family).await;
+            for (given, is_let_in) in [(Some("good"), true), (Some("bad"), false), (None, false)] {
+                let mut headers = Document::new();
+                if let Some(given) = given {
+                    headers.insert(header, given);
+                }
+                let asked = Arc::new(Signatures::default());
+                let request = doc! { "body": {}, "rawBody": "e30=", "headers": headers };
+                let calls = Arc::clone(&asked) as Arc<dyn Calls>;
+                let answered = ran_with(link, &code, "CUSTOM_API", None, request, calls).await;
+                let told = errors(&answered);
+                if is_let_in {
+                    assert!(told.is_empty(), "{name} {header} : {told:?}");
+                } else {
+                    assert_eq!(status(&answered), Some(401.0), "{name} {header} {given:?} : {told:?}");
+                    assert_eq!(told[0].get_str("message").ok(), Some(wrong), "{name} {header} {given:?}");
+                }
+                let checked = asked.checked.lock().clone();
+                let [checked] = &checked[..] else { panic!("{name} {header} {given:?} : one check, not {checked:?}") };
+                assert_eq!(checked.get_str("secret").ok(), Some(secret), "{name} {header}");
+                let body = [checked.get_str("payload").ok(), checked.get_str("payloadEncoding").ok()];
+                assert_eq!(
+                    body,
+                    if is_signature { [Some("e30="), Some("base64")] } else { [None, None] },
+                    "{name} {header}"
+                );
+            }
+        }
+        eprintln!("{name} : runs");
         reached.leave().await;
     }
 }

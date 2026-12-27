@@ -52,7 +52,7 @@ pub(crate) struct Site {
     pub(crate) database: String,
     /// The instance which works in the database, and the one for the whole server.
     pub(super) instance: Arc<Document>,
-    whole: Arc<Document>,
+    pub(super) whole: Arc<Document>,
     removes: Vec<String>,
     pub(super) app_token: String,
     tokens: HashMap<&'static str, String>,
@@ -65,6 +65,16 @@ pub(super) struct Said {
     pub(super) status: i64,
     pub(super) data: Bson,
     pub(super) message: String,
+}
+
+impl Said {
+    /// What the envelope of an API says.
+    pub(super) fn of(envelope: &Document) -> Self {
+        let status = envelope.get("statusCode").and_then(am_value::js::value::as_number).unwrap_or(0.0);
+        let errors = envelope.get("errors").map(am_value::json::to_string).unwrap_or_default();
+        #[expect(clippy::cast_possible_truncation, reason = "a status")]
+        Self { status: status as i64, data: envelope.get("data").cloned().unwrap_or(Bson::Null), message: errors }
+    }
 }
 
 /// Rows as they arrive.
@@ -102,7 +112,13 @@ impl Site {
         }
     }
 
-    async fn run(&self, instance: &Arc<Document>, statement: &str) {
+    /// (No database here writes its names in capitals.)
+    #[expect(clippy::unused_self, reason = "the tests of both editions are the same")]
+    pub(super) fn quoted(&self, name: &str) -> String {
+        name.to_owned()
+    }
+
+    pub(super) async fn run(&self, instance: &Arc<Document>, statement: &str) {
         let ran = self.ran(instance, statement).await;
         ran.unwrap_or_else(|thrown| panic!("{} : {statement} : {thrown:?}", self.kind));
     }
@@ -388,7 +404,11 @@ impl Site {
         api: InstanceApi,
         more: (Option<u8>, Document, Bson),
     ) -> Said {
-        let request = self.request(person, table, api, more);
+        self.sent(self.request(person, table, api, more), api).await
+    }
+
+    /// What an API answers to a request.
+    pub(super) async fn sent(&self, request: ApiRequest, api: InstanceApi) -> Said {
         if matches!(api.kind, K::GetAllStream | K::QueryStream) {
             let taken = Taken::default();
             let ran = Box::pin(crate::instance::stream_from_code(&self.app, request, api, &taken)).await;
@@ -399,11 +419,8 @@ impl Site {
             };
         }
         let envelope = Box::pin(crate::instance::call(&self.app, request, api)).await;
-        let envelope = envelope.unwrap_or_else(|thrown| panic!("{} {table} {api:?} : {thrown:?}", self.kind));
-        let status = envelope.get("statusCode").and_then(am_value::js::value::as_number).unwrap_or(0.0);
-        let errors = envelope.get("errors").map(am_value::json::to_string).unwrap_or_default();
-        #[expect(clippy::cast_possible_truncation, reason = "a status")]
-        Said { status: status as i64, data: envelope.get("data").cloned().unwrap_or(Bson::Null), message: errors }
+        let envelope = envelope.unwrap_or_else(|thrown| panic!("{} {api:?} : {thrown:?}", self.kind));
+        Said::of(&envelope)
     }
 
     /// The ids of the rows of an answer, as the numbers they are made of.
@@ -502,6 +519,41 @@ impl Site {
         let statement =
             "ALTER TABLE orders ADD CONSTRAINT of_customer FOREIGN KEY (customer_id) REFERENCES people (id)";
         self.run(&self.instance, statement).await;
+    }
+
+    /// Lets the instance of the site sign in as somebody who may read its database and not open another one of the server, which
+    /// comes first by its name. Gives the name of that one. (PostgreSQL : the others show nobody what is closed.)
+    pub(crate) async fn reads_beside_a_closed_database(&mut self) -> String {
+        let (login, password) = (format!("am_reader_{}", std::process::id()), "Reader_2026");
+        let closed = format!("am_0_closed_{}", std::process::id());
+        let of_server = [
+            format!("CREATE DATABASE {closed}"),
+            format!("REVOKE CONNECT ON DATABASE {closed} FROM PUBLIC"),
+            format!("CREATE ROLE {login} LOGIN PASSWORD '{password}'"),
+        ];
+        let of_database = [format!("GRANT SELECT ON ALL TABLES IN SCHEMA public TO {login}")];
+        let gone = [format!("DROP DATABASE {closed}"), format!("DROP ROLE {login}")];
+        for statement in &of_server {
+            self.run(&self.whole, statement).await;
+        }
+        for statement in &of_database {
+            self.run(&self.instance, statement).await;
+        }
+        // (The database of the site goes before them, with what the login was given in it.)
+        self.removes.extend(gone);
+        let own = self.instance.get_str("connectionStringForTesting").expect("a connection string");
+        let (scheme, address) = own.split_once("://").expect("an URL");
+        let as_reader = format!("{scheme}://{login}:{password}@{}", address.split_once('@').expect("a login").1);
+        let instances = self.app.meta.database().collection::<Document>(collection::INSTANCES);
+        let changed = doc! { "$set": { "connectionStringForTesting": as_reader } };
+        instances.update_one(doc! { "user": self.account, "name": "db" }, changed).await.expect("another login");
+        self.app.meta.cache().invalidate(collection::INSTANCES);
+        closed
+    }
+
+    /// More statements which run once the database of the site is gone.
+    pub(super) fn removes_after(&mut self, statements: Vec<String>) {
+        self.removes.extend(statements);
     }
 
     pub(crate) async fn close(self) {
@@ -848,6 +900,50 @@ async fn documents(site: &mut Site) {
             &[1, 2, 3],
         )
         .await;
+
+        // A pipeline of a table without an owner reads the rows of the person of the other tables, whichever stage reads them.
+        let lookup = |more: Document| {
+            let mut lookup = doc! { "from": "orders", "localField": "_id", "foreignField": "customer_id", "as": "o" };
+            lookup.extend(more);
+            bson!([{ "$lookup": lookup }, { "$unwind": "$o" }, { "$replaceWith": "$o" }])
+        };
+        let nobody = || bson!({ "$match": { "_id": Bson::Null } });
+        let graph = doc! {
+            "from": "orders", "startWith": "$_id", "connectFromField": "no_way_on", "connectToField": "customer_id", "as": "o",
+        };
+        let cheap = bson!({ "$match": { "total": { "$gt": 0 } } });
+        for (stages, wanted) in [
+            (lookup(doc! {}), [&[1_u8, 2][..], &[3], &[1, 2, 3]]),
+            (lookup(doc! { "pipeline": [cheap] }), [&[1, 2], &[3], &[1, 2, 3]]),
+            (bson!([nobody(), { "$unionWith": "orders" }]), [&[1, 2], &[3], &[1, 2, 3]]),
+            (
+                bson!([nobody(), { "$unionWith": { "coll": "ticket_messages", "pipeline": [{ "$match": {} }] } }]),
+                [&[1, 2], &[3], &[1, 2, 3]],
+            ),
+            (
+                bson!([{ "$graphLookup": graph }, { "$unwind": "$o" }, { "$replaceWith": "$o" }]),
+                [&[1, 2], &[3], &[1, 2, 3]],
+            ),
+        ] {
+            for (person, wanted) in ["diya", "kabir", "root"].into_iter().zip(wanted) {
+                let what = format!("the rows of others in {stages}");
+                site.gives(&what, person, "people", of(K::Aggregate), save(stages.clone()), wanted).await;
+            }
+            let said = site.ask("nobody", "people", of(K::Aggregate), save(stages)).await;
+            site.check("rows of persons, for nobody", said.status == 403, &format!("{} {}", said.status, said.data));
+        }
+        for stages in [
+            bson!([{ "$merge": "orders" }]),
+            bson!([{ "$out": "orders" }]),
+            bson!([{ "$unionWith": { "coll": "orders", "pipeline": [{ "$collStats": { "count": {} } }] } }]),
+        ] {
+            let said = site.ask("diya", "people", of(K::Aggregate), save(stages.clone())).await;
+            site.check(
+                "what goes to the rows of all",
+                said.status == 403,
+                &format!("{stages} : {} {} {}", said.status, said.data, said.message),
+            );
+        }
 
         let said = site.ask("diya", "orders", of(K::ArrayOperations), save(bson!({ "find": {}, "operations": [{ "operation": "set", "dataToSet": { "customer_id": &kabir }, "arrayFilters": [{ "x": 1 }] }] }))).await;
         site.check("an array operation on the owner", said.status == 403, &format!("{} {}", said.status, said.message));

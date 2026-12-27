@@ -5,6 +5,8 @@
 //! The conditions on another table (`{ "customer_id": { "email": … } }`, the `find` of an item of `deep`) are held to what
 //! the groups say of that table.
 //!
+//! A pipeline of MongoDB is kept to what its caller sees, of its own table and of the ones it reads besides ([`super::seen`]).
+//!
 //! What is looked at is what the caller sent, before the hooks : what a hook or the owner of the rows adds is the
 //! account's own. A request whose groups hide nothing costs a look at them.
 
@@ -12,26 +14,37 @@ use std::sync::Arc;
 
 use bson::{Bson, Document, doc};
 
-use super::pipeline::{First, searches_text};
-use super::{columns, flat, join, read, schema};
+use super::seen::{Columns, View, Views, keep, keep_joins};
+use super::{access, columns, context, flat, join, pipeline, read, row_owner, schema};
 use crate::app::App;
 use crate::aqp;
-use crate::consts::{AccessType, InstanceApi, InstanceApiKind as Kind, status};
+use crate::consts::{AccessType, ApiCategory, InstanceApi, InstanceApiKind as Kind, status};
 use crate::error::{Outcome, Thrown};
-use crate::request::{AmData, ApiRequest};
+use crate::request::{AmData, ApiRequest, Common};
 
-/// Whether the groups of the caller may hide columns of the table of the request : only then is there anything to look at.
-pub(super) fn may_be_hidden(am: &AmData) -> bool {
+/// Whether there is anything to look at : the groups of the caller may hide columns of the table of the request, or a pipeline
+/// goes to other tables.
+pub(super) fn is_due(request: &ApiRequest, am: &AmData, api: InstanceApi) -> bool {
+    may_be_hidden(am) || (api.kind == Kind::Aggregate && am.is_documents() && goes_elsewhere(&request.body))
+}
+
+/// Whether the groups of the caller may hide columns of the table of the request.
+fn may_be_hidden(am: &AmData) -> bool {
     am.common.api_access_type != AccessType::Public
         && am.schema.is_some()
         && columns::are_set(am.common.api_user.as_ref())
 }
 
+/// Whether a pipeline reads or writes another table than its own.
+fn goes_elsewhere(stages: &Bson) -> bool {
+    let stages: Vec<Document> =
+        stages.as_array().into_iter().flatten().filter_map(Bson::as_document).cloned().collect();
+    !pipeline::read_by(&stages).is_empty() || pipeline::written_by(&stages).is_some()
+}
+
 /// The columns of a table the groups of the caller do not let it read, and the ones it may.
 struct Hidden<'u> {
     rules: Vec<&'u Document>,
-    /// The hidden ones the schema has.
-    columns: Vec<String>,
     /// What the schema says : a path into a column of free data (`meta.color`) is read as the column is.
     schema: &'u Document,
 }
@@ -43,11 +56,8 @@ impl<'u> Hidden<'u> {
         if rules.is_empty() {
             return None;
         }
-        let columns: Vec<String> = schema::column_paths(schema)
-            .into_iter()
-            .filter(|path| rules.iter().any(|rules| !columns::may_read(rules, path)))
-            .collect();
-        (!columns.is_empty()).then_some(Self { rules, columns, schema })
+        let is_hidden = |path: &String| rules.iter().any(|rules| !columns::may_read(rules, path));
+        schema::column_paths(schema).iter().any(is_hidden).then_some(Self { rules, schema })
     }
 
     /// Whether the caller may ask about a column : one its groups let it read, whole.
@@ -60,15 +70,9 @@ impl<'u> Hidden<'u> {
         let is_known = self.rules.iter().any(|rules| columns::may_write(rules, path));
         Err(refused(is_known.then_some(path)))
     }
-
-    /// Whether a name is a hidden column, a part of one, or holds one.
-    fn covers(&self, path: &str) -> bool {
-        let is_below = |of: &str, below: &str| below.strip_prefix(of).is_some_and(|rest| rest.starts_with('.'));
-        self.columns.iter().any(|column| column == path || is_below(column, path) || is_below(path, column))
-    }
 }
 
-fn refused(column: Option<&str>) -> Thrown {
+pub(super) fn refused(column: Option<&str>) -> Thrown {
     let message = match column {
         Some(column) => {
             format!("Your groups do not let you read \"{column}\", so a request can not filter, sort or group by it.")
@@ -78,7 +82,7 @@ fn refused(column: Option<&str>) -> Thrown {
     not_readable(message, "Ask by the columns the API gives you, or let the group read this one.")
 }
 
-fn not_readable(message: String, action: &str) -> Thrown {
+pub(super) fn not_readable(message: String, action: &str) -> Thrown {
     Thrown::Errors(vec![doc! {
         "code": status::FORBIDDEN,
         "message": message,
@@ -89,18 +93,18 @@ fn not_readable(message: String, action: &str) -> Thrown {
 
 /// The columns a request names in what it asks.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Named {
-    paths: Vec<String>,
+pub(super) struct Named {
+    pub(super) paths: Vec<String>,
     /// What reads a row as a whole : `$where`, `$text`, `$$ROOT`.
     whole: bool,
     /// The values the index holds which a row was found by (`{ $meta: "indexKey" }`), whatever was left out of the row since.
-    index_key: bool,
+    pub(super) index_key: bool,
     /// The rows close to a place, without the column which says where they are (`$geoNear` with no `key`).
-    unnamed_place: bool,
+    pub(super) unnamed_place: bool,
 }
 
 impl Named {
-    fn add(&mut self, path: &str) {
+    pub(super) fn add(&mut self, path: &str) {
         // `items.0.price`, `tags.$[]` : a place in a list is no column.
         let steps: Vec<&str> = path
             .split('.')
@@ -233,12 +237,13 @@ impl Named {
     }
 
     /// Whether nothing is asked but columns which `may_be_asked`.
-    fn keeps_to(&self, may_be_asked: impl Fn(&str) -> bool) -> bool {
+    pub(super) fn keeps_to(&self, may_be_asked: impl Fn(&str) -> bool) -> bool {
         !self.whole && !self.index_key && self.paths.iter().all(|path| may_be_asked(path))
     }
 
-    /// What a stage of an aggregation asks.
-    fn stage(&mut self, stage: &Document) {
+    /// What a stage of an aggregation asks of the rows it gets. (What it asks of another table is looked at with that table :
+    /// [`super::seen`].)
+    pub(super) fn stage(&mut self, stage: &Document) {
         for (operator, given) in stage {
             let of = |name: &str| given.as_document().and_then(|given| given.get(name));
             match operator.as_str() {
@@ -274,13 +279,26 @@ impl Named {
                     stages.for_each(|stage| self.stage(stage));
                     self.expression(given);
                 }
+                // The stages which go to other tables : what they hand on of the rows.
+                "$lookup" => {
+                    of("localField").and_then(Bson::as_str).into_iter().for_each(|column| self.add(column));
+                    of("let").into_iter().for_each(|variables| self.expression(variables));
+                }
+                "$graphLookup" => of("startWith").into_iter().for_each(|start| self.expression(start)),
+                "$merge" => of("let").into_iter().for_each(|variables| self.expression(variables)),
+                "$unionWith" | "$out" => {}
+                "$facet" => {
+                    let pipelines = given.as_document().into_iter().flat_map(Document::values);
+                    let stages = pipelines.filter_map(Bson::as_array).flatten().filter_map(Bson::as_document);
+                    stages.for_each(|stage| self.stage(stage));
+                }
                 _ => self.expression(given),
             }
         }
     }
 
     /// A condition as a stage has it, its nested objects written as paths.
-    fn condition(&mut self, given: &Bson) {
+    pub(super) fn condition(&mut self, given: &Bson) {
         match flat::flatten(&mut given.clone(), false) {
             Ok(flat) => self.find(&flat, ""),
             Err(_) => self.whole = true,
@@ -343,12 +361,12 @@ impl Named {
 /// # Errors
 ///
 /// An error for the caller (403).
-pub(super) async fn check(app: &App, request: &mut ApiRequest, am: &AmData, api: InstanceApi) -> Outcome<()> {
+pub(super) async fn check(app: &Arc<App>, request: &mut ApiRequest, am: &AmData, api: InstanceApi) -> Outcome<()> {
+    if api.kind == Kind::Aggregate {
+        return of_pipeline(app, request, am).await;
+    }
     let Some(root) = am.schema.clone() else { return Ok(()) };
     let instance = am.instance.get_str("name").unwrap_or_default().to_owned();
-    if api.kind == Kind::Aggregate {
-        return pipeline(app, am, &instance, &root, &mut request.body).await;
-    }
     let mut named = Named::default();
     match api.kind {
         Kind::GetAll | Kind::GetAllStream | Kind::Distinct => {
@@ -427,47 +445,197 @@ async fn held(app: &App, am: &AmData, root: &Arc<Document>, instance: &str, name
     Ok(())
 }
 
-/// An aggregation of MongoDB works on rows without the hidden columns, and is refused when it names one : a pipeline can
-/// give a column any name. The stages which find the rows, choose among them and order them stay in front ([`place_in`]).
-async fn pipeline(app: &App, am: &AmData, instance: &str, root: &Arc<Document>, body: &mut Bson) -> Outcome<()> {
-    let Bson::Array(stages) = body else { return Ok(()) };
+/// Keeps an aggregation of MongoDB to what its caller sees : the rows it works on are without the columns the groups do not let
+/// the caller read, and so are the ones it reads of other tables. A pipeline can give a column any name, so one which asks a
+/// hidden column is refused. A table the caller may not read at all, or not write, is no table of its pipeline.
+async fn of_pipeline(app: &Arc<App>, request: &mut ApiRequest, am: &AmData) -> Outcome<()> {
+    let Bson::Array(stages) = &request.body else { return Ok(()) };
     let documents: Vec<Document> = stages.iter().filter_map(Bson::as_document).cloned().collect();
-    let table = root.get_str("collectionName").unwrap_or_default();
-    let hidden = Hidden::of(am, instance, root);
-    // Another table read on the way, or this one once more : its hidden columns would come back under another name.
-    for other in super::pipeline::read_by(&documents) {
-        let mut of = doc! { "collectionName": &other.collection };
-        of.insert(
-            "databaseName",
-            other.database.as_deref().unwrap_or_else(|| root.get_str("databaseName").unwrap_or_default()),
-        );
-        let hides = if other.database.is_none() && other.collection == table {
-            hidden.is_some()
-        } else {
-            columns::rules_of(am.common.api_user.as_ref(), instance, &of)
-                .iter()
-                .any(|rules| rules.iter().any(|(path, _)| !columns::may_read(rules, path)))
-        };
-        if hides {
-            return Err(refused(None));
+    let mut views = Views::new();
+    for other in pipeline::read_by(&documents) {
+        let view = view_of(app, request, am, &other).await?;
+        views.insert(other, view);
+    }
+    if let Some(into) = pipeline::written_by(&documents) {
+        let replaces = documents.last().is_some_and(|last| last.contains_key("$out"));
+        may_write(app, request, am, &into, replaces).await?;
+    }
+    let mut own = View::default();
+    let mut places = Vec::new();
+    if may_be_hidden(am)
+        && let Some(root) = am.schema.as_deref()
+    {
+        let instance = am.instance.get_str("name").unwrap_or_default();
+        own.columns = Columns::of(&columns::rules_of(am.common.api_user.as_ref(), instance, root), Some(root));
+        let nears_by_index =
+            |stage: &Document| stage.get_document("$geoNear").is_ok_and(|near| !near.contains_key("key"));
+        if own.columns.is_some() && documents.first().is_some_and(nears_by_index) {
+            places = places_of(app, am).await?;
         }
     }
-    let mut asked: Vec<Named> = Vec::with_capacity(documents.len());
-    for stage in &documents {
-        let mut named = Named::default();
-        named.stage(stage);
-        asked.push(named);
+    let Bson::Array(stages) = &mut request.body else { return Ok(()) };
+    keep(stages, &own, &places)?;
+    keep_joins(stages, &views)
+}
+
+/// The database of another table as its settings and the groups know it : an account can call a database by another name.
+fn database_of(am: &AmData, other: &pipeline::Named) -> String {
+    let own = am.common.base_param("dbEnvironment");
+    let Some(real) = other.database.as_deref() else { return own.to_owned() };
+    if real == am.common.base_param("dbUser") {
+        return own.to_owned();
     }
-    let Some(hidden) = hidden else { return Ok(()) };
-    if asked.iter().any(|named| named.unnamed_place) {
-        let places = places_of(app, am).await?;
-        let nears = asked.iter_mut().filter(|named| named.unnamed_place);
-        nears.for_each(|named| places.iter().for_each(|column| named.add(column)));
+    let instance = am.instance.get_str("name").unwrap_or_default();
+    let masking = am.common.user.get_document("databaseNameMasking").into_iter().flatten();
+    let mut names =
+        masking.filter(|(_, name)| name.as_str() == Some(real)).filter_map(|(called, _)| called.split_once(':'));
+    names.find(|(of, _)| *of == instance).map_or(real, |(_, called)| called).to_owned()
+}
+
+/// What the caller sees of another table a pipeline reads : what the APIs of that table give it. (Code of the account reaches
+/// every table and every row, with the columns the groups of the token it carries let it read.)
+///
+/// # Errors
+///
+/// A table none of whose APIs which read rows is open to the caller (403).
+async fn view_of(app: &Arc<App>, request: &ApiRequest, am: &AmData, other: &pipeline::Named) -> Outcome<View> {
+    let (instance, database) = (am.instance.get_str("name").unwrap_or_default(), database_of(am, other));
+    let mut view = View::default();
+    if am.common.internals.serves_a_caller() {
+        let mut open = None;
+        for kind in [Kind::Query, Kind::Aggregate, Kind::GetAll] {
+            open = as_an_api_of(app, request, am, (&database, &other.collection), kind).await?;
+            if open.is_some() {
+                break;
+            }
+        }
+        let Some(of_table) = open else {
+            return Err(not_open(&other.collection, "read", "join", "the query API"));
+        };
+        view.rows = row_owner::scope(app, &of_table).await?.map(|scope| scope.seen_rows());
+        if of_table.api_access_type == AccessType::Public {
+            return Ok(view);
+        }
     }
-    let Some(place) = place_in(&documents, &asked, &hidden)? else { return Ok(()) };
-    let without: Document = hidden.columns.iter().map(|column| (column.clone(), Bson::Int32(0))).collect();
-    stages.insert(place, Bson::Document(doc! { "$project": outermost(without) }));
-    Ok(())
+    let table = doc! { "databaseName": &database, "collectionName": &other.collection };
+    let rules = columns::rules_of(am.common.api_user.as_ref(), instance, &table);
+    if !rules.is_empty() {
+        let schema = schema_of(app, am, &database, &other.collection).await?;
+        view.columns = Columns::of(&rules, schema.as_deref());
+    }
+    Ok(view)
+}
+
+/// Whether the caller may write what a pipeline writes : any row of the table, with any column.
+///
+/// # Errors
+///
+/// A table whose rows or columns are not all for the caller to write (403).
+async fn may_write(
+    app: &Arc<App>,
+    request: &ApiRequest,
+    am: &AmData,
+    into: &pipeline::Named,
+    replaces: bool,
+) -> Outcome<()> {
+    let (instance, database) = (am.instance.get_str("name").unwrap_or_default(), database_of(am, into));
+    if am.common.internals.serves_a_caller() {
+        // `$out` takes every row away first, and `$merge` changes the ones it finds.
+        let (more, apis) = match replaces {
+            true => (Kind::QueryDelete, "the APIs which save and remove rows"),
+            false => (Kind::UpdateMany, "the APIs which save and update rows"),
+        };
+        for kind in [Kind::BulkInsert, more] {
+            let Some(of_table) = as_an_api_of(app, request, am, (&database, &into.collection), kind).await? else {
+                return Err(not_open(&into.collection, "write", "write to", apis));
+            };
+            if row_owner::scope(app, &of_table).await?.is_some() {
+                return Err(not_readable(
+                    format!(
+                        "You write your own rows of \"{}\" only, and a pipeline can not be limited to them.",
+                        into.collection
+                    ),
+                    "Save the rows with the APIs of that table.",
+                ));
+            }
+        }
+    }
+    let table = doc! { "databaseName": &database, "collectionName": &into.collection };
+    let rules = columns::rules_of(am.common.api_user.as_ref(), instance, &table);
+    if rules.is_empty() {
+        return Ok(());
+    }
+    let schema = schema_of(app, am, &database, &into.collection).await?;
+    let known = schema.as_deref().map(schema::column_paths).unwrap_or_default();
+    let listed = rules.iter().flat_map(|rules| rules.keys().cloned());
+    let is_open =
+        |path: &String| rules.iter().all(|rules| columns::may_write(rules, path) && columns::may_read(rules, path));
+    if listed.chain(known).all(|path| is_open(&path)) {
+        return Ok(());
+    }
+    Err(not_readable(
+        format!(
+            "Your groups do not let you read and write every column of \"{}\", and a pipeline can write any of them.",
+            into.collection
+        ),
+        "Save the rows with the APIs of that table, or let the group write every column of it.",
+    ))
+}
+
+/// A table which is not open to the caller, for a stage which goes there.
+fn not_open(table: &str, may_not: &str, stage: &str, apis: &str) -> Thrown {
+    Thrown::Errors(vec![doc! {
+        "code": status::FORBIDDEN,
+        "message": format!("You may not {may_not} the table \"{table}\", so a pipeline can not {stage} it."),
+        "type": "tableNotOpen",
+        "action": format!("Let the group call {apis} of that table, or run the pipeline in a custom API and answer what the caller may see."),
+    }])
+}
+
+/// The schema of another table of the instance.
+async fn schema_of(app: &App, am: &AmData, database: &str, table: &str) -> Outcome<Option<Arc<Document>>> {
+    let instance = am.instance.get_str("name").unwrap_or_default();
+    context::schema(app, am.common.api_path(), instance, database, table).await
+}
+
+/// The request as one for an API of another table (`(database, name)`), when that API lets its caller through : the groups, the
+/// tokens of persons, and what the settings of the table say. `None` when it does not.
+async fn as_an_api_of(
+    app: &Arc<App>,
+    request: &ApiRequest,
+    am: &AmData,
+    (database, table): (&str, &str),
+    kind: Kind,
+) -> Outcome<Option<Common>> {
+    // (What MongoDB keeps for itself is no table of anybody.)
+    if table.starts_with("system.") {
+        return Ok(None);
+    }
+    let instance = am.instance.get_str("name").unwrap_or_default();
+    let names = context::Names { api_path: am.common.api_path(), instance, database, collection: table };
+    for schema in [true, false] {
+        let api = InstanceApi { kind, schema };
+        let context = context::resolve_kept(app, names, api).await?;
+        let Some(described) = context.api.clone() else { continue };
+        let mut common = Common::of_account(Arc::clone(&am.common.user));
+        common.api_category = ApiCategory::Instances;
+        common.secret.clone_from(&am.common.secret);
+        common.internals = am.common.internals.clone();
+        common.base_params.clone_from(&am.common.base_params);
+        common.base_params.extend(doc! { "dbEnvironment": database, "dbUser": &context.db_user, "collection": table });
+        common.api_access_type = described.access_type;
+        common.api = described;
+        common.api_settings = Arc::clone(&context.api_settings);
+        common.hooks.row_owner.clone_from(&context.row_owner);
+        match access::check(app, request, &mut common).await {
+            Ok(access::Checked::Allowed) => return Ok(Some(common)),
+            Ok(access::Checked::NotDone(what)) => return Err(Thrown::NotDone(what)),
+            // (Refused. What failed is an error of this request too.)
+            Err(Thrown::Errors(_)) => {}
+            Err(thrown) => return Err(thrown),
+        }
+    }
+    Ok(None)
 }
 
 /// The columns of the table MongoDB has an index of places for : `$geoNear` goes by it, and only has to name it when there are
@@ -480,53 +648,6 @@ async fn places_of(app: &App, am: &AmData) -> Outcome<Vec<String>> {
     Ok(columns.filter(|(_, kind)| is_of_places(kind)).map(|(column, _)| column.clone()).collect())
 }
 
-/// Where the stage goes in a pipeline which leaves the hidden columns out of its rows : behind the stages at the start which find
-/// rows, choose among them and order them ([`choosing`]), before the first one which does more. The start is where they have to
-/// be : MongoDB takes some of them in the first place only ([`First`], a search of text) and reads an index for `$sort` nowhere
-/// else, and a condition on another table is followed there only ([`read::aggregate`]). They see the rows as they are, so one
-/// which asks a hidden column does not stay.
-///
-/// `None` for a pipeline which gives no row : a number of MongoDB with the name of a hidden column is not that column. (The rows
-/// of a table which a later stage reads are looked at before.)
-///
-/// # Errors
-///
-/// A stage which asks a hidden column, or would tell of one all the same (403).
-fn place_in(stages: &[Document], asked: &[Named], hidden: &Hidden<'_>) -> Outcome<Option<usize>> {
-    let first = stages.first().and_then(|stage| stage.keys().next()).and_then(|stage| Some((stage, First::of(stage)?)));
-    match first {
-        Some((_, First::Known)) => return Ok(None),
-        Some((stage, First::Others)) => {
-            return Err(not_readable(
-                format!(
-                    "The stage {stage} shows what others ask for or write, also of columns your groups do not let you read."
-                ),
-                "Ask as an API user whose groups let it read every column of the table.",
-            ));
-        }
-        _ => {}
-    }
-    if asked.iter().any(|named| named.index_key) {
-        return Err(not_readable(
-            "{ $meta: \"indexKey\" } shows every column of an index, also the ones your groups do not let you read."
-                .to_owned(),
-            "Leave it out, or let the group read every column of the table.",
-        ));
-    }
-    for path in asked.iter().flat_map(|named| &named.paths).filter(|path| hidden.covers(path)) {
-        hidden.check(path)?;
-    }
-    let stays_first = first.is_some() || stages.first().is_some_and(searches_text);
-    if stays_first && asked.first().is_some_and(|named| !named.keeps_to(|path| !hidden.covers(path))) {
-        return Err(refused(None));
-    }
-    if first.is_some_and(|(_, gives)| gives == First::Counts) {
-        return Ok(None);
-    }
-    let place = usize::from(stays_first);
-    Ok(Some(place + choosing(stages.iter().skip(place), |path| !hidden.covers(path))))
-}
-
 /// How many stages at the start only choose among the rows and order them, asking nothing but columns which `may_be_asked` :
 /// they hand the rows on as they are, and what leaves columns out of these can as well come behind them.
 pub(crate) fn choosing<'s>(stages: impl Iterator<Item = &'s Document>, may_be_asked: impl Fn(&str) -> bool) -> usize {
@@ -537,15 +658,6 @@ pub(crate) fn choosing<'s>(stages: impl Iterator<Item = &'s Document>, may_be_as
             && named.keeps_to(&may_be_asked)
     };
     stages.take_while(chooses).count()
-}
-
-/// A projection which leaves columns out names each once : not `address` and `address.city`.
-fn outermost(without: Document) -> Document {
-    let names: Vec<String> = without.keys().cloned().collect();
-    let is_inside = |name: &str| {
-        names.iter().any(|other| name.strip_prefix(other.as_str()).is_some_and(|rest| rest.starts_with('.')))
-    };
-    without.into_iter().filter(|(name, _)| !is_inside(name)).collect()
 }
 
 #[cfg(test)]
@@ -634,29 +746,29 @@ mod tests {
         }
     }
 
-    /// Where the projection goes in a pipeline of a table whose `password`, `count`, `address.code` and `spot` are hidden. `Err` : the
-    /// pipeline is refused, with 403.
+    /// Where the projection goes in a pipeline of a table whose `password`, `count`, `address.code` and `spot` are hidden. `None` : it
+    /// needs none. `Err` : the pipeline is refused, with 403.
     fn place(stages: &Bson) -> Result<Option<usize>, String> {
         let readable = || doc! { "allowRead": true };
         let rules = doc! { "name": readable(), "age": readable(), "address": readable(), "address.city": readable(), "place": readable() };
-        let columns = ["password", "count", "address.code", "spot"].map(str::to_owned).to_vec();
-        let schema = Document::new();
-        let hidden = Hidden { rules: vec![&rules], columns, schema: &schema };
-        let stages: Vec<Document> =
-            stages.as_array().into_iter().flatten().filter_map(Bson::as_document).cloned().collect();
-        let mut asked = Vec::new();
-        for stage in &stages {
-            let mut named = Named::default();
-            named.stage(stage);
-            asked.push(named);
-        }
-        place_in(&stages, &asked, &hidden).map_err(|thrown| match thrown {
+        let schema = doc! { "properties": {
+            "name": "string", "age": "number", "address": { "city": "string", "code": "string" }, "place": ["number"], "password": "string",
+            "count": "number", "spot": ["number"],
+        } };
+        let view = View { rows: None, columns: Columns::of(&[&rules], Some(&schema)) };
+        let before = stages.as_array().cloned().unwrap_or_default();
+        let mut after = before.clone();
+        keep(&mut after, &view, &[]).map_err(|thrown| match thrown {
             Thrown::Errors(errors) => {
                 assert_eq!(errors[0].get("code"), Some(&Bson::from(status::FORBIDDEN)));
                 errors[0].get_str("message").unwrap_or_default().to_owned()
             }
             other => panic!("{other:?}"),
-        })
+        })?;
+        Ok(after
+            .iter()
+            .zip(before.iter().chain(std::iter::repeat(&Bson::Null)))
+            .position(|(after, before)| after != before))
     }
 
     #[test]
@@ -742,13 +854,5 @@ mod tests {
         };
         assert_eq!(near(None), Named { unnamed_place: true, ..Named::default() });
         assert_eq!(near(Some("place")), Named { paths: vec!["place".to_owned()], ..Named::default() });
-    }
-
-    #[test]
-    fn a_projection_names_what_it_leaves_out_once() {
-        assert_eq!(
-            outermost(doc! { "address": 0, "address.city": 0, "addresses": 0 }),
-            doc! { "address": 0, "addresses": 0 }
-        );
     }
 }

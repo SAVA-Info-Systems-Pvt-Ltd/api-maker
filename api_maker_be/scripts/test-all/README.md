@@ -32,7 +32,7 @@ Each stage starts what it needs : the scratch services, the build of the tree as
 
 | Stage | What runs | Takes | Needs |
 | --- | --- | --- | --- |
-| `services` | MongoDB (replica set), Redis, MySQL, MariaDB and PostgreSQL, each in a container of its own (`am_test_all_*`) on ports of their own | 1 min | Docker |
+| `services` | MongoDB (a replica set, and one with logins), Redis, MySQL, MariaDB and PostgreSQL, each in a container of its own (`am_test_all_*`) on ports of their own | 1 min | Docker |
 | `build` | The agents of the sandboxes (Linux, in Docker) and of native runners (this machine), the server, `am_tools` | 15 s with nothing changed, 15 min the first time | |
 | `cargo` | `cargo test --workspace --no-fail-fast` with every gate of `env.sh` | 25 min | `services`, `build` |
 | `lint` | `cargo fmt --check`, `clippy -D warnings`, `cargo deny check bans`, `scripts/dev/vendored-drivers.sh` | 5 min | |

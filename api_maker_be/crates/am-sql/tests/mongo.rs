@@ -2,14 +2,15 @@
 //! what it writes otherwise on purpose (`src/mongo.rs`, `Builder::comparison`).
 //!
 //! No vector of the real builder holds these : it refuses the operators, or writes what no database takes
-//! (`= NULL`, `NOT > ?`, `IN ()`). Each form which is written here was run on the five kinds of database
+//! (`= NULL`, `NOT > ?`, `IN ()`). Each form which is written here was run on the three kinds of database
 //! (MySQL 8.4, MariaDB 12.1, PostgreSQL 12), and gave the rows MongoDB gives for the
 //! same filter wherever SQL means the same (not for a column which is `NULL` below an operator which negates,
-//! see `src/mongo.rs`).
+//! see `src/mongo.rs`). The sheet `53_FIND_OPERATORS` of api_maker_be_rust_tests asks the same of the six kinds of
+//! database through the APIs.
 
 #![expect(clippy::panic, reason = "a test states what it expects")]
 
-use am_sql::{Dialect, Error, Options, delete, select, update};
+use am_sql::{Dialect, Error, NUMBER, Options, delete, select, update};
 use bson::{Bson, Document, doc};
 
 const MYSQL: Dialect = Dialect::MYSQL;
@@ -24,7 +25,7 @@ fn of(dialect: Dialect, find: &Bson, options: Options) -> String {
             let conditions = built.sql.split_once(" WHERE ").map_or("", |(_, conditions)| conditions);
             format!("{conditions} {}", am_value::json::to_string(&Bson::Array(built.values)))
         }
-        Err(Error::Message(text) | Error::TypeError(text)) => format!("!! {text}"),
+        Err(Error::Message(text) | Error::TypeError(text) | Error::Refused(text)) => format!("!! {text}"),
         Err(Error::Unsupported) => "!! not built".to_owned(),
     }
 }
@@ -79,7 +80,7 @@ fn null_is_asked_for_in_the_words_of_sql() {
         // The operator json-sql-builder2 has for it.
         (r#"{"a":{"$isNull":true}}"#, r#""a" IS NULL []"#),
         (r#"{"a":{"$isNull":false}}"#, r#""a" IS NOT NULL []"#),
-        (r#"{"a":{"$isNull":"yes"}}"#, "!! not built"),
+        (r#"{"a":{"$isNull":"yes"}}"#, "!! Error on building query. '$isNull' takes true or false."),
     ]);
     check_each(
         r#"{"a":null,"b":{"$ne":null}}"#,
@@ -109,6 +110,41 @@ fn null_in_a_list_and_a_list_of_nothing_are_written_as_what_they_mean() {
     );
 }
 
+/// A list of more values than the server takes one by one is one value, from which it reads them.
+#[test]
+fn a_long_list_is_one_value() {
+    let numbers = |count: i32| (1..=count).map(Bson::Int32).collect::<Vec<_>>();
+    let texts = |count: i32| (1..=count).map(|at| Bson::String(format!("it's {at}"))).collect::<Vec<_>>();
+    let asked = |dialect: Dialect, operator: &str, list: Vec<Bson>| {
+        let query = doc! { "$from": "t", "$where": { "a": { operator: list } } };
+        let built = select(dialect, &query, Options { allow_inline_sql: false }).expect("a statement");
+        let condition = built.sql.split_once(" WHERE ").expect("a condition").1.to_owned();
+        (condition, built.values)
+    };
+    // PostgreSQL : an array, whose items have the type of the column.
+    let list = numbers(10_001);
+    let one = |list: &[Bson]| vec![Bson::Array(list.to_vec())];
+    assert_eq!(asked(POSTGRESQL, "$in", list.clone()), (r#""a" = ANY($1)"#.to_owned(), one(&list)));
+    assert_eq!(asked(POSTGRESQL, "$nin", list.clone()), (r#""a" != ALL($1)"#.to_owned(), one(&list)));
+    let words = texts(10_001);
+    assert_eq!(asked(POSTGRESQL, "$in", words.clone()), (r#""a" = ANY($1)"#.to_owned(), one(&words)));
+    // `NULL` is asked for next to it, and `NOT IN` is not true of it.
+    let with_null = [list.clone(), vec![Bson::Null]].concat();
+    let either = r#"("a" = ANY($1) OR "a" IS NULL)"#.to_owned();
+    assert_eq!(asked(POSTGRESQL, "$in", with_null.clone()), (either, one(&list)));
+    assert_eq!(asked(POSTGRESQL, "$nin", with_null), (r#""a" != ALL($1)"#.to_owned(), one(&list)));
+    // A number which is told to be one makes all of them numbers of any kind.
+    let told = [list.clone(), vec![doc! { NUMBER: 1.5 }.into()]].concat();
+    let all = [list, vec![Bson::Double(1.5)]].concat();
+    let any_kind = r#""a" = ANY(CAST($1 AS NUMERIC[]))"#.to_owned();
+    assert_eq!(asked(POSTGRESQL, "$in", told), (any_kind, one(&all)));
+    // A shorter one is written value by value, and every list where the driver writes the values into the text.
+    for (dialect, count) in [(POSTGRESQL, 10_000), (MYSQL, 12_000), (Dialect::MARIADB, 12_000)] {
+        let (condition, values) = asked(dialect, "$in", numbers(count));
+        assert!(condition.contains("IN (") && values == numbers(count), "{}", dialect.name);
+    }
+}
+
 #[test]
 fn several_operators_of_a_column_are_one_condition_each() {
     check(&[
@@ -131,11 +167,12 @@ fn not_stands_before_a_condition_in_brackets() {
         (r#"{"a":{"$not":{"$exists":true}}}"#, r#"NOT ("a" IS NOT NULL) []"#),
         (r#"{"a":{"$not":{"$isNull":true}}}"#, r#"NOT ("a" IS NULL) []"#),
         (r#"{"a":{"$not":{"$nin":[1,2]}}}"#, r#"NOT ("a" NOT IN ($1, $2)) [1,2]"#),
-        (r#"{"a":{"$not":{"$mod":[2,0]}}}"#, r#"NOT (MOD("a", $1) = $2) [2,0]"#),
+        (r#"{"a":{"$not":{"$mod":[2,0]}}}"#, r#"NOT (MOD(TRUNC(CAST("a" AS NUMERIC)), $1) = $2) [2,0]"#),
         (r#"{"a":{"$not":{"$regex":"^jo"}}}"#, r#"NOT ("a" ~ $1) ["^jo"]"#),
         (r#"{"a":{"$not":{"$regex":"^jo","$options":"i"}}}"#, r#"NOT ("a" ~ $1) ["(?i)^jo"]"#),
         (r#"{"a":{"$not":{"$in":[1,null]}}}"#, r#"NOT (("a" IN ($1) OR "a" IS NULL)) [1]"#),
         (r#"{"a":{"$not":{"$in":[]}}}"#, "NOT (1 = 0) []"),
+        (r#"{"a":{"$not":{"$in":[null]}}}"#, r#"NOT ("a" IS NULL) []"#),
         (r#"{"a":{"$not":{"$gt":5}},"b":1}"#, r#"NOT ("a" > $1) AND "b" = $2 [5,1]"#),
         (
             r#"{"$or":[{"a":{"$not":{"$gte":5}}},{"b":{"$not":{"$lt":1}}}]}"#,
@@ -146,8 +183,15 @@ fn not_stands_before_a_condition_in_brackets() {
         (r#"{"a":{"$not":{"$like":"x%"}}}"#, r#""a" NOT LIKE $1 ["x%"]"#),
         (r#"{"a":{"$not":{"$startsWith":"x"}}}"#, r#""a" NOT LIKE $1 ["x%"]"#),
         (r#"{"a":{"$not":{"$between":{"$min":1,"$max":2}}}}"#, r#""a" NOT BETWEEN $1 AND $2 [1,2]"#),
-        // What can not be negated is not built.
-        (r#"{"a":{"$not":5}}"#, "!! not built"),
+        // What can not be negated is refused.
+        (
+            r#"{"a":{"$not":5}}"#,
+            r#"!! Error on building query. '$not' takes operators, or a regular expression : { "$not": { "$gt": 5 } }."#,
+        ),
+        (
+            r#"{"a":{"$not":{}}}"#,
+            r#"!! Error on building query. Nothing is asked of 'a' : give it a value, or an operator ({ "$gt": 5 })."#,
+        ),
         (
             r#"{"a":{"$not":{"$elemMatch":{"b":1}}}}"#,
             "!! Error on building query. Unknown Operator '$elemMatch' found.",
@@ -187,11 +231,14 @@ fn nor_is_none_of_its_queries() {
             r#"NOT (("a" = $1 AND "b" = $2) OR ("c" = $3 OR "d" = $4)) [1,2,3,4]"#,
         ),
         (r#"{"$nor":[{"$nor":[{"a":1}]}]}"#, r#"NOT (NOT ("a" = $1)) [1]"#),
-        // Without a query it says nothing, as `$or` without one does.
+        // None of no queries holds, whatever the row is.
         (r#"{"$nor":[]}"#, " []"),
         (r#"{"$nor":null,"a":1}"#, r#""a" = $1 [1]"#),
         (r#"{"$nor":[{}],"a":1}"#, r#""a" = $1 [1]"#),
-        (r#"{"$nor":{"a":1}}"#, "!! not built"),
+        (
+            r#"{"$nor":{"a":1}}"#,
+            r#"!! Error on building query. '$nor' takes a list of conditions : { "$nor": [{ "a": 1 }, { "b": 2 }] }."#,
+        ),
     ]);
     check_each(
         r#"{"$nor":[{"a":1},{"b":2}],"c":3}"#,
@@ -250,7 +297,14 @@ fn and_and_or_are_nested_in_brackets_whatever_their_order() {
 
 #[test]
 fn a_regular_expression_is_matched_the_way_each_database_has() {
-    check_each(r#"{"s":{"$regex":"^jo"}}"#, [(MYSQL, r#"`s` REGEXP ? ["^jo"]"#), (POSTGRESQL, r#""s" ~ $1 ["^jo"]"#)]);
+    check_each(
+        r#"{"s":{"$regex":"^jo"}}"#,
+        [
+            (MYSQL, r#"`s` REGEXP ? ["^jo"]"#),
+            (POSTGRESQL, r#""s" ~ $1 ["^jo"]"#),
+            // No regular expressions there : what `LIKE` can say is written as `LIKE`.
+        ],
+    );
     check_each(
         r#"{"s":{"$regex":"^jo","$options":"i"}}"#,
         [(MYSQL, r#"`s` REGEXP ? ["(?i)^jo"]"#), (POSTGRESQL, r#""s" ~ $1 ["(?i)^jo"]"#)],
@@ -258,14 +312,20 @@ fn a_regular_expression_is_matched_the_way_each_database_has() {
     // The options before the expression, and each letter as the database writes it.
     check_each(
         r#"{"s":{"$options":"imsx","$regex":"j o$"}}"#,
-        [(MYSQL, r#"`s` REGEXP ? ["(?imsx)j o$"]"#), (POSTGRESQL, r#""s" ~ $1 ["(?iwx)j o$"]"#)],
+        [
+            // With `x` the blanks say nothing : they are taken out, so every database can be asked.
+            (MYSQL, r#"`s` REGEXP ? ["(?ims)jo$"]"#),
+            (POSTGRESQL, r#""s" ~ $1 ["(?iw)jo$"]"#),
+        ],
     );
     check_each(
         r#"{"s":{"$regex":"jo|ja","$options":"m"}}"#,
-        [(MYSQL, r#"`s` REGEXP ? ["(?m)jo|ja"]"#), (POSTGRESQL, r#""s" ~ $1 ["(?n)jo|ja"]"#)],
+        [(MYSQL, r#"`s` REGEXP ? ["(?m)jo|ja"]"#), (POSTGRESQL, r#""s" ~ $1 ["(?w)jo|ja"]"#)],
     );
     check(&[
-        (r#"{"s":{"$regex":"jo","$options":"s"}}"#, r#""s" ~ $1 ["(?s)jo"]"#),
+        // `.` is the end of a line with `s` alone. (PostgreSQL would always take it for one.)
+        (r#"{"s":{"$regex":"^j.o","$options":"s"}}"#, r#""s" ~ $1 ["^j.o"]"#),
+        (r#"{"s":{"$regex":"^j.o"}}"#, r#""s" ~ $1 ["^j[^\\n]o"]"#),
         // Next to other operators, and in an `$or` : the options stay with their expression.
         (r#"{"s":{"$regex":"^jo","$options":"i","$ne":"john"}}"#, r#""s" ~ $1 AND "s" != $2 ["(?i)^jo","john"]"#),
         (r#"{"$or":[{"s":{"$regex":"^jo","$options":"i"}},{"a":1}]}"#, r#"("s" ~ $1) OR "a" = $2 ["(?i)^jo",1]"#),
@@ -274,6 +334,11 @@ fn a_regular_expression_is_matched_the_way_each_database_has() {
         (r#"{"s":{"$regex":"%jo%"}}"#, r#""s" LIKE $1 ["%jo%"]"#),
         (r#"{"s":{"$regex":"jo%"}}"#, r#""s" LIKE $1 ["jo%"]"#),
         (r#"{"s":{"$regex":"%jo"}}"#, r#""s" LIKE $1 ["%jo"]"#),
+        (r#"{"s":{"$regex":"%jo","$options":"s"}}"#, r#""s" LIKE $1 ["%jo"]"#),
+        // With `i` it matches any case : the regular expression of the same texts does.
+        (r#"{"s":{"$regex":"%j.o%","$options":"i"}}"#, r#""s" ~ $1 ["(?i)j\\.o"]"#),
+        (r#"{"s":{"$regex":"jo%","$options":"im"}}"#, r#""s" ~ $1 ["(?i)^jo"]"#),
+        (r#"{"s":{"$regex":"%","$options":"i"}}"#, r#""s" LIKE $1 ["%"]"#),
         // The expression is a value : it is never read as SQL or as the name of a column.
         (r#"{"s":{"$regex":"__:1=1"}}"#, r#""s" ~ $1 ["__:1=1"]"#),
         (r#"{"s":{"$regex":"~~other"}}"#, r#""s" ~ $1 ["~~other"]"#),
@@ -310,18 +375,31 @@ fn a_regular_expression_in_the_place_of_a_value_is_matched_against() {
 fn remainders_and_bits_are_written_as_each_database_writes_them() {
     check_each(
         r#"{"a":{"$mod":[4,0]}}"#,
-        [(MYSQL, "MOD(`a`, ?) = ? [4,0]"), (POSTGRESQL, r#"MOD("a", $1) = $2 [4,0]"#)],
+        [
+            // A number with a fraction counts as the whole number before its point, as for MongoDB.
+            (MYSQL, "MOD(TRUNCATE(`a`, 0), ?) = ? [4,0]"),
+            (POSTGRESQL, r#"MOD(TRUNC(CAST("a" AS NUMERIC)), $1) = $2 [4,0]"#),
+        ],
     );
     check_each(
         r#"{"a":{"$bitsAllSet":[1,2]}}"#,
-        [(MYSQL, "(`a` & ?) = ? [6,6]"), (POSTGRESQL, r#"("a" & $1) = $2 [6,6]"#)],
+        [(MYSQL, "(`a` & ?) = ? [6,6]"), (POSTGRESQL, r#"(CAST("a" AS BIGINT) & $1) = $2 [6,6]"#)],
     );
-    check_each(r#"{"a":{"$bitsAnySet":6}}"#, [(MYSQL, "(`a` & ?) <> 0 [6]"), (POSTGRESQL, r#"("a" & $1) <> 0 [6]"#)]);
+    check_each(
+        r#"{"a":{"$bitsAnySet":6}}"#,
+        [(MYSQL, "(`a` & ?) <> 0 [6]"), (POSTGRESQL, r#"(CAST("a" AS BIGINT) & $1) <> 0 [6]"#)],
+    );
     check(&[
-        (r#"{"a":{"$bitsAllClear":[0,5]}}"#, r#"("a" & $1) = 0 [33]"#),
-        (r#"{"a":{"$bitsAnyClear":6}}"#, r#"("a" & $1) <> $2 [6,6]"#),
-        (r#"{"a":{"$mod":[4,0]},"b":{"$bitsAnySet":1}}"#, r#"MOD("a", $1) = $2 AND ("b" & $3) <> 0 [4,0,1]"#),
-        (r#"{"a":{"$mod":[4,1],"$gt":10}}"#, r#"MOD("a", $1) = $2 AND "a" > $3 [4,1,10]"#),
+        (r#"{"a":{"$bitsAllClear":[0,5]}}"#, r#"(CAST("a" AS BIGINT) & $1) = 0 [33]"#),
+        (r#"{"a":{"$bitsAnyClear":6}}"#, r#"(CAST("a" AS BIGINT) & $1) <> $2 [6,6]"#),
+        (
+            r#"{"a":{"$mod":[4,0]},"b":{"$bitsAnySet":1}}"#,
+            r#"MOD(TRUNC(CAST("a" AS NUMERIC)), $1) = $2 AND (CAST("b" AS BIGINT) & $3) <> 0 [4,0,1]"#,
+        ),
+        (r#"{"a":{"$mod":[4,1],"$gt":10}}"#, r#"MOD(TRUNC(CAST("a" AS NUMERIC)), $1) = $2 AND "a" > $3 [4,1,10]"#),
+        // So do its divisor and its remainder.
+        (r#"{"a":{"$mod":[4.7,-1.2]}}"#, r#"MOD(TRUNC(CAST("a" AS NUMERIC)), $1) = $2 [4,-1]"#),
+        (r#"{"a":{"$mod":[0,1]}}"#, "!! Error on building query. '$mod' does not divide by 0."),
         (
             r#"{"a":{"$mod":[4]}}"#,
             r#"!! Error on building query. '$mod' takes a divisor and a remainder : { "$mod": [4, 0] }."#,
@@ -343,20 +421,25 @@ fn an_expression_compares_columns_and_values() {
         r#"{"$expr":{"$gt":["$spent","$budget"]}}"#,
         [(MYSQL, "`spent` > `budget` []"), (POSTGRESQL, r#""spent" > "budget" []"#)],
     );
-    check_each(
-        r#"{"$expr":{"$eq":[{"$mod":["$a",2]},0]}}"#,
-        [(MYSQL, "MOD(`a`, ?) = ? [2,0]"), (POSTGRESQL, r#"MOD("a", $1) = $2 [2,0]"#)],
-    );
+    for (dialect, expected) in [
+        (MYSQL, "MOD(`a`, ?) = ? [2,0]"),
+        // (`MOD(-10.00, 5)` is `-0.00` there, which is less than 0.)
+        (Dialect::MARIADB, "(MOD(`a`, ?) + 0) = ? [2,0]"),
+        (POSTGRESQL, r#"MOD(CAST("a" AS NUMERIC), CAST($1 AS NUMERIC)) = $2 [2,0]"#),
+    ] {
+        let json = r#"{"$expr":{"$eq":[{"$mod":["$a",2]},0]}}"#;
+        assert_eq!(of(dialect, &find(json), Options::default()), expected, "{}", dialect.name);
+    }
     check(&[
         (r#"{"$expr":{"$lte":["$a",5]}}"#, r#""a" <= $1 [5]"#),
         (r#"{"$expr":{"$ne":["$t.a","$t.b"]}}"#, r#""t"."a" != "t"."b" []"#),
         (
             r#"{"$expr":{"$and":[{"$gte":["$a",5]},{"$lt":[{"$add":["$a","$b",1]},100]}]}}"#,
-            r#"("a" >= $1 AND ("a" + "b" + $2) < $3) [5,1,100]"#,
+            r#"("a" >= $1 AND (0.0 + "a" + "b" + $2) < $3) [5,1,100]"#,
         ),
         (
             r#"{"$expr":{"$or":[{"$eq":["$a",null]},{"$ne":[null,"$b"]},{"$not":[{"$lte":[{"$abs":"$b"},{"$divide":[{"$subtract":["$c",1]},{"$multiply":["$d",2]}]}]}]}]}}"#,
-            r#"("a" IS NULL OR "b" IS NOT NULL OR NOT (ABS("b") <= (("c" - $1) / ("d" * $2)))) [1,2]"#,
+            r#"("a" IS NULL OR "b" IS NOT NULL OR NOT (ABS("b") <= (1.0 * (0.0 + "c" - $1) / NULLIF((1.0 * "d" * $2), 0)))) [1,2]"#,
         ),
         // A text is a value, also one which looks like a column when it is said to be none.
         (r#"{"$expr":{"$eq":["$a","x"]}}"#, r#""a" = $1 ["x"]"#),
@@ -371,7 +454,6 @@ fn an_expression_compares_columns_and_values() {
         r#"{"$expr":{"$gt":[{"$strLenCP":"$a"},5]}}"#,
         r#"{"$expr":{"$eq":["$$NOW","$a"]}}"#,
         r#"{"$expr":{"$gt":["$a"]}}"#,
-        r#"{"$expr":{"$and":[]}}"#,
         r#"{"$expr":"$a"}"#,
         r#"{"$expr":{"$eq":["$a",[1,2]]}}"#,
     ] {
@@ -432,12 +514,12 @@ fn statements_which_write_take_the_same_conditions() {
 
     // The values of what is set come first, and `null` which is set is a value.
     let changed = update(
-        MYSQL,
+        POSTGRESQL,
         &doc! { "$table": "t", "$set": { "a": Bson::Null, "b": 1 }, "$where": { "a": Bson::Null, "c": { "$in": [2, Bson::Null] } } },
         Options::default(),
     );
     let changed = changed.expect("a statement");
-    assert_eq!(changed.sql, "UPDATE `t` SET `a` = ?, `b` = ? WHERE `a` IS NULL AND (`c` IN (?) OR `c` IS NULL)");
+    assert_eq!(changed.sql, r#"UPDATE "t" SET "a" = $1, "b" = $2 WHERE "a" IS NULL AND ("c" IN ($3) OR "c" IS NULL)"#);
     assert_eq!(changed.values, [Bson::Null, Bson::Int32(1), Bson::Int32(2)]);
 }
 
@@ -449,12 +531,45 @@ fn without_inline_sql_every_value_of_a_filter_is_bound() {
     );
     assert_eq!(
         of(POSTGRESQL, &filter, strict),
-        r#""a" != $1 AND NOT ("b" = $2) AND "s" ~ $3 AND "c" = $4 AND MOD("d", $5) = $6 ["__:NOW()","__:1","__:x","__:2",2,0]"#
+        r#""a" != $1 AND NOT ("b" = $2) AND "s" ~ $3 AND "c" = $4 AND MOD(TRUNC(CAST("d" AS NUMERIC)), $5) = $6 ["__:NOW()","__:1","__:x","__:2",2,0]"#
     );
     // A column of an expression is a name, as the key of a condition is : it is quoted, not written as it is.
     let named = find(r#"{"$expr":{"$eq":["$__:c","$d"]}}"#);
     assert_eq!(of(POSTGRESQL, &named, strict), r#""__:c" = "d" []"#);
     assert_eq!(of(POSTGRESQL, &named, Options::default()), r#"c = "d" []"#);
+}
+
+#[test]
+fn a_number_a_column_can_not_hold_is_told_to_be_one() {
+    // PostgreSQL reads `$1` as the type of the column beside it : `1.5` would be refused as a whole number.
+    check_each(
+        r#"{"$expr":{"$gt":["$a",1.5]}}"#,
+        [(MYSQL, "`a` > ? [1.5]"), (POSTGRESQL, r#""a" > CAST($1 AS NUMERIC) [1.5]"#)],
+    );
+    check(&[
+        // A whole number stays one, so an index of the column is of use.
+        (r#"{"$expr":{"$lt":[3000000000,"$a"]}}"#, r#"CAST($1 AS BIGINT) < "a" [3000000000]"#),
+        (r#"{"$expr":{"$lt":["$a",300]}}"#, r#""a" < $1 [300]"#),
+        // What the backend marked, because the column holds whole numbers of 32 bits.
+        (r#"{"a":{"$gt":{"$number":1.5}}}"#, r#""a" > CAST($1 AS NUMERIC) [1.5]"#),
+        (
+            r#"{"a":{"$in":[1,{"$number":3000000000}],"$not":{"$between":{"$min":1,"$max":{"$number":2.5}}}}}"#,
+            r#""a" IN ($1, CAST($2 AS BIGINT)) AND "a" NOT BETWEEN $3 AND CAST($4 AS NUMERIC) [1,3000000000,1,2.5]"#,
+        ),
+        (
+            r#"{"a":{"$gt":{"$number":"x"}}}"#,
+            r#"!! Error on building query. '$gt' compares with one value (a text, a number, a boolean, a date or null) : {"$number":"x"} is none."#,
+        ),
+        // The options of a regular expression are a part of it below `$not` too, wherever they stand.
+        (
+            r#"{"a":{"$not":{"$options":"i","$ne":"x","$regex":"^jo"}}}"#,
+            r#"NOT ("a" != $1 AND "a" ~ $2) ["x","(?i)^jo"]"#,
+        ),
+        (
+            r#"{"a":{"$not":{"$options":"i","$ne":"x"}}}"#,
+            "!! Error on building query. Unknown Operator '$options' found.",
+        ),
+    ]);
 }
 
 #[test]
@@ -470,13 +585,197 @@ fn a_filter_of_many_levels_keeps_the_order_of_its_values() {
     for (dialect, expected) in [
         (
             MYSQL,
-            r#"`status` IN (?, ?) AND ((`total` >= ? AND `total` < ? AND `coupon` IS NULL) OR (`city` REGEXP ? AND NOT (`blocked` = ? OR MOD(`tries`, ?) = ?))) AND `deleted_at` IS NULL ["PAID","SHIPPED",100,500,"(?i)^Pu",true,3,0]"#,
+            r#"`status` IN (?, ?) AND ((`total` >= ? AND `total` < ? AND `coupon` IS NULL) OR (`city` REGEXP ? AND NOT (`blocked` = ? OR MOD(TRUNCATE(`tries`, 0), ?) = ?))) AND `deleted_at` IS NULL ["PAID","SHIPPED",100,500,"(?i)^Pu",true,3,0]"#,
         ),
         (
             POSTGRESQL,
-            r#""status" IN ($1, $2) AND (("total" >= $3 AND "total" < $4 AND "coupon" IS NULL) OR ("city" ~ $5 AND NOT ("blocked" = $6 OR MOD("tries", $7) = $8))) AND "deleted_at" IS NULL ["PAID","SHIPPED",100,500,"(?i)^Pu",true,3,0]"#,
+            r#""status" IN ($1, $2) AND (("total" >= $3 AND "total" < $4 AND "coupon" IS NULL) OR ("city" ~ $5 AND NOT ("blocked" = $6 OR MOD(TRUNC(CAST("tries" AS NUMERIC)), $7) = $8))) AND "deleted_at" IS NULL ["PAID","SHIPPED",100,500,"(?i)^Pu",true,3,0]"#,
         ),
     ] {
         assert_eq!(of(dialect, &Bson::Document(filter.clone()), Options::default()), expected, "{}", dialect.name);
     }
+}
+
+#[test]
+fn a_text_is_a_value_and_a_name_is_a_column() {
+    let strict = Options { allow_inline_sql: false };
+    // `~~name` is the value of another column for json-sql-builder2, `@name` a variable, and `ALL` a word of SQL.
+    for (json, expected) in [
+        (r#"{"password":"~~password"}"#, r#""password" = $1 ["~~password"]"#),
+        (r#"{"a":{"$gt":"~~b"}}"#, r#""a" > $1 ["~~b"]"#),
+        (r#"{"a":{"$in":["~~b","__:1"]}}"#, r#""a" IN ($1, $2) ["~~b","__:1"]"#),
+        (r#"{"a":{"$like":"~~b%"}}"#, r#""a" LIKE $1 ["~~b%"]"#),
+        (r#"{"a":{"$between":{"$min":"~~b","$max":"~~c"}}}"#, r#""a" BETWEEN $1 AND $2 ["~~b","~~c"]"#),
+        (r#"{"@a":1,"ALL":2}"#, r#""@a" = $1 AND "ALL" = $2 [1,2]"#),
+        // Two columns are compared with `$expr`.
+        (r#"{"$expr":{"$gt":["$a","$b"]}}"#, r#""a" > "b" []"#),
+    ] {
+        assert_eq!(of(POSTGRESQL, &find(json), strict), expected, "{json}");
+    }
+    // What is written is what was sent.
+    let row = doc! { "$table": "t", "$documents": { "a": "~~b", "c": "@d" } };
+    let inserted = am_sql::insert(POSTGRESQL, &row, strict).expect("a statement");
+    assert_eq!(inserted.sql, r#"INSERT INTO "t" ("a", "c") VALUES ($1, $2)"#);
+    assert_eq!(inserted.values, [Bson::from("~~b"), Bson::from("@d")]);
+    let changed = doc! { "$table": "t", "$set": { "a": "~~b" }, "$where": { "c": "~~d" } };
+    let changed = update(MYSQL, &changed, strict).expect("a statement");
+    assert_eq!(changed.sql, "UPDATE `t` SET `a` = ? WHERE `c` = ?");
+    assert_eq!(changed.values, [Bson::from("~~b"), Bson::from("~~d")]);
+}
+
+#[test]
+fn a_pattern_of_like_is_read_the_same_everywhere() {
+    // `%` is any text and `_` one character : a pattern of them alone goes as it is.
+    check_each(
+        r#"{"a":{"$like":"B_b%"}}"#,
+        [(MYSQL, r#"`a` LIKE ? ["B_b%"]"#), (POSTGRESQL, r#""a" LIKE $1 ["B_b%"]"#)],
+    );
+    // Behind a backslash they are themselves.
+    check_each(
+        r#"{"a":{"$like":"50\\% o\\_f%"}}"#,
+        [(MYSQL, r#"`a` LIKE ? ESCAPE '|' ["50|% o|_f%"]"#), (POSTGRESQL, r#""a" LIKE $1 ESCAPE '|' ["50|% o|_f%"]"#)],
+    );
+    // A backslash before anything else is one, and so is a bracket : for a database which reads more in it, it stands
+    // behind the character which says so.
+    check_each(
+        r#"{"a":{"$like":"C:\\dir|[x]%"}}"#,
+        [
+            (MYSQL, r#"`a` LIKE ? ESCAPE '|' ["C:|\\dir||[x]%"]"#),
+            (POSTGRESQL, r#""a" LIKE $1 ESCAPE '|' ["C:|\\dir||[x]%"]"#),
+        ],
+    );
+    // `$contains`, `$startsWith` and `$endsWith` take a text, not a pattern.
+    check(&[
+        (r#"{"a":{"$contains":"ob"}}"#, r#""a" LIKE $1 ["%ob%"]"#),
+        (r#"{"a":{"$startsWith":"50%"}}"#, r#""a" LIKE $1 ESCAPE '|' ["50|%%"]"#),
+        (r#"{"a":{"$endsWith":"a_b"}}"#, r#""a" LIKE $1 ESCAPE '|' ["%a|_b"]"#),
+        (r#"{"a":{"$contains":""}}"#, r#""a" LIKE $1 ["%%"]"#),
+        (r#"{"a":{"$not":{"$contains":"5%"}}}"#, r#""a" NOT LIKE $1 ESCAPE '|' ["%5|%%"]"#),
+        (
+            r#"{"a":{"$not":{"$contains":"5%","$ne":"x"}}}"#,
+            r#"NOT ("a" LIKE $1 ESCAPE '|' AND "a" != $2) ["%5|%%","x"]"#,
+        ),
+        (r#"{"a":{"$like":5}}"#, r#"!! Error on building query. '$like' takes a text : { "$like": "Bob" }."#),
+    ]);
+}
+
+#[test]
+fn an_empty_text_is_a_text() {
+    check(&[
+        (r#"{"a":""}"#, r#""a" = $1 [""]"#),
+        (r#"{"a":{"$in":["",null]}}"#, r#"("a" IN ($1) OR "a" IS NULL) [""]"#),
+        (r#"{"$expr":{"$eq":["$a",""]}}"#, r#""a" = $1 [""]"#),
+    ]);
+}
+
+#[test]
+fn what_asks_nothing_is_left_out_or_refused_and_never_stands_alone() {
+    check(&[
+        // Any of no conditions is never true (as a value is never one of no values), and all of none always are.
+        (r#"{"$or":[]}"#, "1 = 0 []"),
+        (r#"{"$or":[],"a":1}"#, r#"1 = 0 AND "a" = $1 [1]"#),
+        (r#"{"$or":[{"a":1},{"$or":[]}]}"#, r#""a" = $1 OR 1 = 0 [1]"#),
+        (r#"{"$nor":[{"$or":[]}],"a":1}"#, r#"NOT (1 = 0) AND "a" = $1 [1]"#),
+        (r#"{"$or":[{"$and":[{"$or":[]}]}],"b":2}"#, r#"((1 = 0)) AND "b" = $1 [2]"#),
+        (r#"{"$and":[]}"#, " []"),
+        (r#"{"$and":[],"$or":null}"#, " []"),
+        // An empty condition is left out, wherever it stands.
+        (r#"{"$and":[{"$and":[{}]},{"$nor":[{}]},{"$nor":[]},{"a":1}]}"#, r#""a" = $1 [1]"#),
+        (r#"{"$or":[{},{"a":1}]}"#, r#""a" = $1 [1]"#),
+        (r#"{"$or":[{}]}"#, " []"),
+        (r#"{"$nor":[{"$and":[]}]}"#, " []"),
+        (r#"{"$or":[{"a":1,"$nor":null}]}"#, r#"("a" = $1) [1]"#),
+        // A column which stands alone would be a condition for MySQL : whether it holds a number other than zero.
+        (
+            r#"{"status":{}}"#,
+            r#"!! Error on building query. Nothing is asked of 'status' : give it a value, or an operator ({ "$gt": 5 })."#,
+        ),
+        (
+            r#"{"$or":[{"a":[]},{"b":1}]}"#,
+            r#"!! Error on building query. Nothing is asked of 'a' : give it a value, or an operator ({ "$gt": 5 })."#,
+        ),
+        (
+            r#"{"a":{"$gt":{}}}"#,
+            "!! Error on building query. '$gt' compares with one value (a text, a number, a boolean, a date or null) : {} is none.",
+        ),
+        (
+            r#"{"a":{"$in":[1,{"b":2}]}}"#,
+            r#"!! Error on building query. '$in' compares with one value (a text, a number, a boolean, a date or null) : {"b":2} is none."#,
+        ),
+        (r#"{"a":{"$in":{}}}"#, r#"!! Error on building query. '$in' takes a list of values : { "$in": [1, 2] }."#),
+        (
+            r#"{"a":{"$between":{"$min":1}}}"#,
+            r#"!! Error on building query. '$between' takes both ends of a range : { "$between": { "$min": 1, "$max": 5 } }."#,
+        ),
+        (r#"{"$foo":1}"#, "!! Error on building query. Unknown Operator '$foo' found."),
+        (r#"{"a":1,"$size":2}"#, "!! Error on building query. Unknown Operator '$size' found."),
+        (r#"{"$and":[{"$foo":1}]}"#, "!! Error on building query. Unknown Operator '$foo' found."),
+        (r#"{"a":{"$and":[{"$gt":1}]}}"#, "!! Error on building query. Unknown Operator '$and' found."),
+        (
+            r#"{"$or":{"a":1}}"#,
+            r#"!! Error on building query. '$or' takes a list of conditions : { "$or": [{ "a": 1 }, { "b": 2 }] }."#,
+        ),
+        (r#"{"$or":[5]}"#, r#"!! Error on building query. Every item of '$or' is a condition : { "a": 1 }."#),
+    ]);
+}
+
+#[test]
+fn a_regular_expression_says_the_same_in_every_database() {
+    // The options in front of the expression are options.
+    check_each(
+        r#"{"s":{"$regex":"(?i)^ma"}}"#,
+        [(MYSQL, r#"`s` REGEXP ? ["(?i)^ma"]"#), (POSTGRESQL, r#""s" ~ $1 ["(?i)^ma"]"#)],
+    );
+    // The ends of a word have another name in PostgreSQL.
+    check_each(
+        r#"{"s":{"$regex":"\\bjo\\b"}}"#,
+        [(MYSQL, r#"`s` REGEXP ? ["\\bjo\\b"]"#), (POSTGRESQL, r#""s" ~ $1 ["\\yjo\\y"]"#)],
+    );
+    // A group which is not remembered is a group.
+    check_each(
+        r#"{"s":{"$regex":"^(?:jo|ja)[(?]"}}"#,
+        [(MYSQL, r#"`s` REGEXP ? ["^(?:jo|ja)[(?]"]"#), (POSTGRESQL, r#""s" ~ $1 ["^(?:jo|ja)[(?]"]"#)],
+    );
+    check(&[
+        // An expression of nothing matches every text.
+        (r#"{"s":{"$regex":""}}"#, r#""s" LIKE $1 ["%"]"#),
+        // A point behind a backslash, or in a list, is a point.
+        (r#"{"s":{"$regex":"a\\.b[.]c."}}"#, r#""s" ~ $1 ["a\\.b[.]c[^\\n]"]"#),
+        // Blanks and notes with `x`, but not in a list or behind a backslash.
+        (r#"{"s":{"$regex":"a b # the start\nc[ #]d\\ e","$options":"x"}}"#, r#""s" ~ $1 ["abc[ #]d e"]"#),
+        (r#"{"s":{"$regex":"[]a. ]b[[:alpha:]. ] c","$options":"x"}}"#, r#""s" ~ $1 ["[]a. ]b[[:alpha:]. ]c"]"#),
+    ]);
+}
+
+#[test]
+fn arithmetic_of_whole_numbers_keeps_what_is_behind_the_point() {
+    check_each(
+        r#"{"$expr":{"$gt":[{"$divide":["$a","$b"]},1.5]}}"#,
+        [
+            // A row whose `b` is zero has no value to compare : it is not returned, and fails nothing.
+            (MYSQL, "(1.0 * `a` / NULLIF(`b`, 0)) > ? [1.5]"),
+            (POSTGRESQL, r#"(1.0 * "a" / NULLIF("b", 0)) > CAST($1 AS NUMERIC) [1.5]"#),
+        ],
+    );
+    check_each(
+        r#"{"$expr":{"$gt":[{"$multiply":["$price",1.18]},"$budget"]}}"#,
+        [(MYSQL, "(1.0 * `price` * ?) > `budget` [1.18]"), (POSTGRESQL, r#"(1.0 * "price" * $1) > "budget" [1.18]"#)],
+    );
+    check(&[
+        (r#"{"$expr":{"$eq":[{"$divide":["$a",2]},1]}}"#, r#"(1.0 * "a" / $1) = $2 [2,1]"#),
+        (r#"{"$expr":{"$eq":[{"$divide":["$a",0]},1]}}"#, r#"(1.0 * "a" / NULLIF($1, 0)) = $2 [0,1]"#),
+        (r#"{"$expr":{"$eq":[{"$subtract":["$a","$b"]},1]}}"#, r#"(0.0 + "a" - "b") = $1 [1]"#),
+        (
+            r#"{"$expr":{"$eq":[{"$mod":["$a","$b"]},1]}}"#,
+            r#"MOD(CAST("a" AS NUMERIC), NULLIF(CAST("b" AS NUMERIC), 0)) = $1 [1]"#,
+        ),
+        // Two numbers without a column beside them are numbers.
+        (r#"{"$expr":{"$gt":[10,9]}}"#, "(0.0 + $1) > $2 [10,9]"),
+        (r#"{"$expr":{"$gt":["$a",{"$abs":-5}]}}"#, r#""a" > ABS((0.0 + $1)) [-5]"#),
+        (r#"{"$expr":{"$eq":[null,null]}}"#, "1 = 1 []"),
+        // All of nothing are true, and none of nothing is.
+        (r#"{"$expr":{"$and":[]}}"#, "1 = 1 []"),
+        (r#"{"$expr":{"$or":[]}}"#, "1 = 0 []"),
+        (r#"{"$expr":{"$and":{"$gt":["$a",1]}}}"#, r#"("a" > $1) [1]"#),
+    ]);
 }

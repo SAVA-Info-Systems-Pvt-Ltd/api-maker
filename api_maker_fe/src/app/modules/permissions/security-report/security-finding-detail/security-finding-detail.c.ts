@@ -587,6 +587,12 @@ export class SecurityFindingDetailC implements OnChanges {
         return (this.finding?.actions || []).filter(a => a.kind !== ESecurityActionKind.OPEN_PAGE);
     }
 
+    /** Whether a fix of the finding writes the code shown above it. Code which shows how something is done is written by hand. */
+    isInstalledByAFix(): boolean {
+        const installs = [ESecurityActionKind.ADD_ROW_SCOPE_HOOK, ESecurityActionKind.REPLACE_HOOK_CODE, ESecurityActionKind.APPLY_CODE_FIX];
+        return this.fixActions().some(a => installs.includes(a.kind));
+    }
+
     run(option: ISecurityActionOption) {
         if (this.busy || !this.finding) return;
         this.action.emit({

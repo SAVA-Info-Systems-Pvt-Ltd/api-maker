@@ -430,6 +430,8 @@ export interface ISecurityActionParams {
     flag?: string; // key of IGroupModelApisRegex
     /** "freeze" keeps today's reach as an explicit allow-list before turning the flag off, "off" only turns it off. */
     mode?: 'freeze' | 'off';
+    /** The APIs the group does not keep, whatever granted them (ids : "GEN_POST_AGGREGATE"). */
+    without?: string[];
 
     // REVOKE_GRANT
     grantField?: string; // key of IGroupModelQueryParams

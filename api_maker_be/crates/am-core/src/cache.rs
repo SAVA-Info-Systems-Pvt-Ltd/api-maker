@@ -162,8 +162,8 @@ pub struct Key {
 }
 
 impl Key {
-    /// The key of an answer of a table, whose counters are the ones of the database it is in : a request can name another one
-    /// ([`crate::links::database_of`]).
+    /// The key of an answer of a table, whose counters are the ones of the database it is in : a request can call that one by
+    /// another name ([`crate::links::Links::database`]).
     pub(crate) fn of_table(text: String, counters: Arc<[Counter]>) -> Self {
         Self { text, counters: Some(counters) }
     }

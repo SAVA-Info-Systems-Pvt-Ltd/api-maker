@@ -714,8 +714,7 @@ async fn on_a_server_a_table_is_the_same_under_every_name_it_has() {
         place.shop.store(collection::INSTANCES, vec![twin]).await;
         let mut names = vec![("sql", database.to_owned(), "notes"), ("twin", database.to_owned(), "notes")];
         if place.server.kind == "POSTGRE_SQL_DB" {
-            // (The connection string says which database it is : what the address names is not looked at.)
-            names.extend([("sql", database.to_owned(), "public.notes"), ("sql", "another_name".to_owned(), "notes")]);
+            names.push(("sql", database.to_owned(), "public.notes"));
         }
         let settings = names.iter().map(|(instance, database, _)| {
             doc! {

@@ -71,6 +71,11 @@ pub fn apis_in_words(apis: &[String]) -> String {
     if apis.len() < 4 || !apis.iter().all(is_known) {
         return apis.join(", ");
     }
+    // A table of an SQL database has fewer of them.
+    let of_sql = super::instance_api_ids_of("");
+    if apis.len() == of_sql.len() && of_sql.iter().all(|api| apis.iter().any(|given| given == api)) {
+        return format!("all {} APIs", apis.len());
+    }
     let shown =
         |name: &str| name.to_lowercase().replace('_', " ").replace("post ", "").replace("put ", "").replace("del ", "");
     let words = |prefix: &str| -> Option<String> {

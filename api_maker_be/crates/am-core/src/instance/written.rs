@@ -306,7 +306,7 @@ async fn keeps_anew(app: &App, am: &Common) -> Option<Arc<Keeps>> {
     let user = am.user_id()?;
     let generation = app.written.keeps.generation();
     let account = account_of(app, am, user).await;
-    let keeps = keeps_by_settings(app, &account, user).await?;
+    let keeps = keeps_by_settings(app, user).await?;
     app.written.keeps.put(user, Arc::clone(&keeps), generation);
     // Whoever writes first is to know what the write reaches : the databases are read now.
     if keeps.anything()
@@ -326,11 +326,11 @@ async fn account_of(app: &App, am: &Common, user: ObjectId) -> Arc<Document> {
 
 /// What the settings of an account keep, for whoever touches no row : a save of a definition. No database is reached for it, so
 /// nothing is noted.
-async fn keeps_by_settings(app: &App, account: &Arc<Document>, user: ObjectId) -> Option<Arc<Keeps>> {
+async fn keeps_by_settings(app: &App, user: ObjectId) -> Option<Arc<Keeps>> {
     if let Some(keeps) = app.written.keeps.get(&user) {
         return Some(keeps);
     }
-    match keeps_of(app, account, user).await {
+    match keeps_of(app, user).await {
         Ok(keeps) => Some(Arc::new(keeps)),
         Err(thrown) => {
             tracing::error!(?thrown, "it is not known what an account keeps");
@@ -355,27 +355,13 @@ async fn read_links(app: &App, account: &Arc<Document>, keeps: &Keeps) {
     }
 }
 
-/// The database of an account as its server knows it : a connection string can name the one every request works on.
-pub(crate) async fn real_database(app: &App, account: &Arc<Document>, instance: &str, database: &str) -> String {
-    let user = account.get_object_id("_id").ok();
-    let found = app.find_one(collection::INSTANCES, doc! { "name": instance, "user": user }).await;
-    let Ok(Some(found)) = found else { return database.to_owned() };
-    if found.get_str("type").ok().and_then(Kind::of) != Some(Kind::PostgreSql) {
-        return database.to_owned();
-    }
-    match crate::instance::context::of_account(app, Arc::clone(account)).await {
-        Ok(common) => app.links.database_of(app, &common, &found, database),
-        Err(_) => database.to_owned(),
-    }
-}
-
-async fn keeps_of(app: &App, account: &Arc<Document>, user: ObjectId) -> Outcome<Keeps> {
+async fn keeps_of(app: &App, user: ObjectId) -> Outcome<Keeps> {
     let mut keeps = Keeps::default();
     let settings = app.find(collection::INSTANCE_API_SETTINGS, doc! { "enableCaching": true, "user": user }).await?;
     for setting in settings.iter() {
         let instance = setting.get_str("instanceName").unwrap_or_default().to_owned();
         let asked = setting.get_str("databaseName").unwrap_or_default();
-        let database = real_database(app, account, &instance, asked).await.to_lowercase();
+        let database = asked.to_lowercase();
         keeps.named.insert(database.clone());
         let name = setting.get_str("collectionName").unwrap_or_default();
         if name == text::DATABASE_SETTINGS {
@@ -391,7 +377,7 @@ async fn keeps_of(app: &App, account: &Arc<Document>, user: ObjectId) -> Outcome
         let answers = format!("AM:temp:user:{}:custom-api:{}", user.to_hex(), id.to_hex());
         for entry in resets.iter().filter_map(Bson::as_str) {
             let Some((instance, asked, name)) = super::after::table_named_by(entry) else { continue };
-            let database = real_database(app, account, &instance, &asked).await.to_lowercase();
+            let database = asked.to_lowercase();
             keeps.named.insert(database.clone());
             let named = keeps.lists.entry((instance, (database, one_name(&name)))).or_default();
             if !named.contains(&answers) {
@@ -816,8 +802,7 @@ pub(crate) async fn made_with(app: &App, am: &Common, changed: &Defined) -> Stal
         }
     }
     let place = |instance: &str| Place::new(&account, instance);
-    let now = account_of(app, am, user).await;
-    let Some(keeps) = keeps_by_settings(app, &now, user).await else {
+    let Some(keeps) = keeps_by_settings(app, user).await else {
         changed.tables.iter().for_each(|[instance, ..]| plan.stale.instance(&place(instance)));
         return plan.stale;
     };
@@ -838,7 +823,7 @@ pub(crate) async fn made_with(app: &App, am: &Common, changed: &Defined) -> Stal
             names.any(&mut plan, instance, &place(instance), None);
             continue;
         }
-        let real = real_database(app, &now, instance, database).await.to_lowercase();
+        let real = database.to_lowercase();
         if table.is_empty() {
             names.any(&mut plan, instance, &place(instance), Some(&real));
         } else {

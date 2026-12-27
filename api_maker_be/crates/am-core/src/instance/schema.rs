@@ -261,8 +261,27 @@ pub fn projection(
         Bson::Document(selected) => selected.clone(),
         _ => Document::new(),
     };
-    let has_select = is_truthy(select);
     let documents = family == Family::Documents;
+    // What MongoDB has besides the columns : how well a row matches a search (`{ score: { $meta: "textScore" } }`), and the item
+    // of a list `find` found the row by (`{ "scores.$": 1 }`).
+    let mut scores = Document::new();
+    let mut found_by: Vec<String> = Vec::new();
+    if documents && schema.is_some() {
+        let is_score = |value: &Bson| {
+            value.as_document().is_some_and(|of| of.len() == 1 && of.get_str("$meta").is_ok_and(|of| of == "textScore"))
+        };
+        for (name, _) in selected.clone().iter().filter(|(_, value)| is_score(value)) {
+            scores.extend(selected.remove(name).map(|score| (name.clone(), score)));
+        }
+        for (path, value) in selected.clone() {
+            if let (Some(list), true) = (path.strip_suffix(".$"), is_truthy(&value)) {
+                selected.remove(&path);
+                selected.insert(list, 1);
+                found_by.push(list.to_owned());
+            }
+        }
+    }
+    let has_select = is_truthy(select) && !(selected.is_empty() && !scores.is_empty());
 
     // The lists which are shaped, as MongoDB is told them.
     let mut shaped = Document::new();
@@ -276,6 +295,12 @@ pub fn projection(
     }
     // Lists which are matched are all that is asked for, as columns which are named are.
     let named = documents && only_matched(&selected);
+    // An object which shapes no list selects the column, so there has to be one.
+    let computed: Vec<String> = selected
+        .iter()
+        .filter(|(_, value)| matches!(value, Bson::Document(_) | Bson::Array(_)) && shaping(value).is_none())
+        .map(|(name, _)| name.clone())
+        .collect();
 
     // Only excluded columns : everything else is selected.
     let one = |value: &Bson| as_number(value) == Some(1.0);
@@ -317,6 +342,7 @@ pub fn projection(
         .iter()
         .filter(|(_, value)| one(value) || matches!(value, Bson::Document(_) | Bson::Array(_)))
         .map(|(key, _)| key)
+        .chain(computed.iter().filter(|name| !selected.contains_key(name.as_str())))
         .collect();
     let known = all_paths(schema, family == Family::Documents);
     let known_set: crate::FastSet<&str> = known.iter().map(String::as_str).collect();
@@ -354,6 +380,12 @@ pub fn projection(
     if !grouped && let Some(key) = key {
         select_also(&mut project, &key);
     }
+    for list in found_by {
+        if project.remove(&list).is_some() {
+            project.insert(format!("{list}.$"), 1);
+        }
+    }
+    project.extend(scores);
     Ok(project)
 }
 
@@ -923,6 +955,30 @@ mod tests {
                 refused(&bson!({ "orders": { "$elemMatch": with } })),
                 "Please provide $elemMatch of 'orders' in select as an object."
             );
+        }
+    }
+
+    #[test]
+    fn the_item_a_row_was_found_by_and_how_well_it_matches_a_search_are_selected() {
+        let score = || bson!({ "$meta": "textScore" });
+        assert_eq!(
+            selected(&bson!({ "orders.$": 1, "score": score() })),
+            doc! { "_id": 1, "orders.$": 1, "score": score() }
+        );
+        // The score alone comes with every column, as MongoDB has it.
+        let all = selected(&bson!({ "score": score() }));
+        assert_eq!(all.get("score"), Some(&score()));
+        assert!(all.contains_key("tags") && all.contains_key("orders.order_id"), "{all}");
+        // An index says more than a column. And what is computed is no column.
+        for (select, unknown) in [
+            (bson!({ "key": { "$meta": "indexKey" } }), "[key]"),
+            (bson!({ "twice": { "$multiply": ["$salary", 2] } }), "[twice]"),
+            (bson!({ "nope.$": 1 }), "[nope]"),
+        ] {
+            match projection(&select, Some(&customers()), Family::Documents, false, None) {
+                Err(Thrown::Exception(said)) => assert!(said.message.contains(unknown), "{}", said.message),
+                other => panic!("{select} is refused, not {other:?}"),
+            }
         }
     }
 

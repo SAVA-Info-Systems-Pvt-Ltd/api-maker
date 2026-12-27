@@ -78,14 +78,14 @@ async fn what_an_account_keeps_is_read_from_its_definitions() {
     };
     let instances = vec![
         instance("supabase", "POSTGRE_SQL_DB", "postgres://a:b@127.0.0.1:1"),
-        // Whatever database a call names : its connections go to this one.
+        // A call which names another database works on that one.
         instance("named", "POSTGRE_SQL_DB", "postgres://a:b@127.0.0.1:1/Real"),
         instance("mysql", "MYSQL_DB", "mysql://a:b@127.0.0.1:1/real"),
         instance("mongodb", "MONGO_DB", "mongodb://127.0.0.1:1/real"),
     ];
     store(collection::INSTANCES, instances).await;
-    let read = async |account: &Document| keeps_of(&app, &Arc::new(account.clone()), user).await.expect("read");
-    let keeps = read(&account).await;
+    let read = async || keeps_of(&app, user).await.expect("read");
+    let keeps = read().await;
     assert!(!keeps.anything(), "{keeps:?}");
 
     let settings = |user: ObjectId, instance: &str, database: &str, table: &str, on: bool| {
@@ -118,12 +118,12 @@ async fn what_an_account_keeps_is_read_from_its_definitions() {
         custom_api(ObjectId::new(), false, true, &["DB:supabase:postgres:nobody"]),
     ];
     store(collection::CUSTOM_APIS, custom_apis).await;
-    let keeps = read(&account).await;
+    let keeps = read().await;
     let of = |instance: &str, database: &str, name: &str| (instance.to_owned(), table(database, name));
     let named = |database: &str, name: &str| (database.to_owned(), name.to_owned());
     let tables = BTreeMap::from([
         (of("supabase", "postgres", "tasks"), named("postgres", "public.Tasks")),
-        (of("named", "real", "crm.calls"), named("other", "crm.calls")),
+        (of("named", "other", "crm.calls"), named("other", "crm.calls")),
         (of("mysql", "shop", "orders"), named("Shop", "Orders")),
         (of("mongodb", "shop", "orders"), named("shop", "orders")),
     ]);
@@ -134,18 +134,18 @@ async fn what_an_account_keeps_is_read_from_its_definitions() {
     let lists = BTreeMap::from([
         (of("supabase", "postgres", "notes"), answers()),
         (of("mongodb", "shop", "orders"), answers()),
-        (of("named", "real", "y"), answers()),
+        (of("named", "x", "y"), answers()),
     ]);
     assert_eq!(keeps.lists, lists);
-    assert_eq!(keeps.named, texts(["archive", "postgres", "real", "shop"]));
+    assert_eq!(keeps.named, texts(["archive", "other", "postgres", "shop", "x"]));
     assert!(!keeps.of_system_apis && keeps.tokens.is_empty() && keeps.answers());
 
     // One which does something is never kept, whatever its settings say.
     let system_api = |api: SystemApi| doc! { "user": user, "apiId": api.id(), "active": true, "enableCaching": true };
     store(collection::SYSTEM_API_SETTINGS, vec![system_api(SystemApi::EmitEvent)]).await;
-    assert!(!read(&account).await.of_system_apis);
+    assert!(!read().await.of_system_apis);
     store(collection::SYSTEM_API_SETTINGS, vec![system_api(SystemApi::GetTableMeta)]).await;
-    assert!(read(&account).await.of_system_apis);
+    assert!(read().await.of_system_apis);
 
     // The tables tokens are read from.
     let provider = |user: ObjectId, kind: &str, instance: &str, table: &str| {
@@ -159,7 +159,7 @@ async fn what_an_account_keeps_is_read_from_its_definitions() {
     ];
     store(collection::AUTH_PROVIDERS, providers).await;
     let key = |of: &str| format!("{}|{of}", user.to_hex());
-    assert_eq!(read(&account).await.tokens, BTreeSet::from([key("supabase|users"), key("mysql|people")]));
+    assert_eq!(read().await.tokens, BTreeSet::from([key("supabase|users"), key("mysql|people")]));
 }
 
 /// What a write makes old is worked out with what its request knows of its instance. One which began before the instance was on

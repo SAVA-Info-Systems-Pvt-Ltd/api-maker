@@ -4,18 +4,22 @@ use am_value::js::value::{as_number, is_truthy};
 use bson::{Bson, Document};
 
 use super::{
-    Builder, Built, CATALOG, Dialect, Error, Options, Paging, Result, is_operator, is_primitive, message, mongo,
-    number_text,
+    Builder, Built, CATALOG, Dialect, Error, LongList, Options, Paging, Result, is_operator, is_primitive, message,
+    mongo, number_text, refused,
 };
 
 /// What a condition on a column says.
 pub(super) enum Compared {
-    /// What follows the column : `> ?`, `IN (?, ?)`. Nothing : the column stands alone, as the builder of
-    /// Node.js has it.
+    /// What follows the column : `> ?`, `IN (?, ?)`.
     After(String),
     /// The whole condition : it names the column itself, or needs none.
     Whole(String),
 }
+
+/// The key of an object which stands for a number a condition compares with, and which is written as a number of any size
+/// and with any fraction, whatever type the column beside it has (`{ $gt: { $number: 1.5 } }`). Only the backend writes it,
+/// for a server which would read the number as the type of the column ([`Dialect::reads_types`]).
+pub const NUMBER: &str = "$number";
 
 /// The `SELECT` statement for a query (`sql.$select(query)`).
 ///
@@ -341,8 +345,10 @@ impl Builder {
         if !truthy("$and") && !truthy("$or") {
             if !has_columns {
                 // Nothing to turn into conditions : helpers only, or nothing at all.
-                let nothing = query.iter().all(|(key, value)| says_nothing(key, value));
-                return if nothing { Ok(String::new()) } else { Err(Error::Unsupported) };
+                return match query.iter().find(|(key, value)| !says_nothing(key, value)) {
+                    None => Ok(String::new()),
+                    Some((key, _)) => no_condition(key),
+                };
             }
             for (key, value) in query {
                 if is_operator(key) {
@@ -355,12 +361,15 @@ impl Builder {
             }
         } else if !has_columns && !(truthy("$and") && truthy("$or")) {
             // Only `$and`, or only `$or` : built as it is.
-            if query.len() != 1 {
-                return Err(Error::Unsupported);
-            }
-            return match query.iter().next() {
-                Some((key, Bson::Array(list))) => self.all_or_any(list, key == "$or", false),
-                _ => Err(Error::Unsupported),
+            let mut lists = query.iter().filter(|(key, value)| !says_nothing(key, value));
+            return match (lists.next(), lists.next()) {
+                (Some((key, Bson::Array(list))), None) => self.all_or_any(list, key == "$or", false),
+                (Some((key, _)), None) => no_condition(key),
+                // (An operator which is none of the two is one of them.)
+                (Some((one, _)), Some((other, _))) => {
+                    no_condition(if matches!(one.as_str(), "$and" | "$or") { other } else { one })
+                }
+                (None, _) => Ok(String::new()),
             };
         } else {
             for (key, value) in query {
@@ -370,19 +379,17 @@ impl Builder {
                     match value {
                         // `a AND b AND ...` needs no brackets of its own.
                         Bson::Array(list) => items.extend(list.iter().cloned()),
-                        _ => return Err(Error::Unsupported),
+                        _ => return no_condition(key),
                     }
                 } else if key == "$or" && is_truthy(value) {
-                    if !matches!(value, Bson::Array(list) if list.is_empty()) {
-                        items.push(Bson::Document(Document::from_iter([(key.clone(), value.clone())])));
-                    }
+                    items.push(Bson::Document(Document::from_iter([(key.clone(), value.clone())])));
                 } else if !says_nothing(key, value) {
                     rest.push((key, value));
                 }
             }
         }
-        if !rest.is_empty() {
-            return Err(Error::Unsupported);
+        if let Some((key, _)) = rest.first() {
+            return no_condition(key);
         }
         self.all_or_any(&items, false, false)
     }
@@ -398,24 +405,24 @@ impl Builder {
                 continue;
             }
             match (key.as_str(), value) {
-                // Without a value they say nothing, and so does a list of nothing.
+                // Without a value they say nothing.
                 ("$and" | "$or" | "$nor" | "$comment", Bson::Null | Bson::Undefined) | ("$comment", _) => {}
                 ("$and", Bson::Array(list)) => items.extend(list.iter().cloned()),
-                ("$or" | "$nor", Bson::Array(list)) => {
-                    if !list.is_empty() {
-                        items.push(one());
-                    }
-                }
-                ("$expr", _) => items.push(one()),
+                ("$or" | "$nor", Bson::Array(_)) | ("$expr", _) => items.push(one()),
                 (operator, _) if mongo::is_of_mongodb_alone(operator) => return mongo::unknown(operator),
-                _ => return Err(Error::Unsupported),
+                (operator, _) => return no_condition(operator),
             }
         }
         self.all_or_any(&items, false, false)
     }
 
-    /// The items of `$and` or `$or`, joined. In another `$and` or `$or` they stand in brackets.
+    /// The items of `$and` or `$or`, joined. In another `$and` or `$or` they stand in brackets. Nothing, when none
+    /// of them says anything : an empty object among conditions is left out. Any of no conditions is never true, as a
+    /// value is never one of no values (`$in`), and all of none always are.
     fn all_or_any(&mut self, list: &[Bson], any: bool, nested: bool) -> Result<String> {
+        if any && list.is_empty() {
+            return Ok("1 = 0".to_owned());
+        }
         let joiner = if any { " OR " } else { " AND " };
         let mut parts: Vec<String> = Vec::with_capacity(list.len());
         for item in list {
@@ -439,11 +446,14 @@ impl Builder {
                         parts.push(text.clone());
                     }
                 }
-                _ => return Err(Error::Unsupported),
+                _ => {
+                    let name = if any { "$or" } else { "$and" };
+                    return refused(&format!("Every item of '{name}' is a condition : {{ \"a\": 1 }}."));
+                }
             }
         }
         let joined = parts.join(joiner);
-        Ok(if nested { format!("({joined})") } else { joined })
+        Ok(if nested && !joined.is_empty() { format!("({joined})") } else { joined })
     }
 
     /// One item of `$and` or `$or` : `{ column: { $gt: 5 } }`, or another `$and` / `$or`.
@@ -452,19 +462,25 @@ impl Builder {
         for (key, value) in item {
             if is_operator(key) {
                 match (key.as_str(), value) {
-                    ("$and", Bson::Array(list)) => parts.push(self.all_or_any(list, false, true)?),
-                    ("$or", Bson::Array(list)) => parts.push(self.all_or_any(list, true, true)?),
-                    // None of the queries holds : `NOT (a OR b)`.
+                    ("$and" | "$or", Bson::Array(list)) => {
+                        let joined = self.all_or_any(list, key == "$or", true)?;
+                        if !joined.is_empty() {
+                            parts.push(joined);
+                        }
+                    }
+                    // None of the queries holds : `NOT (a OR b)`. None of no queries does, whatever the row holds.
+                    ("$nor", Bson::Array(none)) if none.is_empty() => {}
                     ("$nor", Bson::Array(list)) => {
                         let any = self.all_or_any(list, true, true)?;
-                        if any != "()" {
+                        if !any.is_empty() {
                             parts.push(format!("NOT {any}"));
                         }
                     }
                     ("$expr", expression) => parts.push(self.expression(expression)?),
-                    ("$comment", _) => {}
+                    // Without a value they say nothing.
+                    ("$and" | "$or" | "$nor", Bson::Null | Bson::Undefined) | ("$comment", _) => {}
                     (operator, _) if mongo::is_of_mongodb_alone(operator) => return mongo::unknown(operator),
-                    _ => return Err(Error::Unsupported),
+                    (operator, _) => return no_condition(operator),
                 }
                 continue;
             }
@@ -474,8 +490,10 @@ impl Builder {
                     let mut names = operators.iter();
                     match (names.next(), names.next()) {
                         (Some((operator, operand)), None) => self.comparison(key, operator, operand)?,
-                        // Nothing to compare with : the column stands alone, as the Node.js builder has it.
-                        (None, _) => Compared::After(String::new()),
+                        // Nothing to compare with : a column which stands alone is no condition, or one about
+                        // whether it holds a number other than zero.
+                        (None, _) => return nothing_asked(key),
+                        // (Several operators are one condition each by now, see `prepare`.)
                         _ => match mongo::regex_and_options(operators) {
                             Some((pattern, options)) => self.regex(key, pattern, Some(options))?,
                             None => return Err(Error::Unsupported),
@@ -489,8 +507,8 @@ impl Builder {
                 // A regular expression in the place of a value is what the column is matched against, as
                 // MongoDB has it : `?name=/^a/i` of a query string.
                 Bson::RegularExpression(_) => self.regex(key, value, None)?,
-                Bson::Array(_) | Bson::Undefined => Compared::After(String::new()),
-                _ => return Err(Error::Unsupported),
+                Bson::Array(_) | Bson::Undefined => return nothing_asked(key),
+                _ => return no_value("$eq", value),
             };
             match compared {
                 Compared::After(comparison) => {
@@ -513,10 +531,14 @@ impl Builder {
                 None => mongo::unknown(operator),
             };
         }
+        let after = |words: &str| Ok(Compared::After(words.to_owned()));
         let sign = match operator {
             // `NULL` is equal to nothing, itself included : SQL has words of its own to ask for it.
-            "$eq" if matches!(operand, Bson::Null) => return Ok(Compared::After("IS NULL".to_owned())),
-            "$ne" if matches!(operand, Bson::Null) => return Ok(Compared::After("IS NOT NULL".to_owned())),
+            "$eq" if self.is_null(operand) => return after("IS NULL"),
+            "$ne" if self.is_null(operand) => return after("IS NOT NULL"),
+            // An empty text comes before every other one. Where it is `NULL`, every text which is there is another one.
+            "$gt" | "$gte" if self.is_empty_text(operand) => return after("IS NOT NULL"),
+            "$lte" if self.is_empty_text(operand) => return after("IS NULL"),
             "$eq" => "=",
             "$ne" => "!=",
             "$gt" => ">",
@@ -524,24 +546,24 @@ impl Builder {
             "$lt" => "<",
             "$lte" => "<=",
             "$in" | "$nin" => {
-                if matches!(operand, Bson::Document(nothing) if nothing.is_empty()) {
-                    return Ok(Compared::After(String::new()));
+                let Bson::Array(list) = operand else {
+                    return refused(&format!("'{operator}' takes a list of values : {{ \"{operator}\": [1, 2] }}."));
+                };
+                if let Some(compared) = self.long_list(key, operator == "$nin", list)? {
+                    return Ok(compared);
                 }
-                let Bson::Array(list) = operand else { return Err(Error::Unsupported) };
                 // A comma goes before every item once something was written : an item which writes nothing
                 // (`__:`) leaves its comma behind, unless it comes first.
                 let mut places = String::new();
                 let mut null = false;
                 for value in list {
-                    // `NULL` is in no list of SQL : it is asked for next to the list.
-                    if matches!(value, Bson::Null) {
+                    // `NULL` is in no list of SQL : it is asked for next to the list. (A list of JavaScript keeps the place
+                    // of an item which is not there, and MongoDB reads `null` in it.)
+                    if self.is_null(value) || matches!(value, Bson::Undefined) {
                         null = true;
                         continue;
                     }
-                    if !is_primitive(value) {
-                        return Err(Error::Unsupported);
-                    }
-                    let place = self.add_value(value)?;
+                    let place = self.value(operator, value)?;
                     if !places.is_empty() {
                         places.push_str(", ");
                     }
@@ -567,45 +589,174 @@ impl Builder {
                 });
             }
             "$like" | "$contains" | "$startsWith" | "$endsWith" => {
-                let pattern = match operand {
-                    Bson::String(text) => Bson::String(match operator {
-                        "$contains" => format!("%{text}%"),
-                        "$startsWith" => format!("{text}%"),
-                        "$endsWith" => format!("%{text}"),
-                        _ => text.clone(),
-                    }),
+                return match operand {
+                    Bson::String(text) => self.like(operator, text),
                     // A date counts as a text, and `null` as whatever is asked for : compared as they are.
-                    Bson::DateTime(_) | Bson::Null => operand.clone(),
-                    _ => return Err(Error::Unsupported),
+                    Bson::DateTime(_) | Bson::Null => Ok(Compared::After(format!("LIKE {}", self.add_value(operand)?))),
+                    _ => refused(&format!("'{operator}' takes a text : {{ \"{operator}\": \"Bob\" }}.")),
                 };
-                return Ok(Compared::After(format!("LIKE {}", self.add_value(&pattern)?)));
             }
             "$not" => return self.negation(key, operand),
             "$between" => {
-                let Bson::Document(range) = operand else { return Err(Error::Unsupported) };
-                let (Some(low), Some(high), 2) = (range.get("$min"), range.get("$max"), range.len()) else {
-                    return Err(Error::Unsupported);
+                let ends = operand.as_document().filter(|range| range.len() == 2);
+                let ends = ends.and_then(|range| Some((range.get("$min")?, range.get("$max")?)));
+                let Some((low, high)) = ends else {
+                    return refused(
+                        "'$between' takes both ends of a range : { \"$between\": { \"$min\": 1, \"$max\": 5 } }.",
+                    );
                 };
                 let low = self.bound(low)?;
                 return Ok(Compared::After(format!("BETWEEN {low} AND {}", self.bound(high)?)));
             }
             "$isNull" => {
                 return match operand {
-                    Bson::Boolean(true) => Ok(Compared::After("IS NULL".to_owned())),
-                    Bson::Boolean(false) => Ok(Compared::After("IS NOT NULL".to_owned())),
-                    _ => Err(Error::Unsupported),
+                    Bson::Boolean(true) => after("IS NULL"),
+                    Bson::Boolean(false) => after("IS NOT NULL"),
+                    _ => refused("'$isNull' takes true or false."),
                 };
             }
-            _ => return Err(Error::Unsupported),
+            // A word of json-sql-builder2 which is no condition on a column (`$sum`, `$from`, `$and`).
+            _ => return refused(&format!("Unknown Operator '{operator}' found.")),
         };
-        // Compared with an expression which is empty : nothing is left of the comparison.
-        if matches!(operand, Bson::Document(nothing) if nothing.is_empty()) {
-            return Ok(Compared::After(String::new()));
+        Ok(Compared::After(format!("{sign} {}", self.value(operator, operand)?)))
+    }
+
+    /// `$in` and `$nin` of more values than the server takes one by one ([`Dialect::long_list`]) : they are one value. `None`
+    /// for a shorter list, and for one whose values have no type in common.
+    fn long_list(&mut self, key: &str, negated: bool, list: &[Bson]) -> Result<Option<Compared>> {
+        let Some((most, form)) = self.dialect.long_list.filter(|(most, _)| list.len() > *most) else { return Ok(None) };
+        if self.options.allow_inline_sql {
+            return Ok(None);
         }
-        if !is_primitive(operand) {
-            return Err(Error::Unsupported);
+        let mut told = false;
+        let (mut null, mut values) = (false, Vec::with_capacity(list.len()));
+        for value in list {
+            match value {
+                Bson::Undefined => null = true,
+                value if self.is_null(value) => null = true,
+                Bson::Document(marked) if marked.len() == 1 && marked.contains_key(NUMBER) => {
+                    told = true;
+                    values.push(marked.get(NUMBER).cloned().unwrap_or(Bson::Null));
+                }
+                value if is_primitive(value) => values.push(value.clone()),
+                _ => return Ok(None),
+            }
         }
-        Ok(Compared::After(format!("{sign} {}", self.add_value(operand)?)))
+        if values.len() <= most {
+            return Ok(None);
+        }
+        let among = if form == LongList::Array {
+            let place = self.bind(Bson::Array(values));
+            // (Numbers a column of whole numbers can not hold are among them.)
+            let place = if told { format!("CAST({place} AS NUMERIC[])") } else { place };
+            if negated { format!("!= ALL({place})") } else { format!("= ANY({place})") }
+        } else {
+            let Some(kind) = self.kind_in_json(form, &values) else { return Ok(None) };
+            let name = self.quote("v")?;
+            let list = Bson::Array(values);
+            let source = if form == LongList::JsonTable {
+                format!("JSON_TABLE({}, '$[*]' COLUMNS ({name} {kind} PATH '$'))", self.bind(list))
+            } else {
+                let json = am_value::json::to_string(&list);
+                format!("OPENJSON({}) WITH ({name} {kind} '$')", self.bind(Bson::String(json)))
+            };
+            let keyword = if negated { "NOT IN" } else { "IN" };
+            format!("{keyword} (SELECT {name} FROM {source})")
+        };
+        // `NOT IN` is not true of a column which is `NULL` : nothing more to say.
+        if !null || negated {
+            return Ok(Some(Compared::After(among)));
+        }
+        let column = self.quote(key)?;
+        Ok(Some(Compared::Whole(format!("({column} {among} OR {column} IS NULL)"))))
+    }
+
+    /// The type a server reads the values of a list of JSON as : numbers, or texts which are no longer than its texts are.
+    fn kind_in_json(&self, form: LongList, values: &[Bson]) -> Option<&'static str> {
+        const LONGEST: usize = 4000;
+        let numbers: Option<Vec<f64>> = values.iter().map(as_number).collect();
+        let texts = || values.iter().map(|value| value.as_str());
+        match (form, numbers) {
+            (_, Some(numbers)) if !numbers.iter().all(|number| number.is_finite()) => None,
+            (LongList::JsonTable, Some(_)) => Some("NUMBER"),
+            (_, Some(numbers)) => {
+                let are_whole = numbers.iter().all(|number| number.fract() == 0.0 && number.abs() < 9.2e18);
+                Some(if are_whole { "BIGINT" } else { "FLOAT" })
+            }
+            (LongList::JsonTable, None) => {
+                texts().all(|text| text.is_some_and(|text| text.len() <= LONGEST)).then_some("VARCHAR2(4000)")
+            }
+            (_, None) => texts()
+                .all(|text| text.is_some_and(|text| text.encode_utf16().count() <= LONGEST))
+                .then_some("NVARCHAR(4000)"),
+        }
+    }
+
+    /// The place of the value an operator compares a column with.
+    fn value(&mut self, operator: &str, value: &Bson) -> Result<String> {
+        match value {
+            // Bytes and the id of a document : the driver of the database writes them.
+            Bson::Binary(_) | Bson::ObjectId(_) => Ok(self.bind(value.clone())),
+            Bson::Document(marked) if marked.len() == 1 && marked.contains_key(NUMBER) => {
+                let Some(number) = marked.get(NUMBER).and_then(as_number) else { return no_value(operator, value) };
+                let place = self.bind(marked.get(NUMBER).cloned().unwrap_or(Bson::Null));
+                Ok(self.told(number, &place))
+            }
+            _ if is_primitive(value) => self.add_value(value),
+            _ => no_value(operator, value),
+        }
+    }
+
+    /// Whether a value is an empty text of a database which keeps none.
+    pub(super) fn is_empty_text(&self, value: &Bson) -> bool {
+        self.dialect.empty_text_is_null && matches!(value, Bson::String(text) if text.is_empty())
+    }
+
+    /// Whether a value is what the database calls `NULL`.
+    pub(super) fn is_null(&self, value: &Bson) -> bool {
+        matches!(value, Bson::Null) || self.is_empty_text(value)
+    }
+
+    /// `LIKE`, with the pattern of `$like` or with the text of `$contains`, `$startsWith` and `$endsWith`.
+    ///
+    /// In a pattern `%` is any text and `_` any one character, `\%`, `\_` and `\\` are the characters themselves, and
+    /// every other character is itself. What the database reads otherwise ([`Dialect::like_reads`]) stands behind the
+    /// character which says so (`ESCAPE '|'`), so that a filter gives the same rows in every database. A pattern
+    /// without any of them goes as it is.
+    pub(super) fn like(&mut self, operator: &str, text: &str) -> Result<Compared> {
+        let stands_for_more = self.options.allow_inline_sql && (text.starts_with("__:") || text.starts_with("~~"));
+        if operator == "$like" && stands_for_more {
+            return Ok(Compared::After(format!("LIKE {}", self.add_value(&Bson::from(text))?)));
+        }
+        let pieces: Vec<Piece> = if operator == "$like" {
+            pieces_of(text)
+        } else {
+            let before = (operator != "$startsWith").then_some(Piece::Any);
+            let after = (operator != "$endsWith").then_some(Piece::Any);
+            before.into_iter().chain(text.chars().map(Piece::Letter)).chain(after).collect()
+        };
+        // A pattern of nothing is an empty text.
+        if pieces.is_empty() && self.dialect.empty_text_is_null {
+            return Ok(Compared::After("IS NULL".to_owned()));
+        }
+        let reads = self.dialect.like_reads;
+        let is_more = |letter: char| matches!(letter, '%' | '_') || reads.contains(letter);
+        let marked = pieces.iter().any(|piece| matches!(piece, Piece::Letter(letter) if is_more(*letter)));
+        let mut pattern = String::with_capacity(text.len() + 2);
+        for piece in pieces {
+            match piece {
+                Piece::Any => pattern.push('%'),
+                Piece::One => pattern.push('_'),
+                Piece::Letter(letter) => {
+                    if marked && (is_more(letter) || letter == '|') {
+                        pattern.push('|');
+                    }
+                    pattern.push(letter);
+                }
+            }
+        }
+        let place = self.bind(Bson::String(pattern));
+        Ok(Compared::After(if marked { format!("LIKE {place} ESCAPE '|'") } else { format!("LIKE {place}") }))
     }
 
     /// `$not` : what its operators say must not hold.
@@ -617,25 +768,32 @@ impl Builder {
             Bson::Document(negated) => negated,
             // A regular expression which must not match.
             Bson::RegularExpression(_) => return self.not_all(key, std::iter::once(("$regex", operand))),
-            _ => return Err(Error::Unsupported),
+            _ => {
+                return refused("'$not' takes operators, or a regular expression : { \"$not\": { \"$gt\": 5 } }.");
+            }
         };
         let mut operators = negated.iter();
         match (operators.next(), operators.next()) {
-            // Nothing to negate : the column stands alone, as the builder of Node.js has it.
-            (None, _) => Ok(Compared::After(String::new())),
+            // Nothing to negate.
+            (None, _) => nothing_asked(key),
             (Some((operator, operand)), None)
                 if matches!(
                     operator.as_str(),
                     "$in" | "$like" | "$contains" | "$startsWith" | "$endsWith" | "$between"
                 ) =>
             {
-                // What the builder says about an operand it refuses is worded for `$not` : not built here.
                 match self.comparison(key, operator, operand) {
-                    Ok(Compared::After(comparison)) if !comparison.is_empty() => {
-                        Ok(Compared::After(format!("NOT {comparison}")))
+                    Ok(Compared::After(comparison)) => {
+                        // (`$in` of `null` alone is `IS NULL`, whose `NOT` has another place.)
+                        if ["IN (", "LIKE ", "BETWEEN "].iter().any(|word| comparison.starts_with(word)) {
+                            return Ok(Compared::After(format!("NOT {comparison}")));
+                        }
+                        Ok(Compared::Whole(format!("NOT ({} {comparison})", self.quote(key)?)))
                     }
                     Ok(Compared::Whole(condition)) => Ok(Compared::Whole(format!("NOT ({condition})"))),
-                    _ => Err(Error::Unsupported),
+                    // (The builder of Node.js words its messages for `$not` here.)
+                    Err(Error::Message(text)) => Err(Error::Refused(text)),
+                    Err(refused) => Err(refused),
                 }
             }
             _ => match mongo::regex_and_options(negated) {
@@ -653,10 +811,19 @@ impl Builder {
     /// `NOT (...)` around the conditions some operators make of a column, all of which would have to hold.
     fn not_all<'a>(&mut self, key: &str, operators: impl Iterator<Item = (&'a str, &'a Bson)>) -> Result<Compared> {
         let mut conditions: Vec<String> = Vec::new();
+        // The options of a regular expression are a part of it, wherever they stand.
+        let (mut operators, mut options): (Vec<_>, Vec<_>) =
+            operators.partition(|(operator, _)| *operator != "$options");
+        if !operators.iter().any(|(operator, _)| *operator == "$regex") {
+            operators.append(&mut options);
+        }
+        let options = options.first().map(|(_, options)| *options);
         for (operator, operand) in operators {
-            match self.comparison(key, operator, operand)? {
-                // A column which stands alone is no condition to negate.
-                Compared::After(comparison) if comparison.is_empty() => return Err(Error::Unsupported),
+            let compared = match (operator, options) {
+                ("$regex", Some(options)) => self.regex(key, operand, Some(options)),
+                _ => self.comparison(key, operator, operand),
+            };
+            match compared? {
                 Compared::After(comparison) => conditions.push(format!("{} {comparison}", self.quote(key)?)),
                 Compared::Whole(condition) => conditions.push(condition),
             }
@@ -672,10 +839,59 @@ impl Builder {
             Bson::Boolean(flag) => message(format!(
                 "Using Helper '$Expression' must be type of 'String, Number', but got Type 'Boolean' with value '{flag}'"
             )),
-            other if is_primitive(other) => self.add_value(other),
-            _ => Err(Error::Unsupported),
+            other => self.value("$between", other),
         }
     }
+}
+
+/// A piece of a pattern of `LIKE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Piece {
+    /// Any text : `%`.
+    Any,
+    /// Any one character : `_`.
+    One,
+    /// The character itself.
+    Letter(char),
+}
+
+/// The pieces of a pattern : `\%`, `\_` and `\\` are the characters themselves, and a backslash before anything else is one.
+pub(super) fn pieces_of(pattern: &str) -> Vec<Piece> {
+    let mut letters = pattern.chars().peekable();
+    let mut pieces = Vec::with_capacity(pattern.len());
+    while let Some(letter) = letters.next() {
+        pieces.push(match letter {
+            '%' => Piece::Any,
+            '_' => Piece::One,
+            '\\' => Piece::Letter(letters.next_if(|next| matches!(next, '%' | '_' | '\\')).unwrap_or(letter)),
+            other => Piece::Letter(other),
+        });
+    }
+    pieces
+}
+
+/// A key of a filter which starts with `$` and is no condition : an operator of a column which stands where a column
+/// does, a word nobody knows, or a list of conditions which is none.
+fn no_condition<T>(operator: &str) -> Result<T> {
+    if matches!(operator, "$and" | "$or" | "$nor") {
+        return refused(&format!(
+            "'{operator}' takes a list of conditions : {{ \"{operator}\": [{{ \"a\": 1 }}, {{ \"b\": 2 }}] }}."
+        ));
+    }
+    refused(&format!("Unknown Operator '{operator}' found."))
+}
+
+/// A column which is given an object without operators, or a list without values : nothing is asked of it.
+fn nothing_asked<T>(column: &str) -> Result<T> {
+    refused(&format!("Nothing is asked of '{column}' : give it a value, or an operator ({{ \"$gt\": 5 }})."))
+}
+
+/// What is compared with a column and is no one value.
+fn no_value<T>(operator: &str, value: &Bson) -> Result<T> {
+    refused(&format!(
+        "'{operator}' compares with one value (a text, a number, a boolean, a date or null) : {} is none.",
+        am_value::json::to_string(value)
+    ))
 }
 
 /// An item of `$and` or `$or` as the conditions it stands for (`prepareItem`) : a plain value is compared with

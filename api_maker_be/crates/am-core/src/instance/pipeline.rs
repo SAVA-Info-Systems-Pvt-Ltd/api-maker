@@ -23,7 +23,7 @@ pub(crate) struct Named {
 
 impl Named {
     /// `orders`, or `{ db, coll }`.
-    fn by(value: &Bson) -> Option<Self> {
+    pub(super) fn by(value: &Bson) -> Option<Self> {
         match value {
             Bson::String(collection) => Some(Self { database: None, collection: collection.clone() }),
             Bson::Document(names) => {

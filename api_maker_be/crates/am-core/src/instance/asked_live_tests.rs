@@ -40,6 +40,7 @@ async fn with_hidden_columns(site: &mut Site) -> String {
             // place, and a part of a column the group may read.
             "properties.count": "number", "properties.spot": ["number"],
             "properties.box": { "size": "number", "code": "string" },
+            "properties.meta": { "__type": "json" },
         };
         let orders = doc! { "collectionName": "orders" };
         of(collection::SCHEMAS).update_one(orders, doc! { "$set": lists }).await.expect("the lists of an order");
@@ -54,6 +55,10 @@ async fn with_hidden_columns(site: &mut Site) -> String {
     ]));
     orders.extend(rules(&[("parts.name", true, true), ("parts.cost", false, false)]));
     orders.extend(rules(&[("box", true, true), ("box.size", true, true)]));
+    if site.is_mongo() {
+        // (A field no schema knows, which the group lists.)
+        orders.extend(rules(&[("place", true, true), ("meta", true, true)]));
+    }
     let people =
         rules(&[(key, true, false), ("user_type", true, false), ("email", false, false), ("password", false, false)]);
     let mut tables = Document::new();
@@ -343,8 +348,6 @@ async fn in_documents(site: &mut Site, token: &str) {
         bson!([{ "$group": { "_id": "$total" } }]),
         bson!([{ "$sort": { "status": 1 } }]),
         bson!([{ "$unwind": "$items" }, { "$match": { "items.price": 5 } }]),
-        bson!([{ "$lookup": { "from": "orders", "localField": "_id", "foreignField": "_id", "as": "tags" } }]),
-        bson!([{ "$lookup": { "from": "people", "localField": "customer_id", "foreignField": "_id", "as": "tags" } }]),
     ] {
         let said = asked(site, token, K::Aggregate, aggregates(stages.clone())).await;
         site.check(
@@ -375,6 +378,220 @@ async fn in_documents(site: &mut Site, token: &str) {
         &format!("{} {} {}", said.status, said.data, said.message),
     );
     first_stages(site, token).await;
+    other_tables(site, token).await;
+}
+
+/// What a pipeline reads and writes besides its own table, with the rights of the caller for each of those tables : on the way to
+/// an outside caller, and for code which carries its token.
+async fn other_tables(site: &mut Site, token: &str) {
+    let database = crate::testing::mongodb_of_instances().await.database(&site.database);
+    let of = |name: &str| database.collection::<Document>(name);
+    // A field no schema knows, and a boss.
+    let people = of("people");
+    people.update_many(doc! {}, doc! { "$set": { "forgotten": "unlisted" } }).await.expect("changed");
+    let [one, two, three] = [1, 2, 3].map(|number| bson::oid::ObjectId::parse_str(site.id(number)).expect("an id"));
+    for (person, boss) in [(one, two), (two, three)] {
+        people.update_one(doc! { "_id": person }, doc! { "$set": { "boss": boss } }).await.expect("changed");
+    }
+    of("orders").update_many(doc! {}, doc! { "$set": { "forgotten": "unlisted" } }).await.expect("changed");
+
+    let hidden = ["pw", "diya", "kabir", "open", "hush", "unlisted", "total", "password", "boss"];
+    let of_customer = |more: Document| {
+        let mut lookup =
+            doc! { "from": "people", "localField": "customer_id", "foreignField": "_id", "as": "customer" };
+        lookup.extend(more);
+        bson!({ "$lookup": lookup })
+    };
+    let id = |number: u8| format!("65a0000000000000000000{number:02x}");
+    let persons = |ids: &[u8]| -> Vec<Bson> {
+        let kind = |id: u8| if id == 3 { "ROOT" } else { "CUSTOMER" };
+        ids.iter().map(|person| bson!({ "_id": id(*person), "user_type": kind(*person) })).collect()
+    };
+    let by_id = bson!({ "$sort": { "_id": 1 } });
+    let bosses = doc! { "from": "people", "startWith": "$customer_id", "connectFromField": "_id", "connectToField": "_id", "as": "chain", "depthField": "far" };
+    for (what, stages, wanted) in [
+        (
+            "a lookup",
+            bson!([{ "$match": { "_id": id(1) } }, of_customer(doc! {}), { "$project": { "_id": 0, "customer": 1 } }]),
+            bson!([{ "customer": persons(&[1]) }]),
+        ),
+        (
+            "a lookup whose rows are taken apart",
+            bson!([by_id.clone(), of_customer(doc! {}), { "$unwind": "$customer" }, { "$replaceWith": "$customer" }]),
+            Bson::Array(persons(&[1, 1, 2])),
+        ),
+        (
+            "a lookup with a pipeline",
+            bson!([{ "$limit": 1 }, { "$lookup": { "from": "people", "pipeline": [{ "$match": { "user_type": "ROOT" } }], "as": "customer" } }, { "$project": { "_id": 0, "customer": 1 } }]),
+            bson!([{ "customer": persons(&[3]) }]),
+        ),
+        (
+            "whole rows of a lookup",
+            bson!([{ "$limit": 1 }, { "$lookup": { "from": "people", "pipeline": [by_id.clone(), { "$project": { "_id": 0, "all": { "$objectToArray": "$$ROOT" } } }, { "$limit": 1 }], "as": "customer" } }, { "$project": { "_id": 0, "customer": 1 } }]),
+            bson!([{ "customer": [{ "all": [{ "k": "_id", "v": id(1) }, { "k": "user_type", "v": "CUSTOMER" }] }] }]),
+        ),
+        (
+            "the rows of another table",
+            bson!([{ "$match": { "_id": Bson::Null } }, { "$unionWith": "people" }, by_id.clone()]),
+            Bson::Array(persons(&[1, 2, 3])),
+        ),
+        (
+            "the rows of another table by a pipeline",
+            bson!([{ "$match": { "_id": Bson::Null } }, { "$unionWith": { "coll": "people", "pipeline": [{ "$match": { "user_type": "ROOT" } }] } }]),
+            Bson::Array(persons(&[3])),
+        ),
+        (
+            "a graph",
+            bson!([{ "$match": { "_id": id(3) } }, { "$graphLookup": bosses.clone() }, { "$project": { "_id": 0, "chain": 1 } }]),
+            bson!([{ "chain": [{ "_id": id(2), "far": 0, "user_type": "CUSTOMER" }] }]),
+        ),
+        (
+            "inside other stages",
+            bson!([{ "$limit": 1 }, { "$facet": { "a": [{ "$unionWith": { "coll": "people", "pipeline": [by_id.clone(), { "$limit": 1 }] } }, { "$match": { "user_type": "CUSTOMER" } }] } }]),
+            bson!([{ "a": persons(&[1]) }]),
+        ),
+        // The own table once more.
+        (
+            "the own table",
+            bson!([{ "$match": { "_id": id(3) } }, { "$lookup": { "from": "orders", "localField": "_id", "foreignField": "_id", "as": "tags" } }, { "$project": { "_id": 0, "tags.box": 1, "tags.customer_id": 1 } }]),
+            bson!([{ "tags": [{ "customer_id": id(2), "box": { "size": 5 } }] }]),
+        ),
+        // Behind a stage which tells of the table.
+        (
+            "a table behind numbers",
+            bson!([{ "$collStats": { "count": {} } }, { "$unionWith": "people" }, { "$match": { "user_type": "ROOT" } }]),
+            Bson::Array(persons(&[3])),
+        ),
+    ] {
+        let said = asked(site, token, K::Aggregate, (None, Document::new(), stages.clone())).await;
+        let shows = am_value::json::to_string(&said.data);
+        site.check(
+            what,
+            said.status == 200
+                && shows == am_value::json::to_string(&wanted)
+                && !hidden.iter().any(|word| shows.contains(word)),
+            &format!("{stages} : {} {shows} {}", said.status, said.message),
+        );
+        let said = by_a_script(site, token, &stages).await;
+        site.check(
+            &format!("{what}, for a script"),
+            said == (true, am_value::json::to_string(&wanted)),
+            &format!("{said:?}"),
+        );
+        // A generated API gives its own table whole, and the others with the same rights.
+        let api = crate::consts::InstanceApi { kind: K::Aggregate, schema: false };
+        let open = std::mem::replace(&mut site.app_token, token.to_owned());
+        let said = site.ask("nobody", "orders", api, (None, Document::new(), stages.clone())).await;
+        site.app_token = open;
+        let shows = am_value::json::to_string(&said.data);
+        site.check(
+            &format!("{what}, of a generated API"),
+            said.status == 200 && !["pw", "diya", "kabir", "password", "boss"].iter().any(|word| shows.contains(word)),
+            &format!("{} {shows} {}", said.status, said.message),
+        );
+    }
+
+    let mut by_boss = bosses.clone();
+    by_boss.insert("connectFromField", "boss");
+    let mut by_letters = bosses;
+    by_letters.insert("restrictSearchWithMatch", doc! { "password": { "$regex": "^p" } });
+    for stages in [
+        // Columns of the other table the caller does not see, by what they are found with and by what they are called.
+        bson!([{ "$lookup": { "from": "people", "localField": "user_type", "foreignField": "password", "as": "p" } }]),
+        bson!([{ "$lookup": { "from": "people", "localField": "user_type", "foreignField": "forgotten", "as": "p" } }]),
+        bson!([of_customer(doc! { "pipeline": [{ "$match": { "email": { "$regex": "^d" } } }] })]),
+        bson!([of_customer(doc! { "pipeline": [{ "$set": { "user_type": "$password" } }] })]),
+        bson!([{ "$unionWith": { "coll": "people", "pipeline": [{ "$group": { "_id": "$password" } }] } }]),
+        bson!([{ "$graphLookup": by_boss }]),
+        bson!([{ "$graphLookup": by_letters }]),
+        // A table whose columns are not all the caller's to write.
+        bson!([{ "$project": { "user_type": "ROOT" } }, { "$merge": { "into": "people", "whenMatched": "merge" } }]),
+        bson!([{ "$out": "orders" }]),
+    ] {
+        let said = asked(site, token, K::Aggregate, (None, Document::new(), stages.clone())).await;
+        site.check(
+            "a stage which asks or writes what is hidden of another table",
+            said.status == 403,
+            &format!("{stages} : {} {} {}", said.status, said.data, said.message),
+        );
+        let said = by_a_script(site, token, &stages).await;
+        site.check(
+            "a stage which asks or writes what is hidden of another table, for a script",
+            !said.0 && said.1.contains("403"),
+            &format!("{stages} : {said:?}"),
+        );
+    }
+
+    // A table the group does not open at all : no pipeline of an outside caller reaches it. Code reaches every table.
+    let tickets = bson!([{ "$limit": 1 }, { "$lookup": { "from": "tickets", "pipeline": [by_id.clone()], "as": "t" } }, { "$project": { "_id": 0, "n": { "$size": "$t" } } }]);
+    for (stages, table) in [
+        (tickets.clone(), "tickets"),
+        (bson!([{ "$unionWith": "tickets" }]), "tickets"),
+        (
+            bson!([{ "$graphLookup": { "from": "ticket_messages", "startWith": "$_id", "connectFromField": "a", "connectToField": "b", "as": "t" } }]),
+            "ticket_messages",
+        ),
+        (
+            bson!([{ "$facet": { "a": [{ "$lookup": { "from": "people", "pipeline": [{ "$unionWith": "tickets" }], "as": "t" } }] } }]),
+            "tickets",
+        ),
+        (bson!([{ "$unionWith": "system.profile" }]), "system.profile"),
+        (bson!([{ "$merge": "tickets" }]), "tickets"),
+        (bson!([{ "$out": "a_new_table" }]), "a_new_table"),
+        (bson!([{ "$merge": { "into": { "db": "another_database", "coll": "orders" } } }]), "orders"),
+    ] {
+        for schema in [true, false] {
+            let open = std::mem::replace(&mut site.app_token, token.to_owned());
+            let api = crate::consts::InstanceApi { kind: K::Aggregate, schema };
+            let said = site.ask("nobody", "orders", api, (None, Document::new(), stages.clone())).await;
+            site.app_token = open;
+            site.check(
+                "a pipeline which goes to a table which is not open",
+                said.status == 403 && said.message.contains("tableNotOpen") && said.message.contains(table),
+                &format!("{stages} : {} {} {}", said.status, said.data, said.message),
+            );
+        }
+    }
+    let said = by_a_script(site, token, &tickets).await;
+    site.check(
+        "a table which is not open, for a script",
+        said == (true, r#"[{"n":2}]"#.to_owned()),
+        &format!("{said:?}"),
+    );
+    let left = of("tickets").count_documents(doc! {}).await.expect("counted");
+    site.check("the tickets after it", left == 2, &left.to_string());
+
+    // What is in a column of free data belongs to the column : who may write it writes it, and reads it.
+    let meta = bson!({ "color": "blue", "parts": [{ "deep": 1 }] });
+    let body = bson!({ "find": { "$and": [{ "_id": id(1) }] }, "updateData": { "meta": meta.clone() } });
+    let said = asked(site, token, K::UpdateMany, (None, Document::new(), body)).await;
+    site.check("free data which is written", said.status == 200, &format!("{} {}", said.status, said.message));
+    let first = bson!([{ "$match": { "_id": id(1) } }, { "$project": { "_id": 0, "meta": 1 } }]);
+    for (kind, body) in
+        [(K::Query, bson!({ "find": { "meta.color": "blue" }, "select": "meta" })), (K::Aggregate, first)]
+    {
+        let said = asked(site, token, kind, (None, Document::new(), body)).await;
+        let row = said.data.as_array().and_then(|rows| rows.first()).and_then(Bson::as_document);
+        let shows = row.and_then(|row| row.get("meta")).map(am_value::json::to_string);
+        let is_there = shows.as_deref() == Some(am_value::json::to_string(&meta).as_str());
+        site.check(
+            "free data which is read",
+            is_there,
+            &format!("{kind:?} {} {} {}", said.status, said.data, said.message),
+        );
+    }
+
+    // Who may read and write everything joins and writes everything.
+    let all_rights = site.app_token.clone();
+    let copy = bson!([of_customer(doc! {}), { "$merge": { "into": "tickets", "whenMatched": "keepExisting" } }]);
+    let said = asked(site, &all_rights, K::Aggregate, (None, Document::new(), copy)).await;
+    let left = of("tickets").find(doc! { "customer.password": "pw" }).await.expect("read");
+    let left = futures_util::TryStreamExt::try_collect::<Vec<_>>(left).await.expect("read").len();
+    site.check(
+        "a pipeline of who may do everything",
+        said.status == 200 && left == 1,
+        &format!("{left} {} {}", said.status, said.message),
+    );
 }
 
 /// What `g.sys.db.aggregate` says to a migration script which is tried in the panel, with the token of the API user who is
@@ -467,6 +684,10 @@ async fn first_stages(site: &mut Site, token: &str) {
     );
 
     stored.create_index(index(doc! { "spot": "2d" })).await.expect("an index");
+    let unlisted = doc! { "$geoNear": { "near": &place, "distanceField": "far", "key": "corner" } };
+    let corner = doc! { "corner": &place };
+    stored.update_many(doc! {}, doc! { "$set": corner }).await.expect("a place");
+    stored.create_index(index(doc! { "corner": "2dsphere" })).await.expect("an index");
     // Somebody asked for a hidden column : MongoDB keeps the question, with its value.
     for _ in 0..3 {
         stored.find(doc! { "status": "open", "total": { "$gt": 1 } }).await.expect("asked");
@@ -479,13 +700,13 @@ async fn first_stages(site: &mut Site, token: &str) {
         // A condition, a place and the key of an index : asked before anything is left out of a row, or in spite of it.
         bson!([near(doc! { "query": { "status": { "$regex": "^o" } } })]),
         bson!([hidden_place]),
+        // A field neither the schema nor the group knows.
+        bson!([unlisted]),
         bson!([{ "$match": { "_id": &one } }, { "$project": { "tags": { "$meta": "indexKey" } } }]),
         bson!([{ "$match": { "customer_id": { "email": { "$regex": "^d" } } } }]),
         bson!([{ "$planCacheStats": {} }]),
-        // The rows of a table which come in later.
-        bson!([{ "$collStats": { "count": {} } }, { "$unionWith": "orders" }]),
-        bson!([{ "$indexStats": {} }, { "$facet": { "a": [{ "$unionWith": { "coll": "people", "pipeline": [] } }] } }]),
-        bson!([{ "$collStats": { "count": {} } }, { "$lookup": { "from": "orders", "pipeline": [], "as": "rows" } }]),
+        // And of a table which is read later.
+        bson!([{ "$limit": 1 }, { "$lookup": { "from": "orders", "pipeline": [{ "$planCacheStats": {} }], "as": "rows" } }]),
     ] {
         let said = asked(site, token, K::Aggregate, (None, Document::new(), stages.clone())).await;
         site.check(
@@ -502,6 +723,7 @@ async fn first_stages(site: &mut Site, token: &str) {
     }
     // The one index of places which is left is the one of a hidden column : `$geoNear` goes by it without naming it.
     stored.drop_index("place_2dsphere").await.expect("dropped");
+    stored.drop_index("corner_2dsphere").await.expect("dropped");
     let by_index = bson!([{ "$geoNear": { "near": [72.5, 23.0], "distanceField": "far" } }]);
     let said = asked(site, token, K::Aggregate, (None, Document::new(), by_index)).await;
     site.check(

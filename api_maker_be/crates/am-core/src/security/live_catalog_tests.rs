@@ -185,3 +185,70 @@ in_each! {
     no_schema_maria "MARIA_DB" "AM_TEST_MARIADB",
     no_schema_pg "POSTGRE_SQL_DB" "AM_TEST_POSTGRESQL",
 }
+
+/// A server with a database the login of an instance may not open : PostgreSQL leaves it out of its list, as nobody reaches it
+/// through this instance. The others are listed, and their tables looked at.
+async fn beside_a_closed_database(name: &str, kind: &'static str, variable: &str) {
+    use crate::instance::row_owner_live_tests::Site;
+    let Some(mut site) = Box::pin(Site::open(name, kind, variable)).await else { return };
+    site.without_schemas().await;
+    let closed = site.reads_beside_a_closed_database().await;
+    let user = site
+        .app
+        .find_one(crate::app::collection::USERS, doc! { "_id": site.account })
+        .await
+        .expect("read")
+        .expect("the account");
+    let report = Box::pin(super::super::scan::scan(&site.app, &user, "tester", None, Vec::new(), &doc! {})).await;
+    let (database, orders) = (site.database.clone(), site.table("orders"));
+    // The databases as the panel lists them, with their sizes.
+    let instance = site
+        .app
+        .find_one(crate::app::collection::INSTANCES, doc! { "user": site.account, "name": "db" })
+        .await
+        .expect("read")
+        .expect("the instance");
+    let reached = crate::sites::instances::reach(&site.app, &user, instance, "", "").await;
+    let (am, engine) = reached.expect("the server");
+    let sized = engine.catalog().databases_with_stats(&site.app, &am).await;
+    site.close().await;
+    let sized = sized.expect("the databases with their sizes");
+    let size_of = |name: &str| {
+        sized.iter().find(|found| found.get_str("db").ok() == Some(name)).and_then(|found| found.get("storageSize"))
+    };
+    assert!(size_of(&database).and_then(Bson::as_str).is_some_and(|size| size.ends_with('B')), "{kind} : {sized:?}");
+    assert_eq!(size_of(&closed), None, "{kind} : {sized:?}");
+    let report = report.expect("a scan").report;
+    let scope = report.get_document("scope").expect("a scope");
+    let texts = |of: &Document, name: &str| -> Vec<String> {
+        of.get_array(name).map(|items| items.iter().map(to_text).collect()).unwrap_or_default()
+    };
+    let warnings = texts(scope, "warnings");
+    let instance = scope.get_array("instances").expect("the instances")[0].as_document().expect("the instance");
+    let listed = texts(instance, "databases");
+    assert!(listed.contains(&database) && !listed.contains(&closed), "{kind} : {listed:?} {warnings:?}");
+    assert_eq!(instance.get_bool("reachable").ok(), Some(true), "{kind} : {instance}");
+    assert!(!warnings.iter().any(|warning| warning.contains(&closed)), "{kind} : {warnings:?}");
+    let is_found =
+        report.get_array("findings").expect("findings").iter().filter_map(Bson::as_document).any(|finding| {
+            finding.get_str("type").ok() == Some("ROW_SCOPE_MISSING")
+                && finding.get_document("target").is_ok_and(|target| {
+                    target.get_str("databaseName").ok() == Some(database.as_str())
+                        && target.get_str("collectionName").ok() == Some(orders.as_str())
+                })
+        });
+    assert!(is_found, "{kind} : the table of the open database is looked at : {report}");
+}
+
+macro_rules! in_each_beside_a_closed_one {
+    ($($test:ident $kind:literal $variable:literal),* $(,)?) => {
+        $(#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn $test() {
+            Box::pin(beside_a_closed_database(stringify!($test), $kind, $variable)).await;
+        })*
+    };
+}
+
+in_each_beside_a_closed_one! {
+    closed_pg "POSTGRE_SQL_DB" "AM_TEST_POSTGRESQL",
+}

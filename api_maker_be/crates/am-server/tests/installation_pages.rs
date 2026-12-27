@@ -343,6 +343,12 @@ const OTHER_PAGES: [(&str, &str); 31] = [
     ("POST", "/api/sites/database-installer/:apiPath/remove"),
 ];
 
+/// How many files are in a folder, and in the ones in it.
+fn files_in(folder: &std::path::Path) -> usize {
+    let paths = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
+    paths.map(|path| if path.is_dir() { files_in(&path) } else { 1 }).sum()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_pages_of_the_panel_answer_a_person_for_its_own_account_only() {
     const OTHER_PAGE: &str = am_core::sites::reach::PAGE_OF_OTHER_ACCOUNT;
@@ -665,7 +671,8 @@ async fn the_pages_of_the_panel_answer_a_person_for_its_own_account_only() {
     // The page of the updates takes a package as a file of a form. The file is written for a caller the page lets
     // through only : nothing of the form of nobody, of a token which is none, or of a person of another account.
     let uploads = am_core::files::folder_of(&installation.folder.path().join("app"));
-    let left = || std::fs::read_dir(&uploads).map_or(0, Iterator::count);
+    // (An account has a folder of its own there once something of it ran, and that one stays.)
+    let left = || files_in(&uploads);
     assert_eq!(left(), 0, "no upload yet : {}", uploads.display());
     let answer =
         panel.upload_as(None, "/api/sites/instances/second/deploy-api-maker", "package.tgz", "no package").await;

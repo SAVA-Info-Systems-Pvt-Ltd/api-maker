@@ -763,6 +763,43 @@ pub fn caller_check_code(family: Family, is_signature: bool) -> String {
     lines.join("\n")
 }
 
+/// A custom API which takes the place of an aggregate API a caller reaches (`GROUP_AGGREGATE_APIS`) : its caller gives one
+/// value, a text of the column `asked`, and the pipeline which counts the rows by the column `grouped` is written in the
+/// code. The table : its instance, its database, its collection.
+#[must_use]
+pub fn aggregate_api_code(family: Family, table: [&str; 3], asked: &str, grouped: &str) -> String {
+    let value = "The caller gives a value, never a stage. A text : an operator such as {\"$ne\": null} is refused.";
+    let pipeline = "The pipeline is written here : which rows, which columns, which tables.";
+    let please = quoted(&format!("Please give the {asked} as a text."));
+    let (path, asked) = (quoted(&format!("${grouped}")), quoted(asked));
+    let [instance, database, collection] = table.map(quoted);
+    match family {
+        Family::JavaScript => format!(
+            r#"import * as T from 'types';
+
+async function main(g: T.IAMGlobal) {{
+    // {value}
+    const wanted = g.req.body[{asked}];
+    if (typeof wanted !== 'string') {{
+        g.res.statusCode = T.EStatusCode.BAD_REQUEST;
+        throw new Error({please});
+    }}
+    // {pipeline}
+    return await g.sys.db.aggregate({{
+        instance: {instance}, database: {database}, collection: {collection},
+        aggregateQuery: [
+            {{ $match: {{ {asked}: wanted }} }},
+            {{ $group: {{ _id: {path}, count: {{ $sum: 1 }} }} }},
+            {{ $sort: {{ count: -1 }} }},
+            {{ $limit: 100 }},
+        ],
+    }});
+}}
+module.exports = main;"#
+        ),
+    }
+}
+
 /// Whose the rows of a table are, as its settings say it (`rowAccess`, `rowOwner`), from the parameters of the action which
 /// writes them (`SET_ROW_ACCESS`) : the ones of the row scoping hook, or `shared` alone.
 ///

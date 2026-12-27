@@ -14,16 +14,19 @@
 //! A rule of `write` can keep a table to some writes : `allow: ['create']` lets a visitor add rows (a sign-up, an order)
 //! and never change nor remove one ; `update` and `delete` are the others. All three by default.
 //!
-//! What would read another table on the way is checked too : `deep` names tables, which need a rule of `read` ;
-//! a path through a column which refers to another table (`customer_id.email` in `select`, `find` or `sort`, or in the
-//! first `$match` of an aggregation) needs one for that table.
+//! What would read another table on the way is checked too : `deep` names tables, which need a rule of `read`, and so do the
+//! stages of an aggregation which read one (`$lookup`, `$graphLookup`, `$unionWith`). They give the rows and the columns of
+//! that rule. A path through a column which refers to another table (`customer_id.email` in `select`, `find` or `sort`, or
+//! in the first `$match` of an aggregation) needs a rule for that table which gives the column.
 
 use bson::{Bson, Document, doc};
 use serde_json::Value;
 
+use crate::error::Thrown;
 use crate::instance::asked::choosing;
 use crate::instance::flat;
-use crate::instance::pipeline::{First, searches_text};
+use crate::instance::pipeline::{self, First, searches_text};
+use crate::instance::seen::{Columns, View, Views, keep_joins};
 
 /// The rules of the data of a website : `data` of `site.config.ts`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -195,6 +198,18 @@ impl TableRule {
             && (self.table == "*" || self.table == table.name)
     }
 
+    /// The condition of its rows for a visitor, who has to be signed in when the rule asks for it.
+    fn rows_of(&self, visitor: Visitor<'_>) -> Result<Option<Document>, Refused> {
+        let uses_user = self.require_user
+            || self.condition.as_ref().is_some_and(names_user)
+            || self.set.as_ref().is_some_and(names_user);
+        if uses_user && visitor.is_none() {
+            let table = format!("{}/{}/{}", self.instance, self.database, self.table);
+            return Err(Refused::new(401, format!("{table} is for signed-in visitors : sign in first.")));
+        }
+        self.condition.as_ref().map(|condition| with_user(condition, visitor)).transpose()
+    }
+
     /// What every saved row gets : `set`, else the equalities of `where`.
     fn forced(&self) -> Option<Document> {
         self.set.clone().or_else(|| {
@@ -362,29 +377,25 @@ pub fn plan(
             ));
         }
     }
-    let uses_user = rule.require_user
-        || rule.condition.as_ref().is_some_and(names_user)
-        || rule.set.as_ref().is_some_and(names_user);
-    if uses_user && visitor.is_none() {
-        return Err(Refused::new(
-            401,
-            format!("{instance}/{database}/{name} is for signed-in visitors : sign in first."),
-        ));
-    }
-    let condition = rule.condition.as_ref().map(|condition| with_user(condition, visitor)).transpose()?;
+    let condition = rule.rows_of(visitor)?;
     let forced = rule.forced().map(|forced| with_user(&forced, visitor)).transpose()?;
-    // What the call reads on the way : the tables of `deep`, and the tables paths go through.
-    check_joins(rules, query, &table, links)?;
+    // What the call reads on the way : the tables paths go through, and the tables of `deep`.
+    check_joins(rules, query, links)?;
 
     let mut query = query.clone();
+    if let Some(deep) = query.get_mut("deep") {
+        keep_deep(rules, deep, &table, visitor)?;
+    }
     let mut row_condition = None;
     match kind {
         Kind::Read if method_name == "aggregate" => {
-            let asked = query.get_array("aggregateQuery").cloned().unwrap_or_default();
+            let mut stages = query.get_array("aggregateQuery").cloned().unwrap_or_default();
+            let views = views_of(rules, &stages, &table, visitor)?;
             if condition.is_some() || rule.fields.is_some() {
-                let stages = keep_stages(asked, condition.as_ref(), rule.fields.as_deref(), &table)?;
-                query.insert("aggregateQuery", stages);
+                stages = keep_stages(stages, condition.as_ref(), rule.fields.as_deref(), &table)?;
             }
+            keep_joins(&mut stages, &views).map_err(refused_by)?;
+            query.insert("aggregateQuery", stages);
         }
         Kind::Read => {
             if let Some(condition) = &condition {
@@ -701,30 +712,42 @@ fn value_with_user(value: &Bson, visitor: Visitor<'_>) -> Result<Bson, Refused> 
     })
 }
 
-/// The tables a call reads on the way have rules of `read` : the tables of `deep`, and the tables a path goes through.
-fn check_joins(rules: &Rules, query: &Document, table: &Table<'_>, links: &Links) -> Result<(), Refused> {
-    let readable = |instance: &str, database: &str, name: &str| {
-        let other = Table { instance, database, name };
-        rules.read.iter().any(|rule| rule.names(&other))
-    };
-    if let Some(deep) = query.get("deep") {
-        check_deep(deep, table, &readable)?;
-    }
+/// The rule of `read` of a table a call reads on the way (`what` : by what), or why there is none.
+fn rule_on_the_way<'r>(rules: &'r Rules, table: &Table<'_>, what: &str) -> Result<&'r TableRule, Refused> {
+    rules.read.iter().find(|rule| rule.names(table)).ok_or_else(|| {
+        let Table { instance, database, name } = table;
+        Refused::new(
+            403,
+            format!("{what} reads {instance}/{database}/{name} : add '{instance}/{database}/{name}' to data.read of site.config.ts."),
+        )
+    })
+}
+
+/// The tables the paths of a call go through have rules of `read` which give the columns it names there.
+fn check_joins(rules: &Rules, query: &Document, links: &Links) -> Result<(), Refused> {
+    // A condition can be written as a path, and as an object in an object.
+    let flat = |asked: Option<&Bson>| flat::flatten(&mut asked?.clone(), false).ok().map(Bson::Document);
     let first = query.get_array("aggregateQuery").ok().and_then(|stages| stages.first()?.as_document()?.get("$match"));
-    let first = first.and_then(|asked| flat::flatten(&mut asked.clone(), false).ok()).map(Bson::Document);
-    for asked in [query.get("find"), query.get("select"), query.get("sort"), first.as_ref()] {
+    let (find, first) = (flat(query.get("find")), flat(first));
+    for asked in [find.as_ref(), query.get("select"), query.get("sort"), first.as_ref()] {
         let mut paths = Vec::new();
         collect_paths(asked, &mut paths);
         for path in paths {
-            let Some((first, _)) = path.trim_start_matches('-').split_once('.') else { continue };
-            if let Some(other) = links.table_of(first)
-                && !readable(other.instance, other.database, other.name)
-            {
+            let Some((first, column)) = path.trim_start_matches('-').split_once('.') else { continue };
+            let Some(other) = links.table_of(first) else { continue };
+            let rule = rule_on_the_way(rules, &other, &format!("`{path}`"))?;
+            let is_given = |fields: &Vec<String>| {
+                fields.iter().any(|field| {
+                    column == field || column.strip_prefix(field.as_str()).is_some_and(|rest| rest.starts_with('.'))
+                })
+            };
+            if let Some(fields) = rule.fields.as_ref().filter(|fields| !is_given(fields)) {
+                let Table { instance, database, name } = other;
                 return Err(Refused::new(
                     403,
                     format!(
-                        "`{path}` reads {}/{}/{} : add it to data.read of site.config.ts.",
-                        other.instance, other.database, other.name
+                        "`{path}` : the website reads the columns {} of {instance}/{database}/{name} (the fields of its rule in data.read of site.config.ts).",
+                        fields.join(", ")
                     ),
                 ));
             }
@@ -733,34 +756,74 @@ fn check_joins(rules: &Rules, query: &Document, table: &Table<'_>, links: &Links
     Ok(())
 }
 
-fn check_deep(deep: &Bson, table: &Table<'_>, readable: &impl Fn(&str, &str, &str) -> bool) -> Result<(), Refused> {
-    let items: Vec<&Document> = match deep {
-        Bson::Array(items) => items.iter().filter_map(Bson::as_document).collect(),
+/// What a page sees of the tables an aggregation reads besides its own : the rows and the columns of their rules of `read`. An
+/// aggregation which writes is refused : `ctx.db` saves rows with the calls which do, under the rules of `write`.
+fn views_of(rules: &Rules, stages: &[Bson], table: &Table<'_>, visitor: Visitor<'_>) -> Result<Views, Refused> {
+    let stages: Vec<Document> = stages.iter().filter_map(Bson::as_document).cloned().collect();
+    if let Some(into) = pipeline::written_by(&stages) {
+        return Err(Refused::new(
+            403,
+            format!(
+                "ctx.db.aggregate reads, and this one writes {} : save rows with ctx.db.saveSingleOrMultiple (data.write of site.config.ts).",
+                into.collection
+            ),
+        ));
+    }
+    let mut views = Views::new();
+    for other in pipeline::read_by(&stages) {
+        let of =
+            Table { name: &other.collection, database: other.database.as_deref().unwrap_or(table.database), ..*table };
+        let rule = rule_on_the_way(rules, &of, "The aggregation")?;
+        let view = View { rows: rule.rows_of(visitor)?, columns: rule.fields.as_deref().map(Columns::only) };
+        views.insert(other, view);
+    }
+    Ok(views)
+}
+
+/// Why a stage can not be kept to the rule of the table it reads. (What is said of the groups of a caller is said of the rules of
+/// the website.)
+fn refused_by(thrown: Thrown) -> Refused {
+    let message = match thrown {
+        Thrown::Errors(errors) => errors.first().and_then(|error| error.get_str("message").ok()).map(str::to_owned),
+        _ => None,
+    };
+    Refused::new(
+        403,
+        message.filter(|message| !message.contains("our groups")).unwrap_or_else(|| {
+            "The aggregation asks a column of another table which the website does not read (the fields of its rule in data.read of site.config.ts).".to_owned()
+        }),
+    )
+}
+
+/// Keeps the rows `deep` brings to the rules of their tables : each needs one of `read`, whose rows and columns it gives.
+fn keep_deep(rules: &Rules, deep: &mut Bson, table: &Table<'_>, visitor: Visitor<'_>) -> Result<(), Refused> {
+    let items: Vec<&mut Document> = match deep {
+        Bson::Array(items) => items.iter_mut().filter_map(Bson::as_document_mut).collect(),
         Bson::Document(one) => vec![one],
         _ => Vec::new(),
     };
     for item in items {
-        let text = |key: &str| item.get_str(key).ok().filter(|text| !text.is_empty());
+        let text = |key: &str| item.get_str(key).ok().filter(|text| !text.is_empty()).map(str::to_owned);
         let Some(name) = text("t_col").or_else(|| text("t_table")).or_else(|| text("collection")) else {
             return Err(Refused::new(400, "Every `deep` of ctx.db names its table (`t_col`)."));
         };
-        let instance = text("t_instance").unwrap_or(table.instance);
-        let database = text("t_db").or_else(|| text("t_database")).unwrap_or(table.database);
-        if !readable(instance, database, name) {
-            return Err(Refused::new(
-                403,
-                format!("`deep` reads {instance}/{database}/{name} : add it to data.read of site.config.ts."),
-            ));
+        let instance = text("t_instance").unwrap_or_else(|| table.instance.to_owned());
+        let database = text("t_db").or_else(|| text("t_database")).unwrap_or_else(|| table.database.to_owned());
+        let of = Table { instance: &instance, database: &database, name: &name };
+        let rule = rule_on_the_way(rules, &of, "`deep`")?;
+        if let Some(condition) = rule.rows_of(visitor)? {
+            item.insert("find", and(item.get("find").cloned(), &condition));
         }
-        if let Some(inner) = item.get("deep") {
-            check_deep(inner, &Table { instance, database, name }, readable)?;
+        if let Some(fields) = &rule.fields {
+            item.insert("select", select_within(item.get("select"), fields));
+        }
+        if let Some(inner) = item.get_mut("deep") {
+            keep_deep(rules, inner, &of, visitor)?;
         }
     }
     Ok(())
 }
 
-/// The paths a part of a query names : the keys of a condition (inside `$and`, `$or`...), the names of a select or a
-/// sort.
 fn collect_paths(value: Option<&Bson>, paths: &mut Vec<String>) {
     match value {
         Some(Bson::String(text)) => {
@@ -1101,6 +1164,99 @@ mod tests {
         assert_eq!(by_card(doc! { "payment_id.card_number": "4111" }), Err(403));
         assert_eq!(by_card(doc! { "$or": [{ "payment_id": { "card_number": "4111" } }] }), Err(403));
         assert!(by_card(doc! { "customer_id": { "country": "IN" }, "payment_id": "p1" }).is_ok());
+    }
+
+    #[test]
+    fn the_rows_of_other_tables_are_kept_to_their_rules() {
+        let rules = rules(&json!({ "read": [
+            "mongodb/shop/orders",
+            { "table": "mongodb/shop/customers", "fields": ["_id", "name", "address.city"] },
+            { "table": "mongodb/shop/tickets", "where": { "customer_id": "$user.customer_id" } },
+        ] }));
+        let ann = json!({ "customer_id": 1001 });
+        let mine = bson::bson!({ "$match": { "customer_id": 1001_i32 } });
+        let named = bson::bson!({ "$project": { "_id": 1, "address.city": 1, "name": 1 } });
+        let aggregate = |stages: Bson, visitor: Visitor<'_>| {
+            let plan = plan(
+                &rules,
+                "aggregate",
+                &query("orders", doc! { "aggregateQuery": stages }),
+                visitor,
+                &Links::default(),
+            );
+            plan.map(|plan| plan.query.get("aggregateQuery").cloned().unwrap_or(Bson::Null))
+                .map_err(|said| (said.status, said.message))
+        };
+        assert_eq!(
+            aggregate(
+                bson::bson!([{ "$lookup": { "from": "customers", "localField": "customer_id", "foreignField": "_id", "as": "c" } }, { "$unionWith": "tickets" }]),
+                Some(&ann)
+            ),
+            Ok(bson::bson!([
+                { "$lookup": { "from": "customers", "localField": "customer_id", "foreignField": "_id", "as": "c", "pipeline": [named] } },
+                { "$unionWith": { "coll": "tickets", "pipeline": [mine] } },
+            ]))
+        );
+        for (stages, status, words) in [
+            (bson::bson!([{ "$unionWith": "payments" }]), 403, "mongodb/shop/payments"),
+            (
+                bson::bson!([{ "$facet": { "a": [{ "$lookup": { "from": "payments", "pipeline": [], "as": "p" } }] } }]),
+                403,
+                "mongodb/shop/payments",
+            ),
+            (
+                bson::bson!([{ "$lookup": { "from": "customers", "localField": "guess", "foreignField": "password", "as": "c" } }]),
+                403,
+                "fields of its rule",
+            ),
+            (
+                bson::bson!([{ "$lookup": { "from": "tickets", "pipeline": [{ "$collStats": { "count": {} } }], "as": "c" } }]),
+                403,
+                "tells of every row",
+            ),
+            (bson::bson!([{ "$merge": "customers" }]), 403, "ctx.db.aggregate reads"),
+            (bson::bson!([{ "$out": "orders" }]), 403, "ctx.db.aggregate reads"),
+        ] {
+            let (said, message) = aggregate(stages.clone(), Some(&ann)).expect_err("refused");
+            assert!(said == status && message.contains(words), "{stages} : {said} {message}");
+        }
+        let nobody = aggregate(bson::bson!([{ "$unionWith": "tickets" }]), None).expect_err("a visitor has to sign in");
+        assert_eq!(nobody.0, 401);
+
+        // `deep` : the same rows and the same columns, whatever it asks for.
+        let deep = |items: Bson, visitor: Visitor<'_>| {
+            let plan = plan(&rules, "query", &query("orders", doc! { "deep": items }), visitor, &Links::default());
+            plan.map(|plan| plan.query.get("deep").cloned().unwrap_or(Bson::Null)).map_err(|said| said.status)
+        };
+        assert_eq!(
+            deep(
+                bson::bson!([{ "s_key": "customer_id", "t_col": "customers", "select": "name,password", "deep": [{ "s_key": "x", "t_col": "tickets", "find": { "open": true } }] }]),
+                Some(&ann)
+            ),
+            Ok(bson::bson!([{ "s_key": "customer_id", "t_col": "customers", "select": { "name": 1 }, "deep": [
+                { "s_key": "x", "t_col": "tickets", "find": { "$and": [{ "open": true }, { "customer_id": 1001_i32 }] } },
+            ] }]))
+        );
+        assert_eq!(deep(bson::bson!([{ "s_key": "x", "t_col": "tickets" }]), None), Err(401));
+
+        // A path into another table names a column of its rule, however it is written.
+        let links = Links::of(
+            Some(&doc! { "customer_id": { "__type": "number", "database": "shop", "collection": "customers" } }),
+            "mongodb",
+            "shop",
+        );
+        let status = |asks: Document| {
+            plan(&rules, "query", &query("orders", asks), Some(&ann), &links)
+                .map(|_| 200)
+                .unwrap_or_else(|said| said.status)
+        };
+        assert_eq!(status(doc! { "find": { "customer_id.name": "a" } }), 200);
+        assert_eq!(status(doc! { "find": { "customer_id": { "address": { "city": "Pune" } } } }), 200);
+        assert_eq!(status(doc! { "find": { "customer_id.password": { "$regex": "^a" } } }), 403);
+        assert_eq!(status(doc! { "find": { "customer_id": { "password": { "$regex": "^a" } } } }), 403);
+        assert_eq!(status(doc! { "find": { "$or": [{ "status": 1 }, { "customer_id": { "password": "a" } }] } }), 403);
+        assert_eq!(status(doc! { "select": "status customer_id.password" }), 403);
+        assert_eq!(status(doc! { "sort": { "customer_id.password": 1 } }), 403);
     }
 
     #[test]

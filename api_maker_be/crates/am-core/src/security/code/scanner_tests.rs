@@ -348,6 +348,59 @@ fn a_filter_the_caller_writes() {
     assert!(!rules(narrowed, Family::JavaScript, API).contains(&"CODE_CALLER_CONTROLS_FILTER"));
 }
 
+/// The pipeline of an aggregate, or stages of it, as the caller sent them : any table of the database is read and written.
+#[test]
+fn the_caller_writes_the_pipeline() {
+    for (code, family) in [
+        (
+            "return await g.sys.db.aggregate({ instance: 'm', database: 'shop', collection: 'products', aggregateQuery: g.req.body.pipeline });",
+            Family::JavaScript,
+        ),
+        ("return await g.sys.db.aggregate(g.req.body);", Family::JavaScript),
+        (
+            "const pipeline = g.req.body.pipeline;\nreturn await g.sys.db.gen.aggregateGen({ instance: 'm', database: 'shop', collection: 'products', aggregateQuery: pipeline });",
+            Family::JavaScript,
+        ),
+        // The person of a stage of the code does not hold the ones of the caller.
+        (
+            "return await g.sys.db.aggregate({ instance: 'm', database: 'shop', collection: 'products', aggregateQuery: [{ $match: { owner_id: g.req.auth.authAMDB._id } }, ...g.req.body.stages] });",
+            Family::JavaScript,
+        ),
+        (
+            "return await g.sys.db.aggregate({ instance: 'm', database: 'shop', collection: 'products', aggregateQuery: [{ $match: { a: 1 } }, g.req.body.stage] });",
+            Family::JavaScript,
+        ),
+    ] {
+        let issue = one(code, family, API, "CODE_CALLER_CONTROLS_FILTER");
+        assert_eq!(issue.severity, "CRITICAL", "{family:?} : {code}");
+        assert_eq!(issue.title, "The caller writes the pipeline of the database", "{family:?} : {code}");
+        assert!(issue.attack.as_ref().is_some_and(|attack| attack.contains("$unionWith")), "{family:?} : {code}");
+    }
+}
+
+/// The filter of a stage is a filter as any other, and the values the code puts into its own stages are fine.
+#[test]
+fn the_caller_writes_the_filter_of_a_stage() {
+    for code in [
+        "return await g.sys.db.aggregate({ instance: 'm', database: 'shop', collection: 'products', aggregateQuery: [{ $match: g.req.body.find }, { $limit: 5 }] });",
+        "return await g.sys.db.aggregate({ instance: 'm', database: 'shop', collection: 'products', aggregateQuery: [{ '$match': g.req.body.find }] });",
+    ] {
+        let issue = one(code, Family::JavaScript, API, "CODE_CALLER_CONTROLS_FILTER");
+        assert_eq!(
+            (issue.severity, issue.title.as_str()),
+            ("HIGH", "The caller writes the filter of the database"),
+            "{code}"
+        );
+    }
+    for code in [
+        "return await g.sys.db.aggregate({ instance: 'm', database: 'shop', collection: 'products', aggregateQuery: [{ $match: { status: g.req.body.status } }, { $limit: 5 }] });",
+        "return await g.sys.db.aggregate({ instance: 'm', database: 'shop', collection: 'products', aggregateQuery: [{ $match: { owner_id: g.req.auth.authAMDB._id } }, { $match: g.req.body.find }] });",
+        "const pipeline = [{ $group: { _id: '$city' } }];\nreturn await g.sys.db.aggregate({ instance: 'm', database: 'shop', collection: 'products', aggregateQuery: pipeline });",
+    ] {
+        assert!(!rules(code, Family::JavaScript, API).contains(&"CODE_CALLER_CONTROLS_FILTER"), "{code}");
+    }
+}
+
 #[test]
 fn rows_of_persons_read_without_the_person() {
     let read = "const rows = await g.sys.db.getAll({ instance: 'm', database: 'shop', collection: 'orders' });";

@@ -686,13 +686,13 @@ async fn what_a_request_of_before_knows_of_its_instance_is_not_taken_for_the_nex
         let account = app.find_one(collection::USERS, doc! { "_id": user }).await.expect("read").expect("the account");
         let shop = doc! { "name": "shop", "user": user };
         let instance = app.find_one(collection::INSTANCES, shop).await.expect("read").expect("the instance");
-        crate::sites::instances::reach(&app, &account, instance, "asked", "").await.expect("reached").0
+        crate::sites::instances::reach(&app, &account, instance, "", "").await.expect("reached").0
     };
     let known = async |am: &AmData| {
         let of_table = crate::cache::counters_of_table(&app, am).iter().map(|(_, field)| field.to_string()).collect();
-        let homes = app.links.homes(&app, am, "asked").await;
+        let homes = app.links.homes(&app, am, "").await;
         let together = app.links.together(&app, am).await.iter().map(|(name, _)| name.clone()).collect();
-        (app.links.database(&app, am, "asked"), homes, together, of_table)
+        (app.links.database(&app, am, ""), homes, together, of_table)
     };
     let expected = |database: &str, together: &[&str]| {
         let fields: Vec<String> = vec![String::new(), database.to_owned(), format!("{database}:")];

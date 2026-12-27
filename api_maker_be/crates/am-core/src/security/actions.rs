@@ -1446,7 +1446,7 @@ impl Action<'_> {
     }
 
     /// `NARROW_GROUP` : a broad flag of a group goes off. Asked to freeze, what the group reaches through the flag
-    /// today stays, as explicit grants.
+    /// today stays, as explicit grants. `without` : APIs the group does not keep, whatever granted them.
     async fn narrow_group(&self) -> Done<String> {
         let flag = text_of(self.params, "flag");
         if !BROAD_FLAGS.contains(&flag.as_str()) {
@@ -1462,6 +1462,10 @@ impl Action<'_> {
             return Ok(format!("Group \"{name}\" already has {flag} off."));
         }
         let mut grants = grants_of(&group);
+        let without = texts_of(self.params, "without");
+        if let Ok(granted) = grants.get_array_mut("supportedApiNames") {
+            granted.retain(|api| !api.as_str().is_some_and(|api| rules::grants_one_of(api, &without)));
+        }
         let freezes = self.params.get_str("mode").ok() == Some("freeze") && rules::is_freezable(&flag);
         let mut added = 0_usize;
         if freezes {
@@ -1474,7 +1478,7 @@ impl Action<'_> {
                 .unwrap_or_else(|| doc! { "includeLiveCatalog": true });
             let mut warnings = Vec::new();
             let read = scan::snapshot(self.app, self.user, &settings, &mut warnings).await.map_err(said)?;
-            for (field, value) in rules::freeze_grants(&rules::Snapshot::of(&read), &shown(&group, "_id")) {
+            for (field, value) in rules::freeze_grants(&rules::Snapshot::of(&read), &shown(&group, "_id"), &without) {
                 added += usize::from(grant(&mut grants, field, &value));
             }
             for below in rules::flags_below(&flag) {
@@ -1483,10 +1487,11 @@ impl Action<'_> {
         }
         flags.insert(flag.clone(), false);
         change_group(self.app, &group, doc! { "apisRegex": flags, "queryParams": grants }).await?;
+        let but = if without.is_empty() { String::new() } else { format!(", without {}", without.join(", ")) };
         Ok(if freezes {
-            format!("{flag} is off on group \"{name}\" ; {added} explicit grant(s) keep what it reached today.")
+            format!("{flag} is off on group \"{name}\" ; {added} explicit grant(s) keep what it reached today{but}.")
         } else {
-            format!("{flag} is off on group \"{name}\".")
+            format!("{flag} is off on group \"{name}\"{but}.")
         })
     }
 
@@ -2514,6 +2519,42 @@ mod tests {
             .collect();
         let expected: Vec<String> = every_api.iter().map(|api| format!("mongodb:shop:orders:{api}")).collect();
         assert_eq!(granted, expected.iter().map(String::as_str).collect::<Vec<_>>());
+
+        // The aggregate APIs, open by name now, are taken out of the group : the others stay.
+        let (said, status) = applied("GROUP_AGGREGATE_APIS|shop_app", "REVOKE_GRANT", doc! {}).await;
+        assert_eq!(
+            said,
+            "2 grant(s) revoked from group \"shop_app\" : mongodb:shop:orders:SCHEMA_POST_AGGREGATE, mongodb:shop:orders:GEN_POST_AGGREGATE."
+        );
+        assert_eq!(status, "FIXED");
+        let expected: Vec<Bson> =
+            expected.into_iter().filter(|api| !api.ends_with("_POST_AGGREGATE")).map(Bson::String).collect();
+        let grants_now = || async {
+            let stored = stored_group().await;
+            stored.get_document("queryParams").and_then(|grants| grants.get_array("supportedApiNames")).cloned()
+        };
+        assert_eq!(grants_now().await.ok(), Some(expected.clone()));
+        // The flag on again, next to one granted by name : it is frozen without them, whatever granted them.
+        let opened = doc! { "$set": {
+            "apisRegex.allInstanceApis": true, "queryParams.supportedApiNames": ["mongodb:shop:orders:GEN_POST_AGGREGATE"],
+        } };
+        kept(collection::GROUPS).update_one(doc! { "name": "shop_app" }, opened).await.expect("changed");
+        app.meta.cache().invalidate_all();
+        scan::scan(&app, &user, "tester", Some(&doc! { "includeLiveCatalog": false }), Vec::new(), &doc! {})
+            .await
+            .expect("a scan");
+        let (said, status) = applied("GROUP_AGGREGATE_APIS|shop_app", "NARROW_GROUP", doc! {}).await;
+        assert_eq!(
+            said,
+            format!(
+                "allInstanceApis is off on group \"shop_app\" ; {} explicit grant(s) keep what it reached today, without SCHEMA_POST_AGGREGATE, GEN_POST_AGGREGATE.",
+                every_api.len() - 2
+            )
+        );
+        assert_eq!(status, "FIXED");
+        assert_eq!(grants_now().await.ok(), Some(expected));
+        let flags = stored_group().await.get_document("apisRegex").cloned().expect("flags");
+        assert_eq!(flags.get_bool("allInstanceApis").ok(), Some(false));
 
         // The system API needs a token : only the word of its code changes, the settings stay those of the API.
         let (said, status) = applied("SYSTEM_API_PUBLIC|ENCRYPT_DATA", "REQUIRE_TOKEN_ACCESS", doc! {}).await;

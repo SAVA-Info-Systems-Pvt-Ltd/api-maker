@@ -53,7 +53,12 @@ fn check(text: &str) {
             "$update" => update(dialect, &query, options),
             other => panic!("an operator which writes, not {other}"),
         };
-        tally.compare(&format!("{operator} {dialect:?} {}", vector[2]), expected, got, beyond(&query));
+        tally.compare(
+            &format!("{operator} {} {}", dialect.name, vector[2]),
+            expected,
+            got,
+            beyond(dialect, &query, options),
+        );
     }
     assert!(checked > 0, "no vector of a known dialect");
     tally.check(checked);

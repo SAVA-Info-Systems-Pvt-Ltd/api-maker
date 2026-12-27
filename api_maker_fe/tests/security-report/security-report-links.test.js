@@ -90,6 +90,30 @@ test('every page a finding names is a link of the detail : the code, and the uti
     assert.match(page, /\(openPage\)="openPage\(selected, \$event\)"/);
 });
 
+test('the code of a finding is installed by a fix, or shows how it is written by hand', () => {
+    const component = new SecurityFindingDetailC({}, {}, { detectChanges() {} });
+    const suggested = (kind) => {
+        component.finding = finding('code', 'With code', 'HIGH', { suggestedCode: '// code', actions: [{ kind, label: 'Fix it' }, { kind: ESecurityActionKind.OPEN_PAGE, label: 'Open' }] });
+        return component.isInstalledByAFix();
+    };
+    for (const kind of [ESecurityActionKind.ADD_ROW_SCOPE_HOOK, ESecurityActionKind.REPLACE_HOOK_CODE, ESecurityActionKind.APPLY_CODE_FIX]) assert.equal(suggested(kind), true, kind);
+    // The custom API in the place of an aggregate API, the first lines of a public one : no fix writes them.
+    for (const kind of [ESecurityActionKind.REVOKE_GRANT, ESecurityActionKind.NARROW_GROUP, ESecurityActionKind.REQUIRE_TOKEN_ACCESS]) assert.equal(suggested(kind), false, kind);
+    const html = fs.readFileSync(path.join(REPORT, 'security-finding-detail/security-finding-detail.c.html'), 'utf8');
+    assert.match(html, /read only\{\{ isInstalledByAFix\(\) \? ', the fix below installs it' : '' \}\}/);
+});
+
+test('the page of the groups says that an aggregate API belongs in a custom API', async () => {
+    const { parseTemplate } = await import('@angular/compiler');
+    const file = path.join(ROOT, 'src/app/modules/permissions/group/supported-api/supported-api.c.html');
+    const html = fs.readFileSync(file, 'utf8');
+    assert.deepEqual(parseTemplate(html, file, { preserveWhitespaces: false }).errors || [], []);
+    const chip = html.slice(html.indexOf('g-chip--warn'), html.indexOf('From custom APIs only'));
+    assert.match(chip, /isDependentOnGroup && \(dataItem\.id === EAPIId\.SCHEMA_POST_AGGREGATE \|\| dataItem\.id === EAPIId\.GEN_POST_AGGREGATE\)/);
+    assert.match(chip, /g\.sys\.db\.aggregate/);
+    assert.equal(ESecurityFindingType.GROUP_AGGREGATE_APIS, 'GROUP_AGGREGATE_APIS');
+});
+
 test('the detail links to the finding it goes with, and says the other databases', async () => {
     const { parseTemplate } = await import('@angular/compiler');
     const file = path.join(REPORT, 'security-finding-detail/security-finding-detail.c.html');

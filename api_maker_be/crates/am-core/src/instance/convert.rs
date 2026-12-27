@@ -10,7 +10,7 @@
 
 use am_value::js::date;
 use am_value::js::value::{is_truthy, js_regex, regex};
-use bson::Bson;
+use bson::{Bson, Document};
 
 use super::schema::object_id;
 
@@ -59,15 +59,153 @@ pub fn ids_dates_and_regexes(value: &mut Bson) {
             }
             // `$like` is the word of API Maker for a pattern : MongoDB knows the regular expression it became
             // as `$regex`.
-            if like
-                && !object.contains_key("$regex")
-                && let Some(pattern) = object.remove("$like")
-            {
-                object.insert("$regex", pattern);
+            if like && let Some(pattern) = object.remove("$like") {
+                add_pattern(object, pattern);
             }
+            options_in_one_place(object);
         }
         _ => {}
     }
+}
+
+/// Takes the values of the conditions a stage holds for what they look like, at any depth : the pipelines of `$lookup`, `$unionWith`
+/// and `$facet`, and the conditions `$geoNear`, `$graphLookup` and a search have of their own. (The one of a `$match` of the
+/// pipeline itself is the caller's to convert : [`super::read::aggregate`].)
+///
+/// A text which reads as an id stands for the id and for the text here : what an inner pipeline compares is often a reference
+/// which is kept as a text.
+pub fn conditions_inside(stage: &mut Document) {
+    fn of_pipeline(stages: Option<&mut Bson>) {
+        for stage in stages.and_then(Bson::as_array_mut).into_iter().flatten().filter_map(Bson::as_document_mut) {
+            if let Some(Bson::Document(condition)) = stage.get_mut("$match") {
+                ids_as_both_and_dates(condition);
+            }
+            conditions_inside(stage);
+        }
+    }
+    for (name, given) in stage.iter_mut() {
+        let Bson::Document(given) = given else { continue };
+        match name.as_str() {
+            "$lookup" | "$unionWith" => of_pipeline(given.get_mut("pipeline")),
+            "$facet" => given.iter_mut().for_each(|(_, pipeline)| of_pipeline(Some(pipeline))),
+            "$geoNear" | "$graphLookup" | "$vectorSearch" => {
+                for name in ["query", "restrictSearchWithMatch", "filter", "parentFilter"] {
+                    if let Some(Bson::Document(condition)) = given.get_mut(name) {
+                        ids_as_both_and_dates(condition);
+                    }
+                }
+            }
+            "$rankFusion" | "$scoreFusion" => {
+                let pipelines = given.get_document_mut("input").and_then(|input| input.get_document_mut("pipelines"));
+                if let Ok(pipelines) = pipelines {
+                    pipelines.iter_mut().for_each(|(_, pipeline)| of_pipeline(Some(pipeline)));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The values of a condition as what they look like : a date, a regular expression, and for a text which reads as an id both of
+/// them.
+fn ids_as_both_and_dates(find: &mut Document) {
+    let both = |text: &str| object_id(text).map(|id| vec![Bson::from(text), Bson::ObjectId(id)]);
+    /// A list with the ids its texts read as next to them, and its dates.
+    fn listed(items: &mut Vec<Bson>) {
+        let ids: Vec<Bson> =
+            items.iter().filter_map(|item| item.as_str().and_then(object_id)).map(Bson::ObjectId).collect();
+        for item in items.iter_mut() {
+            match item {
+                Bson::String(text) if object_id(text).is_none() => {
+                    if let Some(date) = id_or_date(text) {
+                        *item = date;
+                    }
+                }
+                Bson::Document(inner) => ids_as_both_and_dates(inner),
+                _ => {}
+            }
+        }
+        for id in ids {
+            if !items.contains(&id) {
+                items.push(id);
+            }
+        }
+    }
+    for (key, value) in find.iter_mut() {
+        match value {
+            Bson::Array(items) if matches!(key.as_str(), "$and" | "$or" | "$nor") => {
+                items.iter_mut().filter_map(Bson::as_document_mut).for_each(ids_as_both_and_dates);
+            }
+            Bson::Array(items) if key == "$in" || key == "$nin" => listed(items),
+            Bson::String(text) if !key.starts_with('$') => {
+                if let Some(both) = both(text) {
+                    *value = bson::bson!({ "$in": both });
+                } else if let Some(date) = id_or_date(text) {
+                    *value = date;
+                }
+            }
+            Bson::Document(operators) if !key.starts_with('$') || key == "$not" || key == "$elemMatch" => {
+                for (operator, with_both) in [("$eq", "$in"), ("$ne", "$nin")] {
+                    let is_free = !operators.contains_key(with_both);
+                    if let Some(both) = operators.get_str(operator).ok().and_then(both).filter(|_| is_free) {
+                        operators.remove(operator);
+                        operators.insert(with_both, both);
+                    }
+                }
+                ids_as_both_and_dates(operators);
+            }
+            // What is left is a value of an operator : `$gte`, `$like`, a list of `$all`.
+            _ if key.starts_with('$') => {
+                let mut one = Bson::Document(Document::from_iter([(key.clone(), std::mem::take(value))]));
+                ids_dates_and_regexes(&mut one);
+                // (`$like` is `$regex` for MongoDB : put right below.)
+                *value = match one {
+                    Bson::Document(mut one) => one.remove(key).or_else(|| one.remove("$regex")).unwrap_or(Bson::Null),
+                    other => other,
+                };
+            }
+            _ => {}
+        }
+    }
+    if let Some(pattern) = find.remove("$like") {
+        add_pattern(find, pattern);
+    }
+    options_in_one_place(find);
+}
+
+/// Puts the regular expression a `$like` became into the operators of its column. MongoDB takes one `$regex` for a column :
+/// beside one of the caller it goes to `$all`, whose list asks for every one of its expressions.
+pub(super) fn add_pattern(operators: &mut Document, pattern: Bson) {
+    if !operators.contains_key("$regex") {
+        operators.insert("$regex", pattern);
+        return;
+    }
+    match operators.get_mut("$all") {
+        None => drop(operators.insert("$all", vec![pattern])),
+        Some(Bson::Array(all)) => all.push(pattern),
+        // MongoDB refuses the query for it.
+        Some(_) => {}
+    }
+}
+
+/// A regular expression with options of its own (`%jo%` is `/jo/is`) and `$options` beside it : MongoDB takes them in one place
+/// only. All of them are the ones of the expression then.
+pub(super) fn options_in_one_place(object: &mut Document) {
+    let (Some(Bson::RegularExpression(expression)), Some(Bson::String(beside))) =
+        (object.get("$regex"), object.get("$options"))
+    else {
+        return;
+    };
+    let own = expression.options.as_str();
+    if own.is_empty() {
+        return;
+    }
+    let mut letters: Vec<char> = own.chars().chain(beside.chars()).collect();
+    letters.sort_unstable();
+    letters.dedup();
+    let all = regex(expression.pattern.as_str(), &letters.into_iter().collect::<String>());
+    object.insert("$regex", all);
+    object.remove("$options");
 }
 
 /// A text of 24 characters as the id or the date it writes.
@@ -102,9 +240,10 @@ pub fn regex_of(value: &Bson) -> Option<Bson> {
 }
 
 /// A pattern of `LIKE` as the regular expression which matches the same texts : `%` is any text, `_` is any one
-/// character, and every other character is itself. The pattern says what the whole value is, as it does for an
-/// SQL database : `Bob%` starts with it, `%Bob` ends with it, `%Bob%` holds it, and `Bob` is it. Capitals do not
-/// matter, as most collations of an SQL database have it. `None` when it is no text, or an empty one.
+/// character, and every other character is itself, as `%` and `_` are behind a backslash (`50\%`). The pattern says
+/// what the whole value is, as it does for an SQL database : `Bob%` starts with it, `%Bob` ends with it, `%Bob%`
+/// holds it, and `Bob` is it. Capitals do not matter, as most collations of an SQL database have it. `None` when it
+/// is no text, or an empty one.
 ///
 /// The Node.js backend had the two ends the other way round (`Bob%` ended with `Bob`), and took what stands
 /// between them for a regular expression.
@@ -114,34 +253,8 @@ pub fn like_of(value: &Bson) -> Option<Bson> {
     if pattern.is_empty() {
         return None;
     }
-    // `%` at an end leaves that end open : a regular expression matches anywhere unless it says where.
-    let inner = pattern.trim_matches('%');
-    let mut source = String::with_capacity(inner.len() + 2);
-    if !pattern.starts_with('%') {
-        source.push('^');
-    }
-    let mut letters = inner.chars().peekable();
-    while let Some(letter) = letters.next() {
-        match letter {
-            '%' => {
-                // Several in a row say what one says.
-                while letters.next_if_eq(&'%').is_some() {}
-                source.push_str(".*");
-            }
-            '_' => source.push('.'),
-            // What a regular expression reads as more than itself.
-            '\\' | '^' | '$' | '.' | '|' | '?' | '*' | '+' | '(' | ')' | '[' | ']' | '{' | '}' => {
-                source.push('\\');
-                source.push(letter);
-            }
-            other => source.push(other),
-        }
-    }
-    if !pattern.ends_with('%') {
-        source.push('$');
-    }
     // `i` : capitals do not matter. `s` : `%` and `_` match the end of a line too.
-    Some(regex(&source, "is"))
+    Some(regex(&am_sql::regex_of_like(pattern), "is"))
 }
 
 /// The `regex-parser` package : `/body/flags`, or the whole text as the body.
@@ -198,7 +311,7 @@ mod tests {
 
     #[test]
     fn what_mongodb_is_told_in_words_and_what_is_a_regular_expression_already_stay() {
-        // A regular expression of the code of an account : it is one, with the options it has.
+        // A regular expression of the code of an account : it is one, with the options it has and the ones beside it.
         let regex = am_value::js::value::regex("^jo", "i");
         let mut query = bson!({
             "name": { "$regex": regex.clone(), "$options": "m" },
@@ -210,7 +323,7 @@ mod tests {
         assert_eq!(
             query,
             bson!({
-                "name": { "$regex": regex.clone(), "$options": "m" },
+                "name": { "$regex": am_value::js::value::regex("^jo", "im") },
                 "city": { "$not": { "$regex": js_regex("^pu", "") } },
                 "tag": { "$in": [regex, id] },
             })
@@ -242,6 +355,104 @@ mod tests {
     }
 
     #[test]
+    fn a_pattern_beside_a_regular_expression_is_asked_as_well() {
+        let regex = am_value::js::value::regex;
+        let both = || bson!({ "a": { "$regex": js_regex("^jo", ""), "$all": [regex("^j.*n$", "is")] } });
+        for mut find in
+            [bson!({ "a": { "$like": "j%n", "$regex": "^jo" } }), bson!({ "a": { "$regex": "^jo", "$like": "j%n" } })]
+        {
+            ids_dates_and_regexes(&mut find);
+            assert_eq!(find, both());
+        }
+        // Next to a list of its own, and inside a stage.
+        let mut find = bson!({ "a": { "$regex": "^jo", "$like": "j%n", "$all": ["john"] } });
+        ids_dates_and_regexes(&mut find);
+        assert_eq!(find, bson!({ "a": { "$regex": js_regex("^jo", ""), "$all": ["john", regex("^j.*n$", "is")] } }));
+        let Bson::Document(mut stage) = bson!({ "$lookup": { "from": "a", "pipeline": [{ "$match": { "a": { "$regex": "^jo", "$like": "j%n" } } }] } })
+        else {
+            panic!("a stage")
+        };
+        conditions_inside(&mut stage);
+        assert_eq!(Bson::Document(stage), bson!({ "$lookup": { "from": "a", "pipeline": [{ "$match": both() }] } }));
+    }
+
+    #[test]
+    fn the_conditions_inside_a_stage_are_taken_for_what_they_look_like() {
+        let regex = am_value::js::value::regex;
+        let text = "60ae24c8c37cd955cc144162";
+        let id = ObjectId::parse_str(text).expect("an id");
+        let date = bson::DateTime::from_millis(1_709_202_030_000);
+        let asked = bson!({
+            "ref": text, "seen": { "$gte": "2024-02-29T10:20:30.000Z", "$ne": null }, "name": { "$like": "jo%" }, "other": { "$ne": text },
+            "$or": [{ "ref": { "$in": [text, "x"] } }, { "items": { "$elemMatch": { "ref": text, "n": 5 } } }, { "ref": { "$not": { "$eq": text } } }],
+        });
+        let taken = bson!({
+            "ref": { "$in": [text, id] }, "seen": { "$gte": date, "$ne": null }, "name": { "$regex": regex("^jo", "is") }, "other": { "$nin": [text, id] },
+            "$or": [
+                { "ref": { "$in": [text, "x", id] } },
+                { "items": { "$elemMatch": { "ref": { "$in": [text, id] }, "n": 5 } } },
+                { "ref": { "$not": { "$in": [text, id] } } },
+            ],
+        });
+        for (stage, wanted) in [
+            (
+                bson!({ "$lookup": { "from": "a", "pipeline": [{ "$match": asked.clone() }, { "$unionWith": { "coll": "b", "pipeline": [{ "$match": asked.clone() }] } }] } }),
+                bson!({ "$lookup": { "from": "a", "pipeline": [{ "$match": taken.clone() }, { "$unionWith": { "coll": "b", "pipeline": [{ "$match": taken.clone() }] } }] } }),
+            ),
+            (
+                bson!({ "$facet": { "one": [{ "$match": asked.clone() }] } }),
+                bson!({ "$facet": { "one": [{ "$match": taken.clone() }] } }),
+            ),
+            (
+                bson!({ "$geoNear": { "near": [1, 2], "query": asked.clone() } }),
+                bson!({ "$geoNear": { "near": [1, 2], "query": taken.clone() } }),
+            ),
+            (
+                bson!({ "$graphLookup": { "from": "a", "startWith": text, "restrictSearchWithMatch": asked.clone() } }),
+                bson!({ "$graphLookup": { "from": "a", "startWith": text, "restrictSearchWithMatch": taken.clone() } }),
+            ),
+            (
+                bson!({ "$vectorSearch": { "path": text, "filter": asked } }),
+                bson!({ "$vectorSearch": { "path": text, "filter": taken } }),
+            ),
+            // A `$match` of the pipeline itself is converted where the pipeline is read, and nothing else is a condition.
+            (bson!({ "$match": { "ref": text } }), bson!({ "$match": { "ref": text } })),
+            (bson!({ "$set": { "query": { "ref": text } } }), bson!({ "$set": { "query": { "ref": text } } })),
+        ] {
+            let Bson::Document(mut stage) = stage else { panic!("a stage") };
+            conditions_inside(&mut stage);
+            assert_eq!(Bson::Document(stage), wanted);
+        }
+    }
+
+    #[test]
+    fn the_options_of_an_expression_are_in_one_place() {
+        let regex = am_value::js::value::regex;
+        let converted = |mut find: Bson| {
+            ids_dates_and_regexes(&mut find);
+            find
+        };
+        // MongoDB refuses options in both places.
+        assert_eq!(
+            converted(bson!({ "a": { "$regex": "%jo%", "$options": "im" } })),
+            bson!({ "a": { "$regex": regex("jo", "ims") } })
+        );
+        assert_eq!(
+            converted(bson!({ "a": { "$like": "jo%", "$options": "i" } })),
+            bson!({ "a": { "$regex": regex("^jo", "is") } })
+        );
+        assert_eq!(
+            converted(bson!({ "a": { "$regex": "/jo/m", "$options": "i" } })),
+            bson!({ "a": { "$regex": regex("jo", "im") } })
+        );
+        // An expression without options leaves them where they stand.
+        assert_eq!(
+            converted(bson!({ "a": { "$regex": "^jo", "$options": "i" } })),
+            bson!({ "a": { "$regex": js_regex("^jo", ""), "$options": "i" } })
+        );
+    }
+
+    #[test]
     fn regular_expressions_are_written_as_texts() {
         let text = |value: &str| regex_of(&Bson::String(value.to_owned())).map(|regex| to_text(&regex));
         // `%` at an end : the pattern of `LIKE` it is for an SQL database.
@@ -250,6 +461,9 @@ mod tests {
         assert_eq!(text("abc%").as_deref(), Some("/^abc/is"));
         assert_eq!(text("a.c%").as_deref(), Some("/^a\\.c/is"));
         assert_eq!(text("%").as_deref(), Some("//is"));
+        // Behind a backslash `%` and `_` are themselves, and a backslash before anything else is one.
+        assert_eq!(text("50\\%%").as_deref(), Some("/^50%/is"));
+        assert_eq!(text("%a\\_b\\c%").as_deref(), Some("/a_b\\\\c/is"));
         // Anything else is the expression itself : `%` and `_` inside it are no more than themselves.
         assert_eq!(text("a%c").as_deref(), Some("/a%c/"));
         assert_eq!(text("a_c").as_deref(), Some("/a_c/"));
@@ -323,6 +537,10 @@ mod tests {
     fn like(pattern: &[char], text: &[char]) -> bool {
         match pattern.split_first() {
             None => text.is_empty(),
+            // Behind a backslash they are themselves.
+            Some(('\\', [letter @ ('%' | '_' | '\\'), rest @ ..])) => {
+                text.first() == Some(letter) && like(rest, &text[1..])
+            }
             Some(('%', rest)) => (0..=text.len()).any(|skipped| like(rest, &text[skipped..])),
             Some(('_', rest)) => !text.is_empty() && like(rest, &text[1..]),
             Some((letter, rest)) => {
@@ -337,7 +555,8 @@ mod tests {
         let patterns = [
             "Bob%", "%Bob", "%Bob%", "Bob", "bob", "B_b", "B%b", "%", "%%", "_", "___", "__%", "%_", "%o%b%", "B%%b",
             "a.c", "a.c%", "%.%", "%(x)%", "(x)", "%+%", "1+1", "50%", "%50", "a|b", "%|%", "^a", "a$", "%[x]%", "{2}",
-            "a*", "a?", "é%", "%É", "%\\%", "a\\b", "% %", "%\n%",
+            "a*", "a?", "é%", "%É", "%\\\\%", "a\\b", "% %", "%\n%", "50\\%", "%\\%", "50\\%%", "%a\\_b%", "a\\\\b",
+            "%\\",
         ];
         let texts = [
             "Bob",
@@ -375,6 +594,7 @@ mod tests {
             "Été chaud",
             "ÉTÉ",
             "a\\b",
+            "a_b",
             "ab",
             "Jim\nBob",
             "Bob\nJim",

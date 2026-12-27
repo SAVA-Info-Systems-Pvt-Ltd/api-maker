@@ -267,21 +267,12 @@ async fn reset(app: &App, am: &mut Common, body: &Bson, kept_for: KeptFor) -> Ou
                 match context::instance_by_name(app, &instance_name, user).await? {
                     Some(instance) => {
                         // The keys have the table with its schema. What the names say as they are given is dropped too.
-                        // A connection string of PostgreSQL can name the database itself : the changes are counted for
-                        // that one.
                         let (database, table) = (named("database"), named("collection"));
                         let whole = whole_name(app, &instance, &table);
-                        let served = if app.answers.is_configured() {
-                            crate::instance::written::real_database(app, &am.user, &instance_name, &database).await
-                        } else {
-                            database.clone()
-                        };
                         let mut answers = std::collections::BTreeSet::new();
-                        for (database, table) in
-                            [&database, &served].into_iter().flat_map(|of| [(of, &table), (of, &whole)])
-                        {
+                        for table in [&table, &whole] {
                             let parts =
-                                [KEY_OF_ACCOUNTS, &user.to_hex(), "instance-api", &instance_name, database, table];
+                                [KEY_OF_ACCOUNTS, &user.to_hex(), "instance-api", &instance_name, &database, table];
                             let key = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(":");
                             answers.insert(format!("{key}:*"));
                         }

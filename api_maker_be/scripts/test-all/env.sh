@@ -20,6 +20,7 @@ export CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm
 
 # The services of services.sh.
 export AM_TEST_MONGODB='mongodb://127.0.0.1:27197/am_test_all?replicaSet=rs0&directConnection=true'
+export AM_TEST_MONGODB_LOGINS='mongodb://root:scratch@127.0.0.1:27198/?directConnection=true'
 export AM_TEST_REDIS=127.0.0.1:6497
 export AM_TEST_MYSQL='mysql://root:scratch@127.0.0.1:33417'
 export AM_TEST_MARIADB='mysql://root:scratch@127.0.0.1:33418'
