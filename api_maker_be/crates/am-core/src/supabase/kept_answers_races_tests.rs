@@ -75,7 +75,7 @@ impl<'a> Caller<'a> {
         query: Document,
         body: Bson,
     ) -> Document {
-        self.of_table_of(("supabase", "main", table), schema, kind, query, body).await
+        self.of_table_of(("supabase", "postgres", table), schema, kind, query, body).await
     }
 
     /// [`Caller::of_table`] for a table of any instance, by the names of its instance, its database and itself.
@@ -131,7 +131,7 @@ impl<'a> Caller<'a> {
             skip_hook_execution: true,
             ..Internals::default()
         };
-        request.body = Bson::Document(doc! { "instance": "supabase", "database": "main", "collection": table });
+        request.body = Bson::Document(doc! { "instance": "supabase", "database": "postgres", "collection": table });
         let given = Box::pin(crate::system::call(&self.shop.app, request, SystemApi::ResetRedisCacheDb)).await;
         match given.expect("the system API answers") {
             Given::Envelope(envelope) => envelope.get_i32("data").unwrap_or_else(|_| panic!("a count : {envelope}")),
@@ -147,7 +147,7 @@ fn report(shop: &Shop, name: &str, reads: &str, depends_on: &[String]) -> Docume
         "user": shop.account, "active": true, "name": name, "path": format!("/{name}"), "requestMethod": "GET",
         "apiAccessType": "IS_PUBLIC", "enableCaching": true, "resetCacheOnModificationOf": depends_on.to_vec(),
         "functionCodeJS": format!(
-            "async function main(g) {{ return await g.sys.db.gen.getAllGen({{ instance: 'supabase', database: 'main', collection: '{reads}' }}); }}\nmodule.exports = main;\n"
+            "async function main(g) {{ return await g.sys.db.gen.getAllGen({{ instance: 'supabase', database: 'postgres', collection: '{reads}' }}); }}\nmodule.exports = main;\n"
         ),
     }
 }
@@ -176,7 +176,7 @@ async fn off(shop: &Shop, table: &str) {
     let settings = shop.app.meta.database().collection::<Document>(collection::INSTANCE_API_SETTINGS);
     settings.update_one(of_table, doc! { "$set": { "enableCaching": false } }).await.expect("off");
     shop.app.meta.cache().invalidate(collection::INSTANCE_API_SETTINGS);
-    let of_table = Defined::of_table("supabase", "main", table);
+    let of_table = Defined::of_table("supabase", "postgres", table);
     definitions::tell(&shop.app, shop.account, of_table).await;
 }
 
@@ -221,7 +221,7 @@ impl<'a> Held<'a> {
         self::made(shop, &made).await;
         let (table, seen) = (shop.table("held"), shop.table("seen"));
         shop.store(collection::INSTANCE_API_SETTINGS, vec![shop.settings(&table)]).await;
-        let of_table = report(shop, "of_table", &seen, &[format!("DB:supabase:main:{table}")]);
+        let of_table = report(shop, "of_table", &seen, &[format!("DB:supabase:postgres:{table}")]);
         let of_api = report(shop, "of_api", &seen, &["CA:tells".to_owned()]);
         let mut tells = report(shop, "tells", &shop.table("notes"), &[]);
         tells.insert("enableCaching", false);
@@ -242,7 +242,7 @@ impl<'a> Held<'a> {
         shop.store(collection::INSTANCE_API_SETTINGS, vec![shop.settings(&refers)]).await;
         let of = |table: &str, column: &str, is: Document| {
             doc! {
-                "user": shop.account, "instanceName": "supabase", "databaseName": "main", "collectionName": table,
+                "user": shop.account, "instanceName": "supabase", "databaseName": "postgres", "collectionName": table,
                 "properties": { "id": { "__type": "number", "isPrimaryKey": true }, column: is },
             }
         };
@@ -404,7 +404,7 @@ async fn an_answer_whose_own_code_writes_what_it_depends_on_is_kept() {
             doc! { "id": { "__type": "number", "isPrimaryKey": true }, "body": { "__type": "string" } };
         properties.extend(more);
         doc! {
-            "user": shop.account, "instanceName": "supabase", "databaseName": "main", "collectionName": table,
+            "user": shop.account, "instanceName": "supabase", "databaseName": "postgres", "collectionName": table,
             "properties": properties,
         }
     };
@@ -414,11 +414,11 @@ async fn an_answer_whose_own_code_writes_what_it_depends_on_is_kept() {
     // Each run of the code writes another text, and answers with it : what is said twice was kept.
     let writes = |table: &str| {
         format!(
-            "const body = String(process.hrtime.bigint()); await g.sys.db.gen.updateByIdGen({{ instance: 'supabase', database: 'main', collection: '{table}', id: 1, primaryKey: 'id', updateData: {{ body }}, skipHookRunning: true }});"
+            "const body = String(process.hrtime.bigint()); await g.sys.db.gen.updateByIdGen({{ instance: 'supabase', database: 'postgres', collection: '{table}', id: 1, primaryKey: 'id', updateData: {{ body }}, skipHookRunning: true }});"
         )
     };
     let custom_api = |name: &str, code: String| {
-        let mut custom_api = report(&shop, name, "", &[format!("DB:supabase:main:{notes}")]);
+        let mut custom_api = report(&shop, name, "", &[format!("DB:supabase:postgres:{notes}")]);
         custom_api.insert("functionCodeJS", format!("module.exports = async (g) => {{ {code} }};\n"));
         custom_api
     };
@@ -450,7 +450,7 @@ async fn an_answer_whose_own_code_writes_what_it_depends_on_is_kept() {
     );
     let hooks = [&visits, &guests].map(|table| {
         doc! {
-            "user": shop.account, "active": true, "instanceName": "supabase", "databaseName": "main",
+            "user": shop.account, "active": true, "instanceName": "supabase", "databaseName": "postgres",
             "collectionName": table, "preHooks": [],
             "postHooks": [{ "name": "writes", "isActive": true, "hookCodeJS": &hook }],
         }
@@ -503,10 +503,10 @@ async fn an_answer_whose_own_code_writes_what_it_depends_on_is_kept() {
 
     // What the agent of a runner hands its server : a call, and a piece of code.
     let asked = Asked::of(&shop.app);
-    let key = format!("AM:temp:user:{}:instance-api:supabase:main:{notes}:mine", shop.account.to_hex());
+    let key = format!("AM:temp:user:{}:instance-api:supabase:postgres:{notes}:mine", shop.account.to_hex());
     let code = format!("module.exports = async (g) => {{ {} return body; }};\n", writes(&notes));
     let update = doc! {
-        "instance": "supabase", "database": "main", "collection": &notes, "id": 1, "primaryKey": "id",
+        "instance": "supabase", "database": "postgres", "collection": &notes, "id": 1, "primaryKey": "id",
         "updateData": { "body": "handed" },
     };
     for (ids, kept) in [(Some("outer mine"), true), (Some("other"), false), (None, false)] {
@@ -595,7 +595,7 @@ async fn a_table_is_found_by_its_name_without_its_schema() {
     self::made(&shop, &made).await;
     let of = |table: &str, properties: Document| {
         doc! {
-            "user": shop.account, "instanceName": "supabase", "databaseName": "main", "collectionName": table,
+            "user": shop.account, "instanceName": "supabase", "databaseName": "postgres", "collectionName": table,
             "properties": properties,
         }
     };
@@ -607,7 +607,7 @@ async fn a_table_is_found_by_its_name_without_its_schema() {
     shop.store(collection::SCHEMAS, vec![of_items, of_lines]).await;
     let settings = [&items, &lines].map(|table| shop.settings(&format!("public.{table}")));
     shop.store(collection::INSTANCE_API_SETTINGS, settings.into()).await;
-    let depends_on = [format!("DB:supabase:main:{items}")];
+    let depends_on = [format!("DB:supabase:postgres:{items}")];
     shop.store(collection::CUSTOM_APIS, vec![report(&shop, "of_items", &items, &depends_on)]).await;
     let secret = Caller::secret(&shop);
 

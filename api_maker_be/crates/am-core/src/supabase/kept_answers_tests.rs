@@ -117,8 +117,8 @@ pub(super) async fn were_read(context: &Context, places: Outcome<Watched>) -> Ou
 const KEPT: [&str; 6] = ["contacts", "log", "notes", "report", "summary", "tasks"];
 
 /// A server which runs a project on the database of the tests, and keeps the answers of the APIs of its tables. It has
-/// one connection to the database : nothing may ask for a second one while it holds one. The APIs call the database
-/// `main` : the connection string says which one it is.
+/// one connection to the database : nothing may ask for a second one while it holds one. The APIs name the database of the
+/// project, `postgres`, as the address of the tests does : a request works on the one it names.
 pub(super) struct Shop {
     pub(super) app: Arc<App>,
     pub(super) context: Arc<Context>,
@@ -217,7 +217,7 @@ impl Shop {
         shop.store(collection::INSTANCE_API_SETTINGS, tables.map(|table| shop.settings(&shop.table(table))).collect())
             .await;
         let of_tasks = doc! {
-            "user": account, "instanceName": "supabase", "databaseName": "main", "collectionName": shop.table("tasks"),
+            "user": account, "instanceName": "supabase", "databaseName": "postgres", "collectionName": shop.table("tasks"),
             "properties": {
                 "id": { "__type": "number" }, "contact_id": { "__type": "number", "table": shop.table("contacts") },
             },
@@ -225,7 +225,7 @@ impl Shop {
         shop.store(collection::SCHEMAS, vec![of_tasks]).await;
         let report = doc! {
             "_id": shop.report, "user": account, "active": true, "name": "report", "enableCaching": true,
-            "resetCacheOnModificationOf": [format!("DB:supabase:main:{}", shop.table("contacts"))],
+            "resetCacheOnModificationOf": [format!("DB:supabase:postgres:{}", shop.table("contacts"))],
         };
         shop.store(collection::CUSTOM_APIS, vec![report]).await;
         context.set_account(account);
@@ -252,7 +252,7 @@ impl Shop {
     pub(super) fn settings(&self, table: &str) -> Document {
         let api = if table == text::DATABASE_SETTINGS { table } else { text::COLLECTION_SETTINGS };
         doc! {
-            "user": self.account, "instanceName": "supabase", "databaseName": "main", "collectionName": table,
+            "user": self.account, "instanceName": "supabase", "databaseName": "postgres", "collectionName": table,
             "apiId": api, "enableCaching": true, "apiAccessType": "IS_PUBLIC",
         }
     }
@@ -276,10 +276,10 @@ impl Shop {
         let table = self.table(table);
         let request = ApiRequest {
             method: "GET".to_owned(),
-            url: format!("{}/shop/supabase/main/{table}?sort=id", crate::consts::path::GEN),
+            url: format!("{}/shop/supabase/postgres/{table}?sort=id", crate::consts::path::GEN),
             headers,
             params: doc! {
-                "apiPath": "shop", "instanceName": "supabase", "database": "main", "collection": &table,
+                "apiPath": "shop", "instanceName": "supabase", "database": "postgres", "collection": &table,
             },
             query: Bson::Document(doc! { "sort": "id" }),
             internals: Internals::default(),
@@ -364,7 +364,7 @@ impl Shop {
         if name == "report" {
             return format!("AM:temp:user:{account}:custom-api:{}", self.report.to_hex());
         }
-        format!("AM:temp:user:{account}:instance-api:supabase:main:{}", self.table(name))
+        format!("AM:temp:user:{account}:instance-api:supabase:postgres:{}", self.table(name))
     }
 
     /// Whose answers are kept now.

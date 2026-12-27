@@ -83,7 +83,7 @@ impl<'a> Places<'a> {
                 }
             }
             schemas.push(doc! {
-                "user": shop.account, "active": true, "instanceName": "supabase", "databaseName": "main",
+                "user": shop.account, "active": true, "instanceName": "supabase", "databaseName": "postgres",
                 "collectionName": shop.table(table), "properties": properties, "calculated": { "primaryKey": "id" },
             });
         }

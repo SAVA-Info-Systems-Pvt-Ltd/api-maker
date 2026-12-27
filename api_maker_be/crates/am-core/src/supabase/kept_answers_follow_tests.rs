@@ -220,7 +220,7 @@ async fn the_users_of_tokens_are_read_again_once_an_endpoint_reaches_their_table
     shop.keep_everything().await;
     let all = ["log", "tasks", "people"].map(|table| shop.table(table));
     let app = &shop.app;
-    let sources = Sources::of(app, shop.account, "supabase", "main", &all.each_ref().map(String::as_str)).await;
+    let sources = Sources::of(app, shop.account, "supabase", "postgres", &all.each_ref().map(String::as_str)).await;
     #[rustfmt::skip]
     let writes: [(&str, &str, &str, &[&str]); 9] = [
         ("POST", "contacts", r#"{"id":NUMBER,"name":"new"}"#, &["log", "people"]),
