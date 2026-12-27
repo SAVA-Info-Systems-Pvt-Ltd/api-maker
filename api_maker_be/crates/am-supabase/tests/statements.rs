@@ -1,10 +1,10 @@
 //! The statements of the requests the conformance suite sends, built from the sample's catalog. Each one is checked
 //! for its shape here ; `AM_SUPABASE_PRINT=<file>` writes them, values inlined, for a run against the sample's database.
 
-use am_supabase::rest::Media;
 use am_supabase::rest::build::{self, Shape, Write, WriteAsked};
 use am_supabase::rest::parse;
 use am_supabase::rest::schema::SchemaCache;
+use am_supabase::rest::{Count, Media};
 
 const CATALOG: &str = include_str!("data/teamboard_catalog.json");
 
@@ -141,7 +141,7 @@ fn every_read_of_the_suite_is_built() {
             schema,
             table,
             &query,
-            Shape { media: *media, count: *count, max_rows: Some(1000), aggregates: false },
+            Shape { media: *media, count: count.then_some(Count::Exact), max_rows: Some(1000), aggregates: false },
         )
         .unwrap_or_else(|error| panic!("{name} : {error:?}"));
         assert!(statement.sql.starts_with("WITH pgrst_source AS ( SELECT "), "{name} : {}", statement.sql);
@@ -230,7 +230,7 @@ fn writes_and_calls_are_built() {
         "{\"a\":2}",
         &["a".to_owned()],
         &parse::query("").expect("read"),
-        Shape { media: Media::Json, count: false, max_rows: Some(1000), aggregates: false },
+        Shape { media: Media::Json, count: None, max_rows: Some(1000), aggregates: false },
     )
     .expect("built");
     assert!(statement.sql.contains("\"public\".\"add_numbers\"(\"a\" := pgrst_args.\"a\")"), "{}", statement.sql);

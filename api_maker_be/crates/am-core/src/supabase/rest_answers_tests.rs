@@ -59,7 +59,6 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("agg and empty embed", "an embedded table which is only a filter is no group"),
     ("rpc filter order", "the rows of a function are filtered and ordered by columns the select leaves out"),
     ("rpc embed", "the same"),
-    ("planned", "the planned count is the exact one"),
 ];
 /// The hint PostgREST finds among the names it knows (`Perhaps you meant …`) is not searched for.
 const WITHOUT_HINT: &[&str] = &["spread star agg", "self name", "agg precedence rel"];
@@ -1969,6 +1968,71 @@ const JOINED_HERE: &[&str] = &[
     "a function of the other schema",
     "a page of a function, by what is embedded",
 ];
+
+/// The answers PostgREST gave to requests of the tables and functions of a schema (`tables`, made first and gone at the end), one
+/// JSON a line, against the ones of the engine : what differs, by status, range and body.
+async fn differ(url: &str, schema: &str, tables: &str, recorded: &str) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Answered {
+        method: String,
+        path: String,
+        headers: BTreeMap<String, String>,
+        body: Option<String>,
+        status: u16,
+        range: Option<String>,
+        answer: String,
+    }
+    let (_app, context) = project(url, "");
+    context.expose(schema);
+    context.sql_script(tables).await.expect("the tables");
+    context.reload_schema_cache().await.expect("the schema cache");
+    let now = chrono::Utc::now().timestamp();
+    let key = context.keys.publishable[0].clone();
+    let mut wrong = Vec::new();
+    for line in recorded.lines() {
+        let one: Answered = serde_json::from_str(line).expect("a recorded answer");
+        let mut headers: Vec<(&str, &str)> =
+            one.headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        let reads = matches!(one.method.as_str(), "GET" | "HEAD");
+        headers.push((if reads { "accept-profile" } else { "content-profile" }, schema));
+        let target = format!("/rest/v1{}", one.path);
+        let asked = request(&one.method, &target, &key, None, &headers, one.body.as_deref().unwrap_or_default());
+        let reply = handle(&context, &asked, now).await;
+        let got = String::from_utf8_lossy(&reply.body).into_owned();
+        let range = reply.headers.iter().find(|(name, _)| name == "content-range").map(|(_, value)| value.clone());
+        if (reply.status, &range) != (one.status, &one.range) || parsed(&got, false) != parsed(&one.answer, false) {
+            wrong.push(format!(
+                "{} {} {:?}\n  wanted {} {:?} {}\n  got    {} {range:?} {got}",
+                one.method, one.path, one.headers, one.status, one.range, one.answer, reply.status
+            ));
+        }
+    }
+    context.sql(&format!("DROP SCHEMA {schema} CASCADE"), &[]).await.expect("the schema goes");
+    wrong
+}
+
+/// The totals a request asks for (`Prefer: count=exact`, `planned`, `estimated`), of reads, writes and functions, below and
+/// above the rows a page may have, and the range of a set of values : asked of PostgREST 14.18 and 16.7 (27 Dec 2026), which
+/// answered the same.
+#[tokio::test]
+async fn totals_are_counted_or_planned_as_postgrest_says_them() {
+    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let (tables, recorded) =
+        (include_str!("testdata/postgrest/counted.sql"), include_str!("testdata/postgrest/counted.jsonl"));
+    let wrong = differ(&url, "counted", tables, recorded).await;
+    assert!(wrong.is_empty(), "{} differ :\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// What a function is given in the address of a `GET` : a value for each argument, read by the type of the argument, several for
+/// the last one of a variadic function. Asked of PostgREST 14.18 and 16.7 (27 Dec 2026), which answered the same.
+#[tokio::test]
+async fn a_function_takes_the_arguments_of_a_get_as_postgrest_gives_them() {
+    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let (tables, recorded) =
+        (include_str!("testdata/postgrest/given.sql"), include_str!("testdata/postgrest/given.jsonl"));
+    let wrong = differ(&url, "given", tables, recorded).await;
+    assert!(wrong.is_empty(), "{} differ :\n{}", wrong.len(), wrong.join("\n"));
+}
 
 /// The tables a request embeds, by every name they go by : 77 requests asked of PostgREST 16.7 (27 Dec 2026) on the
 /// schemas of `testdata/postgrest/related.sql`, where foreign keys leave the schema (to an exposed one and to one which

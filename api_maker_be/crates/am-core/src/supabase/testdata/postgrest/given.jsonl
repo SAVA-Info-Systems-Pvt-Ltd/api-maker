@@ -1,0 +1,26 @@
+{"method":"GET","path":"/rpc/add_all?v=1&v=2&v=3","headers":{},"status":200,"range":"0-0/*","answer":"6"}
+{"method":"GET","path":"/rpc/add_all?v=7","headers":{},"status":200,"range":"0-0/*","answer":"7"}
+{"method":"GET","path":"/rpc/add_all?v=%7B1%2C2%2C3%7D","headers":{},"status":400,"range":null,"answer":"{\"code\":\"22P02\",\"details\":null,\"hint\":null,\"message\":\"invalid input syntax for type integer: \\\"{1,2,3}\\\"\"}"}
+{"method":"GET","path":"/rpc/add_all","headers":{},"status":404,"range":null,"answer":"{\"code\":\"PGRST202\",\"details\":\"Searched for the function given.add_all without parameters, but no matches were found in the schema cache.\",\"hint\":null,\"message\":\"Could not find the function given.add_all without parameters in the schema cache\"}"}
+{"method":"GET","path":"/rpc/key_of?doc=%7B%22a%22%3A%22b%22%7D&key=a","headers":{},"status":200,"range":"0-0/*","answer":"\"b\""}
+{"method":"GET","path":"/rpc/key_of?doc=%22a%22&key=a","headers":{},"status":200,"range":"0-0/*","answer":"null"}
+{"method":"GET","path":"/rpc/same?doc=%7B%22a%22%3A%5B1%2C2%5D%7D","headers":{},"status":200,"range":"0-0/*","answer":"{\"a\": [1, 2]}"}
+{"method":"GET","path":"/rpc/same?doc=7","headers":{},"status":200,"range":"0-0/*","answer":"7"}
+{"method":"GET","path":"/rpc/among?ids=%7B3%2C1%2C2%7D","headers":{},"status":200,"range":"0-2/*","answer":"[1, 2, 3]"}
+{"method":"GET","path":"/rpc/among?ids=3","headers":{},"status":400,"range":null,"answer":"{\"code\":\"22P02\",\"details\":\"Array value must start with \\\"{\\\" or dimension information.\",\"hint\":null,\"message\":\"malformed array literal: \\\"3\\\"\"}"}
+{"method":"GET","path":"/rpc/among?ids=%7B3%2C1%2C2%7D&limit=2","headers":{},"status":200,"range":"0-1/*","answer":"[1, 2]"}
+{"method":"GET","path":"/rpc/said?what=ab","headers":{},"status":200,"range":"0-0/*","answer":"\"ab\""}
+{"method":"GET","path":"/rpc/said?what=ab&times=2&loud=true","headers":{},"status":200,"range":"0-0/*","answer":"\"ABAB\""}
+{"method":"GET","path":"/rpc/said?what=ab&times=two","headers":{},"status":400,"range":null,"answer":"{\"code\":\"22P02\",\"details\":null,\"hint\":null,\"message\":\"invalid input syntax for type integer: \\\"two\\\"\"}"}
+{"method":"GET","path":"/rpc/said?what=ab&what=cd","headers":{},"status":200,"range":"0-0/*","answer":"\"cd\""}
+{"method":"GET","path":"/rpc/said?what=","headers":{},"status":200,"range":"0-0/*","answer":"\"\""}
+{"method":"GET","path":"/rpc/said?what=%22ab%22","headers":{},"status":200,"range":"0-0/*","answer":"\"\\\"ab\\\"\""}
+{"method":"GET","path":"/rpc/said?what=it's%20%241","headers":{},"status":200,"range":"0-0/*","answer":"\"it's $1\""}
+{"method":"GET","path":"/rpc/day?at=2026-12-27T10%3A00%3A00Z","headers":{},"status":200,"range":"0-0/*","answer":"\"2026-12-27 10:00:00\""}
+{"method":"GET","path":"/rpc/day?at=2026-12-27T10%3A00%3A00Z&on_day=2026-01-02","headers":{},"status":200,"range":"0-0/*","answer":"\"2026-12-27 10:00:00 2026-01-02\""}
+{"method":"GET","path":"/rpc/day?at=nothing","headers":{},"status":400,"range":null,"answer":"{\"code\":\"22007\",\"details\":null,\"hint\":null,\"message\":\"invalid input syntax for type timestamp with time zone: \\\"nothing\\\"\"}"}
+{"method":"GET","path":"/rpc/words?w=a%2Cb&w=c%22d&w=%7Be%7D&w=","headers":{},"status":200,"range":"0-0/*","answer":"\"a,b|c\\\"d|{e}|\""}
+{"method":"GET","path":"/rpc/words?w=null&w=NULL","headers":{},"status":200,"range":"0-0/*","answer":"\"null|NULL\""}
+{"method":"GET","path":"/rpc/said?what=null","headers":{},"status":200,"range":"0-0/*","answer":"\"null\""}
+{"method":"GET","path":"/rpc/above?low=19998","headers":{},"status":200,"range":"0-1/*","answer":"[{\"n\":19999}, \n {\"n\":20000}]"}
+{"method":"GET","path":"/rpc/above?low=10&n=lt.13&order=n.desc","headers":{},"status":200,"range":"0-1/*","answer":"[{\"n\":12}, \n {\"n\":11}]"}

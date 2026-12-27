@@ -426,6 +426,8 @@ fn search_path(context: &Context, schema: &str) -> Vec<String> {
 /// What the statement of a request gave.
 struct Found {
     total: Option<i64>,
+    /// The rows the planner thinks the request finds, when it asks for that.
+    planned: Option<i64>,
     page: i64,
     body: String,
     headers: Option<String>,
@@ -441,6 +443,7 @@ fn found_of(rows: &Rows) -> Found {
     let number = |at: usize| text(at).and_then(|value| value.parse::<i64>().ok());
     Found {
         total: number(answer::TOTAL),
+        planned: None,
         page: number(answer::PAGE).unwrap_or(0),
         body: text(answer::BODY).unwrap_or_default(),
         headers: text(answer::HEADERS),
@@ -515,6 +518,9 @@ async fn run<'a>(
     transaction.prepare_statements(allowed.prepared);
     let mut statements: Vec<(&str, &[Option<String>])> = vec![(settings.sql.as_str(), &settings.values)];
     statements.extend(allowed.pre_request.as_deref().map(|sql| (sql, &[] as &[Option<String>])));
+    if let Some(plan) = &statement.count_plan {
+        statements.push((plan.sql.as_str(), &plan.values));
+    }
     statements.push((statement.sql.as_str(), &statement.values));
     if let Some(watch) = &mut watch {
         watch.around(&mut statements);
@@ -524,10 +530,14 @@ async fn run<'a>(
             if let Some(watch) = &mut watch {
                 watch.count(&mut rows);
             }
-            let found = rows
+            let mut found = rows
                 .last()
                 .map(found_of)
                 .ok_or_else(|| ApiError::new(500, "PGRST000", "The statement gave no answer"))?;
+            if statement.count_plan.is_some() {
+                let plan = rows.len().checked_sub(2).and_then(|at| rows[at].rows.first()?.first()?.as_deref());
+                found.planned = plan.and_then(build::planned_rows);
+            }
             Ok((found, if read_only { None } else { Some(Open { transaction, watch }) }))
         }
         Err(Failed::Statement(_, error)) => {
@@ -568,6 +578,20 @@ fn read_status(offset: u64, page: i64, total: Option<i64>) -> u16 {
         206
     } else {
         200
+    }
+}
+
+/// `Range: 0-9` of a read : the rows of the root, as `offset` and `limit` say them.
+fn take_range(asked: &Asked, query: &mut Query) {
+    if let Some(range) = asked.header("range").filter(|_| matches!(asked.method.as_str(), "GET" | "HEAD"))
+        && let Some((from, to)) = range.trim().split_once('-')
+    {
+        let from = from.trim().parse::<u64>().unwrap_or(0);
+        let level = query.level_mut(&[]);
+        level.offset = Some(level.offset.unwrap_or(0).max(from));
+        if let Ok(to) = to.trim().parse::<u64>() {
+            level.limit = Some(level.limit.unwrap_or(u64::MAX).min(to.saturating_sub(from) + 1));
+        }
     }
 }
 
@@ -638,17 +662,7 @@ async fn table(
     let table = cache.table_or_error(schema, name)?;
     let pairs = parse::pairs(&asked.query);
     let mut query: Query = parse::query_of(&pairs)?;
-    // `Range: 0-9` : the rows of the root, as `offset` and `limit` say them.
-    if let Some(range) = asked.header("range").filter(|_| matches!(asked.method.as_str(), "GET" | "HEAD"))
-        && let Some((from, to)) = range.trim().split_once('-')
-    {
-        let from = from.trim().parse::<u64>().unwrap_or(0);
-        let level = query.level_mut(&[]);
-        level.offset = Some(level.offset.unwrap_or(0).max(from));
-        if let Ok(to) = to.trim().parse::<u64>() {
-            level.limit = Some(level.limit.unwrap_or(u64::MAX).min(to.saturating_sub(from) + 1));
-        }
-    }
+    take_range(asked, &mut query);
     let claims = caller.claims_text();
     let headers_json = asked.headers_json();
     let path = search_path(context, schema);
@@ -658,15 +672,12 @@ async fn table(
     let allowed = Allowed::of(context, cache);
     match asked.method.as_str() {
         "GET" | "HEAD" => {
-            let shape = Shape {
-                media,
-                count: prefer.count.is_some(),
-                max_rows: allowed.max_rows,
-                aggregates: allowed.aggregates,
-            };
+            let shape =
+                Shape { media, count: prefer.count, max_rows: allowed.max_rows, aggregates: allowed.aggregates };
             let statement = build::read(cache, schema, table, &query, shape)?;
-            let (found, _) =
+            let (mut found, _) =
                 run(context, &settings, &allowed, &statement, Access::Read, caller.authenticated()).await?;
+            found.total = build::total(prefer.count, allowed.max_rows, found.total, found.planned);
             let offset = query.level(&[]).and_then(|level| level.offset).unwrap_or(0);
             if media == Media::Object && found.page != 1 {
                 return Err(ApiError::singular(found.page));
@@ -803,7 +814,7 @@ async fn function(
     prefer: &am_supabase::rest::Prefer,
 ) -> Result<Reply, ApiError> {
     let pairs = parse::pairs(&asked.query);
-    let (read_only, arguments_text, given, query) = match asked.method.as_str() {
+    let (read_only, arguments_text, given, mut query) = match asked.method.as_str() {
         "GET" | "HEAD" => {
             // The parameters which are no filter are the arguments ; which ones the function takes decides it. A value
             // which is no filter is an argument whatever its name, as PostgREST reads it (`PGRST202` when no function
@@ -814,12 +825,13 @@ async fn function(
                 .collect();
             let candidates = parse::arguments_by_get(&pairs, &known);
             let query = parse::query_for_function(&pairs, &candidates)?;
-            let mut object = serde_json::Map::new();
-            for (argument, value) in &query.arguments {
-                object.insert(argument.clone(), serde_json::Value::String(value.clone()));
+            let mut given: Vec<String> = Vec::new();
+            for (argument, _) in &query.arguments {
+                if !given.contains(argument) {
+                    given.push(argument.clone());
+                }
             }
-            let given: Vec<String> = query.arguments.iter().map(|(argument, _)| argument.clone()).collect();
-            (true, serde_json::Value::Object(object).to_string(), given, query)
+            (true, "{}".to_owned(), given, query)
         }
         "POST" => {
             let text = String::from_utf8_lossy(&asked.body).into_owned();
@@ -834,14 +846,14 @@ async fn function(
         }
         other => return Err(ApiError::new(405, "PGRST101", format!("Cannot use the {other} method on RPC"))),
     };
+    take_range(asked, &mut query);
     let found_function = if read_only {
         build::function_by_get(cache, schema, name, &given)?
     } else {
         build::function(cache, schema, name, &given)?
     };
     let allowed = Allowed::of(context, cache);
-    let shape =
-        Shape { media, count: prefer.count.is_some(), max_rows: allowed.max_rows, aggregates: allowed.aggregates };
+    let shape = Shape { media, count: prefer.count, max_rows: allowed.max_rows, aggregates: allowed.aggregates };
     let statement = build::call(cache, schema, found_function, &arguments_text, &given, &query, shape)?;
     let claims = caller.claims_text();
     let headers_json = asked.headers_json();

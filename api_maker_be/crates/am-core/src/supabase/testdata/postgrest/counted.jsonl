@@ -1,0 +1,108 @@
+{"method":"GET","path":"/numbers?select=n&limit=2&order=n","headers":{"prefer":"count=exact"},"status":206,"range":"0-1/2500","answer":"[{\"n\":1}, \n {\"n\":2}]"}
+{"method":"GET","path":"/numbers?select=n&n=lte.500&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/500","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&n=lte.1000&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/1000","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&n=lte.1001&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/1001","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&kind=eq.ten&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/250","answer":"[{\"n\":10}]"}
+{"method":"GET","path":"/numbers?select=n&kind=eq.other&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/2250","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&note=eq.note 7","headers":{"prefer":"count=exact"},"status":200,"range":"0-0/1","answer":"[{\"n\":7}]"}
+{"method":"GET","path":"/numbers?select=n&n=lt.0","headers":{"prefer":"count=exact"},"status":200,"range":"*/0","answer":"[]"}
+{"method":"GET","path":"/numbers?select=n&offset=2499&order=n","headers":{"prefer":"count=exact"},"status":206,"range":"2499-2499/2500","answer":"[{\"n\":2500}]"}
+{"method":"GET","path":"/numbers?select=n&offset=2600","headers":{"prefer":"count=exact"},"status":416,"range":"*/2500","answer":"{\"code\":\"PGRST103\",\"details\":\"An offset of 2600 was requested, but there are only 2500 rows.\",\"hint\":null,\"message\":\"Requested range not satisfiable\"}"}
+{"method":"GET","path":"/numbers?select=n&n=lte.500&offset=600","headers":{"prefer":"count=exact"},"status":416,"range":"*/500","answer":"{\"code\":\"PGRST103\",\"details\":\"An offset of 600 was requested, but there are only 500 rows.\",\"hint\":null,\"message\":\"Requested range not satisfiable\"}"}
+{"method":"GET","path":"/numbers?select=n&limit=0","headers":{"prefer":"count=exact"},"status":206,"range":"*/2500","answer":"[]"}
+{"method":"GET","path":"/numbers?select=n,few!inner(id)&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/40","answer":"[{\"n\":1,\"few\":[{\"id\": 1}]}]"}
+{"method":"GET","path":"/few?select=id&order=id&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/40","answer":"[{\"id\":1}]"}
+{"method":"GET","path":"/few?select=id,numbers!inner(n)&numbers.n=lte.2&order=id","headers":{"prefer":"count=exact"},"status":200,"range":"0-1/2","answer":"[{\"id\":1,\"numbers\":{\"n\": 1}}, \n {\"id\":2,\"numbers\":{\"n\": 2}}]"}
+{"method":"GET","path":"/grown?order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/2000","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/grown?n=lte.1100&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/1100","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/grown?n=lte.900&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/900","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/grown?n=gt.1900&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/100","answer":"[{\"n\":1901}]"}
+{"method":"GET","path":"/rpc/above?low=100&select=n&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/2400","answer":"[{\"n\":101}]"}
+{"method":"GET","path":"/rpc/above?low=2000&select=n&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/500","answer":"[{\"n\":2001}]"}
+{"method":"GET","path":"/rpc/above?low=100&select=n&n=lte.600&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/500","answer":"[{\"n\":101}]"}
+{"method":"GET","path":"/rpc/one_to?most=1500&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/1500","answer":"[1]"}
+{"method":"GET","path":"/rpc/found?low=100&select=n&order=n&limit=1","headers":{"prefer":"count=exact"},"status":206,"range":"0-0/2400","answer":"[{\"n\":101}]"}
+{"method":"HEAD","path":"/numbers?select=n","headers":{"prefer":"count=exact"},"status":206,"range":"0-999/2500","answer":""}
+{"method":"GET","path":"/numbers?select=n&n=eq.7","headers":{"prefer":"count=exact","accept":"application/vnd.pgrst.object+json"},"status":200,"range":"0-0/1","answer":"{\"n\":7}"}
+{"method":"GET","path":"/numbers?select=n&order=n","headers":{"prefer":"count=exact","range":"0-1"},"status":206,"range":"0-1/2500","answer":"[{\"n\":1}, \n {\"n\":2}]"}
+{"method":"POST","path":"/rpc/above?select=n&order=n&limit=1","headers":{"content-type":"application/json","prefer":"count=exact"},"body":"{\"low\":100}","status":206,"range":"0-0/2400","answer":"[{\"n\":101}]"}
+{"method":"GET","path":"/numbers?select=n&limit=2&order=n","headers":{"prefer":"count=planned"},"status":206,"range":"0-1/2500","answer":"[{\"n\":1}, \n {\"n\":2}]"}
+{"method":"GET","path":"/numbers?select=n&n=lte.500&order=n&limit=1","headers":{"prefer":"count=planned"},"status":206,"range":"0-0/500","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&n=lte.1000&order=n&limit=1","headers":{"prefer":"count=planned"},"status":206,"range":"0-0/1000","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&n=lte.1001&order=n&limit=1","headers":{"prefer":"count=planned"},"status":206,"range":"0-0/1001","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&kind=eq.ten&order=n&limit=1","headers":{"prefer":"count=planned"},"status":206,"range":"0-0/250","answer":"[{\"n\":10}]"}
+{"method":"GET","path":"/numbers?select=n&kind=eq.other&order=n&limit=1","headers":{"prefer":"count=planned"},"status":206,"range":"0-0/2250","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&note=eq.note 7","headers":{"prefer":"count=planned"},"status":200,"range":"0-0/1","answer":"[{\"n\":7}]"}
+{"method":"GET","path":"/numbers?select=n&n=lt.0","headers":{"prefer":"count=planned"},"status":206,"range":"*/1","answer":"[]"}
+{"method":"GET","path":"/numbers?select=n&offset=2499&order=n","headers":{"prefer":"count=planned"},"status":206,"range":"2499-2499/2500","answer":"[{\"n\":2500}]"}
+{"method":"GET","path":"/numbers?select=n&offset=2600","headers":{"prefer":"count=planned"},"status":416,"range":"*/2500","answer":"{\"code\":\"PGRST103\",\"details\":\"An offset of 2600 was requested, but there are only 2500 rows.\",\"hint\":null,\"message\":\"Requested range not satisfiable\"}"}
+{"method":"GET","path":"/numbers?select=n&n=lte.500&offset=600","headers":{"prefer":"count=planned"},"status":416,"range":"*/500","answer":"{\"code\":\"PGRST103\",\"details\":\"An offset of 600 was requested, but there are only 500 rows.\",\"hint\":null,\"message\":\"Requested range not satisfiable\"}"}
+{"method":"GET","path":"/numbers?select=n&limit=0","headers":{"prefer":"count=planned"},"status":206,"range":"*/2500","answer":"[]"}
+{"method":"GET","path":"/numbers?select=n,few!inner(id)&order=n&limit=1","headers":{"prefer":"count=planned"},"status":206,"range":"0-0/40","answer":"[{\"n\":1,\"few\":[{\"id\": 1}]}]"}
+{"method":"GET","path":"/few?select=id&order=id&limit=1","headers":{"prefer":"count=planned"},"status":206,"range":"0-0/40","answer":"[{\"id\":1}]"}
+{"method":"GET","path":"/few?select=id,numbers!inner(n)&numbers.n=lte.2&order=id","headers":{"prefer":"count=planned"},"status":200,"range":"0-1/1","answer":"[{\"id\":1,\"numbers\":{\"n\": 1}}, \n {\"id\":2,\"numbers\":{\"n\": 2}}]"}
+{"method":"GET","path":"/grown?order=n&limit=1","headers":{"prefer":"count=planned"},"status":206,"range":"0-0/1800","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/grown?n=lte.1100&order=n&limit=1","headers":{"prefer":"count=planned"},"status":206,"range":"0-0/1650","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/grown?n=lte.900&order=n&limit=1","headers":{"prefer":"count=planned"},"status":206,"range":"0-0/1350","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/grown?n=gt.1900&order=n&limit=1","headers":{"prefer":"count=planned"},"status":206,"range":"0-0/2","answer":"[{\"n\":1901}]"}
+{"method":"GET","path":"/rpc/above?low=100&select=n&order=n&limit=1","headers":{"prefer":"count=planned"},"status":200,"range":"0-0/*","answer":"[{\"n\":101}]"}
+{"method":"GET","path":"/rpc/above?low=2000&select=n&order=n&limit=1","headers":{"prefer":"count=planned"},"status":200,"range":"0-0/*","answer":"[{\"n\":2001}]"}
+{"method":"GET","path":"/rpc/above?low=100&select=n&n=lte.600&order=n&limit=1","headers":{"prefer":"count=planned"},"status":200,"range":"0-0/*","answer":"[{\"n\":101}]"}
+{"method":"GET","path":"/rpc/one_to?most=1500&limit=1","headers":{"prefer":"count=planned"},"status":200,"range":"0-0/*","answer":"[1]"}
+{"method":"GET","path":"/rpc/found?low=100&select=n&order=n&limit=1","headers":{"prefer":"count=planned"},"status":200,"range":"0-0/*","answer":"[{\"n\":101}]"}
+{"method":"HEAD","path":"/numbers?select=n","headers":{"prefer":"count=planned"},"status":206,"range":"0-999/2500","answer":""}
+{"method":"GET","path":"/numbers?select=n&n=eq.7","headers":{"prefer":"count=planned","accept":"application/vnd.pgrst.object+json"},"status":200,"range":"0-0/1","answer":"{\"n\":7}"}
+{"method":"GET","path":"/numbers?select=n&order=n","headers":{"prefer":"count=planned","range":"0-1"},"status":206,"range":"0-1/2500","answer":"[{\"n\":1}, \n {\"n\":2}]"}
+{"method":"POST","path":"/rpc/above?select=n&order=n&limit=1","headers":{"content-type":"application/json","prefer":"count=planned"},"body":"{\"low\":100}","status":200,"range":"0-0/*","answer":"[{\"n\":101}]"}
+{"method":"GET","path":"/numbers?select=n&limit=2&order=n","headers":{"prefer":"count=estimated"},"status":206,"range":"0-1/2500","answer":"[{\"n\":1}, \n {\"n\":2}]"}
+{"method":"GET","path":"/numbers?select=n&n=lte.500&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/500","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&n=lte.1000&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/1000","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&n=lte.1001&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/1001","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&kind=eq.ten&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/250","answer":"[{\"n\":10}]"}
+{"method":"GET","path":"/numbers?select=n&kind=eq.other&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/2250","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/numbers?select=n&note=eq.note 7","headers":{"prefer":"count=estimated"},"status":200,"range":"0-0/1","answer":"[{\"n\":7}]"}
+{"method":"GET","path":"/numbers?select=n&n=lt.0","headers":{"prefer":"count=estimated"},"status":200,"range":"*/0","answer":"[]"}
+{"method":"GET","path":"/numbers?select=n&offset=2499&order=n","headers":{"prefer":"count=estimated"},"status":206,"range":"2499-2499/2500","answer":"[{\"n\":2500}]"}
+{"method":"GET","path":"/numbers?select=n&offset=2600","headers":{"prefer":"count=estimated"},"status":416,"range":"*/2500","answer":"{\"code\":\"PGRST103\",\"details\":\"An offset of 2600 was requested, but there are only 2500 rows.\",\"hint\":null,\"message\":\"Requested range not satisfiable\"}"}
+{"method":"GET","path":"/numbers?select=n&n=lte.500&offset=600","headers":{"prefer":"count=estimated"},"status":416,"range":"*/500","answer":"{\"code\":\"PGRST103\",\"details\":\"An offset of 600 was requested, but there are only 500 rows.\",\"hint\":null,\"message\":\"Requested range not satisfiable\"}"}
+{"method":"GET","path":"/numbers?select=n&limit=0","headers":{"prefer":"count=estimated"},"status":206,"range":"*/2500","answer":"[]"}
+{"method":"GET","path":"/numbers?select=n,few!inner(id)&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/40","answer":"[{\"n\":1,\"few\":[{\"id\": 1}]}]"}
+{"method":"GET","path":"/few?select=id&order=id&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/40","answer":"[{\"id\":1}]"}
+{"method":"GET","path":"/few?select=id,numbers!inner(n)&numbers.n=lte.2&order=id","headers":{"prefer":"count=estimated"},"status":200,"range":"0-1/2","answer":"[{\"id\":1,\"numbers\":{\"n\": 1}}, \n {\"id\":2,\"numbers\":{\"n\": 2}}]"}
+{"method":"GET","path":"/grown?order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/1800","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/grown?n=lte.1100&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/1650","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/grown?n=lte.900&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/900","answer":"[{\"n\":1}]"}
+{"method":"GET","path":"/grown?n=gt.1900&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/100","answer":"[{\"n\":1901}]"}
+{"method":"GET","path":"/rpc/above?low=100&select=n&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/2400","answer":"[{\"n\":101}]"}
+{"method":"GET","path":"/rpc/above?low=2000&select=n&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/500","answer":"[{\"n\":2001}]"}
+{"method":"GET","path":"/rpc/above?low=100&select=n&n=lte.600&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/500","answer":"[{\"n\":101}]"}
+{"method":"GET","path":"/rpc/one_to?most=1500&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/1500","answer":"[1]"}
+{"method":"GET","path":"/rpc/found?low=100&select=n&order=n&limit=1","headers":{"prefer":"count=estimated"},"status":206,"range":"0-0/2400","answer":"[{\"n\":101}]"}
+{"method":"HEAD","path":"/numbers?select=n","headers":{"prefer":"count=estimated"},"status":206,"range":"0-999/2500","answer":""}
+{"method":"GET","path":"/numbers?select=n&n=eq.7","headers":{"prefer":"count=estimated","accept":"application/vnd.pgrst.object+json"},"status":200,"range":"0-0/1","answer":"{\"n\":7}"}
+{"method":"GET","path":"/numbers?select=n&order=n","headers":{"prefer":"count=estimated","range":"0-1"},"status":206,"range":"0-1/2500","answer":"[{\"n\":1}, \n {\"n\":2}]"}
+{"method":"POST","path":"/rpc/above?select=n&order=n&limit=1","headers":{"content-type":"application/json","prefer":"count=estimated"},"body":"{\"low\":100}","status":206,"range":"0-0/2400","answer":"[{\"n\":101}]"}
+{"method":"POST","path":"/few?select=id","headers":{"content-type":"application/json","prefer":"count=exact,return=representation"},"body":"[{\"id\":900,\"n\":1}]","status":201,"range":"*/1","answer":"[{\"id\":900}]"}
+{"method":"PATCH","path":"/few?id=lte.3&select=id","headers":{"content-type":"application/json","prefer":"count=exact"},"body":"{\"n\":2}","status":204,"range":"0-2/3","answer":""}
+{"method":"DELETE","path":"/few?id=eq.900","headers":{"prefer":"count=exact"},"status":204,"range":"*/1","answer":""}
+{"method":"POST","path":"/few?select=id","headers":{"content-type":"application/json","prefer":"count=planned,return=representation"},"body":"[{\"id\":901,\"n\":1}]","status":201,"range":"*/*","answer":"[{\"id\":901}]"}
+{"method":"PATCH","path":"/few?id=lte.3&select=id","headers":{"content-type":"application/json","prefer":"count=planned"},"body":"{\"n\":2}","status":204,"range":"0-2/*","answer":""}
+{"method":"DELETE","path":"/few?id=eq.901","headers":{"prefer":"count=planned"},"status":204,"range":"*/*","answer":""}
+{"method":"POST","path":"/few?select=id","headers":{"content-type":"application/json","prefer":"count=estimated,return=representation"},"body":"[{\"id\":902,\"n\":1}]","status":201,"range":"*/1","answer":"[{\"id\":902}]"}
+{"method":"PATCH","path":"/few?id=lte.3&select=id","headers":{"content-type":"application/json","prefer":"count=estimated"},"body":"{\"n\":2}","status":204,"range":"0-2/3","answer":""}
+{"method":"DELETE","path":"/few?id=eq.902","headers":{"prefer":"count=estimated"},"status":204,"range":"*/1","answer":""}
+{"method":"GET","path":"/rpc/one_to?most=1500&limit=3&offset=2","headers":{},"status":200,"range":"2-4/*","answer":"[3, 4, 5]"}
+{"method":"GET","path":"/rpc/one_to?most=1500&limit=3&offset=2","headers":{"prefer":"count=exact"},"status":206,"range":"2-4/1500","answer":"[3, 4, 5]"}
+{"method":"GET","path":"/rpc/one_to?most=5","headers":{},"status":200,"range":"0-4/*","answer":"[1, 2, 3, 4, 5]"}
+{"method":"GET","path":"/rpc/one_to?most=5","headers":{"range":"1-2"},"status":200,"range":"1-2/*","answer":"[2, 3]"}
+{"method":"GET","path":"/rpc/one_to?most=5","headers":{"prefer":"count=exact","range":"1-2"},"status":206,"range":"1-2/5","answer":"[2, 3]"}
+{"method":"POST","path":"/rpc/one_to?limit=2","headers":{"content-type":"application/json"},"body":"{\"most\":1500}","status":200,"range":"0-1/*","answer":"[1, 2]"}
+{"method":"POST","path":"/rpc/one_to?limit=2&offset=1","headers":{"content-type":"application/json","prefer":"count=exact"},"body":"{\"most\":1500}","status":206,"range":"1-2/1500","answer":"[2, 3]"}
+{"method":"HEAD","path":"/rpc/one_to?most=1500","headers":{"prefer":"count=exact"},"status":206,"range":"0-999/1500","answer":""}
+{"method":"GET","path":"/rpc/one_to?most=5&offset=9","headers":{},"status":200,"range":"*/*","answer":"[]"}
+{"method":"GET","path":"/rpc/one_to?most=5&offset=9","headers":{"prefer":"count=exact"},"status":416,"range":"*/5","answer":"{\"code\":\"PGRST103\",\"details\":\"An offset of 9 was requested, but there are only 5 rows.\",\"hint\":null,\"message\":\"Requested range not satisfiable\"}"}
+{"method":"GET","path":"/rpc/one_to?most=5&limit=0","headers":{},"status":200,"range":"*/*","answer":"[]"}
+{"method":"GET","path":"/rpc/one_to?most=1&limit=1","headers":{"accept":"application/vnd.pgrst.object+json"},"status":200,"range":"0-0/*","answer":"{\"pgrst_scalar\":1}"}
+{"method":"GET","path":"/rpc/one_to?most=5&limit=1","headers":{"accept":"application/vnd.pgrst.object+json"},"status":200,"range":"0-0/*","answer":"{\"pgrst_scalar\":1}"}
+{"method":"GET","path":"/rpc/one_to?most=3&limit=2","headers":{"accept":"text/csv"},"status":200,"range":"0-1/*","answer":"pgrst_scalar\n1\n2"}
+{"method":"HEAD","path":"/rpc/one_to?most=1500","headers":{},"status":200,"range":"0-999/*","answer":""}

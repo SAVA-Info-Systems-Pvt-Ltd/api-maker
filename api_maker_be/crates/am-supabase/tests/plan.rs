@@ -5,11 +5,11 @@
 
 #![allow(clippy::expect_used, reason = "a test : the catalog is its own data")]
 
-use am_supabase::rest::Media;
 use am_supabase::rest::build::{self, Session, Shape, Statement, Write, WriteAsked};
 use am_supabase::rest::error::ApiError;
 use am_supabase::rest::parse;
 use am_supabase::rest::schema::SchemaCache;
+use am_supabase::rest::{Count, Media};
 
 const CATALOG: &str = include_str!("data/shop_catalog.json");
 
@@ -17,7 +17,7 @@ fn cache() -> SchemaCache {
     SchemaCache::from_catalog(CATALOG, &["shop".to_owned()]).expect("the catalog")
 }
 
-const SHAPE: Shape = Shape { media: Media::Json, count: false, max_rows: None, aggregates: true };
+const SHAPE: Shape = Shape { media: Media::Json, count: None, max_rows: None, aggregates: true };
 
 fn read_with(table: &str, query: &str, shape: Shape) -> Result<Statement, ApiError> {
     let cache = cache();
@@ -144,7 +144,7 @@ fn an_embedded_table_may_be_a_filter_only() {
     let counted = read_with(
         "projects",
         "select=name,tasks(title)&tasks=is.null&tasks.done=is.true",
-        Shape { count: true, ..SHAPE },
+        Shape { count: Some(Count::Exact), ..SHAPE },
     )
     .expect("built");
     assert!(
@@ -161,6 +161,54 @@ fn an_embedded_table_may_be_a_filter_only() {
         empty.starts_with("SELECT \"shop\".\"tasks\".\"title\" FROM \"shop\".\"tasks\" INNER JOIN LATERAL"),
         "{empty}"
     );
+}
+
+#[test]
+fn a_planned_or_an_estimated_count_asks_the_planner() {
+    let query = "select=meta->>tier,tasks!inner(title)&name=eq.Rocket&tasks.done=is.true&limit=5";
+    let shape = |count| Shape { count, max_rows: Some(1000), ..SHAPE };
+    let read = |count| read_with("projects", query, shape(count)).expect("built");
+    let counted = "SELECT 1 FROM \"shop\".\"projects\" WHERE \"shop\".\"projects\".\"name\" = $PLACE AND EXISTS ( SELECT 1 \
+                   FROM \"shop\".\"tasks\" AS \"tasks_1\" WHERE \"tasks_1\".\"project_id\" = \"shop\".\"projects\".\"id\" \
+                   AND \"tasks_1\".\"done\" IS TRUE )";
+    let total =
+        |sql: &str| sql.split(" AS total_result_set").next().unwrap().rsplit(" ) SELECT ").next().unwrap().to_owned();
+    let whole = |limit: &str| {
+        format!("(SELECT pg_catalog.count(*) FROM ( {}{limit} ) _postgrest_count)", counted.replace("$PLACE", "$2"))
+    };
+    let none = read(None);
+    assert_eq!((total(&none.sql).as_str(), none.count_plan), ("null::bigint", None));
+    let exact = read(Some(Count::Exact));
+    assert_eq!((total(&exact.sql), exact.count_plan), (whole(""), None));
+    // An estimate counts one row more than a page may have, and what the planner thinks goes with it.
+    let estimated = read(Some(Count::Estimated));
+    assert_eq!(total(&estimated.sql), whole(" LIMIT 1001"));
+    let planned = read(Some(Count::Planned));
+    assert_eq!(total(&planned.sql), "null::bigint");
+    for statement in [estimated, planned] {
+        let plan = statement.count_plan.expect("the plan");
+        assert_eq!(plan.sql, format!("EXPLAIN (FORMAT JSON) {}", counted.replace("$PLACE", "$1")));
+        assert_eq!(plan.values, [Some("Rocket".to_owned())]);
+    }
+    // Without a limit of the rows of a page, every row is counted.
+    let unlimited = read_with("projects", query, Shape { count: Some(Count::Estimated), ..SHAPE }).expect("built");
+    assert_eq!(total(&unlimited.sql), whole(""));
+}
+
+#[test]
+fn the_total_of_a_read_is_the_count_or_what_the_planner_says() {
+    let plan = r#"[{"Plan": {"Node Type": "Seq Scan", "Plan Rows": 2036, "Plan Width": 4}}]"#;
+    assert_eq!(build::planned_rows(plan), Some(2036));
+    assert_eq!(build::planned_rows("[]"), None);
+    let total = |count, most, counted, planned| build::total(count, most, counted, planned);
+    assert_eq!(total(None, Some(1000), None, None), None);
+    assert_eq!(total(Some(Count::Exact), Some(1000), Some(5000), None), Some(5000));
+    assert_eq!(total(Some(Count::Planned), Some(1000), None, Some(7)), Some(7));
+    // Exact as far as a page may go, then the larger of the two.
+    assert_eq!(total(Some(Count::Estimated), Some(1000), Some(1000), Some(1500)), Some(1000));
+    assert_eq!(total(Some(Count::Estimated), Some(1000), Some(1001), Some(2036)), Some(2036));
+    assert_eq!(total(Some(Count::Estimated), Some(1000), Some(1001), Some(12)), Some(1001));
+    assert_eq!(total(Some(Count::Estimated), None, Some(5), Some(9)), Some(9));
 }
 
 #[test]

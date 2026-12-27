@@ -17,8 +17,8 @@ use super::error::ApiError;
 use super::plan::{Planner, Source, has_aggregates, range_sql};
 use super::schema::{Column, Function, Generated, Returns, SchemaCache, Table};
 use super::{
-    Condition, Field, Join, JsonStep, Logic, Media, Nulls, Operator, OrderTerm, Prefer, Quantifier, Query, Resolution,
-    Return, SelectItem, TextSearch, Value,
+    Condition, Count, Field, Join, JsonStep, Logic, Media, Nulls, Operator, OrderTerm, Prefer, Quantifier, Query,
+    Resolution, Return, SelectItem, TextSearch, Value,
 };
 use crate::ident::{array_literal, literal, qualified, quote};
 
@@ -33,6 +33,9 @@ pub struct Statement {
     /// The embedded tables a filter, an order or a range names by their names while the `select` gives them aliases :
     /// (name, alias). PostgREST warns of them ([`super::location::renamed_warning`]).
     pub renamed: Vec<(String, String)>,
+    /// Of a read which asks for the planner's count : the statement whose answer says it ([`planned_rows`]), sent before this
+    /// one.
+    pub count_plan: Option<Box<Self>>,
 }
 
 impl Statement {
@@ -57,7 +60,8 @@ impl Statement {
 
 /// The columns of the row every statement gives, in order.
 pub mod answer {
-    /// The total of rows a count found (`Prefer: count=exact`), else null.
+    /// The total of rows a count found (`Prefer: count=exact` ; `count=estimated` : one more than a page may have at most),
+    /// else null.
     pub const TOTAL: usize = 0;
     /// The rows of the page.
     pub const PAGE: usize = 1;
@@ -130,8 +134,8 @@ pub fn settings(session: &Session<'_>) -> Statement {
 pub struct Shape {
     /// The kind of body.
     pub media: Media,
-    /// Whether the total is counted.
-    pub count: bool,
+    /// The total which is asked for (`Prefer: count=`).
+    pub count: Option<Count>,
     /// The most rows of a page (`max_rows`), when there is a limit.
     pub max_rows: Option<u64>,
     /// Aggregate functions are allowed in the `select` (`pgrst.db_aggregates_enabled`).
@@ -291,6 +295,34 @@ fn finish(sql: &mut String, total: &str, body: &str, inserted: &str, source: &st
     );
 }
 
+/// Whether a function or a write counts its rows : `count=planned` is for reads alone, whose plan says a number.
+fn is_counted(count: Option<Count>) -> bool {
+    matches!(count, Some(Count::Exact | Count::Estimated))
+}
+
+/// The number of rows a plan says, from the answer of [`Statement::count_plan`] (`EXPLAIN (FORMAT JSON)`).
+#[must_use]
+pub fn planned_rows(plan: &str) -> Option<i64> {
+    serde_json::from_str::<serde_json::Value>(plan).ok()?.pointer("/0/Plan/Plan Rows")?.as_i64()
+}
+
+/// The total a read answers. `counted` : the count of its statement ; `planned` : what the planner thinks ; `most` : the most
+/// rows of a page. `count=estimated` counts no further than one row more than a page may have : from there on the planner says how
+/// many there are, or the count where the planner thinks of fewer.
+#[must_use]
+pub fn total(count: Option<Count>, most: Option<u64>, counted: Option<i64>, planned: Option<i64>) -> Option<i64> {
+    match count? {
+        Count::Exact => counted,
+        Count::Planned => planned,
+        Count::Estimated => {
+            let is_whole = counted
+                .zip(most)
+                .is_some_and(|(counted, most)| u64::try_from(counted).is_ok_and(|counted| counted <= most));
+            if is_whole { counted } else { counted.max(planned) }
+        }
+    }
+}
+
 /// The statement of a read of a table or view (`GET`, `HEAD`).
 ///
 /// # Errors
@@ -307,9 +339,12 @@ pub fn read(
     let mut planner = Planner::new(cache, schema, query, shape.aggregates)?;
     let root = planner.root(table, Source::of_table(table), &query.select, false)?;
     let source = planner.render(&root, shape.max_rows);
-    let total = if shape.count {
+    let total = if is_counted(shape.count) {
+        // An estimate counts one row more than a page may have : then there are more, and the planner says how many.
+        let most = shape.max_rows.filter(|_| shape.count == Some(Count::Estimated));
+        let most = most.map(|most| format!(" LIMIT {}", most.saturating_add(1))).unwrap_or_default();
         let counted = planner.count(&root);
-        format!("(SELECT pg_catalog.count(*) FROM ( {counted} ) _postgrest_count)")
+        format!("(SELECT pg_catalog.count(*) FROM ( {counted}{most} ) _postgrest_count)")
     } else {
         "null::bigint".to_owned()
     };
@@ -317,6 +352,14 @@ pub fn read(
     finish(&mut sql, &total, body_sql(shape.media), "null::bigint", "SELECT * FROM pgrst_source", None);
     let mut statement = planner.statement;
     statement.sql = sql;
+    if matches!(shape.count, Some(Count::Planned | Count::Estimated)) {
+        // (With values of its own : the ones of the select are none of it.)
+        let mut planner = Planner::new(cache, schema, query, shape.aggregates)?;
+        let root = planner.root(table, Source::of_table(table), &query.select, false)?;
+        let counted = planner.count(&root);
+        let plan = Statement { sql: format!("EXPLAIN (FORMAT JSON) {counted}"), ..planner.statement };
+        statement.count_plan = Some(Box::new(plan));
+    }
     Ok(statement)
 }
 
@@ -587,7 +630,7 @@ pub fn write(
     let inserted =
         if counts { "nullif(pg_catalog.current_setting('pgrst.inserted', true), '')::int" } else { "null::bigint" };
     let total =
-        if asked.prefer.count.is_some() { "(SELECT pg_catalog.count(*) FROM pgrst_source)" } else { "null::bigint" };
+        if is_counted(asked.prefer.count) { "(SELECT pg_catalog.count(*) FROM pgrst_source)" } else { "null::bigint" };
     let mut sql = format!("WITH pgrst_source AS ( {mutation} )");
     if represented {
         // The rows written, read as a read of the table reads them : the select, its embedded tables, the order. The
@@ -654,7 +697,7 @@ fn resolve<'a>(
         let all_required_given = function
             .arguments
             .iter()
-            .filter(|argument| !argument.has_default && !argument.variadic)
+            .filter(|argument| !argument.has_default)
             .all(|argument| given.contains(&argument.name));
         (all_given_known && all_required_given)
             || (posted && json_argument(function) && function.arguments[0].name.is_empty())
@@ -705,8 +748,8 @@ fn resolve<'a>(
 /// The column which numbers the rows of a function.
 const ROW_NUMBER: &str = "pgrst_row_number";
 
-/// The statement of a call of a function (`/rpc/<name>`). `arguments` : the JSON object of its arguments (the body of
-/// a `POST`, the parameters of a `GET`), or, for a function of one unnamed `json` argument, the whole body.
+/// The statement of a call of a function (`/rpc/<name>`). `arguments_text` : the JSON object of its arguments (the body of a
+/// `POST`), or, for a function of one unnamed `json` argument, the whole body. The ones of a `GET` are the ones of its query.
 ///
 /// # Errors
 ///
@@ -733,6 +776,25 @@ pub fn call(
     let (args_cte, call_arguments) = if whole_body {
         let payload = planner.statement.value(arguments_text.to_owned());
         (String::new(), format!("{payload}::{}", cache.formatted(function.arguments[0].type_oid)))
+    } else if !query.arguments.is_empty() {
+        // A `GET` gives each argument as a text, which its type reads : a JSON one is that JSON, and the planner knows what
+        // the function is asked for. The last one of a variadic function is a list of all which came under its name, of any
+        // other the last one counts.
+        let mut passed = Vec::new();
+        for argument in &function.arguments {
+            let said =
+                || query.arguments.iter().filter(|(name, _)| *name == argument.name).map(|(_, value)| value.as_str());
+            let Some(last) = said().next_back() else { continue };
+            let value = if argument.variadic { array_literal(said().map(Some)) } else { last.to_owned() };
+            let place = planner.statement.value(value);
+            let variadic = if argument.variadic { "VARIADIC " } else { "" };
+            passed.push(format!(
+                "{variadic}{} := {place}::{}",
+                quote(&argument.name),
+                cache.formatted(argument.type_oid)
+            ));
+        }
+        (String::new(), passed.join(", "))
     } else {
         let passed: Vec<&super::schema::Argument> =
             function.arguments.iter().filter(|argument| given.contains(&argument.name)).collect();
@@ -772,7 +834,8 @@ pub fn call(
         && level.order.is_empty();
     let inner =
         query.select.iter().any(|item| matches!(item, SelectItem::Embed(embed) if embed.join == Some(Join::Inner)));
-    let ranged = numbered && !shape.count && level.filters.is_empty() && !inner;
+    let counts = is_counted(shape.count);
+    let ranged = numbered && !counts && level.filters.is_empty() && !inner;
     let (rows_sql, scalar) = match &function.returns {
         Returns::Rows { .. } | Returns::Columns { .. } => {
             let mut rows = format!("SELECT {alias}.* FROM {from_args}{callee}({call_arguments}) {alias}");
@@ -806,13 +869,15 @@ pub fn call(
     // read twice (a count), nor for a function which may write, which it runs once.
     let mut sql = format!("WITH {args_cte}pgrst_rows AS ( {rows_sql} ), ");
     if scalar {
-        let body = if set {
-            "coalesce(json_agg(_postgrest_t.pgrst_scalar), '[]')::text"
-        } else {
-            "coalesce((json_agg(_postgrest_t.pgrst_scalar)->0)::text, 'null')"
+        // A set of values has a range as rows have. As one object or as CSV each is a row of one column.
+        let body = match (set, shape.media) {
+            (false, _) => "coalesce((json_agg(_postgrest_t.pgrst_scalar)->0)::text, 'null')",
+            (true, Media::Json) => "coalesce(json_agg(_postgrest_t.pgrst_scalar), '[]')::text",
+            (true, media) => body_sql(media),
         };
-        let _ = write!(sql, "pgrst_source AS ( SELECT pgrst_scalar FROM pgrst_rows )");
-        let total = if shape.count { "(SELECT pg_catalog.count(*) FROM pgrst_rows)" } else { "null::bigint" };
+        let range = if set { range_sql(&level, shape.max_rows) } else { String::new() };
+        let _ = write!(sql, "pgrst_source AS ( SELECT pgrst_scalar FROM pgrst_rows{range} )");
+        let total = if counts { "(SELECT pg_catalog.count(*) FROM pgrst_rows)" } else { "null::bigint" };
         finish(&mut sql, total, body, "null::bigint", "SELECT * FROM pgrst_source", None);
     } else {
         let table = match &function.returns {
@@ -842,7 +907,7 @@ pub fn call(
             root = root.of_every_row();
         }
         let source = planner.render(&root, if ranged { None } else { shape.max_rows });
-        let total = if shape.count {
+        let total = if counts {
             let counted = planner.count(&root);
             format!("(SELECT pg_catalog.count(*) FROM ( {counted} ) _postgrest_count)")
         } else {
@@ -886,7 +951,7 @@ mod tests {
             r#"{"queue_name":"jobs","sleep_seconds":30,"n":1}"#,
             &given,
             &crate::rest::parse::query("select=msg_id,message").expect("read"),
-            Shape { media: Media::Json, count: false, max_rows: None, aggregates: false },
+            Shape { media: Media::Json, count: None, max_rows: None, aggregates: false },
         )
         .expect("built");
         assert!(statement.sql.contains("\"pgmq_public\".\"read\"("), "{}", statement.sql);
@@ -906,7 +971,7 @@ mod tests {
             "{}",
             &given,
             &crate::rest::parse::query("").expect("read"),
-            Shape { media: Media::Json, count: false, max_rows: None, aggregates: false },
+            Shape { media: Media::Json, count: None, max_rows: None, aggregates: false },
         )
         .expect_err("refused");
         assert_eq!(refused.code, "PGRST205", "{:?}", refused.body());
