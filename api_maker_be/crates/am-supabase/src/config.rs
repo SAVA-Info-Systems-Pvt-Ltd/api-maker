@@ -21,6 +21,8 @@ pub const SUPABASE_PANEL_PORT: u16 = 54323;
 pub const MAIL_PORT: u16 = 54324;
 /// The port of the database of a local Supabase.
 pub const SUPABASE_DB_PORT: u16 = 54322;
+/// `[api] max_rows` of the Supabase CLI, where the settings do not say.
+const SUPABASE_MAX_ROWS: u64 = 1000;
 
 /// How the policies of the tables are enforced on `/rest/v1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,7 +173,8 @@ pub struct Project {
     pub schemas: Vec<String>,
     /// The schemas after the request's one in `search_path`.
     pub extra_search_path: Vec<String>,
-    /// The most rows of one answer.
+    /// The most rows of one answer. A project of Supabase which does not say has Supabase's (1,000), one of API Maker's own
+    /// has no limit.
     pub max_rows: Option<u64>,
     /// `[db] url`, when it gives one.
     pub db_url: Option<String>,
@@ -278,7 +281,10 @@ impl Project {
         }
         let extra_search_path =
             list("api.extra_search_path").unwrap_or_else(|| vec!["public".to_owned(), "extensions".to_owned()]);
-        let max_rows = number("api.max_rows").and_then(|most| u64::try_from(most).ok()).filter(|most| *most > 0);
+        let max_rows = match number("api.max_rows") {
+            Some(most) => u64::try_from(most).ok().filter(|most| *most > 0),
+            None => from_supabase.then_some(SUPABASE_MAX_ROWS),
+        };
 
         let db_url = text("db.url");
         let db_docker = match get(&merged, "db.docker") {
@@ -960,6 +966,7 @@ env = ["STRIPE_*", "OPENAI_API_KEY"]
         assert_eq!((project.port, project.panel_port), (API_PORT, PANEL_PORT));
         // As Supabase : `/graphql/v1` answers with no setting.
         assert_eq!(project.schemas, ["public", "graphql_public"]);
+        assert_eq!(project.max_rows, None, "the limit of Supabase is for its projects");
         // Schemas a project names are its own : `graphql_public` is not added to them.
         let project =
             Project::read(Some("[api]\nschemas = [\"public\", \"reporting\"]\n"), None, &no_env).expect("read");
@@ -1012,6 +1019,9 @@ env = ["STRIPE_*", "OPENAI_API_KEY"]
         let project = of("config.jsonc", "{ \"project_id\": \"bare\" }", &no_env).expect("read");
         assert!(project.api_enabled && project.auto_expose_new_tables && project.seed_enabled);
         assert_eq!(project.seed_paths, ["./seed.sql"]);
+        assert_eq!(project.max_rows, Some(1000));
+        let unlimited = of("config.toml", "[api]\nmax_rows = 0\n", &no_env).expect("read");
+        assert_eq!(unlimited.max_rows, None);
         assert!(project.vault.is_empty() && project.buckets.is_empty() && project.third_party.is_empty());
         // The sample says the same in both of its forms.
         let sample = of("config.jsonc", SAMPLE, &no_env).expect("read");

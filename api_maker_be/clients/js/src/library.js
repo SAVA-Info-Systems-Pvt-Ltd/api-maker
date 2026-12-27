@@ -70,25 +70,38 @@ export function addonPath(library, env = process.env) {
 
 // ───────────────────────────────────────────── the addon, once per process
 
-let addon = null
-/** The calls which wait for their answer, by their numbers. */
-const pending = new Map()
-let nextId = 1
-/** A timer which keeps the event loop alive while answers are awaited, and only then. */
-let keeper = null
+/**
+ * What this file keeps, on the global object. A bundler puts this file into an app several times (Next.js : one copy for the
+ * middleware, one for the pages) while the addon and its engines are one : every copy finds what the first one opened, and an
+ * answer reaches the call which waits for it.
+ */
+const kept = (globalThis[Symbol.for('apimaker.dev/client/engines')] ??= {
+    addon: null,
+    /** The number the addon knows `settle` by. */
+    listener: undefined,
+    /** The calls which wait for their answer, by their numbers. */
+    pending: new Map(),
+    nextId: 1,
+    /** A timer which keeps the event loop alive while answers are awaited, and only then. */
+    keeper: null,
+    /** The engines of this process, by their folder. */
+    engines: new Map(),
+    stopsAtExit: false,
+})
+const { pending, engines } = kept
 
 /** Hands an answer to what waits for it : on the thread of JavaScript, through the addon. */
 function settle(id, answer) {
     const waiting = pending.get(id)
     if (!waiting) return
     pending.delete(id)
-    if (pending.size === 0) keeper.unref()
+    if (pending.size === 0) kept.keeper.unref()
     waiting(answer)
 }
 
 /** The addon, loaded with the library the first time. */
 function loaded(env) {
-    if (addon) return addon
+    if (kept.addon) return kept.addon
     const library = libraryPath(env)
     const file = addonPath(library, env)
     if (!existsSync(file)) throw new Error(`The addon of the API Maker engine (${ADDON_FILE}) is not next to ${library} : set AM_ENGINE_ADDON.`)
@@ -96,31 +109,31 @@ function loaded(env) {
     process.dlopen(module, file)
     const found = module.exports
     found.load(library)
-    found.listen(settle)
-    keeper = setInterval(() => {}, 0x7fffffff)
-    keeper.unref()
-    addon = found
-    return addon
+    kept.listener = found.listen(settle)
+    kept.keeper = setInterval(() => {}, 0x7fffffff)
+    kept.keeper.unref()
+    kept.addon = found
+    return found
 }
 
 /** Sends something which is answered later, with a number of its own : the promise of its answer (a Buffer). */
 function asked(send) {
-    const id = nextId++
+    const id = kept.nextId++
     return new Promise((resolve, reject) => {
         pending.set(id, resolve)
-        if (pending.size === 1) keeper.ref()
+        if (pending.size === 1) kept.keeper.ref()
         let sent = false
         try {
-            sent = send(id)
+            sent = send(id, kept.listener)
         } catch (error) {
             pending.delete(id)
-            if (pending.size === 0) keeper.unref()
+            if (pending.size === 0) kept.keeper.unref()
             reject(error)
             return
         }
         if (!sent) {
             pending.delete(id)
-            if (pending.size === 0) keeper.unref()
+            if (pending.size === 0) kept.keeper.unref()
             reject(new Error('The API Maker engine of this process could not be asked.'))
         }
     })
@@ -207,10 +220,6 @@ const NO_BODY = new Set([101, 103, 204, 205, 304])
 
 // ───────────────────────────────────────────── the engine of a folder
 
-/** The engines of this process, by their folder. */
-const engines = new Map()
-let stopsAtExit = false
-
 /**
  * The engine of a project folder in this process : opened the first time, the same one after. `listen` opens the
  * ports of the project too (its APIs for browsers, the admin panel) : one process of a machine may.
@@ -226,8 +235,8 @@ export function engineOf(folder, { listen = false, log = 'file', env = process.e
     }
     const engine = new InProcessEngine(loaded(env), folder, listen, log)
     engines.set(folder, engine)
-    if (!stopsAtExit) {
-        stopsAtExit = true
+    if (!kept.stopsAtExit) {
+        kept.stopsAtExit = true
         // The engines finish what their requests left behind as the app ends (the thread of JavaScript waits, briefly) :
         // the locks of their schedulers and of Realtime go at once, their sandboxes are removed.
         const closeAll = () => {
@@ -281,17 +290,17 @@ export class InProcessEngine {
     /** A request : its answer, as the library writes it, read. */
     async request(method, target, headers, body) {
         const head = writeHead(method, target, headers)
-        return readAnswer(await asked(id => this.addon.fetch(this.id, head, body, id)))
+        return readAnswer(await asked((id, listener) => this.addon.fetch(this.id, head, body, id, listener)))
     }
 
     /** A call of g.sys : `args` the list of its arguments as JSON ; the answer read (`stream` for rows in pieces). */
     async sys(call, args, tagged) {
-        return readAnswer(await asked(id => this.addon.sys(this.id, call, args, tagged, id)))
+        return readAnswer(await asked((id, listener) => this.addon.sys(this.id, call, args, tagged, id, listener)))
     }
 
     /** The next piece of a stream or of a socket : `{ kind, data }`, `kind` END once there is none. */
     async next(stream) {
-        const piece = await asked(id => this.addon.next(stream, id))
+        const piece = await asked((id, listener) => this.addon.next(stream, id, listener))
         return { kind: piece[0], data: piece.subarray(1) }
     }
 
@@ -303,7 +312,7 @@ export class InProcessEngine {
     /** Opens a socket of Realtime : `101` and its stream, or why it was refused. */
     async socket(target, headers = []) {
         const head = writeHead('GET', target, headers)
-        return readAnswer(await asked(id => this.addon.socket(this.id, head, id)))
+        return readAnswer(await asked((id, listener) => this.addon.socket(this.id, head, id, listener)))
     }
 
     /** Says a message on a socket : `false` once it is closed. */

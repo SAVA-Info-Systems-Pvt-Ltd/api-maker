@@ -601,14 +601,17 @@ fn go_says_where_json_goes_wrong_as_its_scanner_does() {
 #[test]
 fn go_says_where_base64_goes_wrong_as_its_decoder_does() {
     assert_eq!(go_base64("eyJhIjoxfQ"), Ok(br#"{"a":1}"#.to_vec()));
-    assert_eq!(go_base64("eyJhIjoxfQ=="), Ok(br#"{"a":1}"#.to_vec()), "padding allowed");
+    assert_eq!(go_base64("eyJhIjoxfQ=="), Err(10), "no padding");
+    assert_eq!(go_base64("eyJh\nIjox\r\nfQ"), Ok(br#"{"a":1}"#.to_vec()), "newlines are passed over");
     assert_eq!(go_base64("abc"), Ok(vec![0x69, 0xb7]));
     assert_eq!(go_base64("ey*J"), Err(2));
     assert_eq!(go_base64("ab*cd"), Err(2));
-    // golang-jwt pads it first (`abcde===`) : Go then stops at the first `=`.
-    assert_eq!(go_base64("abcde"), Err(5), "one character of a last quantum");
+    // What Auth 2.200 says of the token `x.y.z` : « could not base64 decode header: illegal base64 data at input byte 0 ».
+    assert_eq!(go_base64("x"), Err(0), "one character alone");
+    assert_eq!(go_base64("abcde"), Err(4), "one character of a last quantum");
     assert_eq!(go_base64("ab=c"), Err(2), "padding in the middle");
-    assert_eq!(go_base64("abc=d"), Err(4), "something after the padding");
+    assert_eq!(go_base64("abc="), Err(3), "padding at the end");
+    assert_eq!(go_base64(""), Ok(Vec::new()));
 }
 
 #[test]

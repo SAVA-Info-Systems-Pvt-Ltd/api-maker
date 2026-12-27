@@ -249,7 +249,7 @@ const GOLANG_JWT_METHODS: [&str; 14] = [
 ];
 
 /// Checks a token as Auth does (golang-jwt v5 and Auth's own key lookup) : three parts, a header and claims it decodes
-/// (Base64 with padding or without), an algorithm it takes, the secret for HS256 and else the project's key of the
+/// (Base64 without padding), an algorithm it takes, the secret for HS256 and else the project's key of the
 /// token's key id, the signature, then `exp` and `nbf` without leeway. Only the project's own keys.
 ///
 /// # Errors
@@ -665,13 +665,10 @@ impl GoScan<'_> {
     }
 }
 
-/// A part of a token as golang-jwt decodes it when padding is allowed (what Auth does) : padded to a multiple of four,
-/// then Go's Base64 URL. Where Go says it fails : `illegal base64 data at input byte <n>`.
+/// A part of a token as golang-jwt decodes it for Auth : Go's Base64 URL without padding, newlines passed over, any bits
+/// after the last byte. Where Go says it fails : `illegal base64 data at input byte <n>`.
 fn go_base64(part: &str) -> Result<Vec<u8>, usize> {
-    let mut bytes = part.as_bytes().to_vec();
-    while bytes.len() % 4 != 0 {
-        bytes.push(b'=');
-    }
+    let bytes = part.as_bytes();
     let value = |byte: u8| -> Option<u8> {
         match byte {
             b'A'..=b'Z' => Some(byte - b'A'),
@@ -682,67 +679,35 @@ fn go_base64(part: &str) -> Result<Vec<u8>, usize> {
             _ => None,
         }
     };
-    let newline = |byte: u8| byte == b'\n' || byte == b'\r';
-    let mut decoded = Vec::with_capacity(bytes.len() / 4 * 3);
+    let mut decoded = Vec::with_capacity(bytes.len() / 4 * 3 + 2);
     let mut at = 0;
     loop {
-        // One quantum : four characters, of which the last two may be padding.
+        // One quantum : four characters, the last one of a part two or three.
         let mut quantum = [0_u8; 4];
         let mut length = 0;
         while length < 4 {
             let Some(&byte) = bytes.get(at) else {
-                return match length {
-                    0 => Ok(decoded),
-                    // A quantum cut short : the input was padded to a multiple of four, so only newlines made it so.
-                    _ => Err(at - length),
-                };
+                match length {
+                    0 => return Ok(decoded),
+                    1 => return Err(at - 1),
+                    _ => break,
+                }
             };
             at += 1;
             if let Some(found) = value(byte) {
                 quantum[length] = found;
                 length += 1;
-                continue;
-            }
-            if newline(byte) {
-                continue;
-            }
-            if byte != b'=' {
+            } else if byte != b'\n' && byte != b'\r' {
                 return Err(at - 1);
             }
-            match length {
-                0 | 1 => return Err(at - 1),
-                2 => {
-                    while bytes.get(at).copied().is_some_and(newline) {
-                        at += 1;
-                    }
-                    match bytes.get(at) {
-                        None => return Err(bytes.len()),
-                        Some(&b'=') => at += 1,
-                        Some(_) => return Err(at - 1),
-                    }
-                }
-                _ => {}
-            }
-            while bytes.get(at).copied().is_some_and(newline) {
-                at += 1;
-            }
-            if at < bytes.len() {
-                return Err(at);
-            }
-            push_quantum(&mut decoded, quantum, length);
-            return Ok(decoded);
         }
-        push_quantum(&mut decoded, quantum, 4);
+        let joined = (u32::from(quantum[0]) << 18)
+            | (u32::from(quantum[1]) << 12)
+            | (u32::from(quantum[2]) << 6)
+            | u32::from(quantum[3]);
+        let [_, first, second, third] = joined.to_be_bytes();
+        decoded.extend_from_slice(&[first, second, third][..length - 1]);
     }
-}
-
-fn push_quantum(decoded: &mut Vec<u8>, quantum: [u8; 4], length: usize) {
-    let joined = (u32::from(quantum[0]) << 18)
-        | (u32::from(quantum[1]) << 12)
-        | (u32::from(quantum[2]) << 6)
-        | u32::from(quantum[3]);
-    let [_, first, second, third] = joined.to_be_bytes();
-    decoded.extend_from_slice(&[first, second, third][..length.saturating_sub(1)]);
 }
 
 // ───────────────────────────────────────────── Storage

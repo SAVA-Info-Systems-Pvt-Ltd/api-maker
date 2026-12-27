@@ -570,6 +570,13 @@ pub(super) async fn signup(
             if field(&existing, "email_confirmed_at").is_some() {
                 return already_registered(settings, "email", &email, &data);
             }
+            if !settings.email_confirmations {
+                // Nobody has to confirm : they are now. What this sign-up says of them is not kept, its password neither :
+                // whoever asks may not be who made the user.
+                let id = field(&existing, "id").unwrap_or_default();
+                confirm(context, id).await?;
+                return super::sessions::issue_to_new(context, settings, asked, id, false, now).await;
+            }
             // Not confirmed yet : the confirmation is sent again.
             send_confirmation(context, settings, &existing, MailKind::Confirmation, &redirect, now, flow.as_ref())
                 .await?;
@@ -586,7 +593,7 @@ pub(super) async fn signup(
         let id = create(context, settings, new).await?;
         if autoconfirm {
             created(context, settings, &id).await?;
-            return super::sessions::issue_to_new(context, settings, asked, &id, now).await;
+            return super::sessions::issue_to_new(context, settings, asked, &id, true, now).await;
         }
         let made = read_back(context, &id).await?;
         if let Err(error) =
@@ -609,6 +616,11 @@ pub(super) async fn signup(
         if field(&existing, "phone_confirmed_at").is_some() {
             return already_registered(settings, "phone", &phone, &data);
         }
+        if settings.sms_autoconfirm {
+            let id = field(&existing, "id").unwrap_or_default();
+            confirm_phone(context, id).await?;
+            return super::sessions::issue_to_new(context, settings, asked, id, false, now).await;
+        }
         // Not confirmed yet : the code is sent again.
         send_phone_code(context, settings, &existing, &phone, PhoneCode::Confirmation, now).await?;
         let user = read_back(context, field(&existing, "id").unwrap_or_default()).await?;
@@ -620,7 +632,7 @@ pub(super) async fn signup(
     let id = create(context, settings, new).await?;
     if confirmed {
         created(context, settings, &id).await?;
-        return super::sessions::issue_to_new(context, settings, asked, &id, now).await;
+        return super::sessions::issue_to_new(context, settings, asked, &id, true, now).await;
     }
     let made = read_back(context, &id).await?;
     if let Err(error) = send_phone_code(context, settings, &made, &phone, PhoneCode::Confirmation, now).await {
@@ -679,6 +691,51 @@ pub async fn confirm_email(context: &Context, id: &str) -> Result<()> {
         .await
         .map(|_| ())
         .map_err(|error| AuthError::database("Database error confirming user", &error))
+}
+
+/// Confirms the email of a user no code of a confirmation proved, as `user.Confirm` alone does : their identity does not say
+/// `email_verified`. Every code which waits for them goes, and it is a sign-in of theirs.
+///
+/// # Errors
+///
+/// When the database refused it.
+pub(super) async fn confirm(context: &Context, id: &str) -> Result<()> {
+    let email = "email_confirmed_at = coalesce(email_confirmed_at, now()), \
+                 raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || '{\"email_verified\": true}'::jsonb";
+    confirm_by(context, id, email).await
+}
+
+/// The same for their phone.
+async fn confirm_phone(context: &Context, id: &str) -> Result<()> {
+    confirm_by(context, id, "phone_confirmed_at = coalesce(phone_confirmed_at, now())").await
+}
+
+async fn confirm_by(context: &Context, id: &str, columns: &str) -> Result<()> {
+    let sql = format!(
+        "WITH done AS (UPDATE auth.users SET {columns}, confirmation_token = '', recovery_token = '', last_sign_in_at = now(), \
+         updated_at = now() WHERE id = $1::uuid RETURNING id) DELETE FROM auth.one_time_tokens WHERE user_id = $1::uuid"
+    );
+    context
+        .sql(&sql, &[Some(id.to_owned())])
+        .await
+        .map(|_| ())
+        .map_err(|error| AuthError::database("Database error confirming user", &error))
+}
+
+/// Takes the password of a user who never confirmed their email : whoever set it may not own the address. Asked when its
+/// owner signs in by a mail, else that password would open the account they just confirmed.
+///
+/// # Errors
+///
+/// When the database refused it.
+pub(super) async fn forget_unconfirmed_password(context: &Context, id: &str) -> Result<()> {
+    let sql = "UPDATE auth.users SET encrypted_password = NULL, updated_at = now() \
+               WHERE id = $1::uuid AND email_confirmed_at IS NULL AND coalesce(encrypted_password, '') <> ''";
+    context
+        .sql(sql, &[Some(id.to_owned())])
+        .await
+        .map(|_| ())
+        .map_err(|error| AuthError::database("Database error updating user", &error))
 }
 
 /// Notes a code which was sent to a user : its hash and when, in the columns of the user and in `auth.one_time_tokens`.
@@ -1029,6 +1086,11 @@ pub(super) fn user_id_of(caller: &Caller) -> Result<String> {
         .ok_or_else(|| AuthError::new(403, "bad_jwt", "invalid claim: missing sub claim"))
 }
 
+/// A token whose user is not there any more.
+fn no_user() -> AuthError {
+    AuthError::new(403, "user_not_found", "User from sub claim in JWT does not exist")
+}
+
 /// The user of the caller's token, and its session, which must still be there.
 ///
 /// # Errors
@@ -1048,6 +1110,10 @@ pub(super) async fn signed_in(context: &Context, caller: &Caller) -> Result<(Val
             .await
             .map_err(|error| AuthError::database("Database error finding session", &error))?;
         let Some(held) = found.rows.into_iter().next() else {
+            // The sessions of a user go with them : Auth looks for the user first.
+            if raw_user(context, &user_id).await?.is_none() {
+                return Err(no_user());
+            }
             return Err(AuthError::new(
                 403,
                 "session_not_found",
@@ -1058,9 +1124,7 @@ pub(super) async fn signed_in(context: &Context, caller: &Caller) -> Result<(Val
         let (client, scopes) = (held.next().flatten(), held.next().flatten());
         session = Some(Session { client, scopes: scopes.unwrap_or_default() });
     }
-    let user = raw_user(context, &user_id)
-        .await?
-        .ok_or_else(|| AuthError::new(403, "user_not_found", "User from sub claim in JWT does not exist"))?;
+    let user = raw_user(context, &user_id).await?.ok_or_else(no_user)?;
     // Somebody banned meanwhile still holds an access token.
     if user.get("_banned").and_then(Value::as_bool).unwrap_or(false) {
         return Err(AuthError::new(403, "user_banned", "User is banned"));
@@ -1153,6 +1217,17 @@ pub(super) async fn reauthenticate(context: &Context, settings: &Settings, calle
     Ok(ok(&json!({})))
 }
 
+/// Whether a code may go to somebody : who never confirmed their address signs up with it.
+fn may_sign_up(settings: &Settings, may_create: bool, is_new: bool, confirmed: bool) -> Result<()> {
+    if is_new && !may_create {
+        return Err(AuthError::new(422, "otp_disabled", "Signups not allowed for otp"));
+    }
+    if !confirmed && !settings.signup {
+        return Err(AuthError::new(422, "signup_disabled", "Signups not allowed for this instance"));
+    }
+    Ok(())
+}
+
 /// `POST /otp` : a code (and a link) by email, or a code by SMS ; a user is made when it is missing and `create_user`
 /// says so.
 pub(super) async fn otp(
@@ -1174,17 +1249,28 @@ pub(super) async fn otp(
         let flow = EmailFlow::of(body)?;
         let existing = raw_user_by_email(context, &email).await?;
         let is_new = existing.is_none();
+        let confirmed = |user: &Value| field(user, "email_confirmed_at").is_some();
+        if let Some(user) = existing.as_ref().filter(|user| !confirmed(user)) {
+            forget_unconfirmed_password(context, field(user, "id").unwrap_or_default()).await?;
+        }
+        // Somebody new, and somebody who never confirmed, sign up first. Where nobody has to confirm
+        // (`enable_confirmations` off) they are confirmed at once, and get the magic link of everybody else.
+        may_sign_up(settings, may_create, is_new, existing.as_ref().is_some_and(confirmed))?;
+        let autoconfirm = !settings.email_confirmations;
         let user = match existing {
-            Some(user) => user,
-            None if !may_create || !settings.signup => {
-                return Err(AuthError::new(422, "otp_disabled", "Signups not allowed for otp"));
-            }
-            None => {
-                let id = create(context, settings, signing_up("email", &email, data)).await?;
+            Some(user) if confirmed(&user) || !autoconfirm => user,
+            unconfirmed => {
+                let id = match unconfirmed {
+                    Some(user) => field(&user, "id").unwrap_or_default().to_owned(),
+                    None => create(context, settings, signing_up("email", &email, data)).await?,
+                };
+                if autoconfirm {
+                    confirm(context, &id).await?;
+                }
                 read_back(context, &id).await?
             }
         };
-        let sent = if field(&user, "email_confirmed_at").is_none() {
+        let sent = if !confirmed(&user) {
             // A user who never confirmed gets the confirmation : its code signs in too.
             send_confirmation(context, settings, &user, MailKind::Confirmation, &redirect, now, flow.as_ref()).await
         } else {
@@ -1201,13 +1287,18 @@ pub(super) async fn otp(
         }
         let existing = raw_user_by_phone(context, &phone).await?;
         let is_new = existing.is_none();
+        let confirmed = |user: &Value| field(user, "phone_confirmed_at").is_some();
+        may_sign_up(settings, may_create, is_new, existing.as_ref().is_some_and(confirmed))?;
         let user = match existing {
-            Some(user) => user,
-            None if !may_create || !settings.signup => {
-                return Err(AuthError::new(422, "otp_disabled", "Signups not allowed for otp"));
-            }
-            None => {
-                let id = create(context, settings, signing_up("phone", &phone, data)).await?;
+            Some(user) if confirmed(&user) || !settings.sms_autoconfirm => user,
+            unconfirmed => {
+                let id = match unconfirmed {
+                    Some(user) => field(&user, "id").unwrap_or_default().to_owned(),
+                    None => create(context, settings, signing_up("phone", &phone, data)).await?,
+                };
+                if settings.sms_autoconfirm {
+                    confirm_phone(context, &id).await?;
+                }
                 read_back(context, &id).await?
             }
         };

@@ -15,6 +15,7 @@ use sha2::Digest as _;
 
 use super::keys::Caller;
 use super::storage_backend::Unread;
+use super::storage_serve::serve_file;
 use super::{Asked, Context, Reply};
 use crate::engine::postgres::{Failed, Transaction};
 
@@ -44,6 +45,11 @@ impl StorageError {
         }
     }
 
+    /// An error whose status is the one of the answer too (the others are answered with 400, and say their own in the body).
+    pub(super) fn of_http(status: u16, error: &str, message: &str, code: &str) -> Self {
+        Self { http: status, ..Self::new(status, error, message, code) }
+    }
+
     pub(super) fn not_found() -> Self {
         Self::new(404, "not_found", "Object not found", "NoSuchKey")
     }
@@ -70,9 +76,9 @@ impl StorageError {
         Self::new(403, "Unauthorized", "new row violates row-level security policy", "AccessDenied")
     }
 
-    /// Whether the name of the file is taken.
-    fn is_taken(&self) -> bool {
-        self.code == "KeyAlreadyExists"
+    /// A file of that name is there.
+    fn already_there() -> Self {
+        Self::new(409, "Duplicate", "The resource already exists", "KeyAlreadyExists")
     }
 
     /// The error of a statement the database refused : a policy, a duplicate, a value which is none of its type (a policy
@@ -80,7 +86,7 @@ impl StorageError {
     pub(super) fn of_database(error: &crate::engine::postgres::ServerError) -> Self {
         match error.code.as_str() {
             "42501" => Self::refused_by_policy(),
-            "23505" => Self::new(409, "Duplicate", "The resource already exists", "KeyAlreadyExists"),
+            "23505" => Self::already_there(),
             "23503" => Self::new(404, "InvalidRequest", "The related resource does not exist", "InvalidRequest"),
             "22P02" | "22007" | "22008" => {
                 Self::new(400, "InvalidParameter", error.message.clone(), "InvalidParameter")
@@ -115,6 +121,20 @@ pub fn root_of_settings(project: &am_supabase::config::Project, folder: &Path) -
 /// The bytes of a version, as Storage answers when they are not there : `NoSuchKey`.
 pub(super) async fn read_bytes(context: &Context, bucket: &str, name: &str, version: &str) -> Result<Vec<u8>> {
     context.storage.read(bucket, name, version).await.map_err(|unread| match unread {
+        Unread::Missing => StorageError::not_found(),
+        Unread::Failed(said) => StorageError::unexpected(said),
+    })
+}
+
+/// Some of the bytes of a version, from the first of the two to the second one.
+pub(super) async fn read_part(
+    context: &Context,
+    bucket: &str,
+    name: &str,
+    version: &str,
+    part: (u64, u64),
+) -> Result<Vec<u8>> {
+    context.storage.read_part(bucket, name, version, part).await.map_err(|unread| match unread {
         Unread::Missing => StorageError::not_found(),
         Unread::Failed(said) => StorageError::unexpected(said),
     })
@@ -208,8 +228,8 @@ fn bucket_json(with_type: bool) -> String {
 /// The JSON of an object of the row `o`, as a delete or a copy answers it.
 fn object_json() -> String {
     format!(
-        "json_build_object('name', o.name, 'bucket_id', o.bucket_id, 'owner', o.owner_id, 'owner_id', o.owner_id, 'version', o.version, \
-         'id', o.id, 'updated_at', {}, 'created_at', {}, 'last_accessed_at', {}, 'metadata', o.metadata, \
+        "json_build_object('name', o.name, 'bucket_id', o.bucket_id, 'owner', coalesce(o.owner_id, ''), \
+         'owner_id', coalesce(o.owner_id, ''), 'version', o.version, 'id', o.id, 'updated_at', {}, 'created_at', {}, 'last_accessed_at', {}, 'metadata', o.metadata, \
          'user_metadata', coalesce(o.user_metadata, '{{}}'::jsonb), 'archived_at', o.archived_at, 'is_delete_marker', o.is_delete_marker, \
          'is_versioned', o.is_versioned)",
         js_time("o.updated_at"),
@@ -335,12 +355,7 @@ async fn route(context: &Context, asked: &Asked, now: i64) -> Result<Reply> {
                     "POST" | "PUT" => upload(context, &caller, asked, rest, method == "PUT").await,
                     "GET" | "HEAD" => download(context, &caller, rest, asked).await,
                     "DELETE" if !rest.contains('/') => remove(context, &caller, rest, &body_of(asked)).await,
-                    "DELETE" => {
-                        let (bucket, name) = bucket_and_name(rest).ok_or_else(StorageError::not_found)?;
-                        let mut prefixes = Map::new();
-                        prefixes.insert("prefixes".to_owned(), json!([name]));
-                        remove(context, &caller, &bucket, &prefixes).await
-                    }
+                    "DELETE" => remove_one(context, &caller, rest).await,
                     _ => Err(StorageError::new(404, "Not Found", "Route not found", "InvalidRequest")),
                 };
             }
@@ -371,7 +386,7 @@ async fn create_bucket(context: &Context, caller: &Caller, body: &Map<String, Va
     let types = body.get("allowed_mime_types").filter(|types| !types.is_null()).map(Value::to_string);
     let sql = "INSERT INTO storage.buckets (id, name, owner, owner_id, public, file_size_limit, allowed_mime_types) \
                VALUES ($1::text, $2::text, nullif($3::text, '')::uuid, nullif($3::text, ''), $4::boolean, $5::bigint, \
-               CASE WHEN $6::text IS NULL THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text($6::jsonb)) END) RETURNING name";
+               CASE WHEN $6::text IS NULL THEN NULL ELSE ARRAY(SELECT jsonb_array_elements_text($6::jsonb)) END)";
     let owner = caller.user_id().unwrap_or_default().to_owned();
     let result = as_caller(
         context,
@@ -818,16 +833,11 @@ fn metadata_of(bytes: &[u8], kind: &str, cache: &str) -> Value {
 /// The bytes and the type of an upload : the body, or the file of a form of several parts.
 fn upload_parts(asked: &Asked) -> (Bytes, String, String) {
     let kind = asked.header("content-type").unwrap_or("application/octet-stream").to_owned();
-    let cache = asked.header("cache-control").map_or_else(
-        || "max-age=3600".to_owned(),
-        |cache| {
-            if cache.chars().all(|c| c.is_ascii_digit()) { format!("max-age={cache}") } else { cache.to_owned() }
-        },
-    );
+    let cache = asked.header("cache-control").unwrap_or("no-cache").to_owned();
     if kind.starts_with("multipart/form-data")
         && let Some((bytes, part_kind, part_cache)) = first_file_of_form(&asked.body, &kind)
     {
-        let cache = part_cache.map_or(cache, |seconds| format!("max-age={seconds}"));
+        let cache = part_cache.map_or_else(|| "no-cache".to_owned(), |seconds| format!("max-age={seconds}"));
         return (bytes, part_kind, cache);
     }
     (asked.body.clone(), kind, cache)
@@ -901,6 +911,60 @@ async fn upload(context: &Context, caller: &Caller, asked: &Asked, rest: &str, p
     store(context, Some(caller), &bucket, &name, asked, upsert, owner, true).await
 }
 
+/// The row of a new file, as its caller writes it : bucket, name, owner, metadata, version, and its id, made here. PostgreSQL asks for
+/// a policy to read a row as soon as a statement gives it back (`RETURNING`), and an upload to Storage needs the one for
+/// its insert alone.
+pub(super) const NEW_ROW: &str = "INSERT INTO storage.objects (id, bucket_id, name, owner, owner_id, metadata, version, user_metadata) \
+     VALUES ($6::uuid, $1::text, $2::text, nullif($3::text, '')::uuid, nullif($3::text, ''), $4::jsonb, $5::text, '{}'::jsonb)";
+
+/// The current row of a name, written over with what [`NEW_ROW`] is given ; never the one that statement just made.
+const OLD_ROW: &str = "UPDATE storage.objects o SET metadata = $4::jsonb, version = $5::text, owner = nullif($3::text, '')::uuid, \
+     owner_id = nullif($3::text, ''), updated_at = now(), last_accessed_at = now() \
+     WHERE o.bucket_id = $1::text AND o.name = $2::text AND o.id <> $6::uuid AND (to_jsonb(o) ->> 'archived_at') IS NULL \
+     RETURNING o.id::text";
+
+/// Whether a file may take the place of the one of its name (`x-upsert`), asked and done as the caller : the policies Storage
+/// asks for are the ones of `INSERT … ON CONFLICT DO UPDATE … RETURNING`. Its insert has to be allowed though the name is
+/// taken, its row read, and the row which is there updated. In two statements, as the index of the names differs between the
+/// versions of Storage's schema : a name which is taken makes the first one do nothing, and the second one is for it.
+pub(super) fn upsert_as_caller(row: &[Option<String>]) -> [(&'static str, Vec<Option<String>>); 2] {
+    static INSERT: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("{NEW_ROW} ON CONFLICT DO NOTHING RETURNING id::text"));
+    [(INSERT.as_str(), row.to_vec()), (OLD_ROW, row.to_vec())]
+}
+
+/// The id of the row which was written, of the answers of [`upsert_as_caller`]. None : a row is there which no policy lets the
+/// caller update.
+pub(super) fn upserted(answers: &[crate::engine::postgres::Rows]) -> Result<String> {
+    answers.iter().find_map(|answer| answer.rows.first()?.first()?.clone()).ok_or_else(StorageError::refused_by_policy)
+}
+
+/// Writes the row of a file whose rights were checked before (a signed upload, a file of the settings) : its id.
+async fn write_as_owner(context: &Context, row: &[Option<String>], upsert: bool) -> Result<String> {
+    let id = row.last().cloned().flatten().unwrap_or_default();
+    let told = |error| match error {
+        super::SqlError::Server(error) => StorageError::of_database(&error),
+        super::SqlError::Unreachable(said) => StorageError::unexpected(said),
+    };
+    if !upsert {
+        return context.sql(NEW_ROW, row).await.map(|_| id).map_err(told);
+    }
+    let mut answers = Vec::with_capacity(2);
+    for (sql, row) in upsert_as_caller(row) {
+        answers.push(context.sql(sql, &row).await.map_err(told)?);
+        if answers.iter().any(|answer| !answer.rows.is_empty()) {
+            break;
+        }
+    }
+    upserted(&answers)
+}
+
+/// Writes the row of a new file as the caller : its id.
+async fn insert_as_caller(context: &Context, caller: &Caller, row: Vec<Option<String>>) -> Result<String> {
+    let id = row.last().cloned().flatten().unwrap_or_default();
+    as_caller(context, caller, &[(NEW_ROW, row)]).await.map(|_| id)
+}
+
 /// Keeps an upload : the checks of the bucket, the row (as the caller, or as the owner of a signed upload), the bytes.
 #[expect(clippy::too_many_arguments, reason = "what an upload is made of")]
 pub(super) async fn store(
@@ -934,27 +998,13 @@ pub(super) async fn store(
     }
     let version = uuid::Uuid::new_v4().to_string();
     let metadata = metadata_of(&bytes, &kind, &cache);
-    // An upsert replaces the current version of the name (its row where it is not archived), else inserts : no
-    // `ON CONFLICT`, whose index differs between the versions of Storage's schema.
-    let sql = if upsert {
-        "WITH replaced AS (UPDATE storage.objects o SET metadata = $4::jsonb, version = $5::text, \
-           owner = nullif($3::text, '')::uuid, owner_id = nullif($3::text, ''), updated_at = now(), last_accessed_at = now() \
-           WHERE o.bucket_id = $1::text AND o.name = $2::text AND (to_jsonb(o) ->> 'archived_at') IS NULL RETURNING o.id), \
-         made AS (INSERT INTO storage.objects (bucket_id, name, owner, owner_id, metadata, version, user_metadata) \
-           SELECT $1::text, $2::text, nullif($3::text, '')::uuid, nullif($3::text, ''), $4::jsonb, $5::text, '{}'::jsonb \
-           WHERE NOT EXISTS (SELECT 1 FROM replaced) RETURNING id) \
-         SELECT json_build_object('id', coalesce((SELECT id FROM replaced), (SELECT id FROM made)), 'old', EXISTS (SELECT 1 FROM replaced))::text"
-    } else {
-        "INSERT INTO storage.objects (bucket_id, name, owner, owner_id, metadata, version, user_metadata) \
-         VALUES ($1::text, $2::text, nullif($3::text, '')::uuid, nullif($3::text, ''), $4::jsonb, $5::text, '{}'::jsonb) \
-         RETURNING json_build_object('id', id, 'old', false)::text"
-    };
-    let values = vec![
+    let row = vec![
         Some(bucket.to_owned()),
         Some(name.to_owned()),
         Some(owner.unwrap_or_default()),
         Some(metadata.to_string()),
         Some(version.clone()),
+        Some(uuid::Uuid::new_v4().to_string()),
     ];
     // The version which is replaced goes once the new one is kept.
     let previous = context
@@ -968,28 +1018,19 @@ pub(super) async fn store(
     // The bytes first, under their new version : a row is never there without them. A refused row takes them away.
     write_file(context, bucket, name, &version, &bytes, &kind).await?;
     let written = match caller {
-        // A name which is there and which the upsert did not replace : somebody else wrote it this moment, and the
-        // second try replaces it, or no policy lets the caller update it, which is what Storage answers then.
-        Some(caller) if upsert => match as_caller(context, caller, &[(sql, values.clone())]).await {
-            Err(error) if error.is_taken() => as_caller(context, caller, &[(sql, values)])
-                .await
-                .map_err(|error| if error.is_taken() { StorageError::refused_by_policy() } else { error }),
-            written => written,
-        },
-        Some(caller) => as_caller(context, caller, &[(sql, values)]).await,
-        None => context.sql(sql, &values).await.map(|rows| vec![rows]).map_err(|error| match error {
-            super::SqlError::Server(error) => StorageError::of_database(&error),
-            super::SqlError::Unreachable(said) => StorageError::unexpected(said),
-        }),
+        Some(caller) if upsert => {
+            as_caller(context, caller, &upsert_as_caller(&row)).await.and_then(|answers| upserted(&answers))
+        }
+        Some(caller) => insert_as_caller(context, caller, row).await,
+        None => write_as_owner(context, &row, upsert).await,
     };
-    let rows = match written {
-        Ok(rows) => rows,
+    let id = match written {
+        Ok(id) => id,
         Err(error) => {
             forget_bytes(context, bucket, name, &version).await;
             return Err(error);
         }
     };
-    let made = json_of(&rows[0]).ok_or_else(|| StorageError::unexpected("the object was not written"))?;
     if let Some(previous) = previous.filter(|previous| *previous != version) {
         forget_bytes(context, bucket, name, &previous).await;
     }
@@ -997,7 +1038,7 @@ pub(super) async fn store(
     let mut answer = Map::new();
     answer.insert("Key".to_owned(), json!(key));
     if with_id {
-        answer.insert("Id".to_owned(), made.get("id").cloned().unwrap_or(Value::Null));
+        answer.insert("Id".to_owned(), json!(id));
     }
     answer.insert("version".to_owned(), json!(version));
     Ok(ok(&Value::Object(answer)))
@@ -1030,55 +1071,11 @@ pub(super) async fn find_object(
     })
 }
 
-/// The answer of a file : its bytes with Storage's headers.
-async fn serve_file(
-    context: &Context,
-    bucket: &str,
-    name: &str,
-    served: &Served,
-    head: bool,
-    extra: &[(&str, String)],
-) -> Result<Reply> {
-    let bytes = read_bytes(context, bucket, name, &served.version).await?;
-    let mut kind =
-        served.metadata.get("mimetype").and_then(Value::as_str).unwrap_or("application/octet-stream").to_owned();
-    if kind.starts_with("text/") && !kind.contains("charset") {
-        kind.push_str("; charset=UTF-8");
-    }
-    let mut headers = vec![
-        ("content-type".to_owned(), kind),
-        ("accept-ranges".to_owned(), "bytes".to_owned()),
-        ("etag".to_owned(), served.metadata.get("eTag").and_then(Value::as_str).unwrap_or_default().to_owned()),
-        ("x-robots-tag".to_owned(), "none".to_owned()),
-    ];
-    if let Some(modified) = served.metadata.get("lastModified").and_then(Value::as_str)
-        && let Ok(time) = chrono::DateTime::parse_from_rfc3339(modified)
-    {
-        headers.push((
-            "last-modified".to_owned(),
-            time.with_timezone(&chrono::Utc).format("%a, %d %b %Y %H:%M:%S GMT").to_string(),
-        ));
-    }
-    let mut has_expiry = false;
-    for (name, value) in extra {
-        has_expiry |= *name == "expires";
-        headers.push(((*name).to_owned(), value.clone()));
-    }
-    if !has_expiry {
-        headers.push((
-            "cache-control".to_owned(),
-            served.metadata.get("cacheControl").and_then(Value::as_str).unwrap_or("no-cache").to_owned(),
-        ));
-    }
-    let body = if head { Bytes::new() } else { Bytes::from(bytes) };
-    Ok(Reply { status: 200, headers, body })
-}
-
 /// `GET /object/{bucket}/{name}` (and `authenticated/`) : as the caller.
 async fn download(context: &Context, caller: &Caller, rest: &str, asked: &Asked) -> Result<Reply> {
     let (bucket, name) = bucket_and_name(rest).ok_or_else(StorageError::not_found)?;
     let served = find_object(context, Some(caller), &bucket, &name).await?;
-    serve_file(context, &bucket, &name, &served, asked.method == "HEAD", &disposition(asked)).await
+    serve_file(context, &bucket, &name, &served, asked, &disposition(asked)).await
 }
 
 /// `?download` of a file's address (supabase-js : `createSignedUrl(…, { download: true })`, `download('a.pdf')`) : the
@@ -1117,7 +1114,7 @@ async fn public_object(context: &Context, asked: &Asked, rest: &str) -> Result<R
     let (bucket, name) = bucket_and_name(rest).ok_or_else(StorageError::not_found)?;
     public_bucket(context, &bucket).await?;
     let served = find_object(context, None, &bucket, &name).await?;
-    serve_file(context, &bucket, &name, &served, asked.method == "HEAD", &disposition(asked)).await
+    serve_file(context, &bucket, &name, &served, asked, &disposition(asked)).await
 }
 
 /// `GET /object/info/{bucket}/{name}`.
@@ -1195,6 +1192,21 @@ async fn remove(context: &Context, caller: &Caller, bucket: &str, body: &Map<Str
         .and_then(Value::as_array)
         .map(|list| list.iter().filter_map(Value::as_str).map(str::to_owned).collect())
         .unwrap_or_default();
+    Ok(ok(&json!(delete_as_caller(context, caller, bucket, names).await?)))
+}
+
+/// `DELETE /object/{bucket}/{name}` : one file. A list leaves out what the caller may not delete, one file is refused.
+async fn remove_one(context: &Context, caller: &Caller, rest: &str) -> Result<Reply> {
+    let (bucket, name) = bucket_and_name(rest).ok_or_else(StorageError::not_found)?;
+    if delete_as_caller(context, caller, &bucket, vec![name.clone()]).await?.is_empty() {
+        find_object(context, None, &bucket, &name).await?;
+        return Err(StorageError::new(403, "Unauthorized", "Access denied", "AccessDenied"));
+    }
+    Ok(ok(&json!({ "message": "Successfully deleted" })))
+}
+
+/// Deletes the files the caller may delete, with their bytes : what went.
+async fn delete_as_caller(context: &Context, caller: &Caller, bucket: &str, names: Vec<String>) -> Result<Vec<Value>> {
     let sql = format!(
         "WITH d AS (DELETE FROM storage.objects o WHERE o.bucket_id = $1::text \
          AND o.name = ANY (SELECT jsonb_array_elements_text($2::jsonb)) RETURNING {} AS object, o.name, o.version) \
@@ -1204,16 +1216,14 @@ async fn remove(context: &Context, caller: &Caller, bucket: &str, body: &Map<Str
     let rows =
         as_caller(context, caller, &[(&sql, vec![Some(bucket.to_owned()), Some(Value::from(names).to_string())])])
             .await?;
-    let removed = json_of(&rows[0]).unwrap_or_else(|| json!([]));
-    if let Some(list) = removed.as_array() {
-        for object in list {
-            if let Some(name) = object.get("name").and_then(Value::as_str) {
-                let version = object.get("version").and_then(Value::as_str).unwrap_or_default();
-                forget_bytes(context, bucket, name, version).await;
-            }
+    let Some(Value::Array(removed)) = json_of(&rows[0]) else { return Ok(Vec::new()) };
+    for object in &removed {
+        if let Some(name) = object.get("name").and_then(Value::as_str) {
+            let version = object.get("version").and_then(Value::as_str).unwrap_or_default();
+            forget_bytes(context, bucket, name, version).await;
         }
     }
-    Ok(ok(&removed))
+    Ok(removed)
 }
 
 /// `POST /object/move` : a file gets another name (the update policy decides, for the row before and after).
@@ -1223,13 +1233,28 @@ async fn move_object(context: &Context, caller: &Caller, body: &Map<String, Valu
     let target_bucket =
         body.get("destinationBucket").and_then(Value::as_str).map_or_else(|| bucket.clone(), str::to_owned);
     let version = uuid::Uuid::new_v4().to_string();
-    let sql = "UPDATE storage.objects SET bucket_id = $3::text, name = $4::text, version = $5::text, updated_at = now(), \
-               metadata = metadata || jsonb_build_object('lastModified', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) \
-               WHERE bucket_id = $1::text AND name = $2::text RETURNING id";
-    let old = find_object(context, Some(caller), &bucket, &source).await?;
     if super::storage_backend::place(&target_bucket, &target, &version).is_none() {
         return Err(invalid_key());
     }
+    let old = find_object(context, Some(caller), &bucket, &source).await?;
+    let moved_to = |id: &Value, version: &str| {
+        let key = format!("{target_bucket}/{target}");
+        ok(&json!({ "message": "Successfully moved", "Id": id, "Key": key, "version": version }))
+    };
+    if (&bucket, &source) == (&target_bucket, &target) {
+        // To its own name : nothing changes, for who may change it. (`FOR UPDATE` asks the update policies too.)
+        let sql =
+            "SELECT to_json(id)::text FROM storage.objects WHERE bucket_id = $1::text AND name = $2::text FOR UPDATE";
+        let rows = as_caller(context, caller, &[(sql, vec![Some(bucket), Some(source)])]).await?;
+        return Ok(moved_to(&json_of(&rows[0]).ok_or_else(StorageError::not_found)?, &old.version));
+    }
+    if find_object(context, None, &target_bucket, &target).await.is_ok() {
+        return Err(StorageError::already_there());
+    }
+    // (It is of who moved it then, as Storage writes it.)
+    let sql = "UPDATE storage.objects SET bucket_id = $3::text, name = $4::text, version = $5::text, updated_at = now(), \
+               owner = nullif($6::text, '')::uuid, owner_id = nullif($6::text, ''), metadata = metadata || jsonb_build_object('lastModified', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) \
+               WHERE bucket_id = $1::text AND name = $2::text RETURNING to_json(id)::text";
     // The bytes are copied under the new name first, and the row moved as the caller : a refused move takes the copy
     // away, a done one the old bytes. Bytes which were never brought over (a file of Supabase not pulled yet) stay
     // missing : the row moves still.
@@ -1245,23 +1270,22 @@ async fn move_object(context: &Context, caller: &Caller, body: &Map<String, Valu
                 Some(target_bucket.clone()),
                 Some(target.clone()),
                 Some(version.clone()),
+                Some(caller.user_id().unwrap_or_default().to_owned()),
             ],
         )],
     )
     .await;
-    let refused = match moved {
-        Ok(rows) if rows[0].rows.is_empty() => Some(StorageError::not_found()),
-        Ok(_) => None,
-        Err(error) => Some(error),
-    };
-    if let Some(error) = refused {
-        if copied {
-            forget_bytes(context, &target_bucket, &target, &version).await;
+    let id = match moved.and_then(|rows| json_of(&rows[0]).ok_or_else(StorageError::not_found)) {
+        Ok(id) => id,
+        Err(error) => {
+            if copied {
+                forget_bytes(context, &target_bucket, &target, &version).await;
+            }
+            return Err(error);
         }
-        return Err(error);
-    }
+    };
     forget_bytes(context, &bucket, &source, &old.version).await;
-    Ok(ok(&json!({ "message": "Successfully moved", "version": version })))
+    Ok(moved_to(&id, &version))
 }
 
 /// `POST /object/copy` : a new file with the bytes of another one (the insert policy decides).
@@ -1280,33 +1304,26 @@ async fn copy_object(context: &Context, caller: &Caller, body: &Map<String, Valu
             json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
         );
     }
-    let sql = format!(
-        "INSERT INTO storage.objects AS o (bucket_id, name, owner, owner_id, metadata, version, user_metadata) \
-         VALUES ($1::text, $2::text, nullif($3::text, '')::uuid, nullif($3::text, ''), $4::jsonb, $5::text, '{{}}'::jsonb) RETURNING {}::text",
-        object_json()
-    );
     if super::storage_backend::place(&target_bucket, &target, &version).is_none() {
         return Err(invalid_key());
     }
     // The bytes first, the row then (as the caller) : a refused copy takes the bytes away.
     let copied = copy_bytes(context, (&bucket, &source, &old), (&target_bucket, &target, &version)).await?;
-    let written = as_caller(
-        context,
-        caller,
-        &[(
-            &sql,
-            vec![
-                Some(target_bucket.clone()),
-                Some(target.clone()),
-                Some(owner),
-                Some(metadata.to_string()),
-                Some(version.clone()),
-            ],
-        )],
-    )
-    .await;
-    let made = match written {
-        Ok(rows) => json_of(&rows[0]).ok_or_else(|| StorageError::unexpected("the copy was not written"))?,
+    let row = vec![
+        Some(target_bucket.clone()),
+        Some(target.clone()),
+        Some(owner),
+        Some(metadata.to_string()),
+        Some(version.clone()),
+        Some(uuid::Uuid::new_v4().to_string()),
+    ];
+    let made = match insert_as_caller(context, caller, row).await {
+        // (The answer shows the row, which the caller may have no policy to read : it is what they just wrote.)
+        Ok(id) => {
+            let sql = format!("SELECT {}::text FROM storage.objects o WHERE o.id = $1::uuid", object_json());
+            let found = context.sql_json(&sql, &[Some(id)]).await;
+            found.ok().flatten().ok_or_else(|| StorageError::unexpected("the copy was not written"))?
+        }
         Err(error) => {
             if copied {
                 forget_bytes(context, &target_bucket, &target, &version).await;
@@ -1469,7 +1486,7 @@ async fn signed_object(context: &Context, asked: &Asked, rest: &str, now: i64) -
         .unwrap_or_default();
     let mut extra = vec![("expires", expires)];
     extra.extend(disposition(asked));
-    serve_file(context, &bucket, &name, &served, asked.method == "HEAD", &extra).await
+    serve_file(context, &bucket, &name, &served, asked, &extra).await
 }
 
 /// `POST /object/upload/sign/{bucket}/{name}` : a link to upload one file, without a key, for two hours. Only for a caller who
@@ -1940,3 +1957,7 @@ mod render_tests {
 #[cfg(test)]
 #[path = "signed_upload_tests.rs"]
 mod signed_upload_tests;
+
+#[cfg(test)]
+#[path = "storage_policies_tests.rs"]
+mod storage_policies_tests;

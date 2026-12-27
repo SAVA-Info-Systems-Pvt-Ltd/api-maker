@@ -221,29 +221,60 @@ pub(super) async fn link_authorize(
 }
 
 /// `GET|POST /callback` : the provider sends the browser back with a code ; the user signs in and the browser goes
-/// to its page. What fails goes there too, said in the query and the fragment.
+/// to its page. What fails goes there too, said in the query and the fragment. A callback without a state, with one this
+/// project did not sign or with one which was used goes to the site itself : nothing says which page it left from.
 ///
 /// # Errors
 ///
-/// A callback without a state, or with a state this project did not sign : there is no page to send it to.
+/// When the database did not say whether the state was used.
 pub(super) async fn callback(context: &Context, settings: &Settings, asked: &Asked, now: i64) -> Result<Reply> {
     let mut values = pairs_of(&asked.query);
     if asked.method == "POST" {
         // Values of the body win over the query's (`FormValue`).
         values.extend(pairs_of(&String::from_utf8_lossy(&asked.body)));
     }
+    let lost = |code: &str, message: &str| {
+        let whole = failure_location(&settings.site_url, &AuthError::new(400, code, message));
+        let location = whole.split('#').next().unwrap_or_default().to_owned();
+        Ok(Reply { status: 303, ..super::redirect(&location) })
+    };
     let Some(token) = values.get("state").filter(|state| !state.is_empty()) else {
-        return Err(AuthError::new(400, "bad_oauth_callback", "OAuth state parameter missing"));
+        return lost("bad_oauth_callback", "OAuth state parameter missing");
     };
     let Some(state) = read_state(context, token, now) else {
-        return Err(AuthError::new(400, "bad_oauth_state", "OAuth callback with invalid state"));
+        // One of this project says itself whether it is too old (its own time is left out).
+        return if read_state(context, token, 0).is_some() {
+            lost("bad_oauth_state", "OAuth state has expired")
+        } else if uuid::Uuid::parse_str(token).is_ok() {
+            lost("bad_oauth_state", "OAuth state not found or expired")
+        } else {
+            lost("bad_oauth_state", "OAuth state parameter is invalid")
+        };
     };
+    if !state.flow_state_id.is_empty() {
+        // The flow of PKCE it began, which one callback ends.
+        let flow = context
+            .sql(
+                "SELECT (user_id IS NOT NULL)::text FROM auth.flow_state WHERE id = $1::uuid",
+                &[Some(state.flow_state_id.clone())],
+            )
+            .await
+            .map_err(|error| AuthError::database("Error loading flow state", &error))?;
+        match column(&flow).first().map(String::as_str) {
+            None => return lost("bad_oauth_state", "OAuth state not found or expired"),
+            Some("true") => return lost("flow_state_already_used", "State has already been used"),
+            Some(_) => {}
+        }
+    }
     let target = if state.referrer.is_empty() { settings.site_url.clone() } else { state.referrer.clone() };
     match finish(context, settings, asked, &values, &state, &target, now).await {
         Ok(location) => Ok(super::redirect(&location)),
         Err(error) => Ok(super::redirect(&failure_location(&target, &error))),
     }
 }
+
+/// GoTrue's mark in the fragment of an address it sends a browser to : a client tells it from the fragment of somebody else.
+const MARK: &str = "sb";
 
 /// Where the browser goes when a callback failed : the page, the error in its query and in its fragment.
 pub(super) fn failure_location(target: &str, error: &AuthError) -> String {
@@ -252,7 +283,9 @@ pub(super) fn failure_location(target: &str, error: &AuthError) -> String {
     let mut values = pairs_of(query);
     let kind = if error.oauth {
         error.code.clone()
-    } else if matches!(error.code.as_str(), "signup_disabled" | "user_banned" | "provider_email_needs_verification") {
+    } else if matches!(error.code.as_str(), "signup_disabled" | "user_banned" | "provider_email_needs_verification")
+        || (error.code == "email_exists" && error.status == 422)
+    {
         "access_denied".to_owned()
     } else {
         match error.status {
@@ -275,6 +308,7 @@ pub(super) fn failure_location(target: &str, error: &AuthError) -> String {
         values.insert("error_code".to_owned(), error.code.clone());
         fragment.insert("error_code".to_owned(), error.code.clone());
     }
+    fragment.insert(MARK.to_owned(), String::new());
     format!("{base}?{}#{}", go_encode(&values), go_encode(&fragment))
 }
 
@@ -316,28 +350,18 @@ async fn finish(
         return Err(AuthError::unexpected("Error getting user email from external provider"));
     }
     data.settle_email();
-    let flow = if state.flow_state_id.is_empty() {
-        None
-    } else {
-        let found = context
-            .sql("SELECT id::text FROM auth.flow_state WHERE id = $1::uuid", &[Some(state.flow_state_id.clone())])
-            .await
-            .map_err(|error| AuthError::database("Failed to find flow state", &error))?;
-        if found.rows.is_empty() {
-            return Err(AuthError::new(422, "flow_state_not_found", "Flow state not found"));
-        }
-        Some(state.flow_state_id.clone())
-    };
+    let flow = Some(state.flow_state_id.clone()).filter(|flow| !flow.is_empty());
     let user_id = match &state.linking_target_id {
         Some(target_user) => link(context, target_user, name, &data).await?,
         None => account(context, settings, name, &data, provider.email_optional, now).await?,
     };
     if let Some(flow) = flow {
         let auth_code = uuid::Uuid::new_v4().to_string();
-        context
+        let ended = context
             .sql(
                 "UPDATE auth.flow_state SET auth_code = $2::text, user_id = $3::uuid, provider_access_token = $4::text, \
-                 provider_refresh_token = $5::text, auth_code_issued_at = now(), updated_at = now() WHERE id = $1::uuid",
+                 provider_refresh_token = $5::text, auth_code_issued_at = now(), updated_at = now() \
+                 WHERE id = $1::uuid AND user_id IS NULL RETURNING id::text",
                 &[
                     Some(flow),
                     Some(auth_code.clone()),
@@ -348,6 +372,10 @@ async fn finish(
             )
             .await
             .map_err(|error| AuthError::oauth("server_error", error.to_string()))?;
+        if ended.rows.is_empty() {
+            // Another callback with the same state came first.
+            return Err(AuthError::new(400, "flow_state_already_used", "State has already been used"));
+        }
         return Ok(with_query(target, "code", &auth_code));
     }
     let signed = super::sessions::issue(context, settings, asked, &user_id, "oauth", None, now).await?;
@@ -364,6 +392,7 @@ async fn finish(
     if !tokens.refresh.is_empty() {
         fragment.insert("provider_refresh_token".to_owned(), tokens.refresh.clone());
     }
+    fragment.insert(MARK.to_owned(), String::new());
     Ok(format!("{target}#{}", go_encode(&fragment)))
 }
 

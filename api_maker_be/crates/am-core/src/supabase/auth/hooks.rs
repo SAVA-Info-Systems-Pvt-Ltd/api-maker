@@ -261,7 +261,7 @@ fn refusal(answer: &Value) -> Option<AuthError> {
 async fn in_database(context: &Context, hook: &Hook, schema: &str, name: &str, body: String) -> Result<Value> {
     let failed = |why: &dyn std::fmt::Display| {
         tracing::warn!(%why, hook = hook.name.setting(), uri = %hook.uri, "a hook of Auth failed");
-        AuthError::unexpected(format!("Error running hook URI: {}", hook.uri))
+        AuthError::unexpected(format!("Error running hook: {}", hook.name.said()))
     };
     let limit = format!("SELECT set_config('statement_timeout', '{FUNCTION_PATIENCE}', true)");
     let sql = format!("SELECT {}($1::jsonb)::text", am_supabase::ident::qualified(schema, name));
@@ -418,7 +418,7 @@ async fn decided(
         Ok(Some(hook)) => call(context, settings, hook, about()).await.map(Some),
         Err(why) => {
             tracing::error!(why, "a hook of Auth is on and can not be called : the step which needs it is refused");
-            Err(AuthError::unexpected(format!("Error running hook: {}", name.setting())))
+            Err(AuthError::unexpected(format!("Error running hook: {}", name.said())))
         }
     }
 }

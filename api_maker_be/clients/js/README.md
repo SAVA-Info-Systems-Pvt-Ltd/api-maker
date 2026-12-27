@@ -36,6 +36,25 @@ const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_AN
 - `npx api-maker supabase status -o env`, `npx api-maker supabase gen types typescript`, `npx api-maker dev` : the
   engine's commands (`npx api-maker project --help` lists them).
 
+## `/ssr` : Next.js, SvelteKit, Nuxt, Remix, Astro
+
+`@supabase/ssr`, which keeps the session in cookies, with the same engine under it. An app which uses it changes the name in
+its imports, and this package is the only one it needs (`@supabase/ssr` and supabase-js come with it, in versions which fit) :
+
+```ts
+import { createServerClient } from '@sava-info-systems/api-maker-client/ssr'      // was : '@supabase/ssr'
+
+const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+    cookies: { getAll: () => cookieStore.getAll(), setAll: all => all.forEach(({ name, value, options }) => cookieStore.set(name, value, options)) },
+})
+```
+
+On the server the requests of the app stay in its process, as with `createClient` ; in a browser and on an edge runtime it is
+`@supabase/ssr` itself. The `apiMaker` options and `API_MAKER=off` are the same.
+
+An app which wants the versions of supabase-js and `@supabase/ssr` it has keeps them with `overrides` in its `package.json`
+(`resolutions` for Yarn, `pnpm.overrides` for pnpm). Then nothing changes but the engine under them.
+
 ## `g` : the calls of the code of API Maker
 
 `g.sys` of a custom API, a hook or a scheduler, in the app : the same calls, the same arguments, the same answers.
@@ -97,6 +116,6 @@ await g.sys.cache.setKey('greeting', 'hello', 60)
 <p>⭐ A star helps other developers find API Maker. Found a bug or have an idea? <a href="https://github.com/SAVA-Info-Systems-Pvt-Ltd/api-maker/issues/new/choose">Open an issue</a>.</p>
 <!-- /github:repositories -->
 
-Tests : `npm test` (Node.js 18 or newer). The types of `g` : `AM_TEST_TYPESCRIPT=<a typescript package> npm test`. On a
+Tests : `npm test` (Node.js 18 or newer). The types of `g` and of `/ssr` : `AM_TEST_TYPESCRIPT=<a typescript package> npm test`. On a
 real engine in the process : `AM_TEST_LIBRARY_PROJECT=<api_maker folder> AM_TEST_G_PROJECT=<api_maker folder>
-AM_ENGINE_LIBRARY=<libam_engine> AM_ENGINE_ADDON=<am_engine.node> node --test test/library.test.js test/g.live.test.js`.
+AM_ENGINE_LIBRARY=<libam_engine> AM_ENGINE_ADDON=<am_engine.node> node --test test/library.test.js test/ssr.test.js test/g.live.test.js`.

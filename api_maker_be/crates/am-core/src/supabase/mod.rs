@@ -27,6 +27,7 @@ pub mod shadow;
 pub mod storage;
 pub mod storage_backend;
 pub mod storage_pull;
+mod storage_serve;
 pub mod third_party;
 pub mod tokens;
 pub mod webhooks;

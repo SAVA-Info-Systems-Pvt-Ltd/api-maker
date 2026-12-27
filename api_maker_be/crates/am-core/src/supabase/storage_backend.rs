@@ -157,6 +157,38 @@ impl Backend {
         }
     }
 
+    /// Some of the bytes of a version, from the first of the two to the second one : the rest is not read.
+    ///
+    /// # Errors
+    ///
+    /// [`Unread::Missing`] when there are none, else what failed : a file which ends before its part does, too.
+    pub async fn read_part(
+        &self,
+        bucket: &str,
+        name: &str,
+        version: &str,
+        (first, last): (u64, u64),
+    ) -> Result<Vec<u8>, Unread> {
+        let at = place(bucket, name, version).ok_or(Unread::Missing)?;
+        let wanted = usize::try_from(last - first + 1).map_err(|error| Unread::Failed(error.to_string()))?;
+        let part = match self {
+            Self::Folder(folder) => {
+                use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
+                let failed = |error: std::io::Error| match error.kind() {
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => Unread::Missing,
+                    _ => Unread::Failed(error.to_string()),
+                };
+                let mut file = tokio::fs::File::open(folder.join(&at)).await.map_err(failed)?;
+                file.seek(std::io::SeekFrom::Start(first)).await.map_err(failed)?;
+                let mut part = Vec::with_capacity(wanted);
+                file.take(last - first + 1).read_to_end(&mut part).await.map_err(failed)?;
+                part
+            }
+            Self::S3(s3) => s3.read_part(&at, first, last).await?,
+        };
+        if part.len() == wanted { Ok(part) } else { Err(Unread::Failed(format!("{at} is shorter than its row says"))) }
+    }
+
     /// Whether the bytes of a version are kept.
     ///
     /// # Errors
@@ -385,6 +417,24 @@ impl S3Place {
 
     fn driver(&self) -> Result<std::sync::Arc<crate::s3::Driver>, String> {
         self.holder.driver().map_err(|error| said(&error))
+    }
+
+    /// Some of the bytes of an object, a window after the other.
+    async fn read_part(&self, at: &str, first: u64, last: u64) -> Result<Vec<u8>, Unread> {
+        let driver = self.driver().map_err(Unread::Failed)?;
+        let key = self.key(at);
+        let mut part = Vec::new();
+        let mut from = first;
+        while from <= last {
+            let to = last.min(from + READ_WHOLE - 1);
+            match self.bucket.get_part(&driver, &key, from, to).await {
+                Ok(bytes) => part.extend_from_slice(&bytes),
+                Err(error) if error.status == 404 => return Err(Unread::Missing),
+                Err(error) => return Err(Unread::Failed(said(&error))),
+            }
+            from = to + 1;
+        }
+        Ok(part)
     }
 
     /// The bytes of an object : in one request when it is small, else in windows through a file of the temporary

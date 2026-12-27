@@ -103,6 +103,73 @@ async function connectionsDuring(work) {
     return opened
 }
 
+test('an app which holds this file several times has one engine, and each call gets its own answer', async () => {
+    // A bundler makes the copies : one for the middleware of Next.js, one for its pages.
+    const second = await import('../src/library.js?second')
+    assert.notEqual(second.engineOf, engineOf)
+    const kept = globalThis[Symbol.for('apimaker.dev/client/engines')]
+    const before = { addon: kept.addon, keeper: kept.keeper }
+    const opened = []
+    // An addon which answers later, the last question first : a body which says what was asked.
+    const waiting = []
+    kept.keeper = setInterval(() => {}, 0x7fffffff)
+    kept.addon = {
+        open: options => opened.push(JSON.parse(options).project),
+        close: () => {},
+        fetch: (_engine, head, _body, id) => {
+            const length = head.readUInt32LE(4 + head.readUInt32LE(0))
+            const start = 8 + head.readUInt32LE(0)
+            waiting.push({ id, body: head.subarray(start, start + length) })
+            return true
+        },
+    }
+    try {
+        const [ours, theirs] = [engineOf('/nowhere/api_maker'), second.engineOf('/nowhere/api_maker')]
+        assert.equal(theirs, ours)
+        assert.deepEqual(opened, ['/nowhere/api_maker'])
+        const asked = Array.from({ length: 20 }, (_, at) => `/rest/v1/notes?id=eq.${at}`)
+        const answers = asked.map((target, at) => (at % 2 ? ours : theirs).fetch(`http://localhost${target}`).then(answer => answer.text()))
+        await new Promise(resolve => setImmediate(resolve))
+        for (const { id, body } of waiting.reverse()) {
+            const settle = kept.pending.get(id)
+            kept.pending.delete(id)
+            settle(Buffer.concat([Buffer.from([200, 0, 0, 0, 0, 0, 0, 0]), body]))
+        }
+        assert.deepEqual(await Promise.all(answers), asked)
+        ours.close()
+    } finally {
+        clearInterval(kept.keeper)
+        Object.assign(kept, before)
+    }
+})
+
+test('every thread of the app, and every copy of this file in it, gets the answers to its own questions', { skip }, async () => {
+    const asks = `
+        import { workerData } from 'node:worker_threads'
+        const { name, file } = workerData
+        const { engineOf } = await import(file)
+        const engine = engineOf(${JSON.stringify(PROJECT)})
+        const { keys } = await engine.describe()
+        const wrong = []
+        await Promise.all(Array.from({ length: 200 }, async (_, at) => {
+            // A table which is not there : the engine says its name.
+            const table = \`none_of_\${name}_\${at}\`
+            const said = await (await engine.fetch(\`http://localhost/rest/v1/\${table}\`, { headers: { apikey: keys.publishable } })).text()
+            if (!said.includes(\`public.\${table}'\`)) wrong.push(\`\${table} : \${said.slice(0, 200)}\`)
+        }))
+        if (wrong.length) throw new Error(\`\${name} : \${wrong.length} answers of somebody else, as \${wrong[0]}\`)
+    `
+    const { Worker } = await import('node:worker_threads')
+    const file = new URL('../src/library.js', import.meta.url).href
+    const thread = (name, address) =>
+        new Promise((resolve, reject) => {
+            const worker = new Worker(new URL(`data:text/javascript,${encodeURIComponent(asks)}`), { workerData: { name, file: address } })
+            worker.once('error', reject)
+            worker.once('exit', code => (code === 0 ? resolve() : reject(new Error(`${name} ended with ${code}`))))
+        })
+    await Promise.all([thread('one', file), thread('two', file), thread('three', `${file}?copy`)])
+})
+
 test('supabase-js, Realtime and g reach the engine of the folder in this process, and no socket is opened', { skip, timeout: 300000 }, async () => {
     const folder_ = path.resolve(PROJECT)
     const engine = engineOf(folder_)

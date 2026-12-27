@@ -36,6 +36,14 @@
             "node": "./src/index.js",
             "default": "./src/browser.js"
         },
+        "./ssr": {
+            "types": "./src/ssr.d.ts",
+            "browser": "./src/ssr-browser.js",
+            "worker": "./src/ssr-browser.js",
+            "workerd": "./src/ssr-browser.js",
+            "node": "./src/ssr.js",
+            "default": "./src/ssr-browser.js"
+        },
         "./engine": {
             "types": "./src/engine.d.ts",
             "node": "./src/engine.js"
@@ -59,9 +67,10 @@
         "node": ">=18.0.0"
     },
     "scripts": {
-        "test": "node --test test/client.test.js test/shadow.test.js test/g.test.js test/library.test.js"
+        "test": "node --test test/client.test.js test/shadow.test.js test/g.test.js test/library.test.js test/ssr.test.js"
     },
     "dependencies": {
+        "@supabase/ssr": "^0.12.7",
         "@supabase/supabase-js": "^2.120.0"
     },
     "optionalDependencies": {

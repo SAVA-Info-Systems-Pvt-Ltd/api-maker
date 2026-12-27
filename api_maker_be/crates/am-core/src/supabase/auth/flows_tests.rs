@@ -1,4 +1,4 @@
-//! `/auth/v1` against what GoTrue 2.199 answered : sign-ups, codes by mail and by SMS, changes of an address, the hooks of
+//! `/auth/v1` against what GoTrue 2.200 answered : sign-ups, codes by mail and by SMS, changes of an address, the hooks of
 //! a project and everything they may answer, asked of GoTrue by `testdata/gotrue/record.mjs` and asked here of the engine.
 //! What the hooks are sent is compared too. The test needs a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`) :
 //! else it does nothing.

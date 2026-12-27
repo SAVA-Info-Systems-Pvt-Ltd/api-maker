@@ -708,6 +708,23 @@ impl Bucket {
         Ok(answer.body)
     }
 
+    /// The bytes of an object from one place to another, both read.
+    ///
+    /// # Errors
+    ///
+    /// What the store said : no such object, no such bytes.
+    pub async fn get_part(&self, driver: &Driver, key: &str, first: u64, last: u64) -> Result<Vec<u8>, S3Error> {
+        let asked = Asked {
+            method: "GET",
+            key: Some(key),
+            query: Vec::new(),
+            headers: vec![("range".to_owned(), format!("bytes={first}-{last}"))],
+            body: Bytes::new(),
+            payload: sign::EMPTY_SHA256.to_owned(),
+        };
+        Ok(self.send(driver, &asked, None).await?.body)
+    }
+
     /// Brings an object into a file, window after window, each one asked again from where it stopped when it was cut.
     /// Gives the bytes written.
     ///

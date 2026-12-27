@@ -194,8 +194,8 @@ async fn create(context: &Context, settings: &Settings, body: &Map<String, Value
     let email_confirm = body.get("email_confirm").and_then(Value::as_bool).unwrap_or(false);
     let phone_confirm = body.get("phone_confirm").and_then(Value::as_bool).unwrap_or(false);
     let mut identity_data = Map::new();
-    if let Some(email) = &email {
-        identity_data.insert("email".to_owned(), Value::String(email.clone()));
+    if let Some(address) = email.as_ref().or(phone.as_ref()) {
+        identity_data.insert(provider.to_owned(), Value::String(address.clone()));
     }
     identity_data.insert("email_verified".to_owned(), Value::Bool(false));
     identity_data.insert("phone_verified".to_owned(), Value::Bool(false));

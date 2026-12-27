@@ -42,7 +42,18 @@ struct SignIn<'a> {
     /// The program it is for, and the scopes the user gave it.
     program: Option<(&'a str, &'a str)>,
     /// Whether the user signed up with it.
-    new: bool,
+    signed_up: SignedUp,
+}
+
+/// Whether a sign-in is the end of a sign-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignedUp {
+    /// The user was there and confirmed.
+    Before,
+    /// This request made the user.
+    Made,
+    /// The user was there, and nobody had confirmed them.
+    Found,
 }
 
 /// The level and the methods of a session.
@@ -168,11 +179,12 @@ pub async fn issue(
     factor: Option<&str>,
     now: i64,
 ) -> Result<Reply> {
-    let sign_in = SignIn { user_id, method, factor, weak_password: false, program: None, new: false };
+    let sign_in = SignIn { user_id, method, factor, weak_password: false, program: None, signed_up: SignedUp::Before };
     issue_with(context, settings, asked, sign_in, now).await
 }
 
-/// [`issue`] for a user who signed up a moment ago with a password, where nobody confirms an address.
+/// [`issue`] for somebody who signed up with a password, where nobody confirms an address : `made` with this request, or
+/// there before it, by an admin or with a code which was never used.
 ///
 /// # Errors
 ///
@@ -182,9 +194,11 @@ pub(super) async fn issue_to_new(
     settings: &Settings,
     asked: &Asked,
     user_id: &str,
+    made: bool,
     now: i64,
 ) -> Result<Reply> {
-    let sign_in = SignIn { user_id, method: "password", factor: None, weak_password: false, program: None, new: true };
+    let signed_up = if made { SignedUp::Made } else { SignedUp::Found };
+    let sign_in = SignIn { user_id, method: "password", factor: None, weak_password: false, program: None, signed_up };
     issue_with(context, settings, asked, sign_in, now).await
 }
 
@@ -209,18 +223,21 @@ pub(super) async fn issue_to_program(
         context,
         settings,
         asked,
-        SignIn { user_id, method, factor: None, weak_password: false, program, new: false },
+        SignIn { user_id, method, factor: None, weak_password: false, program, signed_up: SignedUp::Before },
         now,
     )
     .await
 }
 
-/// The answer of a sign-up is the user as GoTrue wrote it : without `confirmed_at` (a column the database makes), and
-/// with the metadata of the user as the data of their identity, which are one and the same until they are read again.
-fn as_signed_up(user: &mut Value) {
-    let metadata = user["user_metadata"].clone();
-    if let Some(identity) = user["identities"].get_mut(0) {
-        identity["identity_data"] = metadata;
+/// The answer of a sign-up is the user as GoTrue wrote it : without `confirmed_at` (a column the database makes), and for
+/// somebody it made with the metadata of the user as the data of their identity, which are one and the same until they
+/// are read again.
+fn as_signed_up(user: &mut Value, signed_up: SignedUp) {
+    if signed_up == SignedUp::Made {
+        let metadata = user["user_metadata"].clone();
+        if let Some(identity) = user["identities"].get_mut(0) {
+            identity["identity_data"] = metadata;
+        }
     }
     if let Some(user) = user.as_object_mut() {
         user.remove("confirmed_at");
@@ -231,7 +248,7 @@ async fn issue_with(
     context: &Context,
     settings: &Settings,
     asked: &Asked,
-    SignIn { user_id, method, factor, weak_password, program, new }: SignIn<'_>,
+    SignIn { user_id, method, factor, weak_password, program, signed_up }: SignIn<'_>,
     now: i64,
 ) -> Result<Reply> {
     let session_id = uuid::Uuid::new_v4().to_string();
@@ -269,8 +286,8 @@ async fn issue_with(
     let mut user = users::raw_user(context, user_id)
         .await?
         .ok_or_else(|| AuthError::new(404, "user_not_found", "User not found"))?;
-    if new {
-        as_signed_up(&mut user);
+    if signed_up != SignedUp::Before {
+        as_signed_up(&mut user, signed_up);
     }
     let state = state_of(context, &session_id).await?;
     match access_token(context, settings, &user, &session_id, &state, method, now).await {
@@ -377,14 +394,20 @@ async fn password_grant(
         return Err(invalid());
     }
     let by_email = text(body, "email").is_some();
-    if by_email && settings.email_confirmations && field(&user, "email_confirmed_at").is_none() {
+    if by_email && field(&user, "email_confirmed_at").is_none() {
         return Err(AuthError::new(400, "email_not_confirmed", "Email not confirmed"));
     }
-    if !by_email && field(&user, "phone_confirmed_at").is_none() && !settings.sms_autoconfirm {
+    if !by_email && field(&user, "phone_confirmed_at").is_none() {
         return Err(AuthError::new(400, "phone_not_confirmed", "Phone not confirmed"));
     }
-    let sign_in =
-        SignIn { user_id: &id, method: "password", factor: None, weak_password: true, program: None, new: false };
+    let sign_in = SignIn {
+        user_id: &id,
+        method: "password",
+        factor: None,
+        weak_password: true,
+        program: None,
+        signed_up: SignedUp::Before,
+    };
     issue_with(context, settings, asked, sign_in, now).await
 }
 
@@ -742,10 +765,14 @@ async fn apply(
             Ok(Applied::SignedIn(if by_link { "email/signup" } else { "otp" }))
         }
         Purpose::Recovery => {
+            if field(user, "email_confirmed_at").is_none() {
+                // The link proves the address. A password set before that may be of somebody who does not own it.
+                users::forget_unconfirmed_password(context, &id).await?;
+                users::confirm(context, &id).await?;
+            }
             context
                 .sql(
-                    "WITH done AS (UPDATE auth.users SET recovery_token = '', email_confirmed_at = coalesce(email_confirmed_at, now()), \
-                     updated_at = now() WHERE id = $1::uuid RETURNING id) \
+                    "WITH done AS (UPDATE auth.users SET recovery_token = '', updated_at = now() WHERE id = $1::uuid RETURNING id) \
                      DELETE FROM auth.one_time_tokens WHERE user_id = $1::uuid AND token_type = 'recovery_token'",
                     &[Some(id)],
                 )

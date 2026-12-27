@@ -3,9 +3,13 @@
 //!
 //! The addon is thin : the engine is the library `libam_engine` (crate `am-engine`), which the client names
 //! ([`load`]) and this addon loads and calls. A request, a call of `g.sys`, a piece of a stream are sent with a number
-//! the client chose, and return at once ; the answer comes back through one function of the client ([`listen`]),
-//! called on the thread of JavaScript with that number and the answer's bytes (a `Buffer`, made without a copy of
-//! them). The engine's threads never enter JavaScript : they hand the answer to Node-API's queue of the event loop.
+//! the client chose, and return at once ; the answer comes back through the function of the client which asked
+//! ([`listen`]), called on its thread of JavaScript with that number and the answer's bytes (a `Buffer`, made without a
+//! copy of them). The engine's threads never enter JavaScript : they hand the answer to Node-API's queue of the event
+//! loop.
+//!
+//! A process may hold several clients : one in each of its `worker_threads`, in each context of a test runner. Each has
+//! numbers of its own, so each call says whose function its answer is for (`listener`).
 //!
 //! The function of the client never keeps the event loop alive : the client does while it waits for answers, and only
 //! then (a timer of its own). An app whose work is done ends, its engine with it.
@@ -20,6 +24,7 @@
     reason = "the functions of the addon are named and typed by what JavaScript calls"
 )]
 
+use std::cell::Cell;
 use std::ffi::{c_char, c_void};
 use std::sync::OnceLock;
 
@@ -80,11 +85,25 @@ struct Library {
 
 static LIBRARY: OnceLock<Library> = OnceLock::new();
 
-/// The function of the client which is handed every answer : its number, and its bytes. Weak : it never keeps the
-/// event loop alive by itself ; the client does, while it waits for answers (a timer it refers and unrefers).
+/// The function of a client which is handed its answers : a number, and the bytes. Weak : it never keeps the event loop
+/// alive by itself ; the client does, while it waits for answers (a timer it refers and unrefers).
 type Settle = ThreadsafeFunction<FnArgs<(f64, Buffer)>, (), FnArgs<(f64, Buffer)>, Status, false, true>;
 
-static SETTLE: Mutex<Option<Settle>> = Mutex::new(None);
+/// The functions of the clients of this process, by their numbers (from 1). They stay for as long as it runs : an answer may
+/// come after the thread of its client ended, and Node-API lets it go then.
+static LISTENERS: Mutex<Vec<&'static Settle>> = Mutex::new(Vec::new());
+
+thread_local! {
+    /// The last function which was given on this thread : for a client which does not say its number (4.8.1 and older).
+    static LAST: Cell<Option<&'static Settle>> = const { Cell::new(None) };
+}
+
+/// The function of a client, as the library gives it back with the answer.
+#[expect(clippy::cast_possible_truncation, reason = "a number of `listen`")]
+fn listener_of(listener: Option<f64>) -> *mut c_void {
+    let named = listener.and_then(|number| LISTENERS.lock().get((whole(number) as usize).wrapping_sub(1)).copied());
+    named.or(LAST.get()).map_or(std::ptr::null_mut(), |settle| std::ptr::from_ref(settle).cast_mut().cast())
+}
 
 fn library() -> Result<&'static Library> {
     LIBRARY.get().ok_or_else(|| Error::from_reason("the library of the engine is not loaded (load)"))
@@ -126,19 +145,20 @@ fn of_whole(number: u64) -> f64 {
     number as f64
 }
 
-/// Hands an answer to the client, from a thread of the engine : through Node-API's queue of the event loop.
+/// Hands an answer to the client which asked, from a thread of the engine : through Node-API's queue of its event loop.
 ///
 /// # Safety
 ///
-/// `answer` : `len` bytes, read before this function comes back.
-unsafe extern "C" fn settled(_: *mut c_void, id: u64, answer: *const u8, len: usize) {
+/// `listener` : what [`listener_of`] gave. `answer` : `len` bytes, read before this function comes back.
+unsafe extern "C" fn settled(listener: *mut c_void, id: u64, answer: *const u8, len: usize) {
     let bytes = if answer.is_null() || len == 0 {
         Vec::new()
     } else {
         // SAFETY: what the caller says.
         unsafe { std::slice::from_raw_parts(answer, len) }.to_vec()
     };
-    if let Some(settle) = SETTLE.lock().as_ref() {
+    // SAFETY: a function of `LISTENERS`, which stays for as long as the process runs.
+    if let Some(settle) = unsafe { listener.cast::<Settle>().as_ref() } {
         settle.call((of_whole(id), Buffer::from(bytes)).into(), ThreadsafeFunctionCallMode::NonBlocking);
     }
 }
@@ -188,12 +208,15 @@ pub fn load(path: String) -> Result<String> {
     Ok(unsafe { std::ffi::CStr::from_ptr((loaded.build)()) }.to_string_lossy().into_owned())
 }
 
-/// The function every answer is handed to, on the thread of JavaScript : `settle(id, answer)`. It does not keep the
-/// event loop alive : the client does, while it waits for answers.
+/// The function the answers of a client are handed to, on its thread of JavaScript : `settle(id, answer)`. Its number, which
+/// each call then says. It does not keep the event loop alive : the client does, while it waits for answers.
 #[napi(catch_unwind)]
-pub fn listen(settle: Settle) {
-    let earlier = SETTLE.lock().replace(settle);
-    drop(earlier);
+pub fn listen(settle: Settle) -> f64 {
+    let settle: &'static Settle = Box::leak(Box::new(settle));
+    LAST.set(Some(settle));
+    let mut listeners = LISTENERS.lock();
+    listeners.push(settle);
+    of_whole(listeners.len() as u64)
 }
 
 /// Opens the engine of a project folder (`options` : JSON, as `am_engine_open` takes them) : its number. Throws why
@@ -280,9 +303,10 @@ pub fn describe(engine: f64) -> AsyncTask<Described> {
     AsyncTask::new(Described { engine: whole(engine) })
 }
 
-/// A request of the app (`head` written as the library reads it, `body` apart) : its answer is settled under `id`.
+/// A request of the app (`head` written as the library reads it, `body` apart) : its answer is settled under `id`, by the
+/// function of that `listener`.
 #[napi(catch_unwind)]
-pub fn fetch(engine: f64, head: Buffer, body: Option<Buffer>, id: f64) -> Result<bool> {
+pub fn fetch(engine: f64, head: Buffer, body: Option<Buffer>, id: f64, listener: Option<f64>) -> Result<bool> {
     let library = library()?;
     let (body_ptr, body_len) = body.as_ref().map_or((std::ptr::null(), 0), |body| (body.as_ptr(), body.len()));
     // SAFETY: bytes of this call, copied by the library before it returns ; the function which settles answers.
@@ -295,7 +319,7 @@ pub fn fetch(engine: f64, head: Buffer, body: Option<Buffer>, id: f64) -> Result
             body_len,
             0,
             Some(settled),
-            std::ptr::null_mut(),
+            listener_of(listener),
             whole(id),
         )
     };
@@ -304,7 +328,7 @@ pub fn fetch(engine: f64, head: Buffer, body: Option<Buffer>, id: f64) -> Result
 
 /// A call of `g.sys` (`args` : the list of its arguments as JSON) : its answer is settled under `id`.
 #[napi(catch_unwind)]
-pub fn sys(engine: f64, call: String, args: String, tagged: bool, id: f64) -> Result<bool> {
+pub fn sys(engine: f64, call: String, args: String, tagged: bool, id: f64, listener: Option<f64>) -> Result<bool> {
     let library = library()?;
     // SAFETY: bytes of this call, copied by the library before it returns ; the function which settles answers.
     let sent = unsafe {
@@ -317,7 +341,7 @@ pub fn sys(engine: f64, call: String, args: String, tagged: bool, id: f64) -> Re
             u32::from(tagged),
             0,
             Some(settled),
-            std::ptr::null_mut(),
+            listener_of(listener),
             whole(id),
         )
     };
@@ -327,11 +351,11 @@ pub fn sys(engine: f64, call: String, args: String, tagged: bool, id: f64) -> Re
 /// Opens a socket of Realtime (`head` : its request) : the answer (`101` and its stream, or a refusal) is settled
 /// under `id`.
 #[napi(catch_unwind)]
-pub fn socket(engine: f64, head: Buffer, id: f64) -> Result<bool> {
+pub fn socket(engine: f64, head: Buffer, id: f64, listener: Option<f64>) -> Result<bool> {
     let library = library()?;
     // SAFETY: bytes of this call, copied by the library before it returns ; the function which settles answers.
     let sent = unsafe {
-        (library.socket)(whole(engine), head.as_ptr(), head.len(), 0, Some(settled), std::ptr::null_mut(), whole(id))
+        (library.socket)(whole(engine), head.as_ptr(), head.len(), 0, Some(settled), listener_of(listener), whole(id))
     };
     Ok(sent == 1)
 }
@@ -346,9 +370,9 @@ pub fn send(socket: f64, binary: bool, data: Buffer) -> Result<bool> {
 
 /// Asks for the next piece of a stream or of a socket : settled under `id`.
 #[napi(catch_unwind)]
-pub fn next(stream: f64, id: f64) -> Result<bool> {
+pub fn next(stream: f64, id: f64, listener: Option<f64>) -> Result<bool> {
     // SAFETY: the function which settles answers.
-    let sent = unsafe { (library()?.next)(whole(stream), 0, Some(settled), std::ptr::null_mut(), whole(id)) };
+    let sent = unsafe { (library()?.next)(whole(stream), 0, Some(settled), listener_of(listener), whole(id)) };
     Ok(sent == 1)
 }
 

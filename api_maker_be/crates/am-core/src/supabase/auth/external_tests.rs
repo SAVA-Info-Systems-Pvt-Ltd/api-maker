@@ -35,13 +35,16 @@ fn a_failed_callback_says_why_in_the_query_and_the_fragment() {
         failed,
         "http://localhost:3000/welcome?error=access_denied&error_code=provider_email_needs_verification\
          &error_description=Unverified+email+with+github.&keep=1\
-         #error=access_denied&error_code=provider_email_needs_verification&error_description=Unverified+email+with+github."
+         #error=access_denied&error_code=provider_email_needs_verification&error_description=Unverified+email+with+github.&sb="
     );
     let denied = failure_location("http://x.test/", &AuthError::oauth("access_denied", "User denied"));
     assert_eq!(
         denied,
-        "http://x.test/?error=access_denied&error_description=User+denied#error=access_denied&error_description=User+denied"
+        "http://x.test/?error=access_denied&error_description=User+denied#error=access_denied&error_description=User+denied&sb="
     );
+    // An email somebody else has is the user's to change ; linking an identity answers it with 400.
+    let taken = |status| failure_location("http://x.test/", &AuthError::new(status, "email_exists", "x"));
+    assert!(taken(422).contains("error=access_denied") && taken(400).contains("error=invalid_request"));
     assert!(failure_location("http://x.test/", &AuthError::unexpected("x")).contains("error=server_error"));
     assert!(is_azure("https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0"));
     assert!(!is_azure("https://login.microsoftonline.com.evil.test/t/v2.0"));
@@ -425,10 +428,25 @@ async fn users_of_other_providers_sign_in_link_and_unlink_as_gotrue_does_it() {
     let page = location(&denied);
     assert_eq!(fragment_of(&page).get("error_description").map(String::as_str), Some("The user said no"));
     assert!(!fragment_of(&page).contains_key("error_code"));
-    let missing = auth(asked("GET", "/auth/v1/callback", "code=good", &[], b"")).await;
-    assert_eq!((missing.status, json_of(&missing)["error_code"].clone()), (400, json!("bad_oauth_callback")));
-    let forged = auth(asked("GET", "/auth/v1/callback", "code=good&state=not-a-state", &[], b"")).await;
-    assert_eq!((forged.status, json_of(&forged)["error_code"].clone()), (400, json!("bad_oauth_state")));
+    // Without a state which says where they came from, they go to the site, and the error in its query alone.
+    let site = Settings::of(&context).site_url;
+    for (query, why) in [
+        (
+            "code=good",
+            "error=invalid_request&error_code=bad_oauth_callback&error_description=OAuth+state+parameter+missing",
+        ),
+        (
+            "code=good&state=not-a-state",
+            "error=invalid_request&error_code=bad_oauth_state&error_description=OAuth+state+parameter+is+invalid",
+        ),
+        (
+            "code=good&state=5f0c1c5e-0000-4000-8000-000000000000",
+            "error=invalid_request&error_code=bad_oauth_state&error_description=OAuth+state+not+found+or+expired",
+        ),
+    ] {
+        let lost = auth(asked("GET", "/auth/v1/callback", query, &[], b"")).await;
+        assert_eq!((lost.status, location(&lost)), (303, format!("{site}?{why}")));
+    }
     let refused = auth(asked("GET", "/auth/v1/callback", &format!("code=bad&state={state}"), &[], b"")).await;
     let page = location(&refused);
     assert_eq!(query_of(&page).get("error").map(String::as_str), Some("server_error"));

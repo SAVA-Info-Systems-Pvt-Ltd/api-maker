@@ -270,7 +270,7 @@ async fn a_hook_which_decides_and_can_not_be_called_refuses() {
     let hooks = "[auth.hook.before_user_created]\nenabled = true\nuri = \"https://hooks.example.com/who\"\nsecrets = \"env(HOOK)\"\n";
     let project = Project::new(&url, hooks, &[]);
     let (status, refused) = project.post("/otp", json!({ "email": project.email() })).await;
-    assert_eq!((status, refused["msg"].as_str()), (500, Some("Error running hook: before_user_created")));
+    assert_eq!((status, refused["msg"].as_str()), (500, Some("Error running hook: before-user-created")));
     assert!(project.context.mailbox.newest_first().is_empty());
 }
 

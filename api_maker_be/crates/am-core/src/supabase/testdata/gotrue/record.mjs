@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const [, , network, database, owner, only] = process.argv
-const image = 'public.ecr.aws/supabase/gotrue:v2.199.0'
+const image = 'public.ecr.aws/supabase/gotrue:v2.200.0'
 const postgres = 'public.ecr.aws/supabase/postgres:17.12.0.006'
 const PORT = 54188
 const HOOKS = 54189
@@ -501,6 +501,92 @@ const refusing = scenario('no confirmation, and a database which refuses', [], [
   { name: 'the admin removes the user', method: 'DELETE', path: '/admin/users/{{annid}}', as: 'service' },
   { name: 'the admin removes the user again', method: 'DELETE', path: '/admin/users/{{annid}}', as: 'service' },
 ], { GOTRUE_MAILER_AUTOCONFIRM: 'true' }, CONFIG.replace('enable_confirmations = true', 'enable_confirmations = false'))
+// Somebody signs up with the address of another person, who never confirms it ; its owner comes later, by a mail. The password
+// which was set before must not open the account then.
+const user = (name, as) => get(name, '/user', { as })
+const older = (which, off) => [
+  post(`${which} : sign up`, '/signup', { email: `${which}{{u}}@example.com`, password: PASSWORD, data: { from: 'the first' } }, off ? {} : MAIL),
+  post(`${which} : sign up with another password`, '/signup', { email: `${which}{{u}}@example.com`, password: 'Another-Passw0rd!', data: { from: 'the second' } }, off ? {} : MAIL),
+  withPassword(`${which} : the first password before the mail`, `${which}{{u}}@example.com`),
+]
+const HOLD = 'the admin makes a user nobody confirmed'
+const held = (which) => post(`${which} : ${HOLD}`, '/admin/users', { email: `${which}{{u}}@example.com`, password: PASSWORD, user_metadata: { from: 'the admin' } }, { as: 'service' })
+const byMail = (which, type) => post(`${which} : the code of the mail`, '/verify', { type, email: `${which}{{u}}@example.com`, token: '{{code}}' }, session(which))
+const after = (which) => [user(`${which} : the user then`, which), withPassword(`${which} : the first password after the mail`, `${which}{{u}}@example.com`)]
+const unconfirmed = scenario('accounts nobody confirmed', [overHttp('send_email')], [
+  ...older('link'),
+  post('link : a magic link', '/otp', { email: 'link{{u}}@example.com' }, MAIL),
+  byMail('link', 'email'),
+  ...after('link'),
+  ...older('forgot'),
+  post('forgot : a password is forgotten', '/recover', { email: 'forgot{{u}}@example.com' }, MAIL),
+  byMail('forgot', 'recovery'),
+  ...after('forgot'),
+  held('held'),
+  post('held : a magic link which makes nobody', '/otp', { email: 'held{{u}}@example.com', create_user: false }, MAIL),
+  byMail('held', 'email'),
+  ...after('held'),
+])
+const withoutCodes = CONFIG.replace('enable_confirmations = true', 'enable_confirmations = false')
+const nobodyHasTo = scenario('nobody has to confirm', [overHttp('send_email')], [
+  post('fresh : a magic link', '/otp', { email: 'fresh{{u}}@example.com', data: { from: 'the link' } }, MAIL),
+  byMail('fresh', 'email'),
+  user('fresh : the user then', 'fresh'),
+  post('fresh : a magic link again', '/otp', { email: 'fresh{{u}}@example.com' }, MAIL),
+  post('fresh : its code as the one of a magic link', '/verify', { type: 'magiclink', email: 'fresh{{u}}@example.com', token: '{{code}}' }),
+  held('link'),
+  post('link : a magic link', '/otp', { email: 'link{{u}}@example.com' }, MAIL),
+  byMail('link', 'email'),
+  ...after('link'),
+  held('forgot'),
+  post('forgot : a password is forgotten', '/recover', { email: 'forgot{{u}}@example.com' }, MAIL),
+  byMail('forgot', 'recovery'),
+  ...after('forgot'),
+  held('signs'),
+  withPassword('signs : a sign-in before', 'signs{{u}}@example.com'),
+  post('signs : sign up with another password', '/signup', { email: 'signs{{u}}@example.com', password: 'Another-Passw0rd!', data: { from: 'the sign-up' } }, session('signs')),
+  ...after('signs'),
+  post('signs : sign up again', '/signup', { email: 'signs{{u}}@example.com', password: PASSWORD }),
+], { GOTRUE_MAILER_AUTOCONFIRM: 'true' }, withoutCodes)
+const byPhone = (which, number) => [
+  post(`${which} : a code by phone`, '/otp', { phone: `${number}{{u}}`, data: { from: 'the code' } }, SMS),
+  post(`${which} : the code of the SMS`, '/verify', { type: 'sms', phone: `${number}{{u}}`, token: '{{code}}' }, session(which)),
+  user(`${which} : the user then`, which),
+]
+const withPhone = (name, number) => post(name, '/token?grant_type=password', { phone: `${number}{{u}}`, password: PASSWORD })
+const heldPhone = (which, number) => post(`${which} : ${HOLD}`, '/admin/users', { phone: `${number}{{u}}`, password: PASSWORD, user_metadata: { from: 'the admin' } }, { as: 'service' })
+const phones = scenario('phones nobody confirmed', [overHttp('send_sms')], [
+  post('sms : sign up', '/signup', { phone: '1601{{u}}', password: PASSWORD, data: { from: 'the first' } }, SMS),
+  withPhone('sms : the first password before the code', '1601'),
+  ...byPhone('sms', '1601'),
+  withPhone('sms : the first password after the code', '1601'),
+])
+const noPhoneHasTo = scenario('no phone has to be confirmed', [overHttp('send_sms')], [
+  ...byPhone('fresh', '1602'),
+  heldPhone('held', '1603'),
+  withPhone('held : a sign-in before', '1603'),
+  ...byPhone('held', '1603'),
+  withPhone('held : the first password after the code', '1603'),
+  heldPhone('signs', '1604'),
+  post('signs : sign up with another password', '/signup', { phone: '1604{{u}}', password: 'Another-Passw0rd!', data: { from: 'the sign-up' } }, session('signs')),
+  user('signs : the user then', 'signs'),
+  withPhone('signs : the first password', '1604'),
+  post('signs : sign up again', '/signup', { phone: '1604{{u}}', password: PASSWORD }),
+], { GOTRUE_SMS_AUTOCONFIRM: 'true' }, CONFIG.replace('enable_signup = true\nenable_confirmations = true', 'enable_signup = true\nenable_confirmations = false'))
+const members = scenario('nobody signs up', [overHttp('send_email')], [
+  held('held'),
+  post('held : a magic link', '/otp', { email: 'held{{u}}@example.com' }),
+  post('held : a magic link which makes nobody', '/otp', { email: 'held{{u}}@example.com', create_user: false }),
+  post('a magic link for nobody', '/otp', { email: 'nobody{{u}}@example.com' }),
+  post('a magic link for nobody which makes nobody', '/otp', { email: 'nobody{{u}}@example.com', create_user: false }),
+  post('held : a password is forgotten', '/recover', { email: 'held{{u}}@example.com' }, MAIL),
+  byMail('held', 'recovery'),
+  post('held : a magic link then', '/otp', { email: 'held{{u}}@example.com' }, MAIL),
+  post('a code by phone for nobody', '/otp', { phone: '1605{{u}}' }),
+  post('a code by phone for nobody which makes nobody', '/otp', { phone: '1605{{u}}', create_user: false }),
+  heldPhone('phone', '1606'),
+  post('phone : a code by phone', '/otp', { phone: '1606{{u}}' }),
+], { GOTRUE_DISABLE_SIGNUP: 'true', GOTRUE_MAILER_AUTOCONFIRM: 'true' }, withoutCodes.replace('[auth]\n', '[auth]\nenable_signup = false\n'))
 /** ID tokens are signed with a key of P-256 only, as the CLI gives GoTrue one. */
 function signingKeys() {
   const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
@@ -510,7 +596,7 @@ function signingKeys() {
     { kty: 'oct', k: secret, kid: 'older', alg: 'HS256', use: 'sig', key_ops: ['verify'] },
   ])
 }
-const every = [codes, changes, one, answers, decisions, ...inside, pkce, oauth, closed, invited, refusing]
+const every = [codes, changes, one, answers, decisions, ...inside, pkce, oauth, closed, invited, refusing, unconfirmed, nobodyHasTo, phones, noPhoneHasTo, members]
 const scenarios = every.filter((scenario) => !only || scenario.name === only)
 if (!scenarios.length) throw new Error(`no scenario is named ${only}`)
 

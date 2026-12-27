@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::keys::Caller;
 use super::storage::{StorageError, bucket_settings, global_limit, root_of, settings_sql, store, type_allowed};
-use super::{Asked, Context, Reply};
+use super::{Asked, Context, Reply, storage};
 
 /// The version of TUS.
 const VERSION: &str = "1.0.0";
@@ -257,42 +257,29 @@ pub(super) async fn may_write(
         .await
         .map_err(|thrown| StorageError::unexpected(format!("{thrown:?}")))?;
     let (settings, values) = settings_sql(caller);
-    let owner = caller.user_id().unwrap_or_default().to_owned();
-    let insert = "INSERT INTO storage.objects (bucket_id, name, owner, owner_id, metadata, version) \
-                  VALUES ($1::text, $2::text, nullif($3::text, '')::uuid, nullif($3::text, ''), '{}'::jsonb, 'tus-check')";
-    let update =
-        "UPDATE storage.objects SET version = 'tus-check' WHERE bucket_id = $1::text AND name = $2::text RETURNING id";
-    let row = vec![Some(bucket.to_owned()), Some(name.to_owned()), Some(owner)];
-    let names = vec![Some(bucket.to_owned()), Some(name.to_owned())];
-    let failed = |failed| match failed {
-        crate::engine::postgres::Failed::Statement(_, error) => StorageError::of_database(&error),
-        crate::engine::postgres::Failed::Other(thrown) => StorageError::unexpected(format!("{thrown:?}")),
-    };
-    // An upsert of a file which is there is checked by its update ; else by the insert of a new row. Whether it is there is
-    // asked on the connection of the transaction, as its owner, before it takes the role of the caller : a second connection
-    // of the pool, waited for while this one is held, never came once as many uploads began as the pool has connections.
-    let there = "SELECT 1 FROM storage.objects WHERE bucket_id = $1::text AND name = $2::text";
-    let exists = upsert
-        && transaction
-            .run(&[(there, &names)], false)
-            .await
-            .map_err(failed)?
-            .first()
-            .is_some_and(|at| !at.rows.is_empty());
+    let row = [
+        Some(bucket.to_owned()),
+        Some(name.to_owned()),
+        Some(caller.user_id().unwrap_or_default().to_owned()),
+        Some("{}".to_owned()),
+        Some("tus-check".to_owned()),
+        Some(uuid::Uuid::new_v4().to_string()),
+    ];
+    let upserts = storage::upsert_as_caller(&row);
     let mut steps: Vec<(&str, &[Option<String>])> = vec![(settings.as_str(), &values)];
     if upsert {
-        steps.push((update, &names));
-    }
-    if !exists {
-        steps.push((insert, &row));
+        steps.extend(upserts.iter().map(|(sql, row)| (*sql, row.as_slice())));
+    } else {
+        steps.push((storage::NEW_ROW, &row));
     }
     let checked = transaction.run(&steps, false).await;
     transaction.rollback().await;
-    // A file which is there and which no policy lets the caller update.
-    if checked.map_err(failed)?.last().is_none_or(|rows| rows.rows.is_empty()) && exists {
-        return Err(StorageError::refused_by_policy());
-    }
-    Ok(())
+    let answers = checked.map_err(|failed| match failed {
+        crate::engine::postgres::Failed::Statement(_, error) => StorageError::of_database(&error),
+        crate::engine::postgres::Failed::Other(thrown) => StorageError::unexpected(format!("{thrown:?}")),
+    })?;
+    // (The first answer is the one of the settings.)
+    if upsert { storage::upserted(&answers[1..]).map(|_| ()) } else { Ok(()) }
 }
 
 /// Adds bytes to an upload.
