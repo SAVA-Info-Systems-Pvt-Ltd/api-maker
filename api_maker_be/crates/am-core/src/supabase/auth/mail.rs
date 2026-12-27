@@ -305,19 +305,43 @@ pub fn render(written: Written, template: &str, values: &[(&str, &str)], data: &
     out
 }
 
-/// The text of a mail of HTML : its tags gone, its entities read, its lines kept.
+/// The address a tag of a link gives.
+fn address_of_link(tag: &str) -> Option<&str> {
+    let after = tag.split_once("href=")?.1;
+    let quote = after.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    after[1..].split_once(quote).map(|(address, _)| address).filter(|address| !address.is_empty())
+}
+
+/// The text of a mail of HTML : its tags gone, its entities read, its lines kept, the address of each link after its
+/// words (`Sign in ( https://… )`).
 #[must_use]
 pub fn text_of(html: &str) -> String {
+    read(html, true)
+}
+
+/// The text of HTML, `links` : with the addresses of its links.
+fn read(html: &str, links: bool) -> String {
     let mut text = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for character in html.chars() {
-        match character {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            other if !in_tag => text.push(other),
+    // The address of the link which is open, and where its words begin.
+    let mut link: Option<(&str, usize)> = None;
+    let mut rest = html;
+    while let Some((before, after)) = rest.split_once('<') {
+        text.push_str(before);
+        let (tag, next) = after.split_once('>').unwrap_or((after, ""));
+        rest = next;
+        match tag.split_whitespace().next().unwrap_or_default().to_ascii_lowercase().as_str() {
+            "a" if links => link = address_of_link(tag).map(|address| (address, text.len())),
+            "/a" => {
+                if let Some((address, words)) = link.take()
+                    && text[words..].trim() != address
+                {
+                    text.push_str(&format!(" ( {address} )"));
+                }
+            }
             _ => {}
         }
     }
+    text.push_str(rest);
     [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#34;", "\""), ("&#39;", "'"), ("&amp;", "&")]
         .iter()
         .fold(text, |text, (entity, letter)| text.replace(entity, letter))
@@ -489,6 +513,7 @@ fn tags(mail: &Mail) -> &'static [&'static str] {
 
 /// A mail in a list of Mailpit.
 fn summary(mail: &Mail) -> Value {
+    let snippet = if mail.html.is_empty() { mail.text.clone() } else { read(&mail.html, false) };
     json!({
         "ID": mail.id,
         "MessageID": format!("{}@mail.api-maker", mail.id),
@@ -504,7 +529,7 @@ fn summary(mail: &Mail) -> Value {
         "Tags": tags(mail),
         "Size": mail.html.len().max(mail.text.len()),
         "Attachments": 0,
-        "Snippet": mail.text.chars().take(250).collect::<String>(),
+        "Snippet": snippet.chars().take(250).collect::<String>(),
     })
 }
 
@@ -656,6 +681,13 @@ mod tests {
             "<p>Hello f@x.io,</p><p>code <strong>123456</strong> http://localhost:3000 frank {{ .Unknown }}</p>"
         );
         assert_eq!(text_of("<h2>Hi</h2>\n<p>a &amp; b</p>"), "Hi\na & b");
+        assert_eq!(
+            text_of(
+                "<p><a class='b' href=\"https://a.b/c?d=1&amp;e=2\">Sign in</a> or <a href='https://a.b'>https://a.b</a></p>"
+            ),
+            "Sign in ( https://a.b/c?d=1&e=2 ) or https://a.b"
+        );
+        assert_eq!(read("<a href=\"https://a.b\">Sign in</a>", false), "Sign in");
         assert_eq!(text_of("<p>&amp;lt; it&#39;s</p>"), "&lt; it's");
     }
 

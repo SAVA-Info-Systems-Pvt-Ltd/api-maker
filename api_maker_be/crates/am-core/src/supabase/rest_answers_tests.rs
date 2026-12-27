@@ -1861,3 +1861,165 @@ async fn views_are_taken_as_postgrest_takes_them() {
     context.sql(&format!("DROP SCHEMA {h2} CASCADE"), &[]).await.expect("it goes");
     assert!(wrong.is_empty(), "{} answers differ :\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// The root as PostgREST 16.7 answered it (27 Dec 2026) on the schema of `testdata/postgrest/described.sql` : the document a
+/// visitor gets and the one of the server, other schemas and media types, a write. (The order of its keys aside, which
+/// PostgREST has none of.)
+#[tokio::test]
+async fn the_root_describes_the_tables_and_functions_the_caller_may_use() {
+    #[derive(Deserialize)]
+    struct Answered {
+        name: String,
+        method: String,
+        headers: BTreeMap<String, String>,
+        role: String,
+        status: u16,
+        answered: Vec<(String, String)>,
+        body: Value,
+    }
+    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let app = tempfile::tempdir().unwrap();
+    let folder = app.path().join("api_maker");
+    std::fs::create_dir_all(&folder).unwrap();
+    let config = format!(
+        "[project]\nname = \"described\"\n\n[api]\nport = 55778\nschemas = [\"described\", \"described_plain\", \"public\"]\n\n[db]\nurl = \"{url}\"\n"
+    );
+    std::fs::write(folder.join("config.toml"), config).unwrap();
+    let context = Context::of_folder(&folder, &|_| None).unwrap();
+    context.sql_script(include_str!("testdata/postgrest/described.sql")).await.expect("the schema");
+    context.reload_schema_cache().await.expect("the schema cache");
+    let now = chrono::Utc::now().timestamp();
+    let ask = |method: &str, headers: &BTreeMap<String, String>, role: &str| {
+        let key = if role == "anon" { &context.keys.publishable[0] } else { &context.keys.secret[0] };
+        let mut headers: Vec<(String, String)> =
+            headers.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
+        headers.push(("apikey".to_owned(), key.clone()));
+        Asked {
+            method: method.to_owned(),
+            path: "/rest/v1/".to_owned(),
+            query: String::new(),
+            headers,
+            body: Bytes::new(),
+            remote: std::net::IpAddr::from([127, 0, 0, 1]),
+        }
+    };
+    let mut wrong = Vec::new();
+    for line in include_str!("testdata/postgrest/openapi.jsonl").lines() {
+        let one: Answered = serde_json::from_str(line).expect("a recorded answer");
+        let reply = handle(&context, &ask(&one.method, &one.headers, &one.role), now).await;
+        let body = if reply.body.is_empty() { Value::Null } else { serde_json::from_slice(&reply.body).unwrap() };
+        if reply.status != one.status || body != one.body {
+            wrong.push(format!("{} : {} instead of {}", one.name, reply.status, one.status));
+        }
+        for (name, value) in &one.answered {
+            if !reply.headers.iter().any(|(found, said)| found == name && said == value) {
+                wrong.push(format!("{} : no header {name}: {value} in {:?}", one.name, reply.headers));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ :\n{}", wrong.len(), wrong.join("\n"));
+
+    // What the database says of it : everything to everybody, a function of the project instead, nothing.
+    let known = context.schema_cache();
+    let set = |name: &str, value: &str| {
+        let mut cache = known.as_ref().clone();
+        cache.settings.push(am_supabase::rest::schema::RoleSetting {
+            role: am_supabase::rest::schema::AUTHENTICATOR.to_owned(),
+            name: name.to_owned(),
+            value: value.to_owned(),
+            user: false,
+        });
+        *context.cache.write() = Arc::new(cache);
+    };
+    let nobody = BTreeMap::new();
+    let tables = |reply: &Reply| {
+        let body: Value = serde_json::from_slice(&reply.body).unwrap();
+        body["definitions"].as_object().map_or(0, serde_json::Map::len)
+    };
+    let few = tables(&handle(&context, &ask("GET", &nobody, "anon"), now).await);
+    set("pgrst.openapi_mode", "ignore-privileges");
+    assert!(tables(&handle(&context, &ask("GET", &nobody, "anon"), now).await) > few);
+    set("pgrst.openapi_server_proxy_uri", "https://api.example.com");
+    let body: Value = serde_json::from_slice(&handle(&context, &ask("GET", &nobody, "anon"), now).await.body).unwrap();
+    assert_eq!((&body["host"], &body["schemes"][0]), (&Value::from("api.example.com:443"), &Value::from("https")));
+    set("pgrst.db_root_spec", "described.no_arguments");
+    let reply = handle(&context, &ask("GET", &nobody, "anon"), now).await;
+    assert_eq!((reply.status, String::from_utf8_lossy(&reply.body).as_ref()), (200, "1"));
+    set("pgrst.openapi_mode", "disabled");
+    let reply = handle(&context, &ask("GET", &nobody, "service_role"), now).await;
+    let body: Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!((reply.status, &body["code"]), (404, &Value::from("PGRST126")), "{body}");
+    context.sql("DROP SCHEMA described CASCADE", &[]).await.expect("it goes");
+    context.sql("DROP SCHEMA described_plain CASCADE", &[]).await.expect("it goes");
+}
+
+/// What PostgREST 16.7 refuses (`PGRST200`, a statement PostgreSQL can not read) and is joined here : a table of another
+/// exposed schema, a foreign key of a table to itself by its name, a function of another schema, the rows of a function
+/// by whether what they embed is there.
+const JOINED_HERE: &[&str] = &[
+    "by the column",
+    "by the foreign key",
+    "a table which only the other schema has",
+    "a table of the other schema back",
+    "a table of the other schema by its column",
+    "the tables of the other schema",
+    "the table itself by its foreign key",
+    "a junction of the other schema",
+    "the rows of the junction of the other schema",
+    "a function of the other schema",
+    "a page of a function, by what is embedded",
+];
+
+/// The tables a request embeds, by every name they go by : 77 requests asked of PostgREST 16.7 (27 Dec 2026) on the
+/// schemas of `testdata/postgrest/related.sql`, where foreign keys leave the schema (to an exposed one and to one which
+/// is not), come twice, lead to the table itself or are seen through views.
+#[tokio::test]
+async fn embedded_tables_are_found_as_postgrest_finds_them() {
+    #[derive(Deserialize)]
+    struct Answered {
+        name: String,
+        path: String,
+        headers: BTreeMap<String, String>,
+        status: u16,
+        answer: String,
+    }
+    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let app = tempfile::tempdir().unwrap();
+    let folder = app.path().join("api_maker");
+    std::fs::create_dir_all(&folder).unwrap();
+    let config = format!(
+        "[project]\nname = \"related\"\n\n[api]\nport = 55778\nschemas = [\"related\", \"related_other\", \"public\"]\n\n[db]\nurl = \"{url}\"\n"
+    );
+    std::fs::write(folder.join("config.toml"), config).unwrap();
+    let context = Context::of_folder(&folder, &|_| None).unwrap();
+    context.sql_script(include_str!("testdata/postgrest/related.sql")).await.expect("the schemas");
+    context.reload_schema_cache().await.expect("the schema cache");
+    let now = chrono::Utc::now().timestamp();
+    let key = context.keys.publishable[0].clone();
+    let mut wrong = Vec::new();
+    for line in include_str!("testdata/postgrest/related.jsonl").lines() {
+        let one: Answered = serde_json::from_str(line).expect("a recorded answer");
+        let headers: Vec<(&str, &str)> =
+            one.headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        let reply =
+            handle(&context, &request("GET", &format!("/rest/v1{}", one.path), &key, None, &headers, ""), now).await;
+        let got = String::from_utf8_lossy(&reply.body).into_owned();
+        if JOINED_HERE.contains(&one.name.as_str()) {
+            assert!(one.status >= 400 && reply.status == 200, "{} : {} {got}", one.name, reply.status);
+            continue;
+        }
+        let mut wanted = parsed(&one.answer, false);
+        // The name PostgREST finds near the one of the request is not searched for.
+        if wanted["hint"].as_str().is_some_and(|hint| hint.starts_with("Perhaps you meant")) {
+            wanted["hint"] = Value::Null;
+        }
+        if reply.status != one.status || parsed(&got, false) != wanted {
+            wrong.push(format!(
+                "{} : {}\n  wanted {} {}\n  got    {} {got}",
+                one.name, one.path, one.status, one.answer, reply.status
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ :\n{}", wrong.len(), wrong.join("\n"));
+    context.sql("DROP SCHEMA related, related_other, related_hidden CASCADE", &[]).await.expect("the schemas go");
+}

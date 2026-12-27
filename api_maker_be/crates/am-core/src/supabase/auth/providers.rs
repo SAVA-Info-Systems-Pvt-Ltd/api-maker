@@ -236,6 +236,46 @@ fn host(base: Option<&String>, default: &str) -> String {
     }
 }
 
+/// The providers GoTrue signs in with, by their names in the settings.
+const KNOWN: &[&str] = &[
+    "apple",
+    "azure",
+    "bitbucket",
+    "discord",
+    "facebook",
+    "figma",
+    "fly",
+    "github",
+    "gitlab",
+    "google",
+    "kakao",
+    "keycloak",
+    "linkedin",
+    "linkedin_oidc",
+    "notion",
+    "slack",
+    "slack_oidc",
+    "snapchat",
+    "spotify",
+    "twitch",
+    "twitter",
+    "vercel_marketplace",
+    "workos",
+    "x",
+    "zoom",
+];
+
+/// The error of a provider which is not among the ones which are on : one GoTrue knows is not enabled, any other is
+/// none.
+pub(super) fn missing(name: &str) -> super::AuthError {
+    let why = if KNOWN.contains(&name) {
+        "provider is not enabled".to_owned()
+    } else {
+        format!("Provider {name} could not be found")
+    };
+    super::AuthError::validation(format!("Unsupported provider: {why}"))
+}
+
 /// Where a provider is asked ; `None` for a provider this engine does not sign in with (Twitter's OAuth 1.0a).
 #[must_use]
 pub fn endpoints(name: &str, provider: &Provider) -> Option<Endpoints> {
@@ -1160,6 +1200,13 @@ mod tests {
             skip_nonce_check: false,
             email_optional: false,
         }
+    }
+
+    #[test]
+    fn a_provider_which_is_off_is_told_from_one_there_is_not() {
+        assert_eq!(missing("google").message, "Unsupported provider: provider is not enabled");
+        assert_eq!(missing("x").message, "Unsupported provider: provider is not enabled");
+        assert_eq!(missing("nobody").message, "Unsupported provider: Provider nobody could not be found");
     }
 
     #[test]

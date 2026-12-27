@@ -453,6 +453,21 @@ async fn used_again(context: &Context, settings: &Settings, held: &Held, now: i6
     Err(AuthError::new(400, "refresh_token_already_used", "Invalid Refresh Token: Already Used"))
 }
 
+/// Whether a text is written as a refresh token is : twelve letters and digits, or the longer ones of GoTrue (their
+/// version, session, counter, signature and checksum in base64).
+fn is_refresh_token(text: &str) -> bool {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    if text.len() <= 12 {
+        return text.len() == 12 && text.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+    }
+    let Ok(bytes) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(text) else { return false };
+    bytes.len() >= 1 + 16 + 1 + 16 + 4 && bytes[0] == 0 && {
+        let (said, checksum) = bytes.split_at(bytes.len() - 4);
+        sha2::Sha256::digest(said)[..4] == *checksum
+    }
+}
+
 /// `program` : the one which asks, at `/oauth/token`.
 pub(super) async fn refresh_grant(
     context: &Context,
@@ -462,8 +477,12 @@ pub(super) async fn refresh_grant(
     now: i64,
 ) -> Result<Reply> {
     let not_found = || AuthError::new(400, "refresh_token_not_found", "Invalid Refresh Token: Refresh Token Not Found");
-    let token = text(body, "refresh_token").ok_or_else(not_found)?;
-    let found = held(context, token).await?.ok_or_else(not_found)?;
+    let token = text(body, "refresh_token").unwrap_or_default();
+    // (`/oauth/token` does not look at how it is written.)
+    let written = program.is_some() || is_refresh_token(token);
+    let found = held(context, token)
+        .await?
+        .ok_or_else(|| if written { not_found() } else { AuthError::validation("Refresh token is not valid") })?;
     // The tokens of a program are renewed by it alone, and it renews no others.
     let refused = match (&found.client, program) {
         (Some(_), None) => Some("Client authentication required for OAuth session"),
@@ -916,14 +935,18 @@ async fn code_of_flow(context: &Context, user_id: &str, kind: &str) -> Result<Op
     Ok((!issued.rows.is_empty()).then_some(code))
 }
 
-/// `POST /logout?scope=global|local|others` : the sessions of the caller go.
+/// `POST /logout?scope=global|local|others` : the sessions of the caller go. A program which the user let in
+/// (`[auth.oauth_server]`) ends its own session (`local`), and no other one. GoTrue took any scope of a program up to
+/// 2.197 and takes none since 2.198, so that a program which signs out (the command line of Grida does) leaves a session
+/// behind which still refreshes. Its own is not the account of the user, which the rule is there for.
 pub(super) async fn logout(context: &Context, caller: &Caller, query: &BTreeMap<String, String>) -> Result<Reply> {
     let user_id = users::user_id_of(caller)?;
-    if super::oauth_server::is_of_a_program(caller) {
+    let scope = query.get("scope").map(String::as_str).filter(|scope| !scope.is_empty()).unwrap_or("global");
+    if scope != "local" && super::oauth_server::is_of_a_program(caller) {
         return Err(super::oauth_server::not_for_programs());
     }
     let session = caller.claims.get("session_id").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let sql = match query.get("scope").map(String::as_str).unwrap_or("global") {
+    let sql = match scope {
         "local" => "DELETE FROM auth.sessions WHERE id = $2::uuid AND user_id = $1::uuid",
         "others" => "DELETE FROM auth.sessions WHERE user_id = $1::uuid AND id <> $2::uuid",
         "global" => "DELETE FROM auth.sessions WHERE user_id = $1::uuid AND $2::text IS NOT NULL",
@@ -949,6 +972,27 @@ mod tests {
         assert_eq!(token.len(), 12);
         assert!(token.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
         assert_ne!(refresh_token(), token);
+        assert!(is_refresh_token(&token));
+    }
+
+    #[test]
+    fn what_is_no_refresh_token_is_not_looked_for() {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+        for text in ["", "nothing", "ABCDEFGHIJKL", "abcdefghijk!", "abcdefghijklm", "eyJhbGciOiJIUzI1NiJ9.e30.x"] {
+            assert!(!is_refresh_token(text), "{text}");
+        }
+        // One of GoTrue's longer ones : version 0, the session, the counter 7, 16 bytes of signature, 4 of checksum.
+        let mut bytes = vec![0_u8];
+        bytes.extend([9; 16]);
+        bytes.push(7);
+        bytes.extend([1; 16]);
+        let checksum = sha2::Sha256::digest(&bytes);
+        bytes.extend(&checksum[..4]);
+        let encode = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        assert!(is_refresh_token(&encode(&bytes)));
+        *bytes.last_mut().unwrap() ^= 1;
+        assert!(!is_refresh_token(&encode(&bytes)), "another checksum");
     }
 
     #[test]

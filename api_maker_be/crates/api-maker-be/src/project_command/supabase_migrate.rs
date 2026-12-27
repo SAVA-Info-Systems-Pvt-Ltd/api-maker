@@ -1742,7 +1742,7 @@ impl Migration {
                     let mut applied: Vec<String> = Vec::new();
                     {
                         let mut tell = |line: &str| applied.push(line.to_owned());
-                        super::prepare_fresh_database_said(&folder, &mut tell).map_err(Problem::from)?;
+                        super::prepare_fresh_database_said(&folder, true, &mut tell).map_err(Problem::from)?;
                     }
                     for line in &applied {
                         self.log("database", line);

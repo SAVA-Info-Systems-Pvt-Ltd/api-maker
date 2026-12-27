@@ -928,9 +928,35 @@ pub async fn handle_mail(app: &Arc<App>, asked: Asked) -> Option<Reply> {
     Some(auth::mail::mailpit(&context, &asked))
 }
 
+/// A path from the last of the slashes it begins with : an app whose address ends with a slash asks for `//rest/v1/tasks`.
+#[must_use]
+pub fn from_one_slash(path: &str) -> &str {
+    let slashes = path.len() - path.trim_start_matches('/').len();
+    &path[slashes.saturating_sub(1)..]
+}
+
+/// A path with one slash where it says several in a row, as Supabase's gateway passes every request on : an app which
+/// joins a folder and a name asks for `/storage/v1/object/public/bucket/folder//picture.jpg`, and gets the picture. The
+/// S3 protocol keeps its path : its client signed it as it is.
+#[must_use]
+pub fn single_slashes(path: &str) -> std::borrow::Cow<'_, str> {
+    let path = from_one_slash(path);
+    if !path.contains("//") || path.starts_with("/storage/v1/s3/") {
+        return path.into();
+    }
+    let mut single = String::with_capacity(path.len());
+    for letter in path.chars() {
+        if letter != '/' || !single.ends_with('/') {
+            single.push(letter);
+        }
+    }
+    single.into()
+}
+
 /// The path is one of the endpoints.
 #[must_use]
 pub fn is_endpoint(path: &str) -> bool {
+    let path = from_one_slash(path);
     let is_under =
         |prefix: &&str| path.strip_prefix(*prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
     path == shadow::PATH
@@ -963,12 +989,13 @@ pub fn gateway_preflight(asked: &Asked) -> Reply {
 
 /// Answers a request for one of the endpoints, when the server runs a project. `None` when it runs none, or the path is
 /// none of them.
-pub async fn handle(app: &Arc<App>, asked: Asked) -> Option<Answer> {
+pub async fn handle(app: &Arc<App>, mut asked: Asked) -> Option<Answer> {
     if !is_endpoint(&asked.path) {
         return None;
     }
     let context = app.supabase.get()?;
     let now = chrono::Utc::now().timestamp();
+    asked.path = single_slashes(&asked.path).into_owned();
     let path = asked.path.clone();
     if is_preflight(&asked) {
         return Some(gateway_preflight(&asked).into());
@@ -980,7 +1007,28 @@ pub async fn handle(app: &Arc<App>, asked: Asked) -> Option<Answer> {
     if g_sys::is_path(&path) {
         return Some(crate::boxed(g_sys::handle(app, &context, &asked, now)).await);
     }
-    Some(handle_whole(&context, &asked, &path, now).await.into())
+    Some(handle_whole(&context, &key_from_the_address(asked), &path, now).await.into())
+}
+
+/// A key in the address (`/rest/v1/?apikey=…`), where a program which can say no header puts it : read as the header
+/// `apikey`, and gone from the query, whose parameters are filters. A header wins : what the query says besides is a
+/// filter on a column of that name.
+fn key_from_the_address(mut asked: Asked) -> Asked {
+    if !asked.query.contains("apikey=") {
+        return asked;
+    }
+    let is_key = |pair: &str| pair.split_once('=').is_some_and(|(name, _)| name == "apikey");
+    let Some((_, key)) = am_supabase::rest::parse::pairs(&asked.query).into_iter().find(|(name, _)| name == "apikey")
+    else {
+        return asked;
+    };
+    match asked.header("apikey") {
+        Some(said) if said != key => return asked,
+        Some(_) => {}
+        None => asked.headers.push(("apikey".to_owned(), key)),
+    }
+    asked.query = asked.query.split('&').filter(|pair| !is_key(pair)).collect::<Vec<_>>().join("&");
+    asked
 }
 
 /// What the project's keys are told on an API of API Maker of its tables when `[api] enabled = false`.

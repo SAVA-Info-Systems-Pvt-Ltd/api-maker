@@ -175,7 +175,7 @@ fn place_of(
 }
 
 /// Whether a `select` holds an aggregate, in any of its levels.
-fn has_aggregates(select: &[SelectItem]) -> bool {
+pub(super) fn has_aggregates(select: &[SelectItem]) -> bool {
     select.iter().any(|item| match item {
         SelectItem::Aggregate { .. } => true,
         SelectItem::Embed(embed) => has_aggregates(&embed.select),
@@ -427,11 +427,7 @@ impl<'a> Planner<'a> {
 
     /// The `SELECT` of the table of a request. `most` : the most rows of it.
     pub(super) fn render(&mut self, root: &Node, most: Option<u64>) -> String {
-        let limit = match (root.level.limit, most) {
-            (Some(asked), Some(most)) => Some(asked.min(most)),
-            (asked, most) => asked.or(most),
-        };
-        self.select_sql(root, &[], limit, &[])
+        self.select_sql(root, &[], limit_of(&root.level, most), &[])
     }
 
     /// The `SELECT` of a level. `extra` : more keys, for the join around it.
@@ -468,12 +464,7 @@ impl<'a> Planner<'a> {
             let terms: Vec<String> = node.order.iter().map(|(what, direction)| format!("{what}{direction}")).collect();
             let _ = write!(sql, " ORDER BY {}", terms.join(", "));
         }
-        if let Some(limit) = limit {
-            let _ = write!(sql, " LIMIT {limit}");
-        }
-        if let Some(offset) = node.level.offset.filter(|offset| *offset > 0) {
-            let _ = write!(sql, " OFFSET {offset}");
-        }
+        sql.push_str(&limit_offset(limit, node.level.offset));
         sql
     }
 
@@ -570,7 +561,32 @@ impl<'a> Planner<'a> {
     }
 }
 
+/// The most rows of a level : the ones asked for, `most` at most.
+fn limit_of(level: &Level, most: Option<u64>) -> Option<u64> {
+    match (level.limit, most) {
+        (Some(asked), Some(most)) => Some(asked.min(most)),
+        (asked, most) => asked.or(most),
+    }
+}
+
+fn limit_offset(limit: Option<u64>, offset: Option<u64>) -> String {
+    let limit = limit.map(|limit| format!(" LIMIT {limit}")).unwrap_or_default();
+    let offset = offset.filter(|offset| *offset > 0).map(|offset| format!(" OFFSET {offset}")).unwrap_or_default();
+    limit + &offset
+}
+
+/// The range of the table of a request as SQL. `most` : the most rows of it.
+pub(super) fn range_sql(level: &Level, most: Option<u64>) -> String {
+    limit_offset(limit_of(level, most), level.offset)
+}
+
 impl Node {
+    /// The rows in the order of a column of what they are read from.
+    pub(super) fn ordered_by(mut self, column: &str) -> Self {
+        self.order = vec![(format!("{}.{}", self.source.reference, quote(column)), String::new())];
+        self
+    }
+
     /// The rows of a write read back : all of them, its filters and range are the ones of the write.
     pub(super) fn of_every_row(mut self) -> Self {
         self.level.filters.clear();

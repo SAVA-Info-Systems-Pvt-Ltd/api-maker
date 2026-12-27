@@ -130,11 +130,8 @@ pub(super) async fn authorize(
     now: i64,
 ) -> Result<Reply> {
     let query = pairs_of(&asked.query);
-    let name = query.get("provider").cloned().unwrap_or_default();
-    let provider = settings
-        .providers
-        .get(&name)
-        .ok_or_else(|| AuthError::validation(format!("Unsupported provider: provider {name} could not be found")))?;
+    let name = query.get("provider").map(|name| name.to_lowercase()).unwrap_or_default();
+    let provider = settings.providers.get(&name).ok_or_else(|| providers::missing(&name))?;
     let endpoints = providers::endpoints(&name, provider)
         .ok_or_else(|| AuthError::validation(format!("Unsupported provider: {name}")))?;
     let referrer = settings.redirect(query.get("redirect_to").map(String::as_str));
@@ -295,10 +292,7 @@ async fn finish(
         return Err(AuthError::oauth(error, values.get("error_description").cloned().unwrap_or_default()));
     }
     let name = state.provider.as_str();
-    let provider = settings
-        .providers
-        .get(name)
-        .ok_or_else(|| AuthError::validation(format!("Unsupported provider: provider {name} could not be found")))?;
+    let provider = settings.providers.get(name).ok_or_else(|| providers::missing(name))?;
     let endpoints = providers::endpoints(name, provider)
         .ok_or_else(|| AuthError::validation(format!("Unsupported provider: {name}")))?;
     let code = values.get("code").filter(|code| !code.is_empty()).ok_or_else(|| {

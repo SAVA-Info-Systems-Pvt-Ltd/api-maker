@@ -148,10 +148,10 @@ pub fn migration_files(folder: &Path) -> Vec<PathBuf> {
     let version_of = |path: &PathBuf| {
         path.file_stem().map(|stem| stem.to_string_lossy().split('_').next().unwrap_or_default().to_owned())
     };
-    let mut found: Vec<PathBuf> = sql_files(&folder.join(MIGRATIONS));
+    let mut found: Vec<PathBuf> = migrations_in(&folder.join(MIGRATIONS));
     let ours: Vec<Option<String>> = found.iter().map(version_of).collect();
     if let Some(app) = folder.parent() {
-        for path in sql_files(&app.join("supabase").join("migrations")) {
+        for path in migrations_in(&app.join("supabase").join("migrations")) {
             if !ours.contains(&version_of(&path)) {
                 found.push(path);
             }
@@ -259,7 +259,7 @@ pub async fn import(folder: &Path, options: Options) -> Result<Report, String> {
     let mut report = Report { project: project.name.clone(), ..Report::default() };
 
     // The migrations, in order : the webhooks of one file may be the functions of an earlier one.
-    let migrations = sql_files(&supabase.join("migrations"));
+    let migrations = migrations_in(&supabase.join("migrations"));
     let mut found_webhooks = false;
     let mut webhooks: Vec<String> = Vec::new();
     // The webhooks of the Dashboard become WebSocket events the engine delivers, unless the settings keep them in the
@@ -823,7 +823,7 @@ fn matching(app: &Path, pattern: &str) -> Vec<String> {
                 let Ok(entries) = std::fs::read_dir(&folder) else { continue };
                 for entry in entries.filter_map(Result::ok) {
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    if glob_matches(part, &name) {
+                    if glob_matches(part, &name) && !is_beside_a_file(&name) {
                         next.push(join(&name));
                     }
                 }
@@ -851,7 +851,7 @@ fn sql_files_below(app: &Path, folder: &str, found: &mut Vec<String>) {
         }
         if kind.is_dir() {
             sql_files_below(app, &inner, found);
-        } else if kind.is_file() && name.ends_with(".sql") {
+        } else if kind.is_file() && name.ends_with(".sql") && !is_beside_a_file(&name) {
             found.push(inner);
         }
     }
@@ -908,7 +908,7 @@ async fn types_of(folder: &Path, project: &Project) -> Result<String, String> {
     let environment = environment_of(folder);
     let context = Context::of_folder(folder, &|name| environment.get(name).cloned())?;
     let schemas: Vec<String> = project.schemas.iter().filter(|schema| *schema != "graphql_public").cloned().collect();
-    cli::gen_types(&context, &schemas).await
+    cli::gen_types(&context, &schemas).await.map(|types| types.text)
 }
 
 /// The app folder : the parent of the api_maker folder.
@@ -921,12 +921,23 @@ fn absolute_parent(folder: &Path) -> Result<PathBuf, String> {
     absolute.parent().map(Path::to_path_buf).ok_or_else(|| format!("{} has no parent folder", folder.display()))
 }
 
-/// The `.sql` files of a folder, in the order of their names (their versions).
-fn sql_files(folder: &Path) -> Vec<PathBuf> {
-    sorted_entries(folder)
-        .into_iter()
-        .filter(|path| path.is_file() && path.extension().is_some_and(|extension| extension == "sql"))
-        .collect()
+/// The migrations of a folder, in the order of their versions : the files named `<version>_<name>.sql`, as the CLI takes
+/// them. Any other file is none : a note, or what a Mac puts beside a file when a folder is copied (`._<name>.sql`).
+fn migrations_in(folder: &Path) -> Vec<PathBuf> {
+    sorted_entries(folder).into_iter().filter(|path| path.is_file() && is_migration(path)).collect()
+}
+
+/// Whether a file is what a Mac puts beside another one when it packs or copies a folder (`._seed.sql` : its attributes,
+/// no SQL).
+fn is_beside_a_file(name: &str) -> bool {
+    name.starts_with("._")
+}
+
+/// Whether a file is named as a migration : `<version>_<name>.sql`, its version in digits.
+fn is_migration(path: &Path) -> bool {
+    let name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    let version = name.strip_suffix(".sql").and_then(|stem| stem.split_once('_')).map(|(version, _)| version);
+    version.is_some_and(|version| !version.is_empty() && version.bytes().all(|digit| digit.is_ascii_digit()))
 }
 
 fn sorted_entries(folder: &Path) -> Vec<PathBuf> {
@@ -1048,6 +1059,36 @@ mod tests {
     }
 
     #[test]
+    fn a_migration_is_a_file_with_a_version_and_a_name() {
+        let app = tempfile::tempdir().unwrap();
+        let folder = app.path().join("supabase").join("migrations");
+        std::fs::create_dir_all(folder.join("20260104000000_folder.sql")).unwrap();
+        for name in [
+            "20260102000000_rows.sql",
+            "20260101000000_tables.sql",
+            "0003_short.sql",
+            "20260103000000_.sql",
+            "._20260101000000_tables.sql",
+            "notes.sql",
+            "20260105000000.sql",
+            "2026x_name.sql",
+            "_name.sql",
+            "20260106000000_text.md",
+            ".DS_Store",
+        ] {
+            std::fs::write(folder.join(name), "select 1;").unwrap();
+        }
+        let names: Vec<String> = migration_files(&app.path().join("api_maker"))
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            ["0003_short.sql", "20260101000000_tables.sql", "20260102000000_rows.sql", "20260103000000_.sql"]
+        );
+    }
+
+    #[test]
     fn the_files_of_the_seed_are_found_as_the_supabase_cli_finds_them() {
         let app = tempfile::tempdir().unwrap();
         for (path, text) in [
@@ -1058,6 +1099,9 @@ mod tests {
             ("supabase/data/b/2.sql", "select 4;"),
             ("supabase/data/a.sql", "select 3;"),
             ("supabase/data/readme.md", "not a seed"),
+            // What a Mac adds when the folder is packed there
+            ("supabase/seeds/._01_users.sql", "\u{0}\u{5}\u{16}\u{7}"),
+            ("supabase/data/b/._2.sql", "\u{0}\u{5}\u{16}\u{7}"),
         ] {
             let path = app.path().join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

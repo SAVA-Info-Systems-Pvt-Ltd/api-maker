@@ -5,7 +5,7 @@
 //! with `supabase gen types`.
 
 use am_supabase::rest::schema::SchemaCache;
-use am_supabase::rest::types_ts::database_types;
+use am_supabase::rest::types_ts::{Signatures, database_types};
 
 const CATALOG: &str = include_str!("data/teamboard_catalog.json");
 const GOLDEN: &str = include_str!("../../../tools/supabase_to_api_maker_project/tests/golden/types/database.types.ts");
@@ -34,7 +34,8 @@ fn same_text(written: &str, golden: &str) {
 
 #[test]
 fn the_types_are_the_ones_supabase_wrote() {
-    same_text(&database_types(&cache(), &["public".to_owned(), "reporting".to_owned()]), GOLDEN);
+    let signatures = Signatures::default();
+    same_text(&database_types(&cache(), &["public".to_owned(), "reporting".to_owned()], &signatures), GOLDEN);
 }
 
 /// Views of every shape (joins of every kind, nested, grouped, through subqueries, `WITH`, `LATERAL`, `USING` and other
@@ -46,7 +47,21 @@ fn the_types_are_the_ones_supabase_wrote() {
 fn views_of_every_shape_say_what_may_be_null_as_supabase() {
     let schemas = ["shapes".to_owned()];
     let cache = SchemaCache::from_catalog(include_str!("data/shapes_catalog.json"), &schemas).expect("the catalog");
-    same_text(&database_types(&cache, &schemas), include_str!("data/shapes_types.ts"));
+    same_text(&database_types(&cache, &schemas, &Signatures::default()), include_str!("data/shapes_types.ts"));
+}
+
+/// Functions of every kind (with and without names, several ways to call one, which PostgREST can not tell apart, computed
+/// fields, rows, domains, composite types, sets of one row), views written by a trigger or a rule, arrays of domains, a
+/// schema which is not there : `data/callables.sql`, on PostgreSQL 17, with Supabase CLI 3.6.0 (27 Dec 2026).
+#[test]
+#[allow(clippy::expect_used, reason = "a test : the catalog is its own data")]
+fn functions_and_views_of_every_kind_are_written_as_supabase_writes_them() {
+    let schemas = ["callables", "callables_other", "nowhere"].map(str::to_owned);
+    let cache = SchemaCache::from_catalog(include_str!("data/callables_catalog.json"), &schemas).expect("the catalog");
+    let signatures = Signatures::from_json(include_str!("data/callables_signatures.json")).expect("the functions");
+    same_text(&database_types(&cache, &schemas, &signatures), include_str!("data/callables_types.ts"));
+    assert_eq!(cache.missing, ["nowhere"]);
+    assert!(Signatures::from_json("[]").is_err());
 }
 
 #[test]

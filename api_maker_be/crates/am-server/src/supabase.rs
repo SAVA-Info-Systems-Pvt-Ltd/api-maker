@@ -101,7 +101,7 @@ fn response_of_answer(answer: am_core::supabase::Answer) -> Response<Body> {
 /// Whether a path is the one of an Edge Function, and the server runs a project : a WebSocket there is the function's.
 #[must_use]
 pub fn is_function(state: &AppState, path: &str) -> bool {
-    path.starts_with("/functions/v1/") && state.core.supabase.get().is_some()
+    am_core::supabase::from_one_slash(path).starts_with("/functions/v1/") && state.core.supabase.get().is_some()
 }
 
 /// Opens a WebSocket of an Edge Function : the function makes the handshake (`Deno.upgradeWebSocket`), then what either
@@ -115,7 +115,8 @@ pub async fn function_upgrade(
 ) -> Response<Body> {
     let Some(context) = state.core.supabase.get() else { return plain(StatusCode::NOT_FOUND, "{}") };
     let (parts, incoming) = request.into_parts();
-    let asked = asked_of(&parts, Bytes::new(), remote, tls);
+    let mut asked = asked_of(&parts, Bytes::new(), remote, tls);
+    asked.path = am_core::supabase::single_slashes(&asked.path).into_owned();
     let now = chrono::Utc::now().timestamp();
     let mut socket = match am_core::supabase::functions::socket(&context, &asked, now).await {
         Ok(socket) => socket,
@@ -232,7 +233,7 @@ const SILENCE: std::time::Duration = std::time::Duration::from_secs(120);
 /// Whether a request asks to become a socket of Realtime's channels, and the server runs a project.
 #[must_use]
 pub fn is_realtime_socket(state: &AppState, request: &Request<hyper::body::Incoming>) -> bool {
-    let path = request.uri().path();
+    let path = am_core::supabase::from_one_slash(request.uri().path());
     (path == REALTIME_SOCKET || path.strip_prefix(REALTIME_SOCKET) == Some("/"))
         && state.core.supabase.get().is_some()
         && crate::ws::is_upgrade(request.headers())

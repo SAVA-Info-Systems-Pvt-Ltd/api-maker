@@ -75,12 +75,16 @@ impl StorageError {
         self.code == "KeyAlreadyExists"
     }
 
-    /// The error of a statement the database refused : a policy, a duplicate, else the database's message.
+    /// The error of a statement the database refused : a policy, a duplicate, a value which is none of its type (a policy
+    /// which casts a part of the name of a file, `(storage.foldername(name))[1]::uuid`), else the database's message.
     pub(super) fn of_database(error: &crate::engine::postgres::ServerError) -> Self {
         match error.code.as_str() {
             "42501" => Self::refused_by_policy(),
             "23505" => Self::new(409, "Duplicate", "The resource already exists", "KeyAlreadyExists"),
-            "23503" => Self::no_bucket(),
+            "23503" => Self::new(404, "InvalidRequest", "The related resource does not exist", "InvalidRequest"),
+            "22P02" | "22007" | "22008" => {
+                Self::new(400, "InvalidParameter", error.message.clone(), "InvalidParameter")
+            }
             _ => Self::new(500, "internal", error.message.clone(), "DatabaseError"),
         }
     }
@@ -253,7 +257,7 @@ fn body_of(asked: &Asked) -> Map<String, Value> {
 async fn route(context: &Context, asked: &Asked, now: i64) -> Result<Reply> {
     let path = asked.path.strip_prefix("/storage/v1").unwrap_or(&asked.path).to_owned();
     let method = asked.method.as_str();
-    // What needs no key : public files, signed links, images.
+    // What needs no key : public files, signed links (to read a file, and to upload one), images.
     if let Some(rest) = path.strip_prefix("/object/public/") {
         return public_object(context, asked, rest).await;
     }
@@ -261,6 +265,11 @@ async fn route(context: &Context, asked: &Asked, now: i64) -> Result<Reply> {
         && let Some(rest) = path.strip_prefix("/object/sign/")
     {
         return signed_object(context, asked, rest, now).await;
+    }
+    if method == "PUT"
+        && let Some(rest) = path.strip_prefix("/object/upload/sign/")
+    {
+        return signed_upload(context, asked, rest, now).await;
     }
     if path.starts_with("/render/image/") && !transformations_on(context) {
         // Images are not transformed unless the settings say so, as a local Supabase answers.
@@ -283,11 +292,6 @@ async fn route(context: &Context, asked: &Asked, now: i64) -> Result<Reply> {
             refused.http = 400;
             refused
         })?;
-    if method == "PUT"
-        && let Some(rest) = path.strip_prefix("/object/upload/sign/")
-    {
-        return signed_upload(context, asked, rest, now).await;
-    }
     // Resumable uploads (TUS 1.0.0).
     if path == "/upload/resumable" || path.starts_with("/upload/resumable/") {
         let id = path.strip_prefix("/upload/resumable").unwrap_or_default().trim_start_matches('/');
@@ -1079,32 +1083,39 @@ async fn download(context: &Context, caller: &Caller, rest: &str, asked: &Asked)
 
 /// `?download` of a file's address (supabase-js : `createSignedUrl(…, { download: true })`, `download('a.pdf')`) : the
 /// browser saves the file instead of showing it, as storage-api's renderer says it. Empty : `attachment;` ; a name :
-/// that name, written as `encodeURIComponent` writes it.
+/// that name in UTF-8, percent-encoded (RFC 8187), and for a program which does not read that one, the name in ASCII.
 fn disposition(asked: &Asked) -> Vec<(&'static str, String)> {
     let pairs = am_supabase::rest::parse::pairs(&asked.query);
     let Some((_, name)) = pairs.iter().find(|(key, _)| key == "download") else { return Vec::new() };
     if name.is_empty() {
         return vec![("content-disposition", "attachment;".to_owned())];
     }
+    let plain: String =
+        name.chars().map(|c| if matches!(c, ' '..='~') && !matches!(c, '"' | '\\') { c } else { '_' }).collect();
+    let is_token = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
+    let plain = if plain.chars().all(is_token) { plain } else { format!("\"{plain}\"") };
     let mut encoded = String::with_capacity(name.len());
     for byte in name.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' => {
                 encoded.push(char::from(byte));
             }
             other => encoded.push_str(&format!("%{other:02X}")),
         }
     }
-    vec![("content-disposition", format!("attachment; filename={encoded}; filename*=UTF-8''{encoded};"))]
+    vec![("content-disposition", format!("attachment; filename={plain}; filename*=UTF-8''{encoded}"))]
+}
+
+/// A bucket which is not public is not there for somebody without a key (`NoSuchBucket`).
+async fn public_bucket(context: &Context, bucket: &str) -> Result<()> {
+    let (_, _, public) = bucket_settings(context, bucket).await?;
+    if public { Ok(()) } else { Err(StorageError::no_bucket()) }
 }
 
 /// `GET /object/public/{bucket}/{name}` : any file of a public bucket.
 async fn public_object(context: &Context, asked: &Asked, rest: &str) -> Result<Reply> {
     let (bucket, name) = bucket_and_name(rest).ok_or_else(StorageError::not_found)?;
-    let (_, _, public) = bucket_settings(context, &bucket).await.map_err(|_| StorageError::not_found())?;
-    if !public {
-        return Err(StorageError::not_found());
-    }
+    public_bucket(context, &bucket).await?;
     let served = find_object(context, None, &bucket, &name).await?;
     serve_file(context, &bucket, &name, &served, asked.method == "HEAD", &disposition(asked)).await
 }
@@ -1130,60 +1141,51 @@ async fn info(context: &Context, caller: &Caller, rest: &str) -> Result<Reply> {
     Ok(reply)
 }
 
-/// `POST /object/list/{bucket}` : the files and folders under a prefix, as `storage.search` gives them.
+/// `POST /object/list/{bucket}` : the files and folders under a prefix, one level deep, as Storage lists them : by its
+/// function `storage.search` of the database, called as the caller.
 async fn list_objects(context: &Context, caller: &Caller, bucket: &str, body: &Map<String, Value>) -> Result<Reply> {
     let mut prefix = body.get("prefix").and_then(Value::as_str).unwrap_or_default().to_owned();
     if !prefix.is_empty() && !prefix.ends_with('/') {
         prefix.push('/');
     }
-    let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(100).clamp(1, 1000);
-    let offset = body.get("offset").and_then(Value::as_i64).unwrap_or(0).max(0);
-    let search = body.get("search").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let column = body.get("sortBy").and_then(|sort| sort.get("column")).and_then(Value::as_str).unwrap_or("name");
-    let column =
-        if matches!(column, "name" | "updated_at" | "created_at" | "last_accessed_at") { column } else { "name" };
-    let order = if body.get("sortBy").and_then(|sort| sort.get("order")).and_then(Value::as_str) == Some("desc") {
-        "DESC"
-    } else {
-        "ASC"
-    };
-    // The names one level below the prefix : a file, or a folder (a name with more after its next `/`).
+    let mut search = body.get("search").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let number = |name: &str| body.get(name).and_then(Value::as_i64).filter(|number| *number > 0);
+    let sort = |name: &str| body.get("sortBy").and_then(|sort| sort.get(name)).and_then(Value::as_str);
+    let column = sort("column")
+        .filter(|column| matches!(*column, "updated_at" | "created_at" | "last_accessed_at"))
+        .unwrap_or("name");
+    // By a time, the function compares with `ILIKE` ; by the name, letter by letter.
+    if column != "name" {
+        (prefix, search) = (like_literal(&prefix), like_literal(&search));
+    }
+    let levels = format!("{prefix}{search}").split('/').count();
     let sql = format!(
-        "WITH visible AS (SELECT o.* FROM storage.objects o WHERE o.bucket_id = $1::text AND o.name LIKE $2::text || '%'), \
-         levels AS (SELECT split_part(substr(v.name, length($2::text) + 1), '/', 1) AS item, \
-             position('/' in substr(v.name, length($2::text) + 1)) > 0 AS folder, v.* FROM visible v), \
-         entries AS ( \
-           SELECT DISTINCT ON (item) item AS name, NULL::uuid AS id, NULL::timestamptz AS updated_at, NULL::timestamptz AS created_at, \
-             NULL::timestamptz AS last_accessed_at, NULL::jsonb AS metadata, NULL::text AS version, NULL::timestamptz AS archived_at, \
-             NULL::boolean AS is_delete_marker, NULL::boolean AS is_versioned, true AS folder FROM levels WHERE folder \
-           UNION ALL \
-           SELECT item, id, updated_at, created_at, last_accessed_at, metadata, version, archived_at, is_delete_marker, is_versioned, false \
-           FROM levels WHERE NOT folder) \
-         SELECT coalesce(json_agg(json_build_object('name', e.name, 'id', e.id, 'updated_at', {}, 'created_at', {}, \
-             'last_accessed_at', {}, 'metadata', e.metadata, 'version', e.version, 'archived_at', e.archived_at, \
-             'is_delete_marker', e.is_delete_marker, 'is_versioned', e.is_versioned) ORDER BY e.folder DESC, e.{column} {order}, e.name), '[]')::text \
-         FROM (SELECT * FROM entries WHERE ($5::text = '' OR name ILIKE $5::text || '%') \
-               ORDER BY folder DESC, {column} {order}, name LIMIT $3::bigint OFFSET $4::bigint) e",
-        js_time("e.updated_at"),
-        js_time("e.created_at"),
-        js_time("e.last_accessed_at"),
+        "SELECT coalesce(json_agg(json_build_object('name', s.name, 'id', s.id, 'updated_at', {}, 'created_at', {}, \
+             'last_accessed_at', {}, 'metadata', s.metadata, 'version', to_jsonb(s) -> 'version', \
+             'archived_at', to_jsonb(s) -> 'archived_at', 'is_delete_marker', to_jsonb(s) -> 'is_delete_marker', \
+             'is_versioned', to_jsonb(s) -> 'is_versioned')), '[]')::text \
+         FROM storage.search($1::text, $2::text, $3::integer, $4::integer, $5::integer, $6::text, $7::text, $8::text) s",
+        js_time("s.updated_at"),
+        js_time("s.created_at"),
+        js_time("s.last_accessed_at"),
     );
-    let rows = as_caller(
-        context,
-        caller,
-        &[(
-            &sql,
-            vec![
-                Some(bucket.to_owned()),
-                Some(prefix),
-                Some(limit.to_string()),
-                Some(offset.to_string()),
-                Some(search),
-            ],
-        )],
-    )
-    .await?;
+    let values = [
+        prefix,
+        bucket.to_owned(),
+        number("limit").unwrap_or(100).to_string(),
+        levels.to_string(),
+        number("offset").unwrap_or(0).to_string(),
+        search,
+        column.to_owned(),
+        if sort("order") == Some("desc") { "desc" } else { "asc" }.to_owned(),
+    ];
+    let rows = as_caller(context, caller, &[(&sql, values.into_iter().map(Some).collect())]).await?;
     Ok(ok(&json_of(&rows[0]).unwrap_or_else(|| json!([]))))
+}
+
+/// A text as itself in a pattern of `LIKE`.
+fn like_literal(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 
 /// `DELETE /object/{bucket}` `{ prefixes }` : the files the caller may delete go ; the answer lists them.
@@ -1353,7 +1355,7 @@ async fn sign(context: &Context, caller: &Caller, rest: &str, body: &Map<String,
         .map(|transform| transform.signed());
     let link = |bucket: &str, name: &str| {
         let url = format!("{bucket}/{name}");
-        let mut claims = json!({ "url": url, "iat": now, "exp": now + expires });
+        let mut claims = json!({ "url": url, "scope": Scope::Download.name(), "iat": now, "exp": now + expires });
         let place = match &transformations {
             Some(signed) => {
                 claims["transformations"] = json!(signed);
@@ -1394,13 +1396,43 @@ fn encode_path(path: &str) -> String {
         .join("/")
 }
 
-/// The claims of a token of a signed link, checked : its `url` must be the file asked for.
-fn checked_token(context: &Context, asked: &Asked, url: &str, now: i64) -> Result<Map<String, Value>> {
+/// What the token of a signed link lets do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// The file is read.
+    Download,
+    /// One file is uploaded.
+    Upload,
+}
+
+impl Scope {
+    /// As a token says it (`scope`).
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Download => "download",
+            Self::Upload => "upload",
+        }
+    }
+
+    /// Whether the claims of a token let it : a link to read a file writes none, a link to upload one reads none. A token
+    /// made before tokens said their scope is known by `upsert`, which the ones of uploads alone had.
+    fn is_of(self, claims: &Map<String, Value>) -> bool {
+        match claims.get("scope") {
+            Some(scope) => scope.as_str() == Some(self.name()),
+            None => claims.contains_key("upsert") == (self == Self::Upload),
+        }
+    }
+}
+
+/// The claims of a token of a signed link, checked : it lets do what is asked, and its `url` is the file asked for.
+fn checked_token(context: &Context, asked: &Asked, scope: Scope, url: &str, now: i64) -> Result<Map<String, Value>> {
     let token = am_supabase::rest::parse::pairs(&asked.query)
         .into_iter()
         .find(|(name, _)| name == "token")
         .map(|(_, value)| value)
-        .ok_or_else(|| StorageError::new(400, "Error", "Missing token", "InvalidJWT"))?;
+        .ok_or_else(|| {
+            StorageError::new(400, "Error", "querystring must have required property 'token'", "InvalidRequest")
+        })?;
     let claims = am_crypto::jws::verify(
         &token,
         &am_crypto::jws::Keys { secret: Some(context.keys.jwt_secret.as_bytes()), public: Vec::new() },
@@ -1410,15 +1442,16 @@ fn checked_token(context: &Context, asked: &Asked, url: &str, now: i64) -> Resul
         am_crypto::jws::Refused::Expired => {
             StorageError::new(400, "InvalidJWT", "\"exp\" claim timestamp check failed", "InvalidJWT")
         }
+        _ if token.split('.').count() != 3 => StorageError::new(400, "InvalidJWT", "Invalid Compact JWS", "InvalidJWT"),
         _ => StorageError::new(400, "InvalidJWT", "signature verification failed", "InvalidJWT"),
     })?;
-    if claims.get("url").and_then(Value::as_str) != Some(url) {
-        return Err(StorageError::new(
-            400,
-            "InvalidSignature",
-            "The url do not match the signature",
-            "InvalidSignature",
-        ));
+    let invalid = |message: String| StorageError::new(400, "InvalidSignature", message, "InvalidSignature");
+    if !scope.is_of(&claims) {
+        return Err(invalid(format!("Token is not scoped for {}", scope.name())));
+    }
+    // (A token which never ends is none of ours.)
+    if claims.get("url").and_then(Value::as_str) != Some(url) || !claims.get("exp").is_some_and(Value::is_number) {
+        return Err(invalid("Invalid signature".to_owned()));
     }
     Ok(claims)
 }
@@ -1426,7 +1459,7 @@ fn checked_token(context: &Context, asked: &Asked, url: &str, now: i64) -> Resul
 /// `GET /object/sign/{bucket}/{name}?token=` : a file whose link was signed.
 async fn signed_object(context: &Context, asked: &Asked, rest: &str, now: i64) -> Result<Reply> {
     let (bucket, name) = bucket_and_name(rest).ok_or_else(StorageError::not_found)?;
-    let claims = checked_token(context, asked, &format!("{bucket}/{name}"), now)?;
+    let claims = checked_token(context, asked, Scope::Download, &format!("{bucket}/{name}"), now)?;
     let served = find_object(context, None, &bucket, &name).await?;
     let expires = claims
         .get("exp")
@@ -1439,25 +1472,25 @@ async fn signed_object(context: &Context, asked: &Asked, rest: &str, now: i64) -
     serve_file(context, &bucket, &name, &served, asked.method == "HEAD", &extra).await
 }
 
-/// `POST /object/upload/sign/{bucket}/{name}` : a link to upload one file, without a key, for two hours.
+/// `POST /object/upload/sign/{bucket}/{name}` : a link to upload one file, without a key, for two hours. Only for a caller who
+/// may write that file : its row is written as the caller, and rolled back. The upload itself asks no policy any more.
 async fn sign_upload(context: &Context, caller: &Caller, rest: &str, asked: &Asked, now: i64) -> Result<Reply> {
-    let (bucket, name) = bucket_and_name(rest)
-        .ok_or_else(|| StorageError::new(400, "Invalid Input", "The object name is invalid", "InvalidKey"))?;
-    // The caller must be one who may write the file : checked as the insert of a row which is rolled back.
-    bucket_settings(context, &bucket).await?;
+    let (bucket, name) = bucket_and_name(rest).ok_or_else(invalid_key)?;
     let upsert = asked.header("x-upsert").is_some_and(|value| value == "true");
+    super::resumable::may_write(context, caller, &bucket, &name, upsert).await?;
     let url = format!("{bucket}/{name}");
     let owner = caller.user_id().map_or(Value::Null, |id| json!(id));
-    let token =
-        signed_token(context, json!({ "owner": owner, "url": url, "upsert": upsert, "iat": now, "exp": now + 7200 }));
+    let token = signed_token(
+        context,
+        json!({ "owner": owner, "url": url, "upsert": upsert, "scope": Scope::Upload.name(), "iat": now, "exp": now + 7200 }),
+    );
     Ok(ok(&json!({ "url": format!("/object/upload/sign/{}?token={token}", encode_path(&url)), "token": token })))
 }
 
-/// `PUT /object/upload/sign/{bucket}/{name}?token=` : the upload a signed link allows, as its owner.
+/// `PUT /object/upload/sign/{bucket}/{name}?token=` : the upload a signed link allows, as its owner. No key is needed.
 async fn signed_upload(context: &Context, asked: &Asked, rest: &str, now: i64) -> Result<Reply> {
-    let (bucket, name) = bucket_and_name(rest)
-        .ok_or_else(|| StorageError::new(400, "Invalid Input", "The object name is invalid", "InvalidKey"))?;
-    let claims = checked_token(context, asked, &format!("{bucket}/{name}"), now)?;
+    let (bucket, name) = bucket_and_name(rest).ok_or_else(invalid_key)?;
+    let claims = checked_token(context, asked, Scope::Upload, &format!("{bucket}/{name}"), now)?;
     let owner = claims.get("owner").and_then(Value::as_str).map(str::to_owned);
     let upsert = claims.get("upsert").and_then(Value::as_bool).unwrap_or(false);
     store(context, None, &bucket, &name, asked, upsert, owner, false).await
@@ -1598,10 +1631,7 @@ async fn render(context: &Context, asked: &Asked, source: Source<'_>, rest: &str
     let pairs = am_supabase::rest::parse::pairs(&asked.query);
     let (served, transform) = match source {
         Source::Public => {
-            let (_, _, public) = bucket_settings(context, &bucket).await.map_err(|_| StorageError::not_found())?;
-            if !public {
-                return Err(StorageError::not_found());
-            }
+            public_bucket(context, &bucket).await?;
             let transform = Transform::of_pairs(pairs.iter().map(|(name, value)| (name.as_str(), value.as_str())))?;
             (find_object(context, None, &bucket, &name).await?, transform)
         }
@@ -1610,7 +1640,7 @@ async fn render(context: &Context, asked: &Asked, source: Source<'_>, rest: &str
             (find_object(context, Some(caller), &bucket, &name).await?, transform)
         }
         Source::Signed => {
-            let claims = checked_token(context, asked, &format!("{bucket}/{name}"), now)?;
+            let claims = checked_token(context, asked, Scope::Download, &format!("{bucket}/{name}"), now)?;
             let signed = claims.get("transformations").and_then(Value::as_str).unwrap_or_default().to_owned();
             let transform = Transform::of_pairs(signed.split(',').filter_map(|pair| pair.split_once(':')))?;
             (find_object(context, None, &bucket, &name).await?, transform)
@@ -1683,15 +1713,14 @@ mod tests {
             disposition(&asking("token=t&download=My%20invoice%20(1).pdf")),
             vec![(
                 "content-disposition",
-                "attachment; filename=My%20invoice%20(1).pdf; filename*=UTF-8''My%20invoice%20(1).pdf;".to_owned()
+                "attachment; filename=\"My invoice (1).pdf\"; filename*=UTF-8''My%20invoice%20%281%29.pdf".to_owned()
             )]
         );
         assert_eq!(
             disposition(&asking("download=r%C3%A9sum%C3%A9%2Bnotes.pdf")),
             vec![(
                 "content-disposition",
-                "attachment; filename=r%C3%A9sum%C3%A9%2Bnotes.pdf; filename*=UTF-8''r%C3%A9sum%C3%A9%2Bnotes.pdf;"
-                    .to_owned()
+                "attachment; filename=r_sum_+notes.pdf; filename*=UTF-8''r%C3%A9sum%C3%A9%2Bnotes.pdf".to_owned()
             )]
         );
     }
@@ -1907,3 +1936,7 @@ mod render_tests {
         assert_eq!(refused.status, 400, "{}", String::from_utf8_lossy(&refused.body));
     }
 }
+
+#[cfg(test)]
+#[path = "signed_upload_tests.rs"]
+mod signed_upload_tests;

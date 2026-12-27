@@ -6,6 +6,7 @@
 //! `.run/engine.log`). A running engine describes itself in `.run/engine.json` ; `attach` finds it (it answers on its
 //! port), or starts one and waits for it. Exit codes : 0 done, 1 a check failed, 2 the command could not be done.
 
+mod supabase_database;
 mod supabase_migrate;
 
 use std::io::{Read as _, Write as _};
@@ -67,6 +68,12 @@ Supabase verbs (put `npx api-maker` in front of a Supabase command) :
                                               api_maker/ moved into the restore point, Supabase's database put back
                                               from its archive (--database). --delete=<id> deletes a restore point.
   supabase migration new <name> | list | up   Migrations of migrations/ and ../supabase/migrations (up : apply the new ones).
+  supabase db reset [--no-seed]               The database made again from the migrations and the seed : what it held is
+                                              gone, the files of Storage too. Only the one API Maker runs in Docker for
+                                              this folder.
+  supabase test db [<file or folder> …] [--db-url=<url>]
+                                              The pgTAP tests of ../supabase/tests, run by pg_prove in Docker.
+  supabase test new <name>                    Writes ../supabase/tests/<name>_test.sql.
   supabase functions new <name> | list | serve
   supabase secrets set NAME=VALUE … [--env-file=<file>]   Secrets of the Edge Functions, in edge_functions/.env
                                               (yours only, never committed) : read within seconds.
@@ -82,7 +89,7 @@ Supabase verbs (put `npx api-maker` in front of a Supabase command) :
 ";
 
 /// The options which take no value : `--plan supabase` is never the value `supabase` of `--plan`.
-const FLAGS: [&str; 20] = [
+const FLAGS: [&str; 21] = [
     "json",
     "force",
     "dry-run",
@@ -103,6 +110,7 @@ const FLAGS: [&str; 20] = [
     "start-supabase",
     "yes",
     "convert-only",
+    "no-seed",
 ];
 
 /// How long `start` waits for the engine to answer.
@@ -146,6 +154,9 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
         ["supabase", "migration", "up"] => migration_up(&options),
         ["supabase", "migration", "new", name] => migration_new(&options, name),
         ["supabase", "migration", "list"] => migration_list(&options),
+        ["supabase", "db", "reset"] => supabase_database::reset(&options),
+        ["supabase", "test", "db", paths @ ..] => supabase_database::test(&options, paths),
+        ["supabase", "test", "new", name] => supabase_database::new_test(&options, name),
         ["supabase", "functions", "new", name] => function_new(&options, name),
         ["supabase", "functions", "list"] => functions_list(&options),
         ["supabase", "secrets", "set", given @ ..] => secrets_set(&options, given),
@@ -603,8 +614,14 @@ fn gen_types(options: &Options) -> Result<(), Failure> {
     if schemas.is_empty() {
         schemas.clone_from(&context.project.schemas);
     }
-    let text = runtime()?.block_on(cli::gen_types(&context, &schemas))?;
-    out(&text);
+    let types = runtime()?.block_on(cli::gen_types(&context, &schemas))?;
+    // (Beside the file, which goes to the standard output.)
+    for schema in &types.missing {
+        err(&format!(
+            "Warning: schema \"{schema}\" is missing from the generated types: the database does not have it.\n"
+        ));
+    }
+    out(&types.text);
     Ok(())
 }
 
@@ -1406,6 +1423,42 @@ mod tests {
             ),
             "the bucket files at http://minio:9000, below stub/"
         );
+    }
+
+    #[test]
+    fn a_database_is_made_again_only_when_it_is_the_project_s_own() {
+        let app = tempfile::tempdir().unwrap();
+        let own = app.path().join("api_maker");
+        std::fs::create_dir_all(&own).unwrap();
+        let settings = "[project]\nname = \"x\"\n\n[db]\nurl = \"postgresql://postgres@127.0.0.1:1/x\"\n";
+        std::fs::write(own.join("config.toml"), settings).unwrap();
+        let refused = |more: &str| {
+            let options = Options::parse(&[format!("--dir={}", own.display()), more.to_owned()]);
+            match supabase_database::reset(&options) {
+                Err(Failure::Usage(said)) => said,
+                _ => panic!("the database of a server is not made again"),
+            }
+        };
+        assert!(refused("supabase").contains("nothing was changed"));
+        for option in ["linked", "version", "last", "db-url"] {
+            assert!(refused(&format!("--{option}=1")).contains(&format!("--{option}")));
+        }
+    }
+
+    #[test]
+    fn a_new_test_of_the_database_is_written_beside_the_others() {
+        let app = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(app.path().join("api_maker")).unwrap();
+        std::fs::create_dir_all(app.path().join("supabase")).unwrap();
+        let options = Options::parse(&[format!("--dir={}", app.path().join("api_maker").display())]);
+        assert!(supabase_database::new_test(&options, "tasks").is_ok());
+        let written = std::fs::read_to_string(app.path().join("supabase/tests/tasks_test.sql")).unwrap();
+        assert!(written.starts_with("begin;\n") && written.ends_with("rollback;\n"), "{written}");
+        assert!(supabase_database::new_test(&options, "tasks").is_err(), "a test is not written over");
+        assert!(supabase_database::new_test(&options, "../tasks").is_err());
+        // Its files are found before Docker or the database is asked.
+        let none = supabase_database::test(&options, &["supabase/tests/none.sql"]);
+        assert!(matches!(none, Err(Failure::Usage(said)) if said.contains("no such file")));
     }
 
     #[test]

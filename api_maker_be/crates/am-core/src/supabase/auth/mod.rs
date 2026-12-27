@@ -632,6 +632,8 @@ mod older_tests;
 #[cfg(test)]
 mod own_providers_tests;
 #[cfg(test)]
+mod program_sessions_tests;
+#[cfg(test)]
 mod sending_tests;
 
 #[cfg(test)]

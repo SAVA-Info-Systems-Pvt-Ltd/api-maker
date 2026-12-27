@@ -73,7 +73,7 @@ pub fn engine_defaults(folder: &Path, say: &mut dyn FnMut(&str)) -> Result<Vec<(
         && let Some(docker) = &project.db_docker
         && ensure_database_container_said(&folder, &project, docker, say)?
     {
-        prepare_fresh_database_said(&folder, say)?;
+        prepare_fresh_database_said(&folder, true, say)?;
     }
     let secrets = cli::engine_secrets(&folder).map_err(|error| format!("{}/data : {error}", folder.display()))?;
     Ok(cli::engine_settings(&folder, &project, &redis, &secrets))
@@ -247,12 +247,15 @@ pub fn ensure_database_container_said(
     }
     wait_for_port(docker.port, Duration::from_secs(30))
         .map_err(|()| format!("PostgreSQL of {name} does not answer on 127.0.0.1:{}", docker.port))?;
-    // The image ran its own scripts before it listened on TCP : what they made is there now.
+    // The image ran its own scripts before it listened on TCP : what they made is there now. psql asks over TCP too, inside
+    // the container : every image of Supabase trusts who comes from there, the older ones want a password on the socket.
     let asked = std::process::Command::new("docker")
         .args([
             "exec",
             &name,
             "psql",
+            "-h",
+            "127.0.0.1",
             "-U",
             "supabase_admin",
             "-d",
@@ -273,7 +276,8 @@ pub fn ensure_database_container_said(
     let baseline = baseline_for(version.parse().map_err(|_| format!("{name} : its version is {version}"))?);
     say(&format!("Applying the Supabase baseline to {name}…"));
     let mut psql = std::process::Command::new("docker")
-        .args(["exec", "-i", &name, "psql", "-U", "supabase_admin", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-q"])
+        .args(["exec", "-i", &name, "psql", "-h", "127.0.0.1", "-U", "supabase_admin", "-d", "postgres"])
+        .args(["-v", "ON_ERROR_STOP=1", "-q"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -293,12 +297,12 @@ pub fn ensure_database_container_said(
 }
 
 /// A fresh database : what the settings set before the migrations ([`super::importer::prepare`]), the migrations of the
-/// project, then its seed, as `supabase start` does the first time. What is done is said to `say`.
+/// project, then its seed (`seeded`), as `supabase start` does the first time. What is done is said to `say`.
 ///
 /// # Errors
 ///
 /// When a step fails : what failed.
-pub fn prepare_fresh_database_said(folder: &Path, say: &mut dyn FnMut(&str)) -> Result<(), String> {
+pub fn prepare_fresh_database_said(folder: &Path, seeded: bool, say: &mut dyn FnMut(&str)) -> Result<(), String> {
     let context = context_of(folder)?;
     let rt = runtime()?;
     for line in rt.block_on(super::importer::prepare(&context))? {
@@ -307,6 +311,9 @@ pub fn prepare_fresh_database_said(folder: &Path, say: &mut dyn FnMut(&str)) -> 
     let applied = rt.block_on(super::importer::migration_up(&context))?;
     for version in &applied {
         say(&format!("Applied migration {version}"));
+    }
+    if !seeded {
+        return Ok(());
     }
     let seeded = rt.block_on(super::importer::seed(&context))?;
     for warning in &seeded.warnings {

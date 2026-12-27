@@ -84,6 +84,32 @@ pub fn api_url(project: &Project) -> String {
     project.external_url.clone()
 }
 
+/// What the programs of PostgreSQL (psql, pg_prove) read their database from, for a `postgresql://` URL : `PGHOST`,
+/// `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, and `PGSSLMODE` when the URL says one.
+///
+/// # Errors
+///
+/// When the text is no such URL.
+pub fn postgres_environment(url: &str) -> Result<Vec<(&'static str, String)>, String> {
+    let parsed = url::Url::parse(url)
+        .ok()
+        .filter(|parsed| matches!(parsed.scheme(), "postgresql" | "postgres"))
+        .ok_or("the database is named by a URL : postgresql://user:password@host:5432/database")?;
+    let decoded = |text: &str| am_supabase::rest::parse::decode(text);
+    let mut environment = vec![
+        ("PGHOST", parsed.host_str().unwrap_or("127.0.0.1").to_owned()),
+        ("PGPORT", parsed.port().unwrap_or(5432).to_string()),
+        ("PGUSER", decoded(parsed.username())),
+        ("PGPASSWORD", decoded(parsed.password().unwrap_or_default())),
+        ("PGDATABASE", decoded(parsed.path().trim_start_matches('/'))),
+    ];
+    if let Some((_, mode)) = parsed.query_pairs().find(|(name, _)| name == "sslmode") {
+        environment.push(("PGSSLMODE", mode.into_owned()));
+    }
+    environment.retain(|(_, value)| !value.is_empty());
+    Ok(environment)
+}
+
 /// The values `status` prints : with Supabase's names (`supabase status -o env`), or API Maker's. A running engine's
 /// `engine.json` gives the addresses it answers at ; the settings give them else.
 #[must_use]
@@ -151,15 +177,29 @@ pub fn format_status(values: &[(String, String)], output: &str) -> String {
     }
 }
 
+/// The TypeScript types of a database.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Types {
+    /// The file.
+    pub text: String,
+    /// The schemas which were asked for and are not in the database : the file has none of them.
+    pub missing: Vec<String>,
+}
+
 /// The TypeScript types of the database, as `supabase gen types typescript --schema …` writes them.
 ///
 /// # Errors
 ///
 /// When the database can not be read.
-pub async fn gen_types(context: &Context, schemas: &[String]) -> Result<String, String> {
+pub async fn gen_types(context: &Context, schemas: &[String]) -> Result<Types, String> {
+    use am_supabase::rest::types_ts::{SIGNATURES, Signatures, database_types};
     let schemas: Vec<String> = if schemas.is_empty() { vec!["public".to_owned()] } else { schemas.to_vec() };
     let cache = context.read_schema_cache(&schemas).await.map_err(|error| error.message)?;
-    Ok(am_supabase::rest::types_ts::database_types(&cache, &schemas))
+    let listed = am_supabase::ident::array_literal(schemas.iter().map(|schema| Some(schema.as_str())));
+    let read = context.sql(SIGNATURES, &[Some(listed)]).await.map_err(|error| error.to_string())?;
+    let read = read.rows.first().and_then(|row| row.first().cloned().flatten()).unwrap_or_default();
+    let text = database_types(&cache, &schemas, &Signatures::from_json(&read)?);
+    Ok(Types { text, missing: cache.missing })
 }
 
 /// A Redis named by a URL (`redis://[:password@]host[:port]`), as the engine's settings name it
@@ -323,6 +363,24 @@ pub(crate) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_programs_of_postgresql_are_told_the_database_of_a_url() {
+        let of = |url: &str| {
+            postgres_environment(url)
+                .map(|all| all.into_iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join(" "))
+        };
+        assert_eq!(
+            of("postgresql://postgres:p%40ss@127.0.0.1:54322/postgres").unwrap(),
+            "PGHOST=127.0.0.1 PGPORT=54322 PGUSER=postgres PGPASSWORD=p@ss PGDATABASE=postgres"
+        );
+        assert_eq!(
+            of("postgres://reader@db.example.com/shop?sslmode=require").unwrap(),
+            "PGHOST=db.example.com PGPORT=5432 PGUSER=reader PGDATABASE=shop PGSSLMODE=require"
+        );
+        assert!(of("mysql://root@127.0.0.1/shop").is_err());
+        assert!(of("nothing").is_err());
+    }
 
     fn context() -> (tempfile::TempDir, Context) {
         let app = tempfile::tempdir().unwrap();

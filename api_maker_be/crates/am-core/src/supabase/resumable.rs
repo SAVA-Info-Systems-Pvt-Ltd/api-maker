@@ -244,8 +244,8 @@ fn expires_text(seconds: i64) -> String {
 }
 
 /// Whether the caller may write the file : its row inserted (or updated, for an upsert) as the caller, and rolled
-/// back.
-async fn may_write(
+/// back. Asked before the bytes come : by a resumable upload, and by a signed link to upload.
+pub(super) async fn may_write(
     context: &Context,
     caller: &Caller,
     bucket: &str,
@@ -264,29 +264,35 @@ async fn may_write(
         "UPDATE storage.objects SET version = 'tus-check' WHERE bucket_id = $1::text AND name = $2::text RETURNING id";
     let row = vec![Some(bucket.to_owned()), Some(name.to_owned()), Some(owner)];
     let names = vec![Some(bucket.to_owned()), Some(name.to_owned())];
+    let failed = |failed| match failed {
+        crate::engine::postgres::Failed::Statement(_, error) => StorageError::of_database(&error),
+        crate::engine::postgres::Failed::Other(thrown) => StorageError::unexpected(format!("{thrown:?}")),
+    };
+    // An upsert of a file which is there is checked by its update ; else by the insert of a new row. Whether it is there is
+    // asked on the connection of the transaction, as its owner, before it takes the role of the caller : a second connection
+    // of the pool, waited for while this one is held, never came once as many uploads began as the pool has connections.
+    let there = "SELECT 1 FROM storage.objects WHERE bucket_id = $1::text AND name = $2::text";
+    let exists = upsert
+        && transaction
+            .run(&[(there, &names)], false)
+            .await
+            .map_err(failed)?
+            .first()
+            .is_some_and(|at| !at.rows.is_empty());
     let mut steps: Vec<(&str, &[Option<String>])> = vec![(settings.as_str(), &values)];
     if upsert {
         steps.push((update, &names));
     }
-    // An upsert of a file which is there is checked by its update ; else by the insert of a new row.
-    let exists = context
-        .sql("SELECT 1 FROM storage.objects WHERE bucket_id = $1::text AND name = $2::text", &names)
-        .await
-        .is_ok_and(|rows| !rows.rows.is_empty());
-    if !(upsert && exists) {
+    if !exists {
         steps.push((insert, &row));
     }
     let checked = transaction.run(&steps, false).await;
     transaction.rollback().await;
-    match checked {
-        // A file which is there and which no policy lets the caller update.
-        Ok(rows) if upsert && exists && rows.last().is_none_or(|rows| rows.rows.is_empty()) => {
-            Err(StorageError::refused_by_policy())
-        }
-        Ok(_) => Ok(()),
-        Err(crate::engine::postgres::Failed::Statement(_, error)) => Err(StorageError::of_database(&error)),
-        Err(crate::engine::postgres::Failed::Other(thrown)) => Err(StorageError::unexpected(format!("{thrown:?}"))),
+    // A file which is there and which no policy lets the caller update.
+    if checked.map_err(failed)?.last().is_none_or(|rows| rows.rows.is_empty()) && exists {
+        return Err(StorageError::refused_by_policy());
     }
+    Ok(())
 }
 
 /// Adds bytes to an upload.

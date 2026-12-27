@@ -446,11 +446,17 @@ pub async fn keep_one_time_token(
         .map_err(|error| AuthError::database("Database error saving one time token", &error))
 }
 
-/// The seconds until a code may be sent to a user again, when the last one is not older than the frequency the settings
-/// allow. The clock of the database may be a little ahead : a code of the future was sent now.
-fn too_soon(sent_epoch: Option<f64>, frequency: i64, now: i64) -> Option<i64> {
-    let since = (now as f64 - sent_epoch?).max(0.0).floor() as i64;
-    (since < frequency).then_some(frequency - since)
+/// The whole seconds until a code may be sent to a user again, when the last one is not older than the frequency the
+/// settings allow (`0` : less than one). The clock of the database may be a little ahead : a code of the future was sent
+/// now.
+fn too_soon(sent_epoch: Option<f64>, frequency: i64, now: f64) -> Option<i64> {
+    let left = (sent_epoch? + frequency as f64 - now).min(frequency as f64);
+    (left > 0.0).then(|| left.floor() as i64)
+}
+
+/// The time of a request with its fraction, of which `now` is the whole seconds : a frequency of one second is not two.
+fn exact(now: i64) -> f64 {
+    (chrono::Utc::now().timestamp_micros() as f64 / 1e6).max(now as f64)
 }
 
 /// The error of a code asked for again too soon : a mail, or an SMS.
@@ -460,7 +466,7 @@ fn rate_limited(code: &str, wait: i64) -> AuthError {
 
 /// Whether a mail may be sent to a user again ; `sent` : the key of the time the last one of its kind was sent.
 fn mail_allowed(settings: &Settings, user: &Value, sent: &str, now: i64) -> Result<()> {
-    match too_soon(user.get(sent).and_then(Value::as_f64), settings.email_frequency, now) {
+    match too_soon(user.get(sent).and_then(Value::as_f64), settings.email_frequency, exact(now)) {
         Some(wait) => Err(rate_limited("over_email_send_rate_limit", wait)),
         None => Ok(()),
     }
@@ -903,7 +909,7 @@ async fn send_phone_code(
     now: i64,
 ) -> Result<Option<String>> {
     let (columns, sent) = what.kept();
-    if let Some(wait) = too_soon(user.get(sent).and_then(Value::as_f64), settings.sms_frequency, now) {
+    if let Some(wait) = too_soon(user.get(sent).and_then(Value::as_f64), settings.sms_frequency, exact(now)) {
         return Err(rate_limited("over_sms_send_rate_limit", wait));
     }
     let (otp, message_id) = match settings.test_otp.get(phone) {
@@ -1472,10 +1478,13 @@ mod tests {
 
     #[test]
     fn a_code_is_sent_again_only_after_the_frequency() {
-        assert_eq!(too_soon(Some(100.0), 60, 130), Some(30));
-        assert_eq!(too_soon(Some(100.0), 60, 160), None);
-        assert_eq!(too_soon(None, 60, 160), None);
-        assert_eq!(too_soon(Some(100.9), 0, 100), None, "no wait at all");
-        assert_eq!(too_soon(Some(103.0), 60, 100), Some(60), "the clock of the database is ahead");
+        assert_eq!(too_soon(Some(100.0), 60, 130.0), Some(30));
+        assert_eq!(too_soon(Some(100.0), 60, 160.0), None);
+        assert_eq!(too_soon(None, 60, 160.0), None);
+        assert_eq!(too_soon(Some(100.9), 0, 100.0), None, "no wait at all");
+        assert_eq!(too_soon(Some(103.0), 60, 100.0), Some(60), "the clock of the database is ahead");
+        // One second is one second, whatever the second it began in.
+        assert_eq!(too_soon(Some(100.9), 1, 101.8), Some(0));
+        assert_eq!(too_soon(Some(100.9), 1, 101.95), None);
     }
 }

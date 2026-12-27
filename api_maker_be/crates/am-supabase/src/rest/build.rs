@@ -14,11 +14,11 @@
 use std::fmt::Write as _;
 
 use super::error::ApiError;
-use super::plan::{Planner, Source};
+use super::plan::{Planner, Source, has_aggregates, range_sql};
 use super::schema::{Column, Function, Generated, Returns, SchemaCache, Table};
 use super::{
-    Condition, Field, JsonStep, Logic, Media, Nulls, Operator, OrderTerm, Prefer, Quantifier, Query, Resolution,
-    Return, TextSearch, Value,
+    Condition, Field, Join, JsonStep, Logic, Media, Nulls, Operator, OrderTerm, Prefer, Quantifier, Query, Resolution,
+    Return, SelectItem, TextSearch, Value,
 };
 use crate::ident::{array_literal, literal, qualified, quote};
 
@@ -702,6 +702,9 @@ fn resolve<'a>(
     }
 }
 
+/// The column which numbers the rows of a function.
+const ROW_NUMBER: &str = "pgrst_row_number";
+
 /// The statement of a call of a function (`/rpc/<name>`). `arguments` : the JSON object of its arguments (the body of
 /// a `POST`, the parameters of a `GET`), or, for a function of one unnamed `json` argument, the whole body.
 ///
@@ -759,9 +762,29 @@ pub fn call(
     };
     let from_args = if args_cte.is_empty() { String::new() } else { "pgrst_args, ".to_owned() };
     let alias = quote(&function.name);
+    // The rows of a function come in its own order (the nearest first, the newest first), which joining their embedded
+    // tables loses where PostgreSQL hashes them : they are numbered then, and ordered by that. Their range is taken
+    // before they are joined where nothing else of the request leaves rows out.
+    let level = planner.root_level();
+    let numbered = function.returns.is_set()
+        && query.select.iter().any(|item| matches!(item, SelectItem::Embed(_)))
+        && !has_aggregates(&query.select)
+        && level.order.is_empty();
+    let inner =
+        query.select.iter().any(|item| matches!(item, SelectItem::Embed(embed) if embed.join == Some(Join::Inner)));
+    let ranged = numbered && !shape.count && level.filters.is_empty() && !inner;
     let (rows_sql, scalar) = match &function.returns {
         Returns::Rows { .. } | Returns::Columns { .. } => {
-            (format!("SELECT {alias}.* FROM {from_args}{callee}({call_arguments}) {alias}"), false)
+            let mut rows = format!("SELECT {alias}.* FROM {from_args}{callee}({call_arguments}) {alias}");
+            if ranged {
+                rows.push_str(&range_sql(&level, shape.max_rows));
+            }
+            if numbered {
+                rows = format!(
+                    "SELECT {alias}.*, pg_catalog.row_number() OVER () AS {ROW_NUMBER} FROM ( {rows} ) {alias}"
+                );
+            }
+            (rows, false)
         }
         // A record without columns is a value : as a relation, PostgreSQL asks for a list of its columns.
         Returns::Void | Returns::Other { .. } => (
@@ -779,7 +802,9 @@ pub fn call(
         ),
     };
     let set = function.returns.is_set();
-    let mut sql = format!("WITH {args_cte}pgrst_rows AS MATERIALIZED ( {rows_sql} ), ");
+    // PostgreSQL writes a function which only reads into the statement, and stops at its range : not where the rows are
+    // read twice (a count), nor for a function which may write, which it runs once.
+    let mut sql = format!("WITH {args_cte}pgrst_rows AS ( {rows_sql} ), ");
     if scalar {
         let body = if set {
             "coalesce(json_agg(_postgrest_t.pgrst_scalar), '[]')::text"
@@ -809,8 +834,14 @@ pub fn call(
         };
         // PostgreSQL names it when a request asks for a column there is not, as under PostgREST.
         let name = if matches!(function.returns, Returns::Columns { .. }) { "pgrst_call" } else { &function.name };
-        let root = planner.root(table, Source::named("pgrst_rows", name, table), &query.select, false)?;
-        let source = planner.render(&root, shape.max_rows);
+        let mut root = planner.root(table, Source::named("pgrst_rows", name, table), &query.select, numbered)?;
+        if numbered {
+            root = root.ordered_by(ROW_NUMBER);
+        }
+        if ranged {
+            root = root.of_every_row();
+        }
+        let source = planner.render(&root, if ranged { None } else { shape.max_rows });
         let total = if shape.count {
             let counted = planner.count(&root);
             format!("(SELECT pg_catalog.count(*) FROM ( {counted} ) _postgrest_count)")

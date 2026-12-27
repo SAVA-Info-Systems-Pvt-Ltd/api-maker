@@ -14,6 +14,7 @@ use am_supabase::ident::quote;
 use am_supabase::rest::build::{self, Session, Shape, Write, WriteAsked, answer};
 use am_supabase::rest::error::{ApiError, DatabaseError};
 use am_supabase::rest::location::{content_location, location, renamed_warning};
+use am_supabase::rest::openapi;
 use am_supabase::rest::schema::{Returns, SchemaCache};
 use am_supabase::rest::{Act, Media, Query, Return, parse};
 
@@ -181,11 +182,123 @@ fn decoded(name: &str) -> String {
     parse::decode(name)
 }
 
+/// What PostgREST gives at the root (`openapi-mode`), when the database says it (`ALTER ROLE authenticator SET
+/// pgrst.openapi_mode = 'disabled'`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Described {
+    /// What the caller may use : the default.
+    Allowed,
+    /// All of the schema, whoever asks.
+    Everything,
+    /// No document.
+    Nothing,
+}
+
+impl Described {
+    fn of(cache: &SchemaCache) -> Self {
+        match cache.postgrest_setting("openapi_mode").map(str::trim) {
+            Some("ignore-privileges") => Self::Everything,
+            Some("disabled") => Self::Nothing,
+            _ => Self::Allowed,
+        }
+    }
+}
+
+/// `GET /rest/v1/` : the OpenAPI document of the schema ([`openapi`]), of the tables and the functions the caller may use. A
+/// program which was given the address of a project and its public key learns the tables there.
+#[am_boxed::boxed]
+async fn root(
+    context: &Context,
+    asked: &Asked,
+    caller: &Caller,
+    cache: &SchemaCache,
+    schema: &str,
+) -> Result<Reply, ApiError> {
+    if !matches!(asked.method.as_str(), "GET" | "HEAD") {
+        return Err(ApiError::new(405, "PGRST117", format!("Unsupported HTTP method: {}", asked.method)));
+    }
+    let accept = asked.header("accept").map(str::trim).filter(|accept| !accept.is_empty()).unwrap_or("*/*");
+    let takes = |part: &str| {
+        let kind = part.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+        matches!(kind.as_str(), "application/openapi+json" | "application/json" | "*/*")
+    };
+    if !accept.split(',').any(takes) {
+        let message = format!("None of these media types are available: {accept}");
+        return Err(ApiError::new(406, "PGRST107", message));
+    }
+    let described = Described::of(cache);
+    let claims = caller.claims_text();
+    let headers_json = asked.headers_json();
+    let path = search_path(context, schema);
+    let limits = cache.settings_of(&caller.role);
+    let settings = build::settings(&session(asked, caller, &claims, &headers_json, &path, &limits, None));
+    let allowed = Allowed::of(context, cache);
+    let named = [Some(schema.to_owned())];
+    let mut statements: Vec<(&str, &[Option<String>])> = vec![(settings.sql.as_str(), &settings.values)];
+    statements.extend(allowed.pre_request.as_deref().map(|sql| (sql, &[] as &[Option<String>])));
+    if described == Described::Everything {
+        statements.push(("SELECT pg_catalog.set_config('role', 'none', true)", &[]));
+    }
+    statements.push((openapi::FUNCTIONS, &named));
+    // The types of the columns are written in full, whatever the path of the request.
+    statements.push(("SELECT pg_catalog.set_config('search_path', '', true)", &[]));
+    statements.push((openapi::TABLES, &named));
+    let mut transaction =
+        Transaction::open(context.pool()?, READ_ONLY).await.map_err(|thrown| connection_error(&thrown))?;
+    transaction.prepare_statements(allowed.prepared);
+    let rows = transaction.run(&statements, true).await.map_err(|failed| match failed {
+        Failed::Statement(_, error) => {
+            DatabaseError { code: error.code, message: error.message, detail: error.detail, hint: error.hint }
+                .to_api(caller.authenticated())
+        }
+        Failed::Other(thrown) => connection_error(&thrown),
+    })?;
+    let text = |at: usize| {
+        let row = rows.len().checked_sub(at).and_then(|at| rows.get(at)).and_then(|rows| rows.rows.first());
+        row.and_then(|row| row.first().cloned().flatten()).unwrap_or_default()
+    };
+    let place = cache
+        .postgrest_setting("openapi_server_proxy_uri")
+        .and_then(openapi::Place::of_url)
+        .or_else(|| openapi::Place::of_url(&context.project.external_url))
+        .unwrap_or_else(|| openapi::Place {
+            scheme: "http".to_owned(),
+            host: format!("127.0.0.1:{}", context.project.port),
+            path: "/".to_owned(),
+        });
+    let with_security = cache
+        .postgrest_setting("openapi_security_active")
+        .is_some_and(|said| matches!(said.trim(), "true" | "on" | "yes" | "1"));
+    let document = openapi::document(cache, schema, &text(1), &text(3), &place, with_security)
+        .map_err(|error| ApiError::new(500, "PGRST000", error))?;
+    let mut headers = content_headers(Media::Json, schema, context, asked);
+    headers[0].1 = "application/openapi+json; charset=utf-8".to_owned();
+    let body = if asked.method == "HEAD" { Bytes::new() } else { Bytes::from(document.to_string()) };
+    Ok(Reply { status: 200, headers, body })
+}
+
 async fn answer(context: &Context, asked: &Asked, caller: &Caller) -> Result<Reply, ApiError> {
-    let target = target_of(&asked.path)?;
+    let mut target = target_of(&asked.path)?;
     let schema = schema_of(context, asked)?;
+    // The root as the database says it : nothing, a function of the project (`pgrst.db_root_spec`), or the document.
+    let instead = if matches!(target, Target::Root) {
+        let cache = loaded_cache(context).await?;
+        if Described::of(&cache) == Described::Nothing {
+            return Err(ApiError::new(404, "PGRST126", "Root endpoint metadata is disabled"));
+        }
+        let function = cache.postgrest_setting("db_root_spec").map(str::trim).filter(|name| !name.is_empty());
+        function.map(|name| name.rsplit('.').next().unwrap_or(name).trim_matches('"').to_owned())
+    } else {
+        None
+    };
+    if let Some(function) = &instead {
+        target = Target::Function(function);
+    }
     if asked.method == "OPTIONS" {
         return options(context, asked, &target, &schema).await;
+    }
+    if matches!(target, Target::Root) {
+        return root(context, asked, caller, &*loaded_cache(context).await?, &schema).await;
     }
     let media = Media::of_accept(asked.header("accept")).ok_or_else(|| {
         ApiError::new(
@@ -203,7 +316,7 @@ async fn answer(context: &Context, asked: &Asked, caller: &Caller) -> Result<Rep
     }
     let cache = loaded_cache(context).await?;
     match target {
-        Target::Root => Err(ApiError::new(404, "PGRST125", "Invalid path specified in request URL")),
+        Target::Root => root(context, asked, caller, &cache, &schema).await,
         Target::Table(name) => {
             let name = decoded(name);
             let cache = match cache.table(&schema, &name) {

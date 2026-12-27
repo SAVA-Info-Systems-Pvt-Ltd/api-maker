@@ -12,7 +12,7 @@ Say each one that touches the app, with its way around.
 | Database webhooks | Delivered by the engine from the changes of the table | `[webhooks] mode = "database"` keeps pg_net, as before |
 | Studio | The admin panel and its Supabase section | none needed |
 | Hosted extras (branching, the Management API, logs explorer, the edge network) | Not served | the server's own logs, its deploy |
-| `explain()`, `geojson()`, the OpenAPI document of `/rest/v1/` | Not served | `explain …` and `st_asgeojson(…)` in SQL, the types of `gen types` |
+| `explain()`, `geojson()` | Not served | `explain …` and `st_asgeojson(…)` in SQL |
 | A phone as the second factor, codes by WhatsApp, Web3 wallets, sign-in with X | Not there | TOTP, WebAuthn, passkeys, codes by SMS, the other OAuth providers |
 | `[auth.captcha]`, `[auth.rate_limit]`, `[auth.sessions]`, `password_requirements` of the settings in `supabase/` | Not read : say it to the person | a limit on `/auth/v1` in the web server in front, a check in a hook of Auth |
 | Auth as an OAuth 2.1 server (`[auth.oauth_server]`) | The same : discovery, registration of programs, consent, tokens with PKCE, `supabase.auth.oauth` | none needed ; an Edge Function which is an MCP server needs `SB_JWT_ISSUER` in `supabase/functions/.env` with the project's own address |

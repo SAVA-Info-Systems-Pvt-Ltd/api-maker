@@ -9,6 +9,7 @@
 pub mod build;
 pub mod error;
 pub mod location;
+pub mod openapi;
 pub mod parse;
 mod plan;
 mod rule;

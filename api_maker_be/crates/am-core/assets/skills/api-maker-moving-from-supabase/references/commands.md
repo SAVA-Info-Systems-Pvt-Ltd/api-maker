@@ -13,6 +13,8 @@ Put `npx api-maker` in front of a Supabase command : `supabase status -o env` be
 | `supabase status` | `npx api-maker supabase status` (`-o env`, `-o json`) : Supabase's names |
 | `supabase gen types typescript` | `npx api-maker supabase gen types typescript` (`--schema public,other`) : the same file |
 | `supabase migration new`, `list`, `up` | The same verbs : `supabase/migrations/`, written in Supabase's history |
+| `supabase db reset` | The same verb (`--no-seed`) : the database made again from the migrations and the seed, what it held is gone. Only the one the engine runs in Docker for this folder, never the one of a server |
+| `supabase test db`, `test new` | The same verbs : the pgTAP tests of `supabase/tests`, run by pg_prove in Docker (`--db-url` names another database) |
 | `supabase functions new`, `list`, `serve` | The same verbs : `serve` runs the engine, which serves every function |
 | `supabase secrets set`, `list`, `unset` | The same verbs : `api_maker/edge_functions/.env` ; `list` shows a digest of each value, never the value |
 | none | `npx api-maker supabase doctor` : the folder, the database, Redis, the ports, what the functions run in (Docker or Deno), how mails and SMS go out |

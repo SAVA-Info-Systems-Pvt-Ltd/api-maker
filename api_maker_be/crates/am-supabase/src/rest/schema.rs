@@ -38,6 +38,7 @@ bases AS (
   WHERE r.kind IN ('v', 'm') AND d.refobjid NOT IN (SELECT oid FROM rels)
 )
 SELECT json_build_object(
+  'existing', (SELECT coalesce(json_agg(n.nspname), '[]') FROM pg_namespace n WHERE n.nspname IN (SELECT name FROM schemas)),
   'tables', (SELECT coalesce(json_agg(json_build_object(
       'oid', r.oid::int8, 'schema', r.schema, 'name', r.name, 'kind', r.kind, 'rls', r.rls, 'comment', r.comment,
       'updatable', r.updatable) ORDER BY r.schema, r.name), '[]') FROM rels r),
@@ -45,7 +46,11 @@ SELECT json_build_object(
       'table', a.attrelid::int8, 'name', a.attname, 'position', a.attnum,
       'data_type', format_type(a.atttypid, a.atttypmod), 'type', a.atttypid::int8,
       'not_null', a.attnotnull OR (t.typtype = 'd' AND t.typnotnull), 'default', pg_get_expr(d.adbin, d.adrelid),
-      'writable', r.kind NOT IN ('v', 'f') OR pg_column_is_updatable(a.attrelid::regclass, a.attnum, false),
+      'writable', r.kind NOT IN ('v', 'f') OR pg_column_is_updatable(a.attrelid::regclass, a.attnum, false)
+        OR EXISTS (SELECT 1 FROM pg_trigger tg WHERE tg.tgrelid = a.attrelid AND tg.tgtype & 64 <> 0 AND tg.tgtype & 20 <> 0
+                   AND NOT tg.tgisinternal)
+        OR EXISTS (SELECT 1 FROM pg_rewrite rw WHERE rw.ev_class = a.attrelid AND rw.is_instead AND rw.ev_type IN ('2', '3')
+                   AND rw.ev_qual::text = '<>'),
       'identity', a.attidentity::text, 'generated', a.attgenerated::text,
       'comment', col_description(a.attrelid, a.attnum)) ORDER BY a.attrelid, a.attnum), '[]')
     FROM pg_attribute a JOIN rels r ON r.oid = a.attrelid JOIN pg_type t ON t.oid = a.atttypid
@@ -158,7 +163,8 @@ pub struct Column {
     pub type_oid: i64,
     /// Whether null is refused : by the column, or by its type (a domain).
     pub not_null: bool,
-    /// Whether it can be written : no column of a view which computes it.
+    /// Whether it can be written : no column of a view which computes it, unless a trigger or a rule takes the writes of
+    /// the view (`instead of insert`), which takes whole rows.
     pub writable: bool,
     /// Its default, as an expression.
     pub default: Option<String>,
@@ -355,6 +361,20 @@ impl Relationship {
         })
     }
 
+    /// Its place among the ones between two tables, as PostgREST lists them : one-to-many, many-to-one, one-to-one,
+    /// many-to-many ; then by their foreign keys, or by their junction tables.
+    fn place(&self) -> (u8, Vec<&str>) {
+        match &self.cardinality {
+            Cardinality::OneToMany => (0, vec![&self.constraint]),
+            Cardinality::ManyToOne => (1, vec![&self.constraint]),
+            Cardinality::OneToOne { .. } => (2, vec![&self.constraint]),
+            Cardinality::ManyToMany(junction) => {
+                (3, vec![&junction.schema, &junction.name, &junction.constraint_source, &junction.constraint_target])
+            }
+            Cardinality::Computed { .. } => (4, vec![&self.constraint]),
+        }
+    }
+
     /// The name which picks it among several : its foreign key, or its junction table.
     #[must_use]
     pub fn hint_name(&self) -> &str {
@@ -451,6 +471,8 @@ pub struct Function {
     pub returns: Returns,
     /// `i`mmutable, `s`table or `v`olatile.
     pub volatility: char,
+    /// A set of one row at most (`rows 1`).
+    pub one_row: bool,
     /// Its comment.
     pub comment: Option<String>,
 }
@@ -497,6 +519,8 @@ pub struct Type {
 pub struct SchemaCache {
     /// The exposed schemas, in the order the settings give them : the first one is the default.
     pub schemas: Vec<String>,
+    /// The ones of them the database does not have.
+    pub missing: Vec<String>,
     /// The tables and views.
     pub tables: Vec<Table>,
     /// The relationships of the foreign keys, from each side.
@@ -532,6 +556,9 @@ const LIMITS: [&str; 2] = ["statement_timeout", "lock_timeout"];
 /// The catalog as [`CATALOG`] gives it.
 #[derive(Debug, Deserialize)]
 struct Catalog {
+    /// The schemas which were asked for and are there.
+    #[serde(default)]
+    existing: Option<Vec<String>>,
     tables: Vec<CatalogTable>,
     columns: Vec<CatalogColumn>,
     constraints: Vec<CatalogConstraint>,
@@ -926,12 +953,17 @@ impl SchemaCache {
                     arguments,
                     returns,
                     volatility: first_char(&function.volatility),
+                    one_row: function.rows <= 1.0,
                     comment: function.comment,
                 }
             })
             .collect();
+        let missing = catalog.existing.map_or_else(Vec::new, |existing| {
+            schemas.iter().filter(|schema| !existing.contains(schema)).cloned().collect()
+        });
         let mut cache = Self {
             schemas: schemas.to_vec(),
+            missing,
             tables,
             relationships: Vec::new(),
             computed,
@@ -1049,8 +1081,10 @@ impl SchemaCache {
         self.relationships.iter().filter(move |found| found.table.0 == schema && found.table.1 == table)
     }
 
-    /// The relationship an embedded table names, from `origin` : by its name (a table or view of the same schema), or
-    /// by the column or foreign key it names, picked by the hint when there are several. PostgREST's `findRel`.
+    /// The relationship an embedded table names, from `origin` : by its name, or by the column or foreign key it names,
+    /// picked by the hint when there are several. PostgREST's `findRel` reaches the tables and views of the schema of
+    /// the request alone. What it does not find is looked for once more in the other exposed schemas, and through the
+    /// junction tables of a table with itself : PostgREST refuses those (`PGRST200`), they are joined here.
     ///
     /// # Errors
     ///
@@ -1062,45 +1096,19 @@ impl SchemaCache {
         target: &str,
         hint: Option<&str>,
     ) -> Result<&Relationship, ApiError> {
-        if let Some(computed) = self
-            .computed
-            .iter()
-            .find(|computed| computed.table.0 == schema && computed.table.1 == origin && computed.constraint == target)
-        {
-            return Ok(computed);
+        let mut found = self.named(schema, origin, target, hint, true);
+        if found.is_empty() {
+            found = self.named(schema, origin, target, hint, false);
         }
-        let matches_hint = |relationship: &Relationship| -> bool {
-            let Some(hint) = hint else { return true };
-            match &relationship.cardinality {
-                Cardinality::ManyToMany(junction) => junction.name == hint,
-                _ => {
-                    relationship.constraint == hint
-                        || (relationship.columns.len() == 1
-                            && (relationship.columns[0].0 == hint || relationship.columns[0].1 == hint))
-                }
-            }
-        };
-        let found: Vec<&Relationship> = self
-            .relationships_from(schema, origin)
-            .filter(|relationship| {
-                let by_table = relationship.foreign_table.1 == target;
-                // `tasks?select=assignee_id(*)`, `tasks?select=tasks_assignee_id_fkey(*)` : a column or a foreign key of
-                // a many-to-one relationship names it too.
-                let by_column = !matches!(relationship.cardinality, Cardinality::ManyToMany(_))
-                    && relationship.is_to_one()
-                    && (relationship.constraint == target
-                        || (relationship.columns.len() == 1 && relationship.columns[0].0 == target));
-                (by_table || by_column) && matches_hint(relationship)
-            })
-            .collect();
         match found.as_slice() {
             [] => Err(ApiError::no_relationship(origin, target, schema, hint)),
             [only] => Ok(only),
             several => {
-                // A table and a view of the same foreign key : the table wins only when nothing else differs.
                 let details: Vec<Value> = several.iter().map(|relationship| relationship.described()).collect();
-                let hints: Vec<String> =
-                    several.iter().map(|relationship| format!("'{target}!{}'", relationship.hint_name())).collect();
+                let hints: Vec<String> = several
+                    .iter()
+                    .map(|relationship| format!("'{}!{}'", relationship.foreign_table.1, relationship.hint_name()))
+                    .collect();
                 Err(ApiError::new(
                     300,
                     "PGRST201",
@@ -1113,6 +1121,75 @@ impl SchemaCache {
                 )))
             }
         }
+    }
+
+    /// The relationships from `origin` a name and a hint may mean. `strict` : the ones PostgREST knows.
+    fn named(&self, schema: &str, origin: &str, target: &str, hint: Option<&str>, strict: bool) -> Vec<&Relationship> {
+        let computed = self.computed.iter().find(|computed| {
+            let own = matches!(&computed.cardinality, Cardinality::Computed { function, .. } if function.0 == schema);
+            computed.table.0 == schema
+                && computed.table.1 == origin
+                && computed.constraint == target
+                && (own || !strict)
+        });
+        if let Some(computed) = computed {
+            return vec![computed];
+        }
+        let is_view =
+            |place: &(String, String)| self.table(&place.0, &place.1).is_some_and(|table| table.kind.is_view());
+        self.relationships_from(schema, origin)
+            .filter(|relationship| {
+                let of_table = relationship.foreign_table.1 == target;
+                // The column of a foreign key of one column, and the one it references.
+                let (own, foreign) = match relationship.columns.as_slice() {
+                    [(own, foreign)] => (Some(own.as_str()), Some(foreign.as_str())),
+                    _ => (None, None),
+                };
+                let junction = match &relationship.cardinality {
+                    Cardinality::ManyToMany(junction) => Some(junction.name.as_str()),
+                    _ => None,
+                };
+                if relationship.foreign_table == relationship.table {
+                    // One foreign key is two relationships of a table with itself : the name of the table means the rows
+                    // which reference a row (`folders?select=folders(*)`), the column the row it references
+                    // (`folders?select=parent_id(*)`).
+                    let many = matches!(relationship.cardinality, Cardinality::OneToMany);
+                    let one = matches!(
+                        relationship.cardinality,
+                        Cardinality::ManyToOne | Cardinality::OneToOne { holds: true }
+                    );
+                    return match (strict, hint) {
+                        (true, None) => {
+                            (of_table && many)
+                                || (matches!(relationship.cardinality, Cardinality::ManyToOne) && own == Some(target))
+                        }
+                        (true, Some(hint)) => of_table && many && foreign == Some(hint),
+                        (false, None) => {
+                            (of_table && junction.is_some())
+                                || (one && (own == Some(target) || relationship.constraint == target))
+                        }
+                        (false, Some(_)) => of_table && hint == junction,
+                    };
+                }
+                if strict && relationship.foreign_table.0 != schema {
+                    return false;
+                }
+                match (hint, junction) {
+                    // `tasks?select=assignee_id(*)`, `tasks?select=tasks_assignee_id_fkey(*)` : a column or a foreign key
+                    // names the table it leads to, never a view of it.
+                    (None, None) => {
+                        of_table
+                            || ((relationship.constraint == target || own == Some(target))
+                                && !is_view(&relationship.foreign_table))
+                    }
+                    (None, Some(_)) => of_table,
+                    (Some(hint), None) => {
+                        of_table && (relationship.constraint == hint || own == Some(hint) || foreign == Some(hint))
+                    }
+                    (Some(hint), Some(junction)) => of_table && junction == hint,
+                }
+            })
+            .collect()
     }
 
     /// The functions of a schema with a name.
@@ -1229,15 +1306,8 @@ fn relationships_of(cache: &SchemaCache, foreign_keys: &[ForeignKey], hidden: &[
             });
         }
     }
-    // The junctions of one pair of tables by their names, as PostgREST lists them.
     found.sort_by(|a, b| {
-        (&a.table, &a.foreign_table, &a.constraint, a.cardinality_name(), a.hint_name()).cmp(&(
-            &b.table,
-            &b.foreign_table,
-            &b.constraint,
-            b.cardinality_name(),
-            b.hint_name(),
-        ))
+        (&a.table, &a.foreign_table, a.place(), &a.columns).cmp(&(&b.table, &b.foreign_table, b.place(), &b.columns))
     });
     found.dedup();
     found

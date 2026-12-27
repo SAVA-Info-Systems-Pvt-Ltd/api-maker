@@ -106,7 +106,9 @@ async function fillMongoDb(rows) {
 }
 
 async function fillMySql(rows) {
-    const connection = await mysql.createConnection(connectionString('mysql_8'));
+    // MySQL 8 hands out the key its passwords are encrypted with, and mysql2 takes it over a plain connection
+    // only when told to : this server is a container of this machine, made for the measures
+    const connection = await mysql.createConnection({ uri: connectionString('mysql_8'), allowPublicKeyRetrieval: true });
     try {
         await connection.query(`CREATE DATABASE IF NOT EXISTS ${DATABASE}`);
         for (const table of Object.values(TABLES)) {

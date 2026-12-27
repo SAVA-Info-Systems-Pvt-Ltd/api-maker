@@ -231,3 +231,51 @@ async fn the_data_api_answers_as_supabase_s_gateway_when_it_is_off() {
     let reply = handle_whole(&on, &asked(&on, "/rest/v1/todos"), "/rest/v1/todos", now).await;
     assert_ne!(String::from_utf8_lossy(&reply.body), r#"{"message":"name resolution failed"}"#);
 }
+
+#[test]
+fn slashes_in_a_row_are_one_as_supabase_s_gateway_reads_them() {
+    for (said, read) in [
+        ("/storage/v1/object/public/photos/fair//hills.jpg", "/storage/v1/object/public/photos/fair/hills.jpg"),
+        ("//rest/v1/tasks", "/rest/v1/tasks"),
+        ("///rest/v1///tasks//", "/rest/v1/tasks/"),
+        ("/rest/v1/tasks", "/rest/v1/tasks"),
+        ("/storage/v1/object/a/%2F%2Fb.jpg", "/storage/v1/object/a/%2F%2Fb.jpg"),
+        // A request of the S3 protocol is signed with its path
+        ("/storage/v1/s3/photos/fair//hills.jpg", "/storage/v1/s3/photos/fair//hills.jpg"),
+        ("/", "/"),
+        ("", ""),
+    ] {
+        assert_eq!(single_slashes(said), read, "{said}");
+    }
+    for path in ["//rest/v1/tasks", "//auth/v1/token", "///storage/v1/object/a", "//functions/v1/hello"] {
+        assert!(is_endpoint(path), "{path}");
+    }
+    for path in ["//", "//rest", "/x//rest/v1/tasks", "//api//rest/v1"] {
+        assert!(!is_endpoint(path), "{path}");
+    }
+}
+
+#[test]
+fn a_key_may_be_in_the_address() {
+    let read = |query: &str, header: Option<&str>| {
+        let asked = key_from_the_address(Asked {
+            method: "GET".to_owned(),
+            path: "/rest/v1/tasks".to_owned(),
+            query: query.to_owned(),
+            headers: header.map(|key| ("apikey".to_owned(), key.to_owned())).into_iter().collect(),
+            body: Bytes::new(),
+            remote: std::net::Ipv4Addr::LOCALHOST.into(),
+        });
+        (asked.header("apikey").map(str::to_owned), asked.query)
+    };
+    let key = Some("sb_publishable_a-b_c".to_owned());
+    assert_eq!(read("apikey=sb_publishable_a-b_c", None), (key.clone(), String::new()));
+    assert_eq!(
+        read("select=id&apikey=sb_publishable_a-b_c&title=eq.a%26b", None),
+        (key.clone(), "select=id&title=eq.a%26b".to_owned())
+    );
+    // Said twice, it is no filter either ; a filter on a column of that name stays one.
+    assert_eq!(read("apikey=sb_publishable_a-b_c&id=eq.1", key.as_deref()), (key.clone(), "id=eq.1".to_owned()));
+    assert_eq!(read("apikey=eq.1&id=eq.1", key.as_deref()), (key, "apikey=eq.1&id=eq.1".to_owned()));
+    assert_eq!(read("my_apikey=eq.1", None), (None, "my_apikey=eq.1".to_owned()));
+}
