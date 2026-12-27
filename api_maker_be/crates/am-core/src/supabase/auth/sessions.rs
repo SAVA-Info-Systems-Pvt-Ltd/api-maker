@@ -67,7 +67,7 @@ async fn state_of(context: &Context, session_id: &str) -> Result<SessionState> {
          FROM auth.sessions s WHERE s.id = $1::uuid) AS held"
     );
     let found = context
-        .sql_json(&sql, &[Some(session_id.to_owned())])
+        .read_json(&sql, &[Some(session_id.to_owned())])
         .await
         .map_err(|error| AuthError::database("Database error finding session", &error))?
         .ok_or_else(|| {
@@ -282,7 +282,10 @@ async fn issue_with(
     if let Some((client_id, scopes)) = program {
         values.extend([Some(client_id.to_owned()), Some(scopes.to_owned())]);
     }
-    context.sql(&sql, &values).await.map_err(|error| AuthError::database("Database error granting user", &error))?;
+    context
+        .sql_kept(&sql, &values)
+        .await
+        .map_err(|error| AuthError::database("Database error granting user", &error))?;
     let mut user = users::raw_user(context, user_id)
         .await?
         .ok_or_else(|| AuthError::new(404, "user_not_found", "User not found"))?;
@@ -447,7 +450,7 @@ async fn held(context: &Context, token: &str) -> Result<Option<Held>> {
          FROM auth.refresh_tokens rt LEFT JOIN auth.sessions s ON s.id = rt.session_id WHERE rt.token = $1::text) AS held"
     );
     let found = context
-        .sql_json(&sql, &[Some(token.to_owned())])
+        .read_json(&sql, &[Some(token.to_owned())])
         .await
         .map_err(|error| AuthError::database("Database error finding refresh token", &error))?;
     let text = |found: &Value, name: &str| found.get(name).and_then(Value::as_str).map(str::to_owned);

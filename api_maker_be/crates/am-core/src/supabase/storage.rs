@@ -8,6 +8,7 @@
 //! `KeyAlreadyExists`, `AccessDenied`, `EntityTooLarge`, `InvalidMimeType`, `NoSuchBucket`).
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use bytes::Bytes;
 use serde_json::{Map, Value, json};
@@ -174,6 +175,7 @@ pub(super) async fn as_caller(
     let pool = context.pool().map_err(|error| StorageError::unexpected(error.message))?;
     let mut transaction =
         Transaction::open(pool, "BEGIN").await.map_err(|thrown| StorageError::unexpected(format!("{thrown:?}")))?;
+    transaction.prepare_statements(context.keeps_prepared());
     let (settings, values) = settings_sql(caller);
     let mut all: Vec<(&str, &[Option<String>])> = vec![(settings.as_str(), &values)];
     for (sql, values) in statements {
@@ -511,7 +513,7 @@ pub(super) async fn bucket_settings(
     bucket: &str,
 ) -> Result<(Option<i64>, Option<Vec<String>>, bool)> {
     let found = context
-        .sql_json(
+        .read_json(
             "SELECT json_build_object('limit', file_size_limit, 'types', allowed_mime_types, 'public', public)::text FROM storage.buckets WHERE id = $1::text",
             &[Some(bucket.to_owned())],
         )
@@ -917,6 +919,11 @@ async fn upload(context: &Context, caller: &Caller, asked: &Asked, rest: &str, p
 pub(super) const NEW_ROW: &str = "INSERT INTO storage.objects (id, bucket_id, name, owner, owner_id, metadata, version, user_metadata) \
      VALUES ($6::uuid, $1::text, $2::text, nullif($3::text, '')::uuid, nullif($3::text, ''), $4::jsonb, $5::text, '{}'::jsonb)";
 
+/// Where the rows of `storage.objects` are read from beside a condition which names `archived_at` alone : Storage's schemas before the
+/// versions of files have no such column, and it is NULL there. (`to_jsonb(o) ->> 'archived_at'` says the same, and makes a
+/// JSON of the whole row for it.)
+const NO_VERSIONS: &str = "(SELECT NULL::timestamptz AS archived_at) AS no_versions";
+
 /// The current row of a name, written over with what [`NEW_ROW`] is given ; never the one that statement just made.
 const OLD_ROW: &str = "UPDATE storage.objects o SET metadata = $4::jsonb, version = $5::text, owner = nullif($3::text, '')::uuid, \
      owner_id = nullif($3::text, ''), updated_at = now(), last_accessed_at = now() \
@@ -928,8 +935,7 @@ const OLD_ROW: &str = "UPDATE storage.objects o SET metadata = $4::jsonb, versio
 /// taken, its row read, and the row which is there updated. In two statements, as the index of the names differs between the
 /// versions of Storage's schema : a name which is taken makes the first one do nothing, and the second one is for it.
 pub(super) fn upsert_as_caller(row: &[Option<String>]) -> [(&'static str, Vec<Option<String>>); 2] {
-    static INSERT: std::sync::LazyLock<String> =
-        std::sync::LazyLock::new(|| format!("{NEW_ROW} ON CONFLICT DO NOTHING RETURNING id::text"));
+    static INSERT: LazyLock<String> = LazyLock::new(|| format!("{NEW_ROW} ON CONFLICT DO NOTHING RETURNING id::text"));
     [(INSERT.as_str(), row.to_vec()), (OLD_ROW, row.to_vec())]
 }
 
@@ -947,11 +953,11 @@ async fn write_as_owner(context: &Context, row: &[Option<String>], upsert: bool)
         super::SqlError::Unreachable(said) => StorageError::unexpected(said),
     };
     if !upsert {
-        return context.sql(NEW_ROW, row).await.map(|_| id).map_err(told);
+        return context.sql_kept(NEW_ROW, row).await.map(|_| id).map_err(told);
     }
     let mut answers = Vec::with_capacity(2);
     for (sql, row) in upsert_as_caller(row) {
-        answers.push(context.sql(sql, &row).await.map_err(told)?);
+        answers.push(context.sql_kept(sql, &row).await.map_err(told)?);
         if answers.iter().any(|answer| !answer.rows.is_empty()) {
             break;
         }
@@ -1008,7 +1014,7 @@ pub(super) async fn store(
     ];
     // The version which is replaced goes once the new one is kept.
     let previous = context
-        .sql(
+        .read(
             "SELECT version FROM storage.objects WHERE bucket_id = $1::text AND name = $2::text",
             &[Some(bucket.to_owned()), Some(name.to_owned())],
         )
@@ -1057,18 +1063,48 @@ pub(super) async fn find_object(
     bucket: &str,
     name: &str,
 ) -> Result<Served> {
-    let sql = "SELECT json_build_object('version', o.version, 'metadata', o.metadata)::text FROM storage.objects o \
-               WHERE o.bucket_id = $1::text AND o.name = $2::text AND (to_jsonb(o) ->> 'archived_at') IS NULL";
+    static FILE: LazyLock<String> =
+        LazyLock::new(|| format!("SELECT file.text FROM {NO_VERSIONS}, LATERAL ({CURRENT_ROW}) AS file"));
     let values = vec![Some(bucket.to_owned()), Some(name.to_owned())];
     let found = match caller {
-        Some(caller) => json_of(&as_caller(context, caller, &[(sql, values)]).await?[0]),
-        None => context.sql_json(sql, &values).await.map_err(|error| StorageError::unexpected(error.to_string()))?,
+        Some(caller) => json_of(&as_caller(context, caller, &[(&FILE, values)]).await?[0]),
+        None => context.read_json(&FILE, &values).await.map_err(|error| StorageError::unexpected(error.to_string()))?,
     };
-    let found = found.ok_or_else(StorageError::not_found)?;
-    Ok(Served {
-        version: found.get("version").and_then(Value::as_str).unwrap_or_default().to_owned(),
-        metadata: found.get("metadata").cloned().unwrap_or(Value::Null),
-    })
+    found.map(Served::of).ok_or_else(StorageError::not_found)
+}
+
+/// The version of a file which is there now and what is known of it, beside [`NO_VERSIONS`].
+const CURRENT_ROW: &str = "SELECT json_build_object('version', o.version, 'metadata', o.metadata)::text AS text \
+     FROM storage.objects o WHERE o.bucket_id = $1::text AND o.name = $2::text AND archived_at IS NULL";
+
+impl Served {
+    /// Of the JSON of [`CURRENT_ROW`].
+    fn of(row: Value) -> Self {
+        let Value::Object(mut row) = row else { return Self { version: String::new(), metadata: Value::Null } };
+        let version = row.get("version").and_then(Value::as_str).unwrap_or_default().to_owned();
+        Self { version, metadata: row.remove("metadata").unwrap_or_default() }
+    }
+}
+
+/// The row of a file of a public bucket, which anybody may read : the bucket and the file in one statement, as a page asks for many
+/// pictures.
+async fn find_public_object(context: &Context, bucket: &str, name: &str) -> Result<Served> {
+    static FILE: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "SELECT b.public::text, (SELECT file.text FROM {NO_VERSIONS}, LATERAL ({CURRENT_ROW}) AS file) \
+             FROM storage.buckets b WHERE b.id = $1::text"
+        )
+    });
+    let rows = context
+        .read(&FILE, &[Some(bucket.to_owned()), Some(name.to_owned())])
+        .await
+        .map_err(|error| StorageError::unexpected(error.to_string()))?;
+    let mut row = rows.rows.into_iter().next().ok_or_else(StorageError::no_bucket)?.into_iter();
+    if row.next().flatten().as_deref() != Some("true") {
+        return Err(StorageError::no_bucket());
+    }
+    let file = row.next().flatten().ok_or_else(StorageError::not_found)?;
+    serde_json::from_str(&file).map(Served::of).map_err(|error| StorageError::unexpected(error.to_string()))
 }
 
 /// `GET /object/{bucket}/{name}` (and `authenticated/`) : as the caller.
@@ -1112,8 +1148,7 @@ async fn public_bucket(context: &Context, bucket: &str) -> Result<()> {
 /// `GET /object/public/{bucket}/{name}` : any file of a public bucket.
 async fn public_object(context: &Context, asked: &Asked, rest: &str) -> Result<Reply> {
     let (bucket, name) = bucket_and_name(rest).ok_or_else(StorageError::not_found)?;
-    public_bucket(context, &bucket).await?;
-    let served = find_object(context, None, &bucket, &name).await?;
+    let served = find_public_object(context, &bucket, &name).await?;
     serve_file(context, &bucket, &name, &served, asked, &disposition(asked)).await
 }
 

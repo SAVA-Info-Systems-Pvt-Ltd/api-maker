@@ -625,3 +625,64 @@ fn go_prints_numbers_as_its_v_does() {
     assert_eq!(go_value(Some(&json!("k1"))), "k1");
     assert_eq!(go_quote("so\"on\u{1}"), "\"so\\\"on\\x01\"");
 }
+
+/// The curve is asked about a signature once, and about a wrong one every time ; another key, text or signature is another one.
+#[test]
+fn a_signature_is_checked_once_and_a_wrong_one_every_time() {
+    let asked = std::cell::Cell::new(0);
+    let checks = |of: [&[u8]; 3], right: bool| {
+        Checked::once(of, || {
+            asked.set(asked.get() + 1);
+            right
+        })
+    };
+    let own: &[u8] = b"a key of this test alone";
+    assert!(checks([own, b"text", b"signature"], true) && checks([own, b"text", b"signature"], false));
+    assert_eq!(asked.get(), 1, "the second time it is known");
+    for of in [
+        [own, b"text", b"signaturE"],
+        [own, b"texT", b"signature"],
+        [b"another key", b"text", b"signature"],
+        // The same bytes, cut elsewhere.
+        [own, b"tex", b"tsignature"],
+    ] {
+        let before = asked.get();
+        assert!(!checks(of, false) && !checks(of, false));
+        assert_eq!(asked.get(), before + 2, "a wrong one is not kept");
+    }
+    // It never grows : the older half goes when the new one is full, what is in use stays.
+    let mut kept = Checked::default();
+    for at in 0..Checked::MOST * 3 {
+        let mut digest = [0; 32];
+        digest[..8].copy_from_slice(&at.to_le_bytes());
+        kept.keep(digest);
+    }
+    assert!(kept.new.len() + kept.older.len() <= Checked::MOST * 2);
+}
+
+/// A token whose signature is known is refused as before once it ended, or with another payload.
+#[test]
+fn a_known_signature_makes_no_token_valid_for_longer() {
+    let bench = Bench::new();
+    let (public, outside) = bench.keys();
+    let keys = Keys { secret: SECRET, own: vec![("project", &public)], outside: &outside };
+    let header = json!({ "alg": "ES256", "typ": "JWT", "kid": "project" });
+    let token =
+        bench.es256(&bench.project, &header, &json!({ "sub": "ann", "role": "authenticated", "exp": NOW + 60 }));
+    for _ in 0..2 {
+        assert_eq!(gotrue(&token, &keys, NOW).expect("taken")["sub"], "ann");
+        assert!(postgrest(&token, &keys, NOW).is_ok() && storage(&token, &keys, NOW).is_ok());
+    }
+    assert_eq!(gotrue(&token, &keys, NOW + 60), Err("token has invalid claims: token is expired".to_owned()));
+    assert!(postgrest(&token, &keys, NOW + 600).is_err());
+    let parts: Vec<&str> = token.split('.').collect();
+    let other = format!("{}.{}.{}", parts[0], b64(r#"{"sub":"bob","role":"service_role","exp":4000000000}"#), parts[2]);
+    assert_eq!(
+        gotrue(&other, &keys, NOW),
+        Err("token signature is invalid: crypto/ecdsa: verification error".to_owned())
+    );
+    // The same id, another key : what is known of the first one says nothing of it.
+    let stranger = bench.stranger.public_bytes();
+    let rotated = Keys { secret: SECRET, own: vec![("project", &stranger)], outside: &outside };
+    assert!(gotrue(&token, &rotated, NOW).is_err());
+}

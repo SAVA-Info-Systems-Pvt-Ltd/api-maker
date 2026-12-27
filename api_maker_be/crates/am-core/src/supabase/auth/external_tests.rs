@@ -429,7 +429,7 @@ async fn users_of_other_providers_sign_in_link_and_unlink_as_gotrue_does_it() {
     assert_eq!(fragment_of(&page).get("error_description").map(String::as_str), Some("The user said no"));
     assert!(!fragment_of(&page).contains_key("error_code"));
     // Without a state which says where they came from, they go to the site, and the error in its query alone.
-    let site = Settings::of(&context).site_url;
+    let site = Settings::of(&context).site_url.clone();
     for (query, why) in [
         (
             "code=good",

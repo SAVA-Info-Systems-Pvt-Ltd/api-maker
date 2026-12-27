@@ -2,7 +2,7 @@
 //! `auth.identities`, `auth.sessions`, `auth.refresh_tokens`, `auth.mfa_*`, `auth.one_time_tokens`, `auth.flow_state`).
 //! An existing Supabase database signs its users in at once : passwords are the bcrypt hashes GoTrue wrote.
 //!
-//! The answers are GoTrue's (2.199) : the same keys in the same cases (a user just made has no `confirmed_at`, that
+//! The answers are GoTrue's (2.200) : the same keys in the same cases (a user just made has no `confirmed_at`, that
 //! column is made by the database), the same errors with their codes (`x-sb-error-code`, API version `2024-01-01`),
 //! the same claims in the access tokens, signed with the project's key of P-256. The hooks of the settings are called at
 //! the steps they name ([`hooks`]) : the project's own mail and SMS providers are two of them.
@@ -110,9 +110,9 @@ impl AuthError {
 /// What a step of `/auth/v1` gives.
 pub type Result<T> = std::result::Result<T, AuthError>;
 
-/// The settings of Auth : `[auth]` of the project's settings, with GoTrue's defaults.
-#[derive(Debug, Clone)]
-pub struct Settings {
+/// What a project says of Auth : `[auth]` of its settings, with GoTrue's defaults. Read once ([`Settings::of`]).
+#[derive(Debug)]
+pub struct OfProject {
     /// `site_url`.
     pub site_url: String,
     /// `additional_redirect_urls`.
@@ -165,8 +165,6 @@ pub struct Settings {
     pub hooks: hooks::Hooks,
     /// The project runs on a developer's machine ([`am_supabase::config::Project::is_local`]).
     pub local: bool,
-    /// Who the request comes from, for the hooks.
-    pub asked_from: String,
     /// The OAuth providers which are on, by name : (client id, secret, redirect URI, scopes).
     pub providers: BTreeMap<String, Provider>,
     /// The address of `/auth/v1` from outside : the issuer of the tokens.
@@ -259,10 +257,40 @@ pub(crate) fn seconds_of(text: Option<&str>, default: i64) -> i64 {
     }
 }
 
+/// The settings of Auth for one request.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    of_project: std::sync::Arc<OfProject>,
+    /// Who the request comes from, for the hooks.
+    pub asked_from: String,
+}
+
 impl Settings {
     /// The settings of a project.
     #[must_use]
     pub fn of(context: &Context) -> Self {
+        let read = || std::sync::Arc::new(OfProject::read(context));
+        Self { of_project: std::sync::Arc::clone(context.auth.get_or_init(read)), asked_from: String::new() }
+    }
+
+    /// The flow a request asked for : PKCE when it gives a code challenge.
+    #[must_use]
+    pub fn pkce(challenge: Option<&String>) -> bool {
+        challenge.is_some_and(|challenge| !challenge.is_empty())
+    }
+}
+
+impl std::ops::Deref for Settings {
+    type Target = OfProject;
+
+    fn deref(&self) -> &OfProject {
+        &self.of_project
+    }
+}
+
+impl OfProject {
+    /// What the files of a project say of Auth.
+    fn read(context: &Context) -> Self {
         let project = &context.project;
         let flag = |path: &str, default: bool| project.flag(path).unwrap_or(default);
         let number = |path: &str, default: i64| project.number(path).unwrap_or(default);
@@ -336,7 +364,6 @@ impl Settings {
             max_factors: number("auth.mfa.max_enrolled_factors", 10),
             hooks: hooks::Hooks::of(project),
             local: project.is_local(),
-            asked_from: String::new(),
             providers,
             issuer: format!("{}/auth/v1", context.project.external_url),
             mail_from: (
@@ -351,12 +378,6 @@ impl Settings {
             saml: flag("auth.saml.enabled", false),
             oauth_server: oauth_server::OAuthServer::of(project),
         }
-    }
-
-    /// The flow a request asked for : PKCE when it gives a code challenge.
-    #[must_use]
-    pub fn pkce(challenge: Option<&String>) -> bool {
-        challenge.is_some_and(|challenge| !challenge.is_empty())
     }
 
     /// Whether phone sign-in is on : SMS on, and something to send them with. On a developer's machine the catcher is
@@ -494,7 +515,7 @@ async fn route(context: &Context, asked: &Asked, now: i64) -> Result<Reply> {
     match (method, path) {
         ("GET", "/health") => {
             return Ok(ok(
-                &json!({ "version": "v2.199.0", "name": "GoTrue", "description": "GoTrue is a user registration and authentication API" }),
+                &json!({ "version": "v2.200.0", "name": "GoTrue", "description": "GoTrue is a user registration and authentication API" }),
             ));
         }
         ("GET", "/settings") => return Ok(ok(&settings_of(&settings))),
@@ -635,6 +656,8 @@ mod own_providers_tests;
 mod program_sessions_tests;
 #[cfg(test)]
 mod sending_tests;
+#[cfg(test)]
+mod signed_in_tests;
 
 #[cfg(test)]
 mod tests {

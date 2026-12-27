@@ -2,6 +2,7 @@
 //! `/resend`, `/reauthenticate`.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use serde_json::{Map, Value, json};
 use sha2::Digest as _;
@@ -77,6 +78,32 @@ pub fn user_json_sql() -> String {
         deleted_at = ts("u.deleted_at"),
     )
 }
+
+/// [`user_json_sql`] of the user of a condition (`u` : the row of `auth.users`), as a statement which gives one text.
+fn user_where(condition: &str) -> String {
+    format!("SELECT {}::text FROM auth.users u WHERE {condition}", user_json_sql())
+}
+
+static USER_OF_ID: LazyLock<String> = LazyLock::new(|| user_where("u.id = $1::uuid"));
+static USER_OF_EMAIL: LazyLock<String> = LazyLock::new(|| {
+    user_where("lower(u.email) = lower($1::text) AND u.is_sso_user = false ORDER BY u.created_at LIMIT 1")
+});
+static USER_OF_PHONE: LazyLock<String> =
+    LazyLock::new(|| user_where("u.phone = $1::text ORDER BY u.created_at LIMIT 1"));
+static USER_OF_PHONE_CHANGE: LazyLock<String> =
+    LazyLock::new(|| user_where("u.phone_change = $1::text ORDER BY u.phone_change_sent_at DESC LIMIT 1"));
+
+/// The user of a token (`$1`) and what its session (`$2`) is for, in one statement : an app which renders on its server asks it
+/// before each page, and before each one it fetches ahead.
+static SIGNED_IN: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {}::text, (SELECT json_build_array(held.client, held.scopes)::text FROM {NO_PROGRAM}, LATERAL (\
+           SELECT oauth_client_id::text AS client, scopes::text AS scopes FROM auth.sessions s \
+           WHERE s.id = $2::uuid AND s.user_id = u.id) AS held) \
+         FROM auth.users u WHERE u.id = $1::uuid",
+        user_json_sql()
+    )
+});
 
 /// The keys of a user GoTrue leaves out when they have no value.
 const OMITTED_EMPTY: [&str; 15] = [
@@ -163,9 +190,13 @@ pub async fn raw_user(context: &Context, id: &str) -> Result<Option<Value>> {
     if uuid::Uuid::parse_str(id).is_err() {
         return Ok(None);
     }
-    let sql = format!("SELECT {}::text FROM auth.users u WHERE u.id = $1::uuid", user_json_sql());
+    found(context, &USER_OF_ID, id).await
+}
+
+/// The user a statement finds by its one value.
+async fn found(context: &Context, sql: &str, value: &str) -> Result<Option<Value>> {
     context
-        .sql_json(&sql, &[Some(id.to_owned())])
+        .read_json(sql, &[Some(value.to_owned())])
         .await
         .map_err(|error| AuthError::database("Database error finding user", &error))
 }
@@ -176,14 +207,7 @@ pub async fn raw_user(context: &Context, id: &str) -> Result<Option<Value>> {
 ///
 /// When the database does not answer.
 pub async fn raw_user_by_email(context: &Context, email: &str) -> Result<Option<Value>> {
-    let sql = format!(
-        "SELECT {}::text FROM auth.users u WHERE lower(u.email) = lower($1::text) AND u.is_sso_user = false ORDER BY u.created_at LIMIT 1",
-        user_json_sql()
-    );
-    context
-        .sql_json(&sql, &[Some(email.to_owned())])
-        .await
-        .map_err(|error| AuthError::database("Database error finding user", &error))
+    found(context, &USER_OF_EMAIL, email).await
 }
 
 /// The user of a phone number (digits only).
@@ -192,14 +216,7 @@ pub async fn raw_user_by_email(context: &Context, email: &str) -> Result<Option<
 ///
 /// When the database does not answer.
 pub async fn raw_user_by_phone(context: &Context, phone: &str) -> Result<Option<Value>> {
-    let sql = format!(
-        "SELECT {}::text FROM auth.users u WHERE u.phone = $1::text ORDER BY u.created_at LIMIT 1",
-        user_json_sql()
-    );
-    context
-        .sql_json(&sql, &[Some(phone.to_owned())])
-        .await
-        .map_err(|error| AuthError::database("Database error finding user", &error))
+    found(context, &USER_OF_PHONE, phone).await
 }
 
 /// A field of a raw user.
@@ -227,14 +244,7 @@ pub fn email_of(text: &str) -> Option<String> {
 ///
 /// When the database does not answer.
 pub async fn raw_user_by_phone_change(context: &Context, phone: &str) -> Result<Option<Value>> {
-    let sql = format!(
-        "SELECT {}::text FROM auth.users u WHERE u.phone_change = $1::text ORDER BY u.phone_change_sent_at DESC LIMIT 1",
-        user_json_sql()
-    );
-    context
-        .sql_json(&sql, &[Some(phone.to_owned())])
-        .await
-        .map_err(|error| AuthError::database("Database error finding user", &error))
+    found(context, &USER_OF_PHONE_CHANGE, phone).await
 }
 
 /// A phone number as GoTrue keeps it : its `+` and its spaces gone, then 2 to 15 digits which do not start with 0 (E.164).
@@ -397,7 +407,7 @@ pub async fn insert(context: &Context, user: &NewUser, refused: &str) -> Result<
         Some(Value::Object(user.identity_data.clone()).to_string()),
         user.provider.clone(),
     ];
-    match context.sql(sql, &values).await {
+    match context.sql_kept(sql, &values).await {
         Ok(_) => Ok(id),
         Err(error) => {
             // Somebody else took the address meanwhile. A trigger may raise the same code for reasons of its own.
@@ -1095,36 +1105,34 @@ fn no_user() -> AuthError {
 ///
 /// # Errors
 ///
-/// `bad_jwt` for a key of the project, which is nobody's token, `session_not_found` when its session went,
-/// `user_not_found`, `user_banned`.
+/// `bad_jwt` for a key of the project, which is nobody's token, and for ids which are none, `user_not_found`,
+/// `session_not_found` when its session went, `user_banned`.
 pub(super) async fn signed_in(context: &Context, caller: &Caller) -> Result<(Value, Option<Session>)> {
-    let user_id = user_id_of(caller)?;
-    let mut session = None;
-    if let Some(id) = caller.claims.get("session_id").and_then(Value::as_str) {
-        let sql = format!(
-            "SELECT held.client, held.scopes FROM {NO_PROGRAM}, LATERAL (SELECT oauth_client_id::text AS client, scopes::text AS scopes \
-             FROM auth.sessions s WHERE s.id = $1::uuid AND s.user_id = $2::uuid) AS held"
-        );
-        let found = context
-            .sql(&sql, &[Some(id.to_owned()), Some(user_id.clone())])
-            .await
-            .map_err(|error| AuthError::database("Database error finding session", &error))?;
-        let Some(held) = found.rows.into_iter().next() else {
-            // The sessions of a user go with them : Auth looks for the user first.
-            if raw_user(context, &user_id).await?.is_none() {
-                return Err(no_user());
-            }
-            return Err(AuthError::new(
-                403,
-                "session_not_found",
-                "Session from session_id claim in JWT does not exist",
-            ));
-        };
-        let mut held = held.into_iter().map(|value| value.filter(|text| !text.is_empty()));
-        let (client, scopes) = (held.next().flatten(), held.next().flatten());
-        session = Some(Session { client, scopes: scopes.unwrap_or_default() });
+    let user_id = uuid::Uuid::parse_str(&user_id_of(caller)?)
+        .map_err(|_| AuthError::new(400, "bad_jwt", "invalid claim: sub claim must be a UUID"))?;
+    let session_id = match caller.claims.get("session_id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        Some(id) => uuid::Uuid::parse_str(id)
+            .map(|id| (!id.is_nil()).then_some(id))
+            .map_err(|_| AuthError::new(403, "bad_jwt", "invalid claim: session_id claim must be a UUID"))?,
+        None => None,
+    };
+    let rows = context
+        .read(&SIGNED_IN, &[Some(user_id.to_string()), session_id.map(|id| id.to_string())])
+        .await
+        .map_err(|error| AuthError::database("Database error finding user", &error))?;
+    // (The sessions of a user go with them : Auth looks for the user first.)
+    let mut row = rows.rows.into_iter().next().ok_or_else(no_user)?.into_iter();
+    let user = row.next().flatten().unwrap_or_default();
+    let user: Value =
+        serde_json::from_str(&user).map_err(|error| AuthError::unexpected(format!("the user is no JSON : {error}")))?;
+    let held = row.next().flatten().and_then(|held| serde_json::from_str::<Value>(&held).ok());
+    if session_id.is_some() && held.is_none() {
+        return Err(AuthError::new(403, "session_not_found", "Session from session_id claim in JWT does not exist"));
     }
-    let user = raw_user(context, &user_id).await?.ok_or_else(no_user)?;
+    let session = held.map(|held| {
+        let text = |at: usize| held[at].as_str().filter(|text| !text.is_empty()).map(str::to_owned);
+        Session { client: text(0), scopes: text(1).unwrap_or_default() }
+    });
     // Somebody banned meanwhile still holds an access token.
     if user.get("_banned").and_then(Value::as_bool).unwrap_or(false) {
         return Err(AuthError::new(403, "user_banned", "User is banned"));

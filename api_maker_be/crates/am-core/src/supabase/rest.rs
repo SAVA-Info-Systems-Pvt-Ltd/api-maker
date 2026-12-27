@@ -383,8 +383,7 @@ impl Allowed {
                 let parts: Vec<String> = name.split('.').map(|part| quote(part.trim().trim_matches('"'))).collect();
                 format!("SELECT {}()", parts.join("."))
             }),
-            prepared: in_database("db_prepared_statements")
-                .map_or_else(|| context.project.flag("api.prepared_statements").unwrap_or(true), said),
+            prepared: context.keeps_prepared_by(cache),
         }
     }
 }

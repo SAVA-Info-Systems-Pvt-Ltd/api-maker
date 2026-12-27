@@ -2957,6 +2957,51 @@ impl Transaction {
         }
     }
 
+    /// Runs one statement of the engine which only reads, alone : the server makes the transaction of a statement which comes
+    /// alone, so no `BEGIN` and no `COMMIT` are sent, parsed and run for it. Kept prepared on its connection when `prepared`
+    /// says so ([`Self::prepare_statements`]). It is asked once more when its connection was closed while it waited in the
+    /// pool, or when the server finds the statement it kept stale.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::run`].
+    pub async fn read(pool: Arc<Pool>, sql: &str, values: &[Option<String>], prepared: bool) -> Result<Rows, Failed> {
+        let mut once_more = true;
+        loop {
+            // (Its place in the pool is held until the connection is given back.)
+            let mut place = Self::open(Arc::clone(&pool), "").await.map_err(Failed::Other)?;
+            let Some(mut connection) = place.connection.take() else {
+                return Err(Failed::Other(Thrown::exception("The transaction is over.")));
+            };
+            let generation = prepared.then(|| pool.generation());
+            let again = std::mem::take(&mut once_more);
+            let Exchanged { mut found, failed, status, stale } =
+                match exchange(&mut connection, &[(sql, values)], generation).await {
+                    Ok(exchanged) => exchanged,
+                    Err(failure) => {
+                        connection.close();
+                        if again && matches!(failure, Failure::Io(_)) {
+                            continue;
+                        }
+                        return Err(Failed::Other(exception(failure)));
+                    }
+                };
+            if let (Some((_, error)), Some(stale)) = (&failed, stale) {
+                forget_stale(&pool, &mut connection, stale, error);
+            }
+            if status == b'I' {
+                pool.give_back(connection);
+            } else {
+                connection.close();
+            }
+            return match failed {
+                Some(_) if again && stale.is_some() => continue,
+                Some((_, error)) => Err(Failed::Statement(0, error)),
+                None => Ok(found.pop().unwrap_or_default()),
+            };
+        }
+    }
+
     /// The texts of values as the types the server gives the parameters of a statement take them, asked on the
     /// connection of the transaction.
     ///

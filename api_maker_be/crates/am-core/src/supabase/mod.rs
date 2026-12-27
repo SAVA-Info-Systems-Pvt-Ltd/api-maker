@@ -238,6 +238,8 @@ pub struct Context {
     keeps_nothing: kept_answers::Quiet,
     /// What the statements of the endpoints make old of what it keeps.
     remembered: kept_answers::Remembered,
+    /// What Auth reads of the settings, once it was asked for ([`auth::Settings::of`]).
+    auth: std::sync::OnceLock<Arc<auth::OfProject>>,
     /// The mails Auth would have sent (the mail catcher, development).
     pub mailbox: auth::mail::Mailbox,
     /// The channels of Realtime.
@@ -326,6 +328,7 @@ impl Context {
             kept_answers: crate::app::Derived::default(),
             keeps_nothing: kept_answers::Quiet::default(),
             remembered: kept_answers::Remembered::default(),
+            auth: std::sync::OnceLock::new(),
             mailbox: auth::mail::Mailbox::default(),
             realtime: realtime::Hub::default(),
             functions: Arc::default(),
@@ -540,6 +543,60 @@ impl Context {
         self.sql_steps(&[(sql, values)]).await
     }
 
+    /// [`Context::sql`] for a statement an app needs again and again, whose text is always the same (a new session, the row of a
+    /// file) : PostgreSQL parses and plans it once on each connection, as the statements of `/rest/v1`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Context::sql`].
+    pub async fn sql_kept(
+        &self,
+        sql: &str,
+        values: &[Option<String>],
+    ) -> Result<crate::engine::postgres::Rows, SqlError> {
+        self.committed(&[(sql, values)], self.keeps_prepared()).await.map(|mut rows| rows.pop().unwrap_or_default())
+    }
+
+    /// [`Context::sql_kept`] for a statement which only reads (who is signed in, where the bytes of a file are) : alone, with no
+    /// transaction to begin and to end around it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Context::sql`].
+    pub async fn read(&self, sql: &str, values: &[Option<String>]) -> Result<crate::engine::postgres::Rows, SqlError> {
+        use crate::engine::postgres::{Failed, Transaction};
+        let pool = self.pool().map_err(|error| SqlError::Unreachable(error.message))?;
+        Transaction::read(pool, sql, values, self.keeps_prepared()).await.map_err(|failed| match failed {
+            Failed::Statement(_, error) => SqlError::Server(error),
+            Failed::Other(thrown) => SqlError::Unreachable(said(&thrown)),
+        })
+    }
+
+    /// [`Context::sql_json`] by [`Context::read`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Context::sql_json`].
+    pub async fn read_json(&self, sql: &str, values: &[Option<String>]) -> Result<Option<serde_json::Value>, SqlError> {
+        json_of(&self.read(sql, values).await?)
+    }
+
+    /// Whether statements are kept prepared on the connections of the project (`db_prepared_statements` of its database,
+    /// `[api] prepared_statements`) : off behind a pooler of transactions, which hands each transaction to another session.
+    #[must_use]
+    pub fn keeps_prepared(&self) -> bool {
+        self.keeps_prepared_by(&self.schema_cache())
+    }
+
+    /// [`Context::keeps_prepared`], the settings of the database as `cache` has them.
+    fn keeps_prepared_by(&self, cache: &SchemaCache) -> bool {
+        let in_database = cache.postgrest_setting("db_prepared_statements").map(str::trim);
+        in_database.filter(|value| !value.is_empty()).map_or_else(
+            || self.project.flag("api.prepared_statements").unwrap_or(true),
+            |value| matches!(value.to_ascii_lowercase().as_str(), "true" | "on" | "yes" | "1"),
+        )
+    }
+
     /// Runs several statements as [`Context::sql`] runs one, each with its values, in one transaction : the rows of the
     /// last one.
     ///
@@ -550,14 +607,16 @@ impl Context {
         &self,
         steps: &[(&str, &[Option<String>])],
     ) -> Result<crate::engine::postgres::Rows, SqlError> {
-        self.committed(steps).await.map(|mut rows| rows.pop().unwrap_or_default())
+        self.committed(steps, false).await.map(|mut rows| rows.pop().unwrap_or_default())
     }
 
     /// Runs statements in one transaction and commits it, and drops what was kept and is old by that : the rows of each.
+    /// `prepared` : their texts stay prepared on the connection.
     #[am_boxed::boxed]
     async fn committed(
         &self,
         steps: &[(&str, &[Option<String>])],
+        prepared: bool,
     ) -> Result<Vec<crate::engine::postgres::Rows>, SqlError> {
         use crate::engine::postgres::{Failed, Transaction};
         let mut watch = kept_answers::watch(self, steps.iter().map(|(sql, _)| *sql).collect()).await;
@@ -568,6 +627,7 @@ impl Context {
         let pool = self.pool().map_err(|error| SqlError::Unreachable(error.message))?;
         let mut transaction =
             Transaction::open(pool, "BEGIN").await.map_err(|thrown| SqlError::Unreachable(said(&thrown)))?;
+        transaction.prepare_statements(prepared);
         let mut done = transaction.run(&steps, true).await;
         if let Some(mut watch) = watch
             && !matches!(done, Err(Failed::Statement(..)))
@@ -644,12 +704,16 @@ impl Context {
     ///
     /// As [`Context::sql`], and when the text is no JSON.
     pub async fn sql_json(&self, sql: &str, values: &[Option<String>]) -> Result<Option<serde_json::Value>, SqlError> {
-        let rows = self.sql(sql, values).await?;
-        let Some(text) = rows.rows.first().and_then(|row| row.first().cloned().flatten()) else { return Ok(None) };
-        serde_json::from_str(&text)
-            .map(Some)
-            .map_err(|error| SqlError::Unreachable(format!("the answer is no JSON : {error}")))
+        json_of(&self.sql(sql, values).await?)
     }
+}
+
+/// The JSON of the first column of the first row, when there is one.
+fn json_of(rows: &crate::engine::postgres::Rows) -> Result<Option<serde_json::Value>, SqlError> {
+    let Some(text) = rows.rows.first().and_then(|row| row.first()).and_then(Option::as_deref) else { return Ok(None) };
+    serde_json::from_str(text)
+        .map(Some)
+        .map_err(|error| SqlError::Unreachable(format!("the answer is no JSON : {error}")))
 }
 
 /// The text of `api_maker/config.toml`, and the settings file of the Supabase project beside it, when they are there.

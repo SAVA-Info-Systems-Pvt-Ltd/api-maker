@@ -9,12 +9,17 @@
 //! alone : Supabase's PostgREST, Storage and Edge Runtime take a token of another `iss` it signed, the engine refuses it as
 //! if that key were not there.
 
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
 use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use hmac::{Hmac, KeyInit};
+use parking_lot::RwLock;
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use serde_json::{Map, Value};
+use sha2::{Digest as _, Sha256};
 
 use am_supabase::rest::error::ApiError;
 
@@ -35,6 +40,54 @@ enum Key<'a> {
     Secret(&'a [u8]),
     Own(&'a str, &'a [u8]),
     Outside(&'a str, &'a Value),
+}
+
+/// The signatures of the project's own key which were found right lately, by the SHA-256 of the key, of what is signed and of
+/// the signature. An app sends the token of a person with each of its requests for an hour, and the curve costs a short request
+/// a third of its work. Nothing is believed longer by it : the claims of a token, its times too, are read at every request, and
+/// another key, text or signature has another digest. One which is wrong is not kept.
+///
+/// In two halves : when the new one is full it takes the place of the older one, so the ones in use stay, and it never grows.
+#[derive(Debug, Default)]
+struct Checked {
+    new: HashSet<[u8; 32]>,
+    older: HashSet<[u8; 32]>,
+}
+
+static CHECKED: LazyLock<RwLock<Checked>> = LazyLock::new(RwLock::default);
+
+impl Checked {
+    /// The most signatures of one half.
+    const MOST: usize = 4096;
+
+    /// Whether a signature is right : `check` says it the first time.
+    fn once(of: [&[u8]; 3], check: impl FnOnce() -> bool) -> bool {
+        let mut digest = Sha256::new();
+        for part in of {
+            digest.update((part.len() as u64).to_le_bytes());
+            digest.update(part);
+        }
+        let digest: [u8; 32] = digest.finalize().into();
+        let (is_new, is_older) = {
+            let kept = CHECKED.read();
+            (kept.new.contains(&digest), kept.older.contains(&digest))
+        };
+        if is_new {
+            return true;
+        }
+        let right = is_older || check();
+        if right {
+            CHECKED.write().keep(digest);
+        }
+        right
+    }
+
+    fn keep(&mut self, digest: [u8; 32]) {
+        if self.new.len() >= Self::MOST {
+            self.older = std::mem::take(&mut self.new);
+        }
+        self.new.insert(digest);
+    }
 }
 
 impl Key<'_> {
@@ -75,7 +128,9 @@ impl Key<'_> {
             Self::Secret(secret) => hmac_verifies(algorithm, secret, signed, signature),
             Self::Own(_, public) => {
                 algorithm == "ES256"
-                    && UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public).verify(signed, signature).is_ok()
+                    && Checked::once([public, signed, signature], || {
+                        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public).verify(signed, signature).is_ok()
+                    })
             }
             Self::Outside(_, jwk) => crate::oidc::key_verifies(jwk, algorithm, signed, signature),
         }
