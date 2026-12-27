@@ -15,10 +15,20 @@ function isLocal(url) {
     }
 }
 
+/**
+ * How a client finds its engine : API_MAKER=off is over everything, then what the code says (`engine`), then API_MAKER=local or
+ * remote, else `auto`. (An app which renders on its server has one public URL for the server and the browser : API_MAKER=local
+ * keeps the requests of the server in its process, without a word in the code.)
+ */
+export function modeOf(said, named) {
+    if (named === 'off') return 'off'
+    return said ?? (named === 'local' || named === 'remote' ? named : 'auto')
+}
+
 /** `create(url, key, options)`, the engine of the project attached first (started when it does not run). */
 export function attached(create, url, key, options) {
     const { apiMaker, ...rest } = options ?? {}
-    const mode = process.env.API_MAKER === 'off' ? 'off' : (apiMaker?.engine ?? 'auto')
+    const mode = modeOf(apiMaker?.engine, process.env.API_MAKER)
     if (mode === 'off') return create(url, key, rest)
     const shadow = process.env.API_MAKER_SHADOW === '1' || apiMaker?.shadow === true
     if (shadow) {

@@ -318,6 +318,20 @@ test('another URL, remote mode and the universal build reach their engine over H
     assert.equal(legacy.asked[0].headers.apikey, 'eyJ.role', 'the legacy service_role key')
 })
 
+test('API_MAKER=local : the engine of the folder, whatever SUPABASE_URL says ; what the options say is over it', async () => {
+    const nowhere = mkdtempSync(path.join(tmpdir(), 'am-g-'))
+    try {
+        const env = { API_MAKER: 'local', SUPABASE_URL: 'https://api.example.com', SUPABASE_SECRET_KEY: 'k' }
+        await assert.rejects(createG({ env, cwd: nowhere }).sys.cache.getKey('k'), errors => /No api_maker folder/.test(errors[0].message))
+        const asked = []
+        const fetch = async address => { asked.push(String(address)); return new Response('{"ok":true,"value":1}') }
+        await createG({ env, cwd: nowhere, engine: 'remote', fetch }).sys.cache.getKey('k')
+        assert.match(asked[0], /^https:\/\/api\.example\.com\//)
+    } finally {
+        rmSync(nowhere, { recursive: true, force: true })
+    }
+})
+
 test('no engine, no key, or API_MAKER=off : the call says what to do', async () => {
     const empty = folder()
     const none = { SUPABASE_URL: undefined, SUPABASE_SECRET_KEY: undefined, SUPABASE_SERVICE_ROLE_KEY: undefined }

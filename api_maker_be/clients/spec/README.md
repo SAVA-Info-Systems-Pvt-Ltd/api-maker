@@ -9,6 +9,8 @@ language does the same thing, in the same order. What changes for one language c
    `API_MAKER_PROJECT`. A folder without `config.toml` is no project : the URL is used as it is.
 2. **The mode.** `auto` (the default), `local`, `remote` or `off`.
    - `API_MAKER=off` in the environment is `off` for every client : plain Supabase, in one variable.
+   - `API_MAKER=local` (and `remote`) is the mode of a client whose code names none. Only in JavaScript : an app which renders on its
+     server has one public URL for the server and the browser, and its server has the engine of the folder with this variable.
    - `off` and `remote` : the URL as it is, reached over HTTP. No engine runs in the process.
    - `auto` : the engine of the folder for a local URL (`127.0.0.1`, `localhost`, `::1`), the URL as it is otherwise.
    - `local` : the engine of the folder, whatever the URL.

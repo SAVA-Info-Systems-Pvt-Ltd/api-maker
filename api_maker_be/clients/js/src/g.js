@@ -61,7 +61,7 @@ function errorsOf(code, message) {
 
 /**
  * Where g's calls go : the engine, and the secret key it takes. The same decisions as createClient's (`engine`
- * `auto`, `local`, `remote`), and `API_MAKER=off` : the app runs on Supabase, which has no g. `local` attaches the
+ * `auto`, `local`, `remote` ; API_MAKER=local or remote where the code says none), and `API_MAKER=off` : the app runs on Supabase, which has no g. `local` attaches the
  * engine of the api_maker folder (the build of Node.js, g-node.js) : `null` when there is no folder, or no such build.
  */
 async function engineOf(options, local) {
@@ -69,7 +69,7 @@ async function engineOf(options, local) {
     if (env.API_MAKER === 'off' || options.engine === 'off') {
         throw errorsOf(503, 'API_MAKER=off : the app runs on Supabase, which has no g. g calls the API Maker engine.')
     }
-    const mode = options.engine ?? 'auto'
+    const mode = options.engine ?? (env.API_MAKER === 'local' || env.API_MAKER === 'remote' ? env.API_MAKER : 'auto')
     const url = options.url ?? env.SUPABASE_URL
     const key = options.key ?? env.SUPABASE_SECRET_KEY ?? env.SUPABASE_SERVICE_ROLE_KEY
     if (mode === 'local' || (mode === 'auto' && (!url || isLocal(url)))) {

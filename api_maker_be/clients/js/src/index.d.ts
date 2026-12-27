@@ -5,7 +5,7 @@ import type { SupabaseClient, SupabaseClientOptions } from '@supabase/supabase-j
 
 /** Where the engine comes from. */
 export interface ApiMakerOptions {
-    /** 'auto' (default) : the engine of ./api_maker for a local URL ; 'local' : always ; 'remote' : the URL only ; 'off' : plain supabase-js. */
+    /** 'auto' (default, or what API_MAKER=local or remote says) : the engine of ./api_maker for a local URL ; 'local' : always ; 'remote' : the URL only ; 'off' : plain supabase-js. */
     engine?: 'auto' | 'local' | 'remote' | 'off'
     /** The api_maker folder (default ./api_maker). */
     project?: string

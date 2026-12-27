@@ -5,7 +5,8 @@
 //
 // `apiMaker.engine` : 'auto' (the default : the engine of ./api_maker when the URL is a local one), 'local' (always
 // the engine of the folder), 'remote' (the URL only), 'off' (plain supabase-js). API_MAKER=off in the environment is
-// 'off' for every client : back to Supabase in one variable. API_MAKER_SHADOW=1 (or `apiMaker.shadow`) : the client
+// 'off' for every client : back to Supabase in one variable. API_MAKER=local is 'local' where the code says nothing : for an app
+// whose server and whose browsers share one public URL. API_MAKER_SHADOW=1 (or `apiMaker.shadow`) : the client
 // stays on Supabase, and each read is tried on the engine too ; what differs shows on the page Shadow mode of the panel.
 //
 // The engine of the folder runs inside this process (src/library.js) : supabase-js's requests and Realtime's socket

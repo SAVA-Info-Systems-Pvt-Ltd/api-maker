@@ -25,6 +25,8 @@ const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_AN
   machine may (a cluster of Node.js runs an engine in each process).
 - `API_MAKER=off` : plain supabase-js against `SUPABASE_URL` : back to Supabase in one variable. A URL of another
   machine is reached over HTTP.
+- `API_MAKER=local` : the engine of the folder whatever the URL, as `engine: 'local'` in the code. For an app which renders
+  on its server, next to its engine : the server and the browsers have one public URL, and the server asks its own process.
 - On Deno : `deno add npm:<this package>`, and `--allow-ffi --allow-read --allow-env` beside the permissions of your app.
   The library is loaded into the process, so the permissions of Deno do not hold the engine.
 - The library of the engine (`libam_engine`, and `am_engine.node` next to it) comes with the engine package ;
@@ -51,6 +53,9 @@ const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, proce
 
 On the server the requests of the app stay in its process, as with `createClient` ; in a browser and on an edge runtime it is
 `@supabase/ssr` itself. The `apiMaker` options and `API_MAKER=off` are the same.
+
+On a server on the Internet the URL is a public name, and the server of the app would ask it over HTTP too. Set `API_MAKER=local` (and
+`API_MAKER_PROJECT=/path/to/api_maker`, when the app starts in another folder) where the app runs next to its engine.
 
 An app which wants the versions of supabase-js and `@supabase/ssr` it has keeps them with `overrides` in its `package.json`
 (`resolutions` for Yarn, `pnpm.overrides` for pnpm). Then nothing changes but the engine under them.

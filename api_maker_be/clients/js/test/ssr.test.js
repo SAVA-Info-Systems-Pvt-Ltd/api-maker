@@ -95,6 +95,28 @@ test('a local URL runs the engine of the folder, another machine is reached by i
     }
 })
 
+test('API_MAKER=local : the server of an app with a public URL has the engine of its folder', () => {
+    const before = { library: process.env.AM_ENGINE_LIBRARY, mode: process.env.API_MAKER }
+    process.env.AM_ENGINE_LIBRARY = path.join(root, 'nowhere', 'libam_engine.so')
+    process.env.API_MAKER = 'local'
+    try {
+        const { jar: _jar, ...methods } = cookies()
+        const create = apiMaker => ssr.createServerClient('https://api.example.com', 'key', { cookies: methods, apiMaker: { project, ...apiMaker } })
+        assert.throws(() => create(), /AM_ENGINE_LIBRARY names/)
+        // What the code says is over it, a folder which is no project too.
+        for (const said of [{ engine: 'auto' }, { engine: 'remote' }, { engine: 'off' }, { project: root }]) assert.ok(isClient(create(said)))
+        for (const other of ['remote', 'off', 'something', '']) {
+            process.env.API_MAKER = other
+            assert.ok(isClient(create()), other)
+        }
+    } finally {
+        for (const [name, value] of [['AM_ENGINE_LIBRARY', before.library], ['API_MAKER', before.mode]]) {
+            if (value === undefined) delete process.env[name]
+            else process.env[name] = value
+        }
+    }
+})
+
 test('the browser build holds no Node.js code', () => {
     const text = readFileSync(path.join(HERE, '..', 'src', 'ssr-browser.js'), 'utf8')
     assert.doesNotMatch(text, /node:|child_process|require\(/)
