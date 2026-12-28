@@ -1,15 +1,13 @@
 #!/usr/bin/env perl
 # The rustc of the release builds : compile_linux.sh (in Docker) and build_macos.sh name it in RUSTC_WRAPPER. Every
 # compilation is rustc itself, except the ones which take gigabytes of memory : the ones which run an LTO (the last
-# step of the server and of each agent library : a fat one, minutes on one core ; the thin one of a server of Linux,
-# AM_RELEASE_LTO below, on several), and the compilation of a crate of
-# AM_RELEASE_HEAVY_CRATES (am_core : one unit of code at opt-level 3, minutes and gigabytes too ; every build of a
+# step of the server and of each library : a fat one, minutes on one core ; the thin one of a server of Linux,
+# AM_RELEASE_LTO below, on several), and the compilation
+# of a crate of AM_RELEASE_HEAVY_CRATES (am_core : minutes and gigabytes too ; every build of a
 # machine compiles it, six at once in the container, which killed them all for its memory). Such a one first takes one
 # of the AM_RELEASE_LTO_PLACES places of the folder AM_RELEASE_LTO_LOCKS, so that the builds which run at once never
-# hold more of them than the memory of the machine takes ; the fat LTO of a program (the server : 5.5 GB on Linux, the
-# most of all) or of the library of the engine (am_engine : the whole engine too, as a library of an app) takes two, so
-# that it runs beside no other one. The first one which waits takes the turn, and the ones
-# after it wait for that turn : one which needs two places is not passed by the ones which need one. While it waits,
+# hold more of them than the memory of the machine takes. The first one which waits takes the turn, and the ones
+# after it wait for that turn : one which needs much is not passed by the ones which need little. While it waits,
 # its token of the jobserver of cargo (CARGO_MAKEFLAGS) is given back, so that the other compilations go on in its
 # stead ; it takes one again before it starts. It says when it starts, and when it ends how long it ran, how long it
 # waited, and the most memory it held.
@@ -19,7 +17,8 @@
 # container (2026-10-21). With AM_RELEASE_LTO_MEMORY (GB, compile_linux.sh : the memory of the container less 2 GB),
 # each one also takes as many GB of it as it held the last time and a tenth more (2 GB more for a crate of which only
 # what changed is compiled), which AM_RELEASE_LTO_PEAKS (a folder) keeps for each of them : <kind>.<crate>.<target>. The
-# first time, the most another one of that folder held, else half of them. One which is killed all the same (SIGKILL :
+# first time on a platform, what the same one held on another platform (the folders next to that one : /target/<volume>/peaks),
+# and where none was built yet what it held in the releases before (%first below). One which is killed all the same (SIGKILL :
 # the memory of the container, or of the machine, was not enough) runs once more, alone : all the places and all the
 # memory, as soon as the ones which run ended.
 #
@@ -29,7 +28,7 @@
 # <since> <seconds> <GB at most> <seconds waited>`. Not the lines of stderr : cargo keeps what rustc printed and prints
 # it again when the crate is fresh, and nothing runs then.
 #
-# A place (and a GB) is a lock (flock) on a file of the folder : the system lets it go when the compilation ends,
+# A place (and half a GB) is a lock (flock) on a file of the folder : the system lets it go when the compilation ends,
 # however it ends.
 use strict;
 use warnings;
@@ -40,16 +39,6 @@ use Time::HiRes qw(sleep time);
 
 my @rustc = @ARGV;
 die "the rustc of the release builds : RUSTC_WRAPPER=$0 cargo build …\n" unless @rustc;
-# The number of the release (AM_RELEASE_VERSION) for the crates of the workspace. Their version is a placeholder in the
-# copy of the sources (COPY_VERSION of scripts/release/snapshot.py) : cargo names every compiled crate after its version,
-# so another number would compile all of them again. What says the number (`env!("CARGO_PKG_VERSION")`) gets it here.
-if (($ENV{AM_RELEASE_VERSION} // '') ne '' && ($ENV{CARGO_PKG_VERSION} // '') eq '0.0.0-release') {
-    my ($number, $prerelease) = $ENV{AM_RELEASE_VERSION} =~ /^(\d+\.\d+\.\d+)(?:-(.+))?$/
-        or die "AM_RELEASE_VERSION : $ENV{AM_RELEASE_VERSION} is no number of a release\n";
-    $ENV{CARGO_PKG_VERSION} = $ENV{AM_RELEASE_VERSION};
-    @ENV{qw(CARGO_PKG_VERSION_MAJOR CARGO_PKG_VERSION_MINOR CARGO_PKG_VERSION_PATCH)} = split /\./, $number;
-    $ENV{CARGO_PKG_VERSION_PRE} = $prerelease // '';
-}
 # What a build adds for the crates of its target (AM_RELEASE_RUSTC_FLAGS : the profile of the server, scripts/release/pgo.sh).
 # Here and not in RUSTFLAGS : the crate `cc` reads those in the build scripts and hands them to clang, which writes and
 # reads other profiles than rustc, and the C code of mimalloc then stops the program when it starts.
@@ -110,12 +99,17 @@ sub lto_of {
     return '';
 }
 sub runs_lto { return lto_of() ne '' }
+# An LTO for arm64 held twice what the same one holds for x86-64 (the server of 4.8.1 : 13.8 GB against 6.2), so that nothing
+# ran beside it : LLVM ends such a module with its machine outliner, over all of it, and keeps the machine code of every
+# function in memory until then. That pass shortens what is compiled with `opt-level = "z"`, which no crate here is : without
+# it the program is the same, byte for byte.
+push @rustc, '-Cllvm-args=-enable-machine-outliner=never'
+    if runs_lto() && grep { $rustc[$_ - 1] eq '--target' && $rustc[$_] =~ /^aarch64-/ } 1 .. $#rustc;
 
 my %argument;
 for my $index (1 .. $#rustc - 1) {
     $argument{$rustc[$index]} //= $rustc[$index + 1] if $rustc[$index] =~ /^--(?:crate-name|target)$/;
 }
-my $program = grep { $rustc[$_] eq '--crate-type' && ($rustc[$_ + 1] // '') eq 'bin' } 1 .. $#rustc;
 my %heavy = map { $_ => 1 } split /[\s,]+/, $ENV{AM_RELEASE_HEAVY_CRATES} // 'am_core';
 # lto (an LTO link, fat or thin), heavy (the compilation of a crate of AM_RELEASE_HEAVY_CRATES), else rustc itself.
 my $kind = runs_lto() ? 'lto' : $heavy{$argument{'--crate-name'} // ''} ? 'heavy' : '';
@@ -125,10 +119,8 @@ exec { $rustc[0] } @rustc or die "$rustc[0] : $!\n" if $kind eq '' && $state eq 
 my $name = ($argument{'--crate-name'} // '?') . (defined $argument{'--target'} ? " ($argument{'--target'})" : '');
 my $linked = $kind eq 'lto' ? lto_of() : '';
 my $what = $kind eq 'lto' ? "the $linked LTO of $name" : "the compilation of $name";
-# The places it takes : never more than there are. The whole engine takes two : a program, or the library of the engine.
-my $whole = $program || ($argument{'--crate-name'} // '') eq 'am_engine';
-my $needs = $kind eq 'lto' && $whole ? 2 : 1;
-$needs = $places if $needs > $places;
+# The places it takes : one, whatever it is (all of them when it runs once more, alone : below).
+my $needs = 1;
 my $board = ($ENV{AM_RELEASE_PROGRESS} // '') ne '' && ($ENV{AM_RELEASE_JOB} // '') ne ''
     ? "$ENV{AM_RELEASE_PROGRESS}/$ENV{AM_RELEASE_JOB}.$kind." . ($argument{'--crate-name'} // 'crate') : undef;
 # kept_state : the folders of what rustc kept of this crate when it compiled it incrementally (<crate>-<hash>).
@@ -151,8 +143,19 @@ my @kept = $state ne '' ? grep { form_of($_) eq $form } kept_state() : ();
 # A thin LTO holds far less than the fat one of the same crate : its peak is kept apart (lto-thin.<crate>.<target>), and
 # the fat ones still book what they held. So is the one of a crate of which only what changed is compiled
 # (heavy-warm.<crate>.<target>) : am_core held 4.8 GB then, and 6.5 GB when all of it was.
-my $peak_of = '.' . ($argument{'--crate-name'} // 'crate') . '.' . ($argument{'--target'} // 'host');
-my $peak = $peaks ne '' ? "$peaks/$kind" . ($linked eq 'thin' ? '-thin' : @kept ? '-warm' : '') . $peak_of : undef;
+my $crate = $argument{'--crate-name'} // 'crate';
+my $measured = $kind . ($linked eq 'thin' ? '-thin' : @kept ? '-warm' : '');
+my $peak = $peaks ne '' ? "$peaks/$measured.$crate." . ($argument{'--target'} // 'host') : undef;
+
+# What each held at most in the releases before, in GB : where no platform measured it yet (a new release cache). Measured
+# in the container with the sources of 4.8.1, am_core as four units compiled at once.
+my %first = (
+    'heavy.am_core' => 9.7,
+    'lto.api_maker_be' => 6.4, 'lto.am_engine' => 6.4, 'lto.am_ffi' => 4.6, 'lto.am_tools' => 2.0,
+    'lto-thin.api_maker_be' => 6.5, 'lto-thin.am_engine' => 6.5, 'lto-thin.am_ffi' => 4, 'lto-thin.am_tools' => 2.5,
+    # The programs and the libraries which hold no engine.
+    map({ ("lto.$_" => 0.3, "lto-thin.$_" => 0.3) } qw(am_agent am_engine_napi am_jni am_napi am_pyo3)),
+);
 
 # read_peak <file> : the GB it keeps (0 : none).
 sub read_peak {
@@ -161,18 +164,46 @@ sub read_peak {
     return $line =~ /^(\d+(?:\.\d+)?)/ ? $1 : 0;
 }
 
-# last_peak : the most memory it held the last time, in GB. Never measured : three quarters of what it held when all of
-# it was compiled, if only what changed is now ; else the most another one of the folder held (the same volume : the
-# same processor), else 0.
-sub last_peak {
-    return 0 unless defined $peak;
-    my $most = read_peak($peak) || (@kept ? 0.75 * read_peak("$peaks/$kind$peak_of") : 0);
-    return $most if $most > 0 || !opendir(my $folder, $peaks);
-    for my $entry (grep { /^(?:lto|heavy)\./ && !/\.\d+$/ } readdir($folder)) {
-        my $gb = read_peak("$peaks/$entry");
+# most_in <folder> <name>… : the most memory the ones of those names (<kind>.<crate>, for any target ; none : every one) held,
+# as that folder keeps it, in GB (0 : it knows none).
+sub most_in {
+    my ($folder, @names) = @_;
+    opendir(my $entries, $folder) or return 0;
+    my $most = 0;
+    for my $entry (grep { !/^\.|\.\d+$/ } readdir($entries)) {
+        next if @names && !grep { index($entry, "$_.") == 0 } @names;
+        my $gb = read_peak("$folder/$entry");
         $most = $gb if $gb > $most;
     }
     return $most;
+}
+
+# most_on_other_platforms <name> : the most memory it held on the platforms next to this one : their folders of peaks are
+# where this one's is (<volumes>/<volume>/peaks).
+sub most_on_other_platforms {
+    my ($name) = @_;
+    my ($volumes) = $peaks =~ m{^(.+)/[^/]+/[^/]+/*$} or return 0;
+    opendir(my $entries, $volumes) or return 0;
+    my $most = 0;
+    for my $gb (map { most_in("$volumes/$_/peaks", $name) } grep { !/^\./ } readdir($entries)) {
+        $most = $gb if $gb > $most;
+    }
+    return $most;
+}
+
+# last_peak : the most memory it held the last time, in GB. Never measured on this platform : three quarters of what it held
+# here when all of it was compiled, if only what changed is now ; else what it held on another platform ; else what it held
+# in the releases before (%first). One nobody measured, a new crate : the most another one held here, else 0.
+sub last_peak {
+    return 0 unless defined $peak;
+    my ($now, $all) = ("$measured.$crate", "$kind.$crate");
+    return read_peak($peak)
+        || (@kept ? 0.75 * most_in($peaks, $all) : 0)
+        || most_on_other_platforms($now)
+        || (@kept ? 0.75 * most_on_other_platforms($all) : 0)
+        || ($first{$now} // 0)
+        || (@kept ? 0.75 * ($first{$all} // 0) : 0)
+        || most_in($peaks);
 }
 
 # The GB of AM_RELEASE_LTO_MEMORY it takes : what it held and a tenth more, never more than there are. Where only what
@@ -180,8 +211,9 @@ sub last_peak {
 # builds of every platform come to that at once. Without room for those files too, each of them waits for the disk and
 # the whole machine compresses its memory : with other work on it, three of am_core at once took twice as long as two and
 # then one.
+# It is booked by the half : in whole GB two links of 7.2 GB each would be more than the 15 GB which hold them.
 my $last = last_peak();
-my $gigabytes = $memory == 0 ? 0 : $last > 0 ? POSIX::ceil(@kept ? $last + 2 : $last * 1.1) : int($memory / 2) || 1;
+my $gigabytes = $memory == 0 ? 0 : $last > 0 ? POSIX::ceil(2 * (@kept ? $last + 2 : $last * 1.1)) / 2 : int($memory / 2) || 1;
 $gigabytes = $memory if $gigabytes > $memory;
 
 # tell_board <word>… : the state of the link, for the board, written whole (a file of its own, then renamed).
@@ -210,7 +242,7 @@ sub duration {
     return $seconds >= 60 ? sprintf('%d min %02d s', $seconds / 60, $seconds % 60) : "$seconds s";
 }
 
-# The places and the GB it holds, by file (lto-<number>, gb-<number>) : each a handle on its locked file. The
+# The places and the halves of a GB it holds, by file (lto-<number>, gb-<number>) : each a handle on its locked file. The
 # descriptors stay open in rustc too (no close-on-exec : $^F), so they stay taken while the compilation runs even if
 # this process goes first.
 my %held;
@@ -239,7 +271,7 @@ sub take {
 
 # take_places : the places it still needs, then the GB ; true once it holds all of them.
 sub take_places {
-    return take('lto', $places, $needs) && take('gb', $memory, $gigabytes);
+    return take('lto', $places, $needs) && take('gb', 2 * $memory, 2 * $gigabytes);
 }
 
 # The jobserver cargo hands its rustc, as two raw descriptors : a fifo (`fifo:<path>`, the one start_jobserver of

@@ -102,10 +102,10 @@ class SnapshotTests(unittest.TestCase):
         self.release("4.9.0")
         self.assertEqual(self.release("4.9.0"), set())
 
-    def test_another_number_changes_what_says_it_and_nothing_else(self):
+    def test_another_number_changes_the_file_which_holds_it_and_no_source(self):
         self.release("4.9.0")
-        # The version a vendored crate reads is its own.
-        self.assertEqual(self.release("4.9.1"), {"crates/am-build/src/release-number.txt", "crates/says/src/lib.rs"})
+        # Nor what reads the version of its crate : that is a placeholder (number.pl writes the number into the programs).
+        self.assertEqual(self.release("4.9.1"), {"crates/am-build/src/release-number.txt"})
 
     def test_a_file_which_changed_gets_a_new_time_and_one_which_went_leaves(self):
         self.release("4.9.0")

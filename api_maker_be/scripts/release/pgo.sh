@@ -45,8 +45,8 @@
 #
 # The sources : with --sources, that folder as it is (build.sh names the copy the release compiles, so the profiles fit
 # it) ; else a copy of the working tree as a release makes it (work/pgo/src of the release cache). Each profile keeps the print of
-# the sources it was made of (<profile>.sources) : the same sources again (a release run again, a sequential release
-# resumed) find their profiles made and are not trained again. A function which changed since a profile was made has no
+# the sources it was made of (<profile>.sources) : the same sources again (a release run again, or of another number, a
+# sequential release resumed) find their profiles made and are not trained again. A function which changed since a profile was made has no
 # profile and is built as usual.
 #
 # A profile is made for one target : it can not be made for a platform on another (the names of the functions carry the
@@ -147,7 +147,8 @@ sources() {
 
 # sources_print <folder> : one SHA-256 of the paths and the bytes of every file of the sources, as release.sh prints its
 # copy (what cargo compiled from them, a target folder at their top, is no source : the work folder of this script is
-# there when the sources are the copy of a release).
+# there when the sources are the copy of a release). Without the number of the release : it is data of the programs
+# (number.pl, crate am-build), in none of their functions, so the profiles of these sources fit any number.
 sources_print() {
     python3 - "$1" <<'PYTHON'
 import hashlib
@@ -155,13 +156,14 @@ import os
 import sys
 
 top = sys.argv[1]
+number = os.path.join(top, "crates", "am-build", "src", "release-number.txt")
 digest = hashlib.sha256()
 for folder, folders, files in os.walk(top):
     folders[:] = sorted(entry for entry in folders if not (folder == top and entry == "target") and entry != "__pycache__")
     for name in sorted(files):
-        if name == ".DS_Store":
-            continue
         path = os.path.join(folder, name)
+        if name == ".DS_Store" or path == number:
+            continue
         digest.update(os.path.relpath(path, top).encode("utf-8", "surrogateescape") + b"\0")
         if os.path.islink(path):
             digest.update(os.readlink(path).encode("utf-8", "surrogateescape"))
@@ -407,8 +409,10 @@ linux() {
     # compile_linux.sh finds the profiles.
     volume="$(cache_folder "linux-$arch")" || return 1
     registry="$(cache_folder cargo-registry)" || return 1
-    # The number of the release the copy is made for : its crates have a placeholder (lto_places.pl).
+    # The number of the release the copy is made for : its crates have a placeholder, what is trained says the number as
+    # what is delivered does.
     release="$(root="$copy" && release_number)"
+    local number="perl /src/scripts/release/number.pl $release"
     toolchain="$rust_version"
     case "$what" in
         server) profile="$triple.profdata" ;;
@@ -459,7 +463,8 @@ linux() {
             && $tools \
             && cp /target/$arch/$toolchain/pgo-engine/$triple/release/libam_engine.so /engine-out/libam_engine.so \
             && cp /target/$arch/$toolchain/pgo-engine/$triple/release/libam_engine_napi.so /engine-out/am_engine.node \
-            && cp /target/$arch/$toolchain/tools/$triple/dist/am_tools /engine-out/"
+            && cp /target/$arch/$toolchain/tools/$triple/dist/am_tools /engine-out/ \
+            && $number /engine-out/libam_engine.so /engine-out/am_tools"
         say "linux-$arch : the library of the engine which counts what it runs"
     else
         # The server which counts (the one of the agents too : any server of these sources would do, this one is built),
@@ -470,7 +475,8 @@ linux() {
             && AM_RELEASE_LTO=$pgo_lto AM_RELEASE_RUSTC_FLAGS=\"$counting\" \
                 cargo build --locked --profile release --target $triple --target-dir /target/$arch/$toolchain/pgo-server -p api-maker-be --bin api_maker_be \
             && $tools \
-            && cp /target/$arch/$toolchain/pgo-server/$triple/release/api_maker_be /target/$arch/$toolchain/tools/$triple/dist/am_tools /bin-out/"
+            && cp /target/$arch/$toolchain/pgo-server/$triple/release/api_maker_be /target/$arch/$toolchain/tools/$triple/dist/am_tools /bin-out/ \
+            && $number /bin-out/api_maker_be /bin-out/am_tools"
     fi
     if [ "$what" = agents ]; then
         # In a folder of their flags ; the builds of other flags never serve again.
@@ -478,13 +484,13 @@ linux() {
         built="$built && for old in /target/$arch/$toolchain/pgo-libs*; do [ \"\$old\" = $libs ] || rm -rf \"\$old\"; done \
             && AM_RELEASE_RUSTC_FLAGS='$agents_flags' cargo build --locked --profile release --target $triple \
                 --target-dir $libs -p am-napi -p am-ffi \
-            && cp $libs/$triple/release/libam_napi.so $libs/$triple/release/libam_ffi.so /libs-out/"
+            && cp $libs/$triple/release/libam_napi.so $libs/$triple/release/libam_ffi.so /libs-out/ && $number /libs-out/libam_ffi.so"
         say "linux-$arch : the server and the agent libraries which count what they run"
     elif [ "$what" = server ]; then
         say "linux-$arch : the server which counts what it runs"
     fi
     sources_for_docker "$copy" | docker run -i --rm --init --memory="$memory" \
-        -e CARGO_BUILD_JOBS="$jobs" -e AM_RELEASE_VERSION="$release" \
+        -e CARGO_BUILD_JOBS="$jobs" \
         -e RUSTC_WRAPPER=/src/scripts/release/lto_places.pl -e AM_RELEASE_RUSTC_FLAGS=-Cprofile-generate=/pgo-data \
         -w /src -v "$registry:/usr/local/cargo/registry" -v "$volume:/target/$arch" \
         -v "$run/bin:/bin-out" -v "$run/libs:/libs-out" -v "$run/engine:/engine-out" "$image" bash -c "tar -xf - -C /src && $built"

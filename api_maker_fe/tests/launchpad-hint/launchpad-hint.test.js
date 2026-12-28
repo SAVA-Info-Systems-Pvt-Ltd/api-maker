@@ -27,8 +27,8 @@ function storage(start = {}) {
 
 test('only a server that Launchpad does not run is offered Launchpad', () => {
     for (const by of ['script', 'docker', 'npm', 'manual']) assert.equal(rule.suggestsLaunchpad(by), true, by);
-    // Launchpad runs it ; the sources of API Maker (development, the tests) ; an older server says nothing.
-    for (const by of ['launchpad', 'source', undefined, null, '']) assert.equal(rule.suggestsLaunchpad(by), false, String(by));
+    // API Maker Cloud or Launchpad runs it ; the sources of API Maker (development, the tests) ; an older server says nothing.
+    for (const by of ['cloud', 'launchpad', 'source', undefined, null, '']) assert.equal(rule.suggestsLaunchpad(by), false, String(by));
 });
 
 test('the root user and administrators see it, developers do not', () => {
@@ -46,6 +46,7 @@ test('it comes on the dashboards only', () => {
 
 test('never on a server Launchpad runs, never while something else has the screen', () => {
     assert.equal(rule.shouldShowHint('launchpad', undefined, at()), false);
+    assert.equal(rule.shouldShowHint('cloud', undefined, at()), false);
     assert.equal(rule.shouldShowHint('source', undefined, at()), false);
     assert.equal(rule.shouldShowHint(undefined, undefined, at()), false);
     assert.equal(rule.shouldShowHint('script', undefined, at({ busy: true })), false);
@@ -182,7 +183,7 @@ test('it waits for the dashboard when the panel opens on another page', async (t
 
 test('nothing for Launchpad, a build of the sources, a developer, or a failed read', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
-    for (const by of ['launchpad', 'source', undefined]) {
+    for (const by of ['cloud', 'launchpad', 'source', undefined]) {
         const { it, opened } = service({ adminSettings: { installedBy: by } });
         await it.boot(admin);
         t.mock.timers.tick(900);

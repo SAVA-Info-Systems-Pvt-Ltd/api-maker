@@ -12,7 +12,7 @@ export interface IBackendSettings {
     /** Who changes the version then : API Maker Launchpad, or the person who runs the container (`docker`). */
     selfUpdateBy?: 'launchpad' | 'docker';
     /**
-     * How the server was installed : API Maker Launchpad, the install script of the website, the Docker image run by
+     * How the server was installed : API Maker Cloud, API Maker Launchpad, the install script of the website, the Docker image run by
      * hand, the npm package, a folder of one's own, or a build of the sources. Missing on older servers.
      */
     installedBy?: TInstalledBy;
@@ -24,4 +24,4 @@ export interface IBackendSettings {
 }
 
 /** How a server of API Maker was installed (`installedBy` of the backend settings). */
-export type TInstalledBy = 'launchpad' | 'script' | 'docker' | 'npm' | 'manual' | 'source';
+export type TInstalledBy = 'cloud' | 'launchpad' | 'script' | 'docker' | 'npm' | 'manual' | 'source';

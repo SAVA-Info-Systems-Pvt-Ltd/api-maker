@@ -401,3 +401,15 @@ clear_other_toolchains() {
         esac
     done
 }
+
+# one_build_of_all <beginning of the target folders of a platform> [<folder of its peaks>] : before 27 Dec 2026 the server, the
+# agent libraries and the library of the engine had a build each (the folders server, libs and engine). What was compiled
+# for the library of the engine serves the one build of all (whole), but for a few crates : cargo knows a folder which was
+# moved. Nothing reads the others any more. What the LTO links of arm64 held then goes too : it was twice what they hold now
+# (the machine outliner, lto_places.pl), and each would wait until nothing else runs.
+one_build_of_all() {
+    [ -d "$1server" ] || [ -d "$1engine" ] || [ -d "$1libs" ] || return 0
+    [ -e "$1whole" ] || [ ! -d "$1engine" ] || mv "$1engine" "$1whole"
+    rm -rf "$1server" "$1engine" "$1libs"
+    [ -z "${2:-}" ] || rm -f "$2"/lto.*.aarch64-*
+}

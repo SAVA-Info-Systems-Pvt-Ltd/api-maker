@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use bson::{Bson, Document, doc};
 
-use super::{THIS_VERSION, is_older, numbers_of, package_name, registry, this_arch};
+use super::{is_older, numbers_of, package_name, registry, this_arch, this_version};
 
 /// How long the latest version read from the registry is kept.
 const KEPT_FOR: Duration = Duration::from_secs(6 * 60 * 60);
@@ -26,7 +26,7 @@ static LATEST: LazyLock<tokio::sync::Mutex<Option<Read>>> = LazyLock::new(|| tok
 /// The version of this server and the latest one of npm : `{ current, latest, newer }`. `latest` is missing when the
 /// registry could not be reached, `newer` says that the latest version comes after this one.
 pub async fn engine_version() -> Bson {
-    Bson::Document(answer_of(THIS_VERSION, latest().await.as_deref()))
+    Bson::Document(answer_of(this_version(), latest().await.as_deref()))
 }
 
 /// The answer for a version and the latest one, if known.

@@ -103,6 +103,29 @@ fn the_crates_of_the_delivered_profile_are_crates_of_the_workspace() {
 }
 
 #[test]
+fn the_profile_of_a_release_in_minutes_says_itself_in_how_many_units_a_crate_is_compiled() {
+    // `quick` inherits the crates of `dist` : one which has a few units there would have as few in `quick`, where a changed
+    // line would then compile a quarter of am-core instead of its module.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).expect("the manifest");
+    let units_of = |profile: &str| -> Vec<String> {
+        let crates =
+            manifest.split(&format!("\n[profile.{profile}.package]\n")).nth(1).expect("the crates of the profile");
+        crates
+            .lines()
+            .take_while(|line| !line.starts_with('['))
+            .filter(|line| !line.starts_with('#') && line.contains("codegen-units"))
+            .filter_map(|line| line.split_whitespace().next().map(str::to_owned))
+            .collect()
+    };
+    let (dist, quick) = (units_of("dist"), units_of("quick"));
+    assert!(dist.iter().any(|name| name == "am-core"), "{dist:?}");
+    for name in &dist {
+        assert!(quick.contains(name), "the profile quick takes the units {name} has in dist : {quick:?}");
+    }
+}
+
+#[test]
 fn the_agents_of_the_sandboxes_have_no_crate_of_the_tools() {
     for library in ["am-napi", "am-ffi"] {
         let crates = crates_of(&[library]);

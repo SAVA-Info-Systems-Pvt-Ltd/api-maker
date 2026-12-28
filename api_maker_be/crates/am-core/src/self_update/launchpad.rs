@@ -12,6 +12,9 @@
 //! Launchpad then finds on the server the version which runs : it keeps it, and the next deployment of the environment
 //! changes nothing of it. A reverse proxy on another server (the gateway of an environment) is out of reach : its copy
 //! is made for the new version when the environment is deployed from Launchpad.
+//!
+//! API Maker Cloud lays its servers out in the same way, with a record of its own ([`CLOUD_RECORD`]) : what is done here
+//! is done for both.
 
 use std::path::{Path, PathBuf};
 
@@ -19,6 +22,8 @@ use serde_json::{Map, Value};
 
 /// The record of the installation, in the folder of API Maker (a file of Launchpad : no package replaces it).
 pub(super) const RECORD: &str = ".amcr-install.json";
+/// The record of an installation of API Maker Cloud, in the folder of API Maker : what it holds is the same.
+pub(super) const CLOUD_RECORD: &str = ".amc-install.json";
 /// The record of a copy of the admin panel, in its folder.
 const PANEL_RECORD: &str = ".amcr-admin-panel.json";
 /// The file which says the copy the reverse proxy serves, in the folder of the copies.
@@ -72,6 +77,11 @@ impl Panel {
 /// Whether API Maker Launchpad installed the folder of the program : its record is there.
 pub(super) fn installed_by_launchpad(folder: &Path) -> bool {
     folder.join(RECORD).is_file()
+}
+
+/// Whether API Maker Cloud installed the folder of the program : its record is there.
+pub(super) fn installed_by_cloud(folder: &Path) -> bool {
+    folder.join(CLOUD_RECORD).is_file()
 }
 
 /// The copies of the admin panel the reverse proxies of this server serve for the installation of `folder` : the
@@ -160,9 +170,11 @@ pub(super) fn switched(
             }
         }
     }
-    match record_version(folder, version, from, staged.integrity.as_deref()) {
-        Ok(before) => note.record = before,
-        Err(error) => said.push(error),
+    for (name, before) in [(RECORD, &mut note.record), (CLOUD_RECORD, &mut note.cloud_record)] {
+        match record_version(&folder.join(name), version, from, staged.integrity.as_deref()) {
+            Ok(kept) => *before = kept,
+            Err(error) => said.push(error),
+        }
     }
     said
 }
@@ -176,10 +188,12 @@ pub(super) fn undone(folder: &Path, note: &super::switch::Note) -> Vec<String> {
             failed.push(error);
         }
     }
-    if let Some(before) = &note.record
-        && let Err(error) = write_json(&folder.join(RECORD), before)
-    {
-        failed.push(error);
+    for (name, before) in [(RECORD, &note.record), (CLOUD_RECORD, &note.cloud_record)] {
+        if let Some(before) = before
+            && let Err(error) = write_json(&folder.join(name), before)
+        {
+            failed.push(error);
+        }
     }
     failed
 }
@@ -208,16 +222,15 @@ fn swap_back(panel: &Panel) -> Result<(), String> {
     rename(&previous, &served)
 }
 
-/// The record says the version which took the place of `from`, installed by API Maker, with the integrity of its
+/// The record at `path` says the version which took the place of `from`, installed by API Maker, with the integrity of its
 /// package of npm (none for a package sent to the page) ; what Launchpad wrote stays. The record before, none when
 /// there was none.
 ///
 /// # Errors
 ///
 /// A record which can not be written : said in words.
-fn record_version(folder: &Path, version: &str, from: &str, integrity: Option<&str>) -> Result<Option<Value>, String> {
-    let path = folder.join(RECORD);
-    let Some(before) = read_json(&path) else { return Ok(None) };
+fn record_version(path: &Path, version: &str, from: &str, integrity: Option<&str>) -> Result<Option<Value>, String> {
+    let Some(before) = read_json(path) else { return Ok(None) };
     let mut record = before.clone();
     record.insert("version".to_owned(), Value::from(version));
     match integrity {
@@ -227,7 +240,7 @@ fn record_version(folder: &Path, version: &str, from: &str, integrity: Option<&s
     record.insert("installedBy".to_owned(), Value::from(INSTALLED_BY));
     record.insert("installedAt".to_owned(), Value::from(now()));
     record.insert("installedFrom".to_owned(), Value::from(from));
-    write_json(&path, &Value::Object(record))?;
+    write_json(path, &Value::Object(record))?;
     Ok(Some(Value::Object(before)))
 }
 
@@ -480,6 +493,30 @@ mod tests {
             text_of(&copies.join("4.0.0-beta.10_abcdef0123/index.html")),
             "<html>the panel of 4.0.0-beta.10</html>"
         );
+    }
+
+    /// A server of API Maker Cloud has two records : its own, and the one of Launchpad. Both say what runs.
+    #[test]
+    fn the_record_of_api_maker_cloud_follows_a_switch_and_its_undo() {
+        let root = tempfile::tempdir().expect("a folder");
+        let (folder, _) = server(root.path());
+        assert!(!installed_by_cloud(&folder));
+        put(&folder.join(CLOUD_RECORD), r#"{"version":"4.0.0","integrity":"sha512-of-4.0.0"}"#);
+        assert!(installed_by_cloud(&folder));
+        let staged = Staged { integrity: Some("sha512-of-4.0.1".to_owned()), panels: Vec::new() };
+        let mut note = super::super::switch::Note::new("4.0.1", "4.0.0", super::super::switch::State::Switching);
+        assert!(switched(&folder, &staged, "4.0.1", "4.0.0", &mut note).is_empty());
+        let said = |name: &str| {
+            let record = read_json(&folder.join(name)).expect("a record");
+            (record["version"].clone(), record["integrity"].clone())
+        };
+        let (old, new) = (
+            (Value::from("4.0.0"), Value::from("sha512-of-4.0.0")),
+            (Value::from("4.0.1"), Value::from("sha512-of-4.0.1")),
+        );
+        assert_eq!((said(CLOUD_RECORD), said(RECORD)), (new.clone(), new));
+        assert!(undone(&folder, &note).is_empty());
+        assert_eq!((said(CLOUD_RECORD), said(RECORD)), (old.clone(), old));
     }
 
     #[test]

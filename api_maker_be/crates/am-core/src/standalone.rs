@@ -95,7 +95,7 @@ const PLACE_OF_THE_VERSION: &str = "__AM_VERSION__";
 /// The local client as this server writes it into a repository : its folders of today, and its version.
 #[must_use]
 pub fn for_this_server(script: &str) -> String {
-    with_folders_of_today(script).replace(PLACE_OF_THE_VERSION, am_version::VERSION)
+    with_folders_of_today(script).replace(PLACE_OF_THE_VERSION, am_version::version())
 }
 
 /// The local client with the folders of today.
@@ -223,7 +223,7 @@ mod tests {
         assert_eq!(written, for_this_server(&LOCAL_CLIENT_JS.text()));
         // "node localClient.js --version" says the version of the server which wrote it.
         assert_eq!(LOCAL_CLIENT_JS.text().matches(PLACE_OF_THE_VERSION).count(), 1);
-        assert!(!written.contains(PLACE_OF_THE_VERSION) && written.contains(&format!("'{}'", am_version::VERSION)));
+        assert!(!written.contains(PLACE_OF_THE_VERSION) && written.contains(&format!("'{}'", am_version::version())));
         assert_eq!(local_client_sample(root.path()).await, LOCAL_CLIENT_SAMPLE_CONFIG);
         // The folder the server runs in wins.
         let tools = root.path().join("src").join("tools");

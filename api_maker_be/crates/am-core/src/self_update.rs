@@ -45,7 +45,7 @@ use sha2::Digest as _;
 
 use am_value::js::value::{is_truthy, to_number, to_text};
 // The version of this program.
-use am_version::VERSION as THIS_VERSION;
+use am_version::version as this_version;
 
 use crate::app::App;
 use crate::error::Thrown;
@@ -275,7 +275,7 @@ fn older_server_among(servers: Vec<crate::servers::Server>, this: &str) -> Optio
 /// [`READS_PIECES_AS_THEY_ARE`], other than this one (a build of the sources may still have the number of the last
 /// release). A server which said no version yet is not refused.
 fn reads_only_base64(version: &str) -> bool {
-    version != THIS_VERSION && numbers_of(version).is_some_and(|numbers| numbers < READS_PIECES_AS_THEY_ARE)
+    version != this_version() && numbers_of(version).is_some_and(|numbers| numbers < READS_PIECES_AS_THEY_ARE)
 }
 
 /// The three numbers of a version (`4.0.0-beta.3` is 4, 0, 0).
@@ -1172,7 +1172,7 @@ async fn staged_here(
                 folder.display()
             );
             reporter.stage(app, stage::COPYING, &message, doc! { "deployedVersion": version.as_str() }).await;
-            if launchpad::installed_by_launchpad(folder) {
+            if launchpad::installed_by_launchpad(folder) || launchpad::installed_by_cloud(folder) {
                 by_launchpad = for_launchpad(app, reporter, folder, &unpacked, &from, integrity).await;
             }
             reporter
@@ -1198,6 +1198,7 @@ async fn staged_here(
 /// What a deployment of a server API Maker Launchpad installed does besides the files of the new version : a copy of
 /// its admin panel for each reverse proxy of this server, made now and switched with the program, and what the record
 /// of Launchpad says once it is in place. What could not be done is said : the new version is installed all the same.
+/// The same for a server of API Maker Cloud, which looks after its servers by itself : its words are other ones.
 async fn for_launchpad(
     app: &App,
     reporter: &Reporter,
@@ -1244,10 +1245,26 @@ async fn for_launchpad(
         } else {
             "a reverse proxy of another server (the gateway of the environment)"
         };
-        let message = format!(
-            "The admin panel of this installation is served by {proxy} : it shows version {from} until the environment is deployed from API Maker Launchpad."
-        );
+        let message = if launchpad::installed_by_cloud(folder) {
+            format!(
+                "The admin panel of this installation is served by the web server of another server : it shows version {from} until API Maker Cloud brings it the new one, by itself, within some minutes."
+            )
+        } else {
+            format!(
+                "The admin panel of this installation is served by {proxy} : it shows version {from} until the environment is deployed from API Maker Launchpad."
+            )
+        };
         reporter.log(app, &message, false).await;
+    }
+    if launchpad::installed_by_cloud(folder) {
+        // API Maker Cloud looks at its servers some times an hour, and takes over what it finds there.
+        let message = if integrity.is_some() {
+            format!("API Maker Cloud runs this server : it sees version {version} by itself within some minutes, and keeps it.")
+        } else {
+            format!("API Maker Cloud runs this server : it shows version {version} within some minutes. It keeps released versions only.")
+        };
+        reporter.log(app, &message, false).await;
+        return launchpad::Staged { integrity, panels };
     }
     // A package of npm is the one Launchpad would install : it keeps the version. A package sent to the page is not.
     let kept = if integrity.is_some() {
@@ -1296,7 +1313,7 @@ fn version_in(folder: &Path) -> String {
         .ok()
         .map(|text| text.trim().to_owned())
         .filter(|version| !version.is_empty())
-        .unwrap_or_else(|| THIS_VERSION.to_owned())
+        .unwrap_or_else(|| this_version().to_owned())
 }
 
 // ────────────────────────────── a container of an image ──────────────────────────────
@@ -2010,13 +2027,13 @@ mod tests {
 
     #[test]
     fn a_server_of_an_older_version_is_named_before_it_fails_on_the_pieces() {
-        assert!(reads_only_base64("4.0.0") || THIS_VERSION == "4.0.0");
+        assert!(reads_only_base64("4.0.0") || this_version() == "4.0.0");
         assert!(reads_only_base64("3.4.0"));
-        assert!(reads_only_base64("4.0.0-beta.11") || THIS_VERSION == "4.0.0-beta.11");
+        assert!(reads_only_base64("4.0.0-beta.11") || this_version() == "4.0.0-beta.11");
         assert!(!reads_only_base64("4.1.0"));
         assert!(!reads_only_base64("4.1.0-beta.1"));
         assert!(!reads_only_base64("5.0.0"));
-        assert!(!reads_only_base64(THIS_VERSION), "a build of the sources has the number of the last release");
+        assert!(!reads_only_base64(this_version()), "a build of the sources has the number of the last release");
         assert!(!reads_only_base64(""), "a server which said no version yet");
         assert!(!reads_only_base64("not a version"));
         assert_eq!(numbers_of("4.0.0-beta.3"), Some((4, 0, 0)));
@@ -2031,7 +2048,7 @@ mod tests {
             ..crate::servers::Server::default()
         };
         assert_eq!(older_server_among(vec![server("here", "3.4.0")], "here"), None, "this server reads what it wrote");
-        assert_eq!(older_server_among(vec![server("here", THIS_VERSION), server("new", "4.1.0")], "here"), None);
+        assert_eq!(older_server_among(vec![server("here", this_version()), server("new", "4.1.0")], "here"), None);
         assert_eq!(older_server_among(vec![server("not yet", "")], "here"), None, "it said no version yet");
         let found = older_server_among(vec![server("new", "4.1.0"), server("old", "3.4.0")], "here");
         assert_eq!(found.map(|server| server.id).as_deref(), Some("old"));
@@ -2556,7 +2573,7 @@ mod tests {
         assert_eq!(names_in(&work), ["previous", "switch.json"], "the way back of the last switch stays");
         let folder = root.path().join("app");
         std::fs::create_dir_all(&folder).expect("made");
-        assert_eq!(version_in(&folder), THIS_VERSION, "no VERSION : the one of this program");
+        assert_eq!(version_in(&folder), this_version(), "no VERSION : the one of this program");
         std::fs::write(folder.join("VERSION"), b"4.0.0-beta.10\n").expect("written");
         assert_eq!(version_in(&folder), "4.0.0-beta.10");
         #[cfg(unix)]

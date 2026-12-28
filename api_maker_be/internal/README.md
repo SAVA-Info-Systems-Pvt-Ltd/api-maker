@@ -71,7 +71,7 @@ panel asks for a library (`am_tools`), and what runs in the sandboxes (`am_agent
 | `am-engine` | `libam_engine.so` (`.dylib`, `am_engine.dll`) : the functions of `am-library` as one `cdylib`, with the ones the JVM calls (JNI). The clients load it ; the release puts it next to `api_maker_be` in the package of each platform. |
 | `am-engine-napi` | `am_engine.node` : the addon of Node-API (NAPI-RS) through which the client of JavaScript reaches `libam_engine`, loaded next to it. |
 | `am-build` | The name of the sources a program was built from : a server starts only an agent built from its own sources. |
-| `am-version` | The number of API Maker, for the crates which say it : another number compiles this one alone. |
+| `am-version` | The number of API Maker, for the crates which say it (`version()`). It stands in a place of its own among the data of a program, where `scripts/release/number.pl` writes the number of a release once the program is linked : another number compiles none of the engine, only the small crates which hold the name of the build (`am-build`, `am-server`). |
 
 Besides the crates : `local-client/` is the source of the local client (bundled into the server), `tools/` holds what
 writes an asset again when what it is made from changes and the trainings of the release builds (`tools/bench`),
@@ -156,7 +156,8 @@ tools and rustup. The servers of Linux are built with the profiles of their runs
 platform needs is one cargo build, each crate compiled by itself, incrementally, and no LTO, which compiles the whole
 program again for one changed line. On an M4 with 10 processors the four platforms, the clients and the Docker image
 take nine minutes the first time, then two minutes with a few changed functions. The price : a request takes
-about 17 % more of the processor than with `--no-pgo --profile=dist`, and the packages are larger. In the copy of the
+about 17 % more of the processor than with `--no-pgo --profile=dist`, and the packages are larger. (That one links each
+program by a fat LTO, minutes for each : the four platforms take about 45 minutes.) In the copy of the
 sources it compiles, the lines which did not change stay where the release before had them
 (`scripts/release/lines.py`) : a function holds the numbers of its lines, so one line more would compile every
 function below it. A panic of such a build therefore names the line of the copy, a few lines off below a change. The
@@ -167,11 +168,12 @@ and of the memory of the machine, `--resume` goes on with a release which stoppe
 What a release compiled stays for the next one in `../____release_cache` (or `AM_RELEASE_CACHE`), a folder outside Docker
 and `target/` : the copy of the sources, the target folders of every platform, the packages of crates.io and the image
 Linux and Windows are compiled in (`api-maker-release-builder:rust-<version>-<hash of Dockerfile.builder>`). A crate of
-crates.io is compiled once, one of this workspace when its sources changed. Another Rust compiles everything again, so
-the Rust of the releases is pinned, in `scripts/release/rust-version`. The folder can be removed : the next release then
-compiles everything once. The sources are sent to the container which compiles them, not mounted, and every release writes
-into a folder of a new name (`work/run.<date and time>`) : on a Mac a container may see for a while what was in a folder
-before.
+crates.io is compiled once, one of this workspace when its sources changed ; for another number only the small ones which
+hold the name of the build (`am-build`, `am-server`), never `am-core` (the programs get the number once they are linked,
+`scripts/release/number.pl`). Another Rust compiles everything again, so the Rust of the releases is pinned, in
+`scripts/release/rust-version`. The folder can be removed : the next release then compiles everything once. The sources are
+sent to the container which compiles them, not mounted, and every release writes into a folder of a new name
+(`work/run.<date and time>`) : on a Mac a container may see for a while what was in a folder before.
 
 ## License
 

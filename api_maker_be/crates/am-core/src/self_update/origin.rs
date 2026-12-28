@@ -1,8 +1,11 @@
 //! How this server was installed, as the admin panel shows it (`installedBy` of the settings of the backend). A server
 //! that API Maker Launchpad does not run gets a suggestion of Launchpad in the panel : the installer of the website, the
-//! image of Docker Hub run by hand, the package of npm, a folder of one's own.
+//! image of Docker Hub run by hand, the package of npm, a folder of one's own. A server of API Maker Cloud gets none :
+//! API Maker Cloud runs it.
 //!
 //! What tells it, first match wins :
+//! - API Maker Cloud : its record (`.amc-install.json`) is in the folder of API Maker. It lays a server out as Launchpad
+//!   does and writes the record of Launchpad too, for the versions which do not know its own : so it is asked first ;
 //! - Launchpad : it starts every server it runs with `AM_LOCAL_RUN_TOKEN` (Cloud mode, Local mode, Full Docker), or
 //!   `AM_LOCAL_RUN=true` (Local mode), and its Cloud mode writes its record (`.amcr-install.json`) in the folder of
 //!   API Maker ;
@@ -23,6 +26,8 @@ const INSTALLER_STATE: &str = "installer.state";
 /// Who installed the server that runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstalledBy {
+    /// API Maker Cloud, on a server it rents for its customer.
+    Cloud,
     /// API Maker Launchpad : its Local mode on a computer, or its Cloud mode on a server.
     Launchpad,
     /// The installer of the website (`install.sh`), or its layout made by hand.
@@ -42,6 +47,7 @@ impl InstalledBy {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Cloud => "cloud",
             Self::Launchpad => "launchpad",
             Self::Script => "script",
             Self::Docker => "docker",
@@ -55,6 +61,8 @@ impl InstalledBy {
 /// What a server shows of the way it was installed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Signs {
+    /// The record of API Maker Cloud is in the folder of the server, or in the folder of its program.
+    cloud_record: bool,
     /// Launchpad started the process : its token, or its Local mode, in the environment.
     launchpad_started: bool,
     /// The record of Launchpad is in the folder of the server, or in the folder of its program.
@@ -71,7 +79,9 @@ struct Signs {
 
 /// Who installed the server, from what it shows.
 fn installed_by_of(signs: Signs) -> InstalledBy {
-    if signs.launchpad_started || signs.launchpad_record {
+    if signs.cloud_record {
+        InstalledBy::Cloud
+    } else if signs.launchpad_started || signs.launchpad_record {
         InstalledBy::Launchpad
     } else if signs.cargo_build {
         InstalledBy::Source
@@ -98,11 +108,14 @@ fn signs_of(
     let local_mode = env("AM_LOCAL_RUN")
         .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"));
     let folder = program.and_then(Path::parent);
-    let launchpad_record = [Some(app_root), folder].into_iter().flatten().any(launchpad::installed_by_launchpad);
+    let has_record = |of: fn(&Path) -> bool| [Some(app_root), folder].into_iter().flatten().any(of);
+    let (cloud_record, launchpad_record) =
+        (has_record(launchpad::installed_by_cloud), has_record(launchpad::installed_by_launchpad));
     let installer_state = env_path.and_then(Path::parent).is_some_and(|config| config.join(INSTALLER_STATE).is_file());
     let installer_layout =
         program.is_some_and(|program| matches!(super::installed_of(program), Ok(Installed::Releases(_))));
     Signs {
+        cloud_record,
         launchpad_started: set("AM_LOCAL_RUN_TOKEN") || local_mode,
         launchpad_record,
         cargo_build: folder.is_some_and(super::built_by_cargo),
@@ -146,6 +159,7 @@ mod tests {
     #[test]
     fn the_first_sign_wins() {
         let all = Signs {
+            cloud_record: true,
             launchpad_started: true,
             launchpad_record: true,
             cargo_build: true,
@@ -153,6 +167,8 @@ mod tests {
             installer: true,
             npm: true,
         };
+        assert_eq!(installed_by_of(all), InstalledBy::Cloud);
+        let all = Signs { cloud_record: false, ..all };
         assert_eq!(installed_by_of(all), InstalledBy::Launchpad);
         assert_eq!(
             installed_by_of(Signs { launchpad_started: false, ..all }),
@@ -167,6 +183,7 @@ mod tests {
         assert_eq!(installed_by_of(Signs { installer: false, ..plain }), InstalledBy::Npm);
         assert_eq!(installed_by_of(Signs::default()), InstalledBy::Manual);
         let words: Vec<_> = [
+            InstalledBy::Cloud,
             InstalledBy::Launchpad,
             InstalledBy::Script,
             InstalledBy::Docker,
@@ -177,7 +194,21 @@ mod tests {
         .into_iter()
         .map(InstalledBy::as_str)
         .collect();
-        assert_eq!(words, ["launchpad", "script", "docker", "npm", "manual", "source"]);
+        assert_eq!(words, ["cloud", "launchpad", "script", "docker", "npm", "manual", "source"]);
+    }
+
+    #[test]
+    fn api_maker_cloud_is_told_by_its_record_whatever_else_is_there() {
+        let root = tempfile::tempdir().expect("a folder");
+        let app = root.path().join("root/projects/sava_api_maker");
+        let program = program_at(root.path(), "root/projects/sava_api_maker");
+        std::fs::write(app.join(".amc-install.json"), b"{}").expect("written");
+        assert_eq!(installed(&program, &app, None, &[]), InstalledBy::Cloud);
+        // API Maker Cloud writes the record of Launchpad too, for the versions which do not know its own.
+        std::fs::write(app.join(".amcr-install.json"), b"{}").expect("written");
+        assert_eq!(installed(&program, &app, None, &[]), InstalledBy::Cloud);
+        std::fs::remove_file(app.join(".amc-install.json")).expect("removed");
+        assert_eq!(installed(&program, &app, None, &[]), InstalledBy::Launchpad);
     }
 
     #[test]

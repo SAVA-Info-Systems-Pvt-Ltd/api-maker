@@ -20,10 +20,8 @@ With --release, the copy is what a release compiles :
   threads of the front end in .cargo/config.toml).
 - the crates of the workspace say COPY_VERSION in Cargo.toml and Cargo.lock, whatever the number of the release is. Cargo
   puts the version of a crate into the name of everything it compiles of it : with the number there, a new number alone
-  would compile every crate of the workspace again, for every platform. The number of the release reaches the programs
-  another way : scripts/release/lto_places.pl gives it to rustc (AM_RELEASE_VERSION) in place of COPY_VERSION. Cargo does
-  not see that : when the number is another one than the copy had, the sources which read it (CARGO_PKG_VERSION : crate
-  am-version, where every other one takes it from) get a new time, and are compiled again.
+  would compile every crate of the workspace again, for every platform. The programs get the number of the release once
+  they are linked : scripts/release/number.pl writes it into the place crate am-version keeps for it.
 - crates/am-build/src/release-number.txt holds the number : two releases of the same sources do not have the same name
   (crate am-build hashes that folder).
 - with --lines-stay (a release which compiles incrementally, the profile quick), the lines of am-core which did not
@@ -41,13 +39,11 @@ import sys
 
 import lines
 
-# The version of the crates of the workspace in the copy a release compiles : scripts/release/lto_places.pl looks for it.
+# The version of the crates of the workspace in the copy a release compiles, and what a program says before
+# scripts/release/number.pl wrote the number of the release into it.
 COPY_VERSION = "0.0.0-release"
 # Where the copy keeps the number of the release : a folder crate am-build hashes.
 NUMBER = "crates/am-build/src/release-number.txt"
-# What a source of the workspace reads the number of the release with. In vendor/ it is the version of that crate.
-READS_NUMBER = b"CARGO_PKG_VERSION"
-CRATES = "crates/"
 # The sources whose lines stay with --lines-stay, and where the copy says which Rust they stand there for.
 STAY = re.compile(r"crates/am-core/src/.+\.rs")
 STAY_FOR = ".lines-stay"
@@ -135,9 +131,6 @@ def mirror(repository, folder, release=None, toolchain=None, stay_for=None):
         made[STAY_FOR] = f"{stay_for}\n".encode()
         there = os.path.join(folder, STAY_FOR)
         stay = os.path.isfile(there) and read(there) == made[STAY_FOR]
-    numbered = os.path.join(folder, NUMBER)
-    # Another number than the copy has (or a copy which has none yet) : the sources which read it are compiled again.
-    renumbered = bool(release) and os.path.isfile(numbered) and read(numbered) != made[NUMBER]
     copied = unchanged = removed = 0
     for relative in sorted(files | set(made)):
         source = os.path.join(repository, relative)
@@ -158,9 +151,6 @@ def mirror(repository, folder, release=None, toolchain=None, stay_for=None):
         if stay and STAY.fullmatch(relative) and os.path.isfile(target):
             data = lines.stay(read(target).decode(), data.decode()).encode()
         if put(target, data, mode):
-            copied += 1
-        elif renumbered and relative.startswith(CRATES) and relative.endswith(".rs") and READS_NUMBER in data:
-            os.utime(target)
             copied += 1
         else:
             unchanged += 1

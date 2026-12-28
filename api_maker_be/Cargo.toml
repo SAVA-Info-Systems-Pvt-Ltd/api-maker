@@ -291,6 +291,10 @@ inherits = "release"
 opt-level = "s"
 
 [profile.dist.package]
+# Nearly all the code of a program is am-core, compiled for its size (below). LLVM compiles it on four processors, as one
+# unit it did on one. The fat LTO makes one unit of the four again, with every other crate : a request takes as much of the
+# processor, and the server is 4 % larger (8 % with sixteen units).
+am-core = { codegen-units = 4 }
 # What every request runs through : the runtime, HTTP, the values of the answers.
 tokio = { opt-level = 3 }
 tokio-util = { opt-level = 3 }
@@ -385,8 +389,8 @@ am-agent-c = { opt-level = 3 }
 am-door = { opt-level = 3 }
 
 # What a release without the profiles of the runs delivers (`scripts/release/release.sh --no-pgo`) : the profile `dist`,
-# each crate compiled by itself. A fat LTO compiles the whole program again for one changed line, five minutes and up to
-# 17 GB for each program of each platform ; here a crate which did not change is taken as it is, and am-core is compiled
+# each crate compiled by itself. A fat LTO compiles the whole program again for one changed line, five minutes and
+# 6 GB for each program of each platform ; here a crate which did not change is taken as it is, and am-core is compiled
 # incrementally : what changed, nothing else. The price : the small functions of one unit are not inlined into another,
 # and a request takes about a sixth more of the processor than with `dist` ; the programs are larger too.
 [profile.quick]
@@ -397,6 +401,8 @@ incremental = true
 codegen-units = 10000
 
 [profile.quick.package]
+# (`quick` inherits what `dist` says of each crate.) A unit for each module, as the other crates of the workspace.
+am-core = { codegen-units = 10000 }
 # The crates of crates.io and the drivers of vendor/ do not change : compiled once, for as good a code as one unit gives.
 "*" = { codegen-units = 1, incremental = false }
 # So are the small crates every request runs through : seconds when one of them changes.
@@ -410,7 +416,7 @@ am-packed = { codegen-units = 1, incremental = false }
 am-sql = { codegen-units = 1, incremental = false }
 am-tokio = { codegen-units = 1, incremental = false }
 am-value = { codegen-units = 1, incremental = false }
-# These stand on the number of the release (am-version) : rustc goes over them in each release, before am-core.
+# am-core waits for these : with few units rustc goes over them faster when little of them changed.
 am-internal-db = { codegen-units = 16 }
 am-meta = { codegen-units = 16 }
 am-settings = { codegen-units = 16 }

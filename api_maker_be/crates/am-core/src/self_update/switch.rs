@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 
-use super::{Installed, PROGRAM, THIS_VERSION, launchpad};
+use super::{Installed, PROGRAM, launchpad, this_version};
 
 /// The folder of the work of the deployments, in the folder of the program (or of the installer's layout).
 pub(super) const WORK: &str = ".am-deploy";
@@ -38,8 +38,17 @@ pub(super) const MOST_STARTS: u32 = 3;
 /// and those of a large installation take minutes.
 pub(super) const WATCH: Duration = Duration::from_secs(5 * 60);
 /// The entries of a folder which are never a package's, whatever a package holds : what a server keeps there.
-pub(super) const KEPT: [&str; 8] =
-    [WORK, ".env", "uploads", "logs", "node_modules", "config", ".amcr-install.json", "languages.env"];
+pub(super) const KEPT: [&str; 9] = [
+    WORK,
+    ".env",
+    "uploads",
+    "logs",
+    "node_modules",
+    "config",
+    ".amcr-install.json",
+    ".amc-install.json",
+    "languages.env",
+];
 /// The entries a package of API Maker v4 is made of, besides its `package.json` : those of the running version which
 /// the new version does not have go with the running version. The agent libraries of the runners of the machine
 /// itself (Linux, macOS, Windows) and the engine as a library of an app (`libam_engine` with its addon of Node-API),
@@ -118,6 +127,9 @@ pub(super) struct Note {
     /// In a folder API Maker Launchpad installed : its record before the switch, which an undo writes back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) record: Option<serde_json::Value>,
+    /// The same for the record of API Maker Cloud, on a server it installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) cloud_record: Option<serde_json::Value>,
     /// In a folder API Maker Launchpad installed : the copies of the admin panel its reverse proxies serve which the
     /// switch replaced, for an undo.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -139,6 +151,7 @@ impl Note {
             reason: None,
             said: false,
             record: None,
+            cloud_record: None,
             panels: Vec::new(),
         }
     }
@@ -296,7 +309,7 @@ pub fn at_start() -> Option<PathBuf> {
     let _ = STARTED_AS.set(program.clone());
     let installed = super::installed_of(&program).ok()?;
     let note = read_note(&installed.work())?;
-    let (note, then) = on_start(note, THIS_VERSION);
+    let (note, then) = on_start(note, this_version());
     match then {
         OnStart::Nothing => None,
         OnStart::Noted => {

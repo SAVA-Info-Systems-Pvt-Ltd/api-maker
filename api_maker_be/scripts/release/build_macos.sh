@@ -28,18 +28,18 @@
 # once <out>/darwin-<arch>.done is there.
 #
 # Compiled on this Mac (the Xcode command line tools, the rustup targets aarch64-apple-darwin and x86_64-apple-darwin),
-# every architecture at once, and for each the server, the agent libraries, am_tools and the library of the engine side
-# by side : four cargo builds, each in its folder of AM_RELEASE_MAC_TARGET_DIR (default darwin/ of the release cache,
-# scripts/release/cache.sh : never target/debug, which a development server runs from). They share no compiled crate
-# anyway (see compile_linux.sh). AM_RELEASE_MAC_JOBS
-# (8) compilations at a time in all, AM_RELEASE_MAC_LTO_PLACES (2) fat LTO links or compilations of am-core at a time :
+# every architecture at once, and for each the server with every library (one build : the engine is in all of them, and is
+# compiled once) and am_tools side by side : two cargo builds, each in its folder of AM_RELEASE_MAC_TARGET_DIR (default
+# darwin/ of the release cache, scripts/release/cache.sh : never target/debug, which a development server runs from ;
+# compile_linux.sh says more). AM_RELEASE_MAC_JOBS
+# (8) compilations at a time in all, AM_RELEASE_MAC_LTO_PLACES (2) LTO links or compilations of am-core at a time :
 # each takes gigabytes ; AM_RELEASE_MAC_LANES (0 : every build at once ; release.sh --balanced : that many cargo
-# builds at once, the others in turn). Each processor is packed as soon as its four builds ended. With --sequential (release.sh
-# --sequential) one after the other instead : the server, the libraries, am_tools, the library of the engine, then the
-# package, of each processor in turn.
+# builds at once, the others in turn). Each processor is packed as soon as its two builds ended. With --sequential (release.sh
+# --sequential) one after the other instead : the server with every library, am_tools, then the package, of each processor
+# in turn.
 #
-# With --profile=quick (release.sh --no-pgo) the server, the agent libraries and the library of the engine are one cargo
-# build, next to am_tools : API Maker itself is compiled once for all of them, incrementally (compile_linux.sh says more).
+# With --profile=quick (release.sh --no-pgo) API Maker itself is compiled incrementally, and nothing is linked with an LTO
+# (compile_linux.sh says more).
 #
 # No profile of the runs (profile-guided optimization) : only the servers of Linux and their agent libraries, which run
 # in production, are built with one (scripts/release/build.sh, pgo.sh).
@@ -71,8 +71,6 @@ done
 source "$root/scripts/release/cache.sh"
 version="$(release_number)"
 [ -n "$version" ] || { echo "no version in Cargo.toml" >&2; exit 1; }
-# The number of the release for the crates which say it : the copy of the sources has a placeholder (lto_places.pl).
-export AM_RELEASE_VERSION="$version"
 [ -n "$panel" ] || { echo "--panel=<folder> : the folder of a built admin panel" >&2; exit 1; }
 [ -f "$panel/index.html" ] || { echo "--panel=<folder> names no built admin panel (no index.html in '$panel')" >&2; exit 1; }
 out="${out:-$root/target/release-$version}"
@@ -96,6 +94,11 @@ cores="libam_napi.dylib libam_ffi.dylib"
 # API Maker as a library of an app, and the addon of Node-API to it, under the names the clients look for next to the
 # server (the addon is the library cargo names after am-engine-napi).
 engine_files="libam_engine.dylib am_engine.node"
+# What the one build of a processor makes : the server, the library of an app with its addon, and the libraries the runners
+# load ; and its folder.
+packages="-p api-maker-be -p am-engine -p am-engine-napi -p am-napi -p am-ffi"
+one_build=whole
+[ "$profile" != quick ] || one_build=quick
 
 triple_of() {
     case "$1" in
@@ -119,10 +122,13 @@ run_step rust-targets "$logs/darwin-targets.log" add_targets || exit 1
 # Every crate is compiled anew for another Rust : what another one compiled (and the layout of the scripts before
 # these, one target folder for both processors) goes.
 clear_other_toolchains "$target_dir" "$toolchain"
-for arch in ${arches//,/ }; do rm -f "$out/darwin-$arch.done"; done
+for arch in ${arches//,/ }; do
+    rm -f "$out/darwin-$arch.done"
+    one_build_of_all "$base/$arch-"
+done
 mkdir -p "$base"
-# The builds of the profile quick : one for the server and every library, linked by the rust-lld this Rust brings (the
-# linker of Xcode takes longer). A program exports nothing : else every function of it counts as used, and stays.
+# The programs and the libraries of the profile quick are linked by the rust-lld this Rust brings (the linker of Xcode takes
+# longer). A program exports nothing : else every function of it counts as used, and stays.
 quick_flags=""
 program_flags=""
 if [ "$profile" = quick ]; then
@@ -133,7 +139,7 @@ if [ "$profile" = quick ]; then
 fi
 # The cargo processes which run at once : one, one after the other.
 builds=$(echo ${arches//,/ } | wc -w)
-cargos=$((builds * $([ "$profile" = quick ] && echo 2 || echo 4)))
+cargos=$((builds * 2))
 # With AM_RELEASE_MAC_LANES (release.sh --balanced) that many at once, the others in turn (jobs.sh in_lane). With the
 # profile quick the build of every processor, and a lane more for am_tools, which the count of the compilations at once
 # leaves out (seconds, when nothing of it changed).
@@ -161,7 +167,7 @@ export CARGO_ENCODED_RUSTFLAGS=""
 export MACOSX_DEPLOYMENT_TARGET=11.0
 
 # compile <arch> <build> <arguments of cargo build…> : in a job : the messages of cargo (the crates it has, fresh or
-# compiled) go to the board of release.sh as $job_id.units, its fat LTO links as $job_id.lto.<crate>, its compilation
+# compiled) go to the board of release.sh as $job_id.units, its LTO links as $job_id.lto.<crate>, its compilation
 # of am-core as $job_id.heavy.am_core (lto_places.pl).
 compile() {
     local folder="$base/$1-$2" timings="$logs/darwin-$1-$2-timings.html" units=/dev/null format=human
@@ -178,9 +184,7 @@ compile() {
 
 # package <arch>
 package() {
-    local arch=$1 triple machine package file said="" library server=server libs=libs engine=engine
-    # The profile quick : one build for all of them.
-    [ "$profile" != quick ] || { server=quick libs=quick engine=quick; }
+    local arch=$1 triple machine package file said="" library built
     [ -f "$panel/index.html" ] || { echo "--panel=<folder> names no built admin panel (no index.html in '$panel')" >&2; exit 1; }
     job_begins
     triple="$(triple_of "$arch")"
@@ -188,13 +192,16 @@ package() {
     package="$out/npm/darwin-$arch"
     rm -rf "$package"
     mkdir -p "$package"
-    cp "$base/$arch-$server/$triple/$profile/api_maker_be" "$package/api_maker_be"
+    built="$base/$arch-$one_build/$triple/$profile"
+    cp "$built/api_maker_be" "$package/api_maker_be"
     cp "$base/$arch-tools/$triple/$profile/am_tools" "$package/am_tools"
-    for library in $cores; do cp "$base/$arch-$libs/$triple/$profile/$library" "$package/$library"; done
-    cp "$base/$arch-$engine/$triple/$profile/libam_engine.dylib" "$package/libam_engine.dylib"
-    cp "$base/$arch-$engine/$triple/$profile/libam_engine_napi.dylib" "$package/am_engine.node"
+    for library in $cores; do cp "$built/$library" "$package/$library"; done
+    cp "$built/libam_engine.dylib" "$package/libam_engine.dylib"
+    cp "$built/libam_engine_napi.dylib" "$package/am_engine.node"
+    # Compiled with a placeholder for the number of the release : what says it gets it now.
+    (cd "$package" && perl "$root/scripts/release/number.pl" "$version" api_maker_be am_tools libam_ffi.dylib libam_engine.dylib)
     # Each file for this processor, signed as the linker signs it (macOS runs no program of Apple silicon without a
-    # signature), and the server and am_tools start : they say their version.
+    # signature ; the ones which got the number are signed again), and the server and am_tools start : they say their version.
     for file in api_maker_be am_tools $cores $engine_files; do
         lipo -archs "$package/$file" | grep -qx "$machine" || { echo "$file is not built for $machine : $(lipo -archs "$package/$file")" >&2; exit 1; }
         codesign --verify "$package/$file" 2>/dev/null || codesign --force --sign - "$package/$file"
@@ -261,30 +268,14 @@ job() {
 }
 
 echo "API Maker $version : darwin $arches, profile $profile, Rust $toolchain → $out (logs : $logs)"
-# The server alone, the libraries alone : so that the features the libraries ask of their dependencies (the allocator
-# of a library loaded by a runner) are not the server's.
-# (The profile quick : all of them are one build, see above.)
 for arch in ${arches//,/ }; do
     triple="$(triple_of "$arch")"
-    if [ "$profile" = quick ]; then
-        programs="darwin-$arch build,darwin-$arch am_tools"
-        job "darwin-$arch build" "$logs/darwin-$arch-build.log" \
-            compile "$arch" quick --profile quick --target "$triple" -p api-maker-be -p am-engine -p am-engine-napi \
-            -p am-napi -p am-ffi
-    else
-        programs="darwin-$arch server,darwin-$arch libraries,darwin-$arch am_tools,darwin-$arch engine"
-        job "darwin-$arch server" "$logs/darwin-$arch-server.log" \
-            compile "$arch" server --profile "$profile" --target "$triple" -p api-maker-be --bin api_maker_be
-        job "darwin-$arch libraries" "$logs/darwin-$arch-libs.log" \
-            compile "$arch" libs --profile "$profile" --target "$triple" -p am-napi -p am-ffi
-    fi
+    job "darwin-$arch build" "$logs/darwin-$arch-build.log" \
+        compile "$arch" "$one_build" --profile "$profile" --target "$triple" $packages
     job "darwin-$arch am_tools" "$logs/darwin-$arch-am_tools.log" \
         compile "$arch" tools --profile "$profile" --target "$triple" -p am-tools --bin am_tools
-    # API Maker as a library of an app, with the addon of Node-API to it : a build of their own, as the libraries.
-    [ "$profile" = quick ] || job "darwin-$arch engine" "$logs/darwin-$arch-engine.log" \
-        compile "$arch" engine --profile "$profile" --target "$triple" -p am-engine -p am-engine-napi
     # Packed as soon as they are built, while the other processor still compiles.
-    job --after="$programs" --waits \
+    job --after="darwin-$arch build,darwin-$arch am_tools" --waits \
         "darwin-$arch package" "$logs/darwin-$arch-package.log" package "$arch"
 done
 wait_jobs

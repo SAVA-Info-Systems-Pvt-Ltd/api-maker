@@ -41,7 +41,7 @@ pub fn serve(mut input: Box<dyn Read + Send>, output: Box<dyn Write + Send>) {
     let output: Output = Arc::new(Mutex::new(output));
     let hello = FromProgram::Hello {
         protocol: wire::PROTOCOL,
-        version: am_version::VERSION.to_owned(),
+        version: am_version::version().to_owned(),
         pid: std::process::id(),
     };
     if let Err(error) = wire::write_frame(&mut *output.lock(), &hello, b"") {

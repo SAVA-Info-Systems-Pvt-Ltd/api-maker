@@ -6,13 +6,15 @@
         [--mode=auto|live|plain] [--context-linux=<jobs>/<places>] [--context-mac=<jobs>/<places>]
         [--sequential=0|1] [--kept=<platform>,…] [--pgo=0|1] [--profile=<cargo profile>]
 
+One cargo build of a platform makes its server and every library, the column build. With --pgo=1 a Linux platform has the
+profiles of its runs made first (the column pgo, scripts/release/pgo.sh run by build.sh) : at once, one Linux platform after
+the other, and every build of Linux and Windows after them (they compile in one container). Its server, its libraries and
+its library of the engine then are a build each, with a profile of their own. The one build of the other platforms stands in
+the column of the server then.
+
 With --sequential=1 the platforms build one after the other, in their order, and the builds of each platform one after
-the other too (its server, its libraries, its agent, am_tools, its library of the engine, then its package) ; --kept
-names the platforms a resumed release built before (shown done, kept, and never timed). With --pgo=1 a Linux platform
-has the profiles of its runs made first (the column pgo, scripts/release/pgo.sh run by build.sh) : at once, one Linux
-platform after the other, and every build of Linux and Windows after them (they compile in one container). With
---profile=quick (release.sh --no-pgo) the server, the libraries and the library of the engine of a platform are one
-cargo build, the column build.
+the other too, in the order of the columns, then its package ; --kept names the platforms a resumed release built before
+(shown done, kept, and never timed).
 
 Every step of a release is a task : the steps of release.sh itself, and the builds of the scripts it starts (build.sh
 and compile_linux.sh in Docker, build_macos.sh), which run at once. They tell the board what they do with the files
@@ -60,12 +62,14 @@ TARGET_KIND = re.compile(r'"kind":\[([^\]]*)\]')
 # The seconds a step takes when it never ran on this machine : a release of changed sources, the default settings.
 DEFAULTS = {
     "tools": 2, "sources": 4, "npm-main": 3, "builder-image": 3, "rust-targets": 2,
-    "server": 600, "libraries": 900, "agent": 60, "am_tools": 420, "package": 40, "check": 30, "publish": 10,
-    # The library of the engine (crate am-engine, with its addon of Node-API) : the whole engine, as long as the server.
-    "engine": 600,
-    # The profile quick : the server, the agent libraries and the library of the engine in one build, compiled the first
-    # time (a release of a few changed lines takes a tenth of it : the history says so after one).
-    "build": 900,
+    "agent": 60, "am_tools": 420, "package": 40, "check": 30, "publish": 10,
+    # The server, the agent libraries and the library of the engine : one build of a platform.
+    "build": 1500,
+    # The same build with the profile quick, compiled the first time (a release of a few changed lines takes a tenth of it :
+    # the history says so after one).
+    "quick": 900,
+    # A build of each with the profile of its runs : the library of the engine is the whole engine, as long as the server.
+    "server": 600, "libraries": 900, "engine": 600,
     # The Docker image of both processors, made of the archives of Linux (scripts/release/docker/image.sh) : its
     # packages of Debian under the emulation of amd64 the first time.
     "docker-image": 300,
@@ -353,10 +357,12 @@ def make_plan(arguments):
     # The profiles of the runs of Linux (build.sh, before it compiles : one platform after the other) : the first column of
     # a Linux platform.
     pgo = arguments.pgo == "1" and "linux" in families
-    # The cargo builds of a platform ; the profile quick makes the server and every library in one.
+    # The cargo builds of a platform : one makes the server and every library, unless each has a profile of its runs (Linux).
     quick = arguments.profile == "quick"
-    programs, last_ones = (["build"], ["am_tools"]) if quick else (["server", "libraries"], ["am_tools", "engine"])
-    columns = (["pgo"] if pgo else []) + programs + (["agent"] if "linux" in families else []) + last_ones + ["package"]
+    apart = ["server", "libraries"] if pgo else []
+    engines = ["engine"] if pgo else []
+    columns = ((["pgo"] if pgo else []) + (apart or ["build"]) + (["agent"] if "linux" in families else []) + ["am_tools"]
+               + engines + ["package"])
     # At once, the builds of Linux and Windows run in one container once every profile is made : those come first.
     trainings = {}
     if pgo and not sequential:
@@ -374,7 +380,10 @@ def make_plan(arguments):
         family = platform.split("-", 1)[0]
         mac = family == "darwin"
         context = mac_context if mac else linux_context
-        builds = programs + (["agent"] if family == "linux" else []) + last_ones
+        # The build of each column.
+        linux = family == "linux"
+        builds = {build: build for build in apart} if apart and linux else {"server" if apart else "build": "build"}
+        builds.update({build: build for build in (["agent"] if linux else []) + ["am_tools"] + (engines if linux else [])})
         first = ["rust-targets" if mac else "builder-image"] + ((packages[-1:] or ["npm-main"]) if sequential else [])
         cells = {}
         if pgo and family == "linux":
@@ -387,21 +396,21 @@ def make_plan(arguments):
                 cells["pgo"] = trainings[platform]
         if trainings and family in ("linux", "win32"):
             first = first + [task.id for task in trainings.values()]
-        for build in builds:
-            cells[build] = add(Task(platform + "-" + build, platform + " " + build, first, kind="cargo",
-                                    default=DEFAULTS[build] * (0.9 if mac and build == "libraries" else 1),
-                                    context=context, machine="mac" if mac else "docker"))
+        for column, build in builds.items():
+            cells[column] = add(Task(platform + "-" + build, platform + " " + build, first, kind="cargo",
+                                     default=DEFAULTS["quick" if quick and build == "build" else build],
+                                     context=context, machine="mac" if mac else "docker"))
             # One after the other : the next build of the platform once this one ended.
             if sequential:
-                first = [cells[build].id]
+                first = [cells[column].id]
         # Linux and Windows : the files are checked in the container, then packed here.
         parts = [platform + "-package"] if mac else [platform + "-files", platform + "-package"]
-        deps = [cells[build].id for build in builds]
+        deps = [cells[column].id for column in builds]
         cells["package"] = add(Task(platform + "-package", platform + " package", deps, parts=parts,
                                     default=DEFAULTS["package"], context=context))
         packages.append(cells["package"].id)
         rows.append((platform, cells))
-    if quick and not sequential:
+    if not pgo and not sequential:
         # The build of every platform starts first, then the short ones next to them (compile_linux.sh).
         first = next(index for index, task in enumerate(tasks) if task.kind == "cargo")
         long_ones = [task for task in tasks if task.kind == "cargo" and task.id.endswith("-build")]

@@ -829,7 +829,7 @@ pub async fn start(app: &Arc<App>, described: bool) -> Result<(), String> {
         let token = context.local.token.clone();
         let socket = cfg!(unix).then(|| context.local.socket.clone());
         let mut described =
-            cli::engine_json(&context, std::process::id(), am_version::VERSION, &token, socket.as_deref());
+            cli::engine_json(&context, std::process::id(), am_version::version(), &token, socket.as_deref());
         described["api"] = serde_json::Value::String(format!("http://127.0.0.1:{}", app.settings.am.port));
         if let Err(error) = cli::write_engine_json(&folder, &described) {
             tracing::warn!(%error, "the project's .run/engine.json could not be written : `attach` and `status` will not find this engine");

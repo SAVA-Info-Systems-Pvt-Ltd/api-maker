@@ -755,7 +755,7 @@ fn new_point_in(root: &Path, facts: &Facts) -> Result<RestorePoint, String> {
         created: now_text(),
         app: facts.app.to_string_lossy().into_owned(),
         project: facts.project.name.clone(),
-        engine: am_version::VERSION.to_owned(),
+        engine: am_version::version().to_owned(),
         state: "migrating".to_owned(),
         api_maker_existed: facts.folder.exists(),
         path: root.join(name).to_string_lossy().into_owned(),
@@ -1255,7 +1255,7 @@ fn plan(facts: &Facts, choices: &Choices) -> Plan {
 fn plan_json(facts: &Facts, choices: &Choices, plan: &Plan) -> Value {
     let points: Vec<Value> = restore_points(&facts.app).iter().map(point_json).collect();
     json!({
-        "version": am_version::VERSION,
+        "version": am_version::version(),
         "app": facts.app,
         "folder": facts.folder,
         "project": facts.project.name,

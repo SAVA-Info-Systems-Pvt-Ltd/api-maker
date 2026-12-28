@@ -59,7 +59,8 @@
 #  refused.
 #
 #  Everything is built at once : the clients, Linux (both processors) and Windows (x64) in one Docker container,
-#  macOS (Apple silicon, arm64) on this Mac, and for each platform the server and the agent libraries side by side ; each
+#  macOS (Apple silicon, arm64) on this Mac, and for each platform the server (with every library) and am_tools side by
+#  side ; each
 #  platform is packed as soon as its own builds end, and the Docker image is made as soon as the archives of Linux are
 #  there, while the others go on. A Mac and Windows run their sandboxes as Linux containers : their
 #  packages need the Linux build of their processor, whose launcher and agent libraries alone make the sandbox package
@@ -73,15 +74,16 @@
 #  Docker nor in target/ : a removal of everything in either loses none of it. The next release compiles only what
 #  changed :
 #      - the crates of crates.io once, until Cargo.lock names another version of one ;
-#      - the crates of this repository when their sources changed, not for another number of the release (snapshot.py :
-#        the copy has a placeholder for it, which lto_places.pl turns into the number) ;
+#      - the crates of this repository when their sources changed ; for another number of the release only the small ones
+#        which hold the name of the build (am-build, am-server), never am-core (snapshot.py : the copy has a placeholder for
+#        the number ; number.pl writes it into the programs once they are linked) ;
 #      - everything once more for another Rust, which is why it is pinned (scripts/release/rust-version), and never the
 #        stable of the day.
 #
 #  With --no-pgo the programs are built with the cargo profile quick, and a release of a few changed lines takes minutes :
-#  the server and every library of a platform are one cargo build, each crate is compiled by itself, incrementally (the
-#  functions which changed, not the crate), and nothing is linked with an LTO, which compiles the whole program again for one
-#  changed line (5 minutes and up to 17 GB, twice for each platform). The price : the programs are larger, and each
+#  each crate is compiled by itself, incrementally (the functions which changed, not the crate), and nothing is linked with
+#  an LTO, which compiles the whole program again for one changed line (5 minutes and 6 GB, twice for each platform). The
+#  price : the programs are larger, and each
 #  request takes about 17 % more of the processor than with --no-pgo --profile=dist, which has the LTO (that one 10 to 18 %
 #  more than with the profiles below).
 #
@@ -111,7 +113,8 @@
 #
 #  With --sequential everything is built one after the other instead : the npm package, then the platforms in the
 #  order of --platforms, each packed before the next starts, and the builds of a platform one after the other too : its
-#  server, its libraries, its agent (Linux), am_tools, its library of the engine, then its package.
+#  server with every library, its agent (Linux), am_tools, then its package. (With the profiles of the runs the agent
+#  libraries of Linux and its library of the engine are builds of their own.)
 #
 #  Options :
 #      --version=<number>      the release number, instead of asking for it (then nothing is asked)
@@ -132,15 +135,16 @@
 #                              quick, compiled in minutes after a small change, by default with --no-pgo
 #      --check                 then check the release : the tests of the api-maker command, the files of each package,
 #                              every program built from the same sources (not done by default)
-#      --sequential            one platform after the other, and one build of it after the other (the server, the
-#                              libraries, the agent, am_tools, the library of the engine, the package).
+#      --sequential            one platform after the other, and one build of it after the other (the server with
+#                              its libraries, the agent, am_tools, the package).
 #                              When a release stopped before, it asks first (on a terminal) whether to resume it
 #      --balanced[=<percent>]  steady instead of all at once : the builds take <percent> (80 by default) of the
 #                              processors of this machine and of its memory, no more, all the way through. Linux and
 #                              Windows (in Docker) and macOS (on this Mac) still build side by side, each with its
 #                              share of those processors (as much as its builds are of all of them), but each machine
-#                              runs only a few cargo builds at once (lanes : about one for two processors in Docker,
-#                              one for two on the Mac ; with the profile quick one for each platform and one more), the
+#                              runs only a few cargo builds at once (lanes : in Docker one for each platform and one
+#                              more, on the Mac one for two processors ; with the profiles of the runs about one for two
+#                              processors in Docker too, with the profile quick one more on the Mac), the
 #                              next starting as soon as one ends, platform by platform,
 #                              so that every processor of the share stays busy without more compilations than
 #                              processors, and the memory holds a few builds, not every build at once (fewer
@@ -659,13 +663,14 @@ if [ "$named_platforms" = 1 ] && [ "$sequential" = 0 ] && [ -z "$balanced" ] && 
 fi
 # ---- --balanced : <percent> of the processors and of the memory of this machine, all the way through (see the options).
 # Docker (Linux and Windows) and the Mac build side by side : each gets the share of those processors its builds are of
-# all of them (a build of Linux 5 cargo builds, of Windows and of a Mac 4), the Mac never less than 2. Each machine
-# runs its builds a few at a time (lanes, jobs.sh in_lane) : as many in Docker as half its processors, rounded up, on
-# the Mac half of its own, at least 1 ; as many LTO links or compilations of am-core at once as lanes, and no more
+# all of them (a Linux platform has 3 cargo builds, 5 with the profiles of their runs, Windows and a Mac 2), the Mac never
+# less than 2. Each machine runs its builds a few at a time (lanes, jobs.sh in_lane) : on the Mac as many as half its
+# processors, at least 1 ; in Docker one for each platform, whose server and libraries are one long build, and one more for
+# the short ones (the agents, am_tools), or with the profiles of their runs as many as half its processors, rounded up. As
+# many LTO links or compilations of am-core at once as lanes, and no more
 # memory than the share : the Docker container gets the share of the memory less 8 GB for each lane of the Mac, never
-# less than 16g (what pgo.sh and the LTO of the linux-arm64 server need).
-# With the profile quick a platform is one long build : one lane for each platform and one more for the short builds, and
-# 6 GB for each platform of the Mac.
+# less than 16g (what pgo.sh needs).
+# With the profile quick the Mac has a lane more for its short build too, and 6 GB for each of its platforms.
 # A sequential release (--sequential) builds one platform at a time, one cargo build at a time : the platform which
 # builds takes the whole share (its compilations at once, the memory of the container), no lanes.
 balanced_line=""
@@ -675,8 +680,8 @@ if [ -n "$balanced" ]; then
     cpu_share=$((host_cpus * balanced / 100))
     [ "$cpu_share" -ge 2 ] || cpu_share=2
     memory_share=$((host_bytes / 1073741824 * balanced / 100))
-    docker_builds=$(($(echo ${linux//,/ } | wc -w) * 5 + $(echo ${windows//,/ } | wc -w) * 4))
-    mac_builds=$(($(echo ${mac//,/ } | wc -w) * 4))
+    docker_builds=$(($(echo ${linux//,/ } | wc -w) * (3 + 2 * pgo) + $(echo ${windows//,/ } | wc -w) * 2))
+    mac_builds=$(($(echo ${mac//,/ } | wc -w) * 2))
     docker_jobs=0
     mac_jobs=0
     if [ "$sequential" = 1 ]; then
@@ -694,10 +699,6 @@ if [ -n "$balanced" ]; then
     fi
     mac_lanes=0
     mac_memory=0
-    # The profile quick has one long build for each platform, which compiles on one processor for much of its time : all of
-    # them at once, and a lane for the short ones (the agent, am_tools). One on the Mac holds 6 GB.
-    quick_lanes=0
-    if [ "$profile" = quick ]; then quick_lanes=1; fi
     if [ "$mac_jobs" -gt 0 ] && [ "$sequential" = 1 ]; then
         export AM_RELEASE_MAC_JOBS="${AM_RELEASE_MAC_JOBS:-$mac_jobs}"
         balanced_line="Mac $AM_RELEASE_MAC_JOBS compilations, one cargo build at a time"
@@ -705,7 +706,8 @@ if [ -n "$balanced" ]; then
         mac_lanes=$((mac_jobs / 2))
         [ "$mac_lanes" -ge 1 ] || mac_lanes=1
         mac_memory=$((mac_lanes * 8))
-        if [ "$quick_lanes" = 1 ]; then
+        # With the profile quick the long build of a platform holds 6 GB, and compiles on one processor for much of its time.
+        if [ "$profile" = quick ]; then
             mac_lanes=$(($(echo ${mac//,/ } | wc -w) + 1))
             mac_memory=$(((mac_lanes - 1) * 6))
         fi
@@ -723,7 +725,7 @@ if [ -n "$balanced" ]; then
         esac
         [ "$docker_jobs" -le "$docker_cpus" ] || docker_jobs=$docker_cpus
         docker_lanes=$(((docker_jobs + 1) / 2))
-        [ "$quick_lanes" = 0 ] || docker_lanes=$(($(echo ${linux//,/ } ${windows//,/ } | wc -w) + 1))
+        [ "$pgo" = 1 ] || docker_lanes=$(($(echo ${linux//,/ } ${windows//,/ } | wc -w) + 1))
         docker_gb=$((memory_share - mac_memory))
         [ "$docker_gb" -le $((docker_bytes / 1073741824 - 1)) ] || docker_gb=$((docker_bytes / 1073741824 - 1))
         [ "$docker_gb" -ge 16 ] || docker_gb=16
@@ -1066,6 +1068,11 @@ if [ "$check" = 1 ]; then
             [ -e "$folder/package/$file" ] || fail "$platform : the package has no $file"
         done
         [ "$(tr -d '[:space:]' <"$folder/package/VERSION")" = "$version" ] || fail "$platform : VERSION is not $version"
+        # The programs and the libraries which say the number of the release (number.pl).
+        for file in $required; do
+            numbers="$(LC_ALL=C grep -aoE 'AM-VERSION-NUMBER:[0-9A-Za-z.+-]+' "$folder/package/$file" | sort -u || true)"
+            [ "${numbers:-AM-VERSION-NUMBER:$version}" = "AM-VERSION-NUMBER:$version" ] || fail "$platform : $file says $numbers, not $version"
+        done
         for library in $libraries; do
             name="$(LC_ALL=C grep -aoE 'AM-BUILD-NAME:[0-9a-f]{16}:' "$folder/package/$library" | head -1 | cut -d: -f2)"
             [ -n "$name" ] || fail "$platform : $library carries no name of its sources"

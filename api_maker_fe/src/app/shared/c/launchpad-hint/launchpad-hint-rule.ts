@@ -28,7 +28,10 @@ export interface IHintChoice {
 /** How the person left the tour. */
 export type THintAnswer = 'later' | 'off' | 'download';
 
-/** Whether the panel suggests Launchpad for a server installed this way. Launchpad itself, the sources and an older server : no. */
+/**
+ * Whether the panel suggests Launchpad for a server installed this way. API Maker Cloud (it runs the server for its
+ * customer), Launchpad itself, the sources and an older server : no.
+ */
 export function suggestsLaunchpad(by?: TInstalledBy | null): boolean {
     return by === 'script' || by === 'docker' || by === 'npm' || by === 'manual';
 }

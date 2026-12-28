@@ -54,9 +54,8 @@
 # them fails rather than ship slower programs. --no-pgo, or another --profile than dist : none made, none used. Windows
 # has none.
 #
-# With --profile=quick (release.sh --no-pgo) the server, the agent libraries and the library of the engine of a platform
-# are one cargo build, compiled incrementally and linked without LTO : a build of a few changed lines compiles those
-# lines (compile_linux.sh says more).
+# With --profile=quick (release.sh --no-pgo) the crates of API Maker are compiled incrementally and nothing is linked with an
+# LTO : a build of a few changed lines compiles those lines (compile_linux.sh says more).
 #
 # Writes into <out> (default : target/release-<version>) :
 #   api-maker-<version>-linux-<arch>.tar.gz and its .sha256
@@ -74,9 +73,9 @@
 # finds the version (`--version=<version>`, or the `latest` tag of npm).
 #
 # Everything is compiled in one Docker container (Dockerfile.builder, scripts/release/compile_linux.sh), for both
-# architectures from either kind of machine, all at once : for each architecture the server, the agent libraries,
-# am_agent, am_tools and the library of the engine are five cargo builds side by side, and the server, am_tools, the
-# libraries and the library of the engine for Windows four more. AM_RELEASE_JOBS
+# architectures from either kind of machine, all at once : for each architecture the server with every library, am_agent and
+# am_tools are three cargo builds side by side (with the profiles of their runs the agent libraries and the library of the
+# engine are two more), and the ones for Windows, which has no am_agent, two. AM_RELEASE_JOBS
 # (8) compilations at a time in all, AM_RELEASE_LTO_PLACES (2) LTO links or compilations of am-core at a time (each
 # takes gigabytes) and AM_RELEASE_LTO_MEMORY (GB : the memory of the container less 2) for all of them, as much as each
 # held the last time, AM_RELEASE_LANES (0 : every build at once ; release.sh --balanced : that many cargo builds at
@@ -87,8 +86,8 @@
 # there too (images/). Each platform is packed as
 # soon as its files are built and checked, while the others still compile, and is whole once <out>/<platform>.done is
 # there. With --sequential (release.sh --sequential)
-# one after the other instead : the server, the libraries, the agent, am_tools, the library of the engine, then the
-# package, of each platform in turn. The admin panel is the one --panel names, built already. The version is the one
+# one after the other instead : the server with every library, the agent, am_tools, then the package, of each platform in
+# turn. The admin panel is the one --panel names, built already. The version is the one
 # of Cargo.toml ([workspace.package] version).
 set -euo pipefail
 
