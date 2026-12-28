@@ -60,6 +60,17 @@ Send a test mail and a test SMS from the page *Mail and SMS* of the panel first.
 The other hooks of Auth (`custom_access_token`, `before_user_created`, `after_user_created`,
 `password_verification_attempt`, `mfa_verification_attempt`) are called as on Supabase.
 
+## An app which renders on its server
+
+Next.js, SvelteKit and Nuxt have one public URL for their server and the browsers. Where the app imports the engine's
+client and runs next to the engine, two variables of its environment keep what its server asks inside its process. The
+browsers go on over HTTPS.
+
+```bash
+API_MAKER=local
+API_MAKER_PROJECT=/srv/my-app/api_maker      # the folder of the project
+```
+
 ## Before the switch
 
 - Every line of *Needs a look* is fixed or said (part `import-report`).

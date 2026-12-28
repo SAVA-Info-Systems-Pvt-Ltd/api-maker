@@ -50,7 +50,7 @@ each back to Supabase.
 
 | Language | Package | Start |
 |---|---|---|
-| JavaScript, TypeScript | `@sava-info-systems/api-maker-client` (npm) | `createClient(url, key)`, supabase-js's own |
+| JavaScript, TypeScript | `@sava-info-systems/api-maker-client` (npm) | `createClient(url, key)`, supabase-js's own ; `/ssr` : `createServerClient`, `createBrowserClient` of `@supabase/ssr` |
 | Python | `api-maker-client` (PyPI) | `from api_maker_client import create_client` : `create_client(url, key)`, supabase-py's own |
 | Go | `github.com/sava-info-systems/api-maker-client/v4` (Go modules) | `apimaker.EngineURL(url, apimaker.Options{})`, then supabase-go |
 | Rust | `api-maker-client` (crates.io) | `api_maker_client::engine_url(&url, &Options::default())`, then any client |

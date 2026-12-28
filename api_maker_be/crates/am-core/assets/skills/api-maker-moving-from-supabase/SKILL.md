@@ -83,6 +83,13 @@ In a file which imports supabase-js, one line may change (`createClient` takes t
 import { createClient } from '@sava-info-systems/api-maker-client'
 ```
 
+An app with its session in cookies (Next.js, SvelteKit, Nuxt) imports from `@supabase/ssr` : its functions keep their
+names too.
+
+```ts
+import { createServerClient } from '@sava-info-systems/api-maker-client/ssr'
+```
+
 The import may also stay as it is : the engine answers on Supabase's URL. Run the app's tests as before ; read
 `api_maker/reports/import.md` ; `npx api-maker supabase doctor` checks the machine, the database and the ports.
 
