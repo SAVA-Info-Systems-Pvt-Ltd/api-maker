@@ -158,12 +158,14 @@ fn handled_by(hook: &Hook, column: &str) -> Handled {
     let Some(family) = hook.family() else { return Handled::No };
     let source = Source::read(&hook.code, family);
     let wanted = super::super::code::reader::norm(column);
+    // Wherever it stands : a property (`row.amount`), a key, a text. The names of variables are another question
+    // ([`Source::names_any`]).
     let names_it = |range: &std::ops::Range<usize>| {
-        source.names_any(range, std::slice::from_ref(&wanted))
-            || range.clone().any(|at| {
-                let token = &source.tokens[at];
-                token.is_literal() && super::super::code::reader::norm(&token.value) == wanted
-            })
+        let is_it = |token: &super::super::code::lexer::Token| {
+            let said = if token.is_literal() { &token.value } else { &token.text };
+            super::super::code::reader::norm(said) == wanted
+        };
+        source.tokens[range.clone()].iter().any(|token| is_it(token) || token.holes.iter().flatten().any(is_it))
     };
     let all = 0..source.tokens.len();
     let written = source.assignments().iter().any(|assignment| {
@@ -279,10 +281,10 @@ pub(super) fn trusted_columns(reached: &Reached<'_>, hooks: &[&Hook]) -> Option<
                 .iter()
                 .any(|known| known.as_deref() == Some(column.as_str()))
         });
-        if is_the_owner
-            || of_the_login
-            || settings.is_some_and(|settings| settings.persons_may_write().contains(column))
-        {
+        let is_said = settings.is_some_and(|settings| {
+            settings.persons_may_write().contains(column) || settings.server_writes().contains(column)
+        });
+        if is_the_owner || of_the_login || is_said {
             continue;
         }
         let Some(writers) = writers(reached, column, hooks).filter(Writers::is_open) else { continue };
@@ -307,12 +309,23 @@ pub(super) fn trusted_columns(reached: &Reached<'_>, hooks: &[&Hook]) -> Option<
     Some(finding_of(reached, &columns, severity, (&groups, &apis)))
 }
 
-/// The fixes which keep the persons of some groups from writing columns : the rules of the columns of a group, where they
-/// count, and the writes of the table taken from it.
+/// The fixes which keep the persons of some groups from writing columns : the server writes them, the rules of the columns of a
+/// group, where they count, and the writes of the table taken from it.
+///
+/// A column a row has to have can not be taken from who saves the rows : with it the save is refused (403), without it too
+/// (400). The server writes such a one.
 pub(super) fn close_actions(reached: &Reached<'_>, groups: &[String], columns: &[&str]) -> Vec<Document> {
     let Reached { gate, exposure, collection, .. } = reached;
     let name = &collection.collection_name;
-    let mut actions: Vec<Document> = Vec::new();
+    let saves = |api: &str| api.ends_with("POST_BULK_INSERT") || api.ends_with("MASTER_SAVE");
+    let persons_save =
+        exposure.apis.iter().any(|(api, of)| saves(api) && of.iter().any(|group| groups.contains(group)));
+    let needed: Vec<&str> = columns
+        .iter()
+        .copied()
+        .filter(|column| persons_save && collection.required.iter().any(|required| required == column))
+        .collect();
+    let mut actions: Vec<Document> = vec![server_writes_action(collection, columns, !needed.is_empty())];
     for group in groups.iter().filter_map(|name| gate.group_named.get(name.as_str())) {
         // The rules of the columns count for a group which opens nothing whole : `allFields` is the one flag which can go
         // off with them, as long as the group says nothing of the columns of other tables.
@@ -333,6 +346,17 @@ pub(super) fn close_actions(reached: &Reached<'_>, groups: &[String], columns: &
                 exposure.explicit_grants.iter().find(|(of, _)| *of == group.name).map(|(_, grants)| grants.as_slice());
             let revokes: Vec<String> = without_schema.iter().map(|api| format!("{table}:{api}")).collect();
             let are_named = revokes.iter().all(|value| named.is_some_and(|grants| grants.contains(value)));
+            let not_needed = needed.is_empty();
+            let breaks = if not_needed {
+                String::new()
+            } else {
+                format!(
+                    " A row needs {} : who leaves {} out gets 400 then, and who sends {} 403, so nobody of the group saves a row any more.",
+                    needed.join(", "),
+                    if needed.len() == 1 { "it" } else { "them" },
+                    if needed.len() == 1 { "it" } else { "them" },
+                )
+            };
             let note = match (without_schema.is_empty(), are_named) {
                 (true, _) => String::new(),
                 (_, true) => format!(
@@ -348,10 +372,10 @@ pub(super) fn close_actions(reached: &Reached<'_>, groups: &[String], columns: &
                 "kind": "SET_COLUMN_RULES",
                 "label": format!("Make {} read-only for \"{}\"", if columns.len() == 1 { "it" } else { "them" }, group.name),
                 "description": format!(
-                    "Writes the rules of the columns of \"{name}\" into the group : every column is read and written as today, {} only read. An API which writes one of them is refused with 403.{note}",
+                    "Writes the rules of the columns of \"{name}\" into the group : every column is read and written as today, {} only read. An API which writes one of them is refused with 403.{breaks}{note}",
                     if columns.len() == 1 { "this one is" } else { "these are" }
                 ),
-                "isRecommended": actions.is_empty() && are_named,
+                "isRecommended": actions.len() == 1 && are_named && not_needed,
                 "params": { "groupId": &group.id, "groupName": &group.name, "columns": columns.to_vec() },
             });
             if are_named
@@ -379,6 +403,190 @@ pub(super) fn close_actions(reached: &Reached<'_>, groups: &[String], columns: &
         }
     }
     actions
+}
+
+/// `SET_SERVER_WRITES` : the columns are written by the server, into every new row. Which values, whoever presses it says.
+fn server_writes_action(collection: &Collection, columns: &[&str], is_recommended: bool) -> Document {
+    let it = if columns.len() == 1 { "it" } else { "them" };
+    let mut types = Document::new();
+    let mut values = Document::new();
+    for column in columns {
+        let kind = collection.types.get(*column).map(String::as_str);
+        if let Some(kind) = kind {
+            types.insert(*column, kind);
+        }
+        if let Some(value) = first_value(column, kind) {
+            values.insert(*column, value);
+        }
+    }
+    doc! {
+        "kind": "SET_SERVER_WRITES",
+        "label": format!("The server writes {it}"),
+        "description": format!(
+            "Writes the values of a new row into the settings of the table (`serverWrites`, kept in git). What a person sends for {} is thrown away then : a new row gets these values, and a change leaves {it} as {}. Custom APIs and schedulers write {it} as before.",
+            columns.join(", "),
+            if columns.len() == 1 { "it is" } else { "they are" },
+        ),
+        "isRecommended": is_recommended,
+        "params": { "columns": columns.to_vec(), "types": types },
+        "choices": { "columns": columns.to_vec(), "values": values },
+    }
+}
+
+/// The value a new row most likely has in a column, for who has to say it : nothing of money, not paid yet, active.
+fn first_value(column: &str, kind: Option<&str>) -> Option<&'static str> {
+    let is_a_yes_or_no = kind.is_some_and(|kind| kind.contains("bool") || kind.contains("bit"));
+    let name = owner_column::normalize(column);
+    let last = name.rsplit('_').next().unwrap_or_default();
+    match trusted(column, kind) {
+        Some(Trusted::Money) => Some("0"),
+        Some(Trusted::State) if is_a_yes_or_no => {
+            Some(if ["active", "enabled"].contains(&last) { "true" } else { "false" })
+        }
+        Some(Trusted::Rights) if is_a_yes_or_no => Some("false"),
+        _ => None,
+    }
+}
+
+/// Names the custom APIs which write the tables of these findings : the rules of the columns of a group bind them as well, when a
+/// person of the group calls them.
+pub(super) fn name_the_code_which_writes(findings: &mut [Document], scanned: &ScannedCode<'_>) {
+    for finding in findings.iter_mut() {
+        let is_one =
+            ["ROW_WRITE_TRUSTED_COLUMN", "ROW_SCOPE_EXCEPTION_WRITABLE"].contains(&text_at(finding, "type").as_str());
+        let Some(target) = finding.get_document("target").ok().filter(|_| is_one).cloned() else { continue };
+        let (table, columns) = (text_at(&target, "collectionName"), texts_at(&target, "columns"));
+        let writers: Vec<(&CodeUnit, usize)> = scanned
+            .units
+            .iter()
+            .filter(|(unit, _)| unit.kind == "CUSTOM_API")
+            .filter_map(|(unit, found)| {
+                let mut touched = found.caller_check.touched.iter();
+                let is_it = |touched: &&super::super::code::scanner::Touched| {
+                    touched.writes && touched.table.as_deref().is_some_and(|known| same_collection(known, &table))
+                };
+                Some((*unit, touched.find(is_it)?.line))
+            })
+            .collect();
+        if writers.is_empty() {
+            continue;
+        }
+        let shown: Vec<String> =
+            writers.iter().take(8).map(|(unit, line)| format!("{} (line {line})", unit.name)).collect();
+        let more = writers.len().saturating_sub(shown.len());
+        if let Ok(proof) = finding.get_array_mut("evidence") {
+            proof.push(evidence(
+                "Custom APIs which write the table",
+                format!(
+                    "{}{} : the rules of the columns of a group bind them as well, when a person of the group calls them",
+                    shown.join(", "),
+                    if more > 0 { format!(" and {more} more") } else { String::new() }
+                ),
+            ));
+        }
+        // One which names a column would be refused : in its own code, or in a utility class it may save the row with.
+        let names_one = |unit: &CodeUnit| columns.iter().any(|column| names_as_a_word(&unit.code, column));
+        let classes = scanned.units.iter().map(|(unit, _)| *unit).filter(|unit| unit.is_utility_class());
+        if !writers.iter().map(|(unit, _)| *unit).chain(classes).any(names_one) {
+            continue;
+        }
+        let Ok(actions) = finding.get_array_mut("actions") else { continue };
+        let mut was_recommended = false;
+        for action in actions.iter_mut().filter_map(Bson::as_document_mut) {
+            if text_at(action, "kind") == "SET_COLUMN_RULES" {
+                was_recommended |= action.get_bool("isRecommended").unwrap_or(false);
+                action.insert("isRecommended", false);
+            }
+        }
+        let writes = actions
+            .iter_mut()
+            .filter_map(Bson::as_document_mut)
+            .find(|action| text_at(action, "kind") == "SET_SERVER_WRITES");
+        if let Some(action) = writes.filter(|_| was_recommended) {
+            action.insert("isRecommended", true);
+        }
+    }
+}
+
+/// The columns persons write with a text of their own : through the APIs of the tables, by the rights of their groups, and
+/// through the custom APIs, by their code. An address which stands in such a column is one a person chose.
+#[derive(Debug, Default)]
+pub(super) struct WrittenByPersons {
+    /// The table, the column (`*` : any) and who writes it, in words.
+    columns: Vec<(String, String, String)>,
+}
+
+impl WrittenByPersons {
+    /// Who writes the column a value comes from. `None` : nobody but the system, as far as the report can tell.
+    pub(super) fn of(&self, stored: &super::super::code::scanner::Stored) -> Option<String> {
+        let Some(column) = &stored.column else {
+            return Some(
+                "The code works it out from a row of the person : look which columns it takes, and who writes them."
+                    .to_owned(),
+            );
+        };
+        let wanted = super::super::code::reader::norm(column);
+        let found = self.columns.iter().find(|(table, written, _)| {
+            stored.table.as_ref().is_none_or(|known| same_collection(known, table))
+                && (super::super::code::reader::norm(written) == wanted || (written == "*" && stored.table.is_some()))
+        });
+        found.map(|(table, _, who)| {
+            let is_a_guess =
+                if stored.table.is_none() { "the code does not tell which table it is, one is " } else { "" };
+            format!("{is_a_guess}\"{column}\" of \"{table}\" : {who}")
+        })
+    }
+}
+
+/// [`WrittenByPersons`] of an account.
+pub(super) fn written_by_persons(
+    snapshot: &Snapshot,
+    exposures: &[(String, Exposure)],
+    scanned: &ScannedCode<'_>,
+) -> WrittenByPersons {
+    // Nothing asks : most accounts call no address of a table.
+    if !scanned.units.iter().any(|(_, found)| found.issues.iter().any(|issue| issue.stored.is_some())) {
+        return WrittenByPersons::default();
+    }
+    let mut columns: Vec<(String, String, String)> = Vec::new();
+    for (unit, found) in scanned.units.iter().filter(|(unit, _)| unit.kind == "CUSTOM_API") {
+        for touched in &found.caller_check.touched {
+            let Some(table) = &touched.table else { continue };
+            for column in &touched.columns {
+                let who =
+                    format!("the custom API \"{}\" (line {}) saves what the caller sends", unit.name, touched.line);
+                columns.push((table.clone(), column.clone(), who));
+            }
+        }
+    }
+    for (_, exposure) in exposures {
+        let table = &exposure.collection;
+        let writers: Vec<&Group> = exposure
+            .apis
+            .iter()
+            .filter(|(api, _)| writes_rows(api))
+            .flat_map(|(_, groups)| groups)
+            .filter_map(|name| snapshot.groups.iter().find(|group| group.name == *name))
+            .collect();
+        if writers.is_empty() {
+            continue;
+        }
+        let of_the_server = snapshot.table_settings(table).map(ApiSetting::server_writes).unwrap_or_default();
+        for column in table.columns.iter().filter(|column| !of_the_server.contains(column)) {
+            if let Some(group) = writers.iter().find(|group| !closes(group, table, column)) {
+                let who = format!("the group \"{}\" lets a person write it through the APIs of the table", group.name);
+                columns.push((table.collection_name.clone(), column.clone(), who));
+            }
+        }
+    }
+    WrittenByPersons { columns }
+}
+
+/// Whether a text has a word : `status` of `{ status: 'CLOSED' }`, not of `statusCode`.
+fn names_as_a_word(text: &str, word: &str) -> bool {
+    let is_part = |letter: Option<char>| letter.is_some_and(|letter| letter.is_alphanumeric() || letter == '_');
+    text.match_indices(word)
+        .any(|(at, _)| !is_part(text[..at].chars().next_back()) && !is_part(text[at + word.len()..].chars().next()))
 }
 
 fn finding_of(
@@ -427,11 +635,21 @@ fn finding_of(
     let update = apis.iter().find(|api| api.ends_with("PUT_UPDATE_BY_ID"));
     let insert = apis.iter().find(|api| api.ends_with("POST_BULK_INSERT"));
     let example = columns.iter().find(|(_, what, _)| what.severity() == severity).or(columns.first());
-    let value = example.map_or("1", |(_, what, _)| match what {
-        Trusted::Money => "1000000",
-        Trusted::Rights => "\"admin\"",
-        Trusted::State => "\"paid\"",
-        Trusted::Date => "\"2099-12-31\"",
+    // A value of the type of the column : `"paid"` in a column of yes and no shows nothing.
+    let kind = |column: &str| collection.types.get(column).map(|kind| kind.to_lowercase()).unwrap_or_default();
+    let value = example.map_or("1", |(column, what, _)| {
+        let kind = kind(column);
+        let is_a_yes_or_no = kind.contains("bool") || kind == "bit";
+        let is_a_number =
+            ["int", "number", "numeric", "decimal", "float", "double"].iter().any(|word| kind.contains(word));
+        match what {
+            _ if is_a_yes_or_no => "true",
+            Trusted::Money => "1000000",
+            _ if is_a_number => "1",
+            Trusted::Rights => "\"admin\"",
+            Trusted::State => "\"paid\"",
+            Trusted::Date => "\"2099-12-31\"",
+        }
     });
     let column = example.map_or("", |(column, ..)| column.as_str());
     let headers = "-H \"x-am-authorization: $APP_TOKEN\" -H \"x-am-user-authorization: $PERSON_TOKEN\" -H \"content-type: application/json\"";
@@ -467,7 +685,7 @@ fn finding_of(
         ),
         target,
         evidence: proof,
-        remediation: "Let the system decide these values : write the rows in a custom API which works them out, and take the APIs which write the table from the groups of persons ; or keep the columns read-only for the groups (the fields of the group, allowWrite: false). A column persons may decide themselves is noted in the settings of the table.",
+        remediation: "Let the system decide these values : the server writes them into every new row (serverWrites in the settings of the table), or a custom API which works them out writes the rows, and the APIs which write the table are taken from the groups of persons. Read-only columns of a group (allowWrite: false) are for columns a row can go without. A column persons may decide themselves is noted in the settings of the table.",
         actions,
         key: reached.key("ROW_WRITE_TRUSTED_COLUMN"),
         docs: Some(DOCS_GROUPS),

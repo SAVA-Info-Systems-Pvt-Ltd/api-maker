@@ -5,14 +5,15 @@
 #   supabase.sh settings [file]   start Auth again, with the variables of a file over the ones it has (none : as it was)
 #   supabase.sh down              stop it, and remove its containers and its volumes
 # AM_COMPAT_DIR : where the copies of the project live (default : a folder of the temporary files). SUPABASE_CLI : the command line
-# (default : npx supabase@<the version of versions.json>).
+# (default : npx supabase@<the version of versions.json>). AM_COMPAT_PORTS : the engine it is compared with stands elsewhere (place.mjs).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-dir="${AM_COMPAT_DIR:-${TMPDIR:-/tmp}/am-supabase-compat}"
+ports="${AM_COMPAT_PORTS:-21}"
+dir="${AM_COMPAT_DIR:-${TMPDIR:-/tmp}/am-supabase-compat$([ "$ports" = 21 ] || echo "-$ports")}"
 at="$dir/supabase"
 export SUPABASE_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1
 # The provider of sign-ins of the stories (kit/provider.mjs), as a container calls this machine.
-export AM_COMPAT_PROVIDER=http://host.docker.internal:21600 AM_COMPAT_REALM=http://host.docker.internal:21600/realms/one
+export AM_COMPAT_PROVIDER="http://host.docker.internal:${ports}600" AM_COMPAT_REALM="http://host.docker.internal:${ports}600/realms/one"
 versions="${AM_COMPAT_VERSIONS:-$here/versions.json}"
 read -r -a cli <<<"${SUPABASE_CLI:-npx --yes supabase@$(node -p "require('$versions').cli")}"
 # Starts Auth again with the variables of files : the last one which names a variable counts.

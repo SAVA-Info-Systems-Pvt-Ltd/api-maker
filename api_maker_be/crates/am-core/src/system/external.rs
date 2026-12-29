@@ -13,6 +13,11 @@
 //! The requests leave from where the code runs ([`There`]) : a sandbox reaches other machines than the backend
 //! does, `host.docker.internal` among them. Such a place sends a request and hands its answer over as it came
 //! (`http`) ; everything else of a call is done here, the same way wherever the request leaves from.
+//!
+//! An address somebody typed (the webhook of a customer, a domain) must not reach the machines next to this one. With
+//! `onlyPublicAddresses` the backend sends the request itself ([`Here`]) : it looks the name up once, refuses it when one of
+//! its addresses is not on the internet, and connects to the address it looked at. Code can not do that as surely : the name
+//! would be looked up once more by the call.
 
 mod asked;
 mod oauth;
@@ -150,6 +155,9 @@ fn process<'a>(around: &'a Around<'a>, root: &'a Root, path: Vec<Step>) -> BoxFu
     })
 }
 
+/// The option of a call whose address has to be on the internet.
+const ONLY_PUBLIC: &str = "onlyPublicAddresses";
+
 /// This server as the place a request of `callExternalApi` leaves from, for a caller outside the code of an account :
 /// the request is sent by the backend itself, no runner is needed.
 #[derive(Debug, Clone, Copy, Default)]
@@ -198,10 +206,20 @@ impl There for Here {
             let in_memory = usize::try_from(most.min(asked::MOST_ANSWER)).unwrap_or(usize::MAX);
             let asked = crate::fetch::Asked { method, url: text("url"), headers, body };
             let said = |error: crate::fetch::Error| Wrong::said(&error.to_string());
+            let only_public = request.get_bool(ONLY_PUBLIC).unwrap_or(false);
             // The body of an answer which went well goes into the file the call downloads, as it arrives.
             let (answered, saved) = match request.get_str("saveTo") {
+                Ok(file) if only_public => {
+                    let file = Path::new(file);
+                    crate::fetch::once_into_from_the_internet(asked, timeout, in_memory, file, most)
+                        .await
+                        .map_err(said)?
+                }
                 Ok(file) => {
                     crate::fetch::once_into(asked, timeout, in_memory, Path::new(file), most).await.map_err(said)?
+                }
+                Err(_) if only_public => {
+                    (crate::fetch::once_on_the_internet(asked, timeout, in_memory).await.map_err(said)?, None)
                 }
                 Err(_) => (crate::fetch::once(asked, timeout, in_memory).await.map_err(said)?, None),
             };
@@ -468,7 +486,13 @@ async fn tried(around: &Around<'_>, sent: &mut Sent, wishes: &Wishes, saving: Op
         if let Some(saving) = saving {
             frame.insert("saveTo", saving.written.to_string_lossy().into_owned());
         }
-        let answered = match around.there.ask("http", Bson::Document(frame)).await {
+        let answered = if wishes.only_public {
+            frame.insert(ONLY_PUBLIC, true);
+            Here.ask("http", Bson::Document(frame)).await
+        } else {
+            around.there.ask("http", Bson::Document(frame)).await
+        };
+        let answered = match answered {
             Ok(answered) => answered,
             Err(wrong) => {
                 let thrown = thrown_of(wrong);

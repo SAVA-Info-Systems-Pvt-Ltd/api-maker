@@ -1404,6 +1404,7 @@ class SystemFull:
         throw_on_error: bool | None = None,
         allow_failure: bool | None = None,
         max_response_size: int | None = None,
+        only_public_addresses: bool | None = None,
         other: Mapping[str, Any] | None = None,
     ) -> ApiResponse[ExternalApiResponse]:
         """`call_external_api`, with its whole answer : `success`, `status_code`, `data`, `errors`… The errors of
@@ -1763,6 +1764,7 @@ class System:
         throw_on_error: bool | None = None,
         allow_failure: bool | None = None,
         max_response_size: int | None = None,
+        only_public_addresses: bool | None = None,
         other: Mapping[str, Any] | None = None,
     ) -> ExternalApiResponse:
         """Calls an HTTP API from the server : `{ url, method, headers, query_params, body, timeout }`. Returns its

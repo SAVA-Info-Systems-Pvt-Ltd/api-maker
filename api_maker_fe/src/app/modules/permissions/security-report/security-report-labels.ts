@@ -424,6 +424,7 @@ export function securityActionIcon(kind: ESecurityActionKind): string {
     case ESecurityActionKind.APPLY_CODE_FIX: return 'fas fa-magic';
     case ESecurityActionKind.SET_ROW_ACCESS: return 'fas fa-user-lock';
     case ESecurityActionKind.MARK_WRITABLE_COLUMNS: return 'fas fa-pen';
+    case ESecurityActionKind.SET_SERVER_WRITES: return 'fas fa-server';
     case ESecurityActionKind.SET_COLUMN_RULES: return 'fas fa-columns';
     case ESecurityActionKind.SET_DATABASE_PURPOSE: return 'fas fa-database';
     case ESecurityActionKind.SET_PUBLIC_ACCESS: return 'fas fa-globe';

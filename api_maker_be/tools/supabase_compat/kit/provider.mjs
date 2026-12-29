@@ -1,12 +1,13 @@
 // A provider of sign-ins of the stories' own : it plays GitHub, Keycloak, X and every other one Auth knows, on the port 21600 of this
-// machine. The settings of the project send Auth there (`url = "env(AM_COMPAT_PROVIDER)"`). A story says what it answers, flow by
+// machine (place.mjs). The settings of the project send Auth there (`url = "env(AM_COMPAT_PROVIDER)"`). A story says what it answers, flow by
 // flow ; what it was asked is kept, so that this is compared too. The name it was asked by tells the side : Supabase's containers
 // call this machine host.docker.internal.
 import { createHmac, createPrivateKey, createPublicKey, sign } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { port } from '../place.mjs'
 
-const PORT = 21600
+const PORT = port(600)
 /** What each side calls this server. */
 export const addressOf = (side) => `http://${side.name === 'supabase' ? 'host.docker.internal' : '127.0.0.1'}:${PORT}`
 

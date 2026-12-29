@@ -156,3 +156,62 @@ fn the_check_is_found_where_it_runs() {
     );
     assert_eq!((said(&late).as_str(), late.holds()), ("line 4, signature, after the database (line 3)", false));
 }
+
+/// Callers with a key of their own : the row is found by the key, and nobody goes on without one, whichever way the code says
+/// it (`if (!user) throw`, `users.length < 1`). A code which goes on without a row,
+/// or refuses the ones who have one, is told apart. `None` : a missing key finds a row which has none, so it proves nothing.
+#[test]
+fn whoever_has_no_row_is_refused() {
+    let codes = [
+        (
+            Family::JavaScript,
+            "not",
+            "async function main(g) { const key = hash(g.req.headers['x-api-key']); const [user] = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'users', find: { mail_link: key } }); if (!user) throw new Error('Wrong key.'); }",
+            Some(true),
+        ),
+        (
+            Family::JavaScript,
+            "length < 1",
+            "async function main(g) { const key = hash(g.req.headers['x-api-key']); const users = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'users', find: { mail_link: key } }); if (users.length < 1) throw new Error('Wrong key.'); }",
+            Some(true),
+        ),
+        (
+            Family::JavaScript,
+            "length > 0 else",
+            "async function main(g) { const key = hash(g.req.headers['x-api-key']); const users = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'users', find: { mail_link: key } }); if (users.length > 0) { return go(g, users[0]); } else { throw new Error('Wrong key.'); } }",
+            Some(true),
+        ),
+        (
+            Family::JavaScript,
+            "inside",
+            "async function main(g) { const key = hash(g.req.headers['x-api-key']); const users = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'users', find: { mail_link: key } }); if (users.length >= 1) { return go(g, users[0]); } return null; }",
+            Some(true),
+        ),
+        (
+            Family::JavaScript,
+            "nobody refuses",
+            "async function main(g) { const key = hash(g.req.headers['x-api-key']); const users = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'users', find: { mail_link: key } }); if (users.length > 0) console.log('hello'); return g.sys.db.getAll({ instance: 'sql', database: 'shop', collection: 'orders' }); }",
+            Some(false),
+        ),
+        (
+            Family::JavaScript,
+            "the wrong way round",
+            "async function main(g) { const key = hash(g.req.headers['x-api-key']); const users = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'users', find: { mail_link: key } }); if (users.length > 0) throw new Error('Taken.'); return g.sys.db.getAll({ instance: 'sql', database: 'shop', collection: 'orders' }); }",
+            Some(false),
+        ),
+    ];
+    let context = Context {
+        tables: vec![Table { table: "users".to_owned(), credentials: vec!["mail_link".to_owned()], primary_key: None }],
+        ..Context::default()
+    };
+    let library = Library::of(Vec::new());
+    for (family, name, code, refuses) in codes {
+        let unit = Unit { name, code, family, role: Role::CustomApi, public: true, tests_only: false, checked: false };
+        let key = Follow::new(&library, &context).scan(&unit).caller_check.stored_key;
+        assert_eq!(key.as_ref().map(|key| key.refuses), refuses, "{family:?}, {name}");
+        assert!(
+            key.is_none_or(|key| key.column == "mail_link" && key.table.as_deref() == Some("users")),
+            "{family:?}, {name}"
+        );
+    }
+}

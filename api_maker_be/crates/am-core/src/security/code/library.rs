@@ -45,6 +45,8 @@ pub struct Class<'c> {
     pub source: Source<'c>,
     /// What it declares.
     pub methods: Vec<Method>,
+    /// Where its methods stand in them, by their names ([`norm`]).
+    by_name: HashMap<String, Vec<usize>>,
     /// Its names which are given a text and nothing else, by their names ([`norm`]).
     pub constants: HashMap<String, String>,
     /// The types it declares, each with the types it is made from (`extends`), as written.
@@ -234,7 +236,7 @@ impl<'c> Library<'c> {
         let value = source.skip_casts(value);
         let chain = source.chain_at(value.start)?;
         let of_name = |name: &str| self.stands_for(name, names);
-        match chain.tail {
+        match chain.tail.clone() {
             Tail::Call { written, args, .. } if chain.written.is_empty() => match of_name(&written)? {
                 stands @ Stands::Type(..) => Some((stands, args)),
                 // `import Rows from 'cloud/Rows'` : what the module is about.
@@ -384,13 +386,11 @@ impl<'c> Library<'c> {
     /// The method of a type of a class (or the function of its file) which has a name : of the overloads, the one which
     /// takes as many values.
     fn method_named(&self, class: usize, holder: Option<&str>, name: &str, values: usize) -> Option<usize> {
-        self.classes[class]
-            .methods
-            .iter()
-            .enumerate()
-            .filter(|(_, method)| method.holder.as_deref() == holder && norm(&method.name) == name)
-            .min_by_key(|(_, method)| method.parameters.len().abs_diff(values))
-            .map(|(index, _)| index)
+        let class = &self.classes[class];
+        let named = class.by_name.get(name)?.iter().copied();
+        named
+            .filter(|at| class.methods[*at].holder.as_deref() == holder)
+            .min_by_key(|at| class.methods[*at].parameters.len().abs_diff(values))
     }
 
     /// The constructor of a type of a class, when it declares one.
@@ -414,6 +414,32 @@ impl<'c> Library<'c> {
             _ => norm(name),
         };
         self.classes[class].constants.get(&wanted).map(String::as_str)
+    }
+
+    /// The texts of a key of an object of a class which says where a table is ([`Source::place_of_a_table`]) : `orders` for the
+    /// `collection` of `Tables.orders`, with `class Tables { orders = { instance: 'sql', database: 'shop', collection: 'orders' } }`.
+    /// None when there is no such object, or no such key.
+    #[must_use]
+    pub fn texts_of_a_place(&self, names: &Names, holder: &str, name: &str, key: &str) -> Option<Vec<String>> {
+        let class = match names.stands.get(holder)? {
+            Stands::Class(class) | Stands::Type(class, _) | Stands::Part(class, _) => *class,
+            Stands::Own => return None,
+        };
+        let (of, own) = (&self.classes[class], self.names_of_class(class));
+        let place = of.source.place_of_a_table(&norm(name), &(0..0))?;
+        let entries = of.source.entries(place)?;
+        let value = entries.into_iter().find(|entry| entry.key.as_deref() == Some(key))?.value;
+        let tokens = &of.source.tokens;
+        let texts = value.filter_map(|at| {
+            let token = &tokens[at];
+            if token.is_literal() {
+                return Some(token.value.clone());
+            }
+            let before = at.checked_sub(2).map(|before| tokens[before].text.as_str());
+            let of_a_class = before.and_then(|holder| self.constant(own, Some(holder), &token.text));
+            of_a_class.or_else(|| of.constants.get(&norm(&token.text)).map(String::as_str)).map(str::to_owned)
+        });
+        Some(texts.collect())
     }
 
     /// The utility classes a piece of code speaks of, whatever it does with them : by their names, their types, their
@@ -478,14 +504,20 @@ impl<'c> Class<'c> {
     }
 
     fn of(class: ClassCode<'c>) -> Self {
-        let source = Source::read(class.code, class.family);
-        let methods = source.methods();
+        // (Its methods are read one by one, so only their blocks can mix their names up.)
+        let source = Source::read_blocks_apart(class.code, class.family);
+        let methods = source.methods().to_vec();
+        let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+        for (at, method) in methods.iter().enumerate() {
+            by_name.entry(norm(&method.name)).or_default().push(at);
+        }
         Self {
             name: class.name,
             path: class.path,
             types: types_of(&source, &methods),
-            constants: source.constants(),
+            constants: source.constants_outside(&methods.iter().map(|method| method.body.clone()).collect::<Vec<_>>()),
             methods,
+            by_name,
             source,
         }
     }

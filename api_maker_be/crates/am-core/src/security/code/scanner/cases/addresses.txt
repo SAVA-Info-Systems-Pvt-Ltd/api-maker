@@ -1,0 +1,50 @@
+Where an address stands which a code calls : `<table>.<column>, <code>`, `nothing` where no table leads anywhere. Two tables may have
+a column of one name, and persons write only one of them : a table which got lost on the way is a finding with a wrong reason.
+
+hooks.url | const [hook] = await Hooks.find(g, { isOpen: true }); return Sender.send(g, hook);
+hooks.url | const [hook] = await Hooks.find(g, { isOpen: true }); return Sender.post(g, hook.url, {});
+hooks.url | const [hook] = await Hooks.find(g, { isOpen: true }); return Sender.postAll(g, { url: hook.url, body: {} });
+hooks.url | for (const hook of await Hooks.find(g, { isOpen: true })) await Sender.send(g, hook);
+hooks.url | const hooks = await Hooks.find(g, { isOpen: true }); await Promise.all(hooks.map((hook) => Sender.send(g, hook)));
+hooks.url | const hooks = (await Hooks.find(g, { isOpen: true })).filter((one) => one.isOn); for (const hook of hooks) await Sender.post(g, hook.url, {});
+hooks.url | const [hook] = await Hooks.find(g, { isOpen: true }); const { url } = hook; return Sender.post(g, url, {});
+hooks.url | const [hook] = await Hooks.find(g, { isOpen: true }); return Sender.send(g, { ...hook, at: new Date() });
+hooks.domain | const [hook] = await Hooks.find(g, { isOpen: true }); return Sender.post(g, `https://${hook.domain}/events`, {});
+hooks.url | const [hook] = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'hooks', find: { isOpen: true } }); return Sender.send(g, hook);
+hooks.url | const [hook] = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'hooks', find: { isOpen: true } }); return fetch(hook.url);
+
+The row is chosen by the caller, or their own.
+hooks.url | const hook = await Hooks.get(g, g.req.body.id); return Sender.send(g, hook);
+hooks.url | const hook = await Hooks.get(g, g.req.body.id); return Sender.post(g, hook.url, {});
+hooks.url | const hook = await Hooks.get(g, g.req.body.id); return Sender.postAll(g, { url: hook.url, body: {} });
+hooks.url | const [hook] = await Hooks.find(g, { userId: Access.id(g) }); return Sender.send(g, hook);
+hooks.url | const [hook] = await Hooks.find(g, { userId: Access.id(g) }); return Sender.post(g, hook.url, {});
+hooks.url | const hook = await Hooks.get(g, g.req.body.id); Access.assertOwner(g, hook); return Sender.send(g, hook);
+hooks.url | const hook = await Hooks.get(g, g.req.body.id); Access.assertOwner(g, hook); return Sender.post(g, hook.url, {});
+
+A method hands the row to a function.
+buckets.endpoint | for (const one of await Buckets.find(g, { isOpen: true })) await Buckets.withLock(g, one._id, async (bucket) => { await Sender.call(g, bucket); });
+buckets.endpoint | return Buckets.withLock(g, g.req.body.id, async (bucket) => Sender.call(g, bucket));
+buckets.endpoint | return Buckets.withLock(g, g.req.body.id, async (bucket) => { const { endpoint } = bucket; return Sender.post(g, endpoint, {}); });
+buckets.endpoint | return Buckets.withLock(g, g.req.body.id, async (bucket) => OwnKey.use(g, bucket, async (to) => Sender.call(g, to)));
+buckets.endpoint | for (const one of await Buckets.find(g, { isOpen: true })) await Buckets.withLock(g, one._id, async (bucket) => { await OwnKey.use(g, bucket, async (to) => { await Sender.call(g, to); }); });
+buckets.endpoint | const [bucket] = await Buckets.find(g, { isOpen: true }); return OwnKey.use(g, bucket, async (to) => Sender.call(g, to));
+buckets.endpoint | return Buckets.withLock(g, g.req.body.id, function (bucket) { return Sender.call(g, bucket); });
+buckets.endpoint | return Buckets.locked(g, g.req.body.id, async (bucket) => Sender.call(g, bucket));
+hooks.url | await Hooks.each(g, async (hook) => { await Sender.send(g, hook); });
+hooks.url | await Hooks.each(g, async (hook) => { await Sender.post(g, hook.url, {}); });
+hooks.url | await Hooks.each(g, async ({ url }) => { await Sender.post(g, url, {}); });
+hooks.url | await Hooks.eachOf(g, { userId: Access.id(g) }, async (hook) => { await Sender.send(g, hook); });
+hooks.url | await Hooks.eachOf(g, { shopId: g.req.body.shopId }, async (hook) => { await Sender.send(g, hook); });
+
+Two of them at once : each has its own.
+hooks.url | const [hook, bucket] = await Promise.all([Hooks.get(g, g.req.body.id), Buckets.get(g, g.req.body.bucket)]); g.logger.log(bucket.name); return Sender.send(g, hook);
+buckets.endpoint | const [hook, bucket] = await Promise.all([Hooks.get(g, g.req.body.id), Buckets.get(g, g.req.body.bucket)]); g.logger.log(hook.name); return Sender.call(g, bucket);
+hooks.url | const [hook] = await Hooks.find(g, { isOpen: true }); const [bucket] = await Buckets.find(g, { isOpen: true }); return Sender.call(g, { endpoint: hook.url, region: bucket.region });
+
+No table leads anywhere.
+nothing | const [hook] = await Hooks.find(g, { isOpen: true }); return Sender.safe(g, hook);
+nothing | const [hook] = await Hooks.find(g, { isOpen: true }); return Sender.note(g, hook);
+nothing | const [hook] = await Hooks.find(g, { isOpen: true }); return Sender.post(g, 'https://api.partner.com/events', { url: hook.url });
+nothing | return Buckets.withLock(g, g.req.body.id, async (bucket) => Sender.safe(g, bucket));
+nothing | return Buckets.withLock(g, g.req.body.id, async (bucket) => { g.logger.log(bucket.endpoint); });

@@ -51,6 +51,7 @@ const FREEZABLE_FLAGS = ['allInstances', 'allDatabases', 'allCollections', 'allI
 const SETTINGS_ACTIONS = [
     ESecurityActionKind.SET_ROW_ACCESS,
     ESecurityActionKind.MARK_WRITABLE_COLUMNS,
+    ESecurityActionKind.SET_SERVER_WRITES,
     ESecurityActionKind.SET_PUBLIC_ACCESS,
 ];
 
@@ -287,6 +288,7 @@ export class SecurityFixDialogC {
             providerNames: [...(action.params?.providerNames || [])],
             grantValues: [...(action.params?.grantValues || [])],
             ...(action.params?.columns ? { columns: [...action.params.columns] } : {}),
+            ...(action.kind === ESecurityActionKind.SET_SERVER_WRITES ? { values: { ...(action.choices?.values || {}), ...(action.params?.values || {}) } } : {}),
         };
         this.columnOptions = (action.params?.columns || []).map(c => ({
             label: c,
@@ -395,6 +397,19 @@ export class SecurityFixDialogC {
         return this.checkOptions.map(o => `${o.label} : ${o.hint}`).join('\n\n');
     }
 
+    /** The callers of the public API have a key each, which stands in a table. */
+    get hasStoredKeys(): boolean {
+        return this.params.check === 'STORED_KEY';
+    }
+
+    /** The values which were typed for the columns the server writes : an empty one leaves its column to the persons. */
+    get writtenValues(): { [column: string]: string } {
+        const typed = Object.entries(this.params.values || {}).map(([column, value]) => [column, String(value ?? '').trim()]);
+        const values: { [column: string]: string } = {};
+        typed.filter(([, value]) => value !== '').forEach(([column, value]) => values[column] = value);
+        return values;
+    }
+
     get isSkip(): boolean {
         return this.action?.kind === ESecurityActionKind.SKIP;
     }
@@ -448,10 +463,14 @@ export class SecurityFixDialogC {
         }
         case ESecurityActionKind.MARK_WRITABLE_COLUMNS:
             return (this.params.columns || []).length ? '' : 'Choose : Columns';
+        case ESecurityActionKind.SET_SERVER_WRITES:
+            return Object.keys(this.writtenValues).length ? '' : 'Fill in : the value of one column at least';
         case ESecurityActionKind.SET_PUBLIC_ACCESS: {
             const missing = [
                 ...(this.params.check ? [] : ['How it knows its callers']),
                 ...((this.params.reason || '').trim() ? [] : ['Who calls it']),
+                ...(this.hasStoredKeys && !(this.params.table || '').trim() ? ['Table'] : []),
+                ...(this.hasStoredKeys && !(this.params.column || '').trim() ? ['Column'] : []),
             ];
             return missing.length ? `Fill in : ${missing.join(', ')}` : '';
         }
@@ -697,6 +716,11 @@ export class SecurityFixDialogC {
      * always the code of the report : what the person changes on its right side is sent when it is applied. */
     private requestParams(forPreview: boolean): ISecurityActionParams {
         const params: ISecurityActionParams = { ...this.params };
+        if (this.action?.kind === ESecurityActionKind.SET_SERVER_WRITES) params.values = this.writtenValues;
+        if (this.action?.kind === ESecurityActionKind.SET_PUBLIC_ACCESS && !this.hasStoredKeys) {
+            delete params.table;
+            delete params.column;
+        }
         if (this.isRowScope) {
             params.hookCode = this.codeEdited && this.monacoEditor ? this.monacoEditor.getValue() : undefined;
             if (params.level === ESecurityHookLevel.DATABASE && !this.codeEdited) params.hookCode = undefined;
@@ -727,6 +751,7 @@ export class SecurityFixDialogC {
             return this.previewReady();
         case ESecurityActionKind.SET_ROW_ACCESS:
         case ESecurityActionKind.MARK_WRITABLE_COLUMNS:
+        case ESecurityActionKind.SET_SERVER_WRITES:
         case ESecurityActionKind.SET_PUBLIC_ACCESS:
             return !this.footTodo && this.previewReady();
         case ESecurityActionKind.MOVE_SECRET:

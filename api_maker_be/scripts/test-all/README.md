@@ -47,6 +47,10 @@ Each stage starts what it needs : the scratch services, the build of the tree as
 `all` runs `cargo supabase lint other sheets live down`, on a machine with little else to do : under load, tests with timeouts fail
 which pass alone. Stages run one after the other, in the order given.
 
+`supabase` runs at the same time as the one of another checkout : `AM_COMPAT_PORTS` (`env.sh`, 22 here) is the first two
+digits of its ports, and its containers and images are named after it. The other stages with Docker or a server share their
+ports : one checkout at a time.
+
 ### What `live` runs
 
 | Step | What it proves |

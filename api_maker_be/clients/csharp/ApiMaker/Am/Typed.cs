@@ -1323,6 +1323,14 @@ public sealed class CallExternalApi : Params
     /// <summary>The most bytes of the answer : 64 MB when it is not given, 2 GB for a <c>download</c>.</summary>
     public long? MaxResponseSize { get; set; }
 
+    /// <summary>
+    /// <para>The address has to be on the internet : for one somebody typed (a webhook, a domain). The server looks
+    /// it up once and refuses it when it leads to the machine itself, to a private network or to the metadata of a
+    /// cloud, and so does each redirect which is followed. The error says no more than that.</para>
+    /// <para>Default : false</para>
+    /// </summary>
+    public bool? OnlyPublicAddresses { get; set; }
+
     /// <inheritdoc/>
     protected internal override void Write(JsonObject json)
     {
@@ -1346,6 +1354,7 @@ public sealed class CallExternalApi : Params
         Put(json, "throwOnError", ThrowOnError);
         Put(json, "allowFailure", AllowFailure);
         Put(json, "maxResponseSize", MaxResponseSize);
+        Put(json, "onlyPublicAddresses", OnlyPublicAddresses);
     }
 }
 

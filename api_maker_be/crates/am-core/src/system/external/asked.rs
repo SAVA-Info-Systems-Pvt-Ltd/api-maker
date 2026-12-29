@@ -99,6 +99,8 @@ pub(super) struct Wishes {
     pub(super) may_fail: bool,
     /// The most bytes of the answer.
     pub(super) most: u64,
+    /// The address, and each one a redirect leads to, has to be on the internet (`onlyPublicAddresses`) : somebody typed it.
+    pub(super) only_public: bool,
 }
 
 impl Wishes {
@@ -210,6 +212,7 @@ impl Wishes {
         };
         let throws = flag("throwOnError");
         let may_fail = flag("allowFailure");
+        let only_public = flag("onlyPublicAddresses");
 
         let most = match given("maxResponseSize") {
             None => {
@@ -229,7 +232,7 @@ impl Wishes {
         };
 
         if wrong.is_empty() {
-            Ok(Self { reads, download, redirects, retry, throws, may_fail, most })
+            Ok(Self { reads, download, redirects, retry, throws, may_fail, most, only_public })
         } else {
             Err(Thrown::validation(wrong))
         }
@@ -355,6 +358,7 @@ mod tests {
                 throws: false,
                 may_fail: false,
                 most: MOST_ANSWER,
+                only_public: false,
             }
         );
         // What is `null` is not given.
@@ -366,12 +370,12 @@ mod tests {
     fn what_a_call_asks_for_is_read() {
         let wishes = Wishes::of(&doc! {
             "responseType": "buffer", "followRedirects": 3, "retry": 2, "throwOnError": true, "allowFailure": true,
-            "maxResponseSize": 1024,
+            "maxResponseSize": 1024, "onlyPublicAddresses": true,
         })
         .expect("wishes");
         assert_eq!(
-            (wishes.reads, wishes.redirects, wishes.throws, wishes.may_fail, wishes.most),
-            (Reads::Buffer, 3, true, true, 1024)
+            (wishes.reads, wishes.redirects, wishes.throws, wishes.may_fail, wishes.most, wishes.only_public),
+            (Reads::Buffer, 3, true, true, 1024, true)
         );
         assert_eq!(
             wishes.retry,

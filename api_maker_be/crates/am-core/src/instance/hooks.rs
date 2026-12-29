@@ -13,7 +13,7 @@ use am_value::js::value::{id_text, is_truthy};
 use bson::{Bson, Document, doc};
 use parking_lot::RwLock;
 
-use super::{Api, Failure, row_owner};
+use super::{Api, Failure, row_owner, server_writes, spelling};
 use crate::app::App;
 use crate::code::{self, CodeToRun};
 use crate::consts::ApiCategory;
@@ -37,6 +37,10 @@ pub struct Hooks {
     /// The condition the rows of the person meet who sends the request, once it was limited to them by that : no answer holds a
     /// row which does not, whatever the request wrote.
     pub(crate) own_rows: Option<Arc<Document>>,
+    /// The columns its server writes, when its settings name some : done before the hooks too ([`server_writes`]).
+    pub(crate) server_writes: Option<Arc<server_writes::Declared>>,
+    /// The columns those two name, where a caller can call them by more than their names ([`spelling`]).
+    pub(crate) spelling: Option<Arc<spelling::Spelling>>,
 }
 
 impl Hooks {
@@ -190,6 +194,14 @@ pub(crate) async fn before(
     am: &mut Common,
     mut query: Query<'_>,
 ) -> Api<Option<Bson>> {
+    if let Some(spelling) = spelling::of_a_caller(am).filter(|_| run_for(am)) {
+        spelling.on(request, &am.api.id)?;
+    }
+    if let Some(writes) = writes_of(am)
+        && let Ok(writes) = &*writes
+    {
+        writes.on(request, &am.api.id, &query)?;
+    }
     let Some(scope) = scope_of(app, am).await? else { return run_before(app, request, am, query).await };
     am.hooks.own_rows = Some(Arc::new(scope.condition().clone()));
     let api = am.api.id.clone();
@@ -204,6 +216,14 @@ pub(crate) async fn before(
         note_query(am, &query);
     }
     Ok(answer)
+}
+
+/// The columns the server of the table writes, for a request whose hooks run too.
+fn writes_of(am: &Common) -> Option<Arc<server_writes::Declared>> {
+    if am.hooks.server_writes.is_none() || !run_for(am) {
+        return None;
+    }
+    server_writes::for_a_caller(am)
 }
 
 /// What the settings of the table limit the request to, for a request whose hooks run too. Nothing is looked for where the
@@ -362,6 +382,14 @@ pub(super) async fn before_on_body(
     am: &mut Common,
     body: &mut Document,
 ) -> Api<Option<Bson>> {
+    if let Some(spelling) = spelling::of_a_caller(am).filter(|_| run_for(am)) {
+        spelling.on_body(&am.api.id, body)?;
+    }
+    if let Some(writes) = writes_of(am)
+        && let Ok(writes) = &*writes
+    {
+        writes.on_body(&am.api.id, body)?;
+    }
     let scope = scope_of(app, am).await?;
     if let Some(scope) = &scope {
         am.hooks.own_rows = Some(Arc::new(scope.condition().clone()));

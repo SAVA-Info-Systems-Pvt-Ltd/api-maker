@@ -606,6 +606,7 @@ mod tests {
             puncts(&lex("g?.req.body ?? [] ? 1 : 2;", Family::JavaScript).tokens),
             ["?.", ".", "??", "[", "]", "?", ":", ";"]
         );
+        assert_eq!(puncts(&lex("let a: { b?: string };", Family::JavaScript).tokens), [":", "{", "?", ":", "}", ";"]);
         // A line ends a statement outside round and square brackets.
         let lines = lex("a = f(\n1,\n2)\nb = [\n3]\nc = 4", Family::JavaScript);
         assert_eq!(lines.tokens.iter().filter(|token| token.kind == Kind::Newline).count(), 2);

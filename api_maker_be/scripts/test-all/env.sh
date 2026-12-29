@@ -48,7 +48,11 @@ export AM_TEST_SANDBOX_CORE="$SANDBOX_CORE" AM_SANDBOX_CORE="$SANDBOX_CORE"
 export AM_TEST_NATIVE_CORE="$TARGET/fast" AM_NATIVE_CORE="$TARGET/fast"
 export AM_TOOLS_PROGRAM="$TARGET/debug/am_tools"
 
+# The first two digits of the ports of the comparison with Supabase (tools/supabase_compat/place.mjs) : its containers, and the
+# images below, are named after them. Another checkout which runs it at the same time has other ones.
+export AM_COMPAT_PORTS="${AM_COMPAT_PORTS:-22}"
+
 # The images of the sandboxes of a run : a scratch server removes the images it does not know of the name it has.
-export am__sandbox__imageName__sandboxNode=am/sandbox-test-all-node
+export am__sandbox__imageName__sandboxNode="am/sandbox-test-all$([ "$AM_COMPAT_PORTS" = 21 ] || echo "-$AM_COMPAT_PORTS")-node"
 
 mkdir -p "$LOGS" "$TOOLS"

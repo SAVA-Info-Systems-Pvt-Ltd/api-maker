@@ -231,7 +231,7 @@ impl<'a> Fixes<'a> {
             "DELETE_GROUP" => self.delete_group(&params),
             "SET_COLUMN_RULES" => self.column_rules(target, &params),
             "MOVE_SECRET" => self.move_secret(&params),
-            kind @ ("SET_ROW_ACCESS" | "MARK_WRITABLE_COLUMNS" | "SET_DATABASE_PURPOSE") => {
+            kind @ ("SET_ROW_ACCESS" | "MARK_WRITABLE_COLUMNS" | "SET_SERVER_WRITES" | "SET_DATABASE_PURPOSE") => {
                 self.settings(kind, target, &params)
             }
             "SET_PUBLIC_ACCESS" => self.public_access(&params),
@@ -661,8 +661,8 @@ impl<'a> Fixes<'a> {
         Self::settings_files(place, &collection, (existing, &name), &code, Some(encrypted)).done()
     }
 
-    /// `SET_ROW_ACCESS`, `MARK_WRITABLE_COLUMNS`, `SET_DATABASE_PURPOSE` : what the settings of the table (or of its
-    /// database) say, written into the ones which are there, else into new ones.
+    /// `SET_ROW_ACCESS`, `MARK_WRITABLE_COLUMNS`, `SET_SERVER_WRITES`, `SET_DATABASE_PURPOSE` : what the settings of the table
+    /// (or of its database) say, written into the ones which are there, else into new ones.
     fn settings(&self, kind: &str, target: &Document, params: &Document) -> Option<Document> {
         let text = |name: &str| target.get_str(name).ok().filter(|text| !text.is_empty());
         let place = (text("instanceName")?, text("databaseName")?);
@@ -670,6 +670,16 @@ impl<'a> Fixes<'a> {
         let (existing, name) = self.settings_at(place, of);
         let changes = match fix_templates::settings_of_action(kind, params, existing.map(|existing| &existing.given)) {
             Ok(changes) => changes,
+            // Which value a new row has, only somebody who knows the table can say.
+            Err(_) if kind == "SET_SERVER_WRITES" => {
+                let columns = texts_of(params, "columns");
+                let said: Vec<String> = columns.iter().map(|column| format!("{column}: <value>")).collect();
+                return only_note(format!(
+                    "Write into the settings of the table (`{}`), each column with the value of a new row : `serverWrites: {{ {} }}`. `'NOW'` is the time of the save. The dialog of this fix asks for the values.",
+                    git_path(SyncType::InstanceApiSettings, &name, crate::git::kinds::CONFIG_TS),
+                    said.join(", ")
+                ));
+            }
             Err(asked) => {
                 return only_note(format!("{asked} The dialog of this fix asks for it, then writes the settings."));
             }
@@ -836,11 +846,9 @@ impl<'a> Fixes<'a> {
         let replacement = params.get_str("replacement").unwrap_or_default();
         let after = place::replaced(&unit.code, start, end, replacement)?;
         let family = Family::of_language(Some(unit.language.as_str()))?;
-        let what = format!(
-            "the code of {} \"{}\"",
-            super::code_kind_label(target.get_str("codeKind").unwrap_or(&unit.kind)),
-            unit.name
-        );
+        // (The change may be one of a utility class which the code of the finding calls.)
+        let kind = target.get_str("codeKind").ok().filter(|_| text_of(target, "codeDocId") == unit.doc_id);
+        let what = format!("the code of {} \"{}\"", super::code_kind_label(kind.unwrap_or(&unit.kind)), unit.name);
         let mut changes = Changes::default();
         changes.edit(unit.git_path.as_deref(), &what, family.language().1, &unit.code, &after);
         changes.done()

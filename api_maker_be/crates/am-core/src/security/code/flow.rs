@@ -100,7 +100,7 @@ pub(super) fn holds(
         }
         let is_called = matches!(&chain.tail, Tail::Call { .. }) && chain.written.is_empty();
         !is_called
-            && names.contains(&norm(&source.tokens[start].text))
+            && source.is_one_of(&source.tokens, start, names)
             && !names_a_key(source, start)
             && goes_out(source, range, start, start + 1, is_left_out)
     });

@@ -999,11 +999,13 @@ async fn security_skips(app: &Arc<App>, user: &Document, fs: &MemFs) -> Result<(
                 .get_array("findings")
                 .map(|findings| findings.iter().filter_map(Bson::as_document).cloned().collect())
                 .unwrap_or_default();
+            let accepted = crate::security::known::accepted(&findings, &skipped);
             let findings: Vec<Document> = findings
                 .into_iter()
                 .map(|mut finding| {
                     let key = finding.get("key").map(to_text).unwrap_or_default();
-                    if let Some(Bson::Document(skip)) = skipped.get(&key) {
+                    // (One which is fixed stays so : the scan did not find it any more.)
+                    if let Some(skip) = accepted.get(&key) {
                         finding.insert("status", "SKIPPED");
                         finding.insert("statusAt", skip.get("at").cloned().unwrap_or(Bson::Undefined));
                         finding.insert("statusBy", skip.get("by").cloned().unwrap_or(Bson::Undefined));

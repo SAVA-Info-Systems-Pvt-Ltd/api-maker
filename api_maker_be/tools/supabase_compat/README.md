@@ -50,6 +50,10 @@ node tools/supabase_compat/run.mjs --show
 Both sides have a project of their own on ports of their own (`21400` to `21411`, `21500` to `21511`), databases included. A
 Supabase or an API Maker which runs on this machine is left alone.
 
+Two checkouts are compared at the same time when each engine has a place of its own : `AM_COMPAT_PORTS=23` moves it to `23500` to `23511`,
+with the provider of sign-ins at `23600`, and ends the names of its containers and its folder with `-23` (`place.mjs`). Give it to every
+command of a run. `scripts/test-all/env.sh` sets it for `run.sh supabase`. The real Supabase stays at `21400` : it is there once.
+
 ## Supabase's own tests
 
 `node clients.mjs get` fetches `supabase-js` and the tests of Realtime at the versions of `versions.json`, `node clients.mjs` runs
@@ -65,6 +69,7 @@ them against API Maker as they are : `postgrest-js`, `storage-js`, `auth-js`, `s
 | `recorded/*.json` | What Supabase answered at each step, and `asked.json` : what was asked |
 | `different.json` | The steps which differ on purpose, each with its reason. A step it names which is the same again is said |
 | `versions.json` | The versions of Supabase |
+| `place.mjs` | Where the engine stands on this machine : its ports and the names of its containers |
 | `catalogs.mjs` | Makes the data of the unit tests of `gen types` anew : what a database says, and the types Supabase writes for it |
 | `migrations.mjs` | Makes the steps the services of Supabase take to bring their schemas up to date |
 | `forget.mjs` | Removes the restore points the imports of a run made : they are kept in the folder of the person |

@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { port } from '../place.mjs'
 import { dir } from '../side.mjs'
 import { versions } from '../versions.mjs'
 import { command } from './asked.mjs'
@@ -18,7 +19,7 @@ export function commandLine(side) {
   const last = ['--agent=no', ...(isSupabase ? ['--workdir', at] : [`--dir=${join(at, 'api_maker')}`])]
   const file = (path) => join(at, 'supabase', path)
   // (A command may start the services again : the provider of the stories is where supabase.sh and engine.sh say it.)
-  const provider = `http://${isSupabase ? 'host.docker.internal' : '127.0.0.1'}:21600`
+  const provider = `http://${isSupabase ? 'host.docker.internal' : '127.0.0.1'}:${port(600)}`
   return {
     /** The app gets Supabase's command line as `npm install supabase --save-dev` brings it. */
     install: () => {

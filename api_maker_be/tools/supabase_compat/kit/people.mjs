@@ -1,6 +1,7 @@
 // What the stories of Auth share : people who sign up on a side, codes of an authenticator app, and answers without what is new
 // at each run.
 import { createHmac } from 'node:crypto'
+import { port } from '../place.mjs'
 
 /** The code an authenticator app shows now for a secret (`after` : so many times 30 seconds later). */
 export function totp(secret, after = 0) {
@@ -73,7 +74,7 @@ export class Auth {
    * no mail which was not read yet.
    */
   async letter(step, to, { none = false } = {}) {
-    const from = `http://127.0.0.1:${this.side.name === 'supabase' ? 21402 : 21502}/api/v1`
+    const from = `http://127.0.0.1:${this.side.name === 'supabase' ? 21402 : port(502)}/api/v1`
     this.read ??= new Set()
     let found
     for (const end = Date.now() + (none ? 600 : 5000); !found && Date.now() < end; ) {

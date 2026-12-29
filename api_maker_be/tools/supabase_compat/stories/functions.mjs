@@ -1,5 +1,6 @@
 // Edge Functions (`/functions/v1`) : what the gateway does before one, what one is told and finds, each kind of answer, one which
 // fails, one which goes on, a WebSocket.
+import { OF_BOTH } from '../place.mjs'
 import { token, signed, pause } from '../side.mjs'
 
 /** Headers which are of the connection, new at each request, or of the program in front. (How an answer is packed on its way has steps
@@ -31,7 +32,7 @@ export default async function functions(side) {
   { const begun = Date.now(), got = await fetch(`${side.base}${F}/open?kind=events`), times = []; for await (const part of got.body) times.push([Buffer.from(part).toString(), Date.now() - begun]); side.note('events come as they are made', { parts: times.map(([text]) => text), apart: times.at(-1)[1] - times[0][1] >= 10 }) }
 
   // ───────────── what one is told
-  const headers = async (step, options) => { const { json } = await ask(null, 'GET', '/open?kind=headers', options), plain = (value) => value.replace(/(?<=^|, )(127\.0\.0\.1|192\.168\.\d+\.1|172\.\d+\.\d+\.1|10\.\d+\.\d+\.\d+)$/, '<ip>').replace(/^21[45]00$/, '<port>'); side.note(step, Object.fromEntries(Object.entries(json).filter(([name]) => !NOT_TOLD.test(name)).map(([name, value]) => [name, plain(value)]))) }
+  const headers = async (step, options) => { const { json } = await ask(null, 'GET', '/open?kind=headers', options), plain = (value) => value.replace(/(?<=^|, )(127\.0\.0\.1|192\.168\.\d+\.1|172\.\d+\.\d+\.1|10\.\d+\.\d+\.\d+)$/, '<ip>').replace(new RegExp(`^${OF_BOTH}00$`), '<port>'); side.note(step, Object.fromEntries(Object.entries(json).filter(([name]) => !NOT_TOLD.test(name)).map(([name, value]) => [name, plain(value)]))) }
   await headers('its headers, nobody asks', {}); await headers('its headers, by a public key', { as: 'anon' }); await headers('its headers, by the secret key', { as: 'service' }); await headers('its headers, a user', { as: signed({ sub: '7a1f3c52-5bd0-4c9b-9a3e-0b6f0c0a4d11' }) }); await headers('its headers, more', { headers: { 'x-own': '1', cookie: 'a=1; b=2', 'x-forwarded-for': '203.0.113.9', 'x-region': 'eu-west-1', referer: 'http://localhost:3000/a' } })
   await headers('its headers, a key in the token', { headers: { authorization: `Bearer ${side.anon}` } }); await headers('its headers, a key in both', { headers: { authorization: `Bearer ${side.anon}`, apikey: side.anon } })
   await ask('a key in the address', 'GET', `/open?kind=query&apikey=${side.anon}&a=1`)

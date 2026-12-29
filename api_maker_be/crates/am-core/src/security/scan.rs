@@ -16,6 +16,7 @@ use super::causes;
 use super::combine;
 use super::held_secrets;
 use super::hook_analyzer::{self, Stored as _};
+use super::known;
 use super::live_catalog;
 use super::render;
 use super::report;
@@ -170,7 +171,7 @@ pub async fn scan_detailed(
     let now = bson::DateTime::now();
     let user_id = user.get_object_id("_id").map_err(|_| Thrown::exception("The account has no id."))?;
     let mut warnings: Vec<String> = Vec::new();
-    let previous = get_report(app, user_id).await?;
+    let mut previous = get_report(app, user_id).await?;
     let scan_settings = report::effective_settings(Some(&report::merge_settings(
         previous.as_ref().and_then(|report| report.get_document("settings").ok()),
         settings,
@@ -182,7 +183,18 @@ pub async fn scan_detailed(
     let rules::Evaluated { findings: mut raw, not_followed, sees_all_rows, secrets, databases, purposes } =
         rules::evaluated(&snapshot);
     secrets_elsewhere(app, user_id, &secrets, &mut raw).await;
-    let skipped = previous.as_ref().and_then(|report| report.get_document("skipped").ok()).cloned().unwrap_or_default();
+    let mut skipped =
+        previous.as_ref().and_then(|report| report.get_document("skipped").ok()).cloned().unwrap_or_default();
+    let mut fixed_notes = std::borrow::Cow::Borrowed(fixed_notes);
+    // What is known of a finding goes with it, also when its key is another one than it was.
+    let moved = known::moved(&known::Items::of(&snapshot), previous.as_ref(), &skipped, &raw);
+    if !moved.is_empty() {
+        skipped = known::under_new_keys(&skipped, &moved);
+        fixed_notes = std::borrow::Cow::Owned(known::under_new_keys(&fixed_notes, &moved));
+        if let Some(previous) = &mut previous {
+            known::rename_findings(previous, &moved);
+        }
+    }
     // What somebody accepted for one database is no word about the other.
     combine::databases(&mut raw, &skipped.keys().cloned().collect(), &purposes);
     // The ones which are told with the finding of another database now are not fixed by that.
@@ -642,7 +654,7 @@ impl Read {
                 app,
                 collection::SYSTEM_API_SETTINGS,
                 active.clone(),
-                Some(doc! { "apiId": 1, "apiAccessType": 1, "sysApiSettingCode": 1 })
+                Some(doc! { "apiId": 1, "apiAccessType": 1, "authProviders": 1, "sysApiSettingCode": 1 })
             ),
             rows(app, collection::SECRETS, active.clone(), None),
         );
@@ -674,7 +686,7 @@ impl Read {
                 app,
                 collection::API_USERS,
                 of_user.clone(),
-                Some(doc! { "name": 1, "username": 1, "groupNames": 1, "active": 1 })
+                Some(doc! { "guid": 1, "name": 1, "username": 1, "groupNames": 1, "active": 1 })
             ),
             rows(app, collection::AUTH_PROVIDERS, of_user.clone(), None),
             rows(
@@ -684,7 +696,7 @@ impl Read {
                 Some(doc! {
                     "name": 1, "instanceName": 1, "databaseName": 1, "collectionName": 1, "apiId": 1, "apiAccessType": 1,
                     "authProviders": 1, "enableCaching": 1, "acceptOnlyEncryptedData": 1, "instanceApiSettingCode": 1,
-                    "rowAccess": 1, "rowOwner": 1, "personsMayWrite": 1, "databasePurpose": 1,
+                    "rowAccess": 1, "rowOwner": 1, "personsMayWrite": 1, "serverWrites": 1, "databasePurpose": 1,
                 })
             ),
             rows(app, collection::INSTANCE_HOOKS, of_user.clone(), None),
@@ -696,8 +708,8 @@ impl Read {
                 collection::CUSTOM_APIS,
                 active.clone(),
                 Some(doc! {
-                    "name": 1, "path": 1, "apiAccessType": 1, "functionCode": 1, "functionBasicInfo": 1, "versions": 1,
-                    "codeLanguage": 1, "codeRuntime": 1, "publicAccess": 1,
+                    "guid": 1, "name": 1, "path": 1, "requestMethod": 1, "apiAccessType": 1, "authProviders": 1, "functionCode": 1,
+                    "functionBasicInfo": 1, "versions": 1, "codeLanguage": 1, "codeRuntime": 1, "publicAccess": 1,
                 })
             ),
             crate::instance::context::default_secret(app, user_id),
@@ -1386,6 +1398,7 @@ fn api_users_of(api_users: &[Document]) -> Vec<Bson> {
         .map(|api_user| {
             Bson::Document(doc! {
                 "_id": to_text(&lean(api_user.get("_id").unwrap_or(&Bson::Null))),
+                "guid": given(api_user, "guid"),
                 "name": given(api_user, "name"),
                 "username": given(api_user, "username"),
                 "groupNames": api_user.get("groupNames").filter(|names| is_truthy(names)).cloned().unwrap_or_else(|| Bson::Array(Vec::new())),
@@ -1445,7 +1458,8 @@ fn api_settings_of(api_settings: &[Document]) -> Vec<Bson> {
         .iter()
         .map(|setting| {
             // What a table says of its rows, and what a database is for : only where the settings say it.
-            let said = ["rowAccess", "rowOwner", "personsMayWrite", "databasePurpose"].iter().filter_map(|name| {
+            let names = ["rowAccess", "rowOwner", "personsMayWrite", "serverWrites", "databasePurpose"];
+            let said = names.iter().filter_map(|name| {
                 let value = setting.get(name).filter(|value| !matches!(value, Bson::Null | Bson::Undefined))?;
                 Some(((*name).to_owned(), value.clone()))
             });
@@ -1487,7 +1501,9 @@ fn custom_apis_of(custom_apis: &[Document]) -> Vec<Bson> {
                 "_id": to_text(&lean(api.get("_id").unwrap_or(&Bson::Null))),
                 "name": given(api, "name"),
                 "path": given(api, "path"),
+                "requestMethod": given(api, "requestMethod"),
                 "apiAccessType": given(api, "apiAccessType"),
+                "authProviders": given(api, "authProviders"),
                 "usesSysDb": uses_sys_db(&code.join("\n")),
                 "codeLanguage": language,
                 "basicInfo": code_text(api, "functionBasicInfo"),
@@ -1529,6 +1545,7 @@ impl UnitOf<'_> {
             "role": self.role,
             "collection": self.collection,
             "docId": to_text(&lean(self.holder.get("_id").unwrap_or(&Bson::Null))),
+            "guid": given(self.holder, "guid"),
             "name": self.name,
             "codeLanguage": self.language,
             "public": self.public,
@@ -1913,7 +1930,13 @@ pub async fn snapshot(
             "_id": to_text(&lean(setting.get("_id").unwrap_or(&Bson::Null))),
             "apiId": given(setting, "apiId"),
             "apiAccessType": given(setting, "apiAccessType"),
+            "authProviders": given(setting, "authProviders"),
             "code": code_text(setting, "sysApiSettingCode"),
+        })).collect::<Vec<_>>(),
+        // Which of them ask for the token of a provider. Their code is among the code units.
+        "webSocketEvents": read.web_socket_events.iter().map(|event| Bson::Document(doc! {
+            "name": given(event, "name"),
+            "authProviders": given(event, "authProviders"),
         })).collect::<Vec<_>>(),
         "hooks": hooks,
         "customApis": custom_apis_of(&read.custom_apis),
@@ -2495,7 +2518,7 @@ mod tests {
     #[test]
     fn groups_and_api_users_are_read_with_who_is_in_which_group() {
         let users = [
-            doc! { "_id": "u1", "name": "App", "username": "app", "groupNames": ["g", "h"], "active": true },
+            doc! { "_id": "u1", "guid": "01M5S00000000000000000000A", "name": "App", "username": "app", "groupNames": ["g", "h"], "active": true },
             doc! { "_id": "u2", "name": "Named only", "username": "", "groupNames": ["g"] },
             doc! { "_id": "u3", "name": "Off", "username": "off", "groupNames": ["g"], "active": false },
             doc! { "_id": "u4", "groupNames": "g" },
@@ -2537,13 +2560,13 @@ mod tests {
         assert_eq!(
             read[0],
             Bson::Document(
-                doc! { "_id": "u1", "name": "App", "username": "app", "groupNames": ["g", "h"], "active": true }
+                doc! { "_id": "u1", "guid": "01M5S00000000000000000000A", "name": "App", "username": "app", "groupNames": ["g", "h"], "active": true }
             )
         );
         assert_eq!(
             read[1],
             Bson::Document(
-                doc! { "_id": "u2", "name": "Named only", "username": "", "groupNames": ["g"], "active": true }
+                doc! { "_id": "u2", "guid": Bson::Undefined, "name": "Named only", "username": "", "groupNames": ["g"], "active": true }
             )
         );
         assert_eq!(read[2].as_document().and_then(|user| user.get_bool("active").ok()), Some(false));
@@ -2551,7 +2574,7 @@ mod tests {
         assert_eq!(
             read[3],
             Bson::Document(
-                doc! { "_id": "u4", "name": Bson::Undefined, "username": Bson::Undefined, "groupNames": "g", "active": true }
+                doc! { "_id": "u4", "guid": Bson::Undefined, "name": Bson::Undefined, "username": Bson::Undefined, "groupNames": "g", "active": true }
             )
         );
         assert!(groups_of(&[], &users).is_empty() && api_users_of(&[]).is_empty());
@@ -2627,7 +2650,7 @@ mod tests {
         );
 
         let apis = custom_apis_of(&[
-            doc! { "_id": "c1", "name": "report", "path": "/report", "apiAccessType": "IS_PUBLIC", "functionCode": "return g.sys.db.gen.getAllGen({});", "functionBasicInfo": "the basic info" },
+            doc! { "_id": "c1", "name": "report", "path": "/report", "requestMethod": "POST", "apiAccessType": "IS_PUBLIC", "authProviders": ["users"], "functionCode": "return g.sys.db.gen.getAllGen({});", "functionBasicInfo": "the basic info" },
             // The code of any version counts, and what only begins like it does not.
             doc! { "_id": "c2", "name": "versions", "functionCode": "", "versions": [{ "apiCodeStr": "g.sys.dbx" }, { "apiCodeStr": "await g.sys.db\n.x" }, 5] },
             doc! { "_id": "c3", "name": "other", "functionCode": "g.sys.system.x()", "versions": [{ "apiCodeStr": "g.sys.dbx" }, {}] },
@@ -2636,7 +2659,7 @@ mod tests {
         assert_eq!(
             apis[0],
             Bson::Document(
-                doc! { "_id": "c1", "name": "report", "path": "/report", "apiAccessType": "IS_PUBLIC", "usesSysDb": true, "codeLanguage": "typescript", "basicInfo": "the basic info" }
+                doc! { "_id": "c1", "name": "report", "path": "/report", "requestMethod": "POST", "apiAccessType": "IS_PUBLIC", "authProviders": ["users"], "usesSysDb": true, "codeLanguage": "typescript", "basicInfo": "the basic info" }
             )
         );
         let uses: Vec<Option<bool>> =

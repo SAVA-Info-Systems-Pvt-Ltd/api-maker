@@ -14,6 +14,7 @@ mod combine;
 pub mod fix_templates;
 mod held_secrets;
 pub mod hook_analyzer;
+pub(crate) mod known;
 mod live_catalog;
 pub mod owner_column;
 pub mod render;
@@ -48,7 +49,9 @@ pub fn severity_weight(severity: &str) -> i64 {
 }
 
 /// How a custom API which asks for no token knows who calls it, as its settings say it (`publicAccess.check`).
-pub const PUBLIC_CHECKS: [&str; 3] = ["SIGNATURE", "SHARED_KEY", "NONE"];
+pub const PUBLIC_CHECKS: [&str; 4] = ["SIGNATURE", "SHARED_KEY", STORED_KEY, "NONE"];
+/// Each of its callers has a key of their own, kept in a table : the settings name the table and its column as well.
+pub const STORED_KEY: &str = "STORED_KEY";
 
 /// get-all, get-by-id, update-by-id ... : the filter is `g.req.query.find`. query, update-many, count ... : the
 /// filter is `g.req.body.find`. save and master-save : the owner has to be stamped on the rows. The lists live with

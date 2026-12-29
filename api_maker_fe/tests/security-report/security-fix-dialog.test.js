@@ -107,14 +107,15 @@ const ACTIONS = {
     owner: { kind: ESecurityActionKind.SET_ROW_ACCESS, label: 'Limit persons to their own rows', params: { rowAccess: 'owner', ownerColumn: '_id', identity: 'AMDB', identityField: '_id' }, choices: rowScope().choices },
     shared: { kind: ESecurityActionKind.SET_ROW_ACCESS, label: 'Everybody may read these rows', params: { rowAccess: 'shared' } },
     columns: { kind: ESecurityActionKind.MARK_WRITABLE_COLUMNS, label: 'Persons may write them', params: { columns: ['balance', 'role'] } },
-    publicAccess: { kind: ESecurityActionKind.SET_PUBLIC_ACCESS, label: 'Say who calls it', params: { customApiId: 'c1', reason: '' }, choices: { checks: ['SIGNATURE', 'SHARED_KEY', 'NONE'] } },
+    writes: { kind: ESecurityActionKind.SET_SERVER_WRITES, label: 'The server writes them', params: { columns: ['balance', 'status'], types: { balance: 'number', status: 'text' } }, choices: { columns: ['balance', 'status'], values: { balance: '0' } } },
+    publicAccess: { kind: ESecurityActionKind.SET_PUBLIC_ACCESS, label: 'Say who calls it', params: { customApiId: 'c1', reason: '' }, choices: { checks: ['SIGNATURE', 'SHARED_KEY', 'STORED_KEY', 'NONE'] } },
     secret: { kind: ESecurityActionKind.MOVE_SECRET, label: 'Move all 2 places to one secret', params: { secretKey: 'common.apiToken', places: [{ what: 'Custom API "pay"' }, { what: 'Scheduler "nightly"' }] } },
 };
 
 test('a dialog of code takes the height of the window, a dialog of a form keeps its size', () => {
     const { component } = dialog();
     for (const [name, action] of [['row scope', rowScope()], ['replace', ACTIONS.replace], ['guard', ACTIONS.guard], ['code fix', ACTIONS.codeFix], ['token', ACTIONS.token],
-        ['owner', ACTIONS.owner], ['shared', ACTIONS.shared], ['columns', ACTIONS.columns], ['public', ACTIONS.publicAccess]]) {
+        ['owner', ACTIONS.owner], ['shared', ACTIONS.shared], ['columns', ACTIONS.columns], ['writes', ACTIONS.writes], ['public', ACTIONS.publicAccess]]) {
         component.show(FINDING, action, async () => true);
         assert.equal(component.fills, true, name);
     }
@@ -217,6 +218,42 @@ test('the columns persons may write are chosen from the ones of the finding', ()
     assert.deepEqual(ACTIONS.columns.params.columns, ['balance', 'role'], 'the action of the report is left as it was');
     component.params.columns = [];
     assert.equal(component.footTodo, 'Choose : Columns');
+});
+
+test('the values the server writes : the ones the report proposes, and only the ones which are filled in are sent', async () => {
+    const { component, previews } = dialog();
+    component.show(FINDING, ACTIONS.writes, async () => true);
+    assert.deepEqual({ ...component.params.values }, { balance: '0' });
+    assert.equal(component.footTodo, '');
+    component.params.values.status = '  OPEN ';
+    component.refreshPreview();
+    const sent = previews[previews.length - 1].params;
+    assert.deepEqual({ ...sent.values }, { balance: '0', status: 'OPEN' });
+    assert.deepEqual({ ...sent.types }, { balance: 'number', status: 'text' });
+    // A column left empty stays the persons' own.
+    component.params.values = { balance: '', status: 'OPEN' };
+    component.refreshPreview();
+    assert.deepEqual({ ...previews[previews.length - 1].params.values }, { status: 'OPEN' });
+    component.params.values = { balance: ' ', status: '' };
+    assert.equal(component.footTodo, 'Fill in : the value of one column at least');
+    assert.equal(component.canApply(), false);
+    assert.deepEqual(ACTIONS.writes.choices.values, { balance: '0' }, 'the action of the report is left as it was');
+});
+
+test('callers with a key of their own : the dialog asks where the keys stand', () => {
+    const { component, previews } = dialog();
+    component.show(FINDING, ACTIONS.publicAccess, async () => true);
+    Object.assign(component.params, { check: 'STORED_KEY', reason: 'Programs of our customers' });
+    assert.equal(component.hasStoredKeys, true);
+    assert.equal(component.footTodo, 'Fill in : Table, Column');
+    Object.assign(component.params, { table: 'users', column: 'apiTokenHash' });
+    assert.equal(component.footTodo, '');
+    component.refreshPreview();
+    assert.deepEqual([previews[previews.length - 1].params.table, previews[previews.length - 1].params.column], ['users', 'apiTokenHash']);
+    // Another check has no table : what was typed for it is not sent.
+    component.params.check = 'SIGNATURE';
+    component.refreshPreview();
+    assert.equal('table' in previews[previews.length - 1].params, false);
 });
 
 test('a secret moves to a key with a dot in it, and the dialog lists the code which holds it', () => {

@@ -230,6 +230,8 @@ export enum ESecurityActionKind {
     SET_ROW_ACCESS = 'SET_ROW_ACCESS',
     /** Note in the settings of a table which columns persons decide themselves. */
     MARK_WRITABLE_COLUMNS = 'MARK_WRITABLE_COLUMNS',
+    /** Say in the settings of a table which columns its server writes, and with which values : what a person sends for them is thrown away. */
+    SET_SERVER_WRITES = 'SET_SERVER_WRITES',
     /** Let a group read columns of a table without writing them. */
     SET_COLUMN_RULES = 'SET_COLUMN_RULES',
     /** Say in the settings of a database what it is for : production, test, unused. */
@@ -258,6 +260,7 @@ export const SECURITY_CODE_ACTIONS: ESecurityActionKind[] = [
     ESecurityActionKind.ADD_TOKEN_FIELD,
     ESecurityActionKind.SET_ROW_ACCESS,
     ESecurityActionKind.MARK_WRITABLE_COLUMNS,
+    ESecurityActionKind.SET_SERVER_WRITES,
     ESecurityActionKind.SET_DATABASE_PURPOSE,
     ESecurityActionKind.SET_PUBLIC_ACCESS,
 ];
@@ -294,9 +297,14 @@ export const SECURITY_PUBLIC_CHECKS: { value: string; label: string; hint: strin
         hint: 'The caller sends a key only both know : the code compares it with a secret of the account.',
     },
     {
+        value: 'STORED_KEY',
+        label: 'A key of their own',
+        hint: 'Each caller has a key, which stands in a table (hashed) : the code finds the row by it, and refuses everybody without one.',
+    },
+    {
         value: 'NONE',
         label: 'Nobody has to be known',
-        hint: 'A health check, a price list : anybody may call it.',
+        hint: 'A health check, a price list : anybody may call it. With a rate limit and nothing of a person in it, the report only tells it.',
     },
 ];
 

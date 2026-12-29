@@ -558,6 +558,15 @@ async fn may_write(
                     "Save the rows with the APIs of that table.",
                 ));
             }
+            if super::server_writes::for_a_caller(&of_table).is_some() {
+                return Err(not_readable(
+                    format!(
+                        "Columns of \"{}\" are written by its server, and a pipeline would write them.",
+                        into.collection
+                    ),
+                    "Save the rows with the APIs of that table.",
+                ));
+            }
         }
     }
     let table = doc! { "databaseName": &database, "collectionName": &into.collection };
@@ -627,6 +636,7 @@ async fn as_an_api_of(
         common.api = described;
         common.api_settings = Arc::clone(&context.api_settings);
         common.hooks.row_owner.clone_from(&context.row_owner);
+        common.hooks.server_writes.clone_from(&context.server_writes);
         match access::check(app, request, &mut common).await {
             Ok(access::Checked::Allowed) => return Ok(Some(common)),
             Ok(access::Checked::NotDone(what)) => return Err(Thrown::NotDone(what)),

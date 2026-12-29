@@ -196,4 +196,15 @@ public final class CallExternalApi extends Params<CallExternalApi> {
     public CallExternalApi maxResponseSize(long maxResponseSize) {
         return put("maxResponseSize", maxResponseSize);
     }
+
+    /**
+     * The address has to be on the internet : for one somebody typed (a webhook, a domain). The server
+     * looks it up once and refuses it when it leads to the machine itself, to a private network or to the
+     * metadata of a cloud, and so does each redirect which is followed. The error says no more than that.
+     *
+     * <p>Default : false
+     */
+    public CallExternalApi onlyPublicAddresses(boolean onlyPublicAddresses) {
+        return put("onlyPublicAddresses", onlyPublicAddresses);
+    }
 }

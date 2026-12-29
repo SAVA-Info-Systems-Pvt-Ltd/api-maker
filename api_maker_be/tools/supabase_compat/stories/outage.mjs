@@ -1,10 +1,11 @@
 // The database is away for a while : what an app is told by each service, and that everything answers again once it is back. The container
 // of the database is stopped and started again : this story leaves everything as it was.
 import { execFileSync } from 'node:child_process'
+import { PROJECT } from '../place.mjs'
 import { pause } from '../side.mjs'
 
 export default async function outage(side) {
-  const container = side.name === 'supabase' ? 'supabase_db_am-compat' : 'am-db-am-compat', docker = (...words) => execFileSync('docker', words, { stdio: 'ignore' })
+  const container = side.name === 'supabase' ? 'supabase_db_am-compat' : `am-db-${PROJECT}`, docker = (...words) => execFileSync('docker', words, { stdio: 'ignore' })
   const probe = { 'Accept-Profile': 'probe', 'Content-Profile': 'probe' }, mail = `out-${side.run}@example.com`, PW = 'Passw0rd!'
   /** What an answer says to a program : its status and its code. (The words name the machine and the driver.) */
   const code = (said) => (said && typeof said === 'object' ? { code: said.code ?? said.error_code ?? said.error ?? null, statusCode: said.statusCode } : typeof said === 'string' ? said.slice(0, 80) : said)

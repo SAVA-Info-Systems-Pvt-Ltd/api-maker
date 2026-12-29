@@ -273,6 +273,19 @@
                         </div>
                     </div>
 
+                    <!-- SET_SERVER_WRITES : the values the server writes into a new row -->
+                    <div class="dlg-strip fx-strip" *ngIf="action.kind === ESecurityActionKind.SET_SERVER_WRITES" data-section="writes">
+                        <span class="dlg-hero__ico" aria-hidden="true"><i [ngClass]="actionIcon"></i></span>
+                        <div class="dlg-strip__field dlg-strip__field--grow" *ngFor="let column of columnOptions; let first = first">
+                            <label class="dlg-cap" [for]="modalId + 'Value' + column.value">{{ column.label }}
+                                <i class="far fa-question-circle fx-help" *ngIf="first" tabindex="0" role="img" aria-label="Help : values of a new row" tooltipPosition="top" tooltipStyleClass="p-tooltip-pre-line"
+                                   pTooltip="The value of the column in a new row, whatever a person sends : OPEN, true, 0.&#10;&#10;NOW is the time of the save. A column left empty stays theirs.&#10;&#10;Your code (g.sys.db) writes what it wants, as before."></i>
+                            </label>
+                            <input type="text" class="form-control form-control-sm" [id]="modalId + 'Value' + column.value" [(ngModel)]="params.values[column.value]" (ngModelChange)="paramsChanged()"
+                                   [attr.aria-label]="'Value of ' + column.label + ' in a new row'" placeholder="value of a new row">
+                        </div>
+                    </div>
+
                     <!-- SET_PUBLIC_ACCESS : who calls an API without a token, and how the code knows them -->
                     <div class="dlg-strip fx-strip" *ngIf="action.kind === ESecurityActionKind.SET_PUBLIC_ACCESS" data-section="public">
                         <span class="dlg-hero__ico" aria-hidden="true"><i [ngClass]="actionIcon"></i></span>
@@ -288,6 +301,14 @@
                             <label class="dlg-cap" [for]="modalId + 'Why'">Who calls it, and why without a token</label>
                             <input type="text" class="form-control form-control-sm" [id]="modalId + 'Why'" [(ngModel)]="params.reason" (ngModelChange)="paramsChanged()" aria-label="Who calls it, and why without a token"
                                    placeholder="ex : Stripe sends its payments here">
+                        </div>
+                        <div class="dlg-strip__field" *ngIf="hasStoredKeys">
+                            <label class="dlg-cap" [for]="modalId + 'KeyTable'">Table of the keys</label>
+                            <input type="text" class="form-control form-control-sm" [id]="modalId + 'KeyTable'" [(ngModel)]="params.table" (ngModelChange)="paramsChanged()" aria-label="Table the keys stand in" placeholder="ex : users">
+                        </div>
+                        <div class="dlg-strip__field" *ngIf="hasStoredKeys">
+                            <label class="dlg-cap" [for]="modalId + 'KeyColumn'">Column</label>
+                            <input type="text" class="form-control form-control-sm" [id]="modalId + 'KeyColumn'" [(ngModel)]="params.column" (ngModelChange)="paramsChanged()" aria-label="Column the keys stand in" placeholder="ex : apiTokenHash">
                         </div>
                     </div>
 

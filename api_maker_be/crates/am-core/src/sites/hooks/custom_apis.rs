@@ -56,8 +56,14 @@ fn public_access_problem(said: Option<&Bson>) -> Option<String> {
     if !checks.contains(&text("check")) {
         return Some(format!("publicAccess.check is one of '{}'.", checks.join("', '")));
     }
-    text("reason").is_empty().then(|| {
-        "publicAccess.reason says who calls the API, and why it sends no token : 'Called by Stripe'.".to_owned()
+    if text("reason").is_empty() {
+        return Some(
+            "publicAccess.reason says who calls the API, and why it sends no token : 'Called by Stripe'.".to_owned(),
+        );
+    }
+    let is_stored = text("check") == crate::security::STORED_KEY;
+    (is_stored && (text("table").is_empty() || text("column").is_empty())).then(|| {
+        "publicAccess.table and publicAccess.column say where the keys of the callers stand : 'users' and 'apiTokenHash'.".to_owned()
     })
 }
 
@@ -616,15 +622,21 @@ mod tests {
     fn who_calls_a_public_api_is_said_in_known_words() {
         let problem = |said: Bson| public_access_problem(Some(&said)).unwrap_or_default();
         for check in crate::security::PUBLIC_CHECKS {
-            assert_eq!(problem(bson::bson!({ "check": check, "reason": "Called by Stripe" })), "", "{check}");
+            let said = bson::bson!({ "check": check, "reason": "Called by Stripe", "table": "users", "column": "apiTokenHash" });
+            assert_eq!(problem(said), "", "{check}");
+            // Only keys which stand in a table have to say where.
+            let without_a_place = problem(bson::bson!({ "check": check, "reason": "Called by Stripe" }));
+            assert_eq!(without_a_place.is_empty(), check != crate::security::STORED_KEY, "{check} : {without_a_place}");
         }
+        let no_column = bson::bson!({ "check": "STORED_KEY", "reason": "Programs", "table": "users" });
+        assert!(problem(no_column).starts_with("publicAccess.table and publicAccess.column say where"));
         assert_eq!((public_access_problem(None), public_access_problem(Some(&Bson::Null))), (None, None));
         for said in [
             bson::bson!("SIGNATURE"),
             bson::bson!({ "check": "signature", "reason": "x" }),
             bson::bson!({ "reason": "x" }),
         ] {
-            assert_eq!(problem(said), "publicAccess.check is one of 'SIGNATURE', 'SHARED_KEY', 'NONE'.");
+            assert_eq!(problem(said), "publicAccess.check is one of 'SIGNATURE', 'SHARED_KEY', 'STORED_KEY', 'NONE'.");
         }
         assert!(
             problem(bson::bson!({ "check": "NONE", "reason": " " })).starts_with("publicAccess.reason says who calls")

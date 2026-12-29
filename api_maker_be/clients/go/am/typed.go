@@ -1323,6 +1323,12 @@ type CallExternalApi struct {
 	AllowFailure bool
 	// The most bytes of the answer : 64 MB when it is not given, 2 GB for a `download`.
 	MaxResponseSize int
+	// The address has to be on the internet : for one somebody typed (a webhook, a domain). The server looks it up
+	// once and refuses it when it leads to the machine itself, to a private network or to the metadata of a cloud, and
+	// so does each redirect which is followed. The error says no more than that.
+	//
+	// Default : false
+	OnlyPublicAddresses bool
 	// Other keys the API takes, which the struct has no field for.
 	Other M
 }
@@ -1389,6 +1395,9 @@ func (q CallExternalApi) JSON() M {
 	}
 	if q.MaxResponseSize != 0 {
 		out["maxResponseSize"] = q.MaxResponseSize
+	}
+	if q.OnlyPublicAddresses {
+		out["onlyPublicAddresses"] = true
 	}
 	for key, value := range q.Other {
 		out[key] = value

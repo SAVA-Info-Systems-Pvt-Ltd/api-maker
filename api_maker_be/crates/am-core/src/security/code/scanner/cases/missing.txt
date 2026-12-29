@@ -1,0 +1,96 @@
+What the scan says of a code which leaves without a value, called without one, with the class `Care` of `rows_tests.rs`. `=` is right as it is, `!` has a
+hole. `me` is the person of the token.
+
+# A method which leaves without an id does nothing for an object which has none.
+= const nothing: any = { userId: me, region: g.req.body.region }; return Care.guarded(g, nothing);
+= return Care.guarded(g, { userId: me });
+= return Care.guarded(g, { region: g.req.body.region });
+= return Care.guarded(g, { _id: undefined, region: g.req.body.region });
+= return Care.guarded(g, { _id: null, region: g.req.body.region });
+= const nothing: any = { region: g.req.body.region }; return Care.twice(g, nothing, g.req.body.nodes);
+! const nothing: any = { region: g.req.body.region }; return Care.both(g, nothing, g.req.body.nodes);
+= return Care.inside(g, { userId: me, region: g.req.body.region });
+= return Care.insideOnly(g, { userId: me, region: g.req.body.region });
+= return Care.throwing(g, { userId: me, region: g.req.body.region });
+= return Care.byKey(g, undefined);
+= return Care.byKey(g, null);
+= return Care.byKey(g);
+= return Care.byKeyNull(g, undefined);
+= return Care.byKeyNull(g, null);
+= return Care.byKeyStrict(g, null);
+! return Care.byKeyStrict(g, undefined);
+= return Care.byKeyUndefined(g, undefined);
+! return Care.byKeyUndefined(g, null);
+= return Care.byType(g, undefined);
+= return Care.choice(g, { region: g.req.body.region });
+! return Care.choiceOther(g, { region: g.req.body.region });
+= return Care.and(g, { region: g.req.body.region });
+= return Care.named(g, { region: g.req.body.region });
+= return Care.taken(g, { region: g.req.body.region });
+= return Care.takenInside(g, { region: g.req.body.region });
+= return Care.flag(g, { region: g.req.body.region });
+= return Care.looksAt(g, { region: g.req.body.region });
+= return Care.deep(g, { region: g.req.body.region }, g.req.body.nodes);
+= return Care.which(g, { tokenId: g.req.body.tokenId });
+= return Care.refused(g, { region: g.req.body.region });
+= return Care.checked(g, { region: g.req.body.region });
+= return Care.nested(g, { shop: { region: g.req.body.region } });
+= return Care.nested(g, { region: g.req.body.region });
+= return Care.status(g, { region: g.req.body.region });
+= const nothing: any = {}; nothing.region = g.req.body.region; return Care.guarded(g, nothing);
+= const nothing: any = { userId: me }; if (g.req.body.region) nothing.region = g.req.body.region; return Care.guarded(g, nothing);
+= const nothing: any = { userId: me }; await Care.look(g, nothing); return Care.guarded(g, nothing);
+= const nothing: any = { userId: me }; g.logger.log(JSON.stringify(nothing)); return Care.guarded(g, nothing);
+= const nothing: any = { userId: me }; const one = Care.guarded(g, nothing); nothing._id = g.req.body.id; return one;
+= const shop = g.req.body.isNew ? { region: 'a' } : { region: 'b' }; return Care.guarded(g, shop);
+= const nothing: any = { userId: me }; if (!nothing._id) return []; return Orders.find(g, { shopId: nothing._id });
+
+# Without the guard, or with one which lets it on, rows are asked for by nothing at all.
+! return Care.open(g, { userId: me });
+! return Care.open(g, { region: g.req.body.region });
+! return Care.wrongWay(g, { userId: me });
+! return Care.wrongWay(g, { region: g.req.body.region });
+! return Care.byDefault(g, undefined);
+! return Care.byDefault(g);
+! return Care.takenDefault(g, { region: g.req.body.region });
+! return Care.setHere(g, { region: g.req.body.region });
+! return Care.setLater(g, { region: g.req.body.region });
+! return Care.setElsewhere(g, { region: g.req.body.region });
+! return Care.whichAlways(g, { region: g.req.body.region });
+! return Care.loop(g, { region: g.req.body.region }, g.req.body.nodes);
+! return Care.ownerOnly(g, { region: g.req.body.region });
+! return Care.all(g, { region: g.req.body.region });
+
+# An object which may have an id after all.
+! return Care.guarded(g, { userId: me, _id: g.req.body.id });
+! return Care.guarded(g, { userId: me, ...g.req.body });
+! const nothing: any = { userId: me }; nothing._id = g.req.body.id; return Care.guarded(g, nothing);
+! const nothing: any = { userId: me }; nothing[g.req.body.key] = g.req.body.id; return Care.guarded(g, nothing);
+! const nothing: any = { userId: me }; Object.assign(nothing, g.req.body); return Care.guarded(g, nothing);
+! const nothing: any = { region: 'a' }; await Care.fill(g, nothing); return Care.guarded(g, nothing);
+! const nothing: any = { userId: me }; const same = nothing; same._id = g.req.body.id; return Care.guarded(g, nothing);
+! const nothing: any = { region: 'a' }; if (g.req.body.id) nothing._id = g.req.body.id; return Care.guarded(g, nothing);
+! const nothing: any = { region: 'a' }; for (const id of g.req.body.ids) { await Care.guarded(g, nothing); nothing._id = id; } return { ok: true };
+! const shop = g.req.body.isNew ? { region: 'a' } : { _id: g.req.body.id }; return Care.guarded(g, shop);
+! return Care.byKey(g, g.req.body.id);
+! return Care.byKey(g, g.req.body.id || undefined);
+! return Care.nested(g, { shop: { _id: g.req.body.id } });
+! return Care.which(g, { shopId: g.req.body.shopId });
+! return Care.which(g, { tokenId: g.req.body.tokenId, orderId: g.req.body.orderId });
+! return Care.deep(g, { _id: g.req.body.id }, g.req.body.nodes);
+! return Care.status(g, { status: 'OPEN', _id: g.req.body.id });
+
+# Each call by itself : one without an id says nothing of the next one.
+! await Care.guarded(g, { userId: me }); return Care.guarded(g, { userId: me, _id: g.req.body.id });
+! const none = await Care.byKey(g, undefined); return none || Care.byKey(g, g.req.body.id);
+
+# Asked about as a whole, or by another method before.
+= const about: any = { userId: me, shopId: g.req.body.shopId }; if (about) g.logger.log('x'); return Orders.find(g, { userId: about.userId });
+= const about: any = { userId: me, shopId: g.req.body.shopId }; if (!about) return []; return Orders.find(g, { userId: about.userId });
+= const about: any = { region: g.req.body.region }; if (about) g.logger.log('x'); return Care.guarded(g, about);
+= const about: any = { region: g.req.body.region }; if (!about) return []; return Care.guarded(g, about);
+= const about: any = { region: g.req.body.region }; await Care.guarded(g, about); return Care.guarded(g, about);
+= const about: any = { region: g.req.body.region }; await Care.throwing(g, about); return Care.guarded(g, about);
+= const about: any = { region: g.req.body.region }; while (about) { break; } return Care.guarded(g, about);
+= const about: any = { region: g.req.body.region }; if (about._id) g.logger.log('x'); return Care.guarded(g, about);
+= const about: any = { region: g.req.body.region }; if (about.region) g.logger.log('x'); return Care.guarded(g, about);

@@ -448,9 +448,7 @@ async fn a_fix_made_in_the_repository_is_the_one_its_button_makes() {
     // Into settings which are there : what they said stays. Then the columns persons may write themselves.
     let (report, _) =
         press(&app, &user, &report, "ROW_SCOPE_MISSING|mongodb:shop:invoices", "SET_ROW_ACCESS", None).await;
-    let (report, _) =
-        press(&app, &user, &report, "ROW_WRITE_TRUSTED_COLUMN|mongodb:shop:invoices", "MARK_WRITABLE_COLUMNS", None)
-            .await;
+    press(&app, &user, &report, "ROW_WRITE_TRUSTED_COLUMN|mongodb:shop:invoices", "MARK_WRITABLE_COLUMNS", None).await;
     let stored = kept(collection::INSTANCE_API_SETTINGS)
         .find_one(doc! { "name": "invoices" })
         .await
@@ -458,6 +456,32 @@ async fn a_fix_made_in_the_repository_is_the_one_its_button_makes() {
         .expect("saved");
     assert_eq!(stored.get_array("authProviders").ok(), Some(&vec![Bson::from("customers_token")]), "{stored}");
     assert_eq!(stored.get_array("personsMayWrite").ok(), Some(&vec![Bson::from("amount")]), "{stored}");
+    // The values of a new row are asked for, so the report says no change of a file for them : what the dialog sends is written
+    // into the settings, and the server takes it from their code.
+    let key = "ROW_WRITE_TRUSTED_COLUMN|mongodb:shop:refunds";
+    let asked = doc! { "findingKey": key, "kind": "SET_SERVER_WRITES", "params": { "columns": ["amount"], "types": { "amount": "number" }, "values": { "amount": "0" } } };
+    let answer = apply(&app, &user, "tester", &asked).await.expect("applied");
+    assert!(answer.get_document("record").is_ok_and(|record| record.get_bool("success").unwrap_or(false)), "{answer}");
+    let report = answer.get_document("report").expect("the report of the scan after it").clone();
+    let stored = kept(collection::INSTANCE_API_SETTINGS)
+        .find_one(doc! { "name": "refunds" })
+        .await
+        .expect("read")
+        .expect("saved");
+    assert_eq!(
+        stored
+            .get_document("serverWrites")
+            .ok()
+            .and_then(|writes| writes.get("amount"))
+            .map(am_value::js::value::to_text),
+        Some("0".to_owned()),
+        "{stored}"
+    );
+    assert!(
+        stored.get_str("instanceApiSettingCode").is_ok_and(|code| code.contains("serverWrites: { amount: 0 },")),
+        "{stored}"
+    );
+    assert!(!open_findings(&report).iter().any(|open| open == key), "{:?}", open_findings(&report));
     // The rules of the columns of a group : the amount of an order is read, everything else stays as it was.
     let (report, _) =
         press(&app, &user, &report, "ROW_WRITE_TRUSTED_COLUMN|mongodb:shop:orders", "SET_COLUMN_RULES", None).await;

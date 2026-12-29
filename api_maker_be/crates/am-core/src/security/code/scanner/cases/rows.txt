@@ -1,0 +1,265 @@
+What the scan says of a code, with the utility classes of `rows_tests.rs`. A line which starts with `=` is right as it is, and nothing
+may be told about it ; one with `!` has a hole, and something has to be. `public :` is a custom API which asks for no token.
+
+# The key of a row the code read or was handed : where that one was read is where the rule asks.
+= const shop = (await Shops.find(g, { userId: Access.id(g) }))[0]; await Shops.wish(g, shop._id, async () => ({ status: 'PAUSED' }));
+= const shop = (await Shops.find(g, { userId: Access.id(g) }))[0]; await Shops.withLock(g, shop._id, async (one) => { await Shops.update(g, one._id, { seen: true }); });
+! await Shops.withLock(g, g.req.body.id, async (one) => { await Shops.update(g, one._id, { seen: true }); });
+! await Shops.wish(g, g.req.body.id, async () => ({ status: 'PAUSED' }));
+! Shops.get(g, g.req.body.id).then((one) => Shops.update(g, one._id, { seen: true }));
+! const lines = g.req.body.lines; lines.reduceIt((one) => Shops.update(g, one.id, { seen: true }));
+! run(g.req.body.id, async (id) => { await g.sys.db.updateById({ ...Constants.shop, collection: 'shops', id, updateData: { seen: true } }); });
+! await Shops.update(g, g.req.body.id, { seen: true });
+! const all = await Shops.find(g, { open: true }); for (const one of all) await Shops.update(g, one._id, { seen: true });
+! const shop = await Shops.get(g, g.req.body.id); await Shops.save(g, shop, { seen: true });
+! const one = await g.sys.db.getById({ ...Constants.shop, collection: 'shops', id: g.req.body.id }); return one;
+= const shop = (await Shops.find(g, { userId: Access.id(g) })).find((one) => one.key === g.req.body.key); await Shops.save(g, shop, { seen: true });
+= const rows = await Shops.find(g, { userId: Access.id(g) }); const shop = rows.find((one) => one.key === g.req.body.key); await Shops.save(g, shop, { seen: true });
+= const { shop } = await Access.look(g, g.req.body.shopId); const order = (await Orders.find(g, { shopId: shop._id })).find((one) => one.key === g.req.body.key); if (!order) throw new Error('No'); await Orders.update(g, order._id, { seen: true });
+! const shop = (await Shops.find(g, { userId: Access.id(g) })).find((one) => one.key === g.req.body.key) || g.req.body.shop; await Shops.save(g, shop, { seen: true });
+! const rows = (await Shops.find(g, { userId: Access.id(g) })).concat(g.req.body.shops); await Shops.save(g, rows[0], { seen: true });
+
+# What belongs to such a row.
+= const shop = (await Shops.find(g, { userId: Access.id(g) }))[0]; await Shops.withLock(g, shop._id, async (one) => { await Orders.find(g, { shopId: one._id, open: true }); await Orders.find(g, { userId: one.userId }); });
+! await Shops.withLock(g, g.req.body.id, async (one) => { return Orders.find(g, { shopId: one._id, open: true }); });
+! return Orders.find(g, { shopId: g.req.body.shopId, open: true });
+! return Orders.find(g, { parentId: '5', open: true });
+! return Orders.find(g, { $or: [{ shopId: g.req.body.shopId }], open: true });
+
+# An id the caller sends by a longer way : nothing says that it is of a row, so it is told.
+! const input = JSON.parse(g.req.rawBody); await Shops.update(g, input.id, { seen: true });
+! const m = new Map(); m.set('id', g.req.body.id); await Shops.update(g, m.get('id'), { seen: true });
+! const ids = []; ids.push(g.req.body.id); for (const id of ids) await Shops.update(g, id, { seen: true });
+! const ids = [g.req.body.id]; await Promise.all(ids.map((id) => Shops.update(g, id, { seen: true })));
+! function idOf(g) { return g.req.body.id; } await Shops.update(g, idOf(g), { seen: true });
+! let id = ''; if (g.req.body.id) { id = g.req.body.id; } await Shops.update(g, id, { seen: true });
+! const pick = (o) => o.id; await Shops.update(g, pick(g.req.body), { seen: true });
+! const { shop: { id } } = g.req.body; await Shops.update(g, id, { seen: true });
+! const [id] = String(g.req.query.path).split('/'); await Shops.update(g, id, { seen: true });
+! const all = await Shops.find(g, { open: true }); const shop = all.find((one) => one.no === g.req.body.no); await Shops.update(g, shop._id, { seen: true });
+! const all = await Shops.find(g, { open: true }); await Shops.update(g, all[g.req.body.at]._id, { seen: true });
+! Shops.current = g.req.body.id; await Shops.removeCurrent(g);
+! await Shops.choose(g, g.req.body.id); await Shops.removeCurrent(g);
+! const byNo = Object.fromEntries((await Shops.find(g, { open: true })).map((one) => [one.no, one])); await Shops.update(g, byNo[g.req.body.no]._id, { seen: true });
+! await new Promise((resolve) => resolve(g.req.body.id)).then((id) => Shops.update(g, id, { seen: true }));
+! const run = async (work) => work(g.req.body.id); await run(async (id) => { await Shops.update(g, id, { seen: true }); });
+
+# Only asked whether there is one, or how many.
+= return { shops: await Shops.count(g, { isOpen: true }) };
+= return { isFree: await Shops.isFree(g, String(g.req.body.name)) };
+= const others = await Shops.find(g, { isOpen: true, site: { $regex: g.req.body.domain } }, { limit: 5 }); if (others.some((one) => one.name === g.req.body.domain)) throw new Error('Taken'); return { ok: true };
+= const [taken] = await Shops.find(g, { nameKey: g.req.body.name }); if (taken) throw new Error('Taken'); return { ok: true };
+= const taken = await Shops.find(g, { nameKey: g.req.body.name }); return { isFree: taken.length === 0 };
+= const rows = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { nameKey: g.req.body.name }, limit: 1 }); return { isTaken: !!rows[0] };
+= return g.sys.db.count({ ...Constants.shop, collection: 'shops', find: { isOpen: true } });
+! return Shops.count(g, { userId: g.req.body.userId });
+! return g.sys.db.count({ ...Constants.shop, collection: 'orders', find: { userId: g.req.body.userId } });
+! const [taken] = await Shops.find(g, { nameKey: g.req.body.name }); if (taken) return taken; return { ok: true };
+! const taken = await Shops.find(g, { nameKey: g.req.body.name }); if (taken.length) return { by: taken[0].name }; return { ok: true };
+! const taken = await Shops.find(g, { nameKey: g.req.body.name }); if (taken.length) throw new Error('Taken by ' + taken[0].name); return { ok: true };
+! const [taken] = await Shops.find(g, { nameKey: g.req.body.name }); const name = taken?.name; if (name) throw new Error(name); return { ok: true };
+! return (await Shops.find(g, { isOpen: true })).slice(0, 5);
+! const rows = await Shops.find(g, { open: true }); return rows.map((one) => one.name);
+! const rows = await Shops.find(g, { open: true }); const names = rows.map((one) => one.name); return names.length ? names : [];
+= const rows = await Shops.find(g, { nameKey: g.req.body.name }); const isTaken = rows.length > 0; return { isTaken };
+= const rows = await Shops.find(g, { nameKey: g.req.body.name }); return { isTaken: rows.some((one) => one.isOpen) };
+! const rows = await Shops.find(g, { nameKey: g.req.body.name }); g.logger.log(rows); return { ok: true };
+! const rows = await Shops.find(g, { $or: g.req.body.filters }); return { isTaken: rows.length > 0 };
+! const rows = await Shops.find(g, g.req.body.find); return { isTaken: rows.length > 0 };
+! const rows = await Shops.find(g, { _id: g.req.body.id }); return { isThere: rows.length > 0 };
+! const rows = await Shops.find(g, { open: true }); return { ok: true };
+= const rows: any[] = <any>await Shops.find(g, { nameKey: g.req.body.name }); return { isTaken: rows.length > 0 };
+
+# Rows which leave although the code asks about them.
+! const [taken] = await Shops.find(g, { nameKey: g.req.body.name }); if (taken) { g.res.output = taken; } return;
+! const [taken] = await Shops.find(g, { nameKey: g.req.body.name }); if (taken && await Mail.send(g, taken)) return { ok: true }; return { ok: false };
+! const rows = await Shops.find(g, { nameKey: g.req.body.name }); return rows.length && rows;
+! const rows = await Shops.find(g, { nameKey: g.req.body.name }); const text = rows.length ? JSON.stringify(rows) : ''; return text;
+! const rows = await Shops.find(g, { nameKey: g.req.body.name }); return rows.length ? rows[0] : null;
+! const rows = await Shops.find(g, { nameKey: g.req.body.name }); if (rows.length) throw new Error(`Taken by ${rows[0].name}`); return { ok: true };
+= const rows = await Shops.find(g, { nameKey: g.req.body.name }); if (rows.length) throw new Error(`${rows.length} shops have it`); return { ok: true };
+! const rows = await Shops.find(g, { nameKey: g.req.body.name }); let first; if ((first = rows[0])) return first; return { ok: true };
+! const rows = await Shops.find(g, { nameKey: g.req.body.name }); rows.forEach((one) => g.logger.log(one.name)); return { n: rows.length };
+! const rows = await Shops.find(g, { nameKey: g.req.body.name }); const names = []; for (const one of rows) names.push(one.name); return names;
+! return !(await Shops.find(g, { nameKey: g.req.body.name })).length || (await Shops.find(g, { nameKey: g.req.body.name }));
+! const rows = await Shops.find(g, { nameKey: g.req.body.name }); return { ...(rows.length > 0 && { first: rows[0] }) };
+! const rows: any[] = <any>await g.sys.db.query(<any>{ ...Constants.shop, collection: 'shops', find: { open: true }, limit: 50 }); return rows.map((row) => ({ ...row, _id: String(row._id), userId: String(row.userId) }));
+! const rows: any[] = <any>await g.sys.db.query(<any>{ ...Constants.shop, collection: 'shops', find: { open: true }, limit: 50 }); return rows.map((row) => ({ ...row, _id: String(row._id), userId: String(row.userId?._id || row.userId) }));
+! const rows = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { open: true }, limit: 50 }); return rows.map((row) => ({ ...row, userId: row.userId?._id || row.userId }));
+! const rows = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { open: true }, limit: 50 }); return rows.map((row) => ({ ...row, _id: String(row._id) }));
+! const rows = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { open: true }, limit: 50 }); return rows.map((row) => ({ ...row }));
+! const rows = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { open: true }, sort: g.x || { a: 1 }, limit: 50 }); return rows.map((row) => ({ ...row, _id: String(row._id) }));
+! const rows = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { open: true } }); return rows.map((row) => row.name);
+! const rows = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { open: true } }); return rows.filter((row) => row.isOpen);
+! const rows = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { open: true } }); return rows.filter((row) => row.isOpen).map((row) => ({ name: row.name }));
+! const [known]: any[] = <any>await Shops.find(g, { planId: { $gt: '' } }, { limit: 1 }); if (known) return await open(known.planId); return null;
+
+# Checked by what they belong to.
+= const { order } = await Access.order(g, g.req.body.orderId, 'orders.see'); return order;
+= const order = await Orders.get(g, Access.key(g.req.body.orderId, 'order')); await Access.shop(g, order.shopId, 'orders.see'); return order;
+! const { order } = await Access.orderBadly(g, g.req.body.orderId); return order;
+! const order = await Orders.get(g, Access.key(g.req.body.orderId, 'order')); await Access.glance(g, order.shopId); return order;
+! const order = await Orders.get(g, Access.key(g.req.body.orderId, 'order')); await Access.shop(g, g.req.body.shopId, 'orders.see'); return order;
+= const { shop } = await Access.look(g, g.req.body.shopId); return shop;
+= await Access.look(g, g.req.body.shopId); return Shops.get(g, g.req.body.shopId);
+= await Access.look(g, g.req.body.shopId); return Orders.find(g, { shopId: g.req.body.shopId });
+= const order = await Orders.get(g, g.req.body.orderId); await Access.look(g, order.shopId); return order;
+= const order = await Orders.get(g, g.req.body.orderId); await Access.shop(g, order.shopId, 'a'); return order;
+= const order = await Orders.get(g, Access.key(g.req.body.orderId, 'order')); await Access.look(g, order.shopId); return order;
+! await Access.look(g, g.req.body.shopId); return Shops.get(g, g.req.body.otherId);
+! await Access.glance(g, g.req.body.shopId); return Shops.get(g, g.req.body.shopId);
+= const { order } = await Access.order(g, g.req.body.orderId, 'x'); await Orders.update(g, order._id, { seen: true });
+! const { order } = await Access.orderBadly(g, g.req.body.orderId); await Orders.update(g, order._id, { seen: true });
+= const { orderId, action } = g.req.body || {}; const { order } = await Access.order(g, orderId, action === 'a' ? 'x' : 'y'); return Orders.find(g, { parentId: order._id });
+
+# An id of the request is theirs once it was checked, and nothing beside it.
+= const body = g.req.body; await Access.look(g, body.shopId); return Shops.get(g, body.shopId);
+! const body = g.req.body; await Access.look(g, body.shopId); return Shops.get(g, body.otherId);
+! const body = g.req.body; await Access.look(g, body.shopId); return Shops.find(g, { userId: body.userId });
+= const { shopId } = g.req.body; await Access.look(g, shopId); return Shops.get(g, shopId);
+! const { shopId, otherId } = g.req.body; await Access.look(g, shopId); return Shops.get(g, otherId);
+= const shopId = String(g.req.body.shopId); await Access.look(g, shopId); return Orders.find(g, { shopId });
+! const body = g.req.body; const { shop } = await Access.look(g, body.shopId); return g.sys.system.callExternalApi({ url: body.address });
+! const body = g.req.body; const { shop } = await Access.look(g, body.shopId); const design = body.design ? body.design : shop.design; return g.sys.system.callExternalApi({ url: 'https://' + design.host });
+! return Shops.pair(g, String(g.req.body.a), String(g.req.body.b));
+! const { a, b } = g.req.body; return Shops.pair(g, a, b);
+
+# A check which only runs when the caller wants it.
+! if (g.req.body.check) await Access.look(g, g.req.body.shopId); return Shops.get(g, g.req.body.shopId);
+! const shop = await Shops.get(g, g.req.body.shopId); if (g.req.body.check) Access.assertOwner(g, shop); return shop;
+! const shop = await Shops.get(g, g.req.body.shopId); g.req.body.check && Access.assertOwner(g, shop); return shop;
+! const shop = await Shops.get(g, g.req.body.shopId); const check = () => Access.assertOwner(g, shop); return shop;
+= const shop = await Shops.get(g, g.req.body.shopId); Access.assertOwner(g, shop); return shop;
+! if (g.req.body.check) Access.assertRoot(g); return Shops.find(g, { open: true });
+! g.req.body.check ? Access.assertRoot(g) : null; return Shops.find(g, { open: true });
+= Access.assertRoot(g); return Shops.find(g, { open: true });
+! if (g.req.body.open) { return []; } else Access.assertRoot(g); return Shops.find(g, { open: true });
+
+# A check which does not cover what leaves.
+! const order = await Orders.get(g, g.req.body.orderId); if (g.req.body.check) { await Access.shop(g, order.shopId, 'x'); } return order;
+! const order = await Orders.get(g, g.req.body.orderId); if (g.req.body.check) { Access.assertOwner(g, order); } return order;
+! const order = await Orders.get(g, g.req.body.orderId); try { Access.assertOwner(g, order); } catch (e) { g.logger.log(e.message); } return order;
+! const order = await Orders.get(g, g.req.body.orderId); try { await Access.shop(g, order.shopId, 'x'); } catch (e) { g.logger.log(e.message); } return order;
+= const order = await Orders.get(g, g.req.body.orderId); try { Access.assertOwner(g, order); } catch (e) { return { ok: false }; } return order;
+! const order = await Orders.get(g, g.req.body.orderId); if (order.isOpen) return order; Access.assertOwner(g, order); return order;
+= const order = await Orders.get(g, g.req.body.orderId); if (!order) return null; Access.assertOwner(g, order); return order;
+= const order = await Orders.get(g, g.req.body.orderId); if (String(order.userId) === Access.id(g)) { return order; } return null;
+= const order = await Orders.get(g, g.req.body.orderId); return String(order.userId) === Access.id(g) ? order : null;
+! const order = await Orders.get(g, g.req.body.orderId); const isMine = String(order.userId) === Access.id(g); g.logger.log(isMine); return order;
+= const order = await Orders.get(g, g.req.body.orderId); const isMine = String(order.userId) === Access.id(g); if (!isMine) throw new Error('No'); const { name } = order; return { name };
+! const order = await Orders.get(g, g.req.body.orderId); const { name } = order; if (g.req.body.quick) return { name }; Access.assertOwner(g, order); return { name };
+! const order = await Orders.get(g, g.req.body.orderId); const other = await Orders.get(g, g.req.body.otherId); Access.assertOwner(g, other); return order;
+! const orders = await Orders.find(g, { open: true }); Access.assertOwner(g, orders[0]); return orders;
+
+# What was sent is no row : comparing a part of it says nothing of the rest.
+! const { shop } = await Access.look(g, g.req.body.shopId); const one = g.req.body.design; if (one.id !== shop.designId) throw new Error('No'); return g.sys.system.callExternalApi({ url: 'https://' + one.host });
+! const order = g.req.body.order; if (order.userId !== Access.id(g)) throw new Error('No'); return Orders.get(g, order._id);
+! const order = g.req.body.order; Access.assertOwner(g, order); return Orders.get(g, order._id);
+! const mine = g.req.body.orders.filter((one) => one.userId === Access.id(g)); return Orders.get(g, mine[0]._id);
+= const order = await Orders.get(g, g.req.body.orderId); if (String(order.userId) !== Access.id(g)) throw new Error('No'); return order;
+= const userId = g.req.body.userId; if (userId !== Access.id(g)) throw new Error('No'); return Orders.find(g, { userId });
+= const body = g.req.body; if (body.userId !== Access.id(g)) throw new Error('No'); return Orders.find(g, { userId: body.userId });
+! const body = g.req.body; if (body.userId !== Access.id(g)) throw new Error('No'); return Orders.find(g, { shopId: body.shopId });
+= const order = await Orders.get(g, g.req.body.orderId); Access.assertOwner(g, order); return g.sys.system.executeQuery({ instance: 'pg', query: `SELECT * FROM lines WHERE name = '${order.name}'` });
+! const name = String(g.req.body.name); return g.sys.system.executeQuery({ instance: 'pg', query: `SELECT * FROM lines WHERE name = '${name}'` });
+! const shop = (await Shops.find(g, { userId: Access.id(g) }))[0]; const design = g.req.body.design ? g.req.body.design : shop.design; return g.sys.system.callExternalApi({ url: 'https://' + design.host });
+
+# The row of a key each caller has.
+= public : const shop = await Shops.ofKey(g); return Orders.find(g, { shopId: shop._id });
+= public : const [shop] = await Shops.find(g, { apiKeyHash: Shops.hash(String(g.req.headers['x-api-key'])) }, { limit: 1 }); if (!shop) throw new Error('No'); return Orders.find(g, { shopId: shop._id });
+= public : const [shop] = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { apiKeyHash: Shops.hash(String(g.req.headers['x-api-key'])) }, limit: 1 }); if (!shop) throw new Error('No'); return Orders.find(g, { shopId: shop._id });
+= public : const shop = await Shops.ofKey(g); return Orders.find(g, { userId: shop.userId });
+! public : const shop = await Shops.ofKey(g); return Orders.find(g, { shopId: g.req.body.shopId });
+! public : const shop = await Shops.ofKey(g); return Orders.get(g, g.req.body.orderId);
+! public : const [shop] = await Shops.find(g, { name: String(g.req.body.name) }, { limit: 1 }); return Orders.find(g, { shopId: shop._id });
+! public : const shop = await Shops.ofKey(g); const design = g.req.body.design ? g.req.body.design : shop.design; return g.sys.system.callExternalApi({ url: 'https://' + design.host });
+! const shop = g.req.body.shop ? g.req.body.shop : await Shops.ofKey(g); return g.sys.system.callExternalApi({ url: 'https://' + shop.host });
+
+# Whose a new row is.
+! const userId = g.req.body.userId || Access.id(g); await Orders.add(g, { userId, name: 'x' });
+! const order = { userId: g.req.body.userId, name: 'x' }; await Orders.add(g, order);
+! const order = { userId: String(g.req.body.userId), name: String(g.req.body.name || '').trim() }; if (!order.name) throw new Error('No'); const saved = await Orders.add(g, order); return saved;
+= const isRoot = Access.person(g).userType === 'ROOT'; const userId = isRoot && g.req.body.userId ? String(g.req.body.userId) : Access.id(g); const order = { userId, name: String(g.req.body.name || '').trim() }; await Orders.add(g, order);
+! const isRoot = Access.person(g).userType === 'ROOT'; const userId = g.req.body.userId ? String(g.req.body.userId) : Access.id(g); const order = { userId, name: String(g.req.body.name || '').trim() }; await Orders.add(g, order);
+= const userId = Access.id(g); await Orders.add(g, { userId, name: String(g.req.body.name) });
+
+# Which columns are read.
+= const users = { ...Constants.shop, collection: Constants.col.users, select: '_id,name' }; const [user] = await g.sys.db.query({ ...users, find: { email: g.req.body.email }, limit: 1 }); return user;
+! const users = { ...Constants.shop, collection: Constants.col.users }; const [user] = await g.sys.db.query({ ...users, find: { email: Access.id(g) }, limit: 1 }); return user;
+! const users = { ...Constants.shop, collection: Constants.col.users, select: '_id,name' }; const [user] = await g.sys.db.query({ ...users, select: '_id,password', find: { email: Access.id(g) }, limit: 1 }); return user;
+! return g.sys.db.query({ ...Constants.shopsPlace, find: { open: true } });
+= return g.sys.db.query({ ...Constants.shopsPlace, find: { userId: Access.id(g) } });
+= return g.sys.db.query({ ...Constants.usersPlace, find: { email: Access.id(g) } });
+! return g.sys.db.query({ ...Constants.usersPlace, select: 'name,password', find: { email: Access.id(g) } });
+
+# A pattern with a type.
+! const { id }: any = g.req.body; await Shops.update(g, id, { seen: true });
+! const { id }: { id: string } = g.req.body; await Shops.update(g, id, { seen: true });
+! const { name }: { name: string } = g.req.body; return g.sys.system.executeQuery({ instance: 'pg', query: `SELECT * FROM lines WHERE name = '${name}'` });
+! const [name, more]: [string, any] = [g.req.body.name, 1]; return g.sys.system.executeQuery({ instance: 'pg', query: `SELECT * FROM lines WHERE name = '${name}'` });
+= const [shop, rows]: [any, any[]] = await Promise.all([Shops.find(g, { userId: Access.id(g) }), []]); await Shops.update(g, shop[0]._id, { seen: true });
+! const { shop: { id } }: { shop: { id: string } } = g.req.body; await Shops.update(g, id, { seen: true });
+! const { id = '1' }: { id?: string } = g.req.body; await Shops.update(g, id, { seen: true });
+
+# A secret, and what stands beside it.
+= const { setUp } = await Shops.known(g); return { url: setUp.url };
+! const { key } = await Shops.known(g); return { key };
+! return Shops.known(g);
+! const known = await Shops.known(g); return known;
+= const [rows, { setUp }]: [any[], any] = await Promise.all([Shops.find(g, { userId: Access.id(g) }), Shops.known(g)]); return { rows, url: setUp.url };
+! const [rows, { key, setUp }]: [any[], any] = await Promise.all([Shops.find(g, { userId: Access.id(g) }), Shops.known(g)]); return { rows, key };
+= const [rows, secret] = await Promise.all([Shops.find(g, { userId: Access.id(g) }), g.sys.system.getSecret('payments')]); g.logger.log(!!secret); return rows;
+! const [rows, secret] = await Promise.all([Shops.find(g, { userId: Access.id(g) }), g.sys.system.getSecret('payments')]); return secret;
+
+# Names and values which stand beside each other.
+! let a = 'x', name = 'y'; [a, name] = ['x', g.req.body.name]; return g.sys.system.executeQuery({ instance: 'pg', query: `SELECT * FROM lines WHERE name = '${name}'` });
+= const [rows, name] = await Promise.all([load(g, g.req.body.name), label(g)]); return g.sys.system.executeQuery({ instance: 'pg', query: `SELECT * FROM lines WHERE name = '${name}'` });
+! const [rows, { name }] = await Promise.all([load(g), g.req.body]); return g.sys.system.executeQuery({ instance: 'pg', query: `SELECT * FROM lines WHERE name = '${name}'` });
+! const [first, ...others] = [1, 2, g.req.body.name]; return g.sys.system.executeQuery({ instance: 'pg', query: `SELECT * FROM lines WHERE name = '${others[1]}'` });
+! const [, name] = [1, g.req.body.name]; return g.sys.system.executeQuery({ instance: 'pg', query: `SELECT * FROM lines WHERE name = '${name}'` });
+! const [first, name] = String(g.req.body.pair).split(','); return g.sys.system.executeQuery({ instance: 'pg', query: `SELECT * FROM lines WHERE name = '${name}'` });
+
+# An address which stands in a row : who wrote the row says where it leads, however many methods it goes through.
+! for (const hook of await g.sys.db.query({ ...Constants.shop, collection: 'hooks', find: { open: true } })) await g.sys.system.callExternalApi({ url: hook.url, method: 'POST' });
+! for (const hook of await Hooks.find(g, { open: true })) await g.sys.system.callExternalApi({ url: hook.url, method: 'POST' });
+! const hooks = await Hooks.find(g, { open: true }); await Promise.all(hooks.map((hook) => g.sys.system.callExternalApi({ url: hook.url, method: 'POST' })));
+! for (const hook of await g.sys.db.query({ ...Constants.shop, collection: 'hooks', find: { open: true } })) await Sender.send(g, hook);
+! for (const hook of await Hooks.find(g, { open: true })) await Sender.send(g, hook);
+! const hook = await Hooks.get(g, g.req.body.id); await Sender.send(g, hook);
+! for (const hook of await Hooks.find(g, { open: true })) await Sender.post(g, hook.url, { at: 1 });
+! for (const hook of await Hooks.find(g, { open: true })) await Sender.postAll(g, { url: hook.url, body: { at: 1 } });
+! for (const hook of await Hooks.find(g, { open: true })) await Sender.post(g, `https://${hook.host}/events`, { at: 1 });
+! const [hook] = await Hooks.find(g, { userId: Access.id(g) }); await Sender.send(g, hook);
+= for (const hook of await Hooks.find(g, { open: true })) await Sender.note(g, hook);
+= for (const hook of await Hooks.find(g, { open: true })) await Sender.safe(g, hook);
+= for (const hook of await Hooks.find(g, { open: true })) await Sender.post(g, 'https://api.partner.com/events/' + hook._id, { url: hook.url });
+= for (const hook of await Hooks.find(g, { open: true })) await Sender.post(g, 'https://api.partner.com/events', { url: hook.url });
+= const secret = await g.sys.system.getSecret('partner'); await Sender.post(g, secret.url, { at: 1 });
+= await Sender.send(g, { url: 'https://api.partner.com/events' });
+! for (const hook of await Hooks.find(g, { open: true })) await Sender.postAll(g, { url: hook.target, body: { at: 1 } });
+! for (const hook of await Hooks.find(g, { open: true })) await Sender.post(g, hook.target, { at: 1 });
+! for (const hook of await Hooks.find(g, { open: true })) { const base = 'https://' + hook.shop; await Sender.postAll(g, { url: `${base}/events` }); }
+= for (const hook of await Hooks.find(g, { open: true })) { const base = 'https://api.partner.com/' + hook.shop; await Sender.postAll(g, { url: `${base}/events` }); }
+= for (const hook of await g.sys.db.query({ ...Constants.shop, collection: 'hooks', find: { open: true } })) { const base = 'https://api.partner.com/' + hook.shop; await g.sys.system.callExternalApi({ url: `${base}/events` }); }
+= for (const hook of await g.sys.db.query({ ...Constants.shop, collection: 'hooks', find: { open: true } })) { const base = 'https://api.partner.com/' + hook.shop; await g.sys.system.callExternalApi({ url: base }); }
+= for (const hook of await g.sys.db.query({ ...Constants.shop, collection: 'hooks', find: { open: true } })) { const base = `https://api.partner.com/${hook.shop}`; await g.sys.system.callExternalApi({ url: `${base}/events` }); }
+= for (const hook of await Hooks.find(g, { open: true })) { const base = `https://api.partner.com/${hook.shop}`; await Sender.postAll(g, { url: `${base}/events` }); }
+= for (const hook of await Hooks.find(g, { open: true })) { const base = 'https://api.partner.com/' + hook.shop; await Sender.post(g, `${base}/events`, {}); }
+= for (const hook of await Hooks.find(g, { open: true })) { const base = 'https://api.partner.com/' + hook.shop; await Sender.post(g, base, {}); }
+= for (const hook of await Hooks.find(g, { open: true })) { const base = 'https://api.partner.com'; await Sender.post(g, `${base}/${hook.shop}/events`, {}); }
+! const hook = await Hooks.get(g, g.req.body.id); await Sender.call(g, hook);
+! for (const hook of await Hooks.find(g, { open: true })) await Sender.call(g, hook);
+! const [hook] = await Hooks.find(g, { userId: Access.id(g) }); await Sender.call(g, hook);
+= await Sender.call(g, { endpoint: 'https://a.partner.com', region: 'x' });
+
+# The host of an address.
+= const base = 'https://api.partner.com/' + g.req.body.shop; await g.sys.system.callExternalApi({ url: `${base}/events` });
+! const base = 'https://' + g.req.body.shop; await g.sys.system.callExternalApi({ url: `${base}/events` });
+! const base = 'https://api.partner.com' + g.req.body.shop; await g.sys.system.callExternalApi({ url: `${base}/events` });
+! let base = 'https://api.partner.com/' + g.req.body.shop; if (g.req.body.other) base = g.req.body.other; await g.sys.system.callExternalApi({ url: `${base}/events` });
+= const host = 'api.partner.com'; const protocol = 'https:'; await g.sys.system.callExternalApi({ url: `${protocol}//${host}/orders/${g.req.body.id}` });
+= const protocol = 'https:'; await g.sys.system.callExternalApi({ url: `${protocol}//api.partner.com/orders/${g.req.body.id}` });
+! const protocol = 'https:'; await g.sys.system.callExternalApi({ url: `${protocol}//${g.req.body.host}/orders` });
+! const { host } = g.req.body; const protocol = 'https:'; const path = '/orders'; await g.sys.system.callExternalApi({ url: `${protocol}//${host}${path}` });
+= const host = 'api.partner.com'; const protocol = 'https:'; const path = '/' + g.req.body.id; await g.sys.system.callExternalApi({ url: `${protocol}//${host}${path}` });
+! const host = 'api.partner.com'; const protocol = 'https:'; await g.sys.system.callExternalApi({ url: `${protocol}//${host}${g.req.body.more}` });

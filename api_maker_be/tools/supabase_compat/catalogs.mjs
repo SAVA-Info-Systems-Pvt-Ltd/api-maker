@@ -9,6 +9,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { own } from './place.mjs'
 import { about } from './side.mjs'
 import { MADE } from './stories/types.mjs'
 import { versions } from './versions.mjs'
@@ -31,7 +32,7 @@ const psql = (args) => (text) => { const ran = spawnSync('docker', args, { input
 const [which, address] = process.argv.slice(2)
 if (which === 'teamboard') {
   const golden = fileURLToPath(new URL('../supabase_to_api_maker_project/tests/golden/types/database.types.ts', import.meta.url))
-  take('teamboard', ['public', 'graphql_public', 'reporting'], address, golden, psql(['exec', '-i', 'am-db-kit-teamboard', 'psql', '-h', '127.0.0.1', '-U', 'postgres', '-qtA', '-v', 'ON_ERROR_STOP=1']), ['public', 'reporting'])
+  take('teamboard', ['public', 'graphql_public', 'reporting'], address, golden, psql(['exec', '-i', `am-db-${own('kit-teamboard')}`, 'psql', '-h', '127.0.0.1', '-U', 'postgres', '-qtA', '-v', 'ON_ERROR_STOP=1']), ['public', 'reporting'])
 } else {
   const ask = psql(['exec', '-i', 'supabase_db_am-compat', 'psql', '-h', '127.0.0.1', '-U', 'postgres', '-qtA', '-v', 'ON_ERROR_STOP=1']), at = about('supabase').DB_URL
   const gone = 'drop schema if exists shapes, shapes_hidden, callables, callables_other, typed, typed_else cascade'

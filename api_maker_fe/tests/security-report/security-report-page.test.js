@@ -360,7 +360,7 @@ test('an action with nothing to choose and no code is asked once, the others ope
     assert.deepEqual(applied, [], 'nothing is done before it is confirmed');
     said[4].accept();
     assert.deepEqual(applied, [{ findingKey: of.key, kind: 'DELETE_GROUP', params: { groupId: 'g1' } }]);
-    const dialogs = [ESecurityActionKind.SET_ROW_ACCESS, ESecurityActionKind.MARK_WRITABLE_COLUMNS, ESecurityActionKind.SET_PUBLIC_ACCESS, ESecurityActionKind.MOVE_SECRET, ESecurityActionKind.NARROW_GROUP];
+    const dialogs = [ESecurityActionKind.SET_ROW_ACCESS, ESecurityActionKind.MARK_WRITABLE_COLUMNS, ESecurityActionKind.SET_SERVER_WRITES, ESecurityActionKind.SET_PUBLIC_ACCESS, ESecurityActionKind.MOVE_SECRET, ESecurityActionKind.NARROW_GROUP];
     for (const kind of dialogs) act(kind);
     assert.deepEqual(opened, dialogs);
     assert.equal(said.length, once.length);

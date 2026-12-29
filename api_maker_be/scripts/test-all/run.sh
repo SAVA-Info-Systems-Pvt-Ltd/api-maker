@@ -368,7 +368,7 @@ stage_summary() {
 }
 
 usage() {
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,13p' "$AM_ALL_HERE/run.sh" | sed 's/^# \{0,1\}//'
     cat <<'TEXT'
 
 The stages :
@@ -409,6 +409,8 @@ for position in $(seq 0 "$last"); do
         exit 1
     fi
     echo "── $stage"
+    # Cargo finds the workspace, its toolchain and its flags by the folder it is called in : run.sh is called from any.
+    cd "$BE" || exit 1
     # What follows -- is for the last stage named.
     if [ "$position" -eq "$last" ]; then
         "stage_$stage" "$@"

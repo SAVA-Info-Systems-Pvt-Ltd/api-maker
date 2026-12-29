@@ -1,0 +1,33 @@
+What the scan says of texts and lists which get more, piece by piece. `=` is right as it is, `!` has a hole. `me` is the person of the token.
+
+# SQL which is put together piece by piece.
+! let s = 'SELECT * FROM shops WHERE name = '; s += `'${g.req.body.a}'`; return await g.sys.system.executeQuery({ instance: 'sql', query: s });
+! let sql = 'SELECT * FROM shops WHERE 1 = 1'; if (g.req.body.name) { sql += " AND name = '" + g.req.body.name + "'"; } return await g.sys.system.executeQuery({ instance: 'sql', query: sql });
+! let sql = 'SELECT * FROM shops WHERE name = '; sql = sql + "'" + g.req.body.a + "'"; return await g.sys.system.executeQuery({ instance: 'sql', query: sql });
+! const parts = ['SELECT * FROM shops']; parts.push(" WHERE name = '" + g.req.body.name + "'"); return await g.sys.system.executeQuery({ instance: 'sql', query: parts.join(' ') });
+! const where = " name = '" + g.req.body.name + "'"; const sql = 'SELECT * FROM shops WHERE' + where; return await g.sys.system.executeQuery({ instance: 'sql', query: sql });
+! let where = ''; where += " name = '" + g.req.body.name + "'"; const sql = 'SELECT * FROM shops WHERE' + where; return await g.sys.system.executeQuery({ instance: 'sql', query: sql });
+! let where = ''; where += ` AND name = '${g.req.body.name}'`; return await g.sys.system.executeQuery({ instance: 'sql', query: `SELECT * FROM shops WHERE 1 = 1 ${where}` });
+= let sql = 'SELECT * FROM shops WHERE 1 = 1'; if (g.req.body.name) { sql += ' AND name = ?'; } return await g.sys.system.executeQuery({ instance: 'sql', query: sql, params: [g.req.body.name] });
+= let sql = 'SELECT * FROM shops'; sql += ' LIMIT ' + Number(g.req.body.limit); return await g.sys.system.executeQuery({ instance: 'sql', query: sql });
+= let sql = 'SELECT * FROM shops'; sql += g.req.body.newest ? ' ORDER BY id DESC' : ' ORDER BY id'; return await g.sys.system.executeQuery({ instance: 'sql', query: sql });
+= let rows: any = await g.sys.system.executeQuery({ instance: 'sql', query: 'SELECT * FROM shops WHERE open = 1' }); rows = rows.filter((row) => row.name === g.req.body.name); return rows;
+= let count = 0; count += Number(g.req.body.count); return { count };
+
+# An address which is put together piece by piece.
+! let url = 'https://'; url += g.req.body.host; return await fetch(url);
+! let url = g.req.body.host; url += '/x'; return await fetch(url);
+= let url = 'https://api.shop.com/orders?'; url += 'id=' + encodeURIComponent(g.req.body.id); return await fetch(url);
+= let url = 'https://api.shop.com/orders/'; url += g.req.body.id; return await fetch(url);
+= let url = 'https://api.shop.com/orders/'; url += '?id='; url += g.req.body.id; return await fetch(url);
+! let url = 'https://'; if (g.req.body.eu) url += 'eu.'; url += g.req.body.host; return await fetch(url);
+= let key = ''; key += me; key += g.req.body.shopId; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { userId: me, key } });
+! let id = ''; id += g.req.body.id; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { _id: id } });
+! let url = 'https://api.shop.com'; url += g.req.body.path; return await fetch(url);
+
+# A list whose rows are sent.
+! const parts: string[] = []; parts.push(g.req.body.host); return await fetch('https://' + parts.join('.'));
+! const parts: string[] = ['https:/']; for (const one of g.req.body.parts) parts.push(one); return await fetch(parts.join('/'));
+! const hosts: string[] = []; hosts.push(g.req.body.host); return await fetch(`https://${hosts[0]}`);
+! const shops: any[] = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'shops', find: {} }); shops.push(g.req.body.shop); return await fetch(shops.map((one) => one.url).join(''));
+= const shops: any[] = []; shops.push({ url: 'https://api.shop.com/', name: g.req.body.name }); return await fetch(shops[0].url);

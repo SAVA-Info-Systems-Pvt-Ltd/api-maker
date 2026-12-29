@@ -460,6 +460,9 @@ pub async fn update_statement(
     if driver.json_as_text() {
         lists_and_objects_as_json(&mut set);
     }
+    if super::spelling::are_many(&am.instance) {
+        super::spelling::each_once(&set)?;
+    }
     let mut object = Document::new();
     object.insert("$set", set);
     object.insert("$where", filter);
@@ -519,6 +522,11 @@ pub async fn update_many(app: &App, am: &mut AmData, columns: &Bson, find: &Bson
             Bson::Array(rows) => rows.iter_mut().filter_map(Bson::as_document_mut).for_each(lists_and_objects_as_json),
             _ => {}
         }
+    }
+    if let Bson::Document(set) = &set
+        && super::spelling::are_many(&am.instance)
+    {
+        super::spelling::each_once(set)?;
     }
     let mut object = Document::new();
     object.insert("$set", set);

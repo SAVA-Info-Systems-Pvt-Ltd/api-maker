@@ -43,9 +43,10 @@ const GRANT_FIELDS: [&str; 8] = [
     "webSocketEventNames",
 ];
 /// The actions which change code : the page shows the change before it is made ([`preview`]).
-const CODE_ACTIONS: [&str; 10] = [
+const CODE_ACTIONS: [&str; 11] = [
     "SET_ROW_ACCESS",
     "MARK_WRITABLE_COLUMNS",
+    "SET_SERVER_WRITES",
     "SET_DATABASE_PURPOSE",
     "SET_PUBLIC_ACCESS",
     "ADD_ROW_SCOPE_HOOK",
@@ -734,7 +735,9 @@ impl Action<'_> {
     /// What an action which changes code would change ([`CODE_ACTIONS`]).
     async fn plan(&self, kind: &str) -> Done<Planned> {
         match kind {
-            "SET_ROW_ACCESS" | "MARK_WRITABLE_COLUMNS" | "SET_DATABASE_PURPOSE" => self.plan_settings(kind).await,
+            "SET_ROW_ACCESS" | "MARK_WRITABLE_COLUMNS" | "SET_SERVER_WRITES" | "SET_DATABASE_PURPOSE" => {
+                self.plan_settings(kind).await
+            }
             "SET_PUBLIC_ACCESS" => self.plan_public_access().await,
             "ADD_ROW_SCOPE_HOOK" => self.plan_row_scope_hook().await,
             "REPLACE_HOOK_CODE" => self.plan_replace_hook_code().await,
@@ -1101,13 +1104,11 @@ impl Action<'_> {
             return Err(moved.to_owned());
         }
         let target = self.finding.get_document("target").cloned().unwrap_or_default();
-        let what = format!(
-            "{} \"{}\"",
-            rules::code_kind_label(&text_of(&target, "codeKind")),
-            Some(text_of(&target, "codeName"))
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| shown(&stored, "name"))
-        );
+        // (The change may be one of a utility class which the code of the finding calls.)
+        let is_of_the_finding = text_of(&target, "codeDocId") == id;
+        let kind = if is_of_the_finding { text_of(&target, "codeKind") } else { "UTILITY_CLASS".to_owned() };
+        let name = Some(text_of(&target, "codeName")).filter(|name| is_of_the_finding && !name.is_empty());
+        let what = format!("{} \"{}\"", rules::code_kind_label(&kind), name.unwrap_or_else(|| shown(&stored, "name")));
         let label = self
             .option
             .map(|option| text_of(option, "label"))
@@ -1266,8 +1267,8 @@ impl Action<'_> {
         Ok((existing, name))
     }
 
-    /// `SET_ROW_ACCESS`, `MARK_WRITABLE_COLUMNS`, `SET_DATABASE_PURPOSE` : what the settings of the table (or of its
-    /// database) say, written into the ones which are there, else into new ones.
+    /// `SET_ROW_ACCESS`, `MARK_WRITABLE_COLUMNS`, `SET_SERVER_WRITES`, `SET_DATABASE_PURPOSE` : what the settings of the table
+    /// (or of its database) say, written into the ones which are there, else into new ones.
     async fn plan_settings(&self, kind: &str) -> Done<Planned> {
         use crate::consts::text::{COLLECTION_SETTINGS, DATABASE_SETTINGS};
         let target = self.finding.get_document("target").cloned().unwrap_or_default();
@@ -1306,6 +1307,11 @@ impl Action<'_> {
             "SET_ROW_ACCESS" => format!("{what} say that everybody may read its rows."),
             "MARK_WRITABLE_COLUMNS" => {
                 format!("{what} say that persons may write {}.", texts_of(self.params, "columns").join(", "))
+            }
+            "SET_SERVER_WRITES" => {
+                let columns =
+                    self.params.get_document("values").map(|values| values.keys().cloned().collect::<Vec<_>>());
+                format!("{what} say that the server writes {}.", columns.unwrap_or_default().join(", "))
             }
             _ => format!("{what} say what it is for : {}.", text_of(self.params, "databasePurpose")),
         };
@@ -2069,6 +2075,27 @@ mod tests {
                 "Fixed by \"Turn the checks of TLS back on\" : Custom API \"orders_report\", line 4 : Turn the checks of TLS back on."
             )
         );
+
+        // The mistake of a code is in a utility class it calls : the change is the one of the class, and is called so.
+        let sender = "class Sender {\n    async post(g: any, url: string) {\n        return g.sys.system.callExternalApi({ url, method: 'POST' });\n    }\n}\nexport = new Sender();";
+        let class = doc! { "name": "Sender", "folderPath": "/", "utilityClassCode": sender, "versions": [{ "name": "Original", "version": "-1", "isActive": true, "apiCodeStr": sender }], "codeLanguage": "typescript", "user": &account, "active": true };
+        model_call(&app, Model::UtilityClasses, Operation::Create, None, class).await.expect("the class");
+        let calls = "import * as Sender from 'Sender';\nasync function main(g: any) {\n    return Sender.post(g, g.req.body.url);\n}\nmodule.exports = main;";
+        let basic_info = basic_info.replace("orders_report", "try_hook").replace("/orders-report", "/try-hook");
+        let api = doc! { "name": "try_hook", "functionBasicInfo": basic_info.replace("IS_PUBLIC", "TOKEN_ACCESS"), "functionCode": calls, "user": &account, "active": true };
+        model_call(&app, Model::CustomApis, Operation::Create, None, api).await.expect("the custom API is saved");
+        let scanned = scan::scan(&app, &user, "tester", None, Vec::new(), &doc! {}).await.expect("a scan").report;
+        let reached = of_type(&scanned, "CODE_SSRF").expect("the address of the request");
+        assert_eq!(reached.get_document("target").and_then(|target| target.get_str("codeName")).ok(), Some("try_hook"));
+        let asked = doc! { "findingKey": shown(&reached, "key"), "kind": "APPLY_CODE_FIX" };
+        let seen = preview(&app, &user, &asked).await.expect("a preview");
+        assert_eq!(seen.get_str("what").ok(), Some("Utility class \"Sender\""));
+        let after = sender.replace("({ url,", "({ onlyPublicAddresses: true, url,");
+        assert_eq!((seen.get_str("before").ok(), seen.get_str("after").ok()), (Some(sender), Some(after.as_str())));
+        let answer = apply(&app, &user, "tester", &asked).await.expect("applied");
+        let saved = kept(collection::UTILITY_CLASSES).find_one(doc! { "name": "Sender" }).await.expect("read");
+        assert_eq!(saved.expect("the class").get_str("utilityClassCode").ok(), Some(after.as_str()));
+        assert!(of_type(answer.get_document("report").expect("the report of the scan"), "CODE_SSRF").is_none());
 
         // The API needs a token : its Basic Info says so, its code stays the fixed one.
         let public = of_type(&report, "CUSTOM_API_PUBLIC").expect("the API is public");

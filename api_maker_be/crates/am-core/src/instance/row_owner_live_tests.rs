@@ -856,6 +856,60 @@ async fn writes(site: &mut Site) {
         .await;
 }
 
+/// The column which says whose a row is, in every spelling a database takes for it : a row stays the person's, and nobody gets
+/// one put into theirs. The APIs without a schema send the names as they came.
+async fn spellings(site: &mut Site) {
+    site.fill().await;
+    let (diya, kabir) = (site.id(1), site.id(2));
+    let gen_api = |kind: K| InstanceApi { kind, schema: false };
+    let names =
+        ["CUSTOMER_ID", "Customer_Id", "cu\u{17f}tomer_id", "\u{ff43}ustomer_id", "customer_id ", "customer\u{ad}_id"];
+    for (at, name) in names.into_iter().enumerate() {
+        for of in [api, gen_api as fn(K) -> InstanceApi] {
+            let given = (Some(1), Document::new(), bson!({ name: &kabir, "total": 5 }));
+            let said = site.ask("diya", "orders", of(K::UpdateById), given).await;
+            let held = site.held("orders", 1, "customer_id").await;
+            site.check(
+                "update by id",
+                held.as_deref() == Some(&diya),
+                &format!("{name:?} : {held:?} {} {}", said.status, said.message),
+            );
+            // Both spellings, the one of another person last.
+            let given = (Some(1), Document::new(), bson!({ "customer_id": &diya, "total": 5, name: &kabir }));
+            let said = site.ask("diya", "orders", of(K::UpdateById), given).await;
+            let held = site.held("orders", 1, "customer_id").await;
+            site.check(
+                "both",
+                held.as_deref() == Some(&diya),
+                &format!("{name:?} : {held:?} {} {}", said.status, said.message),
+            );
+            let given = bson!({ "find": { "total": { "$gt": 0 } }, "updateData": { name: &kabir, "total": 5 } });
+            let said = site.ask("diya", "orders", of(K::UpdateMany), (None, doc! {}, given)).await;
+            let held = site.held("orders", 2, "customer_id").await;
+            site.check(
+                "update many",
+                held.as_deref() == Some(&diya),
+                &format!("{name:?} : {held:?} {} {}", said.status, said.message),
+            );
+        }
+        let id = 30 + u8::try_from(at).expect("a few");
+        let given = bson!({ site.key(): site.id(id), name: &kabir, "total": 1 });
+        let said = site.ask("diya", "orders", gen_api(K::BulkInsert), (None, doc! {}, given)).await;
+        let held = site.held("orders", id, "customer_id").await;
+        let is_hers = held.as_deref().is_none_or(|held| held == diya);
+        site.check("save", is_hers, &format!("{name:?} : {held:?} {} {}", said.status, said.message));
+    }
+    // The ticket a message hangs on, and who wrote it.
+    for (name, to) in [("TICKET_ID", site.id(2)), ("USER_ID", kabir.clone())] {
+        let given = (Some(1), Document::new(), bson!({ name: to, "words": "hi" }));
+        let said = site.ask("diya", "ticket_messages", gen_api(K::UpdateById), given).await;
+        let held =
+            (site.held("ticket_messages", 1, "ticket_id").await, site.held("ticket_messages", 1, "user_id").await);
+        let is_right = held == (Some(site.id(1)), Some(diya.clone()));
+        site.check("a message", is_right, &format!("{name} : {held:?} {} {}", said.status, said.message));
+    }
+}
+
 /// What only MongoDB has : a document put in the place of another, lists changed in place, pipelines, operators, and the APIs
 /// without a schema.
 async fn documents(site: &mut Site) {
@@ -1014,6 +1068,7 @@ async fn on(name: &str, kind: &'static str, variable: &str) {
     let Some(mut site) = Box::pin(Site::open(name, kind, variable)).await else { return };
     Box::pin(reads(&mut site)).await;
     Box::pin(writes(&mut site)).await;
+    Box::pin(spellings(&mut site)).await;
     if site.is_mongo() {
         Box::pin(documents(&mut site)).await;
     }

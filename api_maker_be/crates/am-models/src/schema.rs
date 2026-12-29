@@ -375,9 +375,9 @@ const SETTINGS_MODELS: [&str; 4] = ["am_instance_api_settings", "am_system_api_s
 /// - `mustChangePassword` of the users : the person still has the first password it was given (the default users a
 ///   file of the settings names) : the panel lets it do nothing but choose its own
 ///   (`am-core` `sites::users`).
-/// - `rowAccess`, `rowOwner`, `personsMayWrite` and `databasePurpose` of the settings of the APIs of tables : whose the
-///   rows of a table are, which columns persons may write themselves, what a database is for ; `publicAccess` of the custom
-///   APIs : how one without a token checks who calls it.
+/// - `rowAccess`, `rowOwner`, `personsMayWrite`, `serverWrites` and `databasePurpose` of the settings of the APIs of tables :
+///   whose the rows of a table are, which columns persons may write themselves and which ones the server writes, what a
+///   database is for ; `publicAccess` of the custom APIs : how one without a token checks who calls it.
 /// - `calculated.jsonColumns` of the schemas : the columns which hold free data (`EType.json`), by their names.
 /// - `utilityClassFolderPath` of the test cases : the folder of the utility class one is for, which tells two classes of one
 ///   name apart.
@@ -422,7 +422,7 @@ fn rust_only(dump: &mut Json) {
         insert_before_id(paths, "secretName", text.clone());
     }
     if let Some(paths) = models["am_instance_api_settings"]["paths"].as_object_mut() {
-        for name in ["rowAccess", "rowOwner", "personsMayWrite", "databasePurpose"] {
+        for name in ["rowAccess", "rowOwner", "personsMayWrite", "serverWrites", "databasePurpose"] {
             insert_before_id(paths, name, anything.clone());
         }
     }

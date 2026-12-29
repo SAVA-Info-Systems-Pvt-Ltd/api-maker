@@ -1,0 +1,694 @@
+What the scan says of what an object holds under each of its keys, with the utility classes of `rows_tests.rs`. A line which starts with `=` is right as it
+is, and nothing may be told about it ; one with `!` has a hole, and something has to be. `me` is the person of the token.
+
+# An object which holds the person beside an id of the request.
+= const about = { userId: me, shopId: g.req.body.shopId }; return Orders.find(g, { userId: about.userId });
+! const about = { userId: me, shopId: g.req.body.shopId }; return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; about.shopId = g.req.body.shopId; return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; about['shopId'] = g.req.body.shopId; return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; about[g.req.body.key] = g.req.body.value; return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; Object.assign(about, g.req.body); return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me, ...g.req.body }; return Orders.find(g, { shopId: about.shopId });
+! const about: any = { ...g.req.body, userId: me }; return Orders.find(g, { shopId: about.shopId });
+= const about: any = { ...g.req.body, userId: me }; return Orders.find(g, { userId: about.userId });
+! const { shopId } = { userId: me, shopId: g.req.body.shopId }; return Orders.find(g, { shopId });
+! const about = { userId: me, shopId: g.req.body.shopId }; const { shopId } = about; return Orders.find(g, { shopId });
+= const about = { userId: me, shopId: g.req.body.shopId }; const { userId } = about; return Orders.find(g, { userId });
+! const about = { userId: me, shopId: g.req.body.shopId }; const shopId = about.shopId; return Orders.find(g, { shopId });
+= const about = { userId: me, shopId: g.req.body.shopId }; const userId = about.userId; return Orders.find(g, { userId });
+! const about = { who: { userId: me }, what: { shopId: g.req.body.shopId } }; return Orders.find(g, { shopId: about.what.shopId });
+= const about = { who: { userId: me }, what: { shopId: g.req.body.shopId } }; return Orders.find(g, { userId: about.who.userId });
+! const about = { who: { userId: me, shopId: g.req.body.shopId } }; return Orders.find(g, { shopId: about.who.shopId });
+! const about = { userId: me, shopId: g.req.body.shopId }; return Orders.find(g, { note: `${about.shopId}` });
+= const about = { userId: me, shopId: g.req.body.shopId }; return Orders.find(g, { userId: `${about.userId}` });
+= const about = { userId: me, open: true }; return Orders.find(g, about);
+= const about = { userId: me, open: true }; return Orders.find(g, { ...about });
+= const about = { userId: me, shopId: g.req.body.shopId }; return Orders.find(g, about);
+= const about = { userId: me, shopId: g.req.body.shopId }; return Orders.find(g, { ...about, open: true });
+! const rows = [{ userId: me, shopId: g.req.body.shopId }]; for (const row of rows) await Shops.update(g, row.shopId, { seen: true });
+! const rows = []; rows.push({ userId: me, shopId: g.req.body.shopId }); for (const row of rows) await Shops.update(g, row.shopId, { seen: true });
+! const rows = g.req.body.ids.map((id) => ({ userId: me, id })); for (const row of rows) await Shops.update(g, row.id, { seen: true });
+! const rows = g.req.body.ids.map((id) => ({ userId: me, id })); for (const { id } of rows) await Shops.update(g, id, { seen: true });
+! const about = { userId: me, shopId: g.req.body.shopId }; return (await Shops.find(g, { _id: about.shopId }))[0];
+! const about = { userId: me, shopId: g.req.body.shopId }; return Shops.get(g, about.shopId);
+! const about = { userId: me, shopId: g.req.body.shopId }; await Shops.update(g, about.shopId, { seen: true });
+! const about = { userId: me, shopId: g.req.body.shopId }; await g.sys.db.removeById({ ...Constants.shop, collection: 'shops', id: about.shopId });
+
+# The caller takes the place of the person in a key.
+! const about: any = { userId: me }; if (g.req.body.userId) about.userId = g.req.body.userId; return Orders.find(g, { userId: about.userId });
+! const about: any = { userId: me }; about.userId = g.req.body.userId; return Orders.find(g, { userId: about.userId });
+! const about: any = { userId: g.req.body.userId || me }; return Orders.find(g, { userId: about.userId });
+! const about: any = { userId: me }; Object.assign(about, g.req.body); return Orders.find(g, { userId: about.userId });
+! const about: any = { userId: me, ...g.req.body }; return Orders.find(g, { userId: about.userId });
+! const find: any = { userId: me }; Object.assign(find, g.req.body.find); return Orders.find(g, find);
+! return Orders.find(g, { userId: me, ...g.req.body.find });
+= return Orders.find(g, { ...g.req.body.find, userId: me });
+= const find = { ...g.req.body.find, userId: me }; return Orders.find(g, find);
+= const find = Object.assign({}, g.req.body.find, { userId: me }); return Orders.find(g, find);
+= const about: any = { userId: me }; if (Access.isRoot(g) && g.req.body.userId) about.userId = g.req.body.userId; return Orders.find(g, { userId: about.userId });
+
+# Through a class : the object is handed over.
+! return Orders.ofShop(g, { userId: me, shopId: g.req.body.shopId });
+! return Orders.ofShop(g, { userId: me });
+! const about: any = { userId: me }; about.shopId = g.req.body.shopId; return Orders.ofShop(g, about);
+! const about: any = { userId: me }; Object.assign(about, g.req.body); return Orders.ofShop(g, about);
+! const about: any = { userId: me }; about[g.req.body.key] = g.req.body.value; return Orders.ofShop(g, about);
+! const about: any = { userId: me, ...g.req.body }; return Orders.ofShop(g, about);
+= return Orders.ofPerson(g, { userId: me, shopId: g.req.body.shopId });
+= return Orders.ofPerson(g, { userId: me });
+= const about: any = { userId: me }; about.shopId = g.req.body.shopId; return Orders.ofPerson(g, about);
+= const [shop] = await Shops.find(g, { userId: me }); return Orders.ofShop(g, { userId: me, shopId: shop._id });
+= const [shop] = await Shops.find(g, { userId: me }); return Orders.ofShop(g, { userId: me, shopId: shop._id, note: g.req.body.note });
+= const [shop] = await Shops.find(g, { userId: me }); const about: any = { userId: me, note: g.req.body.note }; about.shopId = shop._id; return Orders.ofShop(g, about);
+= const [shop] = await Shops.find(g, { userId: me }); const about = { userId: me, shopId: shop._id, note: g.req.body.note }; return Orders.find(g, { shopId: about.shopId });
+
+# Rows of the person and rows the code made, beside something of the request.
+! const [shop] = await Shops.find(g, { userId: me }); const about = { shop, orderId: g.req.body.orderId }; return Orders.get(g, about.orderId);
+= const [shop] = await Shops.find(g, { userId: me }); const about = { shop, orderId: g.req.body.orderId }; return Orders.find(g, { shopId: about.shop._id });
+= const [shop] = await Shops.find(g, { userId: me }); const about = { shopId: shop._id, orderId: g.req.body.orderId }; return Orders.find(g, { shopId: about.shopId });
+! const [shop] = await Shops.find(g, { userId: me }); const about = { shopId: shop._id, orderId: g.req.body.orderId }; return Orders.find(g, { _id: about.orderId });
+! const [shop] = await Shops.find(g, { userId: me }); return Orders.ofShop(g, { mine: shop._id, shopId: g.req.body.shopId });
+! const order = await Orders.add(g, { userId: me }); const about = { order, shopId: g.req.body.shopId }; return Orders.find(g, { shopId: about.shopId });
+= const order = await Orders.add(g, { userId: me }); const about = { orderId: order._id, note: g.req.body.note }; await Orders.update(g, about.orderId, { seen: true });
+! const order = await Orders.add(g, { userId: me }); const about = { orderId: order._id, otherId: g.req.body.otherId }; await Orders.update(g, about.otherId, { seen: true });
+! const order = await Orders.add(g, { userId: me }); return Orders.ofShop(g, { orderId: order._id, shopId: g.req.body.shopId });
+
+# A row of anybody which gets the person into one of its keys.
+! const shop = await Shops.get(g, g.req.body.shopId); shop.userId = me; return Orders.find(g, { shopId: shop._id });
+! const input: any = g.req.body; input.userId = me; return Orders.find(g, { shopId: input.shopId });
+= const input: any = g.req.body; input.userId = me; return Orders.find(g, { userId: input.userId });
+
+# A function of the code itself.
+! const read = (about: any) => Orders.find(g, { shopId: about.shopId }); return read({ userId: me, shopId: g.req.body.shopId });
+= const read = (about: any) => Orders.find(g, { userId: about.userId }); return read({ userId: me, shopId: g.req.body.shopId });
+
+# In the code itself : an object which holds the person beside an id of the request.
+= const about = { userId: me, shopId: g.req.body.shopId }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const about = { userId: me, shopId: g.req.body.shopId }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+! const about: any = { userId: me }; about.shopId = g.req.body.shopId; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+! const about: any = { userId: me }; about['shopId'] = g.req.body.shopId; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+! const about: any = { userId: me }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+! const about: any = { userId: me }; about[g.req.body.key] = g.req.body.value; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+! const about: any = { userId: me }; Object.assign(about, g.req.body); return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+! const about: any = { userId: me, ...g.req.body }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+! const about: any = { ...g.req.body, userId: me }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+= const about: any = { ...g.req.body, userId: me }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const { shopId } = { userId: me, shopId: g.req.body.shopId }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId } });
+! const about = { userId: me, shopId: g.req.body.shopId }; const { shopId } = about; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId } });
+= const about = { userId: me, shopId: g.req.body.shopId }; const { userId } = about; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId } });
+! const about = { userId: me, shopId: g.req.body.shopId }; const shopId = about.shopId; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId } });
+= const about = { userId: me, shopId: g.req.body.shopId }; const userId = about.userId; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId } });
+! const about = { who: { userId: me }, what: { shopId: g.req.body.shopId } }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.what.shopId } });
+= const about = { who: { userId: me }, what: { shopId: g.req.body.shopId } }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.who.userId } });
+! const about = { who: { userId: me, shopId: g.req.body.shopId } }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.who.shopId } });
+! const about = { userId: me, shopId: g.req.body.shopId }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { note: `${about.shopId}` } });
+= const about = { userId: me, shopId: g.req.body.shopId }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: `${about.userId}` } });
+= const about = { userId: me, open: true }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: about });
+= const about = { userId: me, open: true }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { ...about } });
+= const about = { userId: me, shopId: g.req.body.shopId }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: about });
+= const about = { userId: me, shopId: g.req.body.shopId }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { ...about, open: true } });
+! const rows = [{ userId: me, shopId: g.req.body.shopId }]; for (const row of rows) await g.sys.db.updateById({ ...Constants.shop, collection: 'shops', id: row.shopId, updateData: { seen: true } });
+! const rows = []; rows.push({ userId: me, shopId: g.req.body.shopId }); for (const row of rows) await g.sys.db.updateById({ ...Constants.shop, collection: 'shops', id: row.shopId, updateData: { seen: true } });
+! const rows = g.req.body.ids.map((id) => ({ userId: me, id })); for (const row of rows) await g.sys.db.updateById({ ...Constants.shop, collection: 'shops', id: row.id, updateData: { seen: true } });
+! const rows = g.req.body.ids.map((id) => ({ userId: me, id })); for (const { id } of rows) await g.sys.db.updateById({ ...Constants.shop, collection: 'shops', id: id, updateData: { seen: true } });
+! const about = { userId: me, shopId: g.req.body.shopId }; return (await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { _id: about.shopId } }))[0];
+! const about = { userId: me, shopId: g.req.body.shopId }; return g.sys.db.getById({ ...Constants.shop, collection: 'shops', id: about.shopId });
+! const about = { userId: me, shopId: g.req.body.shopId }; await g.sys.db.updateById({ ...Constants.shop, collection: 'shops', id: about.shopId, updateData: { seen: true } });
+
+# In the code itself : the caller takes the place of the person in a key.
+! const about: any = { userId: me }; if (g.req.body.userId) about.userId = g.req.body.userId; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const about: any = { userId: me }; about.userId = g.req.body.userId; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const about: any = { userId: g.req.body.userId || me }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const about: any = { userId: me }; Object.assign(about, g.req.body); return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const about: any = { userId: me, ...g.req.body }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const find: any = { userId: me }; Object.assign(find, g.req.body.find); return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: find });
+! return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: me, ...g.req.body.find } });
+= return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { ...g.req.body.find, userId: me } });
+= const find = { ...g.req.body.find, userId: me }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: find });
+= const find = Object.assign({}, g.req.body.find, { userId: me }); return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: find });
+= const about: any = { userId: me }; if (Access.isRoot(g) && g.req.body.userId) about.userId = g.req.body.userId; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+
+# In the code itself : through a class : the object is handed over.
+= const [shop] = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { userId: me } }); const about = { userId: me, shopId: shop._id, note: g.req.body.note }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+
+# In the code itself : rows of the person and rows the code made, beside something of the request.
+! const [shop] = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { userId: me } }); const about = { shop, orderId: g.req.body.orderId }; return g.sys.db.getById({ ...Constants.shop, collection: 'orders', id: about.orderId });
+= const [shop] = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { userId: me } }); const about = { shop, orderId: g.req.body.orderId }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shop._id } });
+= const [shop] = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { userId: me } }); const about = { shopId: shop._id, orderId: g.req.body.orderId }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+! const [shop] = await g.sys.db.query({ ...Constants.shop, collection: 'shops', find: { userId: me } }); const about = { shopId: shop._id, orderId: g.req.body.orderId }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { _id: about.orderId } });
+! const order = await Orders.add(g, { userId: me }); const about = { order, shopId: g.req.body.shopId }; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+= const order = await Orders.add(g, { userId: me }); const about = { orderId: order._id, note: g.req.body.note }; await g.sys.db.updateById({ ...Constants.shop, collection: 'orders', id: about.orderId, updateData: { seen: true } });
+! const order = await Orders.add(g, { userId: me }); const about = { orderId: order._id, otherId: g.req.body.otherId }; await g.sys.db.updateById({ ...Constants.shop, collection: 'orders', id: about.otherId, updateData: { seen: true } });
+
+# In the code itself : a row of anybody which gets the person into one of its keys.
+! const shop = await g.sys.db.getById({ ...Constants.shop, collection: 'shops', id: g.req.body.shopId }); shop.userId = me; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: shop._id } });
+! const input: any = g.req.body; input.userId = me; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: input.shopId } });
+= const input: any = g.req.body; input.userId = me; return g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: input.userId } });
+
+# In the code itself : a function of the code itself.
+! const read = (about: any) => g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } }); return read({ userId: me, shopId: g.req.body.shopId });
+= const read = (about: any) => g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } }); return read({ userId: me, shopId: g.req.body.shopId });
+
+# A function of the code which puts something into an object around it.
+! const about: any = { userId: me }; const put = (field: string, value: any) => { about[field] = value; }; put('shopId', g.req.body.shopId); return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; const put = (field: string, value: any) => { if (value) (<any>about)[field] = value; }; put('shopId', g.req.body.shopId); return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; const put = (field: string, value: any) => { if (value) (about as any)[field] = value; }; put('shopId', g.req.body.shopId); return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; const put = (value: any) => { about.shopId = value; }; put(g.req.body.shopId); return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; function put(value: any) { about.shopId = value; } put(g.req.body.shopId); return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; const put = (value: any) => { Object.assign(about, value); }; put(g.req.body); return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; const put = (field: string, value: any) => { about[field] = value; }; put('shopId', g.req.body.shopId); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { shopId: about.shopId } });
+! const about: any = { userId: me }; const put = (field: string, value: any) => { (<any>about)[field] = value; }; put('shopId', g.req.body.shopId); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { shopId: about.shopId } });
+= const about: any = { userId: me }; const put = (field: string, value: any) => { about[field] = value; }; put('state', 'open'); return Orders.find(g, { userId: about.userId, state: about.state });
+= const about: any = { open: true }; const put = (field: string, value: any) => { about[field] = value; }; put('userId', me); return Orders.find(g, { userId: about.userId });
+! const about: any = { userId: me }; ['shopId'].forEach((field) => { about[field] = g.req.body[field]; }); return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; ['shopId'].forEach((field) => { (<any>about)[field] = g.req.body[field]; }); return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; for (const field of ['shopId', 'state']) { if (g.req.body[field]) (<any>about)[field] = g.req.body[field]; } return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; for (const field of ['shopId', 'state']) { if (g.req.body[field]) (about as any)[field] = g.req.body[field]; } return Orders.find(g, { shopId: about.shopId });
+! const about = { userId: me }; (about as any).shopId = g.req.body.shopId; return Orders.find(g, { shopId: (about as any).shopId });
+! const about = { userId: me }; (<any>about).shopId = g.req.body.shopId; return Orders.find(g, { shopId: (<any>about).shopId });
+
+# A key of the person which somebody else may be put under.
+! const about: any = { userId: me }; const put = (field: string, value: any) => { (<any>about)[field] = value; }; put('userId', g.req.body.userId); return Orders.find(g, { userId: about.userId });
+! const about: any = { userId: me }; const put = (field: string, value: any) => { (about as any)[field] = value; }; put('userId', g.req.body.userId); return Orders.find(g, { userId: about.userId });
+! const about: any = { userId: me }; const put = (field: string, value: any) => { about[field] = value; }; put('userId', g.req.body.userId); return Orders.find(g, { userId: about.userId });
+! const about: any = { userId: me }; for (const field of ['userId', 'state']) { if (g.req.body[field]) (<any>about)[field] = g.req.body[field]; } return Orders.find(g, { userId: about.userId });
+! const about = { userId: me }; (about as any).userId = g.req.body.userId; return Orders.find(g, { userId: about.userId });
+! const about = { userId: me }; (<any>about).userId = g.req.body.userId; return Orders.find(g, { userId: about.userId });
+= const about = { userId: me }; (about as any).shopId = g.req.body.shopId; return Orders.find(g, { userId: about.userId, shopId: (about as any).shopId });
+= const about = { userId: me }; (<any>about).shopId = g.req.body.shopId; return Orders.find(g, { userId: (<any>about).userId });
+= const about: any = { userId: me, shopId: g.req.body.shopId }; return Orders.find(g, { userId: (about || {}).userId });
+! const about: any = { userId: me, shopId: g.req.body.shopId }; return Orders.find(g, { shopId: (about || {}).shopId });
+= const about: any = { userId: me, shopId: g.req.body.shopId }; return Orders.find(g, { userId: (<{ userId: string }>about)['userId'] });
+! const about: any = { userId: me, shopId: g.req.body.shopId }; return Orders.find(g, { shopId: (about as { shopId: string })['shopId'] });
+= const body: any = { ...g.req.body, userId: me }; return Orders.find(g, { userId: (body as any).userId });
+! const body: any = { userId: me, ...g.req.body }; return Orders.find(g, { userId: (body as any).userId });
+
+# The fields the caller may say, one after the other.
+= const about: any = { userId: me, shopId: 'mine' }; for (const field of ['state', 'note']) { if (g.req.body[field]) about[field] = g.req.body[field]; } return Orders.find(g, { userId: about.userId });
+= const find: any = { userId: me }; for (const field of ['state', 'note']) { if (g.req.body[field]) find[field] = g.req.body[field]; } return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const find: any = { userId: me }; for (const field of ['state', 'userId']) { if (g.req.body[field]) find[field] = g.req.body[field]; } return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const find: any = { userId: me }; for (const field in g.req.body) { find[field] = g.req.body[field]; } return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const find: any = { userId: me }; Object.keys(g.req.body).forEach((field) => { find[field] = g.req.body[field]; }); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+= const FIELDS = ['state', 'note']; const find: any = { userId: me }; FIELDS.forEach((field) => { find[field] = g.req.body[field]; }); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const FIELDS = ['state', 'userId'] as const; const find: any = { userId: me }; FIELDS.forEach((field) => { find[field] = g.req.body[field]; }); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const find: any = { userId: me }; const put = (field: string, value: any) => { find[field] = value; }; put('state', 'open'); Object.keys(g.req.body).forEach((key) => put(key, g.req.body[key])); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const find: any = { userId: me }; Object.entries(g.req.body).forEach(([field, value]) => { find[field] = value; }); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const find: any = { userId: me }; Object.keys(g.req.body).filter((key) => key !== 'x').forEach((key) => { find[key] = g.req.body[key]; }); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const find: any = { userId: me }; for (const [field, value] of Object.entries(g.req.body)) { find[field] = value; } return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+= const mine: any[] = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { userId: me } }); return await Promise.all(mine.filter((one) => one.state === g.req.body.state).map((row) => Orders.find(g, { orderId: row._id })));
+= const mine: any[] = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { userId: me } }); return await Promise.all(mine.filter((one) => one.state === g.req.body.state).map((row) => g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { _id: row._id } })));
+! return await Promise.all(g.req.body.ids.filter((id) => !!id).map((id) => g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { _id: id } })));
+! return await Promise.all((g.req.body.ids as string[]).map((id) => g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { _id: id } })));
+! return await (g.sys.db as any).query({ instance: 'sql', database: 'shop', collection: 'orders', find: g.req.body.find });
+! return await (<any>g.sys.db).query({ instance: 'sql', database: 'shop', collection: 'orders', find: { shopId: g.req.body.shopId } });
+
+# What the caller sent goes through a key of an object (hooks belong to nobody, nothing reads the person).
+! const input: any = {}; input.id = g.req.body.id; await g.sys.db.removeById({ ...Constants.shop, collection: 'hooks', id: input.id });
+! const input: any = { id: g.req.body.id }; await g.sys.db.removeById({ ...Constants.shop, collection: 'hooks', id: input.id });
+! const input: any = { ...g.req.body }; await g.sys.db.removeById({ ...Constants.shop, collection: 'hooks', id: input.id });
+! const { a, ...rest } = g.req.body; await g.sys.db.removeById({ ...Constants.shop, collection: 'hooks', id: rest.id });
+! const input: any = {}; Object.assign(input, g.req.body); await g.sys.db.removeById({ ...Constants.shop, collection: 'hooks', id: input.id });
+! const input: any = {}; for (const key of Object.keys(g.req.body)) input[key] = g.req.body[key]; await g.sys.db.removeById({ ...Constants.shop, collection: 'hooks', id: input.id });
+! const input: any = {}; input.what = {}; input.what.id = g.req.body.id; await g.sys.db.removeById({ ...Constants.shop, collection: 'hooks', id: input.what.id });
+! const input: any = {}; input.id = g.req.body.id; const { id } = input; await g.sys.db.removeById({ ...Constants.shop, collection: 'hooks', id });
+! const [hook] = await Hooks.find(g, { open: true }); hook._id = g.req.body.id; await g.sys.db.removeById({ ...Constants.shop, collection: 'hooks', id: hook._id });
+= const [hook] = await Hooks.find(g, { open: true }); hook.note = g.req.body.note; await g.sys.db.updateById({ ...Constants.shop, collection: 'hooks', id: hook._id, updateData: { seen: true } });
+= const [hook] = await Hooks.find(g, { open: true }); const about = { id: hook._id, note: g.req.body.note }; await g.sys.db.updateById({ ...Constants.shop, collection: 'hooks', id: about.id, updateData: { seen: true } });
+= const about = { id: 'main', note: g.req.body.note }; await g.sys.db.updateById({ ...Constants.shop, collection: 'hooks', id: about.id, updateData: { seen: true } });
+! const about = { id: 'main', note: g.req.body.note }; about.id = g.req.body.id; await g.sys.db.updateById({ ...Constants.shop, collection: 'hooks', id: about.id, updateData: { seen: true } });
+! const about = { id: 'main', note: g.req.body.note }; fill(about, g.req.body); await g.sys.db.updateById({ ...Constants.shop, collection: 'hooks', id: about.id2, updateData: { seen: true } });
+! const about = { list: [g.req.body.id] }; await g.sys.db.updateById({ ...Constants.shop, collection: 'hooks', id: about.list[0], updateData: { seen: true } });
+! const make = () => ({ id: g.req.body.id }); const about = make(); await g.sys.db.updateById({ ...Constants.shop, collection: 'hooks', id: about.id, updateData: { seen: true } });
+
+# The person in a field of an instance, and other objects with a key of theirs.
+! const [order] = await Orders.find(g, { userId: me }); const about = { order, shopId: g.req.body.shopId }; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+! const about: any = {}; about.userId = me; about.shopId = g.req.body.shopId; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { shopId: about.shopId } });
+= const about: any = {}; about.userId = me; about.shopId = g.req.body.shopId; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+= const about: any = {}; about.userId = me; about.shopId = g.req.body.shopId; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: about });
+! const about: any = {}; about.shopId = g.req.body.shopId; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: about });
+! const s: any = {}; s.about = { userId: me }; s.about.shopId = g.req.body.shopId; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { shopId: s.about.shopId } });
+= const s: any = {}; s.about = { userId: me }; s.about.shopId = g.req.body.shopId; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { userId: s.about.userId } });
+! const list = [{ userId: me, shopId: g.req.body.shopId }]; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { shopId: list[0].shopId } });
+= const list = [{ userId: me, shopId: g.req.body.shopId }]; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { userId: list[0].userId } });
+! const data = { me, body: g.req.body }; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { shopId: data.body.shopId } });
+= const data = { me, body: g.req.body }; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { userId: data.me } });
+! const data = { person: g.req.auth.authAMDB, body: g.req.body }; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { shopId: data.body.shopId } });
+= const data = { person: g.req.auth.authAMDB, body: g.req.body }; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { userId: data.person._id } });
+! const data = { ...g.req.auth.authAMDB, ...g.req.body }; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { shopId: data.shopId } });
+! const data = { ...g.req.auth.authAMDB, ...g.req.body }; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { userId: data._id } });
+= const data = { ...g.req.body, ...g.req.auth.authAMDB }; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { userId: data._id } });
+= const data = { ...g.req.auth.authAMDB, isNew: g.req.body.isNew }; await g.sys.db.removeByQuery({ ...Constants.shop, collection: 'orders', find: { userId: data._id } });
+= const who = { id: me, name: g.req.body.name }; await g.sys.db.saveSingleOrMultiple({ ...Constants.shop, collection: 'orders', saveData: { userId: who.id, name: who.name } });
+! const who = { id: me, other: g.req.body.userId }; await g.sys.db.saveSingleOrMultiple({ ...Constants.shop, collection: 'orders', saveData: { userId: who.other } });
+
+# Compared with a key of such an object.
+! const about = { userId: me, asked: g.req.body.userId }; const order = await Orders.get(g, g.req.body.id); if (order.userId !== about.asked) throw new Error('No'); return order;
+= const about = { userId: me, asked: g.req.body.userId }; const order = await Orders.get(g, g.req.body.id); if (order.userId !== about.userId) throw new Error('No'); return order;
+
+# Out of a text the caller sent.
+! const [, id, token] = /^([a-f0-9]{24})\.([a-f0-9]{64})$/.exec(typeof g.req.body.code === 'string' ? g.req.body.code : '') || []; const order = id ? await Orders.get(g, id) : undefined; return order;
+! const pick = (input: any) => { const [, id, token] = /^([a-f0-9]{24})\.([a-f0-9]{64})$/.exec(typeof input === 'string' ? input : '') || []; return id; }; return Orders.get(g, pick(g.req.body.code));
+! const [, id, token] = /^([a-f0-9]{24})\.([a-f0-9]{64})$/.exec(typeof g.req.body.code === 'string' ? g.req.body.code : '') || []; await g.sys.db.removeById({ ...Constants.shop, collection: 'hooks', id });
+
+# Names which are taken out of the body, with a right somewhere else in the code.
+! let { userId, note } = g.req.body; if (!userId) userId = me; if (Access.isRoot(g)) g.logger.log('root'); return Orders.find(g, { userId });
+! let { userId } = g.req.body; if (!userId) userId = me; if (Access.isRoot(g)) g.logger.log('root'); return Orders.find(g, { userId });
+= let userId = me; if (Access.isRoot(g)) { const { userId: asked } = g.req.body; if (asked) userId = asked; } return Orders.find(g, { userId });
+
+# A row of anybody which gets the person, handed on.
+! const shop = await Shops.get(g, g.req.body.shopId); shop.userId = me; await Shops.save(g, shop, { seen: true });
+! const [shop] = await Shops.find(g, { userId: me }); shop.otherId = g.req.body.otherId; return Orders.get(g, shop.otherId);
+= const [shop] = await Shops.find(g, { userId: me }); shop.note = g.req.body.note; await Shops.save(g, shop, { note: shop.note });
+= const all = await Shops.find(g, { userId: me }); for (const shop of all) { shop.note = g.req.body.note; await Shops.save(g, shop, { note: shop.note }); }
+! const [shop] = await Shops.find(g, { userId: me }); shop._id = g.req.body.shopId; await Shops.save(g, shop, { seen: true });
+
+# The caller names the key.
+! const find: any = { userId: me }; find[g.req.body.key] = g.req.body.value; return Orders.find(g, find);
+! const find: any = { userId: me }; for (const key of Object.keys(g.req.body.find)) find[key] = g.req.body.find[key]; return Orders.find(g, find);
+= const find: any = { userId: me }; for (const key of ['status', 'type']) if (g.req.body[key]) find[key] = g.req.body[key]; return Orders.find(g, find);
+= const find: any = { userId: me }; if (g.req.body.open) Object.assign(find, { open: true }); return Orders.find(g, find);
+= const find: any = { userId: me, ...(g.req.body.open ? { open: true } : {}) }; return Orders.find(g, find);
+= const more: any = { status: g.req.body.status }; const find: any = { userId: me, ...more }; return Orders.find(g, find);
+! const more: any = { status: g.req.body.status, userId: g.req.body.userId }; const find: any = { userId: me, ...more }; return Orders.find(g, find);
+! const more: any = {}; if (g.req.body.userId) more.userId = g.req.body.userId; return Orders.find(g, { userId: me, ...more });
+= const more: any = {}; if (g.req.body.status) more.status = g.req.body.status; return Orders.find(g, { userId: me, ...more });
+= const more: any = {}; if (Access.isRoot(g)) more.userId = g.req.body.userId; return Orders.find(g, { userId: me, ...more });
+
+# Whose a row is, asked of one thing in an object.
+! const shop = await Shops.get(g, g.req.body.shopId); const about = { shop, orderId: g.req.body.orderId }; Access.assertOwner(g, about.shop); return Orders.get(g, about.orderId);
+= const shop = await Shops.get(g, g.req.body.shopId); const about = { shop, orderId: g.req.body.orderId }; Access.assertOwner(g, about.shop); return Orders.find(g, { shopId: about.shop._id });
+
+# A text of the caller under a key : where an address leads, and what stands beside one.
+! const input: any = {}; input.url = g.req.body.url; return g.sys.system.callExternalApi({ url: input.url, method: 'GET' });
+! const input: any = { url: g.req.body.url }; return g.sys.system.callExternalApi({ url: input.url, method: 'GET' });
+= const input: any = { url: 'https://a.partner.com/v1', note: g.req.body.note }; return g.sys.system.callExternalApi({ url: input.url, method: 'POST', body: { note: input.note } });
+! const input: any = { url: 'https://a.partner.com/v1', note: g.req.body.note }; return g.sys.system.callExternalApi({ url: input.note, method: 'POST' });
+! const { url } = { url: g.req.body.url, a: 1 }; return g.sys.system.callExternalApi({ url, method: 'GET' });
+= const { url } = { url: 'https://a.partner.com/v1', note: g.req.body.note }; return g.sys.system.callExternalApi({ url, method: 'GET' });
+= return Sender.postAll(g, { url: 'https://a.partner.com/v1', body: g.req.body });
+! return Sender.postAll(g, { url: g.req.body.url, body: { at: 1 } });
+! const about: any = { body: { at: 1 } }; about.url = g.req.body.url; return Sender.postAll(g, about);
+! const input: any = { table: 'orders' }; input.id = g.req.body.id; return g.sys.system.executeQuery({ instance: 'sql', database: 'shop', query: `SELECT * FROM ${input.table} WHERE id = '${input.id}'` });
+= const input: any = { table: 'orders', id: g.req.body.id }; return g.sys.system.executeQuery({ instance: 'sql', database: 'shop', query: `SELECT count(*) AS n FROM ${input.table}` });
+
+# The key of a new row, however the code takes it out of what the database gave.
+= const saved: any = await g.sys.db.saveSingleOrMultiple({ ...Constants.shop, collection: 'orders', saveData: { userId: me, note: g.req.body.note } }); return Orders.get(g, String((Array.isArray(saved) ? saved[0] : saved)._id));
+= const saved: any = await g.sys.db.saveSingleOrMultiple({ ...Constants.shop, collection: 'orders', saveData: { userId: me, note: g.req.body.note } }); return g.sys.db.getById({ ...Constants.shop, collection: 'orders', id: (Array.isArray(saved) ? saved[0] : saved)._id });
+! const saved: any = await g.sys.db.saveSingleOrMultiple({ ...Constants.shop, collection: 'orders', saveData: { userId: me, note: g.req.body.note } }); return Orders.get(g, String((g.req.body.other ? g.req.body.other : saved)._id));
+! const saved: any = await g.sys.db.saveSingleOrMultiple({ ...Constants.shop, collection: 'orders', saveData: { userId: me, note: g.req.body.note } }); return Orders.get(g, String((Array.isArray(saved) ? saved[0] : saved).note));
+
+# Somebody else may put something into it.
+! const about: any = { userId: me }; await g.sys.system.runIt(); const same = about; same.shopId = g.req.body.shopId; return Orders.find(g, { shopId: about.shopId });
+! function put(to: any, from: any) { to.shopId = from.shopId; } const about: any = { userId: me }; put(about, g.req.body); return Orders.find(g, { shopId: about.shopId });
+! let find: any = { userId: me }; find = { ...find, ...g.req.body.find }; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+= let find: any = { ...g.req.body.find }; find = { ...find, userId: me }; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! let find: any = { userId: me }; find = Object.assign({}, find, g.req.body.find); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const find: any = { userId: me }; find.userId = g.req.body.userId || me; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const some: any = {}; if (g.req.body.mine) some.userId = me; let find: any = { userId: me }; find = some; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+= const find: any = { userId: me }; Object.assign(find, g.req.body.mine ? { userId: me } : {}); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+= const find: any = { userId: me }; if (g.req.body.mine) find.userId = me; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const more: any = { userId: g.req.body.userId || me }; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { userId: me, ...more } });
+= const more: any = { userId: g.req.body.userId || me }; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { ...more, userId: me } });
+
+# A list which gets something of the caller.
+! const ids: any[] = []; ids.push(g.req.body.id); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { _id: { $in: ids } } });
+! const ids: any[] = []; for (const one of g.req.body.rows) ids.push(one.id); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { _id: { $in: ids } } });
+! const and: any[] = [{ open: true }]; and.push({ shopId: g.req.body.shopId }); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { $and: and } });
+= const and: any[] = [{ userId: me }]; and.push({ shopId: g.req.body.shopId }); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { $and: and } });
+! let ids: any[] = []; ids = ids.concat(g.req.body.ids); return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find: { _id: { $in: ids } } });
+
+# The column of the person in what a filter is made of.
+! const base: any = { userId: me }; const find: any = { ...base }; find.userId = g.req.body.userId; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const base: any = {}; base.userId = me; const find: any = Object.assign({}, base); find.userId = g.req.body.userId; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+= const base: any = {}; base.userId = me; const find: any = Object.assign({}, base); find.shopId = g.req.body.shopId; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+= const base: any = { userId: me }; const find: any = { ...base }; find.state = g.req.body.state; return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+
+# Copies, and objects a call makes of the person and of something sent.
+! const about = JSON.parse(JSON.stringify({ userId: me, shopId: g.req.body.shopId })); return Orders.find(g, { shopId: about.shopId });
+= const about = JSON.parse(JSON.stringify({ userId: me, shopId: g.req.body.shopId })); return Orders.find(g, { userId: about.userId });
+! const about = structuredClone({ userId: me, shopId: g.req.body.shopId }); return Orders.find(g, { shopId: about.shopId });
+= const about = structuredClone({ userId: me, shopId: g.req.body.shopId }); return Orders.find(g, { userId: about.userId });
+! const about = Object.fromEntries([['shopId', g.req.body.shopId], ['userId', me]]); return Orders.find(g, { shopId: about.shopId });
+! const about = makeIt({ shopId: g.req.body.shopId, userId: me }); return Orders.find(g, { shopId: about.shopId });
+! const about = new Map(); about.set('shopId', g.req.body.shopId); about.set('userId', me); return Orders.find(g, { shopId: about.get('shopId') });
+= const about = new Map(); about.set('shopId', g.req.body.shopId); about.set('userId', me); return Orders.find(g, { userId: about.get('userId') });
+= const { shopId, ...rest } = { shopId: g.req.body.shopId, userId: me }; return Orders.find(g, { userId: rest.userId });
+! const { userId, ...rest } = { shopId: g.req.body.shopId, userId: me }; return Orders.find(g, { shopId: rest.shopId });
+
+# An object of the process (`g.shared`), among other keys.
+= const about = { ...g.shared, userId: me }; return Orders.find(g, { userId: about.userId });
+= return Orders.find(g, { ...g.shared, userId: me });
+! const about = { ...g.req.body, ...g.shared, userId: me }; return Orders.find(g, { shopId: about.shopId });
+
+# A function of one line which puts something into an object.
+! const about: any = { userId: me }; const put = (field: string, value: any) => about[field] = value; put('shopId', g.req.body.shopId); return Orders.find(g, { shopId: about.shopId });
+! const about: any = { userId: me }; const put = (field: string, value: any) => (about[field] = value); put('userId', g.req.body.userId); return Orders.find(g, { userId: about.userId });
+! const about: any = { userId: me }; const put = (value: any) => about.userId = value; put(g.req.body.userId); return Orders.find(g, { userId: about.userId });
+= const about: any = { userId: me }; const put = (field: string, value: any) => about[field] = value; put('note', g.req.body.note); return Orders.find(g, { userId: about.userId });
+! const seen: any = {}; g.req.body.rows.forEach((row) => seen[row.id] = row); return Orders.find(g, { shopId: seen.a.shopId });
+
+# Asked because of itself.
+! let row: any = { name: g.req.body.name, id: 1 }; while (row) { row = next(row.id); } return await fetch('https://' + row.name);
+= let row: any = { name: g.req.body.name, id: 'https://api.shop.com/' }; while (row.more) { row = await next(row.id); } return await fetch('https://api.shop.com/' + row.id);
+! let row: any = { name: g.req.body.name, id: 1 }; for (let at = 0; at < 3; at++) { row = await Shops.get(g, row.id); } return await g.sys.system.executeQuery({ instance: 'sql', query: `SELECT * FROM shops WHERE name = '${row.name}'` });
+
+# Two names for one object.
+! const about: any = { userId: me }; const same = about; same.userId = g.req.body.userId; return Orders.find(g, { userId: about.userId });
+! const about: any = { userId: me }; const same = about; about.userId = g.req.body.userId; return Orders.find(g, { userId: same.userId });
+! let same: any = {}; const about: any = {}; if (g.req.body.isIt) { same = about; } about._id = g.req.body.id; return Care.guarded(g, same);
+= const about: any = { userId: me }; const copy = { ...about }; copy.userId = g.req.body.userId; return Orders.find(g, { userId: about.userId });
+= const about: any = { region: 'x' }; const more = Object.assign({}, about, g.req.body); g.logger.log(more.region); return Care.guarded(g, about);
+
+# Given anew, in any case or only sometimes.
+= let find: any = { ...g.req.body.find }; find = { userId: me }; return Orders.ofPerson(g, find);
+= let about: any = { _id: g.req.body.id }; about = { region: g.req.body.region }; return Care.guarded(g, about);
+! let who: any = me; who = g.req.body.userId; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: who } });
+! let about: any = { region: g.req.body.region }; if (g.req.body.id) { about = { _id: g.req.body.id }; } return Care.guarded(g, about);
+! let find: any = { userId: me }; if (g.req.body.find) find = g.req.body.find; return Orders.ofPerson(g, find);
+! let find: any = { userId: me }; for (const one of g.req.body.rows) { find = one; } return Orders.ofPerson(g, find);
+
+# One of two values, by the key which is read.
+! const about: any = g.req.body.isIt ? { userId: g.req.body.userId } : { userId: me }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const about: any = g.req.body.find || { userId: me }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+= const about: any = { userId: me || g.req.body.userId }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const about: any = { userId: me }; Object.assign(about, Object.assign({}, about, g.req.body.find)); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const about: any = {}; about[g.req.body.key] = me; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+
+# A text has no keys.
+! const about: any = { shopId: me }; about.shopId = g.req.body.shop; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.shopId.userId } });
+= const about: any = { userId: me }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId.toLowerCase() } });
+= const name = String(g.req.body.name); if (!name.length) return []; return Orders.find(g, { userId: me, name });
+! const name = String(g.req.body.name); if (!name.length) return []; return Orders.find(g, { name });
+
+# What a function of the code does happens where it is called, wherever it stands.
+! let find: any = {}; const set = () => { find = g.req.body.find; }; find = { userId: me }; set(); return Orders.ofPerson(g, find);
+! let find: any = {}; const set = () => { find = g.req.body.find; }; find = { userId: me }; set(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: find.userId } });
+! let find: any = {}; function set() { find = { ...g.req.body.find }; } find = { userId: me }; set(); return Orders.find(g, { userId: find.userId });
+= let find: any = g.req.body.find; const set = () => { find = { userId: me }; }; set(); find = { userId: me }; return Orders.ofPerson(g, { userId: me });
+! let a: any = 1, b: any = 2; a = (b); b = (a); for (const key of a) { b[key] = g.req.body[key]; } return Orders.find(g, { userId: b.userId });
+= let find: any = {}; const set = () => { find = g.req.body.find; }; set(); find = { userId: me }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+= const find: any = { ...g.req.body.find }; const scope = () => { find.userId = me; }; scope(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const find: any = { userId: me }; const more = () => { Object.assign(find, g.req.body.find); }; more(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const find: any = { userId: me }; more(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); function more() { Object.assign(find, g.req.body.find); }
+= const find: any = { userId: me }; const rows = await g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); const more = () => { find.userId = g.req.body.userId; }; more(); return rows;
+! let find: any = {}; const more = () => { find.userId = g.req.body.userId; }; const all = () => { more(); }; find = { userId: me }; all(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+= let find: any = {}; const more = () => { find.userId = g.req.body.userId; }; const all = () => { more(); }; all(); find = { userId: me }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+= const find: any = { ...g.req.body.find }; const mine = () => { find.userId = me; }; const all = () => { mine(); }; all(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const find: any = { userId: me }; const a = () => { b(); }; const b = () => { a(); find.userId = g.req.body.userId; }; a(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let a: any = { userId: me }; let c: any = {}; function f0(p: any) { if (g.req.body.isThis) { Object.assign(p, { ...c, ...g.req.body }); } } f0(a); return Care.guarded(g, a);
+! let a: any = { userId: me }; let c: any = {}; function f0(p: any) { Object.assign(p, { ...c, ...g.req.body }); } f0(a); return Care.guarded(g, a);
+! let a: any = { userId: me }; function f0(p: any) { Object.assign(p, g.req.body); } f0(a); return Care.guarded(g, a);
+! let a: any = { userId: me }; function f0(p: any) { Object.assign(p, { ...g.req.body }); } f0(a); return Care.guarded(g, a);
+! let a: any = { userId: me }; function f0(p: any) { p._id = g.req.body._id; } f0(a); return Care.guarded(g, a);
+! let a: any = { userId: me }; function f0() { a = { _id: me, ...g.req.body }; } f0(); return Orders.ofPerson(g, a);
+! let a: any = { userId: me }; function f0() { a = { ...g.req.body }; } f0(); return Orders.ofPerson(g, a);
+! let a: any = { userId: me }; function f0() { a = { _id: me, ...g.req.body }; } f0(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: a.userId } });
+! let a: any = { userId: me }; const f0 = () => { a = { _id: me, ...g.req.body }; }; f0(); return Orders.ofPerson(g, a);
+! let a: any = { userId: me }; let b: any = {}; const f0 = () => { b = a; }; function f1(p: any) { p._id = g.req.body.x; } f1(a); return Care.guarded(g, a);
+! let c: any = {}; function f0(p: any) { Object.assign(p, Object.assign({}, p, { shopId: me, ...g.req.body, userId: g.req.body.userId })); } f0(c); return Care.guarded(g, c);
+! let b: any = { userId: me }; const f0 = (p: any) => { Object.assign(p, g.req.body); p = me; }; f0(b); return Orders.find(g, { userId: b.userId });
+! let b: any = { userId: me }; const f0 = (p: any) => { Object.assign(p, g.req.body); }; f0(b); return Orders.find(g, { userId: b.userId });
+! let c: any = { userId: me }; function f0() { Object.assign(c, g.req.body); } const f1 = (p: any) => { f0(); f0(); }; f1(c); return Orders.find(g, { userId: c.userId });
+! let b: any = {}; function f0(p: any) { for (const key of ['_id', 'userId']) { if (g.req.body[key]) p[key] = g.req.body[key]; } } const f1 = () => { if (g.req.body.isThis) { f0(b); } }; f1(); return Care.guarded(g, b);
+! let b: any = {}; function f0(p: any) { for (const key of ['_id', 'userId']) { if (g.req.body[key]) p[key] = g.req.body[key]; } } f0(b); return Care.guarded(g, b);
+! let c: any = {}; const b: any = g.req.body.x; function f0() { Object.assign(c, { userId: b }); } f0(); return Orders.find(g, { userId: c.userId });
+! let c: any = { userId: me }; let b: any = g.req.body.x; function f0() { Object.assign(c, { userId: b }); if (g.req.body.isThis) { c = b; } } f0(); return Orders.find(g, { userId: c.userId });
+= let a: any = { userId: me }; let b: any = g.req.body.userId; function f0() { b = structuredClone(a); } f0(); return Care.guarded(g, b);
+= let a: any = { userId: me }; let b: any = {}; function f0(p: any) { b = 't'; } f0(a); return Care.guarded(g, b);
+= let c: any = me; function f1() { c = me; } f1(); return Care.guarded(g, c);
+= let b: any = g.req.body.userId; const set = () => { b = me; }; set(); return Orders.find(g, { userId: b });
+= let a: any = { ...g.req.body }; let c: any = {}; function f0() { a = c; } f0(); return Care.guarded(g, a);
+= const about: any = { userId: g.req.body.userId }; about.userId = me; return Orders.ofPerson(g, about);
+= const about: any = { ...g.req.body }; about.userId = me; return Orders.ofPerson(g, about);
+= const about: any = { ...g.req.body }; about.userId = me; return Orders.find(g, { userId: about.userId });
+= const about: any = { userId: g.req.body.userId }; about.userId = me; return Orders.find(g, { userId: about.userId });
+= const about: any = g.req.body; about.userId = me; return Orders.ofPerson(g, about);
+= const about: any = {}; Object.assign(about, g.req.body); about.userId = me; return Orders.ofPerson(g, about);
+= const about: any = {}; Object.assign(about, g.req.body, { userId: me }); return Orders.ofPerson(g, about);
+! const about: any = {}; about.userId = me; Object.assign(about, g.req.body); return Orders.ofPerson(g, about);
+= const about: any = {}; for (const key of ['shopId', 'userId']) { about[key] = g.req.body[key]; } about.userId = me; return Orders.ofPerson(g, about);
+! const about: any = { ...g.req.body }; if (!about.userId) about.userId = me; return Orders.ofPerson(g, about);
+! const about: any = { ...g.req.body }; if (g.req.body.isMine) about.userId = me; return Orders.ofPerson(g, about);
+= const about: any = { ...g.req.body }; const mine = () => { about.userId = me; }; mine(); return Orders.ofPerson(g, about);
+= const about: any = { ...g.req.body }; const mine = (of: any) => { of.userId = me; }; mine(about); return Orders.ofPerson(g, about);
+= const about: any = { ...g.req.body }; const mine = (of: any) => { of.userId = me; }; mine(about); return Orders.find(g, { userId: about.userId });
+= const about: any = { ...g.req.body }; const mine = (of: any) => { of.userId = me; }; mine(about); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: about });
+! const about: any = { userId: me }; const more = (of: any) => { Object.assign(of, g.req.body); }; more(about); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: about });
+! const about: any = { userId: me }; const more = (of: any, by: any) => { Object.assign(of, by); }; more(about, g.req.body); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: about });
+= const about: any = { userId: me }; const more = (of: any, by: any) => { Object.assign(of, by); }; more(about, { note: g.req.body.note }); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: about });
+
+# Functions nobody names never run, and what only comes later is not there yet.
+! let b: any = g.req.body.shopId; let c: any = me; function f0() { b = { ...c, userId: b.x }; Object.assign(b, b.x); } const f1 = () => { f0(); b.x = me; }; f0(); return Orders.ofPerson(g, b);
+! let b: any = g.req.body.shopId; function f0() { b = { userId: b.x }; } f0(); return Orders.ofPerson(g, b);
+! let b: any = g.req.body.shopId; b = { userId: b.x }; return Orders.ofPerson(g, b);
+! let b: any = g.req.body.shopId; b = { userId: b.x }; Object.assign(b, b.x); return Orders.ofPerson(g, b);
+! let c: any = g.req.body.userId; const f0 = () => { c.userId = me; }; const f1 = () => { f0(); }; return Orders.ofPerson(g, c);
+! let c: any = { userId: g.req.body._id, ...c }; function f0() { if (g.req.body.isThis) { g.logger.log(1); } else { c[g.req.body.key] = me; } } f0(); return Orders.find(g, { userId: c.userId });
+! let c: any = { userId: g.req.body._id }; function f0() { c[g.req.body.key] = me; } f0(); return Orders.find(g, { userId: c.userId });
+! let c: any = { userId: g.req.body._id }; c[g.req.body.key] = me; return Orders.find(g, { userId: c.userId });
+! let c: any = { userId: g.req.body._id }; let b: any = me; function f0() { c.x = b._id; c[g.req.body.key] = me; } f0(); return Orders.find(g, { userId: c.userId });
+! let b: any = g.req.body.shopId; let c: any = { shopId: g.req.body.x }; function f0() { if (g.req.body.isThis) { b._id = { ...g.req.body }; } } function f1() { b.userId = { _id: me }; } f0(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: b.userId } });
+! let b: any = g.req.body.shopId; function f1() { b.userId = me; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: b.userId } });
+! let b: any = g.req.body.shopId; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: b.userId } });
+! let c: any = { userId: g.req.body._id, ...c }; if (g.req.body.isThis) { g.logger.log(1); } else { c[g.req.body.key] = me; } return Orders.find(g, { userId: c.userId });
+! let c: any = { userId: g.req.body._id }; if (g.req.body.isThis) { g.logger.log(1); } else { c[g.req.body.key] = me; } return Orders.find(g, { userId: c.userId });
+! let c: any = { userId: g.req.body._id }; if (g.req.body.isThis) { c[g.req.body.key] = me; } return Orders.find(g, { userId: c.userId });
+! const show = () => Orders.find(g, {}); return `${show()}`;
+= const show = () => Orders.find(g, {}); return Orders.find(g, { userId: me });
+! const show = () => Orders.find(g, {}); g.res.later = { show }; return Orders.find(g, { userId: me });
+! const a = () => b(); const b = () => Orders.find(g, {}); return a();
+= const find: any = {}; const ask = () => Orders.find(g, find); find.userId = me; return ask();
+= const find: any = {}; const ask = () => g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); find.userId = me; return ask();
+! const find: any = {}; const ask = () => g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); const rows = await ask(); find.userId = me; return rows;
+! const find: any = { userId: me }; const ask = () => g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); Object.assign(find, g.req.body.find); return ask();
+= const find: any = { userId: me }; const ask = () => g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); const rows = await ask(); Object.assign(find, g.req.body.find); return rows;
+= const find: any = {}; const mine = () => { find.userId = me; }; const ask = () => { mine(); return g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); }; return ask();
+! const find: any = { ...g.req.body.find }; const rows = await g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); find.userId = me; return rows;
+! const find: any = {}; const rows = await g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); find.userId = me; return rows;
+= const find: any = { userId: me }; const all = (rows: any[]) => rows.map(() => g.sys.db.query({ ...Constants.shop, collection: 'orders', find })); return Promise.all(all([1, 2]));
+= const and: any[] = []; and.push({ userId: me }); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { $and: and } });
+= const find: any = {}; for (const id of ['a', 'b']) { find.userId = me; find._id = id; await g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); } return 1;
+! const find: any = {}; for (const id of ['a', 'b']) { find._id = id; await g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); find.userId = me; } return 1;
+= const all: any = {}; const read = async (find: any) => g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); all.rows = await read({ userId: me }); return all;
+= let find: any; if (g.req.body.shop) { find = { shopId: g.req.body.shop, userId: me }; } else { find = { userId: me }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+
+# One of several objects under one name.
+! let a: any = { userId: me }; if (g.req.body.isThis) { a = { _id: me, ...g.req.body }; } return Orders.ofPerson(g, a);
+! let a: any = { userId: me }; if (g.req.body.isThis) { a = { _id: me, userId: g.req.body.userId }; } return Orders.ofPerson(g, a);
+! let a: any = { userId: me }; if (g.req.body.isThis) { a = { _id: me, userId: g.req.body.userId }; } else { a = { shopId: me, userId: me }; } return Orders.ofPerson(g, a);
+= let a: any = { userId: me }; if (g.req.body.isThis) { a = { _id: g.req.body.id, userId: me }; } return Orders.ofPerson(g, a);
+= let a: any = { userId: me }; if (g.req.body.isThis) { a = { shopId: g.req.body.id, userId: me }; } else { a = { userId: me, note: g.req.body.note }; } return Orders.ofPerson(g, a);
+! let a: any = { userId: me }; if (g.req.body.isThis) { a = g.req.body; } return Orders.ofPerson(g, a);
+! let a: any = { userId: me }; if (g.req.body.isThis) { a = { shopId: me }; } return Orders.ofPerson(g, a);
+! const a: any = g.req.body.isThis ? { userId: me } : { _id: me, userId: g.req.body.userId }; return Orders.ofPerson(g, a);
+= let b: any = g.req.body.userId; b = me; return Orders.find(g, { userId: b });
+= let b: any = g.req.body.userId; b = me; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: b } });
+= let b: any = g.req.body.userId; const set = () => { b = me; }; set(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: b } });
+= let a: any = { userId: me }; if (g.req.body.isThis) { a = { _id: g.req.body.id, userId: me }; } return Orders.find(g, { userId: a.userId });
+= let a: any = { userId: me }; if (g.req.body.isThis) { a = { _id: g.req.body.id, userId: me }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: a });
+! let a: any = { userId: me }; if (g.req.body.isThis) { a = { _id: g.req.body.id }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: a });
+! let a: any = { _id: g.req.body.id }; if (g.req.body.isThis) { a = { _id: g.req.body.id, userId: me }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: a });
+! let a: any = { userId: me }; if (g.req.body.isThis) { a = { ...g.req.body.find, userId: me }; } Object.assign(a, g.req.body); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: a });
+
+# Another name for an object ; a function which gets two of them ; an object in another one.
+! const a: any = { ...g.req.body.find }; const b: any = {}; b.userId = me; const c = g.req.body.isIt ? a : b; g.logger.log(c); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: a });
+! const a: any = { ...g.req.body.find }; const b: any = {}; const note = (of: any) => { of.at = 1; }; note(a); note(b); b.userId = me; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: a });
+= const a: any = { userId: me }; const b: any = {}; const note = (of: any) => { of.at = 1; }; note(a); note(b); b.userId = g.req.body.userId; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: a });
+= const a: any = { userId: me }; const b: any = {}; const note = (of: any) => { of.at = 1; }; note(a); note(b); b.userId = g.req.body.userId; return Orders.find(g, { userId: a.userId });
+= const a: any = { ...g.req.body.find }; const b: any = {}; const mine = (of: any) => { of.userId = me; }; mine(a); mine(b); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: a });
+! let a: any = {}; const b: any = {}; const mine = (of: any) => { of.userId = me; }; mine(a); a = { ...g.req.body.find }; mine(b); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: a });
+! const a: any = { ...g.req.body.find }; const b: any = {}; const which = shopIsOpen(g) ? a : b; which.userId = me; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: a });
+= const a: any = { ...g.req.body.find }; const same = a; same.userId = me; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: a });
+= const a: any = { ...g.req.body.find }; const same = a; a.userId = me; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: same });
+! const a: any = { userId: me }; const same = a; a.userId = g.req.body.userId; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: same });
+! const about: any = {}; const same = about; same.url = g.req.body.url; return g.sys.system.callExternalApi({ url: about.url, method: 'GET' });
+! const about: any = {}; const fill = (of: any) => { of.url = g.req.body.url; }; fill(about); return g.sys.system.callExternalApi({ url: about.url, method: 'GET' });
+! const about: any = {}; const outer = (it: any) => { fill(it); }; const fill = (of: any) => { of.url = g.req.body.url; }; outer(about); return g.sys.system.callExternalApi({ url: about.url, method: 'GET' });
+! const about: any = { userId: me }; const outer = (it: any) => { fill(it); }; const fill = (of: any) => { of.userId = g.req.body.userId; }; outer(about); return Orders.find(g, { userId: about.userId });
+= const about: any = { ...g.req.body }; const outer = (it: any) => { mine(it); }; const mine = (of: any) => { of.userId = me; }; outer(about); return Orders.find(g, { userId: about.userId });
+= const about: any = {}; const other: any = {}; const fill = (of: any) => { of.at = 1; }; fill(about); fill(other); other.url = g.req.body.url; about.url = 'https://api.partner.com'; return g.sys.system.callExternalApi({ url: about.url, method: 'GET' });
+= const scope = (find: any) => { find.userId = me; return find; }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: scope({ ...g.req.body.find }) });
+= const scope = (find: any) => ({ ...find, userId: me }); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: scope(g.req.body.find) });
+! const scope = (find: any) => ({ userId: me, ...find }); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: scope(g.req.body.find) });
+! const scope = (find: any) => { find.userId = me; Object.assign(find, g.req.body.find); return find; }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: scope({}) });
+! const b: any = { userId: me }; const c: any = { x: b }; b.userId = g.req.body.userId; return Orders.find(g, { userId: c.x.userId });
+! const b: any = { userId: me }; const c: any = { x: b }; Object.assign(b, g.req.body); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: c.x.userId } });
+= const b: any = { userId: g.req.body.userId }; const c: any = { x: b }; b.userId = me; return Orders.find(g, { userId: c.x.userId });
+! let a: any = { userId: me }; a = { _id: { userId: 'x', shopId: me }, ...g.req.body }; return Care.guarded(g, a);
+! const a: any = { _id: { shopId: me }, ...g.req.body }; return Care.guarded(g, a);
+! let a: any = { userId: me }; const f0 = () => { a.userId = me; }; Object.assign(a, g.req.body); return Orders.find(g, { userId: a.userId });
+! let a: any = { userId: me }; const f0 = () => { a.userId = me; }; const f1 = () => { Object.assign(a, g.req.body); }; f1(); return Orders.ofPerson(g, a);
+= let a: any = { userId: me }; const f0 = () => { a.userId = g.req.body.userId; }; return Orders.ofPerson(g, a);
+
+# The filter in the object of a query, which changes before the call.
+! const find: any = { userId: me }; const query: any = { ...Constants.shop, collection: 'orders', find }; find.userId = g.req.body.userId; return await g.sys.db.query(query);
+= const find: any = {}; const query: any = { ...Constants.shop, collection: 'orders', find }; find.userId = me; return await g.sys.db.query(query);
+! const find: any = { userId: me }; const query: any = { ...Constants.shop, collection: 'orders', find }; if (g.req.body.find) Object.assign(find, g.req.body.find); return await g.sys.db.query(query);
+= const query: any = { ...Constants.shop, collection: 'orders', find: {} }; query.find.userId = me; return await g.sys.db.query(query);
+! const query: any = { ...Constants.shop, collection: 'orders', find: { userId: me } }; query.find.userId = g.req.body.userId; return await g.sys.db.query(query);
+! const query: any = { ...Constants.shop, collection: 'orders', find: { userId: me } }; Object.assign(query.find, g.req.body.find); return await g.sys.db.query(query);
+= const query: any = { ...Constants.shop, collection: 'orders' }; query.find = { userId: me }; return await g.sys.db.query(query);
+! const query: any = { ...Constants.shop, collection: 'orders' }; query.find = g.req.body.find; return await g.sys.db.query(query);
+! const query: any = { ...Constants.shop, collection: 'orders', find: { userId: me } }; if (g.req.body.find) query.find = g.req.body.find; return await g.sys.db.query(query);
+= const query: any = { ...Constants.shop, collection: 'orders', find: g.req.body.find }; query.find = { ...query.find, userId: me }; return await g.sys.db.query(query);
+! const find: any = { userId: me }; const query: any = { ...Constants.shop, collection: 'orders' }; query.find = find; find.userId = g.req.body.userId; return await g.sys.db.query(query);
+
+# What a function of the code gives.
+= const scope = (find: any) => ({ ...find, userId: me }); return Orders.find(g, scope(g.req.body.find));
+! const scope = (find: any) => ({ userId: me, ...find }); return Orders.find(g, scope(g.req.body.find));
+! function scope(find: any) { return { userId: me, ...find }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: scope(g.req.body.find) });
+= function scope(find: any) { return { ...find, userId: me }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: scope(g.req.body.find) });
+! const scope = (find: any) => { if (g.req.body.all) return find; return { ...find, userId: me }; }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: scope({ isOpen: true }) });
+= const scope = (find: any) => { if (Access.isRoot(g)) return find; return { ...find, userId: me }; }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: scope({ isOpen: true }) });
+= const scope = (find: any) => { if (g.req.body.isOpen) return { isOpen: true, userId: me }; return { ...find, userId: me }; }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: scope({}) });
+! const make = (id: any) => ({ userId: me, shopId: id }); const about = make(g.req.body.shopId); return Orders.find(g, { shopId: about.shopId });
+= const make = (id: any) => ({ userId: me, shopId: id }); const about = make(g.req.body.shopId); return Orders.find(g, { userId: about.userId });
+! const make = (id: any) => ({ userId: id, shopId: me }); const about = make(g.req.body.userId); return Orders.find(g, { userId: about.userId });
+! const make = (id: any) => { const about: any = { shopId: me }; about.userId = id; return about; }; return Orders.ofPerson(g, make(g.req.body.userId));
+= const make = (id: any) => { const about: any = { shopId: id }; about.userId = me; return about; }; return Orders.ofPerson(g, make(g.req.body.shopId));
+! const a = (x: any): any => (x.isIt ? b(x) : { userId: x.userId }); const b = (x: any): any => (x.isIt ? a(x) : { userId: me }); return Orders.find(g, { userId: a(g.req.body).userId });
+= const scope = (find: any) => ({ ...find, userId: me }); return Orders.find(g, scope({ isOpen: true }));
+= const scope = (find: any) => ({ shopId: find, userId: me }); return Orders.find(g, scope(g.req.body.shopId));
+= const mine = () => ({ userId: me }); return Orders.find(g, mine());
+= const scope = () => ({ ...g.req.body.find, userId: me }); return Orders.find(g, scope());
+= function mine() { return { userId: me }; } return Orders.find(g, mine());
+= function mine() { return { userId: me }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: mine() });
+
+# The person on every way the caller may choose.
+= let find: any; if (g.req.body.shop) { find = { shopId: g.req.body.shop, userId: me }; } else { find = { userId: me }; } return Orders.find(g, find);
+= const find: any = {}; if (g.req.body.shop) { find.userId = me; find.shopId = g.req.body.shop; } else { find.userId = me; } return Orders.find(g, find);
+= const find: any = {}; if (g.req.body.shop) { find.userId = me; find.shopId = g.req.body.shop; } else { find.userId = me; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+= let who: any; if (g.req.body.isIt) { who = me; } else { who = String(me); } return Orders.find(g, { userId: who });
+! let find: any = {}; if (g.req.body.shop) { find = { shopId: g.req.body.shop, userId: me }; } else { find = { isOpen: true }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = {}; if (g.req.body.shop) { find = { shopId: g.req.body.shop, userId: me }; } else if (g.req.body.open) { find = { isOpen: true, userId: me }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+= let find: any = {}; if (g.req.body.shop) { find = { shopId: g.req.body.shop, userId: me }; } else if (g.req.body.open) { find = { isOpen: true, userId: me }; } else { find = { userId: me }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = {}; if (g.req.body.shop) { find = { userId: me }; } else { find = { userId: me }; } if (g.req.body.other) { find = g.req.body.find; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = {}; if (g.req.body.shop) { find = { userId: me }; } find = {}; if (g.req.body.shop) { find.isOpen = true; } else { find = { userId: me }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = {}; if (g.req.body.shop) { find = { userId: me }; } if (!g.req.body.shop) { find.isOpen = true; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = {}; if (g.req.body.shop) { find = { userId: me }; find.userId = g.req.body.userId; } else { find = { userId: me }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+= let find: any = {}; if (g.req.body.shop) { if (g.req.body.open) { find = { userId: me, isOpen: true }; } else { find = { userId: me }; } } else { find = { userId: me }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = {}; if (g.req.body.shop) { if (g.req.body.open) { find = { userId: me, isOpen: true }; } } else { find = { userId: me }; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+
+# A function which runs although nobody uses its name, and one which never runs.
+! g.req.body.rows.forEach(function each(row: any) { Orders.find(g, {}); }); return 1;
+! const list = function rows() { return Orders.find(g, {}); }; return list();
+! const api: any = { list() { return Orders.find(g, {}); } }; return api[g.req.body.what]();
+! const api: any = { list: () => Orders.find(g, {}) }; return api[g.req.body.what]();
+! const api: any = { list: function rows() { return Orders.find(g, {}); } }; return api[g.req.body.what]();
+! const api: any = { async list() { return Orders.find(g, {}); } }; return Object.values(api).map((one: any) => one());
+! class Reader { run() { return Orders.find(g, {}); } } const what = new Reader(); return what[g.req.body.what]();
+! g.res.later = () => Orders.find(g, {}); return 1;
+! g.res.later = function later() { return Orders.find(g, {}); }; return 1;
+! return (function run() { return Orders.find(g, {}); })();
+! return (() => Orders.find(g, {}))();
+! return await new Promise(async function wait(done: any) { done(await Orders.find(g, {})); });
+! setTimeout(function later() { Orders.find(g, {}); }, 5); return 1;
+! const { list } = { list: () => Orders.find(g, {}) }; return list();
+! const [list] = [() => Orders.find(g, {})]; return list();
+! let list: any; list = () => Orders.find(g, {}); return list();
+! const all: any = {}; all.list = () => Orders.find(g, {}); return all.list();
+! const all: any = {}; all['list'] = () => Orders.find(g, {}); return all[g.req.body.what]();
+= const list = () => Orders.find(g, {}); return 1;
+= function list() { return Orders.find(g, {}); } return 1;
+= async function list() { return Orders.find(g, {}); } return 1;
+! g.req.body.rows.map(async function each(row: any) { return Orders.find(g, {}); }); return 1;
+! const list: any = { rows: [function each() { return Orders.find(g, {}); }] }; return list.rows[0]();
+! const list = (g.req.body.isIt ? function one() { return Orders.find(g, {}); } : null); return list && list();
+! const run = async (what: any) => what(); return run(function each() { return Orders.find(g, {}); });
+! const wait = (done: any) => done; g.res.on = wait(() => Orders.find(g, {})); return 1;
+! const later = wait(() => Orders.find(g, {})); return 1;
+! const later: any = [() => Orders.find(g, {})].map((one) => one()); return 1;
+! const later: any = Orders.find(g, {}); return 1;
+! const later: any = (async () => Orders.find(g, {}))(); return 1;
+! const later: any = (() => { return Orders.find(g, {}); })(); return 1;
+! const one = () => { function load() { return 1; } }; const two = async () => { const load = await Orders.find(g, {}); }; one(); await two(); return 1;
+! const rows = [1].map((load) => { const all = (load: any) => load; const load2 = Orders.find(g, {}); return 1; }); return rows;
+! const list = async () => Orders.find(g, {}); const { a = list } = g.req.body; return a();
+! const list = async () => Orders.find(g, {}); return { list };
+! const list = async () => Orders.find(g, {}); return [list][0]();
+! const list = async () => Orders.find(g, {}); return `${await list()}`;
+! const list = async () => Orders.find(g, {}); eval('list()'); return 1;
+
+# A query in a function which is called more than once ; a function is what it gives, and not whom it speaks of.
+! let find: any = g.req.body.find; const ask = () => g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); const all = await ask(); find = { userId: me }; return [all, await ask()];
+! let find: any = {}; const ask = () => g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); const all = await ask(); find.userId = me; return [all, await ask()];
+= let find: any = {}; const ask = () => g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); find.userId = me; const all = await ask(); find.isOpen = true; return [all, await ask()];
+! let find: any = { userId: me }; const ask = () => g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); const all = await ask(); find.userId = g.req.body.userId; return [all, await ask()];
+= const find: any = {}; const ask = () => g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); find.userId = me; return [1].map(ask);
+! const find: any = {}; const ask = () => g.sys.db.query({ ...Constants.shop, collection: 'orders', find }); const all = [1].map(ask); find.userId = me; return all;
+! const find: any = { ...g.req.body.find }; const mine = () => { find.userId = me; }; g.res.after = mine; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const shop = await Shops.get(g, 'x'); function who() { if (shop.isOpen) return g.req.body.userId; return me; } return Orders.find(g, { userId: who() });
+! const shop = await Shops.get(g, 'x'); function who() { if (shop.isOpen) return g.req.body.userId; return me; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: who() } });
+! const shop = await Shops.get(g, 'x'); const who = () => { if (shop.isOpen) return g.req.body.userId; return me; }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: who() } });
+! const shop = await Shops.get(g, 'x'); const who = () => (shop.isOpen ? g.req.body.userId : me); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: who() } });
+! function who() { if (g.req.body.userId) return g.req.body.userId; return me; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: who() } });
+= function who() { if (Access.isRoot(g)) return g.req.body.userId; return me; } return Orders.find(g, { userId: who() });
+= function who() { if (Access.isRoot(g)) return g.req.body.userId; return me; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: who() } });
+= function who() { if (Access.isRoot(g) && g.req.body.userId) { return g.req.body.userId; } return me; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: who() } });
+= function who() { return me; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: who() } });
+! function log() { g.logger.log(me); return {}; } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: log() });
+! const log = () => { g.logger.log(me); return {}; }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: log() });
+! const ids = () => { const mine = me; return g.req.body.ids; }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { _id: { $in: ids() } } });
+
+# Conditions which are not the caller's.
+! const shop = await Shops.get(g, 'x'); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: shop.isOpen ? me : g.req.body.userId } });
+! const shop = await Shops.get(g, 'x'); const about: any = { userId: shop.isOpen ? me : g.req.body.userId }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const shop = await Shops.get(g, 'x'); const about: any = { userId: shop.isOpen ? me : g.req.body.userId }; return Orders.ofPerson(g, about);
+! const shop = await Shops.get(g, 'x'); const about: any = { userId: me }; if (shop.isOpen) about.userId = g.req.body.userId; return Orders.ofPerson(g, about);
+! const shop = await Shops.get(g, 'x'); const about: any = { userId: me }; if (shop.isOpen) about.userId = g.req.body.userId; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: about.userId } });
+! const shop = await Shops.get(g, 'x'); const about: any = { userId: g.req.body.userId }; if (shop.isOpen) about.userId = me; return Orders.ofPerson(g, about);
+! const shop = await Shops.get(g, 'x'); let who = g.req.body.userId; if (shop.isOpen) who = me; return Orders.find(g, { userId: who });
+! const shop = await Shops.get(g, 'x'); let find: any = g.req.body.find; if (shop.isOpen) find = { userId: me }; return Orders.find(g, find);
+
+# A name which is given something else, and one name for two things : in a block, in a function.
+! let who: any = me; who = g.req.body.userId; return Orders.find(g, { userId: who });
+! let who: any = me; if (g.req.body.userId) who = g.req.body.userId; return Orders.find(g, { userId: who });
+! let who: any = me; who = who || 1; who = g.req.body.userId || who; return Orders.find(g, { userId: who });
+! let who: any = g.req.body.userId; who = String(who); return Orders.find(g, { userId: who });
+! let who: any = g.req.body.userId; who = who.trim(); return Orders.find(g, { userId: who });
+! let sql = 'SELECT 1'; sql = `SELECT * FROM orders WHERE name = '${g.req.body.name}'`; return g.sys.system.executeQuery({ instance: 'sql', query: sql });
+! let sql = `SELECT * FROM orders WHERE name = '${g.req.body.name}'`; sql = sql + ' LIMIT 5'; return g.sys.system.executeQuery({ instance: 'sql', query: sql });
+! let url = g.req.body.url; url = url.trim(); return g.sys.system.callExternalApi({ url, method: 'GET' });
+! let url = 'https://a.b/'; url = g.req.body.url; return g.sys.system.callExternalApi({ url, method: 'GET' });
+! const about: any = { url: 'https://a.b/' }; const same = about; same.url = g.req.body.url; return g.sys.system.callExternalApi({ url: about.url, method: 'GET' });
+! let find: any = { userId: me }; try { find = JSON.parse(g.req.body.find); } catch (e) { g.logger.log(e); } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = g.req.body.find; try { find = { userId: me, ...JSON.parse(g.req.body.more) }; } catch (e) { g.logger.log(e); } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = g.req.body.find; const mine = () => { find = { userId: me }; }; if (g.req.body.go) mine(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = g.req.body.find; const mine = () => { if (g.req.body.go) find = { userId: me }; }; mine(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = g.req.body.find; const mine = () => { if (g.req.body.all) return; find = { userId: me }; }; mine(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = g.req.body.find; g.req.body.go ? (find = { userId: me }) : null; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! let find: any = g.req.body.find; { const find = { userId: me }; g.logger.log(find); } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const find: any = g.req.body.find; const note = () => { const find = { userId: me }; g.logger.log(find); }; note(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const find: any = g.req.body.find; const note = (find: any) => { find = { userId: me }; g.logger.log(find); }; note({}); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const find: any = { ...g.req.body.find }; const note = () => { const find: any = {}; find.userId = me; g.logger.log(find); }; note(); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const find: any = g.req.body.find; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const find: any = g.req.body.find; { const find = { userId: 'x' }; g.logger.log(find); } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const find: any = g.req.body.find; { const other = { userId: me }; g.logger.log(other); } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const find: any = g.req.body.find; { const find = { userId: me }; g.logger.log(find); } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: find });
+! const find: any = g.req.body.find; { const find = { userId: me }; g.logger.log(find.userId); } return await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'orders', find });
+! const find: any = g.req.body.find; if (g.req.body.x) { const find = { userId: me }; g.logger.log(find); } return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! const find: any = g.req.body.find; const note = () => { const find = { userId: me }; g.logger.log(find); }; note(); return Orders.find(g, find);
+! const find: any = g.req.body.find; const note = async () => { const find = { userId: me }; return Orders.find(g, find); }; await note(); return Orders.find(g, find);
+
+# A method and a variable of one name.
+! class Reader { mine(g: any) { return { userId: me }; } } const mine: any = g.req.body.find; g.logger.log(Reader); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: mine });
+! const reader = { mine() { return { userId: me }; } }; const mine: any = g.req.body.find; g.logger.log(reader); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: mine });
+! class Reader { find(g: any, find: any) { find.userId = me; return find; } } const find: any = { ...g.req.body.find }; g.logger.log(Reader); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find });
+! [1].forEach(function mine() { return { userId: me }; }); const mine: any = g.req.body.find; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: mine });
+! const { mine } = g.req.body; const all = { mine: () => ({ userId: me }) }; g.logger.log(all); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: mine });
+= const mine = () => ({ userId: me }); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: mine() });
+
+# The person's own object over what was sent : the token may not have the key.
+! const a = { ...g.req.body, ...g.req.auth.authAMDB }; return Orders.find(g, { userId: a.userId });
+! const a = { ...g.req.body, ...g.req.auth.authAMDB }; return Orders.ofPerson(g, a);
+! const a = { ...g.req.body, ...g.req.auth.authAMDB }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: a.userId } });
+! const a: any = { userId: g.req.body.userId }; Object.assign(a, g.req.auth.authAMDB); return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: a.userId } });
+= const a = { ...g.req.auth.authAMDB }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: a._id } });
+= const a = { ...g.req.auth.authAMDB, note: g.req.body.note }; return Orders.find(g, { userId: a._id });
+= const a = { ...g.req.auth.authAMDB, note: g.req.body.note }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: a._id } });
+= const mine = { userId: me }; const a = { ...g.req.body, ...mine }; return await g.sys.db.query({ ...Constants.shop, collection: 'orders', find: { userId: a.userId } });
+= const { _id } = g.req.auth.authAMDB; const a = { ...g.req.body, userId: _id }; return Orders.ofPerson(g, a);
+! const find: any = g.req.body.find; find.userId = g.req.body.userId; return Orders.find(g, find);
+! const a = String(g.req.body.name); const find: any = g.req.body.find; find.userId = g.req.body.userId; const c: string[] = []; return Orders.find(g, find);
+= const a: any = { ...g.req.auth.authAMDB }; a.note = g.req.body.note; return Orders.find(g, { userId: String(a._id) });

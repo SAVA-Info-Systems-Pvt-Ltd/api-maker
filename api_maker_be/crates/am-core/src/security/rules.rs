@@ -87,6 +87,17 @@ fn id_at(document: &Document) -> String {
     text_at(document, "_id")
 }
 
+/// The guid of an item, empty when it has none.
+fn guid_at(document: &Document) -> String {
+    optional_text(document, "guid").map(|guid| guid.trim().to_owned()).unwrap_or_default()
+}
+
+/// What the key of a finding names an item by : its guid, which a pull from git keeps, else the id of its row
+/// ([`super::known`]).
+fn named_by(guid: &str, id: &str) -> String {
+    if guid.is_empty() { id.to_owned() } else { guid.to_owned() }
+}
+
 /// An instance of the account (`ISecurityInstanceInfo`).
 #[derive(Debug, Clone, Default)]
 pub struct Instance {
@@ -353,7 +364,9 @@ impl Group {
 /// An API user (`ISecurityApiUserInfo`).
 #[derive(Debug, Clone, Default)]
 pub struct ApiUser {
-    id: String,
+    pub(super) id: String,
+    /// What tells it apart in git. Empty when it has none.
+    pub(super) guid: String,
     name: String,
     username: String,
     group_names: Vec<String>,
@@ -364,6 +377,7 @@ impl ApiUser {
     fn of(given: &Document) -> Self {
         Self {
             id: id_at(given),
+            guid: guid_at(given),
             name: text_at(given, "name"),
             username: text_at(given, "username"),
             group_names: texts_at(given, "groupNames"),
@@ -372,7 +386,7 @@ impl ApiUser {
     }
 
     /// `u.username || u.name`
-    fn shown_name(&self) -> &str {
+    pub(super) fn shown_name(&self) -> &str {
         if self.username.is_empty() { &self.name } else { &self.username }
     }
 }
@@ -542,6 +556,12 @@ impl ApiSetting {
         texts_at(&self.given, "personsMayWrite")
     }
 
+    /// The columns the server writes, whatever a person sends for them ([`crate::instance::server_writes`]).
+    fn server_writes(&self) -> Vec<String> {
+        let declared = crate::instance::server_writes::declared(&self.given).and_then(Result::ok);
+        declared.map(|writes| writes.names().map(str::to_owned).collect()).unwrap_or_default()
+    }
+
     fn of(given: &Document) -> Self {
         Self {
             id: id_at(given),
@@ -596,6 +616,8 @@ pub struct SystemApiSetting {
     id: String,
     api_id: String,
     api_access_type: Option<String>,
+    /// The providers whose token it asks for.
+    auth_providers: Providers,
     /// The code of the settings (`sysApiSettingCode`).
     code: String,
 }
@@ -606,6 +628,7 @@ impl SystemApiSetting {
             id: id_at(given),
             api_id: text_at(given, "apiId"),
             api_access_type: optional_text(given, "apiAccessType"),
+            auth_providers: Providers::of(given.get("authProviders")),
             code: text_at(given, "code"),
         }
     }
@@ -708,7 +731,11 @@ pub struct CustomApi {
     id: String,
     name: String,
     path: Option<String>,
+    /// The method it is called with : `POST`.
+    method: Option<String>,
     api_access_type: Option<String>,
+    /// The providers whose token it asks for.
+    auth_providers: Providers,
     uses_sys_db: bool,
     /// The language its code is written in.
     language: String,
@@ -731,6 +758,8 @@ pub struct CodeUnit {
     pub collection: String,
     /// The document which holds it.
     pub doc_id: String,
+    /// What tells that document apart in git. Empty when it has none.
+    pub guid: String,
     /// Its name, with the one of what holds it.
     pub name: String,
     /// Its language (`codeLanguage`).
@@ -771,6 +800,7 @@ impl CodeUnit {
             role: text_at(given, "role"),
             collection: text_at(given, "collection"),
             doc_id: text_at(given, "docId"),
+            guid: guid_at(given),
             name: text_at(given, "name"),
             language: optional_text(given, "codeLanguage").unwrap_or_else(|| "typescript".to_owned()),
             public: truthy_at(given, "public"),
@@ -808,6 +838,8 @@ pub struct Snapshot {
     pub hooks: Vec<Hook>,
     /// The custom APIs.
     pub custom_apis: Vec<CustomApi>,
+    /// The providers whose token each WebSocket event asks for.
+    pub web_socket_event_providers: Vec<Providers>,
     /// The folders of the hooks in git, by the ids of the hooks ([`crate::git::hooks`]).
     pub hook_git_folders: HashMap<String, String>,
     /// The folders the hooks of each level have in git (`INSTANCE` …), in small letters : a hook added gets another.
@@ -859,7 +891,9 @@ impl Snapshot {
                     id: id_at(item),
                     name: text_at(item, "name"),
                     path: optional_text(item, "path"),
+                    method: optional_text(item, "requestMethod").map(|method| method.to_uppercase()),
                     api_access_type: optional_text(item, "apiAccessType"),
+                    auth_providers: Providers::of(item.get("authProviders")),
                     uses_sys_db: truthy_at(item, "usesSysDb"),
                     language: optional_text(item, "codeLanguage").unwrap_or_else(|| "typescript".to_owned()),
                     basic_info: text_at(item, "basicInfo"),
@@ -869,6 +903,10 @@ impl Snapshot {
                         .map(|said| doc! { "publicAccess": said.clone() })
                         .unwrap_or_default(),
                 })
+                .collect(),
+            web_socket_event_providers: each("webSocketEvents")
+                .iter()
+                .map(|item| Providers::of(item.get("authProviders")))
                 .collect(),
             hook_git_folders: given
                 .get_document("hookGitFolders")
@@ -1273,17 +1311,19 @@ pub fn evaluated(snapshot: &Snapshot) -> Evaluated {
     // What a group nobody has would open is told once, with the group : nobody reaches it today.
     let used: Vec<&Group> = snapshot.groups.iter().filter(|group| !snapshot.is_unused(group)).collect();
     let exposures = exposures_through(snapshot, &used);
+    let scanned = scan_code(snapshot);
     let mut findings = group_rules(snapshot);
     let called = called_with_tokens(snapshot, &exposures);
     findings.extend(aggregate::opened_by_groups(snapshot, &called));
     findings.extend(fields::open_in_generated_apis(snapshot, &called));
     findings.extend(api_user_rules(snapshot));
-    let (of_the_rows, sees_all_rows) = row_gate_rules(snapshot, &exposures);
+    let (mut of_the_rows, sees_all_rows) = row_gate_rules(snapshot, &exposures);
+    writes::name_the_code_which_writes(&mut of_the_rows, &scanned);
     findings.extend(of_the_rows);
     findings.extend(provider_rules(snapshot));
-    let scanned = scan_code(snapshot);
-    findings.extend(public_access_rules(snapshot, &public::checks_of(&scanned)));
-    let (of_code, held) = code_rules(snapshot, &scanned);
+    findings.extend(public_access_rules(snapshot, &public::checks_of(&scanned), &scanned.context));
+    let stored = writes::written_by_persons(snapshot, &exposures, &scanned);
+    let (of_code, held) = code_rules(snapshot, &scanned, &stored);
     let first_of_code = findings.len();
     findings.extend(of_code);
     let mut shared = Shared::default();
@@ -1907,7 +1947,7 @@ fn api_user_rules(snapshot: &Snapshot) -> Vec<Document> {
                     evidence: Vec::new(),
                     remediation: "Assign a group or delete the API user.",
                     actions: vec![open_page("Open the API user", PAGE_API_USERS)],
-                    key: vec!["API_USER_NO_GROUPS".to_owned(), user.id.clone()],
+                    key: vec!["API_USER_NO_GROUPS".to_owned(), named_by(&user.guid, &user.id)],
                     docs: None,
                     attack: None,
                     code: None,
@@ -4421,20 +4461,46 @@ fn js_round(value: f64) -> f64 {
     (value + 0.5).floor()
 }
 
+/// `1 custom API`, `31 custom APIs`
+fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
 fn provider_rules(snapshot: &Snapshot) -> Vec<Document> {
     let mut findings = Vec::new();
+    // Everything which can ask for the token of a provider.
+    let of_settings = || {
+        let of_tables = snapshot.api_settings.iter().map(|setting| &setting.auth_providers);
+        of_tables
+            .chain(snapshot.system_api_settings.iter().map(|setting| &setting.auth_providers))
+            .chain(snapshot.custom_apis.iter().map(|api| &api.auth_providers))
+            .chain(&snapshot.web_socket_event_providers)
+    };
     let mut referenced: HashSet<String> = HashSet::new();
-    if let Providers::Names(names) = &snapshot.default_secret_auth_providers {
-        referenced.extend(names.iter().cloned());
-    }
-    for setting in &snapshot.api_settings {
-        if let Providers::Names(names) = &setting.auth_providers {
+    for asked in of_settings().chain(std::iter::once(&snapshot.default_secret_auth_providers)) {
+        if let Providers::Names(names) = asked {
             referenced.extend(names.iter().cloned());
         }
     }
-    let any_path = snapshot.api_settings.iter().any(|setting| matches!(setting.auth_providers, Providers::Path(_)));
-    let anything_named = snapshot.default_secret_auth_providers != Providers::Null
-        || snapshot.api_settings.iter().any(|setting| setting.auth_providers.is_set());
+    let any_path = of_settings().any(|asked| matches!(asked, Providers::Path(_)));
+    let anything_named =
+        snapshot.default_secret_auth_providers != Providers::Null || of_settings().any(Providers::is_set);
+    let places = format!(
+        "the default secret, {}, {}, {} and {}",
+        counted(
+            snapshot.api_settings.len(),
+            "setting of a database, a collection or an API",
+            "settings of databases, collections and APIs"
+        ),
+        counted(snapshot.custom_apis.len(), "custom API", "custom APIs"),
+        counted(snapshot.system_api_settings.len(), "system API", "system APIs"),
+        counted(snapshot.web_socket_event_providers.len(), "WebSocket event", "WebSocket events"),
+    );
+    // Code can name one as well : `getToken({ authProviderName: 'staff', … })`.
+    let is_named_in_code = |name: &str| {
+        let quoted = ["'", "\"", "`"].map(|quote| format!("{quote}{name}{quote}"));
+        snapshot.code_units.iter().any(|unit| quoted.iter().any(|named| unit.code.contains(named.as_str())))
+    };
 
     for provider in snapshot.auth_providers.iter().filter(|provider| provider.active) {
         let name = &provider.name;
@@ -4622,14 +4688,14 @@ fn provider_rules(snapshot: &Snapshot) -> Vec<Document> {
             );
         }
 
-        if !referenced.contains(name) && !any_path && anything_named {
+        if !referenced.contains(name) && !any_path && anything_named && !is_named_in_code(name) {
             push(
                 "PROVIDER_UNUSED",
                 "INFO",
                 format!("Provider \"{name}\" is not required by any API"),
-                "Neither the default secret nor any database, collection or API settings name this provider, so no API asks for its token.".to_owned(),
-                Vec::new(),
-                "Name it in common.authProviders of the default secret or in the settings of the collections it protects, or delete it.",
+                "Neither the default secret, nor any settings of a table, nor any custom API, system API or WebSocket event names this provider, so nothing asks for its token.".to_owned(),
+                vec![evidence("Places which were looked at", places.clone())],
+                "Name it in common.authProviders of the default secret, in the settings of the collections it protects or in the custom APIs of its persons, or delete it.",
                 DOCS_SECRETS,
             );
         }
@@ -4642,6 +4708,7 @@ fn provider_rules(snapshot: &Snapshot) -> Vec<Document> {
 fn public_access_rules(
     snapshot: &Snapshot,
     checks: &HashMap<&str, super::code::scanner::CallerCheck>,
+    context: &super::code::scanner::Context,
 ) -> Vec<Document> {
     let mut findings = Vec::new();
     for setting in snapshot.api_settings.iter().filter(|setting| setting.api_access_type.as_deref() == Some(IS_PUBLIC))
@@ -4716,7 +4783,7 @@ fn public_access_rules(
             .into_document_with_remediation(remediation),
         );
     }
-    findings.extend(public::custom_apis(snapshot, checks).into_iter().map(Finding::into_document));
+    findings.extend(public::custom_apis(snapshot, checks, context).into_iter().map(Finding::into_document));
     findings.extend(public_system_apis(snapshot));
     findings
 }
@@ -4848,7 +4915,7 @@ pub(super) fn code_kind_label(kind: &str) -> &'static str {
 /// What the rules of the code know of the account : the users tables of its auth providers, and the tables whose
 /// rows belong to persons (an owner column the report is sure of).
 fn code_context(snapshot: &Snapshot) -> super::code::scanner::Context {
-    use super::code::scanner::{Context, OwnedTable, UsersTable};
+    use super::code::scanner::{Context, OwnedTable, Table, UsersTable};
     let active = snapshot.active_providers();
     let users_tables: Vec<UsersTable> = active
         .iter()
@@ -4874,7 +4941,29 @@ fn code_context(snapshot: &Snapshot) -> super::code::scanner::Context {
             owned_tables.push(OwnedTable { table: collection.collection_name.clone(), owner_column: best.name });
         }
     }
-    Context { users_tables, owned_tables, names: names_of_the_account(snapshot), has_persons: !active.is_empty() }
+    let mut tables: Vec<Table> = snapshot
+        .collections
+        .iter()
+        .filter(|collection| collection.has_schema)
+        .map(|collection| Table {
+            table: collection.collection_name.clone(),
+            credentials: collection.hashed_columns.clone(),
+            primary_key: collection.primary_key.clone(),
+        })
+        .collect();
+    // The settings of an API can say which column holds the keys of its callers, whatever its name is.
+    for (table, column) in snapshot.custom_apis.iter().filter_map(|api| api.public_access.as_ref()?.stored_in()) {
+        let known = tables.iter_mut().find(|known| same_collection(&known.table, table));
+        match known {
+            Some(known) if known.credentials.iter().any(|one| one == column) => {}
+            Some(known) => known.credentials.push(column.to_owned()),
+            None => {
+                tables.push(Table { table: table.to_owned(), credentials: vec![column.to_owned()], primary_key: None });
+            }
+        }
+    }
+    let has_persons = !active.is_empty();
+    Context { tables, users_tables, owned_tables, names: names_of_the_account(snapshot), has_persons }
 }
 
 /// The names of what the account has, which a text of its code can be : its databases, its tables and their columns, its
@@ -4904,6 +4993,8 @@ fn names_of_the_account(snapshot: &Snapshot) -> HashSet<String> {
 
 /// What the rules of the code found in the code of an account.
 struct ScannedCode<'s> {
+    /// What it was read with : the tables of the account, and whose rows are in them.
+    context: super::code::scanner::Context,
     /// Each piece of code in a language API Maker runs, with its issues, in the order of the snapshot.
     units: Vec<(&'s CodeUnit, super::code::scanner::Scanned)>,
 }
@@ -4914,7 +5005,7 @@ fn scan_code(snapshot: &Snapshot) -> ScannedCode<'_> {
     use super::code::reader::Source;
     use super::code::scanner::{Follow, Role, Scanned, Unit};
     if snapshot.code_units.is_empty() {
-        return ScannedCode { units: Vec::new() };
+        return ScannedCode { context: code_context(snapshot), units: Vec::new() };
     }
     let family_of = |language: &str| Family::of_language(Some(language));
     let units: Vec<(&CodeUnit, Family)> =
@@ -4979,9 +5070,10 @@ fn scan_code(snapshot: &Snapshot) -> ScannedCode<'_> {
             class += 1;
         }
     }
-    ScannedCode {
-        units: units.into_iter().zip(scanned).filter_map(|((unit, _), found)| Some((unit, found?))).collect(),
-    }
+    let units: Vec<(&CodeUnit, Scanned)> =
+        units.into_iter().zip(scanned).filter_map(|((unit, _), found)| Some((unit, found?))).collect();
+    drop(follow);
+    ScannedCode { context, units }
 }
 
 /// The leaks the code of the account makes on its own, in every language it is written in
@@ -4989,7 +5081,11 @@ fn scan_code(snapshot: &Snapshot) -> ScannedCode<'_> {
 /// change of the code when the fix is one small change.
 ///
 /// Gives the findings, and the secrets they are about, each by the place of its finding.
-fn code_rules(snapshot: &Snapshot, scanned: &ScannedCode<'_>) -> (Vec<Document>, Vec<Held>) {
+fn code_rules(
+    snapshot: &Snapshot,
+    scanned: &ScannedCode<'_>,
+    stored: &writes::WrittenByPersons,
+) -> (Vec<Document>, Vec<Held>) {
     let mut findings = Vec::new();
     let mut held: Vec<Held> = Vec::new();
     // The utility classes, in the order the issues name them by ([`super::code::scanner::There`]).
@@ -4998,16 +5094,29 @@ fn code_rules(snapshot: &Snapshot, scanned: &ScannedCode<'_>) -> (Vec<Document>,
         .iter()
         .filter(|unit| unit.is_utility_class() && Family::of_language(Some(unit.language.as_str())).is_some())
         .collect();
+    let called_in_classes = addresses_called_in_classes(scanned, &classes, stored);
     for (unit, found) in &scanned.units {
         let Some(family) = Family::of_language(Some(unit.language.as_str())) else { continue };
         let kind = code_kind_label(&unit.kind);
-        let code_hash = am_crypto::hash::sha1_hex(unit.code.as_bytes());
-        // The path a custom API answers at, for the request of an attacker.
-        let path = (unit.kind == "CUSTOM_API")
-            .then(|| snapshot.custom_apis.iter().find(|api| api.id == unit.doc_id).and_then(|api| api.path.clone()))
-            .flatten()
-            .filter(|path| !path.trim().is_empty());
-        for issue in &found.issues {
+        // The path a custom API answers at, and its method, for the request of an attacker.
+        let api = snapshot.custom_apis.iter().find(|api| unit.kind == "CUSTOM_API" && api.id == unit.doc_id);
+        let path = api.and_then(|api| api.path.clone()).filter(|path| !path.trim().is_empty());
+        let method = api.and_then(|api| api.method.clone()).filter(|method| !method.trim().is_empty());
+        // A value which stands in a table is an issue when persons may write it there. In a class it is told there, once.
+        let of_the_code = found.issues.iter().filter_map(|issue| match &issue.stored {
+            Some(_) if issue.itself.is_some() => None,
+            Some(of) => Some((issue, Some(stored.of(of)?))),
+            None => Some((issue, None)),
+        });
+        let of_the_class = called_in_classes.iter().filter(|one| std::ptr::eq(classes[one.class], *unit));
+        let mut told: Vec<(&super::code::scanner::Issue, Option<String>)> = of_the_code.collect();
+        for one in of_the_class {
+            if !told.iter().any(|(known, _)| known.rule == one.issue.rule && known.line == one.issue.line) {
+                told.push((&one.issue, Some(one.who_writes.clone())));
+            }
+        }
+        told.sort_by_key(|(issue, _)| (issue.line, issue.column));
+        for (issue, who_writes) in told {
             if let Some(secret) = issue.secret.as_ref().filter(|_| issue.there.is_none()) {
                 held.push(Held {
                     finding: findings.len(),
@@ -5020,7 +5129,7 @@ fn code_rules(snapshot: &Snapshot, scanned: &ScannedCode<'_>) -> (Vec<Document>,
                         "codePlace": unit.place.clone(),
                         "start": i64::try_from(secret.start).unwrap_or(i64::MAX),
                         "end": i64::try_from(secret.end).unwrap_or(i64::MAX),
-                        "codeHash": &code_hash,
+                        "codeHash": am_crypto::hash::sha1_hex(unit.code.as_bytes()),
                         "what": format!("{kind} \"{}\"", unit.name),
                     },
                 });
@@ -5051,29 +5160,18 @@ fn code_rules(snapshot: &Snapshot, scanned: &ScannedCode<'_>) -> (Vec<Document>,
                 evidence("Code", issue.snippet.clone()),
             ];
             proof.extend(issue.evidence.iter().map(|(label, value)| evidence(label, value.clone())));
+            proof.extend(who_writes.map(|who| evidence("Who writes the address", who)));
             let mut actions = Vec::new();
             if let Some(fix) = &issue.fix {
-                let original = unit.code.get(fix.start..fix.end).unwrap_or_default();
-                actions.push(doc! {
-                    "kind": "APPLY_CODE_FIX",
-                    "label": &fix.label,
-                    "description": format!("{} You see the change before it is saved ; the code is saved through its page's own route.", fix.description),
-                    "isRecommended": true,
-                    "params": {
-                        "codeCollection": &unit.collection,
-                        "codeDocId": &unit.doc_id,
-                        "codePlace": unit.place.clone(),
-                        "start": i64::try_from(fix.start).unwrap_or(i64::MAX),
-                        "end": i64::try_from(fix.end).unwrap_or(i64::MAX),
-                        "replacement": &fix.replacement,
-                        "original": original,
-                        "codeHash": &code_hash,
-                    },
-                });
+                actions.push(apply_code_fix(unit, fix, &fix.label));
             }
             actions.push(open_page("Open the code", &unit.page_route));
             // The mistake is in a utility class the code calls : its page too, and its file for who works in git.
             if let Some((there, class)) = issue.there.and_then(|there| Some((there, *classes.get(there.class)?))) {
+                // (The change is one of the class : it holds for every code which calls it.)
+                if let Some(fix) = issue.itself.as_ref().and_then(|itself| itself.fix.as_ref()) {
+                    actions.insert(0, apply_code_fix(class, fix, &format!("{} in \"{}\"", fix.label, class.name)));
+                }
                 let mut open = open_page("Open the utility class", &class.page_route);
                 open.insert("params", doc! { "pageQuery": class.page_query.clone() });
                 actions.push(open);
@@ -5098,15 +5196,18 @@ fn code_rules(snapshot: &Snapshot, scanned: &ScannedCode<'_>) -> (Vec<Document>,
                     key: vec![
                         issue.rule.to_owned(),
                         unit.collection.clone(),
-                        unit.doc_id.clone(),
+                        named_by(&unit.guid, &unit.doc_id),
                         item,
                         issue.fingerprint.clone(),
                     ],
                     docs: Some(DOCS_CODE_SCAN),
-                    attack: issue.attack.as_ref().map(|attack| match &path {
-                        // The request of the attacker names the custom API itself.
-                        Some(path) => attack.replace("<path>", path.trim_start_matches('/')),
-                        None => attack.clone(),
+                    attack: issue.attack.as_ref().map(|attack| {
+                        // The request of the attacker names the custom API itself, with its method.
+                        let attack = attack.replace("<method>", method.as_deref().unwrap_or("POST"));
+                        match &path {
+                            Some(path) => attack.replace("<path>", path.trim_start_matches('/')),
+                            None => attack,
+                        }
                     }),
                     code: issue.suggested.clone().map(|code| (code, family.language().1)),
                     reviews: None,
@@ -5116,6 +5217,90 @@ fn code_rules(snapshot: &Snapshot, scanned: &ScannedCode<'_>) -> (Vec<Document>,
         }
     }
     (findings, held)
+}
+
+/// The action which makes a change of a code the scan worked out.
+fn apply_code_fix(unit: &CodeUnit, fix: &super::code::scanner::Fix, label: &str) -> Document {
+    doc! {
+        "kind": "APPLY_CODE_FIX",
+        "label": label,
+        "description": format!("{} You see the change before it is saved ; the code is saved through its page's own route.", fix.description),
+        "isRecommended": true,
+        "params": {
+            "codeCollection": &unit.collection,
+            "codeDocId": &unit.doc_id,
+            "codePlace": unit.place.clone(),
+            "start": i64::try_from(fix.start).unwrap_or(i64::MAX),
+            "end": i64::try_from(fix.end).unwrap_or(i64::MAX),
+            "replacement": &fix.replacement,
+            "original": unit.code.get(fix.start..fix.end).unwrap_or_default(),
+            "codeHash": am_crypto::hash::sha1_hex(unit.code.as_bytes()),
+        },
+    }
+}
+
+/// A call in a utility class of an address which stands in a table persons write.
+struct CalledInAClass {
+    /// The class, by its place among the classes of the account.
+    class: usize,
+    issue: super::code::scanner::Issue,
+    who_writes: String,
+}
+
+/// The calls of such addresses in the utility classes, each once : the line of the class is what has to change, however many
+/// codes lead to it. With the first way to it, and the names of the codes it starts at.
+fn addresses_called_in_classes(
+    scanned: &ScannedCode<'_>,
+    classes: &[&CodeUnit],
+    stored: &writes::WrittenByPersons,
+) -> Vec<CalledInAClass> {
+    const MOST_NAMES: usize = 8;
+    let mut found: Vec<CalledInAClass> = Vec::new();
+    let mut from: Vec<Vec<(String, Vec<String>)>> = Vec::new();
+    for (unit, of_the_unit) in &scanned.units {
+        for issue in &of_the_unit.issues {
+            let (Some(of), Some(there), Some(itself)) = (&issue.stored, &issue.there, &issue.itself) else { continue };
+            let Some(who) = stored.of(of).filter(|_| there.class < classes.len()) else { continue };
+            let is_it = |known: &CalledInAClass| known.class == there.class && known.issue.line == itself.line;
+            let at = found.iter().position(is_it).unwrap_or_else(|| {
+                let mut one = itself.as_ref().clone();
+                one.evidence.extend(issue.evidence.iter().filter(|(label, _)| label == "Way").cloned());
+                found.push(CalledInAClass { class: there.class, issue: one, who_writes: who.clone() });
+                from.push(Vec::new());
+                found.len() - 1
+            });
+            if itself.severity == "HIGH" {
+                found[at].issue.severity = "HIGH";
+            }
+            if !found[at].who_writes.contains(&who) {
+                found[at].who_writes = format!("{} ; {who}", found[at].who_writes);
+            }
+            let name = format!("{} \"{}\"", code_kind_label(&unit.kind), unit.name);
+            let line = issue.line.to_string();
+            match from[at].iter_mut().find(|(known, _)| *known == name) {
+                Some((_, lines)) if lines.contains(&line) => {}
+                Some((_, lines)) => lines.push(line),
+                None => from[at].push((name, vec![line])),
+            }
+        }
+    }
+    for (one, from) in found.iter_mut().zip(&from) {
+        let shown = from.iter().take(MOST_NAMES).map(|(name, lines)| {
+            format!("{name} (line{} {})", if lines.len() > 1 { "s" } else { "" }, lines.join(", "))
+        });
+        let more = from.len().saturating_sub(MOST_NAMES);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        one.issue.evidence.push(("Comes from".to_owned(), format!("{}{more}", shown.collect::<Vec<_>>().join(", "))));
+    }
+    // The same line twice in a class, and one its own scan tells as well : the fingerprints say which one.
+    found.sort_by_key(|one| (one.class, one.issue.line));
+    for at in 0..found.len() {
+        let is_the_same =
+            |known: &&CalledInAClass| known.class == found[at].class && known.issue.snippet == found[at].issue.snippet;
+        let count = found[..=at].iter().filter(is_the_same).count();
+        found[at].issue.fingerprint = format!("{}-called-{count}", found[at].issue.fingerprint);
+    }
+    found
 }
 
 #[cfg(test)]
@@ -6338,7 +6523,7 @@ mod rule_tests {
             setting("s6", "CALL_EXTERNAL_API", "IS_PUBLIC"),
             setting("s7", "GET_TABLE_META", "IS_PUBLIC"),
         ] });
-        let found = public_access_rules(&snapshot, &HashMap::new());
+        let found = public_access_rules(&snapshot, &HashMap::new(), &Default::default());
         let seen: Vec<(&str, &str)> = found.iter().map(|finding| (s(finding, "key"), s(finding, "severity"))).collect();
         assert_eq!(
             seen,
@@ -6366,7 +6551,7 @@ mod rule_tests {
             setting("s0", "EXECUTE_PLAIN_QUERY", "TOKEN_ACCESS"),
             setting("s1", "EXECUTE_PLAIN_QUERY", "IS_PUBLIC"),
         ] });
-        assert!(public_access_rules(&snapshot, &HashMap::new()).is_empty());
+        assert!(public_access_rules(&snapshot, &HashMap::new(), &Default::default()).is_empty());
     }
 
     /// A provider of Google or Azure which does not check which application a token was made for takes the tokens
@@ -6443,6 +6628,42 @@ mod rule_tests {
         assert!(!s(&found[4], "description").contains("issuer"), "{}", s(&found[4], "description"));
     }
 
+    /// A provider is in use when anything asks for its token : a custom API, a system API, a WebSocket event, or the code. Who
+    /// deleted one of these on the word of the report would lock its persons out.
+    #[test]
+    fn a_provider_something_asks_for_is_in_use() {
+        let told = |more: Document| {
+            let mut given = doc! {
+                "authProviders": [{ "_id": "p1", "name": "staff", "active": true, "generatorType": "GOOGLE", "clientId": "app" }],
+                "defaultSecretAuthProviders": ["people"],
+                "apiSettings": [{ "_id": "s1", "instanceName": "sql", "databaseName": "shop", "collectionName": "orders", "authProviders": ["people"] }],
+                "customApis": [{ "_id": "c1", "name": "Report", "authProviders": ["people"] }, { "_id": "c2", "name": "Ping" }],
+            };
+            given.extend(more);
+            let found = provider_rules(&Snapshot::of(&given));
+            found.into_iter().find(|finding| s(finding, "type") == "PROVIDER_UNUSED")
+        };
+        let finding = told(doc! {}).expect("nobody asks for it");
+        assert_eq!(s(&finding, "title"), "Provider \"staff\" is not required by any API");
+        assert_eq!(
+            value_of(finding.get_array("evidence").expect("evidence"), "Places which were looked at"),
+            "the default secret, 1 setting of a database, a collection or an API, 2 custom APIs, 0 system APIs and 0 WebSocket events"
+        );
+        for asks in [
+            doc! { "defaultSecretAuthProviders": ["people", "staff"] },
+            doc! { "apiSettings": [{ "_id": "s1", "authProviders": ["staff"] }] },
+            doc! { "customApis": [{ "_id": "c1", "name": "Report", "authProviders": ["people", "staff"] }] },
+            doc! { "systemApiSettings": [{ "_id": "y1", "apiId": "RUN_CODE", "authProviders": ["staff"] }] },
+            doc! { "webSocketEvents": [{ "name": "order_changed", "authProviders": ["staff"] }] },
+            // The code makes its tokens.
+            doc! { "codeUnits": [{ "kind": "CUSTOM_API", "code": "g.sys.system.getToken({ authProviderName: 'staff', user })" }] },
+            // A path in the secret : not read, so nothing is said.
+            doc! { "customApis": [{ "_id": "c1", "name": "Report", "authProviders": "tables.staff" }] },
+        ] {
+            assert!(told(asks.clone()).is_none(), "{asks}");
+        }
+    }
+
     /// What the groups reach of a collection is looked at for the APIs which are called with tokens : the access of
     /// an API is the one its settings say, else its collection's, else its database's (the first which say one).
     #[test]
@@ -6466,7 +6687,10 @@ mod rule_tests {
         account
             .insert("apiSettings", vec![settings("orders", "__COLLECTION_SETTINGS__", Some(Bson::from("IS_PUBLIC")))]);
         assert!(row_gate(&account).is_empty());
-        assert_eq!(types_of(&public_access_rules(&Snapshot::of(&account), &HashMap::new())), ["INSTANCE_API_PUBLIC"]);
+        assert_eq!(
+            types_of(&public_access_rules(&Snapshot::of(&account), &HashMap::new(), &Default::default())),
+            ["INSTANCE_API_PUBLIC"]
+        );
         // The settings of one API open it again : it is looked at, alone.
         account.insert(
             "apiSettings",

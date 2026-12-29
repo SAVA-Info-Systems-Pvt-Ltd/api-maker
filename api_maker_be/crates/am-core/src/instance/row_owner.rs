@@ -106,6 +106,11 @@ fn field_of_a_token(document: &Document, name: &str) -> Result<String, String> {
 }
 
 impl RowOwner {
+    /// The columns of the table it names.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        [Some(&self.column), self.author.as_ref()].into_iter().flatten().map(String::as_str)
+    }
+
     /// The owner as the settings write it.
     ///
     /// # Errors
@@ -199,7 +204,7 @@ impl RowOwner {
     }
 
     /// Whether the person of a token reaches every row.
-    fn is_for_everybody(&self, auth: &Document) -> bool {
+    pub(super) fn is_for_everybody(&self, auth: &Document) -> bool {
         self.everybody.iter().any(|rule| {
             let Some(held) = get_in(auth, &rule.field) else { return false };
             // A column of groups holds a list, or a text with commas.
@@ -221,7 +226,7 @@ fn plain(value: &Bson) -> Bson {
     }
 }
 
-fn refused(message: impl Into<String>) -> Thrown {
+pub(super) fn refused(message: impl Into<String>) -> Thrown {
     Thrown::Errors(vec![doc! { "code": status::FORBIDDEN, "message": message.into() }])
 }
 
@@ -649,13 +654,13 @@ impl Scope {
 }
 
 /// Whether two paths of columns are the same, or one is a part of the other : `address`, `address.city`.
-fn overlaps(a: &str, b: &str) -> bool {
+pub(super) fn overlaps(a: &str, b: &str) -> bool {
     let is_below = |of: &str, below: &str| below.strip_prefix(of).is_some_and(|rest| rest.starts_with('.'));
     a == b || is_below(a, b) || is_below(b, a)
 }
 
 /// Whether a row, or the fields of an operator, write a column, or something it is a part of.
-fn touches(row: &Document, column: &str) -> bool {
+pub(super) fn touches(row: &Document, column: &str) -> bool {
     row.keys().any(|key| overlaps(key, column))
 }
 

@@ -428,6 +428,53 @@ fn public_apis_require_a_token_in_one_click() {
     );
 }
 
+/// The key of a finding names a piece of code and an API user by the guid, which a pull from git keeps : the ids of the rows are
+/// others then. The actions of the page go by the row.
+#[test]
+fn a_key_names_an_item_by_its_guid() {
+    let logs = "import * as T from 'types';\nasync function main(g: T.IAMGlobal) {\n    console.log(g.req.headers);\n}\nmodule.exports = main;";
+    let unit = |kind: &str, role: &str, guid: Option<&str>, place: Document| {
+        let mut unit = doc! {
+            "kind": kind, "role": role, "collection": "am_custom_apis", "docId": "6b336a0b9ca74cbc342b72fe", "name": "Orders",
+            "codeLanguage": "typescript", "code": logs, "place": place,
+        };
+        unit.extend(guid.map(|guid| ("guid".to_owned(), Bson::from(guid))));
+        unit
+    };
+    let of_code = |unit: Document| {
+        let found = findings(&with(account(), "codeUnits", vec![unit]));
+        let logged = of_type(&found, "CODE_SENSITIVE_LOGGED");
+        assert_eq!(
+            logged.get_document("target").and_then(|target| target.get_str("codeDocId")).ok(),
+            Some("6b336a0b9ca74cbc342b72fe")
+        );
+        let key = logged.get_str("key").expect("a key").to_owned();
+        key.rsplit_once('|').expect("the line behind it").0.to_owned()
+    };
+    let place = || doc! { "field": "functionCode", "versioned": false };
+    let of_a_hook = || doc! { "field": "hookCode", "list": "preHooks", "itemId": "h1" };
+    let guid = Some("01M5RRJ7P2SVB20TX2QA4HE78R");
+    for (kind, role, guid, place, key) in [
+        ("CUSTOM_API", "CUSTOM_API", guid, place(), "01M5RRJ7P2SVB20TX2QA4HE78R"),
+        ("CUSTOM_API_HOOK", "PRE_HOOK", guid, of_a_hook(), "01M5RRJ7P2SVB20TX2QA4HE78R|h1"),
+        // One without a guid.
+        ("CUSTOM_API", "CUSTOM_API", None, place(), "6b336a0b9ca74cbc342b72fe"),
+        ("CUSTOM_API", "CUSTOM_API", Some(" "), place(), "6b336a0b9ca74cbc342b72fe"),
+    ] {
+        assert_eq!(of_code(unit(kind, role, guid, place)), format!("CODE_SENSITIVE_LOGGED|am_custom_apis|{key}"));
+    }
+    let user = |guid: &str| {
+        doc! { "_id": "6b336a0b9ca74cbc342b7300", "guid": guid, "name": "Reports", "username": "reports", "groupNames": [], "active": true }
+    };
+    for (guid, item) in [("01M5S", "01M5S"), ("", "6b336a0b9ca74cbc342b7300")] {
+        let found = findings(&with(account(), "apiUsers", vec![user(guid)]));
+        let finding = of_type(&found, "API_USER_NO_GROUPS");
+        assert_eq!(finding.get_str("key").ok(), Some(format!("API_USER_NO_GROUPS|{item}").as_str()));
+        let target = finding.get_document("target").expect("a target");
+        assert_eq!(target.get_str("apiUserId").ok(), Some("6b336a0b9ca74cbc342b7300"));
+    }
+}
+
 /// The code of the account : each issue a finding of `CODE`, where it is, how bad, and the change of the code when
 /// the fix is one small change.
 #[test]

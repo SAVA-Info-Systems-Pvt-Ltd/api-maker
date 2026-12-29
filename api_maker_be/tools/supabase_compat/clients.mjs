@@ -15,6 +15,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { forget } from './forget.mjs'
+import { own, port } from './place.mjs'
 import { dir } from './side.mjs'
 import { versions } from './versions.mjs'
 
@@ -22,7 +23,7 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const upstream = process.env.AM_COMPAT_UPSTREAM ?? join(dir, 'upstream')
 const engine = process.env.AM_COMPAT_ENGINE ?? join(here, '../../target/debug/api_maker_be')
 const core = join(upstream, 'supabase-js/packages/core'), e2e = join(upstream, 'realtime/test/e2e')
-const PORT = 21600
+const PORT = port(600)
 /** Runs a program ; its words are shown when it fails, or `quiet` gives them back. */
 function run(program, args, options = {}) {
   const done = spawnSync(program, args, { encoding: 'utf8', maxBuffer: 1 << 28, ...options })
@@ -104,15 +105,14 @@ if (import.meta.filename === process.argv[1]) {
   const odd = named.find((name) => !suites[name])
   if (odd) { console.error(`${odd} is none of ${Object.keys(suites).join(', ')}`); process.exit(2) }
   if (!existsSync(join(core, 'supabase-js/dist')) || !existsSync(join(e2e, 'node_modules'))) get()
-  const own = `${PORT}`
   for (const file of [...readdirSync(core).map((name) => join(core, name, 'test')).filter(existsSync).flatMap(files)]) {
     const text = readFileSync(file, 'utf8')
-    if (text.includes('54321')) writeFileSync(file, text.replaceAll('54321', own))
+    if (text.includes('54321')) writeFileSync(file, text.replaceAll('54321', `${PORT}`))
   }
   const different = JSON.parse(readFileSync(join(here, 'different.json'), 'utf8'))
   let wrong = 0
   for (const name of named.length ? named : Object.keys(suites)) {
-    const began = Date.now(), id = `am-client-${name}`, at = join(dir, id), project = join(at, 'api_maker')
+    const began = Date.now(), id = own(`am-client-${name}`), at = join(dir, id), project = join(at, 'api_maker')
     const remove = () => {
       if (existsSync(project)) run(engine, ['project', 'stop', `--dir=${project}`], { may_fail: true })
       run('docker', ['rm', '-f', '-v', `am-db-${id}`, `am-redis-${id}`], { may_fail: true })

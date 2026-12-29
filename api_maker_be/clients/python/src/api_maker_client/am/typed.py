@@ -916,6 +916,7 @@ class CallExternalApi(Params):
         throw_on_error: bool | None = None,
         allow_failure: bool | None = None,
         max_response_size: int | None = None,
+        only_public_addresses: bool | None = None,
         other: Mapping[str, Any] | None = None,
     ) -> None:
         """Args:
@@ -967,6 +968,11 @@ class CallExternalApi(Params):
                 `error`, and the calls after it run.
                 Default : false
             max_response_size: The most bytes of the answer : 64 MB when it is not given, 2 GB for a `download`.
+            only_public_addresses: The address has to be on the internet : for one somebody typed (a webhook, a
+                domain). The server looks it up once and refuses it when it leads to the machine itself, to a
+                private network or to the metadata of a cloud, and so does each redirect which is followed. The
+                error says no more than that.
+                Default : false
             other: Any other key the API takes, as it is : a key which has no argument here.
         """
         super().__init__()
@@ -990,6 +996,7 @@ class CallExternalApi(Params):
         self._put("throwOnError", throw_on_error)
         self._put("allowFailure", allow_failure)
         self._put("maxResponseSize", max_response_size)
+        self._put("onlyPublicAddresses", only_public_addresses)
         self._more(other)
 
 
@@ -4842,6 +4849,7 @@ class SystemFull(Part):
         throw_on_error: bool | None = None,
         allow_failure: bool | None = None,
         max_response_size: int | None = None,
+        only_public_addresses: bool | None = None,
         other: Mapping[str, Any] | None = None,
     ) -> Awaitable[ApiResponse[ExternalApiResponse]]:
         """`call_external_api`, with its whole answer : `success`, `status_code`, `data`, `errors`… The errors of
@@ -4852,7 +4860,8 @@ class SystemFull(Part):
             pre_process=pre_process, post_process=post_process, path_params=path_params,
             query_array_format=query_array_format, body_type=body_type, auth=auth, response_type=response_type,
             download=download, follow_redirects=follow_redirects, retry=retry, throw_on_error=throw_on_error,
-            allow_failure=allow_failure, max_response_size=max_response_size, other=other,
+            allow_failure=allow_failure, max_response_size=max_response_size,
+            only_public_addresses=only_public_addresses, other=other,
         )
         return self._link.call("system.callExternalApi", [asked, FULL], _full(ExternalApiResponse.of))
 
@@ -5262,6 +5271,7 @@ class System(Part):
         throw_on_error: bool | None = None,
         allow_failure: bool | None = None,
         max_response_size: int | None = None,
+        only_public_addresses: bool | None = None,
         other: Mapping[str, Any] | None = None,
     ) -> Awaitable[ExternalApiResponse]:
         """Calls an HTTP API from the server : `{ url, method, headers, query_params, body, timeout }`. Returns its
@@ -5318,6 +5328,11 @@ class System(Part):
                 `error`, and the calls after it run.
                 Default : false
             max_response_size: The most bytes of the answer : 64 MB when it is not given, 2 GB for a `download`.
+            only_public_addresses: The address has to be on the internet : for one somebody typed (a webhook, a
+                domain). The server looks it up once and refuses it when it leads to the machine itself, to a
+                private network or to the metadata of a cloud, and so does each redirect which is followed. The
+                error says no more than that.
+                Default : false
             other: Any other key the API takes, as it is : a key which has no argument here.
         """
         asked = CallExternalApi(
@@ -5325,7 +5340,8 @@ class System(Part):
             pre_process=pre_process, post_process=post_process, path_params=path_params,
             query_array_format=query_array_format, body_type=body_type, auth=auth, response_type=response_type,
             download=download, follow_redirects=follow_redirects, retry=retry, throw_on_error=throw_on_error,
-            allow_failure=allow_failure, max_response_size=max_response_size, other=other,
+            allow_failure=allow_failure, max_response_size=max_response_size,
+            only_public_addresses=only_public_addresses, other=other,
         )
         return self._link.call("system.callExternalApi", [asked], ExternalApiResponse.of)
 

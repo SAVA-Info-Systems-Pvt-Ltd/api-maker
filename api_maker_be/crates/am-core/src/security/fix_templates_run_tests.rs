@@ -23,7 +23,7 @@ use am_sandbox::{
 use bson::{Bson, Document, bson, doc};
 use futures_util::future::BoxFuture;
 
-use super::{RowScopeHook, ThroughStep, aggregate_api_code, caller_check_code, row_scope_hook_code};
+use super::{RowScopeHook, ThroughStep, aggregate_api_code, caller_check_code, row_scope_hook_code, stored_key_code};
 use crate::security::code::patch;
 
 const ADMIN: &str = "608ea15e890e0c4d20101a4d";
@@ -876,6 +876,81 @@ async fn the_check_of_a_public_api_runs_in_every_language() {
                     body,
                     if is_signature { [Some("e30="), Some("base64")] } else { [None, None] },
                     "{name} {header}"
+                );
+            }
+        }
+        eprintln!("{name} : runs");
+        reached.leave().await;
+    }
+}
+
+/// The users of an account, one of whom has the key `good`. Keeps what it was asked for.
+#[derive(Default)]
+struct Keys {
+    asked: parking_lot::Mutex<Vec<Document>>,
+}
+
+impl Calls for Keys {
+    fn call<'a>(&'a self, api: &'a str, args: Vec<Bson>, there: Arc<dyn There>) -> BoxFuture<'a, Called> {
+        Box::pin(async move {
+            if api != "db.query" {
+                return NoCalls.call(api, args, there).await;
+            }
+            let asked = args.first().and_then(Bson::as_document).cloned().unwrap_or_default();
+            // (A database gives any row for `{ $ne: null }` : the code may send it nothing but a text.)
+            let key = asked.get_document("find").ok().and_then(|find| find.get("api_token_hash")).cloned();
+            self.asked.lock().push(asked);
+            let is_found = !matches!(key, Some(Bson::String(ref key)) if key != "good");
+            let rows = if is_found { bson!([{ "id": 7, "email": "diya@example.com" }]) } else { bson!([]) };
+            Called { outcome: Ok(rows), logs: Vec::new(), written: None }
+        })
+    }
+}
+
+/// Every language whose runner can be reached : the first lines the report shows for callers with a key of their own let the one
+/// through whose key stands in the table, and refuse every other one with 401.
+#[tokio::test]
+async fn the_code_for_a_key_of_each_caller_runs_in_every_language() {
+    let runtimes = Runtimes::built_in();
+    for family in Family::ALL {
+        let Some(runtime) = runtimes.of_family(family, None).cloned() else { continue };
+        let Some(reached) = reach(&runtime).await else {
+            eprintln!("{} : no runner here (AM_TEST_SANDBOX_DOCKER=1 starts a sandbox for it)", family.label());
+            continue;
+        };
+        let (name, link) = (family.label(), reached.link());
+        let code = runnable(&stored_key_code(family, ["sql", "shop", "users"], "api_token_hash"), family).await;
+        for (given, is_let_in) in [(Some("good"), true), (Some("bad"), false), (Some(""), false), (None, false)] {
+            let mut headers = Document::new();
+            if let Some(given) = given {
+                headers.insert("x-api-key", given);
+            }
+            let asked = Arc::new(Keys::default());
+            let calls = Arc::clone(&asked) as Arc<dyn Calls>;
+            let answered =
+                ran_with(link, &code, "CUSTOM_API", None, doc! { "body": {}, "headers": headers }, calls).await;
+            let told = errors(&answered);
+            if is_let_in {
+                assert!(told.is_empty(), "{name} {given:?} : {told:?}");
+            } else {
+                assert_eq!(status(&answered), Some(401.0), "{name} {given:?} : {told:?}");
+                assert_eq!(told[0].get_str("message").ok(), Some("Wrong key."), "{name} {given:?}");
+            }
+            let asked = asked.asked.lock().clone();
+            // Without a key nothing is asked of the database.
+            assert_eq!(
+                asked.len(),
+                usize::from(given.is_some_and(|given| !given.is_empty())),
+                "{name} {given:?} : {asked:?}"
+            );
+            for asked in asked {
+                let place = ["instance", "database", "collection"]
+                    .map(|part| asked.get_str(part).unwrap_or_default().to_owned());
+                assert_eq!(place, ["sql", "shop", "users"], "{name}");
+                assert_eq!(
+                    asked.get_document("find").ok(),
+                    Some(&doc! { "api_token_hash": given.unwrap_or_default() }),
+                    "{name}"
                 );
             }
         }

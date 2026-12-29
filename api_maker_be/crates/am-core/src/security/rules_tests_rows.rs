@@ -492,7 +492,23 @@ fn persons_do_not_decide_what_the_system_should() {
         Some("amount")
     );
     assert_eq!(evidence_of(finding, "Columns with a state somebody else decides"), Some("status"));
-    assert_eq!(offered(finding), ["SET_COLUMN_RULES*", "REVOKE_GRANT", "MARK_WRITABLE_COLUMNS", "OPEN_PAGE"]);
+    // A wallet needs its amount : read-only for the group, nobody could save one any more (with it 403, without it 400).
+    assert_eq!(
+        offered(finding),
+        ["SET_SERVER_WRITES*", "SET_COLUMN_RULES", "REVOKE_GRANT", "MARK_WRITABLE_COLUMNS", "OPEN_PAGE"]
+    );
+    let [rules] = actions_of(finding, "SET_COLUMN_RULES")[..] else { panic!("one group") };
+    assert!(
+        rules
+            .get_str("description")
+            .expect("a description")
+            .contains("A row needs amount : who leaves it out gets 400")
+    );
+    let [writes] = actions_of(finding, "SET_SERVER_WRITES")[..] else { panic!("one table") };
+    assert_eq!(
+        writes.get_document("choices").expect("choices"),
+        &doc! { "columns": ["amount", "status"], "values": { "amount": "0" } }
+    );
     let [revoke] = actions_of(finding, "REVOKE_GRANT")[..] else { panic!("one group") };
     let values = revoke.get_document("params").and_then(|params| params.get_array("grantValues")).expect("grants");
     let values: Vec<&str> = values.iter().filter_map(Bson::as_str).collect();
@@ -537,6 +553,205 @@ fn persons_do_not_decide_what_the_system_should() {
     let settings = settings_of("wallet", doc! { "personsMayWrite": ["status", "amount"] });
     let found = findings(&with(scoped(account(wallet())), "apiSettings", vec![settings]));
     assert_eq!(kinds(&about(&found, "wallet")), Vec::<&str>::new());
+}
+
+/// Which of the fixes fits a column is told by the schema and by the code : a column a row can go without may be read-only for
+/// the group, unless a custom API of the same persons writes it. What the server writes is asked about no more.
+#[test]
+fn a_column_is_closed_the_way_which_breaks_nothing() {
+    let wallet = |amount: &str| vec![table("wallet", &["id!", "user_id!", amount, "note"], &["user_id -> users"])];
+    let scoped =
+        |tables: Vec<Document>| with(account(tables), "hooks", vec![Bson::Document(scope_hook("wallet", "user_id"))]);
+    let trusted = |account: &Document| {
+        let found = findings(account);
+        let mut found = about(&found, "wallet").into_iter().cloned();
+        found.find(|finding| finding.get_str("type").ok() == Some("ROW_WRITE_TRUSTED_COLUMN"))
+    };
+    let finding = trusted(&scoped(wallet("amount"))).expect("the finding");
+    assert_eq!(
+        offered(&finding),
+        ["SET_SERVER_WRITES", "SET_COLUMN_RULES*", "REVOKE_GRANT", "MARK_WRITABLE_COLUMNS", "OPEN_PAGE"]
+    );
+    assert_eq!(evidence_of(&finding, "Custom APIs which write the table"), None);
+
+    // A custom API of the same persons writes the column, itself or through a class : the rules of the group would bind it.
+    let unit = |kind: &str, name: &str, code: &str| {
+        let is_api = kind == "CUSTOM_API";
+        Bson::Document(doc! {
+            "kind": kind, "role": if is_api { "CUSTOM_API" } else { "PLAIN" }, "docId": format!("id-{name}"), "name": name,
+            "collection": if is_api { "am_custom_apis" } else { "am_utility_classes" }, "codeLanguage": "typescript",
+            "public": false, "code": code, "place": { "field": "functionCode", "versioned": true },
+            "pageRoute": "/api-info/custom-api", "gitPath": if is_api { Bson::Null } else { Bson::from(format!("src/utility_classes/{name}/{name}.ts")) },
+        })
+    };
+    let saves = "async function main(g) {\n  const row = { user_id: g.req.auth.users_token.id, amount: 5 };\n  return g.sys.db.saveSingleOrMultiple({ instance: 'sql', database: 'shop', collection: 'wallet', saveData: row });\n}\nmodule.exports = main;";
+    let with_code = |units: Vec<Bson>| with(scoped(wallet("amount")), "codeUnits", units);
+    let finding = trusted(&with_code(vec![unit("CUSTOM_API", "Top up", saves)])).expect("the finding");
+    assert_eq!(offered(&finding)[..2], ["SET_SERVER_WRITES*", "SET_COLUMN_RULES"]);
+    let named = evidence_of(&finding, "Custom APIs which write the table").expect("the API");
+    assert!(named.starts_with("Top up (line 3) : "), "{named}");
+    // One which writes another column of the table breaks nothing.
+    let other = saves.replace("amount: 5", "note: 'hello'");
+    let finding = trusted(&with_code(vec![unit("CUSTOM_API", "Add note", &other)])).expect("the finding");
+    assert_eq!(offered(&finding)[..2], ["SET_SERVER_WRITES", "SET_COLUMN_RULES*"]);
+    assert!(evidence_of(&finding, "Custom APIs which write the table").is_some());
+
+    // The server writes the column : closed, for every person and every API of the table.
+    for amount in ["amount", "amount!"] {
+        let settings = settings_of("wallet", doc! { "serverWrites": { "amount": 0 } });
+        assert_eq!(trusted(&with(scoped(wallet(amount)), "apiSettings", vec![settings])), None, "{amount}");
+    }
+    let settings = settings_of("wallet", doc! { "serverWrites": { "note": "" } });
+    assert!(trusted(&with(scoped(wallet("amount")), "apiSettings", vec![settings])).is_some(), "another column");
+}
+
+/// An address out of a table is one of the account while only the system writes it. One persons write is as good as an
+/// address of the request.
+#[test]
+fn an_address_out_of_a_table_is_asked_about_when_persons_write_it() {
+    let tables = || vec![table("webhooks", &["id!", "user_id!", "url"], &["user_id -> users"])];
+    let unit = |name: &str, code: &str| {
+        Bson::Document(doc! {
+            "kind": "CUSTOM_API", "role": "CUSTOM_API", "collection": "am_custom_apis", "docId": format!("id-{name}"),
+            "name": name, "codeLanguage": "typescript", "public": false, "code": code,
+            "place": { "field": "functionCode", "versioned": true }, "pageRoute": "/api-info/custom-api",
+        })
+    };
+    let calls = "async function main(g) {\n  const hooks = await g.sys.db.query({ instance: 'sql', database: 'shop', collection: 'webhooks', find: { user_id: g.req.auth.users_token.id } });\n  for (const hook of hooks) await g.sys.system.callExternalApi({ url: hook.url, method: 'POST', body: {} });\n}\nmodule.exports = main;";
+    let told = |account: Document| {
+        let found = findings(&account);
+        let mut found = found.into_iter().filter(|finding| finding.get_str("type").ok() == Some("CODE_SSRF"));
+        let first = found.next();
+        assert!(found.next().is_none(), "one finding for one call");
+        first
+    };
+    let account_with = |apis: &[&str], units: Vec<Bson>| {
+        let account = with(account(tables()), "codeUnits", units);
+        with(account, "groups", vec![group("app", &["webhooks"], apis)])
+    };
+    let finding = told(account_with(&READS_AND_SAVES, vec![unit("Notify", calls)])).expect("persons write the address");
+    assert_eq!(
+        evidence_of(&finding, "Who writes the address"),
+        Some("\"url\" of \"webhooks\" : the group \"app\" lets a person write it through the APIs of the table")
+    );
+    // Nobody but the system writes it.
+    let reads = ["SCHEMA_GET_ALL", "SCHEMA_POST_QUERY"];
+    assert_eq!(told(account_with(&reads, vec![unit("Notify", calls)])), None);
+    let settings = settings_of("webhooks", doc! { "serverWrites": { "url": "" } });
+    let kept = with(account_with(&READS_AND_SAVES, vec![unit("Notify", calls)]), "apiSettings", vec![settings]);
+    assert_eq!(told(kept), None);
+    // A custom API which saves what the caller sends is one more way in.
+    let saves = "async function main(g) {\n  const row = { user_id: g.req.auth.users_token.id, url: g.req.body.url };\n  return g.sys.db.saveSingleOrMultiple({ instance: 'sql', database: 'shop', collection: 'webhooks', saveData: row });\n}\nmodule.exports = main;";
+    let finding =
+        told(account_with(&reads, vec![unit("Notify", calls), unit("Save hook", saves)])).expect("through the API");
+    assert_eq!(
+        evidence_of(&finding, "Who writes the address"),
+        Some("\"url\" of \"webhooks\" : the custom API \"Save hook\" (line 3) saves what the caller sends")
+    );
+}
+
+/// A line of a utility class is one thing to mend, however many codes lead to it : told once, with the change of the class. Of
+/// two tables with a column of one name only the one persons write leads anywhere.
+#[test]
+fn an_address_a_class_calls_is_told_once_where_it_is_called() {
+    let tables = || {
+        vec![
+            table("webhooks", &["id!", "user_id!", "url"], &["user_id -> users"]),
+            table("partners", &["id!", "name!", "url!"], &[]),
+        ]
+    };
+    let unit = |kind: &str, name: &str, code: &str| {
+        let is_api = kind == "CUSTOM_API";
+        Bson::Document(doc! {
+            "kind": kind, "role": if is_api { "CUSTOM_API" } else { "PLAIN" }, "docId": format!("id-{name}"), "name": name,
+            "collection": if is_api { "am_custom_apis" } else { "am_utility_classes" }, "codeLanguage": "typescript",
+            "public": false, "code": code, "place": { "field": "functionCode", "versioned": true },
+            "pageRoute": if is_api { "/api-info/custom-api" } else { "/utility-classes" },
+            "gitPath": if is_api { Bson::Null } else { Bson::from(format!("src/utility_classes/{name}/{name}.ts")) },
+        })
+    };
+    let class_of = |name: &str, table: &str| {
+        format!(
+            "class {name} {{\n    place = {{ instance: 'sql', database: 'shop', collection: '{table}' }};\n    async find(g: any, find: any) {{ return g.sys.db.query({{ ...this.place, find }}); }}\n    async add(g: any, saveData: any) {{ return g.sys.db.saveSingleOrMultiple({{ ...this.place, saveData }}); }}\n    async each(g: any, work: (row: any) => Promise<void>) {{ for (const row of await this.find(g, {{ is_open: true }})) await work(row); }}\n}}\nexport = new {name}();"
+        )
+    };
+    let (hooks, partners) = (class_of("Webhooks", "webhooks"), class_of("Partners", "partners"));
+    let sender = "class Sender {\n    async send(g: any, row: any, body: any) {\n        return g.sys.system.callExternalApi({ url: row.url, method: 'POST', body });\n    }\n    async post(g: any, url: string) {\n        return g.sys.system.callExternalApi({ url, method: 'POST' });\n    }\n}\nexport = new Sender();";
+    let imports = "import * as Webhooks from 'Webhooks';\nimport * as Partners from 'Partners';\nimport * as Sender from 'Sender';\nimport * as Access from 'Access';\n";
+    let api = |body: &str| format!("{imports}async function main(g: any) {{\n{body}\n}}\nmodule.exports = main;");
+    let access = "class Access {\n    assertRoot(g: any) { if (g.req.auth.users_token.role !== 'ROOT') throw new Error('No'); }\n}\nexport = new Access();";
+    let told = |apis: &[(&str, &str)]| {
+        let mut units: Vec<Bson> = apis.iter().map(|(name, body)| unit("CUSTOM_API", name, &api(body))).collect();
+        for (name, code) in
+            [("Webhooks", hooks.as_str()), ("Partners", &partners), ("Sender", sender), ("Access", access)]
+        {
+            units.push(unit("UTILITY_CLASS", name, code));
+        }
+        // (The group may read both tables, and write none.)
+        let readers = vec![group("app", &["webhooks", "partners"], &["SCHEMA_GET_ALL"])];
+        let found = findings(&with(with(account(tables()), "codeUnits", units), "groups", readers));
+        found.into_iter().filter(|finding| finding.get_str("type").ok() == Some("CODE_SSRF")).collect::<Vec<_>>()
+    };
+    let saves = ("Save hook", "return Webhooks.add(g, { user_id: g.req.auth.users_token.id, url: g.req.body.url });");
+    let notify = (
+        "Notify",
+        "for (const hook of await Webhooks.find(g, { is_open: true })) await Sender.send(g, hook, { at: 1 });\nawait Webhooks.each(g, async (hook) => { await Sender.send(g, hook, { at: 2 }); });",
+    );
+    let test = (
+        "Test hook",
+        "const [hook] = await Webhooks.find(g, { user_id: g.req.auth.users_token.id });\nreturn Sender.send(g, hook, {});",
+    );
+    let ask = ("Ask partners", "await Partners.each(g, async (partner) => { await Sender.send(g, partner, {}); });");
+
+    let found = told(&[saves, notify, test, ask]);
+    let [finding] = found.as_slice() else { panic!("one line, one finding : {found:#?}") };
+    let text = |key: &str| finding.get_str(key).unwrap_or_default().to_owned();
+    assert_eq!(text("title"), "The code calls an address which stands in a table : Utility class \"Sender\", line 3");
+    assert_eq!(text("severity"), "HIGH");
+    let target = finding.get_document("target").expect("a target");
+    assert_eq!((target.get_str("codeDocId").ok(), target.get_i64("line").ok()), (Some("id-Sender"), Some(3)));
+    assert_eq!(
+        evidence_of(finding, "Comes from"),
+        Some("Custom API \"Notify\" (lines 6, 7), Custom API \"Test hook\" (line 7)")
+    );
+    assert_eq!(
+        evidence_of(finding, "Who writes the address"),
+        Some("\"url\" of \"webhooks\" : the custom API \"Save hook\" (line 6) saves what the caller sends")
+    );
+    assert!(evidence_of(finding, "Way").is_some_and(|way| way.starts_with("Notify, line 6 → Sender.send, line 3")));
+    // One click mends the class.
+    assert_eq!(offered(finding), ["APPLY_CODE_FIX*", "OPEN_PAGE"]);
+    let fix = finding.get_array("actions").expect("actions")[0].as_document().expect("an action");
+    let params = fix.get_document("params").expect("params");
+    assert_eq!(params.get_str("codeDocId").ok(), Some("id-Sender"));
+    assert_eq!(params.get_str("codeHash").ok(), Some(am_crypto::hash::sha1_hex(sender.as_bytes()).as_str()));
+    let start = usize::try_from(params.get_i64("start").expect("a place")).expect("a place");
+    assert!(sender[..start].ends_with("callExternalApi({") && sender[start..].starts_with(" url: row.url"), "{start}");
+    // Its key is the one of the class : a code more which leads there is no new finding.
+    assert_eq!(told(&[saves, test, ask])[0].get_str("key").ok(), finding.get_str("key").ok());
+
+    // Nobody but the system writes the addresses of partners, and only root the ones of webhooks here.
+    assert_eq!(told(&[notify, test, ask]), Vec::<Document>::new());
+    let by_root = (
+        "Save hook",
+        "Access.assertRoot(g);\nreturn Webhooks.add(g, { user_id: g.req.body.user_id, url: g.req.body.url });",
+    );
+    assert_eq!(told(&[by_root, notify, test, ask]), Vec::<Document>::new());
+
+    // An address of the request itself is told where it is handed over, and mended in the class all the same.
+    let found = told(&[("Try", "return Sender.post(g, g.req.body.url);")]);
+    let [finding] = found.as_slice() else { panic!("{found:#?}") };
+    assert_eq!(
+        finding.get_str("title").ok(),
+        Some("The code calls an address the caller chooses (Sender.post) : Custom API \"Try\", line 6")
+    );
+    assert_eq!(offered(finding), ["APPLY_CODE_FIX*", "OPEN_PAGE", "OPEN_PAGE"]);
+    let fix = finding.get_array("actions").expect("actions")[0].as_document().expect("an action");
+    assert!(fix.get_str("label").is_ok_and(|label| label.ends_with(" in \"Sender\"")), "{fix}");
+    assert_eq!(fix.get_document("params").and_then(|params| params.get_str("codeDocId")).ok(), Some("id-Sender"));
+    // The change of the file in git is the one of the class too.
+    let file = fix.to_string();
+    assert!(file.contains("src/utility_classes/Sender/Sender.ts") && !file.contains("Custom API"), "{file}");
 }
 
 /// A pre-hook which writes the column, or takes it out of what is sent, decides it. One which only reads it may check it.

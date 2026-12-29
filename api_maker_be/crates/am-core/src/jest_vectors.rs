@@ -964,7 +964,7 @@ fn security_rules() {
 /// findings only this crate makes (a later hook which throws the scoping away) are taken away too.
 /// The change of the repository each fix makes (`repository` of an action, said in `report.md`) is this crate's too.
 fn as_the_node_backend_wrote_them(findings: &mut Vec<Document>) {
-    const ADDED: [&str; 9] = [
+    const ADDED: [&str; 10] = [
         "REPLACE_HOOK_CODE",
         "ADD_INTERNAL_GUARD",
         "SET_HOOK_GROUPS",
@@ -974,6 +974,7 @@ fn as_the_node_backend_wrote_them(findings: &mut Vec<Document>) {
         "SET_ROW_ACCESS",
         "SET_COLUMN_RULES",
         "MARK_WRITABLE_COLUMNS",
+        "SET_SERVER_WRITES",
         "SET_PUBLIC_ACCESS",
     ];
     // The findings only this crate makes : a later hook which throws the scoping away, a public system API, a token
@@ -1002,6 +1003,25 @@ fn as_the_node_backend_wrote_them(findings: &mut Vec<Document>) {
             finding.insert("docsUrl", Bson::Undefined);
             if let Ok(evidence) = finding.get_array_mut("evidence") {
                 evidence.truncate(1);
+            }
+            // The Node.js backend looked for `g.sys.db` in the code of the API alone, and called that reading.
+            for (part, ours, theirs) in [
+                ("title", " uses the database", " reads the database"),
+                ("description", "its code uses the database", "its code calls g.sys.db"),
+            ] {
+                let said = finding.get_str(part).unwrap_or_default().replace(ours, theirs);
+                finding.insert(part, said);
+            }
+        }
+        // It asked the default secret and the settings of the tables for a provider, and nothing else.
+        if finding.get_str("type").ok() == Some("PROVIDER_UNUSED") {
+            finding.insert("description", "Neither the default secret nor any database, collection or API settings name this provider, so no API asks for its token.");
+            finding.insert("remediation", "Name it in common.authProviders of the default secret or in the settings of the collections it protects, or delete it.");
+            if let Ok(evidence) = finding.get_array_mut("evidence") {
+                evidence.retain(|line| {
+                    line.as_document().and_then(|line| line.get_str("label").ok())
+                        != Some("Places which were looked at")
+                });
             }
         }
         // Settings which are public open the pipelines of MongoDB too : what is said of them is said here only.

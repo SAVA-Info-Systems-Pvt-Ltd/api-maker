@@ -216,7 +216,7 @@ fn set_or_undefined(document: &mut Document, name: &str, value: Option<&Bson>) {
 }
 
 /// `new Date(value)` of a date as the report keeps it.
-fn as_date(value: &Bson) -> Option<bson::DateTime> {
+pub(super) fn as_date(value: &Bson) -> Option<bson::DateTime> {
     match value {
         Bson::DateTime(date) => Some(*date),
         Bson::String(text) => am_value::js::date::parse(text).map(bson::DateTime::from_millis),

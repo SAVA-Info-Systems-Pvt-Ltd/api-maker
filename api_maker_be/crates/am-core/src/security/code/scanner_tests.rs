@@ -9,6 +9,7 @@ fn unit(code: &str, family: Family, role: Role) -> Unit<'_> {
 
 fn context() -> Context {
     Context {
+        tables: Vec::new(),
         users_tables: vec![UsersTable { table: "customers".to_owned(), password_column: "password".to_owned() }],
         owned_tables: vec![OwnedTable { table: "orders".to_owned(), owner_column: "customer_id".to_owned() }],
         names: ["cloud_environment_secrets", "session_token", "Support", "payments", "stripeKey"]
@@ -349,6 +350,37 @@ fn a_filter_the_caller_writes() {
 }
 
 /// The pipeline of an aggregate, or stages of it, as the caller sent them : any table of the database is read and written.
+#[test]
+fn neither_a_cast_nor_a_copy_hides_the_filter() {
+    let js = |find: &str| {
+        format!(
+            "async function main(g: any) {{ return g.sys.db.query({{ instance: 'i', database: 'd', collection: 'notes', find: {find} }}); }}\nmodule.exports = main;"
+        )
+    };
+    let told = [
+        (Family::JavaScript, js("<any>g.req.body.find")),
+        (Family::JavaScript, js("<Map<string, any>>g.req.body.find")),
+        (Family::JavaScript, js("Object.assign({}, g.req.body.find)")),
+        (Family::JavaScript, js("structuredClone(g.req.body.find)")),
+        (Family::JavaScript, js("typeof g.req.body.find === 'object' ? g.req.body.find : {}")),
+    ];
+    for (family, code) in told {
+        assert_eq!(rules(&code, family, API), ["CODE_CALLER_CONTROLS_FILTER"], "{code}");
+    }
+    let fine = [
+        (Family::JavaScript, js("Object.assign({}, { open: true })")),
+        // One of the two is for whom the code knows.
+        (
+            Family::JavaScript,
+            js("g.req.auth.authAMDB.role === 'admin' ? g.req.body.find : { me: g.req.auth.authAMDB._id }"),
+        ),
+        (Family::JavaScript, js("{ name: <string>g.req.body.name, me: g.req.auth.authAMDB._id }")),
+    ];
+    for (family, code) in fine {
+        assert!(!rules(&code, family, API).contains(&"CODE_CALLER_CONTROLS_FILTER"), "{code}");
+    }
+}
+
 #[test]
 fn the_caller_writes_the_pipeline() {
     for (code, family) in [

@@ -877,6 +877,136 @@ async fn every_kind_of_item_is_pushed_and_pulled_back_as_it_was() {
     installation.end().await;
 }
 
+/// What the account accepted of its code outlives a pull, which makes every row anew : before the next scan and after it, and also
+/// when the branch still has the `actions.yaml` of 4.8.1, whose keys name the rows of that time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_was_accepted_of_the_code_outlives_a_pull() {
+    if !std::process::Command::new("git").arg("--version").output().is_ok_and(|output| output.status.success()) {
+        return;
+    }
+    let Some(mut installation) = Installation::start("git_accepted", &[OWN_IMAGES]).await else { return };
+    let served = seeded_repository(installation.folder.path());
+    let bare = served.join("account.git");
+    let git_port = serve_git(served).await;
+    let admin = installation.first_admin().await;
+    let (panel, folder) = (&installation.panel, installation.folder.path().to_path_buf());
+    let user = admin["_id"].as_str().expect("an id").to_owned();
+    let api_path = admin["apiPath"].as_str().expect("a path").to_owned();
+    let url = format!("http://tester:secret@127.0.0.1:{git_port}/account.git");
+    let git_of_user = json!({ "gitUrlWithCredentials": for_the_way(&url), "gitBranch": "main", "gitCommitUserEmail": "committer@example.com" });
+    panel.data(Method::PUT, &format!("/api/sites/users/{user}"), Some(&git_of_user)).await;
+
+    // A mistake in a custom API, in a utility class and in a hook : the first two are accepted.
+    let code = "import * as T from 'types';\nimport * as https from 'node:https';\nasync function main(g: T.IAMGlobal) {\n    return new https.Agent({ rejectUnauthorized: false });\n};\nmodule.exports = main;";
+    let info = "import * as T from 'types';\nlet customApi: T.ICustomApiSettingsTypes = {\n    name: 'ask partner',\n    label: 'ask partner',\n    path: '/ask-partner',\n    enableCaching: false,\n    requestMethod: T.ERequestMethod.GET,\n    apiAccessType: T.EAPIAccessType.TOKEN_ACCESS,\n};\nmodule.exports = customApi;";
+    let mut mistaken = hook("guard");
+    mistaken["hookCode"] = json!(code);
+    for (model, body) in [
+        ("functions", json!({ "user": user, "apiDocs": "", "functionBasicInfo": info, "functionCode": code })),
+        (
+            "utility-classes",
+            json!({ "user": user, "name": "Partner", "folderPath": "/", "active": true, "codeLanguage": "typescript", "utilityClassCode": code }),
+        ),
+        (
+            "system-api-hooks",
+            json!({ "user": user, "apiId": "GET_REDIS_KEY", "active": true, "preHooks": [mistaken], "postHooks": [] }),
+        ),
+    ] {
+        panel.data(Method::POST, &format!("/api/sites/{model}"), Some(&body)).await;
+    }
+    let report_route = |what: &str| format!("/api/sites/am-security-reports/{api_path}/{what}");
+    let scan = || async {
+        panel.data(Method::POST, &report_route("scan"), Some(&json!({ "includeLiveCatalog": false }))).await
+    };
+    // What the report knows of the mistakes, by where they are : the key, the status, the reason, since when it is there.
+    let known = |report: &Value| -> BTreeMap<String, Vec<Value>> {
+        let mut known: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        for finding in report["findings"].as_array().into_iter().flatten() {
+            if finding["type"] == json!("CODE_TLS_VERIFY_DISABLED") {
+                let of = [&finding["key"], &finding["status"], &finding["statusNote"], &finding["firstSeenAt"]];
+                known.entry(finding["target"]["codeKind"].to_string()).or_default().push(json!(of));
+            }
+        }
+        known
+    };
+    let found = known(&scan().await);
+    assert_eq!(
+        found.keys().collect::<Vec<_>>(),
+        ["\"CUSTOM_API\"", "\"SYSTEM_API_HOOK\"", "\"UTILITY_CLASS\""],
+        "{found:?}"
+    );
+    for kind in ["\"CUSTOM_API\"", "\"UTILITY_CLASS\""] {
+        let skip = json!({ "findingKey": found[kind][0][0], "kind": "SKIP", "params": { "reason": format!("The partner of {kind}") } });
+        panel.data(Method::POST, &report_route("action"), Some(&skip)).await;
+    }
+    let decided = known(&scan().await);
+    let statuses = |known: &BTreeMap<String, Vec<Value>>| -> Vec<Value> {
+        known.values().flatten().map(|of| of[1].clone()).collect()
+    };
+    assert_eq!(statuses(&decided), ["SKIPPED", "OPEN", "SKIPPED"].map(|status| json!(status)), "{decided:?}");
+    let ids = || async {
+        let mut ids: Vec<Value> = Vec::new();
+        for model in ["functions", "utility-classes", "system-api-hooks"] {
+            ids.extend(panel.rows(model, &user).await.iter().map(|row| row["_id"].clone()));
+        }
+        ids
+    };
+    let pull = || async {
+        let (status, pulled) = panel.git(&api_path, "sync-branch", &json!({ "syncMode": "SYNC_ALL" })).await;
+        assert!(status == 200 && pulled["data"] == json!(true), "the pull : {status} {}", short(&pulled));
+    };
+    let report = || async { panel.data(Method::POST, &report_route("report"), Some(&json!({}))).await };
+
+    let (status, pushed) = panel
+        .git(&api_path, "commit-changes-to-branch", &json!({ "commitMessage": "accepted", "commitItems": [] }))
+        .await;
+    assert!(status == 200 && pushed["data"]["ok"] == json!(true), "the push : {status} {}", short(&pushed));
+    let pushed = files_of(&bare, &folder, "accepted");
+    let actions_yaml = "src/api_security_report/actions.yaml";
+    let accepted = String::from_utf8_lossy(&pushed[actions_yaml]).into_owned();
+    assert!(accepted.contains("The partner of"), "{accepted}");
+    let of_the_open_one =
+        |path: &&String| path.starts_with("src/api_security_report/findings/CODE_TLS_VERIFY_DISABLED/");
+    assert_eq!(pushed.keys().filter(of_the_open_one).count(), 1, "the open one has a file");
+
+    // Pulled : every row is another one, and the report says what it said, before the next scan and after it.
+    let before = ids().await;
+    pull().await;
+    let after = ids().await;
+    assert!(!after.is_empty() && !after.iter().any(|id| before.contains(id)), "a pull makes the rows anew");
+    assert_eq!(known(&report().await), decided, "after the pull");
+    assert_eq!(known(&scan().await), decided, "after the pull and a scan");
+    // Each file of the report is what the branch has : its name and its words.
+    let (_, clean) = panel.git(&api_path, "get-git-status", &json!({})).await;
+    assert_eq!(clean["data"], json!([]), "the account and its branch are the same");
+
+    // The branch of an account which comes from 4.8.1 : `actions.yaml` names the rows of that time.
+    let guids: Vec<String> = decided
+        .values()
+        .flatten()
+        .filter(|of| of[1] == json!("SKIPPED"))
+        .map(|of| of[0].as_str().expect("a key").split('|').nth(2).expect("the item").to_owned())
+        .collect();
+    assert!(guids.iter().all(|guid| guid.len() == 26), "{guids:?}");
+    let of_before = guids
+        .iter()
+        .enumerate()
+        .fold(accepted, |text, (at, guid)| text.replace(guid.as_str(), &format!("6b336a0b9ca74cbc342b72{at:02x}")));
+    assert!(guids.iter().all(|guid| !of_before.contains(guid.as_str())), "{of_before}");
+    git(&folder, &["clone", "--quiet", "--branch", "main", bare.to_str().expect("a path"), "of-before"]);
+    let clone = folder.join("of-before");
+    std::fs::write(clone.join(actions_yaml), of_before).expect("written");
+    git(&clone, &["-c", "user.name=Diya", "-c", "user.email=diya@example.com", "commit", "--quiet", "-am", "of 4.8.1"]);
+    git(&clone, &["push", "--quiet", "origin", "main"]);
+    pull().await;
+    assert_eq!(known(&report().await), decided, "after the pull of an older file");
+    let scanned = scan().await;
+    assert_eq!(known(&scanned), decided, "after the pull of an older file and a scan");
+    let kept: Vec<&String> = scanned["skipped"].as_object().expect("what was accepted").keys().collect();
+    assert!(kept.len() == 2 && guids.iter().all(|guid| kept.iter().any(|key| key.contains(guid.as_str()))), "{kept:?}");
+    installation.end().await;
+}
+
 /// The other things the Git page does with a repository : its branches, the history of an item with its versions, an
 /// item taken back to a version, and changes of the account taken back to what the branch has.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

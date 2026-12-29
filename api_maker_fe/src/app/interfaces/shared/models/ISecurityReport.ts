@@ -442,8 +442,11 @@ export interface ISecurityActionParams {
     /** The column which says who wrote a row, stamped on every save next to the owner. */
     authorColumn?: string;
 
-    // MARK_WRITABLE_COLUMNS, SET_COLUMN_RULES
+    // MARK_WRITABLE_COLUMNS, SET_SERVER_WRITES, SET_COLUMN_RULES
     columns?: string[];
+    /** SET_SERVER_WRITES : the value of each column in a new row, as it is typed, and the types of the columns. */
+    values?: { [column: string]: string };
+    types?: { [column: string]: string };
     groupName?: string;
     /** The grants which go with the rules : APIs which follow no schema know no rules of columns. */
     revokes?: string[];
@@ -455,6 +458,9 @@ export interface ISecurityActionParams {
 
     // SET_PUBLIC_ACCESS (with reason) : a custom API (customApiId)
     check?: string;
+    /** Where the keys of the callers stand (check : STORED_KEY). */
+    table?: string;
+    column?: string;
 
     // MOVE_SECRET
     /** Where the secret is kept : common.stripeKey. */
@@ -477,6 +483,8 @@ export interface ISecurityActionChoices {
     languages?: ISecurityLanguageChoice[];
     /** How a public custom API can know its callers. */
     checks?: string[];
+    /** The value a new row most likely has in a column the server writes. */
+    values?: { [column: string]: string };
 }
 
 export interface ISecurityLanguageChoice {

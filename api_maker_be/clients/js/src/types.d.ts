@@ -1503,6 +1503,13 @@ export interface ICallApiFromBackend {
     allowFailure?: boolean;
     /** The most bytes of the answer : 64 MB when it is not given, 2 GB for a `download`. */
     maxResponseSize?: number;
+    /**
+     * The address has to be on the internet : for one somebody typed (a webhook, a domain). The server looks it up once and
+     * refuses it when it leads to the machine itself, to a private network or to the metadata of a cloud, and so does each
+     * redirect which is followed. The error says no more than that.
+     * @default false
+     */
+    onlyPublicAddresses?: boolean;
 }
 
 /**
@@ -1807,6 +1814,15 @@ export interface IInstanceApiSettingsTypes extends IAuthTokenInfoCommon {
      */
     personsMayWrite?: string[];
     /**
+     * The columns the server writes, whatever a person sends for them (collection level setting) : a new row gets these values,
+     * and a change through the APIs leaves the columns as they are. `'NOW'` is the time of the save.
+     * ```ts
+     * serverWrites: { status: 'OPEN', active: true, created_at: 'NOW' },
+     * ```
+     * Calls of your code (`g.sys.db`) and the persons of `rowOwner.everybody` write them as before.
+     */
+    serverWrites?: { [column: string]: any };
+    /**
      * What the database is for (database level setting) : the API Security Report puts the findings of the production
      * databases first, and says one line only of an unused one.
      */
@@ -1866,7 +1882,7 @@ export interface IRowOwnerEverybody {
     values: (string | number | boolean)[];
 }
 
-export type IInstanceApiSettingsTypesForAPI = Omit<IInstanceApiSettingsTypes, 'enableCaching' | 'rowAccess' | 'rowOwner' | 'personsMayWrite' | 'databasePurpose'>;
+export type IInstanceApiSettingsTypesForAPI = Omit<IInstanceApiSettingsTypes, 'enableCaching' | 'rowAccess' | 'rowOwner' | 'personsMayWrite' | 'serverWrites' | 'databasePurpose'>;
 
 /**
  * Configuration settings for custom API endpoints.
@@ -1967,11 +1983,17 @@ export interface IPublicAccess {
     /**
      * - 'SIGNATURE' : the caller signs what it sends with a secret (`g.sys.system.verifySignature`).
      * - 'SHARED_KEY' : the caller sends a key only you two know.
-     * - 'NONE' : anybody may call it, and it gives and changes nothing which matters.
+     * - 'STORED_KEY' : each caller has a key of their own, which stands in a table (`table`, `column`). The code finds the row
+     *   of the key first, and goes no further without one.
+     * - 'NONE' : anybody may call it, and it gives and changes nothing which matters. The report asks no more about it then.
      */
-    check: 'SIGNATURE' | 'SHARED_KEY' | 'NONE';
+    check: 'SIGNATURE' | 'SHARED_KEY' | 'STORED_KEY' | 'NONE';
     /** Who calls it, and why it can not send a token. */
     reason: string;
+    /** 'STORED_KEY' : the table the keys stand in. */
+    table?: string;
+    /** 'STORED_KEY' : the column of the keys, or of their hashes : `apiTokenHash`. */
+    column?: string;
 }
 
 /**

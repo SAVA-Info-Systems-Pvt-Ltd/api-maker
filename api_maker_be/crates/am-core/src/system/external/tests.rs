@@ -316,6 +316,79 @@ async fn what_is_no_call_is_refused_before_anything_is_sent() {
     assert_eq!(echo.asked.lock().len(), 1, "nothing of a call which is refused is sent");
 }
 
+/// `onlyPublicAddresses` : the backend sends the request itself, to a public address alone, and so does each redirect. What
+/// answers behind a refused address is never told, nor asked.
+#[tokio::test]
+async fn an_address_somebody_typed_leads_to_the_internet_only() {
+    /// A server which counts who asks it, and answers with a redirect when it is told where to.
+    async fn server(leads_to: Option<String>) -> (SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let address = listener.local_addr().expect("its address");
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&asked);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut read = [0_u8; 4096];
+                let _ = stream.read(&mut read).await;
+                let answer = leads_to.as_ref().map_or_else(
+                    || "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 6\r\nconnection: close\r\n\r\nsecret".to_owned(),
+                    |to| format!("HTTP/1.1 302 Found\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"),
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        (address, asked)
+    }
+    let times = |asked: &Arc<std::sync::atomic::AtomicUsize>| asked.load(std::sync::atomic::Ordering::SeqCst);
+    let (echo, there) = place();
+    let (inside, inside_asked) = server(None).await;
+    let fails_with = |asked: Bson| {
+        let there = Arc::clone(&there);
+        async move { failed(&there, asked).await }
+    };
+    for (url, host) in [
+        (format!("http://{inside}/admin"), "127.0.0.1"),
+        ("http://2130706433/".to_owned(), "2130706433"),
+        ("http://[::1]/".to_owned(), "::1"),
+        ("http://169.254.169.254/latest/meta-data/".to_owned(), "169.254.169.254"),
+        (format!("http://localhost:{}/", inside.port()), "localhost"),
+    ] {
+        let said = fails_with(bson!({ "url": &url, "onlyPublicAddresses": true })).await;
+        assert_eq!(said, format!("{host} is no public address : it is not asked"), "{url}");
+    }
+    // A failure which is an answer says the same, and nothing of what is there.
+    let output = ran(
+        &there,
+        bson!({ "url": format!("http://{inside}/admin"), "onlyPublicAddresses": true, "allowFailure": true }),
+    )
+    .await
+    .expect("an answer");
+    assert_eq!(
+        output.as_document().and_then(|output| output.get_document("error").ok()),
+        Some(&doc! { "message": "127.0.0.1 is no public address : it is not asked" })
+    );
+    // A public address which leads to one inside : the first one is asked, the second one is not.
+    let (outside, outside_asked) = server(Some(format!("http://{inside}/admin"))).await;
+    crate::fetch::tests::COUNT_AS_PUBLIC.lock().push(outside);
+    let asks = |follows: bool| bson!({ "url": format!("http://{outside}/"), "onlyPublicAddresses": true, "followRedirects": follows });
+    assert_eq!(fails_with(asks(true)).await, "127.0.0.1 is no public address : it is not asked");
+    let output = ran(&there, asks(false)).await.expect("the redirect itself");
+    assert_eq!(output.as_document().and_then(|output| output.get_i32("statusCode").ok()), Some(302));
+    assert_eq!((times(&outside_asked), times(&inside_asked)), (2, 0), "nothing inside was asked");
+    // The place the code runs in is not asked for such a call : it could not say to which address it connects.
+    assert_eq!(echo.asked.lock().len(), 0);
+    // Without the option everything is as it was.
+    ran(&there, bson!({ "url": format!("http://{inside}/admin"), "onlyPublicAddresses": false }))
+        .await
+        .expect("an answer");
+    assert_eq!(echo.asked.lock().len(), 1);
+    assert_eq!(
+        refused(&there, bson!({ "url": "http://one/a", "onlyPublicAddresses": "yes" })).await,
+        "Please provide onlyPublicAddresses as boolean."
+    );
+}
+
 #[tokio::test]
 async fn the_address_and_the_body_reach_the_place_in_the_form_the_call_names() {
     let folder = tempfile::tempdir().expect("a folder");

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { commandLine } from '../kit/cli.mjs'
 import { read } from '../lists.mjs'
+import { OF_BOTH } from '../place.mjs'
 import { sorted } from '../side.mjs'
 
 /** The command line itself may have to be fetched. */
@@ -25,7 +26,7 @@ export default async function handed(side) {
   for (const { name } of read('cli').filter(({ name }) => name.startsWith('inspect db '))) await run(name, name.split(' '))
   await run('inspect report', ['inspect', 'report', '--output-dir', join(here, 'report')]); side.note('the files of the report', readdirSync(join(here, 'report'), { recursive: true }).filter((name) => name.endsWith('.csv')).map((name) => name.split('/').at(-1)).sort()); await run('issues', ['issues'])
   await run('config validate', ['config', 'validate']); // (Each side has ports of its own : 214.. and 215..)
-  await run('config convert', ['config', 'convert', '--dry-run'], (ran) => text(ran).replace(/\b21[45](\d\d)\b/g, '21-$1'))
+  await run('config convert', ['config', 'convert', '--dry-run'], (ran) => text(ran).replace(new RegExp(`\\b${OF_BOTH}(\\d\\d)\\b`, 'g'), '21-$1'))
 
   // A table somebody made by hand becomes a migration ; then all of them one.
   await side.sql('create table public.cli_by_hand (id int primary key, note text not null default \'x\'); alter table public.cli_by_hand enable row level security')

@@ -66,7 +66,11 @@ pub(crate) mod row_owner_live_tests;
 mod rows_written_live_tests;
 pub mod schema;
 pub(crate) mod seen;
+pub(crate) mod server_writes;
+#[cfg(test)]
+mod server_writes_live_tests;
 pub mod shape;
+pub(crate) mod spelling;
 pub mod sql;
 pub(crate) mod statements;
 pub mod stream;

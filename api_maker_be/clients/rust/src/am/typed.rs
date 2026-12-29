@@ -1839,6 +1839,17 @@ impl CallExternalApi {
         self
     }
 
+    /// The address has to be on the internet : for one somebody typed (a webhook, a domain). The server looks it up
+    /// once and refuses it when it leads to the machine itself, to a private network or to the metadata of a cloud,
+    /// and so does each redirect which is followed. The error says no more than that.
+    ///
+    /// Default : false
+    #[must_use]
+    pub fn only_public_addresses(mut self, only_public_addresses: bool) -> Self {
+        self.0.insert("onlyPublicAddresses".to_owned(), Value::from(only_public_addresses));
+        self
+    }
+
     /// Sets any key, as it is : a key the API takes and this type has no method for.
     #[must_use]
     pub fn with(mut self, key: &str, value: impl Into<Value>) -> Self {

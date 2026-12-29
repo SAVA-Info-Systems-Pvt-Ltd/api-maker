@@ -40,6 +40,10 @@ pub struct Context {
     pub collection_hooks: Option<Arc<Document>>,
     /// Whose the rows of the table are, when its settings say it.
     pub(crate) row_owner: Option<Arc<super::row_owner::Declared>>,
+    /// The columns its server writes, when its settings name some.
+    pub(crate) server_writes: Option<Arc<super::server_writes::Declared>>,
+    /// The columns those settings name, where the database takes more than one spelling of them.
+    pub(crate) spelling: Option<Arc<super::spelling::Spelling>>,
     /// The settings of the API, merged with the ones of its collection and of its database.
     pub api_settings: Arc<Document>,
     /// The API.
@@ -176,6 +180,22 @@ pub async fn resolve(app: &App, names: Names<'_>, kind: InstanceApi) -> Outcome<
         .await?;
     context.api_settings = Arc::new(merge_settings(of_api.as_deref(), of_table.as_deref(), of_database.as_deref()));
     context.row_owner = of_table.as_deref().and_then(super::row_owner::declared).map(Arc::new);
+    context.server_writes = of_table.as_deref().and_then(super::server_writes::declared).map(|declared| {
+        let key = context.schema.as_deref().and_then(super::schema::primary_key);
+        Arc::new(declared.map(|writes| writes.of_a_table_with(key)))
+    });
+    if !kind.schema && context.instance.as_deref().is_some_and(super::spelling::are_many) {
+        let owner = context.row_owner.as_deref().and_then(|owner| owner.as_ref().ok());
+        let written = context.server_writes.as_deref().and_then(|writes| writes.as_ref().ok());
+        let mut columns: Vec<String> =
+            owner.map(|owner| owner.names().map(str::to_owned).collect()).unwrap_or_default();
+        columns.extend(written.into_iter().flat_map(|writes| writes.names()).map(str::to_owned));
+        if !columns.is_empty() {
+            // (An API without a schema has none at hand. The table may have one all the same.)
+            let described = schema(app, names.api_path, names.instance, names.database, &context.collection);
+            context.spelling = super::spelling::Spelling::of(columns, described.await?.as_deref()).map(Arc::new);
+        }
+    }
 
     let api = describe(kind, &instance_name, names.database, &context.collection, &context.api_settings);
     let mut filter = of_collection;

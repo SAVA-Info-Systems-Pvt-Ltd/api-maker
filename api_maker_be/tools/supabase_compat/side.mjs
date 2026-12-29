@@ -7,8 +7,9 @@ import { STATUS_CODES } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { statement } from './kit/asked.mjs'
+import { OF_BOTH, own, port, PROJECT } from './place.mjs'
 
-export const dir = process.env.AM_COMPAT_DIR ?? join(process.env.TMPDIR ?? tmpdir(), 'am-supabase-compat')
+export const dir = process.env.AM_COMPAT_DIR ?? join(process.env.TMPDIR ?? tmpdir(), own('am-supabase-compat'))
 
 /** What a side's command said of itself (`supabase.sh`, `engine.sh`) : its addresses and keys. */
 export function about(side) {
@@ -36,18 +37,19 @@ export function signed(claims, header = {}) {
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 /** A number of a run, for the ids of rows : nine digits. `steady` never takes a digit of a phone for one of the run : the third is
- * always 9, which no phone of a story has before its last six digits, and the first two are 10 to 69, which none has before its last
- * seven (1777, 1888, 1999). */
-export const numberOf = (run) => { const all = parseInt(run.slice(1), 36); return `${(all % 60) + 10}9${String(Math.floor(all / 60) % 1000000).padStart(6, '0')}` }
+ * always 9, which no phone of a story has before its last six digits. The first two are 21 to 54 : what a story writes before its last
+ * seven digits is none of them, neither the end of a phone (1555, 1666, 1777, 1888, 1999) nor somebody else's number at a provider
+ * (11 to 15, 20 in auth_providers). */
+export const numberOf = (run) => { const all = parseInt(run.slice(1), 36); return `${(all % 34) + 21}9${String(Math.floor(all / 60) % 1000000).padStart(6, '0')}` }
 
-/** A text without what is new at each run. */
+const HOSTS = new RegExp(`127\\.0\\.0\\.1(:|%3A)${OF_BOTH}00`, 'g'), PROVIDER = new RegExp(`(host\\.docker\\.internal|127\\.0\\.0\\.1)(:|%3A)${port(600)}`, 'g')
+/** A text without what is new at each run, and without where the engine stands. */
 export function steady(text, run) {
   return text
     .replaceAll(run, '<run>')
     // (Phones and ids are made of the whole number, or of its last seven or six digits.)
     .replaceAll(numberOf(run), '<number>').replaceAll(numberOf(run).slice(-7), '<number>').replaceAll(numberOf(run).slice(-6), '<number>')
-    .replace(/127\.0\.0\.1(:|%3A)21[45]00/g, '<host>')
-    .replace(/(host\.docker\.internal|127\.0\.0\.1)(:|%3A)21600/g, '<provider>')
+    .replaceAll(PROJECT, 'am-compat').replace(HOSTS, '<host>').replace(PROVIDER, '<provider>')
     .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]*/g, '<jwt>')
     .replace(UUID, '<uuid>')
     .replace(/(\\?")(iat|exp|auth_time|updated_at|timestamp)\1: ?\d{10}(?!\d)/g, '$1$2$1:<n>')
@@ -88,7 +90,7 @@ export class Side {
   sql(text, user = 'postgres') {
     statement(text)
     this.databases ??= {}
-    this.databases[user] ??= new Database(this.name === 'supabase' ? 'supabase_db_am-compat' : 'am-db-am-compat', user)
+    this.databases[user] ??= new Database(this.name === 'supabase' ? 'supabase_db_am-compat' : `am-db-${PROJECT}`, user)
     return this.databases[user].ask(text)
   }
 

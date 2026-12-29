@@ -262,6 +262,31 @@ pub async fn once(asked: Asked, timeout: Duration, most: usize) -> Result<Answer
         .map_err(|_| Error::TimedOut(timeout.as_millis()))?
 }
 
+/// [`once`] to a host whose every address is a public one, over HTTP or HTTPS : for an address somebody typed. It is looked up
+/// once, and the connection goes to the address which was looked at.
+///
+/// # Errors
+///
+/// [`Error::NotPublic`] for a host with an address which is not public, and for a name nobody knows : which names there are in
+/// the network of this server is nobody's business. Else what [`once`] fails with.
+pub async fn once_on_the_internet(asked: Asked, timeout: Duration, most: usize) -> Result<Answered, Error> {
+    tokio::time::timeout(timeout, async move {
+        let Opened { status, status_text, headers, body } =
+            opened_with(&asked, "gzip, deflate", true).await.map_err(says_no_names)?;
+        let body = whole(body, &headers, most).await?;
+        Ok(Answered { status, status_text, headers, body })
+    })
+    .await
+    .map_err(|_| Error::TimedOut(timeout.as_millis()))?
+}
+
+fn says_no_names(error: Error) -> Error {
+    match error {
+        Error::HostNotFound(host) => Error::NotPublic(host),
+        other => other,
+    }
+}
+
 /// Sends one request as [`once`] sends it, and writes the body of an answer which says that the request went well (a
 /// status from 200 to 299) into the file at `into`, piece by piece as it arrives : nothing of it is kept in memory,
 /// however long it is. Gives the answer without its body, and how many bytes the file holds. Any other answer is
@@ -280,8 +305,38 @@ pub async fn once_into(
     into: &std::path::Path,
     most_saved: u64,
 ) -> Result<(Answered, Option<u64>), Error> {
+    into_a_file(asked, timeout, most, into, most_saved, false).await
+}
+
+/// [`once_into`] as [`once_on_the_internet`] asks for an answer.
+///
+/// # Errors
+///
+/// See both.
+pub async fn once_into_from_the_internet(
+    asked: Asked,
+    timeout: Duration,
+    most: usize,
+    into: &std::path::Path,
+    most_saved: u64,
+) -> Result<(Answered, Option<u64>), Error> {
+    into_a_file(asked, timeout, most, into, most_saved, true).await
+}
+
+async fn into_a_file(
+    asked: Asked,
+    timeout: Duration,
+    most: usize,
+    into: &std::path::Path,
+    most_saved: u64,
+    on_the_internet: bool,
+) -> Result<(Answered, Option<u64>), Error> {
     let work = async {
-        let Opened { status, status_text, headers, body } = opened(&asked).await?;
+        let Opened { status, status_text, headers, body } = if on_the_internet {
+            opened_with(&asked, "gzip, deflate", true).await.map_err(says_no_names)?
+        } else {
+            opened(&asked).await?
+        };
         if !(200..300).contains(&status) {
             let body = whole(body, &headers, most).await?;
             return Ok((Answered { status, status_text, headers, body }, None));
@@ -516,6 +571,8 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
                 || (a == 192 && b == 0 && c == 0)
                 // 198.18.0.0/15 : benchmarks.
                 || (a == 198 && (b == 18 || b == 19))
+                // 168.63.129.16 : a machine of Azure asks its host there.
+                || v4.octets() == [168, 63, 129, 16]
                 // 240.0.0.0/4 : reserved.
                 || a >= 240)
         }
@@ -523,8 +580,26 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_public_ip(IpAddr::V4(v4));
             }
-            let first = v6.segments()[0];
+            let segments = v6.segments();
+            let first = segments[0];
+            let embedded = |high: u16, low: u16| {
+                let ([a, b], [c, d]) = (high.to_be_bytes(), low.to_be_bytes());
+                is_public_ip(IpAddr::V4(std::net::Ipv4Addr::new(a, b, c, d)))
+            };
+            // 64:ff9b::/96 and 2002::/16 : an address of IPv4 in one of IPv6, which leads there.
+            if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                return embedded(segments[6], segments[7]);
+            }
+            if first == 0x2002 {
+                return embedded(segments[1], segments[2]);
+            }
             !(v6.is_loopback()
+                // ::/96 : the old way to write an address of IPv4.
+                || segments[..6] == [0; 6]
+                // 2001::/32 : tunnels, whose address says nothing of where they lead.
+                || segments[..2] == [0x2001, 0]
+                // fec0::/10 : what fc00::/7 was before.
+                || (first & 0xffc0) == 0xfec0
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 // fc00::/7 : unique local.
@@ -532,7 +607,7 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
                 // fe80::/10 : link local.
                 || (first & 0xffc0) == 0xfe80
                 // 2001:db8::/32 : documentation.
-                || (first == 0x2001 && v6.segments()[1] == 0x0db8))
+                || (first == 0x2001 && segments[1] == 0x0db8))
         }
     }
 }
@@ -546,10 +621,18 @@ async fn public_addresses(host: &str, port: u16) -> Result<Vec<std::net::SocketA
     if addresses.is_empty() {
         return Err(Error::HostNotFound(host.to_owned()));
     }
-    if addresses.iter().any(|address| !is_public_ip(address.ip())) {
-        return Err(Error::NotPublic(host.to_owned()));
-    }
-    Ok(addresses)
+    all_public(host, addresses)
+}
+
+/// The addresses of a host when each of them is a public one. A single other one refuses it : a name which leads to both would
+/// lead to that one the next time.
+fn all_public(host: &str, addresses: Vec<std::net::SocketAddr>) -> Result<Vec<std::net::SocketAddr>, Error> {
+    #[cfg(test)]
+    let is_public =
+        |address: &std::net::SocketAddr| tests::COUNT_AS_PUBLIC.lock().contains(address) || is_public_ip(address.ip());
+    #[cfg(not(test))]
+    let is_public = |address: &std::net::SocketAddr| is_public_ip(address.ip());
+    if addresses.iter().all(is_public) { Ok(addresses) } else { Err(Error::NotPublic(host.to_owned())) }
 }
 
 /// Connects to one of the public addresses of a host.
@@ -794,10 +877,87 @@ fn max_age_of(value: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     use super::*;
+
+    /// Servers of the tests which stand for ones on the internet : nothing else of this computer does.
+    pub(crate) static COUNT_AS_PUBLIC: parking_lot::Mutex<Vec<std::net::SocketAddr>> =
+        parking_lot::Mutex::new(Vec::new());
+
+    #[test]
+    fn public_addresses_are_told_apart() {
+        for public in ["8.8.8.8", "1.1.1.1", "2606:4700::1111", "64:ff9b::808:808", "2002:808:808::1"] {
+            assert!(is_public_ip(public.parse().expect("an ip")), "{public}");
+        }
+        for private in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "0.1.2.3",
+            "192.0.0.8",
+            "198.18.0.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "192.0.2.1",
+            "::1",
+            "::",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+            "::ffff:127.0.0.1",
+            "2001:db8::1",
+            "ff02::1",
+            // The host of a machine of Azure, and addresses of IPv4 inside ones of IPv6.
+            "168.63.129.16",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::",
+            "2002:a00:5::1",
+            "::7f00:1",
+            "2001:0:1::1",
+            "fec0::1",
+        ] {
+            assert!(!is_public_ip(private.parse().expect("an ip")), "{private}");
+        }
+    }
+
+    /// Every address of a host has to be a public one, and a name nobody knows is told as one which is refused.
+    #[tokio::test]
+    async fn a_host_with_one_private_address_is_not_on_the_internet() {
+        let at = |ip: &str| std::net::SocketAddr::new(ip.parse().expect("an ip"), 443);
+        assert_eq!(all_public("one.com", vec![at("8.8.8.8"), at("1.1.1.1")]), Ok(vec![at("8.8.8.8"), at("1.1.1.1")]));
+        for both in [["8.8.8.8", "10.0.0.5"], ["10.0.0.5", "8.8.8.8"], ["2606:4700::1111", "fd00::1"]] {
+            assert_eq!(
+                all_public("two.com", both.map(at).to_vec()),
+                Err(Error::NotPublic("two.com".to_owned())),
+                "{both:?}"
+            );
+        }
+        let asked =
+            |url: &str| Asked { method: "GET".to_owned(), url: url.to_owned(), headers: Vec::new(), body: Vec::new() };
+        for (url, host) in [
+            ("http://127.0.0.1:1/admin", "127.0.0.1"),
+            ("http://2130706433/", "2130706433"),
+            ("http://0x7f.1/", "0x7f.1"),
+            ("http://[::1]:80/", "::1"),
+            ("http://[::ffff:169.254.169.254]/latest", "::ffff:169.254.169.254"),
+            ("http://169.254.169.254/latest/meta-data", "169.254.169.254"),
+            ("https://10.0.0.5:8443/admin?x=", "10.0.0.5"),
+            ("http://localhost:80/", "localhost"),
+            ("http://name.invalid/", "name.invalid"),
+        ] {
+            let said = once_on_the_internet(asked(url), Duration::from_secs(20), 1024).await.expect_err("refused");
+            assert_eq!(said, Error::NotPublic(host.to_owned()), "{url}");
+            assert_eq!(said.to_string(), format!("{host} is no public address : it is not asked"));
+        }
+    }
 
     #[test]
     fn the_age_an_answer_may_be_kept() {

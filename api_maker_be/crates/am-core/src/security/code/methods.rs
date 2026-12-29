@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use super::lexer::{Kind, Token};
-use super::reader::{Source, norm};
+use super::reader::{Assignment, Source, norm};
 
 /// The word a function is declared with.
 const FUNCTION: &str = "function";
@@ -73,7 +73,11 @@ impl Source<'_> {
     /// Every function and method of the code which others can call, in the order of the code. What is declared inside
     /// the body of a function is a part of that function.
     #[must_use]
-    pub fn methods(&self) -> Vec<Method> {
+    pub fn methods(&self) -> &[Method] {
+        self.known_methods.get_or_init(|| self.read_methods())
+    }
+
+    fn read_methods(&self) -> Vec<Method> {
         let mut found: Vec<Method> = (0..self.tokens.len()).filter_map(|at| self.declared_method(at)).collect();
         found.extend(self.functions_given_to_names());
         found.sort_by_key(|method| method.at);
@@ -266,6 +270,18 @@ impl Source<'_> {
             found.extend(self.given_function(at, self.holder_of(at), &parameters, body, is_value));
         }
         found
+    }
+
+    /// The functions a part of a code gives to names, inside another one too (`const access = async () => ({ … })`) :
+    /// each with its body, and whether that is the value it gives.
+    #[must_use]
+    pub fn functions_inside(&self, assignments: &[Assignment]) -> Vec<(String, Range<usize>, bool)> {
+        let one = |assignment: &Assignment| {
+            let (_, body, is_value) =
+                self.function_value(&assignment.value).filter(|_| assignment.operator.is_some())?;
+            Some((assignment.name.clone()?, body, is_value))
+        };
+        assignments.iter().filter_map(one).collect()
     }
 
     fn given_function(

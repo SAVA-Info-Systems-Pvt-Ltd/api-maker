@@ -18,6 +18,7 @@ use crate::app::{App, collection};
 use crate::consts::text::COLLECTION_SETTINGS;
 use crate::error::Thrown;
 use crate::instance::row_owner::{self, ROW_ACCESS, ROW_OWNER};
+use crate::instance::server_writes::{self, SERVER_WRITES};
 use crate::response::Envelope;
 use crate::sites::generic::{Call, Hooked};
 use crate::sites::models::Model;
@@ -103,9 +104,9 @@ pub(crate) fn system_api_must_exist(id: Option<&Bson>) -> Result<(), Thrown> {
 }
 
 /// Settings which are kept only when the code gives them : what settings which never had one are stays as it was. Of a
-/// table : whose its rows are ([`crate::instance::row_owner`]) and which columns persons may write themselves. Of a
-/// database : what it is for.
-const WHEN_GIVEN: [&str; 4] = [ROW_ACCESS, ROW_OWNER, PERSONS_MAY_WRITE, DATABASE_PURPOSE];
+/// table : whose its rows are ([`crate::instance::row_owner`]), which columns persons may write themselves and which ones its
+/// server writes ([`crate::instance::server_writes`]). Of a database : what it is for.
+const WHEN_GIVEN: [&str; 5] = [ROW_ACCESS, ROW_OWNER, PERSONS_MAY_WRITE, SERVER_WRITES, DATABASE_PURPOSE];
 /// The columns of a table persons may write though they look like ones only the system decides : for the security report.
 pub(crate) const PERSONS_MAY_WRITE: &str = "personsMayWrite";
 /// What a database is for, and what it can be : for the security report.
@@ -124,6 +125,7 @@ fn settings_code(model: Model) -> Option<(&'static str, &'static str, &'static [
         ROW_ACCESS,
         ROW_OWNER,
         PERSONS_MAY_WRITE,
+        SERVER_WRITES,
         DATABASE_PURPOSE,
     ];
     match model {
@@ -194,7 +196,7 @@ fn refused_settings(body: &Document) -> Option<String> {
     let level = body.get_str("apiId").ok();
     let of_a_table = level.is_none_or(|level| level == COLLECTION_SETTINGS);
     let of_a_database = level.is_none_or(|level| level == DATABASE_SETTINGS);
-    for name in [ROW_ACCESS, ROW_OWNER, PERSONS_MAY_WRITE] {
+    for name in [ROW_ACCESS, ROW_OWNER, PERSONS_MAY_WRITE, SERVER_WRITES] {
         if given(name).is_some() && !of_a_table {
             return Some(format!("{name} is a setting of a table : write it into the settings of the collection."));
         }
@@ -215,6 +217,17 @@ fn refused_settings(body: &Document) -> Option<String> {
             .is_some_and(|names| names.iter().all(|name| name.as_str().is_some_and(|name| !name.is_empty())))
     {
         return Some(format!("{PERSONS_MAY_WRITE} is a list of the names of columns."));
+    }
+    match server_writes::declared(body) {
+        Some(Err(problem)) => return Some(problem),
+        Some(Ok(writes)) => {
+            // One of the two is wrong : the server throws away what they may write.
+            let may = given(PERSONS_MAY_WRITE).and_then(Bson::as_array).map(Vec::as_slice).unwrap_or_default();
+            if let Some(column) = writes.names().find(|column| may.iter().any(|name| name.as_str() == Some(column))) {
+                return Some(format!("{column} is in {PERSONS_MAY_WRITE} and in {SERVER_WRITES} : who writes it ?"));
+            }
+        }
+        None => {}
     }
     match row_owner::declared(body) {
         Some(Err(problem)) => Some(problem),
@@ -328,6 +341,41 @@ mod tests {
         assert!(system_api_must_exist(None).is_ok());
         assert!(system_api_must_exist(Some(&Bson::String("NOPE".to_owned()))).is_err());
         let _ = Document::new();
+    }
+
+    /// A setting the server does not take from the code of the settings is one nobody can switch on.
+    #[test]
+    fn every_setting_of_a_table_is_taken_from_its_code() {
+        let given = given_by_code(Model::InstanceApiSettings).expect("settings which are code");
+        for name in WHEN_GIVEN {
+            assert!(given.contains(&name), "{name}");
+        }
+    }
+
+    /// What the server writes stands in the settings of a table, as an object of columns with values, and persons may not
+    /// write the same column.
+    #[test]
+    fn what_the_server_writes_is_said_in_words_it_understands() {
+        let refused = |settings: Document| {
+            let mut body = doc! { "apiId": COLLECTION_SETTINGS };
+            body.extend(settings);
+            refused_settings(&body)
+        };
+        assert_eq!(refused(doc! { "serverWrites": { "status": "OPEN", "active": true, "created_at": "NOW" } }), None);
+        assert_eq!(refused(doc! { "serverWrites": Bson::Null }), None);
+        for wrong in [Bson::from("status"), Bson::from(vec!["status"]), Bson::from(true)] {
+            let said = refused(doc! { "serverWrites": wrong.clone() });
+            assert!(said.as_deref().is_some_and(|said| said.contains("serverWrites")), "{wrong} : {said:?}");
+        }
+        assert_eq!(
+            refused(doc! { "serverWrites": { "status": "OPEN" }, "personsMayWrite": ["status"] }).as_deref(),
+            Some("status is in personsMayWrite and in serverWrites : who writes it ?")
+        );
+        let of_an_api = doc! { "apiId": "SCHEMA_GET_ALL", "serverWrites": { "status": "OPEN" } };
+        assert_eq!(
+            refused_settings(&of_an_api).as_deref(),
+            Some("serverWrites is a setting of a table : write it into the settings of the collection.")
+        );
     }
 
     /// A hook of a table is kept with the name of the table in its schema, where its database puts tables in schemas

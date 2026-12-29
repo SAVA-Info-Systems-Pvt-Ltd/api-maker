@@ -652,7 +652,7 @@ pub fn said_settings(code: Option<&str>, settings: &[(&str, Bson)]) -> String {
         .join(", ")
 }
 
-/// The settings an action writes into the ones of a table (`SET_ROW_ACCESS`, `MARK_WRITABLE_COLUMNS`), of its database
+/// The settings an action writes into the ones of a table (`SET_ROW_ACCESS`, `MARK_WRITABLE_COLUMNS`, `SET_SERVER_WRITES`), of its database
 /// (`SET_DATABASE_PURPOSE`) or of a custom API (`SET_PUBLIC_ACCESS`). `given` : the settings which are there.
 ///
 /// # Errors
@@ -682,6 +682,23 @@ pub fn settings_of_action(
             }
             Ok(vec![("personsMayWrite", Bson::from(columns))])
         }
+        "SET_SERVER_WRITES" => {
+            let types = params.get_document("types").cloned().unwrap_or_default();
+            let mut writes =
+                given.and_then(|given| given.get_document("serverWrites").ok()).cloned().unwrap_or_default();
+            let asked = params.get_document("values").into_iter().flatten();
+            let asked = asked.filter(|(column, value)| !column.trim().is_empty() && !matches!(value, Bson::Null));
+            let mut is_said = false;
+            for (column, value) in asked {
+                let kind = types.get(column).map(to_text).unwrap_or_default();
+                writes.insert(column.trim(), value_of_its_type(value, &kind)?);
+                is_said = true;
+            }
+            if !is_said {
+                return Err("Please say which value each column has in a new row.".to_owned());
+            }
+            Ok(vec![("serverWrites", Bson::Document(writes))])
+        }
         "SET_PUBLIC_ACCESS" => {
             let (check, reason) = (param_text(params, "check"), param_text(params, "reason"));
             if !crate::security::PUBLIC_CHECKS.contains(&check.as_str()) {
@@ -690,7 +707,17 @@ pub fn settings_of_action(
             if reason.is_empty() {
                 return Err("Please say who calls the API, and why it sends no token.".to_owned());
             }
-            Ok(vec![("publicAccess", Bson::Document(doc! { "check": check, "reason": reason }))])
+            let mut said = doc! { "check": &check, "reason": reason };
+            if check == crate::security::STORED_KEY {
+                let (table, column) = (param_text(params, "table"), param_text(params, "column"));
+                if table.is_empty() || column.is_empty() {
+                    return Err(
+                        "Please say in which table the keys of its callers stand, and in which column.".to_owned()
+                    );
+                }
+                said.extend(doc! { "table": table, "column": column });
+            }
+            Ok(vec![("publicAccess", Bson::Document(said))])
         }
         "SET_DATABASE_PURPOSE" => match param_text(params, "databasePurpose") {
             purpose if ["production", "test", "unused"].contains(&purpose.as_str()) => {
@@ -700,6 +727,36 @@ pub fn settings_of_action(
         },
         other => Err(format!("\"{other}\" writes no settings.")),
     }
+}
+
+/// A value somebody typed for a column, as its type has it : `true` of a column of yes and no, `0` of a number. `NOW` is the time
+/// of the save.
+fn value_of_its_type(value: &Bson, kind: &str) -> Result<Bson, String> {
+    let Some(text) = value.as_str().map(str::trim) else { return Ok(value.clone()) };
+    let kind = kind.to_lowercase();
+    let is = |words: &[&str]| words.iter().any(|word| kind.contains(word));
+    let number = || -> Option<Bson> {
+        if let Ok(whole) = text.parse::<i64>() {
+            return Some(Bson::Int64(whole));
+        }
+        text.parse::<f64>().ok().filter(|number| number.is_finite()).map(Bson::Double)
+    };
+    let yes_or_no = || match text.to_lowercase().as_str() {
+        "true" | "yes" => Some(Bson::Boolean(true)),
+        "false" | "no" => Some(Bson::Boolean(false)),
+        _ => None,
+    };
+    if is(&["bool"]) || kind == "bit" {
+        return yes_or_no().ok_or_else(|| format!("\"{text}\" is neither true nor false."));
+    }
+    if is(&["int", "number", "numeric", "decimal", "float", "double", "real", "money"]) && !is(&["point", "interval"]) {
+        return number().ok_or_else(|| format!("\"{text}\" is no number."));
+    }
+    if kind.is_empty() {
+        // Nothing says what the column holds.
+        return Ok(yes_or_no().or_else(number).unwrap_or_else(|| Bson::from(text)));
+    }
+    Ok(Bson::from(text))
 }
 
 /// The rules of the columns of a table in a group which keep its users from writing `closed`, and the columns below them :
@@ -761,6 +818,38 @@ pub fn caller_check_code(family: Family, is_signature: bool) -> String {
         }
     };
     lines.join("\n")
+}
+
+/// The first lines of a public custom API whose callers have a key of their own (`check: 'STORED_KEY'`) : the row of the key
+/// is found, and nobody goes on without one. The table : its instance, its database, its collection.
+#[must_use]
+pub fn stored_key_code(family: Family, table: [&str; 3], column: &str) -> String {
+    let text = "A text, never an object : {\"$ne\": null} would find any row.";
+    let hashed = "The table keeps the hash of a key, not the key : hash it here as it was hashed there.";
+    let named = |name: &str| format!("'{}'", name.replace('\\', "\\\\").replace('\'', "\\'"));
+    let [instance, database, collection] = table.map(named);
+    let column = named(column);
+    match family {
+        Family::JavaScript => format!(
+            r#"import * as T from 'types';
+
+async function main(g: T.IAMGlobal) {{
+    // {text}
+    const key = String(g.req.headers['x-api-key'] || '');
+    // {hashed}
+    const [caller] = key ? await g.sys.db.query({{
+        instance: {instance}, database: {database}, collection: {collection},
+        find: {{ {column}: key }}, limit: 1,
+    }}) : [];
+    if (!caller) {{
+        g.res.statusCode = T.EStatusCode.UNAUTHORIZED;
+        throw new Error('Wrong key.');
+    }}
+    // ... from here on `caller` is the row of who calls
+}}
+module.exports = main;"#
+        ),
+    }
 }
 
 /// A custom API which takes the place of an aggregate API a caller reaches (`GROUP_AGGREGATE_APIS`) : its caller gives one
@@ -1204,6 +1293,44 @@ mod tests {
             settings_of_action("SET_DATABASE_PURPOSE", &doc! { "databasePurpose": "test" }, None),
             Ok(vec![("databasePurpose", Bson::from("test"))])
         );
+    }
+
+    /// The dialog gives texts : the settings hold values of the types of the columns, on any database.
+    #[test]
+    fn what_the_server_writes_has_the_types_of_the_columns() {
+        let written = |types: Document, values: Document, given: Document| {
+            settings_of_action("SET_SERVER_WRITES", &doc! { "types": types, "values": values }, Some(&given))
+        };
+        let types = doc! { "amount": "numeric(10,2)", "active": "boolean", "paid": "bit", "level": "integer", "status": "varchar(20)", "created_at": "timestamp", "rate": "DOUBLE" };
+        let values = doc! { "amount": "0", "active": "yes", "paid": "false", "level": " 3 ", "status": "0", "created_at": "NOW", "rate": "1.5", "kind": "true", "count": "7", "word": "new" };
+        assert_eq!(
+            written(types.clone(), values, doc! {}),
+            Ok(vec![(
+                "serverWrites",
+                Bson::Document(doc! {
+                    "amount": 0_i64, "active": true, "paid": false, "level": 3_i64, "status": "0", "created_at": "NOW",
+                    "rate": 1.5, "kind": true, "count": 7_i64, "word": "new",
+                })
+            )])
+        );
+        // What the settings said before stays, a value which is no value of the column is refused in words.
+        assert_eq!(
+            written(doc! {}, doc! { "status": "OPEN" }, doc! { "serverWrites": { "active": true, "status": "NEW" } }),
+            Ok(vec![("serverWrites", Bson::Document(doc! { "active": true, "status": "OPEN" }))])
+        );
+        assert_eq!(
+            written(types.clone(), doc! { "active": "maybe" }, doc! {}),
+            Err("\"maybe\" is neither true nor false.".to_owned())
+        );
+        assert_eq!(
+            written(types.clone(), doc! { "amount": "a lot" }, doc! {}),
+            Err("\"a lot\" is no number.".to_owned())
+        );
+        assert!(written(types, doc! {}, doc! {}).is_err());
+        // Into the code of the settings, as people write it.
+        let settings = written(doc! {}, doc! { "status": "OPEN", "active": "true" }, doc! {}).expect("settings");
+        let code = table_settings_code("tickets", None, None, &settings).expect("the code");
+        assert!(code.contains("serverWrites: { status: 'OPEN', active: true },"), "{code}");
     }
 
     /// The parameters of the action name the way : each table whole, the column of the collection chosen.

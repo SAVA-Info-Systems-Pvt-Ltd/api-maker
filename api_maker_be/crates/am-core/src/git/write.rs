@@ -612,6 +612,7 @@ impl Writer<'_> {
                         "rowAccess",
                         "rowOwner",
                         "personsMayWrite",
+                        "serverWrites",
                         "databasePurpose",
                     ],
                 );
