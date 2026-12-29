@@ -13,6 +13,7 @@ fn main() {
         "assets/sample_data.json",
         "assets/standalone/am-types/types.ts",
         "assets/standalone/localClient.js",
+        "src/supabase/machine/service_steps.sql",
         "src/supabase/machine/supabase_baseline.sql",
     ]);
 }

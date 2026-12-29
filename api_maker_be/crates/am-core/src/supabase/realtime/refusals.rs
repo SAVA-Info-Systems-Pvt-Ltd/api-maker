@@ -284,7 +284,7 @@ pub(super) fn error_text(code: &str, message: &str) -> String {
 }
 
 /// A string as Elixir's `inspect` prints it : in double quotes, `"`, `\` and `#{` escaped, as the line breaks and tabs.
-fn inspected(text: &str) -> String {
+pub(super) fn inspected(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     let mut chars = text.chars().peekable();
@@ -303,22 +303,56 @@ fn inspected(text: &str) -> String {
     out
 }
 
-/// The filters of a subscription (`[column, operator, value, negated]` each, `filters_of`) as Realtime prints them :
-/// a list of Elixir tuples, `[{"user_id", "eq", "undefined", false}]`.
-fn filters_text(filters: &[Value]) -> String {
-    let one = |filter: &Value| {
-        let parts = filter.as_array().map(Vec::as_slice).unwrap_or_default();
-        let text = |index: usize| inspected(parts.get(index).and_then(Value::as_str).unwrap_or_default());
-        let negated = parts.get(3).and_then(Value::as_bool).unwrap_or(false);
-        format!("{{{}, {}, {}, {negated}}}", text(0), text(1), text(2))
-    };
-    format!("[{}]", filters.iter().map(one).collect::<Vec<_>>().join(", "))
+/// How many letters Elixir prints on a line before it breaks it.
+const LINE: usize = 80;
+
+/// A list as Elixir's `inspect` prints it, its values printed already : when it is longer than a line, each has a line of its own.
+pub(super) fn inspected_list(values: &[String]) -> String {
+    let line = format!("[{}]", values.join(", "));
+    if line.chars().count() <= LINE { line } else { format!("[\n  {}\n]", values.join(",\n  ")) }
 }
 
-/// The parameters of a subscription as Realtime prints them in its refusals :
-/// `[event: INSERT, schema: public, table: activities, filters: [{"user_id", "eq", "undefined", false}], select: nil]`.
-pub(super) fn parameters_text(event: &str, schema: &str, table: &str, filters: &[Value]) -> String {
-    format!("[event: {event}, schema: {schema}, table: {table}, filters: {}, select: nil]", filters_text(filters))
+/// A list of tuples as Elixir's `inspect` prints it : a tuple which is longer than a line is broken where its next value does not
+/// fit.
+pub(super) fn inspected_tuples(tuples: &[Vec<String>]) -> String {
+    let lines: Vec<String> = tuples.iter().map(|values| format!("{{{}}}", values.join(", "))).collect();
+    if lines.iter().map(|line| line.chars().count() + 2).sum::<usize>() <= LINE {
+        return inspected_list(&lines);
+    }
+    let broken = |values: &Vec<String>| {
+        let (mut out, mut column) = ("{".to_owned(), 3);
+        for (place, value) in values.iter().enumerate() {
+            let length = value.chars().count() + 1;
+            if place > 0 && column + 1 + length > LINE {
+                out.push_str("\n   ");
+                column = 3;
+            } else if place > 0 {
+                out.push(' ');
+                column += 1;
+            }
+            out.push_str(value);
+            out.push(if place + 1 == values.len() { '}' } else { ',' });
+            column += length;
+        }
+        out
+    };
+    format!("[\n  {}\n]", tuples.iter().map(broken).collect::<Vec<_>>().join(",\n  "))
+}
+
+/// A value of JSON as Elixir's `inspect` prints it once it was read : `%{"event" => "*", "filter" => nil}`.
+pub(super) fn inspected_value(value: &Value) -> String {
+    match value {
+        Value::Null => "nil".to_owned(),
+        Value::String(text) => inspected(text),
+        Value::Array(values) => inspected_list(&values.iter().map(inspected_value).collect::<Vec<_>>()),
+        Value::Object(fields) => {
+            let mut names: Vec<&String> = fields.keys().collect();
+            names.sort();
+            let one = |name: &String| format!("{} => {}", inspected(name), inspected_value(&fields[name]));
+            format!("%{{{}}}", names.into_iter().map(one).collect::<Vec<_>>().join(", "))
+        }
+        other => other.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -344,19 +378,21 @@ mod tests {
     }
 
     #[test]
-    fn the_parameters_of_a_subscription_are_written_as_realtime_writes_them() {
-        assert_eq!(
-            parameters_text("INSERT", "public", "activities", &[json!(["user_id", "eq", "undefined", false])]),
-            "[event: INSERT, schema: public, table: activities, filters: [{\"user_id\", \"eq\", \"undefined\", false}], select: nil]"
-        );
-        assert_eq!(
-            parameters_text("*", "public", "notes", &[]),
-            "[event: *, schema: public, table: notes, filters: [], select: nil]"
-        );
-        assert_eq!(
-            parameters_text("UPDATE", "public", "t", &[json!(["id", "in", "{1,2}", true])]),
-            "[event: UPDATE, schema: public, table: t, filters: [{\"id\", \"in\", \"{1,2}\", true}], select: nil]"
-        );
+    fn values_are_written_as_elixir_writes_them() {
         assert_eq!(inspected("a \"b\" \\ #{c}\n"), "\"a \\\"b\\\" \\\\ \\#{c}\\n\"");
+        assert_eq!(
+            inspected_value(&json!({ "b": [1, 2.5, true], "a": null, "c": { "d": "x" } })),
+            r#"%{"a" => nil, "b" => [1, 2.5, true], "c" => %{"d" => "x"}}"#
+        );
+        let long = ["x".repeat(50), "y".repeat(50)].map(|text| inspected(&text));
+        assert_eq!(inspected_list(&long), format!("[\n  {},\n  {}\n]", long[0], long[1]));
+        // As Realtime printed them (recorded).
+        let tuple = |value: &str| vec![inspected("points"), inspected("in"), inspected(value), "false".to_owned()];
+        assert_eq!(inspected_tuples(&[tuple("{1}")]), r#"[{"points", "in", "{1}", false}]"#);
+        let value = format!("{{{}}}", "1".repeat(100));
+        assert_eq!(
+            inspected_tuples(&[tuple(&value)]),
+            format!("[\n  {{\"points\", \"in\",\n   \"{value}\",\n   false}}\n]")
+        );
     }
 }

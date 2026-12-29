@@ -9,6 +9,7 @@
 pub mod auth;
 pub mod cli;
 pub mod config_file;
+mod form;
 pub mod functions;
 pub mod g_sys;
 pub mod graphql;
@@ -16,20 +17,33 @@ pub mod importer;
 pub(crate) mod kept_answers;
 pub mod keys;
 pub mod machine;
+pub mod migrations;
 pub mod notices;
+mod owner;
 pub mod pages;
 pub mod queues;
 pub mod realtime;
 pub mod rest;
 pub mod resumable;
 pub mod s3;
+mod s3_document;
+mod s3_parts;
+mod s3_signature;
+mod service_schemas;
 pub mod shadow;
 pub mod storage;
 pub mod storage_backend;
+mod storage_checks;
+mod storage_form;
+mod storage_pages;
 pub mod storage_pull;
+mod storage_render;
 mod storage_serve;
+mod storage_svg;
+mod storage_told;
 pub mod third_party;
 pub mod tokens;
+pub mod unmet;
 pub mod webhooks;
 
 #[cfg(test)]
@@ -42,6 +56,8 @@ mod plain_query_tests;
 mod settings_tests;
 #[cfg(test)]
 mod stop_tests;
+#[cfg(test)]
+pub(crate) mod test_services;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,6 +68,7 @@ use parking_lot::RwLock;
 
 use am_supabase::config::{Project, SupabaseFile};
 use am_supabase::rest::error::ApiError;
+pub use am_supabase::rest::error::REASON;
 use am_supabase::rest::schema::SchemaCache;
 
 use crate::app::App;
@@ -80,7 +97,7 @@ pub struct Asked {
     pub headers: Vec<(String, String)>,
     /// The body.
     pub body: Bytes,
-    /// Who sent it.
+    /// Who sent it : behind a proxy, the address it saw ([`handle`]).
     pub remote: std::net::IpAddr,
 }
 
@@ -96,19 +113,58 @@ impl Asked {
         self.headers.iter().filter(move |(found, _)| found == name).map(|(_, value)| value.as_str())
     }
 
-    /// The headers as a JSON object of their names in small letters (`request.headers`).
+    /// Where the caller found the gateway, in the headers Supabase's gateway gives a service (`x-forwarded-…`, `x-real-ip`) :
+    /// policies and triggers read the address of the visitor there, and the packages which name the address of a function
+    /// (`@supabase/server`, for the sign-in of an MCP server) its host. What a proxy in front of the engine said stays.
+    /// `prefix` : the part of the path which is the service's.
     #[must_use]
-    pub fn headers_json(&self) -> String {
-        struct First<'a>(&'a [(String, String)]);
-        impl serde::Serialize for First<'_> {
-            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let is_first = |at: usize, name: &String| self.0[..at].iter().all(|(before, _)| before != name);
-                let all = self.0.iter().enumerate().filter(|(at, (name, _))| is_first(*at, name));
-                serializer.collect_map(all.map(|(_, (name, value))| (name, value)))
-            }
-        }
-        serde_json::to_string(&First(&self.headers)).unwrap_or_default()
+    pub fn forwarded(&self, prefix: &str) -> Vec<(&'static str, String)> {
+        let scheme = self.header("x-forwarded-proto").unwrap_or("http");
+        let host = self.header("x-forwarded-host").or_else(|| self.header("host")).unwrap_or("127.0.0.1");
+        // The port after the last colon, but for the colons of an IPv6 address.
+        let (name, port) = match host.rsplit_once(':') {
+            Some((name, port)) if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) => (name, port),
+            _ => (host, if scheme == "https" { "443" } else { "80" }),
+        };
+        let caller = self.remote.to_string();
+        [
+            ("x-forwarded-for", caller.clone()),
+            ("x-real-ip", caller),
+            ("x-forwarded-host", name.to_owned()),
+            ("x-forwarded-port", port.to_owned()),
+            ("x-forwarded-proto", scheme.to_owned()),
+            ("x-forwarded-path", self.path.clone()),
+            ("x-forwarded-prefix", prefix.to_owned()),
+        ]
+        .into_iter()
+        .filter(|(header, _)| self.header(header).is_none())
+        .collect()
     }
+
+    /// The cookies as a JSON object of their names (`request.cookies`). Of several of one name, the last one counts.
+    #[must_use]
+    pub fn cookies_json(&self) -> String {
+        let cookies = self.header("cookie").unwrap_or_default().split(';').filter(|cookie| !cookie.is_empty());
+        json_object(
+            cookies
+                .map(|cookie| cookie.split_once('=').unwrap_or((cookie, "")))
+                .map(|(name, value)| (name.trim_start_matches(' '), value))
+                .collect(),
+        )
+    }
+}
+
+/// Named texts as a JSON object, the last one of each name.
+fn json_object(pairs: Vec<(&str, &str)>) -> String {
+    struct Last<'a>(Vec<(&'a str, &'a str)>);
+    impl serde::Serialize for Last<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let is_last = |at: usize, name: &str| self.0[at + 1..].iter().all(|(after, _)| *after != name);
+            let all = self.0.iter().enumerate().filter(|(at, (name, _))| is_last(*at, name));
+            serializer.collect_map(all.map(|(_, (name, value))| (name, value)))
+        }
+    }
+    serde_json::to_string(&Last(pairs)).unwrap_or_default()
 }
 
 /// The answer of one of the endpoints.
@@ -227,6 +283,8 @@ pub struct Context {
     /// The schemas `/rest/v1` exposes : `[api] schemas`, and the ones the panel exposed since (the queues'
     /// `pgmq_public`), written into `config.toml` too.
     exposed: RwLock<Arc<Vec<String>>>,
+    /// The ones the database says itself (`alter role authenticator set pgrst.db_schemas = …`), which stand over them.
+    exposed_by_the_database: RwLock<Option<Arc<Vec<String>>>>,
     /// What the database holds, as PostgREST keeps it : read again on `NOTIFY pgrst` ([`notices`]), and when a request
     /// names what it does not know (at most once a second).
     cache: RwLock<Arc<SchemaCache>>,
@@ -262,6 +320,8 @@ pub struct Context {
     /// The secrets of the project's functions as last read, and when : read again after a few seconds, so that a
     /// changed `.env` file is seen without reading the files at every call.
     secrets: parking_lot::Mutex<Option<(std::time::Instant, Arc<Vec<crate::env_secrets::EnvSecret>>)>>,
+    /// What the app asked the endpoints for and this server does not know.
+    pub unmet: unmet::Unmet,
     /// How many answers of 503 PostgREST's endpoints gave in a row : the `Retry-After` of the next one
     /// ([`rest::handle`]).
     unavailable: std::sync::atomic::AtomicU64,
@@ -323,6 +383,7 @@ impl Context {
             pool: std::sync::OnceLock::new(),
             most_connections,
             exposed,
+            exposed_by_the_database: RwLock::new(None),
             cache: RwLock::new(Arc::new(SchemaCache::default())),
             cache_read: parking_lot::Mutex::new(None),
             kept_answers: crate::app::Derived::default(),
@@ -339,14 +400,17 @@ impl Context {
             webhooks: webhooks::Webhooks::read(folder),
             storage,
             secrets: parking_lot::Mutex::new(None),
+            unmet: unmet::Unmet::of(folder),
             unavailable: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
-    /// The schemas `/rest/v1` exposes, the default first.
+    /// The schemas `/rest/v1` exposes, the default first : the ones its database says (`pgrst.db_schemas`), else the ones of its
+    /// settings.
     #[must_use]
     pub fn schemas(&self) -> Arc<Vec<String>> {
-        Arc::clone(&self.exposed.read())
+        let said = self.exposed_by_the_database.read().clone();
+        said.unwrap_or_else(|| Arc::clone(&self.exposed.read()))
     }
 
     /// Exposes one more schema, at the end : whether it was not exposed yet.
@@ -459,7 +523,13 @@ impl Context {
         if let Ok(pool) = self.pool() {
             pool.forget_prepared();
         }
-        let cache = Arc::new(self.read_schema_cache(&self.schemas()).await?);
+        let mut cache = self.read_schema_cache(&self.schemas()).await?;
+        // What the database says of the schemas is known once it was read : others than the ones which were read are read then.
+        *self.exposed_by_the_database.write() = cache.said_schemas().map(Arc::new);
+        if *self.schemas() != cache.schemas {
+            cache = self.read_schema_cache(&self.schemas()).await?;
+        }
+        let cache = Arc::new(cache);
         *self.cache.write() = Arc::clone(&cache);
         *self.cache_read.lock() = Some(std::time::Instant::now());
         Ok(cache)
@@ -472,15 +542,29 @@ impl Context {
     /// When the database does not answer.
     pub async fn read_schema_cache(&self, schemas: &[String]) -> Result<SchemaCache, ApiError> {
         let pool = self.pool()?;
-        let listed = am_supabase::ident::array_literal(schemas.iter().map(|schema| Some(schema.as_str())));
-        let found = crate::engine::postgres::rows(&pool, am_supabase::rest::schema::CATALOG, &[Some(listed)], true)
-            .await
-            .map_err(|thrown| {
-                // As PostgREST 16.7 says it : no details. What the connection said goes to the log.
-                tracing::debug!(error = %said(&thrown), "the schema cache could not be read");
-                ApiError::new(503, "PGRST002", "Could not query the database for the schema cache. Retrying.")
-            })?;
-        let text = found.rows.first().and_then(|row| row.first().cloned().flatten()).unwrap_or_default();
+        let listed = [Some(am_supabase::ident::array_literal(schemas.iter().map(|schema| Some(schema.as_str()))))];
+        // As PostgREST 16.7 says it : no details. What the connection said goes to the log.
+        let unread = |error: String| {
+            tracing::debug!(%error, "the schema cache could not be read");
+            ApiError::new(503, "PGRST002", "Could not query the database for the schema cache. Retrying.")
+        };
+        // (Every type is written with its schema : a request looks into other schemas than this reads in.)
+        let statements: [(&str, &[Option<String>]); 2] = [
+            ("SELECT pg_catalog.set_config('search_path', '', true)", &[]),
+            (am_supabase::rest::schema::CATALOG, &listed),
+        ];
+        let mut transaction =
+            crate::engine::postgres::Transaction::open(pool, "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY")
+                .await
+                .map_err(|thrown| unread(said(&thrown)))?;
+        let found = transaction.run(&statements, true).await.map_err(|failed| match failed {
+            crate::engine::postgres::Failed::Statement(_, error) => {
+                unread(format!("{} ({})", error.message, error.code))
+            }
+            crate::engine::postgres::Failed::Other(thrown) => unread(said(&thrown)),
+        })?;
+        let row = found.last().and_then(|found| found.rows.first());
+        let text = row.and_then(|row| row.first().cloned().flatten()).unwrap_or_default();
         SchemaCache::from_catalog(&text, schemas)
             .map_err(|error| ApiError::new(503, "PGRST002", "The schema cache could not be read").details(error))
     }
@@ -554,7 +638,9 @@ impl Context {
         sql: &str,
         values: &[Option<String>],
     ) -> Result<crate::engine::postgres::Rows, SqlError> {
-        self.committed(&[(sql, values)], self.keeps_prepared()).await.map(|mut rows| rows.pop().unwrap_or_default())
+        self.committed(&[(sql, values)], self.keeps_prepared(), None)
+            .await
+            .map(|mut rows| rows.pop().unwrap_or_default())
     }
 
     /// [`Context::sql_kept`] for a statement which only reads (who is signed in, where the bytes of a file are) : alone, with no
@@ -607,16 +693,31 @@ impl Context {
         &self,
         steps: &[(&str, &[Option<String>])],
     ) -> Result<crate::engine::postgres::Rows, SqlError> {
-        self.committed(steps, false).await.map(|mut rows| rows.pop().unwrap_or_default())
+        self.committed(steps, false, None).await.map(|mut rows| rows.pop().unwrap_or_default())
+    }
+
+    /// [`Context::sql_steps`] which stays when `keep` says so of the rows of its last statement, and is taken back else. (One
+    /// more round trip.)
+    ///
+    /// # Errors
+    ///
+    /// As [`Context::sql_steps`].
+    pub(crate) async fn sql_steps_if(
+        &self,
+        steps: &[(&str, &[Option<String>])],
+        keep: fn(&crate::engine::postgres::Rows) -> bool,
+    ) -> Result<crate::engine::postgres::Rows, SqlError> {
+        self.committed(steps, false, Some(keep)).await.map(|mut rows| rows.pop().unwrap_or_default())
     }
 
     /// Runs statements in one transaction and commits it, and drops what was kept and is old by that : the rows of each.
-    /// `prepared` : their texts stay prepared on the connection.
+    /// `prepared` : their texts stay prepared on the connection. `keep` : whether it is committed, by the rows of the last one.
     #[am_boxed::boxed]
     async fn committed(
         &self,
         steps: &[(&str, &[Option<String>])],
         prepared: bool,
+        keep: Option<fn(&crate::engine::postgres::Rows) -> bool>,
     ) -> Result<Vec<crate::engine::postgres::Rows>, SqlError> {
         use crate::engine::postgres::{Failed, Transaction};
         let mut watch = kept_answers::watch(self, steps.iter().map(|(sql, _)| *sql).collect()).await;
@@ -628,14 +729,23 @@ impl Context {
         let mut transaction =
             Transaction::open(pool, "BEGIN").await.map_err(|thrown| SqlError::Unreachable(said(&thrown)))?;
         transaction.prepare_statements(prepared);
-        let mut done = transaction.run(&steps, true).await;
-        if let Some(mut watch) = watch
+        let mut done = transaction.run(&steps, keep.is_none()).await;
+        if let (Some(watch), Ok(rows)) = (&mut watch, &mut done) {
+            watch.count(rows);
+        }
+        if let (Some(keep), Ok(rows)) = (keep, &done) {
+            if !rows.last().is_none_or(keep) {
+                transaction.rollback().await;
+                return Ok(done.unwrap_or_default());
+            }
+            if let Err(refused) = transaction.commit().await {
+                done = Err(refused);
+            }
+        }
+        // (One whose connection failed can be done.)
+        if let Some(watch) = watch
             && !matches!(done, Err(Failed::Statement(..)))
         {
-            // (One whose connection failed can be done.)
-            if let Ok(rows) = &mut done {
-                watch.count(rows);
-            }
             watch.tell(true).await;
         }
         done.map_err(|failed| match failed {
@@ -747,6 +857,35 @@ pub fn read_settings(folder: &Path) -> Result<(Option<String>, Option<SupabaseFi
     Ok((own, read(supabase.join(name))?.map(|text| SupabaseFile { name, text })))
 }
 
+/// The settings of a project which are not followed as on Supabase, or which nobody knows, each with the file it is in.
+#[must_use]
+pub fn missed_settings(folder: &Path) -> Vec<(String, am_supabase::surface::Missed)> {
+    let Ok((own, supabase)) = read_settings(folder) else { return Vec::new() };
+    let environment = environment_of(folder);
+    let project = Project::read(own.as_deref(), supabase.as_ref(), &|name| environment.get(name).cloned());
+    let of = |file: String, settings: &am_supabase::toml::Table| {
+        let missed = am_supabase::surface::asked_by(settings).missed;
+        missed.into_iter().map(move |missed| (file.clone(), missed)).collect::<Vec<_>>()
+    };
+    let of_supabase = supabase.and_then(|file| Some((format!("supabase/{}", file.name), file.table().ok()?)));
+    let own = own.and_then(|text| text.parse::<am_supabase::toml::Table>().ok());
+    let mut all = of_supabase.map(|(file, settings)| of(file, &settings)).unwrap_or_default();
+    all.extend(own.map(|settings| of("api_maker/config.toml".to_owned(), &settings)).unwrap_or_default());
+    if let Some(missed) = project.ok().as_ref().and_then(without_a_value) {
+        all.push(("the environment".to_owned(), missed));
+    }
+    all
+}
+
+/// A setting which is on and does nothing : this machine has no value it needs.
+pub(crate) fn without_a_value(project: &Project) -> Option<am_supabase::surface::Missed> {
+    Some(am_supabase::surface::Missed {
+        settings: vec!["auth.captcha.secret".to_owned()],
+        state: am_supabase::surface::State::Different,
+        said: auth::captcha::unchecked(project)?,
+    })
+}
+
 /// The environment of a project : the process first, then the `.env` files the Supabase CLI reads (`.env.local`,
 /// `.env` of `supabase/` and of the folder of the app), then `api_maker/.env.secrets`.
 #[must_use]
@@ -844,6 +983,9 @@ pub async fn start(app: &Arc<App>, described: bool) -> Result<(), String> {
         crate::files::canonical(Path::new(folder)).map_err(|error| format!("the project folder {folder} : {error}"))?;
     let environment = environment_of(&folder);
     let context = Arc::new(Context::of_folder(&folder, &|name| environment.get(name).cloned())?);
+    if let Some(missed) = without_a_value(&context.project) {
+        tracing::error!("{}", missed.said);
+    }
     // The keys of the issuers of `[auth.third_party]`, before the first request : the Supabase CLI reads them before it
     // starts its services. One which can not be read is said, and read again every hour and for a key id it lacks.
     let issuers = &context.keys.third_party;
@@ -859,14 +1001,19 @@ pub async fn start(app: &Arc<App>, described: bool) -> Result<(), String> {
         );
         issuers.keep_reading();
     }
-    // `[storage.buckets]` : made, or set as the settings say, and their files uploaded, as `supabase start` does, once the
-    // database answers.
-    if !context.project.buckets.is_empty() {
-        let seeding = Arc::clone(&context);
+    // The schemas of Supabase's services, as new as the endpoints need them, then `[storage.buckets]` : made, or set as the
+    // settings say, and their files uploaded, as `supabase start` does. Later, when the database does not answer yet.
+    let mut is_up_to_date = service_schemas::bring_up_to_date(&context).await.is_ok();
+    if !is_up_to_date || !context.project.buckets.is_empty() {
+        let later = Arc::clone(&context);
         tokio::spawn(async move {
             for _ in 0..60 {
-                if seeding.sql("SELECT 1", &[]).await.is_ok() {
-                    match storage::seed_buckets(&seeding).await {
+                is_up_to_date = is_up_to_date || service_schemas::bring_up_to_date(&later).await.is_ok();
+                if is_up_to_date && later.project.buckets.is_empty() {
+                    return;
+                }
+                if is_up_to_date {
+                    match storage::seed_buckets(&later).await {
                         Ok(lines) => lines.iter().for_each(|line| tracing::info!("[storage.buckets] {line}")),
                         Err(why) => tracing::error!(%why, "[storage.buckets] could not be applied"),
                     }
@@ -874,7 +1021,9 @@ pub async fn start(app: &Arc<App>, described: bool) -> Result<(), String> {
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             }
-            tracing::error!("[storage.buckets] could not be applied : the database did not answer in 2 minutes");
+            tracing::error!(
+                "the database did not answer in 2 minutes : its schemas and [storage.buckets] are left as they are"
+            );
         });
     }
     match context.reload_schema_cache().await {
@@ -1006,16 +1155,25 @@ pub fn from_one_slash(path: &str) -> &str {
 #[must_use]
 pub fn single_slashes(path: &str) -> std::borrow::Cow<'_, str> {
     let path = from_one_slash(path);
-    if !path.contains("//") || path.starts_with("/storage/v1/s3/") {
+    let is_plain = !path.contains("//") && !path.contains("/.");
+    if is_plain || path.starts_with("/storage/v1/s3/") {
         return path.into();
     }
-    let mut single = String::with_capacity(path.len());
-    for letter in path.chars() {
-        if letter != '/' || !single.ends_with('/') {
-            single.push(letter);
+    // A way up (`/a/../b`) and a dot which says nothing are gone too, as that gateway writes a path.
+    let mut pieces: Vec<&str> = Vec::new();
+    let mut ends_open = false;
+    for piece in path.split('/') {
+        ends_open = matches!(piece, "" | "." | "..");
+        match piece {
+            "" | "." => {}
+            ".." => {
+                pieces.pop();
+            }
+            piece => pieces.push(piece),
         }
     }
-    single.into()
+    let end = if ends_open && !pieces.is_empty() { "/" } else { "" };
+    format!("/{}{end}", pieces.join("/")).into()
 }
 
 /// The path is one of the endpoints.
@@ -1060,19 +1218,39 @@ pub async fn handle(app: &Arc<App>, mut asked: Asked) -> Option<Answer> {
     }
     let context = app.supabase.get()?;
     let now = chrono::Utc::now().timestamp();
+    if let Some(forwarded) = asked.header("x-forwarded-for").map(str::to_owned) {
+        let (other_end, visitor) = (asked.remote.to_string(), asked.remote);
+        let visitor = crate::throttle::address_from(&other_end, Some(&forwarded)).parse().unwrap_or(visitor);
+        if visitor == asked.remote && !forwarded.split(',').any(|address| address.trim() == other_end) {
+            // Somebody who is no proxy said it : where they are stands after it, as Supabase's gateway writes it.
+            asked.headers.retain(|(name, _)| name != "x-forwarded-for");
+            asked.headers.push(("x-forwarded-for".to_owned(), format!("{forwarded}, {other_end}")));
+        }
+        asked.remote = visitor;
+    }
+    // (Where the visitor is, the server says itself : [`Asked::forwarded`].)
+    asked.headers.retain(|(name, _)| name != "x-real-ip");
     asked.path = single_slashes(&asked.path).into_owned();
     let path = asked.path.clone();
     if is_preflight(&asked) {
         return Some(gateway_preflight(&asked).into());
     }
     if path == "/functions/v1" || path.starts_with("/functions/v1/") {
-        return Some(crate::boxed(functions::handle(&context, &asked, now)).await);
+        let mut answer = crate::boxed(functions::handle(&context, &asked, now)).await;
+        let (Answer::Whole(Reply { status, headers, .. }) | Answer::Streamed { status, headers, .. }) = &mut answer;
+        say_the_charset(*status, headers);
+        return Some(answer);
     }
     // `g.sys` for the app : the calls of the project's code, with the secret key.
     if g_sys::is_path(&path) {
         return Some(crate::boxed(g_sys::handle(app, &context, &asked, now)).await);
     }
-    Some(handle_whole(&context, &key_from_the_address(asked), &path, now).await.into())
+    let asked = key_from_the_address(asked);
+    let answered = context.unmet.answered(&asked.method, &path, handle_whole(&context, &asked, &path, now));
+    let mut reply = crate::boxed(answered).await;
+    say_the_charset(reply.status, &mut reply.headers);
+    say_the_words(&path, &mut reply);
+    Some(reply.into())
 }
 
 /// A key in the address (`/rest/v1/?apikey=…`), where a program which can say no header puts it : read as the header
@@ -1108,8 +1286,79 @@ pub fn data_api_off() -> Reply {
     reply
 }
 
+/// The letters of the value of a header : each byte is the letter of its number (Latin-1), as Node and Deno read one.
+#[must_use]
+pub fn letters_of(value: &[u8]) -> String {
+    std::str::from_utf8(value)
+        .ok()
+        .filter(|text| text.is_ascii())
+        .map_or_else(|| value.iter().map(|byte| char::from(*byte)).collect(), str::to_owned)
+}
+
+/// The value of a header with these letters ([`letters_of`]). None for a letter no header carries.
+#[must_use]
+pub fn header_of(letters: &str) -> Option<hyper::header::HeaderValue> {
+    if letters.is_ascii() {
+        return hyper::header::HeaderValue::from_str(letters).ok();
+    }
+    let bytes: Option<Vec<u8>> = letters.chars().map(|letter| u8::try_from(letter).ok()).collect();
+    hyper::header::HeaderValue::from_bytes(&bytes?).ok()
+}
+
+/// A request for a service which takes its headers for UTF-8 : all but Storage and the functions, which read them letter by
+/// letter ([`letters_of`]).
+fn with_utf8_headers(asked: &Asked) -> std::borrow::Cow<'_, Asked> {
+    if asked.headers.iter().all(|(_, value)| value.is_ascii()) {
+        return std::borrow::Cow::Borrowed(asked);
+    }
+    let mut asked = asked.clone();
+    for (_, value) in asked.headers.iter_mut().filter(|(_, value)| !value.is_ascii()) {
+        let bytes: Option<Vec<u8>> = value.chars().map(|letter| u8::try_from(letter).ok()).collect();
+        if let Some(read) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) {
+            *value = read;
+        }
+    }
+    std::borrow::Cow::Owned(asked)
+}
+
+/// Says how a text is written where its type does not, as the server of Supabase's gateway (nginx) does for the types it knows
+/// to be texts : an HTML page of a function is read as UTF-8 then, whatever a browser thinks. A type with any other parameter
+/// (`text/plain; a=b`) is none it knows, and an answer which sends elsewhere is not read. A type which says nothing is not said.
+fn say_the_charset(status: u16, headers: &mut Vec<(String, String)>) {
+    const TEXTS: [&str; 6] =
+        ["text/html", "text/xml", "text/plain", "text/vnd.wap.wml", "application/javascript", "application/rss+xml"];
+    headers.retain(|(name, value)| !name.eq_ignore_ascii_case("content-type") || !value.trim().is_empty());
+    if matches!(status, 301 | 302) {
+        return;
+    }
+    for (_, value) in headers.iter_mut().filter(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
+        if TEXTS.iter().any(|text| value.eq_ignore_ascii_case(text)) {
+            value.push_str("; charset=UTF-8");
+        }
+    }
+}
+
+/// Says the words beside the status which one of Supabase's services writes in the place of the usual ones ([`REASON`]) :
+/// `postgrest-js` hands them to the app as `statusText`. A status nobody has words for has none.
+fn say_the_words(path: &str, reply: &mut Reply) {
+    if reply.headers.iter().any(|(name, _)| name == REASON) {
+        return;
+    }
+    let has_usual = hyper::StatusCode::from_u16(reply.status).is_ok_and(|status| status.canonical_reason().is_some());
+    let words = match reply.status {
+        416 if path.starts_with("/rest/v1") => "Requested Range Not Satisfiable",
+        422 if path.starts_with("/realtime/v1") => "Unprocessable Content",
+        _ if !has_usual => "",
+        _ => return,
+    };
+    reply.headers.push((REASON.to_owned(), words.to_owned()));
+}
+
 /// [`handle`], for the endpoints whose answers are whole : all but the functions.
 async fn handle_whole(context: &Arc<Context>, asked: &Asked, path: &str, now: i64) -> Reply {
+    let read =
+        if path.starts_with("/storage/v1/") { std::borrow::Cow::Borrowed(asked) } else { with_utf8_headers(asked) };
+    let asked: &Asked = &read;
     let rest = path == "/rest/v1" || path.starts_with("/rest/v1/");
     if !context.project.api_enabled && (rest || graphql::is_path(path)) {
         return data_api_off();
@@ -1117,23 +1366,35 @@ async fn handle_whole(context: &Arc<Context>, asked: &Asked, path: &str, now: i6
     if rest {
         return rest::handle(context, asked, now).await;
     }
-    if path == "/auth/v1" || path.starts_with("/auth/v1/") || auth::oauth_server::is_at_the_root(path) {
+    // (An address of a service has a slash at its end, or something after it. The one of the Data API is read without it too.)
+    if matches!(path, "/auth/v1" | "/storage/v1" | "/realtime/v1") {
+        return no_service();
+    }
+    if path.starts_with("/auth/v1/") || auth::oauth_server::is_at_the_root(path) {
         return auth::handle(context, asked, now).await;
     }
     if graphql::is_path(path) {
         return graphql::handle(context, asked, now).await;
     }
-    if path == "/storage/v1/s3" || path.starts_with("/storage/v1/s3/") {
+    if (path == "/storage/v1/s3" || path.starts_with("/storage/v1/s3/"))
+        && context.project.flag("storage.s3_protocol.enabled") != Some(false)
+    {
         return s3::handle(context, asked, now).await;
     }
-    if path == "/storage/v1" || path.starts_with("/storage/v1/") {
+    if path.starts_with("/storage/v1/") {
         return storage::handle(context, asked, now).await;
     }
     if path == shadow::PATH {
         return shadow::handle(context, asked);
     }
-    if path == "/realtime/v1/api/broadcast" {
-        return realtime::rest_broadcast(context, asked, now).await;
+    if path.starts_with(realtime::over_http::PATH) {
+        return realtime::over_http::handle(context, asked, now).await;
     }
-    Reply::json(404, &serde_json::json!({ "message": format!("{path} is not served yet by this engine") }))
+    unmet::note(|| "the address".to_owned());
+    realtime::over_http::not_found()
+}
+
+/// What Supabase's gateway answers for an address of no service.
+fn no_service() -> Reply {
+    Reply::json(404, &serde_json::json!({ "message": "no Route matched with those values" }))
 }

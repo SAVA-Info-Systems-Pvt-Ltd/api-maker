@@ -1,11 +1,11 @@
 //! `gen types typescript` against what the Supabase CLI wrote for the sample project : byte for byte.
 //!
-//! `data/teamboard_catalog.json` is the answer of the catalog statement on the sample's database (the image of
-//! Supabase, PostgreSQL 17, its eleven migrations, 16 Dec 2026) ; the golden file is the one the conformance suite recorded
-//! with `supabase gen types`.
+//! `data/teamboard_catalog.json` and `data/teamboard_more.json` are the answers of the engine's statements on the sample's database
+//! (the image of Supabase, PostgreSQL 17) ; the golden file is what `supabase gen types` writes for it. `catalogs.mjs` of
+//! `tools/supabase_compat` makes all of them.
 
 use am_supabase::rest::schema::SchemaCache;
-use am_supabase::rest::types_ts::{Signatures, database_types};
+use am_supabase::rest::types_ts::{More, database_types};
 
 const CATALOG: &str = include_str!("data/teamboard_catalog.json");
 const GOLDEN: &str = include_str!("../../../tools/supabase_to_api_maker_project/tests/golden/types/database.types.ts");
@@ -33,35 +33,62 @@ fn same_text(written: &str, golden: &str) {
 }
 
 #[test]
+#[allow(clippy::expect_used, reason = "a test : the catalog is its own data")]
 fn the_types_are_the_ones_supabase_wrote() {
-    let signatures = Signatures::default();
-    same_text(&database_types(&cache(), &["public".to_owned(), "reporting".to_owned()], &signatures), GOLDEN);
+    let more = More::from_json(include_str!("data/teamboard_more.json")).expect("what else the database says");
+    same_text(&database_types(&cache(), &["public".to_owned(), "reporting".to_owned()], &more), GOLDEN);
+}
+
+/// Panics where the types of a database are not the ones Supabase wrote for it. The three files of each come from one run of
+/// `tools/supabase_compat/catalogs.mjs`, on PostgreSQL 17, with Supabase CLI 3.8.0 (29 Dec 2026).
+#[allow(clippy::expect_used, reason = "a test : the catalog is its own data")]
+fn as_supabase_writes_them(schemas: &[&str], catalog: &str, more: &str, types: &str) -> SchemaCache {
+    let schemas: Vec<String> = schemas.iter().map(|schema| (*schema).to_owned()).collect();
+    let cache = SchemaCache::from_catalog(catalog, &schemas).expect("the catalog");
+    let more = More::from_json(more).expect("what else the database says");
+    same_text(&database_types(&cache, &schemas, &more), types);
+    cache
 }
 
 /// Views of every shape (joins of every kind, nested, grouped, through subqueries, `WITH`, `LATERAL`, `USING` and other
 /// views, over a schema which is not exposed), names which JavaScript orders otherwise than bytes, functions whose
-/// arguments are not in the order of their names : `data/shapes.sql`, on PostgreSQL 17, with Supabase CLI 2.122.0
-/// (22 Dec 2026).
+/// arguments are not in the order of their names : `data/shapes.sql`.
 #[test]
-#[allow(clippy::expect_used, reason = "a test : the catalog is its own data")]
 fn views_of_every_shape_say_what_may_be_null_as_supabase() {
-    let schemas = ["shapes".to_owned()];
-    let cache = SchemaCache::from_catalog(include_str!("data/shapes_catalog.json"), &schemas).expect("the catalog");
-    same_text(&database_types(&cache, &schemas, &Signatures::default()), include_str!("data/shapes_types.ts"));
+    as_supabase_writes_them(
+        &["shapes"],
+        include_str!("data/shapes_catalog.json"),
+        include_str!("data/shapes_more.json"),
+        include_str!("data/shapes_types.ts"),
+    );
 }
 
 /// Functions of every kind (with and without names, several ways to call one, which PostgREST can not tell apart, computed
 /// fields, rows, domains, composite types, sets of one row), views written by a trigger or a rule, arrays of domains, a
-/// schema which is not there : `data/callables.sql`, on PostgreSQL 17, with Supabase CLI 3.6.0 (27 Dec 2026).
+/// schema which is not there : `data/callables.sql`.
 #[test]
-#[allow(clippy::expect_used, reason = "a test : the catalog is its own data")]
 fn functions_and_views_of_every_kind_are_written_as_supabase_writes_them() {
-    let schemas = ["callables", "callables_other", "nowhere"].map(str::to_owned);
-    let cache = SchemaCache::from_catalog(include_str!("data/callables_catalog.json"), &schemas).expect("the catalog");
-    let signatures = Signatures::from_json(include_str!("data/callables_signatures.json")).expect("the functions");
-    same_text(&database_types(&cache, &schemas, &signatures), include_str!("data/callables_types.ts"));
+    let cache = as_supabase_writes_them(
+        &["callables", "callables_other", "nowhere"],
+        include_str!("data/callables_catalog.json"),
+        include_str!("data/callables_more.json"),
+        include_str!("data/callables_types.ts"),
+    );
     assert_eq!(cache.missing, ["nowhere"]);
-    assert!(Signatures::from_json("[]").is_err());
+    assert!(More::from_json("[]").is_err());
+}
+
+/// What is never null in a view (constants, counts, `coalesce`, casts, and what an outer join, `UNION` or grouping sets take away),
+/// what a comment says of a column, domains of domains and lists of them in columns, arguments and attributes : the database of the
+/// story `types` (`tools/supabase_compat/stories/types.mjs`).
+#[test]
+fn what_is_never_null_is_found_as_supabase_finds_it() {
+    as_supabase_writes_them(
+        &["typed", "typed_else"],
+        include_str!("data/typed_catalog.json"),
+        include_str!("data/typed_more.json"),
+        include_str!("data/typed_types.ts"),
+    );
 }
 
 #[test]

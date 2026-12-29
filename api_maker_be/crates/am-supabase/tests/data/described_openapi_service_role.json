@@ -3,7 +3,7 @@
  "info": {
   "description": "Everything a shop sells.\nAnd who buys it.",
   "title": "The shop",
-  "version": "16.7"
+  "version": "16.8"
  },
  "host": "127.0.0.1:55778",
  "basePath": "/",

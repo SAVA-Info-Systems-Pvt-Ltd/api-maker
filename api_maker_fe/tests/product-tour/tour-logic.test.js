@@ -79,6 +79,10 @@ test('steps show by the pages of the person', () => {
     assert.equal(logic.stepShows(dev, admin, pages), true);
     assert.equal(logic.stepShows(plain, admin, pages), true, 'a step of no page shows');
     assert.equal(logic.stepShows(tool, developer, pages), true, 'an item of the top bar is no page');
+    const installs = step('installs', { selfUpdate: true });
+    assert.equal(logic.stepShows(installs, admin, pages), true);
+    assert.equal(logic.stepShows(installs, { ...admin, container: true }, pages), false, 'no page of a container installs a version');
+    assert.equal(logic.stepShows(plain, { ...admin, container: true }, pages), true);
 });
 
 test('the root user sees its own section alone', () => {

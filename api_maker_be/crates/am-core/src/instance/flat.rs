@@ -51,6 +51,18 @@ pub fn is_logical(key: &str) -> bool {
     key == "$and" || key == "$or" || key == "$nor"
 }
 
+/// Two conditions at once : a row has to meet both. One of them on a column of the other stands beside it, and never takes its
+/// place : a person who reaches the row with their own id reaches it by no other id.
+#[must_use]
+pub fn both(mut find: Document, more: Option<&Document>) -> Document {
+    let Some(more) = more.filter(|more| !more.is_empty()) else { return find };
+    if more.keys().any(|key| find.contains_key(key)) {
+        return doc! { "$and": [find, more.clone()] };
+    }
+    find.extend(more.clone());
+    find
+}
+
 /// Whether a query says nothing about the rows, so that it is one for every row : it is empty, or holds a note (`$comment`)
 /// and lists of queries which say nothing (`{ "$and": [{}] }`). `$or` of no query is not one of them : it matches no row.
 #[must_use]
@@ -228,6 +240,18 @@ mod tests {
     use bson::{bson, oid::ObjectId};
 
     use super::*;
+
+    #[test]
+    fn two_conditions_stand_beside_each_other() {
+        assert_eq!(both(doc! { "id": 3 }, None), doc! { "id": 3 });
+        assert_eq!(both(doc! { "id": 3 }, Some(&doc! {})), doc! { "id": 3 });
+        assert_eq!(both(doc! { "id": 3 }, Some(&doc! { "owner_id": 1 })), doc! { "id": 3, "owner_id": 1 });
+        // One on the same column never takes the place of the other.
+        assert_eq!(both(doc! { "id": 3 }, Some(&doc! { "id": 1 })), doc! { "$and": [{ "id": 3 }, { "id": 1 }] });
+        let either = doc! { "$or": [{ "a": 1 }, { "a": 2 }] };
+        let more = doc! { "$or": [{ "b": 1 }], "c": 1 };
+        assert_eq!(both(either.clone(), Some(&more)), doc! { "$and": [either, more] });
+    }
 
     #[test]
     fn an_empty_query_in_an_or_makes_it_one_for_every_row() {

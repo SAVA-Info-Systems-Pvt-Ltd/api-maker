@@ -9,10 +9,15 @@ DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_realtime_admin') THEN
     CREATE ROLE supabase_realtime_admin NOINHERIT NOLOGIN NOREPLICATION;
+    ALTER ROLE supabase_realtime_admin SET search_path TO public, extensions, realtime;
     GRANT anon, authenticated, service_role TO supabase_realtime_admin;
+    IF current_setting('server_version_num')::int >= 150000 THEN
+      EXECUTE 'GRANT SET ON PARAMETER log_min_messages TO supabase_realtime_admin';
+    END IF;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_functions_admin') THEN
     CREATE ROLE supabase_functions_admin NOINHERIT CREATEROLE LOGIN NOREPLICATION;
+    ALTER ROLE supabase_functions_admin SET search_path TO supabase_functions;
     GRANT supabase_functions_admin TO postgres;
   END IF;
 END $$;
@@ -3627,7 +3632,7 @@ ALTER FUNCTION storage.wake_lifecycle_state() OWNER TO supabase_storage_admin;
 
 CREATE FUNCTION supabase_functions.http_request() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'supabase_functions'
+    SET search_path TO 'supabase_functions', 'pg_temp'
     AS $$
   DECLARE
     request_id bigint;

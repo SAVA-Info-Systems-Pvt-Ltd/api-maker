@@ -1,0 +1,1 @@
+[{"kty":"EC","kid":"500b910e-0da5-40a7-a481-a2022fceef38","use":"sig","key_ops":["sign","verify"],"alg":"ES256","ext":true,"crv":"P-256","x":"sC3kKDuJd63196G1eeJkrwpUIu8SCFqJseJp4BDqgi0","y":"xmvBGJGI6Ue0G23IthKbDkobnbzrHBoNp2Ne2sWq5Xs","d":"N1mmrdM6UidV0WQiZWZSjDo2JZacKyOQtaR5X2Vbhos"}]

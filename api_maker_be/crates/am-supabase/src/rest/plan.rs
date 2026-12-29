@@ -11,15 +11,18 @@
 //!
 //! Every name a request gives (a filter, an order, a range of an embedded table) has to be one of its `select` : one
 //! which is not is refused (`PGRST108`), never left out, for what it left out would be a filter of a `DELETE`.
+//!
+//! The statement is PostgREST's own, part by part in its order : where PostgreSQL refuses one (a name which is not there,
+//! or not clear), it says the same of both.
 
-use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use super::build::{Statement, condition_sql, direction_sql, field_sql};
+use super::build::{Statement, condition_sql, direction_sql, field_sql, path_sql};
 use super::error::ApiError;
-use super::schema::{Cardinality, Relationship, SchemaCache, Table};
-use super::{Aggregate, Condition, Embed, Field, Join, Level, Logic, Operator, OrderTerm, Query, SelectItem, Value};
+use super::schema::{Cardinality, Column, Relationship, SchemaCache, Table};
+use super::{
+    Aggregate, Condition, Embed, Field, Join, Logic, Operator, OrderTerm, Query, Range, SelectItem, Value, parse,
+};
 use crate::ident::{qualified, quote};
 
 /// How a level hands over what it gives.
@@ -69,49 +72,161 @@ struct Lifted {
 
 /// What a level is read from.
 #[derive(Debug, Clone)]
-pub(super) struct Source {
+pub(super) struct Source<'a> {
     /// What its columns are reached by : `"public"."tasks"`, `"tasks_1"`.
     pub reference: String,
     /// What its whole row is named by : `"tasks"`, `"tasks_1"`.
     pub row: String,
     /// Its `FROM`.
     pub from: String,
-    /// Its columns which hold JSON.
-    pub json: BTreeSet<String>,
+    /// The table its rows are of.
+    table: &'a Table,
+    /// Whether that is one PostgREST knows the columns of. The rows a function names the columns of itself are not.
+    known: bool,
+    cache: &'a SchemaCache,
 }
 
-/// The columns of a table which hold JSON.
-fn json_columns(table: &Table) -> BTreeSet<String> {
-    table
-        .columns
-        .iter()
-        .filter(|column| matches!(column.data_type.as_str(), "json" | "jsonb"))
-        .map(|column| column.name.clone())
-        .collect()
-}
-
-impl Source {
+impl<'a> Source<'a> {
     /// A table under its own name.
-    pub(super) fn of_table(table: &Table) -> Self {
+    pub(super) fn of_table(cache: &'a SchemaCache, table: &'a Table) -> Self {
         let name = qualified(&table.schema, &table.name);
-        Self { reference: name.clone(), row: quote(&table.name), from: name, json: json_columns(table) }
+        Self { reference: name.clone(), row: quote(&table.name), from: name, table, known: true, cache }
     }
 
     /// Something which is read under a name (`pgrst_source AS "tasks"`), whose rows are of a table.
-    pub(super) fn named(from: &str, alias: &str, table: &Table) -> Self {
+    pub(super) fn named(cache: &'a SchemaCache, from: &str, alias: &str, table: &'a Table) -> Self {
         let alias = quote(alias);
-        Self {
-            reference: alias.clone(),
-            row: alias.clone(),
-            from: format!("{from} AS {alias}"),
-            json: json_columns(table),
-        }
+        let from = format!("{from} AS {alias}");
+        Self { reference: alias.clone(), row: alias, from, table, known: true, cache }
+    }
+
+    /// Rows whose columns are not known.
+    pub(super) const fn unknown(mut self) -> Self {
+        self.known = false;
+        self
+    }
+
+    /// A column of it, when it is known.
+    pub(super) fn column(&self, name: &str) -> Option<&'a Column> {
+        self.table.column(name).filter(|_| self.known)
+    }
+
+    /// The function the values of a column become JSON by, when its type has one of its own (`create cast (color as json)`).
+    fn as_json(&self, name: &str) -> Option<&'a str> {
+        self.cache.representation(self.column(name)?)?.to_json.as_deref()
+    }
+
+    /// The function a text of a request becomes a value of a column by, when its type has one of its own.
+    pub(super) fn of_text(&self, name: &str) -> Option<&'a str> {
+        self.cache.representation(self.column(name)?)?.from_text.as_deref()
+    }
+
+    /// Whether a column holds the words of a text already (`tsvector`, or a domain of it).
+    pub(super) fn holds_words(&self, column: &Column) -> bool {
+        let made_of = self.cache.type_of(column.type_oid).and_then(|known| known.made_of.as_deref());
+        made_of.unwrap_or(&column.data_type) == "tsvector"
+    }
+
+    /// A value of a column as the answer shows it.
+    fn shown(&self, field: &Field) -> String {
+        let sql = field_sql(self, field);
+        self.as_json(&field.name).map_or_else(|| sql.clone(), |function| format!("{function}({sql})"))
     }
 }
 
+/// What a request asks of the rows of one level.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Level {
+    /// The conditions on its rows, joined by `and`.
+    pub filters: Vec<Logic>,
+    /// Its order.
+    pub order: Vec<OrderTerm>,
+    /// The ones which are asked for.
+    pub range: Range,
+}
+
+/// An embedded table of a `select`, what the request asks of it, and the ones it embeds.
+///
+/// Each parameter which names one puts it before the others beside it, and so the ones on the way to it : PostgREST keeps them that
+/// way, and the answer names them in that order (`select=id,a(id),b(id)&b.id=eq.1` : `id`, `b`, `a`).
+#[derive(Debug)]
+struct Branch<'a> {
+    embed: &'a Embed,
+    level: Level,
+    /// A parameter named it by its name although it has an alias : PostgREST warns of it.
+    renamed: bool,
+    below: Vec<Self>,
+}
+
+/// The embedded tables of a `select`.
+fn branches(select: &[SelectItem]) -> Vec<Branch<'_>> {
+    let embedded =
+        select.iter().filter_map(|item| if let SelectItem::Embed(embed) = item { Some(embed) } else { None });
+    embedded
+        .map(|embed| Branch { embed, level: Level::default(), renamed: false, below: branches(&embed.select) })
+        .collect()
+}
+
+/// The branch a path names (it has one step at least) : the first one of each level with this alias or this name, put before
+/// the others. `older` : one which has an alias may be named by its name.
+fn reach<'t, 'a>(below: &'t mut Vec<Branch<'a>>, path: &[String], older: bool) -> Result<&'t mut Branch<'a>, ApiError> {
+    let step = path.first().map_or("", String::as_str);
+    let is_named = |one: &Branch<'_>| one.embed.alias.as_deref() == Some(step) || one.embed.name == step;
+    let found = below.iter().position(|one| if older { is_named(one) } else { one.embed.output_name() == step });
+    let Some(found) = found else {
+        let behind = below.iter().find(|one| is_named(one)).and_then(|one| one.embed.alias.as_deref());
+        return Err(
+            behind.map_or_else(|| ApiError::not_embedded(step), |alias| ApiError::named_behind_an_alias(step, alias))
+        );
+    };
+    let mut branch = below.remove(found);
+    branch.renamed |= branch.embed.alias.as_deref().is_some_and(|alias| alias != step);
+    below.insert(0, branch);
+    let branch = &mut below[0];
+    if path.len() > 1 { reach(&mut branch.below, &path[1..], older) } else { Ok(branch) }
+}
+
+/// The names which were deprecated ones, with the ones to use (name, alias).
+fn renamed_in(below: &[Branch<'_>], renamed: &mut Vec<(String, String)>) {
+    for branch in below {
+        if let Some(alias) = branch.embed.alias.as_ref().filter(|_| branch.renamed) {
+            renamed.push((branch.embed.name.clone(), alias.clone()));
+        }
+        renamed_in(&branch.below, renamed);
+    }
+}
+
+/// What a request asks of its embedded tables, and of its own rows. A write has its own conditions in its statement, and no
+/// range : the rows read back are the ones it wrote. `older` : as in [`reach`].
+fn levels_of(query: &Query, writes: bool, older: bool) -> Result<(Level, Vec<Branch<'_>>), ApiError> {
+    let mut own = Level::default();
+    let mut below = branches(&query.select);
+    // (PostgREST goes through each list from its end, and puts what it finds before what is there.)
+    for (path, condition) in query.filters.iter().rev().filter(|(path, _)| !(writes && path.is_empty())) {
+        let level = if path.is_empty() { &mut own } else { &mut reach(&mut below, path, older)?.level };
+        level.filters.insert(0, Logic::Condition(condition.clone()));
+    }
+    for (path, order) in query.orders.iter().rev() {
+        let level = if path.is_empty() { &mut own } else { &mut reach(&mut below, path, older)?.level };
+        level.order.clone_from(order);
+    }
+    if !writes {
+        own.range = query.range;
+        for (name, range) in query.ranges.iter().rev() {
+            let (path, _) = parse::tree_path(name)?;
+            reach(&mut below, &path, older)?.level.range = *range;
+        }
+    }
+    for (path, logic) in query.logic.iter().rev().filter(|(path, _)| !(writes && path.is_empty())) {
+        let level = if path.is_empty() { &mut own } else { &mut reach(&mut below, path, older)?.level };
+        level.filters.insert(0, logic.clone());
+    }
+    Ok((own, below))
+}
+
 /// An embedded table of a level.
-struct Child {
-    node: Node,
+struct Child<'a> {
+    node: Node<'a>,
     /// The name of its join, not quoted.
     join: String,
     /// The name the filters and orders of the level above know it by : its alias, else its name.
@@ -123,16 +238,21 @@ struct Child {
     empty: bool,
     /// The conditions which tie its rows to a row of the level above.
     ties: Vec<String>,
+    /// How it is related to the level above.
+    relationship: &'a Relationship,
 }
 
 /// A level of a read.
-pub(super) struct Node {
-    source: Source,
+pub(super) struct Node<'a> {
+    table: &'a Table,
+    source: Source<'a>,
     place: Place,
     given: Vec<Given>,
+    /// How many of `given` are of the level itself : the ones of its embedded tables follow them.
+    own: usize,
     lifted: Vec<Lifted>,
     level: Level,
-    children: Vec<Child>,
+    children: Vec<Child<'a>>,
     /// Its order, each term as SQL : what is ordered, then its direction.
     order: Vec<(String, String)>,
 }
@@ -141,8 +261,12 @@ pub(super) struct Node {
 pub(super) struct Planner<'a> {
     cache: &'a SchemaCache,
     schema: &'a str,
-    /// The filters, order and range of each level, by the place of each embedded table among the items of its level.
-    levels: Vec<(Vec<usize>, Level)>,
+    /// What the request asks of its own rows.
+    own: Level,
+    /// Its embedded tables.
+    below: Vec<Branch<'a>>,
+    /// The most rows of each level.
+    most: Option<u64>,
     /// Aggregate functions are allowed.
     aggregates: bool,
     /// An aggregate which can not be made : said once every name of the request was found, as PostgREST says it.
@@ -150,28 +274,15 @@ pub(super) struct Planner<'a> {
     pub statement: Statement,
 }
 
-/// The place of the embedded table a path names : the first one of each level with this alias or this name. One named
-/// by its name while it has an alias is noted in `renamed` (name, alias) : PostgREST warns of it.
-fn place_of(
-    select: &[SelectItem],
-    path: &[String],
-    renamed: &mut Vec<(String, String)>,
-) -> Result<Vec<usize>, ApiError> {
-    let mut items = select;
-    let mut places = Vec::with_capacity(path.len());
-    for step in path {
-        let found = items.iter().enumerate().find_map(|(at, item)| match item {
-            SelectItem::Embed(embed) if embed.alias.as_ref() == Some(step) || embed.name == *step => Some((at, embed)),
-            _ => None,
-        });
-        let Some((at, embed)) = found else { return Err(ApiError::not_embedded(step)) };
-        if let Some(alias) = embed.alias.as_ref().filter(|alias| *alias != step) {
-            renamed.push((step.clone(), alias.clone()));
-        }
-        places.push(at);
-        items = &embed.select;
-    }
-    Ok(places)
+/// What a request is planned for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Purpose {
+    /// A write : its own conditions are the ones of the write, and there is no range.
+    pub writes: bool,
+    /// Aggregate functions are allowed.
+    pub aggregates: bool,
+    /// The most rows of each level (`max_rows`), of a read and of a call.
+    pub most: Option<u64>,
 }
 
 /// Whether a `select` holds an aggregate, in any of its levels.
@@ -207,35 +318,20 @@ impl<'a> Planner<'a> {
         cache: &'a SchemaCache,
         schema: &'a str,
         query: &'a Query,
-        aggregates: bool,
+        purpose: Purpose,
     ) -> Result<Self, ApiError> {
-        let mut levels: Vec<(Vec<usize>, Level)> = Vec::with_capacity(query.levels.len());
+        let older = cache.said_flag("url_use_legacy_target_names").unwrap_or(true);
+        let (own, below) = levels_of(query, purpose.writes, older)?;
         let mut renamed = Vec::new();
-        for (path, level) in &query.levels {
-            let place = place_of(&query.select, path, &mut renamed)?;
-            // `projects.name=…` and `project.name=…` are the same level when `project` is an alias of `projects`.
-            match levels.iter_mut().find(|(found, _)| *found == place) {
-                Some((_, found)) => {
-                    found.filters.extend(level.filters.iter().cloned());
-                    found.order.extend(level.order.iter().cloned());
-                    found.limit = level.limit.or(found.limit);
-                    found.offset = level.offset.or(found.offset);
-                }
-                None => levels.push((place, level.clone())),
-            }
-        }
+        renamed_in(&below, &mut renamed);
         let statement = Statement { renamed, ..Statement::default() };
-        Ok(Self { cache, schema, levels, aggregates, refused: None, statement })
+        let Purpose { aggregates, most, .. } = purpose;
+        Ok(Self { cache, schema, own, below, most, aggregates, refused: None, statement })
     }
 
-    /// The level of a place.
-    fn level_at(&self, place: &[usize]) -> Level {
-        self.levels.iter().find(|(found, _)| found == place).map(|(_, level)| level.clone()).unwrap_or_default()
-    }
-
-    /// The level of the table of the request.
-    pub(super) fn root_level(&self) -> Level {
-        self.level_at(&[])
+    /// What the request asks of its own rows.
+    pub(super) const fn own(&self) -> &Level {
+        &self.own
     }
 
     /// Plans the table of a request. `expand` : `*` is written column by column (what it is read from has more columns
@@ -248,40 +344,45 @@ impl<'a> Planner<'a> {
     pub(super) fn root(
         &mut self,
         table: &'a Table,
-        source: Source,
+        source: Source<'a>,
         select: &'a [SelectItem],
         expand: bool,
-    ) -> Result<Node, ApiError> {
+    ) -> Result<Node<'a>, ApiError> {
         const ALL: &[SelectItem] = &[SelectItem::Star];
         let select = if select.is_empty() { ALL } else { select };
-        let root = self.node(table, source, select, &[], Place::Root, expand)?;
+        let (own, below) = (std::mem::take(&mut self.own), std::mem::take(&mut self.below));
+        let mut root = self.node(table, source, (select, own, below), (0, Place::Root), (expand, false))?;
+        root.take_orders()?;
         if !self.aggregates && has_aggregates(select) {
             return Err(ApiError::aggregates_not_allowed());
         }
         self.refused.take().map_or(Ok(root), Err)
     }
 
-    /// Plans a level : its embedded tables, what it gives, its order.
+    /// Plans a level : its embedded tables, then what it gives. `asked` : its part of the `select`, what is asked of its rows,
+    /// and of its embedded tables. `expand` : the columns of `*` are named one by one here ; and whether they are because of
+    /// an aggregate, then in the ones below too.
     fn node(
         &mut self,
         table: &'a Table,
-        source: Source,
-        select: &'a [SelectItem],
-        place: &[usize],
-        kind: Place,
-        expand: bool,
-    ) -> Result<Node, ApiError> {
+        source: Source<'a>,
+        (select, level, below): (&'a [SelectItem], Level, Vec<Branch<'a>>),
+        (depth, kind): (usize, Place),
+        (expand, grouped): (bool, bool),
+    ) -> Result<Node<'a>, ApiError> {
+        // The columns of `*` are named one by one where the row is not given as it is : grouped by, spread as lists, or shown
+        // by a function of the project.
+        let grouped = grouped
+            || kind == Place::SpreadMany
+            || select.iter().any(|item| matches!(item, SelectItem::Aggregate { .. }));
         let mut children = Vec::new();
-        for (at, item) in select.iter().enumerate() {
-            if let SelectItem::Embed(embed) = item {
-                children.push(self.child(table, &source, embed, place, at)?);
-            }
+        for branch in below {
+            children.push(self.child(table, &source, branch, depth + 1, grouped)?);
         }
-        // The columns of `*` are named one by one where the row is not given as it is : grouped by, or spread.
         let expand = expand
-            || !matches!(kind, Place::Root | Place::Embedded)
-            || select.iter().any(|item| matches!(item, SelectItem::Aggregate { .. }))
-            || children.iter().any(|child| !child.node.lifted.is_empty());
+            || grouped
+            || children.iter().any(|child| !child.node.lifted.is_empty())
+            || (source.known && table.columns.iter().any(|column| source.as_json(&column.name).is_some()));
         let mut given = Vec::new();
         let mut lifted = Vec::new();
         for item in select {
@@ -294,21 +395,31 @@ impl<'a> Planner<'a> {
                 }),
                 SelectItem::Star => {
                     given.extend(table.columns.iter().map(|column| {
-                        Given::value(field_sql(&source, &Field::named(&column.name)), None, &column.name)
+                        let sql = field_sql(&source, &Field::named(&column.name));
+                        match source.as_json(&column.name) {
+                            Some(function) => Given {
+                                sql: format!("{function}({sql})"),
+                                alias: Some(column.name.clone()),
+                                name: column.name.clone(),
+                                kind: Kind::Value { group: quote(&column.name) },
+                            },
+                            None => Given::value(sql, None, &column.name),
+                        }
                     }));
                 }
                 // A column the table does not have is PostgreSQL's to say (`column tasks.nope does not exist`, 42703), as
                 // under PostgREST ; `count` alone is the number of rows the same way (`"tasks"."count"` is PostgreSQL's
                 // own way to write `count("tasks")` when no column has that name).
                 SelectItem::Column { field, alias, cast } => {
-                    let sql = field_sql(&source, field);
+                    let sql = source.shown(field);
                     let alias = alias.clone().or_else(|| field.json_name().map(str::to_owned));
+                    let alias = alias.or_else(|| source.as_json(&field.name).map(|_| field.name.clone()));
                     let name = alias.clone().unwrap_or_else(|| field.name.clone());
                     let group = alias.as_ref().map_or_else(|| sql.clone(), |alias| quote(alias));
                     given.push(Given { sql: cast_sql(&sql, cast.as_ref()), alias, name, kind: Kind::Value { group } });
                 }
                 SelectItem::Aggregate { function, field, cast, answer_cast, alias } => {
-                    let value = field.as_ref().map(|field| cast_sql(&field_sql(&source, field), cast.as_ref()));
+                    let value = field.as_ref().map(|field| cast_sql(&source.shown(field), cast.as_ref()));
                     let name = alias.clone().unwrap_or_else(|| function.name().to_owned());
                     match kind {
                         Place::Root | Place::Embedded => {
@@ -335,16 +446,17 @@ impl<'a> Planner<'a> {
                 SelectItem::Embed(_) => {}
             }
         }
+        let own = given.len();
         for child in &children {
             self.give_child(child, kind, &mut given, &mut lifted);
         }
-        let level = self.level_at(place);
-        let order = order_of(table, &source, &children, &level.order)?;
-        Ok(Node { source, place: kind, given, lifted, level, children, order })
+        let mut level = level;
+        level.range = restricted(level.range, self.most);
+        Ok(Node { table, source, place: kind, given, own, lifted, level, children, order: Vec::new() })
     }
 
     /// What a level gives of one of its embedded tables.
-    fn give_child(&mut self, child: &Child, kind: Place, given: &mut Vec<Given>, lifted: &mut Vec<Lifted>) {
+    fn give_child(&mut self, child: &Child<'a>, kind: Place, given: &mut Vec<Given>, lifted: &mut Vec<Lifted>) {
         let join = quote(&child.join);
         match child.node.place {
             Place::Root | Place::Embedded => {
@@ -365,7 +477,8 @@ impl<'a> Planner<'a> {
             }
             Place::SpreadOne | Place::SpreadMany => {
                 for key in &child.node.given {
-                    let sql = format!("{join}.{}", quote(&key.name));
+                    let sql =
+                        if key.name == "*" { format!("{join}.*") } else { format!("{join}.{}", quote(&key.name)) };
                     if key.kind != Kind::Lifted {
                         given.push(Given::value(sql, None, &key.name));
                         continue;
@@ -400,43 +513,43 @@ impl<'a> Planner<'a> {
     fn child(
         &mut self,
         table: &'a Table,
-        source: &Source,
-        embed: &'a Embed,
-        place: &[usize],
-        at: usize,
-    ) -> Result<Child, ApiError> {
+        source: &Source<'a>,
+        branch: Branch<'a>,
+        depth: usize,
+        grouped: bool,
+    ) -> Result<Child<'a>, ApiError> {
         let cache = self.cache;
+        let Branch { embed, level, below, .. } = branch;
         let relationship = cache.relationship(self.schema, &table.name, &embed.name, embed.hint.as_deref())?;
         let (schema, name) = &relationship.foreign_table;
         let foreign = cache.table(schema, name).ok_or_else(|| ApiError::unknown_table(schema, name))?;
-        let depth = place.len() + 1;
         let known_as = embed.alias.clone().unwrap_or_else(|| embed.name.clone());
         let join = format!("{}_{known_as}_{depth}", table.name);
-        let (child_source, ties) = joined(table, source, foreign, relationship, depth);
+        let (child_source, ties) = joined(cache, table, source, foreign, relationship, depth);
         let to_one = relationship.is_to_one();
         let kind = match (embed.spread, to_one) {
             (false, _) => Place::Embedded,
             (true, true) => Place::SpreadOne,
             (true, false) => Place::SpreadMany,
         };
-        let mut deeper = place.to_vec();
-        deeper.push(at);
-        let node = self.node(foreign, child_source, &embed.select, &deeper, kind, false)?;
-        Ok(Child { node, join, known_as, to_one, inner: embed.join == Some(Join::Inner), empty: is_empty(embed), ties })
+        let node = self.node(foreign, child_source, (&embed.select, level, below), (depth, kind), (false, grouped))?;
+        let inner = embed.join == Some(Join::Inner);
+        Ok(Child { node, join, known_as, to_one, inner, empty: is_empty(embed), ties, relationship })
     }
 
-    /// The `SELECT` of the table of a request. `most` : the most rows of it.
-    pub(super) fn render(&mut self, root: &Node, most: Option<u64>) -> String {
-        self.select_sql(root, &[], limit_of(&root.level, most), &[])
+    /// The `SELECT` of the table of a request.
+    pub(super) fn render(&mut self, root: &Node<'a>) -> String {
+        self.select_sql(root, &[], &[])
     }
 
     /// The `SELECT` of a level. `extra` : more keys, for the join around it.
-    fn select_sql(&mut self, node: &Node, ties: &[String], limit: Option<u64>, extra: &[String]) -> String {
-        let mut keys: Vec<String> = node.given.iter().map(Given::written).collect();
-        if keys.is_empty() && node.children.is_empty() {
+    fn select_sql(&mut self, node: &Node<'a>, ties: &[String], extra: &[String]) -> String {
+        let mut keys: Vec<String> = node.given[..node.own].iter().map(Given::written).collect();
+        if node.given.is_empty() && node.children.is_empty() {
             keys.push(format!("{}.*", node.source.reference));
         }
         keys.extend_from_slice(extra);
+        keys.extend(node.given[node.own..].iter().map(Given::written));
         let mut sql = format!("SELECT {} FROM {}", keys.join(", "), node.source.from);
         for child in &node.children {
             sql.push(' ');
@@ -464,16 +577,16 @@ impl<'a> Planner<'a> {
             let terms: Vec<String> = node.order.iter().map(|(what, direction)| format!("{what}{direction}")).collect();
             let _ = write!(sql, " ORDER BY {}", terms.join(", "));
         }
-        sql.push_str(&limit_offset(limit, node.level.offset));
+        sql.push_str(&range_sql(node.level.range));
         sql
     }
 
     /// The join of an embedded table : one row of it, or one row which holds all of them.
-    fn join_sql(&mut self, child: &Child) -> String {
+    fn join_sql(&mut self, child: &Child<'a>) -> String {
         let join = quote(&child.join);
         let kind = if child.inner { "INNER" } else { "LEFT" };
         if child.to_one {
-            let rows = self.select_sql(&child.node, &child.ties, child.node.level.limit, &[]);
+            let rows = self.select_sql(&child.node, &child.ties, &[]);
             return format!("{kind} JOIN LATERAL ( {rows} ) AS {join} ON TRUE");
         }
         let on = if child.inner { format!("{join} IS NOT NULL") } else { "TRUE".to_owned() };
@@ -493,22 +606,22 @@ impl<'a> Planner<'a> {
                 let _ = write!(keys, ", COALESCE(json_agg({join}.{name}{order}), '[]')::jsonb AS {name}");
             }
         }
-        let rows = self.select_sql(&child.node, &child.ties, child.node.level.limit, &extra);
+        let rows = self.select_sql(&child.node, &child.ties, &extra);
         format!("{kind} JOIN LATERAL ( SELECT {keys} FROM ( {rows} ) AS {join} ) AS {join} ON {on}")
     }
 
-    /// The conditions of a level : what ties it to the level above, then its filters. `counting` : for a level which is
+    /// The conditions of a level : its filters, then what ties it to the level above. `counting` : for a level which is
     /// counted, where its embedded tables are not joined.
-    fn conditions(&mut self, node: &Node, ties: &[String], counting: bool) -> Vec<String> {
-        let mut conditions = ties.to_vec();
-        for logic in &node.level.filters {
-            conditions.push(self.logic(&node.source, &node.children, logic, counting));
-        }
+    fn conditions(&mut self, node: &Node<'a>, ties: &[String], counting: bool) -> Vec<String> {
+        let filters = node.level.filters.iter();
+        let mut conditions: Vec<String> =
+            filters.map(|logic| self.logic(&node.source, &node.children, logic, counting)).collect();
+        conditions.extend_from_slice(ties);
         conditions
     }
 
     /// A filter as SQL on `source`, whose embedded tables are `children`.
-    fn logic(&mut self, source: &Source, children: &[Child], logic: &Logic, counting: bool) -> String {
+    fn logic(&mut self, source: &Source<'a>, children: &[Child<'a>], logic: &Logic, counting: bool) -> String {
         match logic {
             Logic::Condition(condition) => {
                 if let Some(child) = no_rows_of(children, condition) {
@@ -535,19 +648,20 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// The filters of the table of a request, as SQL on it, for a statement which is no read (`DELETE FROM … WHERE`).
-    pub(super) fn filters(&mut self, table: &Table) -> Vec<String> {
-        let source = Source::of_table(table);
-        let level = self.root_level();
-        level.filters.iter().map(|logic| self.logic(&source, &[], logic, false)).collect()
+    /// The conditions of a write, as SQL on what it writes : its own filters, then every logic tree of the request (the ones
+    /// of its embedded tables too, as PostgREST does it).
+    pub(super) fn write_conditions(&mut self, source: &Source<'a>, query: &Query) -> Vec<String> {
+        let filters = query.own_filters().map(|condition| Logic::Condition(condition.clone()));
+        let logic = query.logic.iter().map(|(_, logic)| logic.clone());
+        filters.chain(logic).map(|logic| self.logic(source, &[], &logic, false)).collect()
     }
 
     /// The `SELECT` which gives one row for each row of the table of a request, its range and its embedded tables aside.
-    pub(super) fn count(&mut self, root: &Node) -> String {
+    pub(super) fn count(&mut self, root: &Node<'a>) -> String {
         self.count_sql(root, &[])
     }
 
-    fn count_sql(&mut self, node: &Node, ties: &[String]) -> String {
+    fn count_sql(&mut self, node: &Node<'a>, ties: &[String]) -> String {
         let mut conditions = self.conditions(node, ties, true);
         for child in node.children.iter().filter(|child| child.inner) {
             let rows = self.count_sql(&child.node, &child.ties);
@@ -561,37 +675,80 @@ impl<'a> Planner<'a> {
     }
 }
 
-/// The most rows of a level : the ones asked for, `most` at most.
-fn limit_of(level: &Level, most: Option<u64>) -> Option<u64> {
-    match (level.limit, most) {
-        (Some(asked), Some(most)) => Some(asked.min(most)),
-        (asked, most) => asked.or(most),
-    }
+/// The rows of a level which are asked for, `most` at most.
+pub(super) fn restricted(range: Range, most: Option<u64>) -> Range {
+    let Some(most) = most.map(i128::from) else { return range };
+    Range { limit: Some(range.limit.map_or(most, |asked| asked.min(most))), ..range }
 }
 
-fn limit_offset(limit: Option<u64>, offset: Option<u64>) -> String {
-    let limit = limit.map(|limit| format!(" LIMIT {limit}")).unwrap_or_default();
-    let offset = offset.filter(|offset| *offset > 0).map(|offset| format!(" OFFSET {offset}")).unwrap_or_default();
+/// The range of a level as SQL. (A number the database has no type for is given as a text : it says so itself.)
+pub(super) fn range_sql(range: Range) -> String {
+    let number = |number: i128| {
+        if i64::try_from(number).is_ok() { number.to_string() } else { format!("'{number}'") }
+    };
+    let limit = range.limit.map(|limit| format!(" LIMIT {}", number(limit))).unwrap_or_default();
+    let offset = if range.offset == 0 { String::new() } else { format!(" OFFSET {}", number(range.offset)) };
     limit + &offset
 }
 
-/// The range of the table of a request as SQL. `most` : the most rows of it.
-pub(super) fn range_sql(level: &Level, most: Option<u64>) -> String {
-    limit_offset(limit_of(level, most), level.offset)
-}
+impl<'a> Node<'a> {
+    /// The orders of a level, then of the ones below it, as SQL : by its own columns, or by the ones of a to-one embedded
+    /// table (`order=projects(name)`).
+    fn take_orders(&mut self) -> Result<(), ApiError> {
+        let terms = std::mem::take(&mut self.level.order);
+        for term in &terms {
+            let what = match &term.relation {
+                None => field_sql(&self.source, &term.field),
+                Some(relation) => {
+                    let child = self.children.iter().find(|child| child.known_as == *relation);
+                    let child = child.ok_or_else(|| ApiError::not_embedded(relation))?;
+                    if !child.to_one {
+                        return Err(ApiError::order_not_to_one(&self.table.name, relation));
+                    }
+                    path_sql(format!("{}.{}", quote(&child.join), quote(&term.field.name)), &term.field.json_path)
+                }
+            };
+            self.order.push((what, direction_sql(term)));
+        }
+        self.level.order = terms;
+        self.children.iter_mut().try_for_each(|child| child.node.take_orders())
+    }
 
-impl Node {
+    /// The columns the embedded tables of the level are joined by. `None` : one of them is a function of the whole row.
+    pub(super) fn joined_by(&self) -> Option<Vec<&'a str>> {
+        let mut names = Vec::new();
+        for child in &self.children {
+            let pairs = match &child.relationship.cardinality {
+                Cardinality::Computed { .. } => return None,
+                Cardinality::ManyToMany(junction) => &junction.columns_source,
+                Cardinality::ManyToOne | Cardinality::OneToMany | Cardinality::OneToOne { .. } => {
+                    &child.relationship.columns
+                }
+            };
+            names.extend(pairs.iter().map(|(own, _)| own.as_str()));
+        }
+        Some(names)
+    }
+
     /// The rows in the order of a column of what they are read from.
     pub(super) fn ordered_by(mut self, column: &str) -> Self {
         self.order = vec![(format!("{}.{}", self.source.reference, quote(column)), String::new())];
         self
     }
 
-    /// The rows of a write read back : all of them, its filters and range are the ones of the write.
+    /// Whether a condition asks whether one of its embedded tables has rows (`projects=is.null`).
+    pub(super) fn is_of_a_child(&self, condition: &Condition) -> bool {
+        no_rows_of(&self.children, condition).is_some()
+    }
+
+    /// Whether a range is asked of its rows.
+    pub(super) fn has_a_range(&self) -> bool {
+        self.level.range != Range::default()
+    }
+
+    /// Every row, whatever the range : what it is read from has the range already.
     pub(super) fn of_every_row(mut self) -> Self {
-        self.level.filters.clear();
-        self.level.limit = None;
-        self.level.offset = None;
+        self.level.range = Range::default();
         self
     }
 }
@@ -612,7 +769,7 @@ impl Given {
 }
 
 /// The embedded table whose rows a condition asks for or against : `projects=is.null`, `tasks=not.is.null`.
-fn no_rows_of<'n>(children: &'n [Child], condition: &Condition) -> Option<&'n Child> {
+fn no_rows_of<'n, 'a>(children: &'n [Child<'a>], condition: &Condition) -> Option<&'n Child<'a>> {
     let asks = condition.field.json_path.is_empty()
         && condition.operator == Operator::Is
         && condition.value == Value::One("null".to_owned());
@@ -622,42 +779,15 @@ fn no_rows_of<'n>(children: &'n [Child], condition: &Condition) -> Option<&'n Ch
     children.iter().find(|child| child.known_as == condition.field.name)
 }
 
-/// The order of a level : by its own columns, or by the ones of a to-one embedded table (`order=projects(name)`).
-fn order_of(
-    table: &Table,
-    source: &Source,
-    children: &[Child],
-    order: &[OrderTerm],
-) -> Result<Vec<(String, String)>, ApiError> {
-    order
-        .iter()
-        .map(|term| {
-            let source = match &term.relation {
-                None => Cow::Borrowed(source),
-                Some(relation) => {
-                    let child = children
-                        .iter()
-                        .find(|child| child.known_as == *relation)
-                        .ok_or_else(|| ApiError::not_embedded(relation))?;
-                    if !child.to_one {
-                        return Err(ApiError::order_not_to_one(&table.name, relation));
-                    }
-                    Cow::Owned(Source { reference: quote(&child.join), ..child.node.source.clone() })
-                }
-            };
-            Ok((field_sql(&source, &term.field), direction_sql(term)))
-        })
-        .collect()
-}
-
 /// What an embedded table is read from, and the conditions which tie its rows to a row of the level above.
-fn joined(
-    table: &Table,
-    source: &Source,
-    foreign: &Table,
+fn joined<'a>(
+    cache: &'a SchemaCache,
+    table: &'a Table,
+    source: &Source<'a>,
+    foreign: &'a Table,
     relationship: &Relationship,
     depth: usize,
-) -> (Source, Vec<String>) {
+) -> (Source<'a>, Vec<String>) {
     let alias = format!("{}_{depth}", foreign.name);
     let column = |reference: &str, name: &str| format!("{reference}.{}", quote(name));
     match &relationship.cardinality {
@@ -665,9 +795,9 @@ fn joined(
             let between = qualified(&junction.schema, &junction.name);
             // Under its own name, unless the level above is the same table.
             let mut own = if foreign.oid == table.oid {
-                Source::named(&qualified(&foreign.schema, &foreign.name), &alias, foreign)
+                Source::named(cache, &qualified(&foreign.schema, &foreign.name), &alias, foreign)
             } else {
-                Source::of_table(foreign)
+                Source::of_table(cache, foreign)
             };
             own.from = format!("{}, {between}", own.from);
             let ties = junction
@@ -689,10 +819,10 @@ fn joined(
                 source.row,
                 qualified(&table.schema, &table.name)
             );
-            (Source::named(&from, &alias, foreign), Vec::new())
+            (Source::named(cache, &from, &alias, foreign), Vec::new())
         }
         Cardinality::ManyToOne | Cardinality::OneToMany | Cardinality::OneToOne { .. } => {
-            let own = Source::named(&qualified(&foreign.schema, &foreign.name), &alias, foreign);
+            let own = Source::named(cache, &qualified(&foreign.schema, &foreign.name), &alias, foreign);
             let ties = relationship
                 .columns
                 .iter()

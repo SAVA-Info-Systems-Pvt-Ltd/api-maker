@@ -110,6 +110,10 @@ cargo deny check bans                    # no crate in one version more (deny.to
 The toolchain is the nightly of `rust-toolchain.toml` : the profile `dev` compiles with cranelift, which is quick, and
 rustls with LLVM (the reason is in `Cargo.toml`). The tests are run with LLVM, as above.
 
+`scripts/test-all/run.sh cargo supabase` runs every test with the servers it needs, then asks the engine what Supabase was
+asked ([tools/supabase_compat](../tools/supabase_compat/README.md)). The tests of what Supabase apps ask fail without their
+servers : one which does nothing looks like one which passed. `AM_TEST_WITHOUT_SUPABASE=1` leaves them out.
+
 Tests which need a server of their own pass without doing anything when the variable which names it is not set :
 
 | Variable | What it runs |
@@ -119,6 +123,9 @@ Tests which need a server of their own pass without doing anything when the vari
 | `AM_TEST_STORE=mongodb://…` | the tests of `am-core`, `am-meta` and `am-server` with API Maker's own data in MongoDB (a scratch database of each test) instead of the embedded store |
 | `AM_TEST_MONGODB_STORE=mongodb://…` | the conformance suite of `am-internal-db` on MongoDB too, beside the embedded store |
 | `AM_TEST_SANDBOX_DOCKER=1` | the tests which start sandboxes in Docker |
+| `AM_TEST_SUPABASE_DB=postgresql://…` | the tests of what Supabase apps ask, on a database of Supabase's image with the schemas of its services. They fail without it, and without `AM_TEST_POSTGRESQL` and `AM_TEST_REDIS` where they need those |
+| `AM_TEST_DOCKER=1` | the tests which start a database of Supabase's image themselves |
+| `AM_TEST_WITHOUT_SUPABASE=1` | leaves the tests of what Supabase apps ask out |
 | `AM_TEST_NATIVE_CORE=<folder>` | the tests of the agent libraries built for this machine (`cargo build -p am-napi -p am-ffi`) |
 
 ## Settings

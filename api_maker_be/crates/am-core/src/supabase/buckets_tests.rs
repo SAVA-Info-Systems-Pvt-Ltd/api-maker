@@ -141,7 +141,7 @@ async fn state(context: &Context, bucket: &str) -> (String, String) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_buckets_of_the_settings_are_made_set_and_filled_as_supabase_start_does() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let suffix = &uuid::Uuid::new_v4().simple().to_string()[..8];
     let (pics, plain) = (format!("pics-{suffix}"), format!("plain-{suffix}"));
     let settings = |public: bool| {

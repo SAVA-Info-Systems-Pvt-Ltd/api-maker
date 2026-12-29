@@ -54,14 +54,92 @@ fn a_statement_reads_the_headers_of_its_request_as_json() {
         body: Bytes::new(),
         remote: std::net::Ipv4Addr::LOCALHOST.into(),
     };
-    // The first of a name counts, and they stay in their order.
-    let mut wanted = serde_json::Map::new();
-    for (name, value) in headers {
-        wanted.entry(name).or_insert_with(|| value.into());
+    // The last of a name counts, as PostgREST keeps them.
+    let wanted: serde_json::Map<String, serde_json::Value> =
+        headers.iter().map(|(name, value)| ((*name).to_owned(), (*value).into())).collect();
+    assert_eq!((wanted.len(), &wanted["host"]), (5, &"other.com".into()));
+    let read = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    assert_eq!(read(&json_object(headers.to_vec())), serde_json::Value::Object(wanted));
+    assert_eq!(json_object(Vec::new()), "{}");
+    // The cookies are an object of their own (`request.cookies`), as the real one read these.
+    let cookies = |said: &str| read(&of(&[("cookie", said)]).cookies_json());
+    let kept = serde_json::json!({ "a": "3", "b": "2", "c": "", "d": "x=y" });
+    assert_eq!(cookies("a=1; b=2; a=3;c; d=x=y"), kept);
+    assert_eq!(of(&[]).cookies_json(), "{}");
+}
+
+/// Where the caller found the gateway, as Supabase's gateway says it to a service (recorded on 29 Dec 2026).
+#[test]
+fn a_service_is_told_where_the_caller_found_the_gateway() {
+    let of = |headers: &[(&str, &str)]| {
+        let asked = Asked {
+            method: "GET".to_owned(),
+            path: "/rest/v1/rpc/f".to_owned(),
+            query: String::new(),
+            headers: headers.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect(),
+            body: Bytes::new(),
+            remote: std::net::Ipv4Addr::new(192, 168, 1, 9).into(),
+        };
+        asked.forwarded("/rest/v1/")
+    };
+    let said = of(&[("host", "127.0.0.1:21500")]);
+    let wanted = [
+        ("x-forwarded-for", "192.168.1.9"),
+        ("x-real-ip", "192.168.1.9"),
+        ("x-forwarded-host", "127.0.0.1"),
+        ("x-forwarded-port", "21500"),
+        ("x-forwarded-proto", "http"),
+        ("x-forwarded-path", "/rest/v1/rpc/f"),
+        ("x-forwarded-prefix", "/rest/v1/"),
+    ];
+    assert_eq!(said, wanted.map(|(name, value)| (name, value.to_owned())));
+    // What a proxy in front of the engine says stays.
+    let behind =
+        of(&[("x-forwarded-for", "9.9.9.9"), ("x-forwarded-proto", "https"), ("x-forwarded-host", "app.test")]);
+    assert!(
+        !behind.iter().any(|(name, _)| matches!(*name, "x-forwarded-for" | "x-forwarded-proto" | "x-forwarded-host"))
+    );
+    assert!(behind.contains(&("x-forwarded-port", "443".to_owned())), "{behind:?}");
+}
+
+/// HTML of a function is read as UTF-8 : Supabase's gateway says so where the type does not.
+#[test]
+fn a_text_says_how_it_is_written() {
+    let said = |kind: &str| {
+        let mut headers = vec![("Content-Type".to_owned(), kind.to_owned())];
+        say_the_charset(200, &mut headers);
+        headers.pop().map(|(_, value)| value).unwrap_or_default()
+    };
+    assert_eq!(said("text/html"), "text/html; charset=UTF-8");
+    assert_eq!(said("Text/Plain"), "Text/Plain; charset=UTF-8");
+    assert_eq!(said("application/rss+xml"), "application/rss+xml; charset=UTF-8");
+    for whole in
+        ["text/html; charset=latin1", "text/html;", "text/plain;x=1", "application/json", "image/png", "text/csv", ""]
+    {
+        assert_eq!(said(whole), whole);
     }
-    assert_eq!(wanted.len(), 5);
-    assert_eq!(of(&headers).headers_json(), serde_json::Value::Object(wanted).to_string());
-    assert_eq!(of(&[]).headers_json(), "{}");
+    let mut sent_on = vec![("content-type".to_owned(), "text/html".to_owned())];
+    say_the_charset(302, &mut sent_on);
+    assert_eq!(sent_on[0].1, "text/html");
+}
+
+/// The words beside a status are the ones of the service : `postgrest-js` hands them to the app as `statusText`.
+#[test]
+fn a_status_has_the_words_of_its_service() {
+    let words = |path: &str, status: u16, own: Option<&str>| {
+        let headers = own.map(|own| (REASON.to_owned(), own.to_owned())).into_iter().collect();
+        let mut reply = Reply { status, headers, body: Bytes::new() };
+        say_the_words(path, &mut reply);
+        reply.headers.into_iter().map(|(_, words)| words).collect::<Vec<_>>()
+    };
+    assert_eq!(words("/rest/v1/tasks", 416, None), ["Requested Range Not Satisfiable"]);
+    assert_eq!(words("/realtime/v1/api/broadcast", 422, None), ["Unprocessable Content"]);
+    // A function of the project may say others, and a status nobody knows has none.
+    assert_eq!(words("/rest/v1/rpc/f", 402, Some("Pay first")), ["Pay first"]);
+    assert_eq!(words("/rest/v1/rpc/f", 299, None), [""]);
+    for (path, status) in [("/rest/v1/tasks", 200), ("/auth/v1/user", 422), ("/storage/v1/bucket", 416)] {
+        assert!(words(path, status, None).is_empty(), "{path} {status}");
+    }
 }
 
 #[test]
@@ -176,10 +254,7 @@ fn a_value_of_config_jsonc_comes_from_the_env_files_of_the_project() {
     assert!(!settings.signup);
     assert_eq!(settings.providers.keys().collect::<Vec<_>>(), ["github"]);
     // A text stays a text, whatever it looks like.
-    assert_eq!(
-        (settings.providers["github"].client_id.as_str(), settings.providers["github"].secret.as_str()),
-        ("12345", "")
-    );
+    assert_eq!((settings.providers["github"].client(), settings.providers["github"].secret.as_str()), ("12345", ""));
     let secret = functions::secrets(&context).into_iter().find(|secret| secret.name == "FROM_CONFIG").unwrap();
     assert_eq!((secret.value.as_str(), secret.source.as_str()), ("12345", functions::source::CONFIG));
 }
@@ -242,6 +317,15 @@ fn slashes_in_a_row_are_one_as_supabase_s_gateway_reads_them() {
         ("/storage/v1/object/a/%2F%2Fb.jpg", "/storage/v1/object/a/%2F%2Fb.jpg"),
         // A request of the S3 protocol is signed with its path
         ("/storage/v1/s3/photos/fair//hills.jpg", "/storage/v1/s3/photos/fair//hills.jpg"),
+        ("/storage/v1/s3/photos/../hills.jpg", "/storage/v1/s3/photos/../hills.jpg"),
+        // A dot says nothing, two go up : a name which begins with one is a name
+        ("/rest/v1/./tasks", "/rest/v1/tasks"),
+        ("/rest/v1/a/../tasks", "/rest/v1/tasks"),
+        ("/rest/v1/tasks/..", "/rest/v1/"),
+        ("/rest/v1/../../../x", "/x"),
+        ("/..", "/"),
+        ("/auth/v1/.well-known/jwks.json", "/auth/v1/.well-known/jwks.json"),
+        ("/storage/v1/object/a/..b/.c", "/storage/v1/object/a/..b/.c"),
         ("/", "/"),
         ("", ""),
     ] {
@@ -278,4 +362,68 @@ fn a_key_may_be_in_the_address() {
     assert_eq!(read("apikey=sb_publishable_a-b_c&id=eq.1", key.as_deref()), (key.clone(), "id=eq.1".to_owned()));
     assert_eq!(read("apikey=eq.1&id=eq.1", key.as_deref()), (key, "apikey=eq.1&id=eq.1".to_owned()));
     assert_eq!(read("my_apikey=eq.1", None), (None, "my_apikey=eq.1".to_owned()));
+}
+
+/// Settings of `[auth]` and `[storage]` the Supabase CLI hands to its services.
+#[tokio::test]
+async fn keys_the_issuer_and_the_switch_of_s3_are_the_ones_of_the_settings() {
+    let settings = "project_id = \"own\"\n[auth]\njwt_issuer = \"https://id.example.com\"\nanon_key = \"env(MY_ANON)\"\n\
+                    service_role_key = \"the server's\"\npublishable_key = \"sb_publishable_mine\"\nsecret_key = \"sb_secret_mine\"\n\
+                    [db]\nport = 1\n[storage.s3_protocol]\nenabled = false\n";
+    let own = "[db]\nurl = \"postgresql://u:p@127.0.0.1:1/p\"\n";
+    let files =
+        [("supabase/config.toml", settings), (".env", "MY_ANON=the visitor's\n"), ("api_maker/config.toml", own)];
+    let (_app, folder) = app(&files);
+    let context = Arc::new(context(&folder));
+    assert_eq!((&*context.keys.anon_key, &*context.keys.service_role_key), ("the visitor's", "the server's"));
+    // (The keys such a project had while nobody read these settings go on opening it, on the machine of a developer.)
+    assert_eq!(context.keys.publishable, ["sb_publishable_mine", keys::LOCAL_PUBLISHABLE_KEY]);
+    assert_eq!(context.keys.secret, ["sb_secret_mine", keys::LOCAL_SECRET_KEY]);
+    let on_the_internet = own.replace("[db]", "[api]\nexternal_url = \"https://api.example.com\"\n[db]");
+    let (_app, folder) = app(&[("supabase/config.toml", settings), ("api_maker/config.toml", &on_the_internet)]);
+    assert_eq!(self::context(&folder).keys.secret, ["sb_secret_mine"], "a key everybody knows opens nothing there");
+    // One which was made for the project, and is kept.
+    let own = "[db]\nurl = \"postgresql://u:p@127.0.0.1:1/p\"\n[auth]\nsecret_key = \"sb_secret_new\"\n";
+    let kept = r#"{ "secret_key": "sb_secret_before", "publishable_key": "sb_publishable_before" }"#;
+    let (_app, folder) = app(&[("api_maker/config.toml", own), ("api_maker/data/keys.json", kept)]);
+    let kept = self::context(&folder).keys;
+    assert_eq!(kept.secret, ["sb_secret_new", "sb_secret_before"]);
+    assert_eq!(kept.publishable, ["sb_publishable_before"]);
+    let settings = auth::Settings::of(&context);
+    assert_eq!(settings.token_issuer, "https://id.example.com");
+    assert!(settings.issuer.ends_with("/auth/v1"), "the links of the mails lead to this server");
+    let asked = |path: &str| Asked {
+        method: "GET".to_owned(),
+        path: path.to_owned(),
+        query: String::new(),
+        headers: vec![("apikey".to_owned(), "sb_secret_mine".to_owned())],
+        body: Bytes::new(),
+        remote: std::net::Ipv4Addr::LOCALHOST.into(),
+    };
+    let path = "/storage/v1/s3/files";
+    let off = handle_whole(&context, &asked(path), path, 0).await;
+    let said: serde_json::Value = serde_json::from_slice(&off.body).expect("the words of Storage");
+    assert_eq!((off.status, &said["message"]), (404, &serde_json::json!("Route GET:/s3/files not found")));
+    // The document of the issuer names it, with its addresses below it.
+    let path = "/auth/v1/.well-known/openid-configuration";
+    let document = handle_whole(&context, &asked(path), path, 0).await;
+    let document: serde_json::Value = serde_json::from_slice(&document.body).expect("a document");
+    assert_eq!(document["issuer"], "https://id.example.com");
+    assert_eq!(document["jwks_uri"], "https://id.example.com/.well-known/jwks.json");
+}
+
+/// What a project asks for and does not get is named : in `supabase/config.toml`, and in the file of API Maker.
+#[test]
+fn settings_which_do_nothing_are_named_with_their_file() {
+    let supabase =
+        "project_id = \"loud\"\n[auth]\nsite_url = \"https://a.example\"\n[auth.web3.solana]\nenabled = true\n";
+    let own = "[mail]\nsending = \"catcher\"\nsendig = \"hook\"\n";
+    let (_app, folder) = app(&[("supabase/config.toml", supabase), ("api_maker/config.toml", own)]);
+    let missed: Vec<(String, String)> =
+        missed_settings(&folder).into_iter().map(|(file, missed)| (file, missed.settings.join(" "))).collect();
+    let named = |file: &str, name: &str| (file.to_owned(), name.to_owned());
+    assert_eq!(
+        missed,
+        [named("supabase/config.toml", "auth.web3.solana.enabled"), named("api_maker/config.toml", "mail.sendig")]
+    );
 }

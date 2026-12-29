@@ -11,14 +11,16 @@
 //! FROM ( SELECT * FROM pgrst_source ) _postgrest_t
 //! ```
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
+use super::body::{Kind, Payload};
 use super::error::ApiError;
-use super::plan::{Planner, Source, has_aggregates, range_sql};
+use super::plan::{Node, Planner, Purpose, Source, has_aggregates, range_sql, restricted};
 use super::schema::{Column, Function, Generated, Returns, SchemaCache, Table};
 use super::{
-    Condition, Count, Field, Join, JsonStep, Logic, Media, Nulls, Operator, OrderTerm, Prefer, Quantifier, Query,
-    Resolution, Return, SelectItem, TextSearch, Value,
+    Condition, Count, Field, Join, JsonKey, JsonStep, Logic, Media, Nulls, Operator, OrderTerm, Prefer, Quantifier,
+    Query, Resolution, Return, SelectItem, TextSearch, Value,
 };
 use crate::ident::{array_literal, literal, qualified, quote};
 
@@ -51,9 +53,14 @@ impl Statement {
         sql
     }
 
-    /// A value, and the place it takes.
+    /// A value, and the place it takes. It ends before its first null character, as the text PostgREST hands to the library of
+    /// PostgreSQL does.
     fn value(&mut self, text: impl Into<String>) -> String {
-        self.values.push(Some(text.into()));
+        let mut text = text.into();
+        if let Some(end) = text.find('\0') {
+            text.truncate(end);
+        }
+        self.values.push(Some(text));
         format!("${}", self.values.len())
     }
 }
@@ -73,7 +80,8 @@ pub mod answer {
     pub const STATUS: usize = 4;
     /// For an upsert which merges : how many of the rows were inserted.
     pub const INSERTED: usize = 5;
-    /// For an insert with `return=headers-only` : the key of each row written, as a JSON list of lists of texts.
+    /// For an insert with `return=headers-only` : the key of each row written, as a JSON list of lists of texts : the name of a
+    /// column, its value, the name of the next one…
     pub const LOCATION: usize = 6;
 }
 
@@ -98,6 +106,8 @@ pub struct Session<'a> {
     pub limits: &'a [(&'a str, &'a str)],
     /// `Prefer: timezone=` : the time zone of the transaction, as given.
     pub timezone: Option<&'a str>,
+    /// The settings of the function which is called ([`SchemaCache::settings_of_call`]), over the ones of the role.
+    pub of_function: &'a [(&'a str, &'a str)],
 }
 
 /// The statement which sets up the transaction of a request, as PostgREST does : the role, the claims of the JWT (which
@@ -118,7 +128,8 @@ pub fn settings(session: &Session<'_>) -> Statement {
     let mut sql = String::from("SELECT ");
     let limits = session.limits.iter().map(|(name, value)| (*name, (*value).to_owned()));
     let zone = session.timezone.map(|zone| ("timezone", zone.to_owned()));
-    for (at, (name, value)) in parts.into_iter().chain(limits).chain(zone).enumerate() {
+    let of_function = session.of_function.iter().map(|(name, value)| (*name, (*value).to_owned()));
+    for (at, (name, value)) in parts.into_iter().chain(limits).chain(zone).chain(of_function).enumerate() {
         if at > 0 {
             sql.push_str(", ");
         }
@@ -143,22 +154,29 @@ pub struct Shape {
 }
 
 /// A field as SQL : the column of a source, with its path into JSON. A path into a column which holds no JSON (an array,
-/// a row of another table) goes into it written as JSON.
-pub(super) fn field_sql(source: &Source, field: &Field) -> String {
-    let mut sql = format!("{}.{}", source.reference, quote(&field.name));
-    if !field.json_path.is_empty() && !source.json.contains(&field.name) {
-        sql = format!("to_jsonb({sql})");
+/// a row of another table), or which is not known, goes into it written as JSON.
+pub(super) fn field_sql(source: &Source<'_>, field: &Field) -> String {
+    let sql = format!("{}.{}", source.reference, quote(&field.name));
+    if field.json_path.is_empty() {
+        return sql;
     }
-    for step in &field.json_path {
+    let holds_json =
+        source.column(&field.name).is_some_and(|column| matches!(column.data_type.as_str(), "json" | "jsonb"));
+    path_sql(if holds_json { sql } else { format!("to_jsonb({sql})") }, &field.json_path)
+}
+
+/// A path into the JSON of an expression.
+pub(super) fn path_sql(mut sql: String, path: &[JsonStep]) -> String {
+    for step in path {
         let (arrow, key) = match step {
             JsonStep::Arrow(key) => ("->", key),
             JsonStep::DoubleArrow(key) => ("->>", key),
         };
         sql.push_str(arrow);
-        if key.parse::<i64>().is_ok() {
-            sql.push_str(key);
-        } else {
-            sql.push_str(&literal(key));
+        match key {
+            JsonKey::Name(name) => sql.push_str(&literal(name)),
+            // (Digits, maybe with a minus : the parser takes nothing else for a place.)
+            JsonKey::Place(place) => sql.push_str(place),
         }
     }
     sql
@@ -179,9 +197,12 @@ pub(super) fn direction_sql(term: &OrderTerm) -> String {
     format!("{direction}{nulls}")
 }
 
-/// A condition as SQL, its values among the values of the statement.
-pub(super) fn condition_sql(statement: &mut Statement, source: &Source, condition: &Condition) -> String {
+/// A condition as SQL, its values among the values of the statement. A value for a column whose type is read by a function of
+/// the project's own goes through it.
+pub(super) fn condition_sql(statement: &mut Statement, source: &Source<'_>, condition: &Condition) -> String {
     let field = field_sql(source, &condition.field);
+    let of_text = source.of_text(&condition.field.name);
+    let read = |place: String| of_text.map_or_else(|| place.clone(), |function| format!("{function}({place}::text)"));
     let one = |value: &Value| match value {
         Value::One(text) => text.clone(),
         Value::List(items) => array_literal(items.iter().map(|item| Some(item.as_str()))),
@@ -189,7 +210,10 @@ pub(super) fn condition_sql(statement: &mut Statement, source: &Source, conditio
     let body = match &condition.operator {
         Operator::In => {
             let place = statement.value(one(&condition.value));
-            format!("{field} = ANY ({place})")
+            match of_text.filter(|_| condition.value != Value::List(Vec::new())) {
+                Some(function) => format!("{field} = ANY ((SELECT {function}(unnest({place}::text[]))))"),
+                None => format!("{field} = ANY ({place})"),
+            }
         }
         Operator::Is => {
             let word = match &condition.value {
@@ -216,11 +240,12 @@ pub(super) fn condition_sql(statement: &mut Statement, source: &Source, conditio
                 TextSearch::Websearch => "websearch_to_tsquery",
             };
             let configured = config.as_ref().map(|config| statement.value(config.clone()));
+            let config = configured.map(|place| format!("{place}, ")).unwrap_or_default();
+            // The words of a text are made with the language which is asked for, not with the one of the database.
+            let is_text = source.column(&condition.field.name).is_some_and(|column| !source.holds_words(column));
+            let words = if is_text { format!("to_tsvector({config}{field})") } else { field };
             let place = statement.value(one(&condition.value));
-            match configured {
-                Some(config) => format!("{field} @@ {function}({config}, {place})"),
-                None => format!("{field} @@ {function}({place})"),
-            }
+            format!("{words} @@ {function}({config}{place})")
         }
         operator => {
             let symbol = match operator {
@@ -244,21 +269,17 @@ pub(super) fn condition_sql(statement: &mut Statement, source: &Source, conditio
                 Operator::Adj => "-|-",
                 Operator::In | Operator::Is | Operator::IsDistinct | Operator::Fts(..) => "=",
             };
-            let mut text = one(&condition.value);
-            // `*` is PostgREST's `%` in patterns.
-            if matches!(operator, Operator::Like | Operator::Ilike) {
-                text = text.replace('*', "%");
-            }
+            let text = one(&condition.value);
+            // `*` is PostgREST's `%` in patterns, which are texts whatever the column is.
+            let value = if matches!(operator, Operator::Like | Operator::Ilike) {
+                statement.value(text.replace('*', "%"))
+            } else {
+                read(statement.value(text))
+            };
             match condition.quantifier {
-                Some(quantifier) => {
-                    let place = statement.value(text);
-                    let word = if quantifier == Quantifier::Any { "ANY" } else { "ALL" };
-                    format!("{field} {symbol} {word} ({place})")
-                }
-                None => {
-                    let place = statement.value(text);
-                    format!("{field} {symbol} {place}")
-                }
+                Some(Quantifier::Any) => format!("{field} {symbol} ANY({value})"),
+                Some(Quantifier::All) => format!("{field} {symbol} ALL({value})"),
+                None => format!("{field} {symbol} {value}"),
             }
         }
     };
@@ -266,14 +287,28 @@ pub(super) fn condition_sql(statement: &mut Statement, source: &Source, conditio
 }
 
 /// The body of the answer, from the rows of `_postgrest_t`.
-fn body_sql(media: Media) -> &'static str {
-    match media {
-        Media::Object | Media::GeoJson => "coalesce((json_agg(_postgrest_t)->0)::text, 'null')",
+fn body_sql(cache: &SchemaCache, media: Media) -> Cow<'static, str> {
+    Cow::Borrowed(match media {
+        Media::Json => "coalesce(json_agg(_postgrest_t), '[]')::text",
+        Media::JsonWithoutNulls => "coalesce(json_strip_nulls(json_agg(_postgrest_t)), '[]')::text",
+        Media::Object => "coalesce((json_agg(_postgrest_t)->0)::text, 'null')",
+        Media::ObjectWithoutNulls => "coalesce(json_strip_nulls(json_agg(_postgrest_t)->0)::text, 'null')",
         Media::Csv => {
             "(SELECT coalesce(string_agg(a.k, ','), '') FROM (SELECT json_object_keys(r)::text AS k FROM (SELECT row_to_json(hh) AS r FROM pgrst_source AS hh LIMIT 1) s) a) || chr(10) || coalesce(string_agg(substring(_postgrest_t::text, 2, length(_postgrest_t::text) - 2), chr(10)), '')"
         }
-        Media::Json => "coalesce(json_agg(_postgrest_t), '[]')::text",
-    }
+        // (PostGIS writes the features : a database without it says that there is no such function.)
+        Media::GeoJson => {
+            "json_build_object('type', 'FeatureCollection', 'features', coalesce(json_agg(ST_AsGeoJSON(_postgrest_t)::json), '[]'))::text"
+        }
+        Media::Custom(at) => {
+            let Some(handler) = cache.handler(at) else { return Cow::Borrowed("NULL::text") };
+            let row = match &handler.of {
+                Some((schema, table)) => format!("_postgrest_t::{}", qualified(schema, table)),
+                None => "_postgrest_t".to_owned(),
+            };
+            return Cow::Owned(format!("{}({row})", qualified(&handler.function.0, &handler.function.1)));
+        }
+    })
 }
 
 /// An upsert counts the rows it inserts as PostgREST does, in `pgrst.inserted` : one up for each row it is asked to write
@@ -285,10 +320,51 @@ const COUNTED_DOWN: &str = " WHERE pg_catalog.set_config('pgrst.inserted', (coal
 
 /// The end of every statement : the row of [`answer`], with [`answer::LOCATION`] when it is asked for.
 fn finish(sql: &mut String, total: &str, body: &str, inserted: &str, source: &str, location: Option<&str>) {
+    finish_of(sql, total, ROWS_OF_THE_PAGE, body, inserted, source, location);
+}
+
+/// The rows of the page, as SQL.
+const ROWS_OF_THE_PAGE: &str = "pg_catalog.count(_postgrest_t)";
+
+/// The total of the rows of a request, as SQL, and the part of its statement which counts them. (A part of its own : beside the
+/// rows of the answer, a key of theirs which is named like the table would stand for the table.) `page` : what the rows of
+/// the page are said to be, which are all of them where nothing is left out. `most` : the estimate of a read counts no
+/// further than one row more than a page may have : then there are more, and the planner says how many. (The one of a call
+/// counts them all : a function has no plan.)
+fn total_of<'a>(
+    planner: &mut Planner<'a>,
+    root: &Node<'a>,
+    shape: Shape,
+    page: &str,
+    most: Option<u64>,
+) -> (String, String) {
+    if !is_counted(shape.count) {
+        return (String::new(), "null::bigint".to_owned());
+    }
+    if shape.max_rows.is_none() && !root.has_a_range() {
+        return (String::new(), page.to_owned());
+    }
+    let most = most.filter(|_| shape.count == Some(Count::Estimated));
+    let most = most.map(|most| format!(" LIMIT {}", most.saturating_add(1))).unwrap_or_default();
+    let counted = planner.count(root);
+    let part = format!(", pgrst_source_count AS ( {counted}{most} )");
+    (part, "(SELECT pg_catalog.count(*) FROM pgrst_source_count)".to_owned())
+}
+
+/// [`finish`] with what the rows of the page are said to be (`page`).
+fn finish_of(
+    sql: &mut String,
+    total: &str,
+    page: &str,
+    body: &str,
+    inserted: &str,
+    source: &str,
+    location: Option<&str>,
+) {
     let location = location.map(|location| format!(", {location} AS location")).unwrap_or_default();
     let _ = write!(
         sql,
-        " SELECT {total} AS total_result_set, pg_catalog.count(_postgrest_t) AS page_total, {body} AS body, \
+        " SELECT {total} AS total_result_set, {page} AS page_total, {body} AS body, \
          nullif(current_setting('response.headers', true), '') AS response_headers, \
          nullif(current_setting('response.status', true), '') AS response_status, {inserted} AS inserted{location} \
          FROM ( {source} ) _postgrest_t"
@@ -336,26 +412,19 @@ pub fn read(
     query: &Query,
     shape: Shape,
 ) -> Result<Statement, ApiError> {
-    let mut planner = Planner::new(cache, schema, query, shape.aggregates)?;
-    let root = planner.root(table, Source::of_table(table), &query.select, false)?;
-    let source = planner.render(&root, shape.max_rows);
-    let total = if is_counted(shape.count) {
-        // An estimate counts one row more than a page may have : then there are more, and the planner says how many.
-        let most = shape.max_rows.filter(|_| shape.count == Some(Count::Estimated));
-        let most = most.map(|most| format!(" LIMIT {}", most.saturating_add(1))).unwrap_or_default();
-        let counted = planner.count(&root);
-        format!("(SELECT pg_catalog.count(*) FROM ( {counted}{most} ) _postgrest_count)")
-    } else {
-        "null::bigint".to_owned()
-    };
-    let mut sql = format!("WITH pgrst_source AS ( {source} )");
-    finish(&mut sql, &total, body_sql(shape.media), "null::bigint", "SELECT * FROM pgrst_source", None);
+    let purpose = Purpose { writes: false, aggregates: shape.aggregates, most: shape.max_rows };
+    let mut planner = Planner::new(cache, schema, query, purpose)?;
+    let root = planner.root(table, Source::of_table(cache, table), &query.select, false)?;
+    let source = planner.render(&root);
+    let (counted, total) = total_of(&mut planner, &root, shape, ROWS_OF_THE_PAGE, shape.max_rows);
+    let mut sql = format!("WITH pgrst_source AS ( {source} ){counted}");
+    finish(&mut sql, &total, &body_sql(cache, shape.media), "null::bigint", "SELECT * FROM pgrst_source", None);
     let mut statement = planner.statement;
     statement.sql = sql;
     if matches!(shape.count, Some(Count::Planned | Count::Estimated)) {
         // (With values of its own : the ones of the select are none of it.)
-        let mut planner = Planner::new(cache, schema, query, shape.aggregates)?;
-        let root = planner.root(table, Source::of_table(table), &query.select, false)?;
+        let mut planner = Planner::new(cache, schema, query, purpose)?;
+        let root = planner.root(table, Source::of_table(cache, table), &query.select, false)?;
         let counted = planner.count(&root);
         let plan = Statement { sql: format!("EXPLAIN (FORMAT JSON) {counted}"), ..planner.statement };
         statement.count_plan = Some(Box::new(plan));
@@ -381,10 +450,8 @@ pub enum Write {
 pub struct WriteAsked<'a> {
     /// What it is.
     pub kind: Write,
-    /// The body (a JSON object or list), for an insert, an update or a put.
-    pub body: Option<&'a serde_json::Value>,
-    /// The text of the body as it came.
-    pub body_text: &'a str,
+    /// What it is given, for an insert, an update or a put.
+    pub payload: Option<&'a Payload>,
     /// `Prefer`.
     pub prefer: &'a Prefer,
     /// The kind of body of the answer.
@@ -393,50 +460,10 @@ pub struct WriteAsked<'a> {
     pub aggregates: bool,
 }
 
-/// The columns a write sets : `columns=`, else the keys of the body (a list's objects must all have the same keys).
-///
-/// # Errors
-///
-/// `PGRST102` for a body which is no object nor list of objects, `PGRST204` for a column the table does not have.
-pub fn written_columns(table: &Table, query: &Query, body: &serde_json::Value) -> Result<Vec<String>, ApiError> {
-    let columns: Vec<String> = match (&query.columns, body) {
-        (Some(columns), _) => columns.clone(),
-        (None, serde_json::Value::Object(object)) => object.keys().cloned().collect(),
-        (None, serde_json::Value::Array(items)) => {
-            let mut keys: Option<Vec<String>> = None;
-            for item in items {
-                let serde_json::Value::Object(object) = item else {
-                    return Err(ApiError::invalid_body("All object keys must match"));
-                };
-                let mut found: Vec<String> = object.keys().cloned().collect();
-                found.sort();
-                match &keys {
-                    None => keys = Some(found),
-                    Some(first) if *first != found => return Err(ApiError::invalid_body("All object keys must match")),
-                    Some(_) => {}
-                }
-            }
-            // The order of the first object.
-            items
-                .first()
-                .and_then(serde_json::Value::as_object)
-                .map(|object| object.keys().cloned().collect())
-                .unwrap_or_default()
-        }
-        (None, _) => return Err(ApiError::invalid_body("Empty or invalid json")),
-    };
-    for column in &columns {
-        if table.column(column).is_none() {
-            return Err(ApiError::unknown_column(column, &table.name));
-        }
-    }
-    Ok(columns)
-}
-
 /// The default of a column, as SQL : what `Prefer: missing=default` gives a key a row leaves out.
 fn default_sql(table: &Table, column: &Column) -> Option<String> {
     match column.generated {
-        Generated::No => column.default.clone(),
+        Generated::No => column.default.clone().or_else(|| column.type_default.clone()),
         Generated::IdentityByDefault => Some(format!(
             "nextval(pg_get_serial_sequence({}, {}))",
             literal(&qualified(&table.schema, &table.name)),
@@ -446,42 +473,139 @@ fn default_sql(table: &Table, column: &Column) -> Option<String> {
     }
 }
 
-/// A `PUT` writes the one row its URL names : its filters are its primary key, with the values of its body.
-fn check_put(table: &Table, query: &Query, body: &serde_json::Value) -> Result<(), ApiError> {
-    let level = query.level(&[]).cloned().unwrap_or_default();
-    if level.limit.is_some() || level.offset.is_some() {
-        return Err(ApiError::put_range());
+/// What the rows of a JSON body are read with : a column, or an argument of a function.
+struct Taken {
+    name: String,
+    /// The type it is read as.
+    kind: String,
+    /// The function which makes its value of that.
+    made_by: Option<String>,
+    /// What it is when a row leaves it out.
+    default: Option<String>,
+}
+
+/// The columns a write sets, or `PGRST204` for one the table does not have.
+fn taken_columns(cache: &SchemaCache, table: &Table, payload: &Payload) -> Result<Vec<Taken>, ApiError> {
+    payload
+        .names
+        .iter()
+        .map(|name| {
+            let column = table.column(name).ok_or_else(|| ApiError::unknown_column(name, &table.name))?;
+            let made_by = cache.representation(column).and_then(|known| known.from_json.clone());
+            let kind = if made_by.is_some() { "json".to_owned() } else { column.data_type.clone() };
+            Ok(Taken { name: name.clone(), kind, made_by, default: default_sql(table, column) })
+        })
+        .collect()
+}
+
+/// `FROM (…) pgrst_payload, LATERAL (…) pgrst_body` : the rows of a JSON body. `one` : the first one only ; `with_defaults` : a name
+/// a row leaves out has its default, worked out for each row.
+fn rows_of(statement: &mut Statement, text: &str, taken: &[Taken], one: bool, with_defaults: bool) -> String {
+    let is_object = text.trim_start_matches([' ', '\t', '\n', '\r']).starts_with('{');
+    let kind = if with_defaults { "jsonb" } else { "json" };
+    let place = statement.value(text);
+    let mut sql = format!("FROM (SELECT {place}::{kind} AS json_data) pgrst_payload, ");
+    let mut data = "pgrst_payload.json_data";
+    if with_defaults {
+        let defaults: Vec<String> = taken
+            .iter()
+            .filter_map(|column| Some(format!("{}, {}", literal(&column.name), column.default.as_ref()?)))
+            .collect();
+        let defaults = format!("jsonb_build_object({})", defaults.join(", "));
+        let made = if is_object {
+            format!("SELECT {defaults} || {data} AS val")
+        } else {
+            format!("SELECT jsonb_agg({defaults} || elem) AS val FROM jsonb_array_elements({data}) elem")
+        };
+        let _ = write!(sql, "LATERAL ({made}) pgrst_json_defs, ");
+        data = "pgrst_json_defs.val";
     }
-    let mut named: Vec<(&str, &str)> = Vec::new();
-    for filter in &level.filters {
-        match filter {
-            Logic::Condition(Condition {
-                negated: false,
-                field,
-                operator: Operator::Eq,
-                quantifier: None,
-                value: Value::One(value),
-            }) if field.json_path.is_empty() => named.push((&field.name, value)),
-            _ => return Err(ApiError::put_filters()),
+    let list = |parts: Vec<String>| parts.join(", ");
+    let parsed = list(
+        taken
+            .iter()
+            .map(|column| {
+                let name = quote(&column.name);
+                column.made_by.as_ref().map_or_else(|| name.clone(), |function| format!("{function}({name}) AS {name}"))
+            })
+            .collect(),
+    );
+    let source = match (taken.is_empty(), is_object) {
+        (true, true) => "(VALUES (1)) _".to_owned(),
+        (true, false) => format!("{kind}_array_elements({data}) _"),
+        (false, _) => {
+            let typed = list(taken.iter().map(|column| format!("{} {}", quote(&column.name), column.kind)).collect());
+            let set = if is_object { "" } else { "set" };
+            format!("{kind}_to_record{set}({data}) AS _({typed}){}", if one { " LIMIT 1" } else { "" })
+        }
+    };
+    let _ = write!(sql, "LATERAL (SELECT {parsed} FROM {source}) pgrst_body");
+    sql
+}
+
+/// A `PUT` writes the one row its URL names : each of its filters says the value of a column of its primary key.
+fn check_put(table: &Table, query: &Query) -> Result<(), ApiError> {
+    let names_a_value = |condition: &Condition| {
+        !condition.negated && condition.operator == Operator::Eq && condition.quantifier.is_none()
+    };
+    let is_named = |key: &String| {
+        query.filters.iter().any(|(path, condition)| {
+            path.is_empty() && condition.field.json_path.is_empty() && condition.field.name == *key
+        })
+    };
+    let only_the_key = query.filters.iter().all(|(path, condition)| {
+        path.is_empty()
+            && names_a_value(condition)
+            && condition.field.json_path.is_empty()
+            && table.primary_key.contains(&condition.field.name)
+    });
+    let names_the_key = !table.primary_key.is_empty() && only_the_key && table.primary_key.iter().all(is_named);
+    if names_the_key && query.logic.is_empty() { Ok(()) } else { Err(ApiError::put_filters()) }
+}
+
+/// What a write or a call gives back of its rows : the columns the `select` names, the ones its embedded tables are joined by,
+/// and the primary key of a write. (Not more : a role may be allowed to read some columns only.) `None` : all of them.
+/// `known` : what the columns of the table are known to be ; then `*` is each of them, when one is shown by a function of the
+/// project's own.
+fn returned<'a>(
+    known: Option<(&SchemaCache, &'a Table)>,
+    select: &'a [SelectItem],
+    joined_by: Option<Vec<&'a str>>,
+    primary_key: &'a [String],
+) -> Option<Vec<&'a str>> {
+    const STAR: &[SelectItem] = &[SelectItem::Star];
+    let mut names = joined_by?;
+    let shown = known.filter(|(cache, table)| {
+        table.columns.iter().any(|column| cache.representation(column).is_some_and(|own| own.to_json.is_some()))
+    });
+    for item in if select.is_empty() { STAR } else { select } {
+        match item {
+            SelectItem::Column { field, .. } | SelectItem::Aggregate { field: Some(field), .. } => {
+                names.push(&field.name);
+            }
+            SelectItem::Star => names.extend(shown?.1.columns.iter().map(|column| column.name.as_str())),
+            SelectItem::Aggregate { field: None, .. } => return None,
+            SelectItem::Embed(_) => {}
         }
     }
-    let names_the_key = !table.primary_key.is_empty()
-        && named.len() == table.primary_key.len()
-        && table.primary_key.iter().all(|key| named.iter().any(|(name, _)| name == key));
-    if !names_the_key {
-        return Err(ApiError::put_filters());
+    names.extend(primary_key.iter().map(String::as_str));
+    names.sort_unstable();
+    names.dedup();
+    Some(names)
+}
+
+/// The columns the conditions on the rows of a request name. (One which asks whether an embedded table has rows names none.)
+fn named_in<'a>(query: &'a Query, root: &Node<'_>, names: &mut Vec<&'a str>) {
+    fn of<'a>(logic: &'a Logic, root: &Node<'_>, names: &mut Vec<&'a str>) {
+        match logic {
+            Logic::Condition(condition) if root.is_of_a_child(condition) => {}
+            Logic::Condition(condition) => names.push(&condition.field.name),
+            Logic::Tree { items, .. } => items.iter().for_each(|item| of(item, root, names)),
+        }
     }
-    let row = match body {
-        serde_json::Value::Array(rows) if rows.len() == 1 => &rows[0],
-        other => other,
-    };
-    let same = named.iter().all(|(name, value)| match row.get(*name) {
-        Some(serde_json::Value::String(text)) => text == value,
-        // A number, a boolean : as JSON writes it.
-        Some(other) => *value == format!("{other}"),
-        None => false,
-    });
-    if same { Ok(()) } else { Err(ApiError::put_other_key()) }
+    let filters = query.own_filters().filter(|condition| !root.is_of_a_child(condition));
+    names.extend(filters.map(|condition| condition.field.name.as_str()));
+    query.logic.iter().filter(|(path, _)| path.is_empty()).for_each(|(_, logic)| of(logic, root, names));
 }
 
 /// The statement of a write of a table or view.
@@ -498,129 +622,106 @@ pub fn write(
     query: &Query,
     asked: &WriteAsked<'_>,
 ) -> Result<Statement, ApiError> {
-    let mut planner = Planner::new(cache, schema, query, asked.aggregates)?;
+    let mut planner =
+        Planner::new(cache, schema, query, Purpose { writes: true, aggregates: asked.aggregates, most: None })?;
     let target = qualified(&table.schema, &table.name);
-    let represented =
-        matches!(asked.prefer.return_, Some(Return::Representation)) || matches!(asked.media, Media::Object);
+    // The rows written, read as a read of the table reads them : the select, its embedded tables, the order.
+    let back = Source::named(cache, "pgrst_source", &table.name, table);
+    let root = planner.root(table, back, &query.select, false)?;
+    let represented = matches!(asked.prefer.return_, Some(Return::Representation));
     let merges = asked.kind == Write::Insert && asked.prefer.resolution == Some(Resolution::MergeDuplicates);
-    let mut returning = if represented { format!("{target}.*") } else { "1".to_owned() };
     let counts = merges || asked.kind == Write::Put;
     // `return=headers-only` : the key of the row written says where it is (`Location`).
-    let located = asked.kind == Write::Insert
-        && asked.prefer.return_ == Some(Return::HeadersOnly)
-        && !represented
-        && !table.primary_key.is_empty();
-    if located {
-        for column in &table.primary_key {
-            let _ = write!(returning, ", {target}.{}", quote(column));
-        }
-    }
+    let headers_only = asked.prefer.return_ == Some(Return::HeadersOnly);
+    let located = asked.kind == Write::Insert && headers_only && !table.primary_key.is_empty();
+    let names = returned(Some((cache, table)), &query.select, root.joined_by(), &table.primary_key);
+    let returning = match &names {
+        _ if !represented && !headers_only => "1".to_owned(),
+        None => format!("{target}.*"),
+        Some(names) => names.iter().map(|name| format!("{target}.{}", quote(name))).collect::<Vec<_>>().join(", "),
+    };
     let location = located.then(|| {
-        let key = table
-            .primary_key
-            .iter()
-            .map(|column| format!("_postgrest_t.{}::text", quote(column)))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("pg_catalog.json_agg(pg_catalog.json_build_array({key}))::text")
+        // (In the order the row has them.)
+        let mut key: Vec<&str> = table.primary_key.iter().map(String::as_str).collect();
+        match &names {
+            None => key.sort_by_key(|name| table.columns.iter().position(|column| column.name == *name)),
+            Some(_) => key.sort_unstable(),
+        }
+        let key: Vec<String> =
+            key.iter().map(|name| format!("{}, _postgrest_t.{}::text", literal(name), quote(name))).collect();
+        format!("pg_catalog.json_agg(pg_catalog.json_build_array({}))::text", key.join(", "))
     });
+    let no_payload = || ApiError::invalid_body("Empty or invalid json");
     let mutation = match asked.kind {
         Write::Insert | Write::Put => {
-            let body = asked.body.ok_or_else(|| ApiError::invalid_body("Empty or invalid json"))?;
+            let payload = asked.payload.ok_or_else(no_payload)?;
             if asked.kind == Write::Put {
-                check_put(table, query, body)?;
+                check_put(table, query)?;
             }
-            let columns = written_columns(table, query, body)?;
-            let payload = planner.statement.value(asked.body_text.to_owned());
-            let list = columns.iter().map(|column| quote(column)).collect::<Vec<_>>().join(", ");
-            let picked =
-                columns.iter().map(|column| format!("pgrst_body.{}", quote(column))).collect::<Vec<_>>().join(", ");
-            let as_list = "CASE WHEN json_typeof(pgrst_payload.json_data) = 'array' THEN pgrst_payload.json_data ELSE json_build_array(pgrst_payload.json_data) END";
-            // `missing=default` : a key a row leaves out takes the default of its column, worked out for each row.
-            let defaults: Vec<String> = if asked.prefer.missing_default {
-                columns
-                    .iter()
-                    .filter_map(|name| table.column(name))
-                    .filter_map(|column| {
-                        default_sql(table, column).map(|sql| format!("{}, {sql}", literal(&column.name)))
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let rows = if defaults.is_empty() {
-                format!("json_populate_recordset(null::{target}, {as_list}) AS _")
-            } else {
-                format!(
-                    "json_populate_recordset(null::{target}, (SELECT coalesce(json_agg(jsonb_build_object({}) || pgrst_row::jsonb), '[]') FROM json_array_elements({as_list}) AS pgrst_row)) AS _",
-                    defaults.join(", ")
-                )
-            };
-            let mut sql = if columns.is_empty() {
-                format!(
-                    "INSERT INTO {target} SELECT FROM (SELECT {payload}::json AS json_data) pgrst_payload, LATERAL (SELECT FROM {rows}) pgrst_body"
-                )
-            } else {
-                let source_columns = columns.iter().map(|column| quote(column)).collect::<Vec<_>>().join(", ");
-                format!(
-                    "INSERT INTO {target}({list}) SELECT {picked} FROM (SELECT {payload}::json AS json_data) pgrst_payload, LATERAL (SELECT {source_columns} FROM {rows}) pgrst_body"
-                )
-            };
+            let columns = taken_columns(cache, table, payload)?;
+            let with_defaults = asked.kind == Write::Insert && asked.prefer.missing_default;
+            let rows = rows_of(&mut planner.statement, &payload.text, &columns, false, with_defaults);
+            let names: Vec<String> = columns.iter().map(|column| quote(&column.name)).collect();
+            let picked: Vec<String> = names.iter().map(|name| format!("pgrst_body.{name}")).collect();
+            let list = if names.is_empty() { String::new() } else { format!("({})", names.join(", ")) };
+            let mut sql = format!("INSERT INTO {target}{list} SELECT {} {rows}", picked.join(", "));
             if counts {
                 sql.push_str(COUNTED_UP);
             }
+            if asked.kind == Write::Put {
+                // The row of the body has to be the one the URL names : another one is not written.
+                let mut body = Source::named(cache, "", "pgrst_body", table);
+                body.reference = "pgrst_body".to_owned();
+                for condition in planner.write_conditions(&body, query) {
+                    let _ = write!(sql, " AND {condition}");
+                }
+            }
             let conflict = match asked.kind {
-                Write::Put => Some(table.primary_key.clone()),
-                _ => asked
-                    .prefer
-                    .resolution
-                    .map(|_| query.on_conflict.clone().unwrap_or_else(|| table.primary_key.clone())),
+                Write::Put => Some(&table.primary_key),
+                _ => asked.prefer.resolution.map(|_| query.on_conflict.as_ref().unwrap_or(&table.primary_key)),
             };
-            if let Some(conflict) = conflict {
+            // (A table without a key has no conflicts.)
+            if let Some(conflict) = conflict.filter(|conflict| !conflict.is_empty()) {
                 let on = conflict.iter().map(|column| quote(column)).collect::<Vec<_>>().join(", ");
                 let ignores =
                     asked.kind == Write::Insert && asked.prefer.resolution == Some(Resolution::IgnoreDuplicates);
-                if ignores || columns.is_empty() {
+                if ignores || names.is_empty() {
                     let _ = write!(sql, " ON CONFLICT({on}) DO NOTHING");
                 } else {
-                    let set = columns
-                        .iter()
-                        .map(|column| format!("{} = EXCLUDED.{}", quote(column), quote(column)))
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                    let set: Vec<String> = names.iter().map(|name| format!("{name} = EXCLUDED.{name}")).collect();
                     let down = if counts { COUNTED_DOWN } else { "" };
-                    let _ = write!(sql, " ON CONFLICT({on}) DO UPDATE SET {set}{down}");
+                    let _ = write!(sql, " ON CONFLICT({on}) DO UPDATE SET {}{down}", set.join(", "));
                 }
             }
             let _ = write!(sql, " RETURNING {returning}");
             sql
         }
         Write::Update => {
-            let body = asked.body.ok_or_else(|| ApiError::invalid_body("Empty or invalid json"))?;
-            let columns = written_columns(table, query, body)?;
+            let payload = asked.payload.ok_or_else(no_payload)?;
+            let columns = taken_columns(cache, table, payload)?;
             if columns.is_empty() {
                 // Nothing to set : no row changes, as PostgREST answers it.
                 format!("SELECT {returning} FROM {target} WHERE FALSE")
             } else {
-                let conditions = planner.filters(table);
+                let conditions = planner.write_conditions(&Source::of_table(cache, table), query);
                 if conditions.is_empty() {
                     return Err(ApiError::needs_a_filter("UPDATE"));
                 }
-                let filter = format!(" WHERE {}", conditions.join(" AND "));
-                let payload = planner.statement.value(asked.body_text.to_owned());
-                let set = columns
+                let rows =
+                    rows_of(&mut planner.statement, &payload.text, &columns, false, asked.prefer.missing_default);
+                let set: Vec<String> = columns
                     .iter()
-                    .map(|column| format!("{} = pgrst_body.{}", quote(column), quote(column)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let source_columns = columns.iter().map(|column| quote(column)).collect::<Vec<_>>().join(", ");
+                    .map(|column| format!("{} = pgrst_body.{}", quote(&column.name), quote(&column.name)))
+                    .collect();
                 format!(
-                    "UPDATE {target} SET {set} FROM (SELECT {payload}::json AS json_data) pgrst_payload, LATERAL (SELECT {source_columns} FROM json_populate_record(null::{target}, pgrst_payload.json_data) AS _) pgrst_body{filter} RETURNING {returning}"
+                    "UPDATE {target} SET {} {rows} WHERE {} RETURNING {returning}",
+                    set.join(", "),
+                    conditions.join(" AND ")
                 )
             }
         }
         Write::Delete => {
-            let conditions = planner.filters(table);
+            let conditions = planner.write_conditions(&Source::of_table(cache, table), query);
             if conditions.is_empty() {
                 return Err(ApiError::needs_a_filter("DELETE"));
             }
@@ -633,11 +734,8 @@ pub fn write(
         if is_counted(asked.prefer.count) { "(SELECT pg_catalog.count(*) FROM pgrst_source)" } else { "null::bigint" };
     let mut sql = format!("WITH pgrst_source AS ( {mutation} )");
     if represented {
-        // The rows written, read as a read of the table reads them : the select, its embedded tables, the order. The
-        // filters are the ones of the write : the rows read back are all the written ones.
-        let root = planner.root(table, Source::named("pgrst_source", &table.name, table), &query.select, true)?;
-        let projection = planner.render(&root.of_every_row(), None);
-        finish(&mut sql, total, body_sql(asked.media), inserted, &projection, None);
+        let projection = planner.render(&root);
+        finish(&mut sql, total, &body_sql(cache, asked.media), inserted, &projection, None);
     } else {
         finish(&mut sql, total, "''", inserted, "SELECT * FROM pgrst_source", location.as_deref());
     }
@@ -646,8 +744,8 @@ pub fn write(
     Ok(statement)
 }
 
-/// The function a call names : the one of its name whose arguments are the ones given (by name, the ones with a
-/// default may be left out), or the one with a single unnamed `json`/`jsonb` argument. PostgREST's `findProc`.
+/// The function a call by `POST` names : the one of its name whose arguments are the ones given (the ones with a default may be
+/// left out), else the one with a single argument without a name whose type is the one of the body. PostgREST's `findProc`.
 ///
 /// # Errors
 ///
@@ -657,12 +755,12 @@ pub fn function<'a>(
     schema: &str,
     name: &str,
     given: &[String],
+    sent: &Kind,
 ) -> Result<&'a Function, ApiError> {
-    resolve(cache, schema, name, given, true)
+    resolve(cache, schema, name, given, Some(sent))
 }
 
-/// [`function`] for a call by `GET` or `HEAD` : PostgREST then tries no function of a single unnamed `json`/`jsonb`
-/// argument (such a function takes a body), and its `PGRST202` does not name one.
+/// [`function`] for a call by `GET` or `HEAD`, which has no body.
 ///
 /// # Errors
 ///
@@ -673,75 +771,126 @@ pub fn function_by_get<'a>(
     name: &str,
     given: &[String],
 ) -> Result<&'a Function, ApiError> {
-    resolve(cache, schema, name, given, false)
+    resolve(cache, schema, name, given, None)
 }
 
-/// [`function`] and [`function_by_get`] : `posted` for a call which sends its arguments in a body.
+/// Whether the arguments of a function are the ones given : every one without a default, and no other than its own.
+fn takes(function: &Function, given: &[String], sent: Option<&Kind>) -> bool {
+    if function.arguments.is_empty() {
+        return given.is_empty() && !sent.is_some_and(Kind::is_one_value);
+    }
+    given.iter().all(|asked| function.arguments.iter().any(|argument| argument.name == *asked))
+        && function.arguments.iter().all(|argument| argument.has_default || given.contains(&argument.name))
+}
+
+/// [`function`] and [`function_by_get`] : `sent` is what the body is, for a call which has one.
 fn resolve<'a>(
     cache: &'a SchemaCache,
     schema: &str,
     name: &str,
     given: &[String],
-    posted: bool,
+    sent: Option<&Kind>,
 ) -> Result<&'a Function, ApiError> {
-    let candidates: Vec<&Function> = cache.functions_named(schema, name).collect();
-    let json_argument = |function: &Function| {
-        function.arguments.len() == 1
-            && cache
-                .type_of(function.arguments[0].type_oid)
-                .is_some_and(|found| matches!(found.name.as_str(), "json" | "jsonb"))
+    let candidates = cache.callable(schema, name);
+    let takes_body = |function: &Function| {
+        let [only] = function.arguments.as_slice() else { return false };
+        let kind = cache.type_of(only.type_oid).map(|found| found.name.as_str());
+        only.name.is_empty()
+            && matches!(
+                (sent, kind),
+                (Some(Kind::Json), Some("json" | "jsonb"))
+                    | (Some(Kind::Text), Some("text"))
+                    | (Some(Kind::Xml), Some("xml"))
+                    | (Some(Kind::Bytes), Some("bytea"))
+            )
     };
-    let fits = |function: &Function| -> bool {
-        let all_given_known =
-            given.iter().all(|asked| function.arguments.iter().any(|argument| argument.name == *asked));
-        let all_required_given = function
-            .arguments
-            .iter()
-            .filter(|argument| !argument.has_default)
-            .all(|argument| given.contains(&argument.name));
-        (all_given_known && all_required_given)
-            || (posted && json_argument(function) && function.arguments[0].name.is_empty())
-    };
-    let found: Vec<&Function> = candidates.iter().copied().filter(|function| fits(function)).collect();
+    let mut found: Vec<&Function> =
+        candidates.iter().copied().filter(|function| takes(function, given, sent)).collect();
+    if found.is_empty() {
+        found = candidates.iter().copied().filter(|function| takes_body(function)).collect();
+    }
     match found.as_slice() {
         [only] => Ok(only),
-        [] => {
-            // As PostgREST says it : `public.f(a, b)`, or `public.f without parameters`.
-            let listed = if given.is_empty() { " without parameters".to_owned() } else { format!("({})", given.join(", ")) };
-            let parameters = if given.is_empty() {
-                "without parameters".to_owned()
-            } else {
-                format!("with parameter{} {}", if given.len() == 1 { "" } else { "s" }, given.join(", "))
+        [] => Err(no_function(cache, schema, name, given, sent, &candidates)),
+        several => {
+            let described = |function: &&Function| {
+                let arguments = function.arguments.iter();
+                let arguments: Vec<String> =
+                    arguments.map(|one| format!("{} => {}", one.name, cache.formatted(one.type_oid))).collect();
+                format!("{}.{}({})", function.schema, function.name, arguments.join(", "))
             };
-            let or_json = if posted { " or with a single unnamed json/jsonb parameter" } else { "" };
-            Err(ApiError::new(404, "PGRST202", format!("Could not find the function {schema}.{name}{listed} in the schema cache"))
-                .details(format!(
-                    "Searched for the function {schema}.{name} {parameters}{or_json}, but no matches were found in the schema cache."
-                )))
+            let described: Vec<String> = several.iter().map(described).collect();
+            let said = format!("Could not choose the best candidate function between: {}", described.join(", "));
+            Err(ApiError::new(300, "PGRST203", said)
+                .hint("Try renaming the parameters or the function itself in the database so function overloading can be resolved"))
         }
-        several => Err(ApiError::new(
-            300,
-            "PGRST203",
-            format!(
-                "Could not choose the best candidate function between: {}",
-                several
-                    .iter()
-                    .map(|function| format!(
-                        "{}.{}({})",
-                        function.schema,
-                        function.name,
-                        function
-                            .arguments
-                            .iter()
-                            .map(|argument| format!("{} => {}", argument.name, cache.formatted(argument.type_oid)))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        )
-        .hint("Try renaming the parameters or the function itself in the database so function overloading can be resolved")),
+    }
+}
+
+/// `PGRST202` : no function of a name takes what is given.
+fn no_function(
+    cache: &SchemaCache,
+    schema: &str,
+    name: &str,
+    given: &[String],
+    sent: Option<&Kind>,
+    candidates: &[&Function],
+) -> ApiError {
+    let mut given = given.to_vec();
+    given.sort_unstable();
+    given.dedup();
+    let one_value = match sent {
+        Some(Kind::Text) => Some("text"),
+        Some(Kind::Xml) => Some("xml"),
+        Some(Kind::Bytes) => Some("bytea"),
+        _ => None,
+    };
+    // As PostgREST says it : `public.f(a, b)`, or `public.f without parameters`.
+    let (listed, parameters) = if given.is_empty() {
+        (" without parameters".to_owned(), " without parameters".to_owned())
+    } else {
+        let plural = if given.len() > 1 { "s" } else { "" };
+        (format!("({})", given.join(", ")), format!(" with parameter{plural} {}", given.join(", ")))
+    };
+    let (listed, parameters) = match (one_value, sent) {
+        (Some(kind), _) => (String::new(), format!(" with a single unnamed {kind} parameter")),
+        (None, Some(Kind::Json)) => (listed, format!("{parameters} or with a single unnamed json/jsonb parameter")),
+        _ => (listed, parameters),
+    };
+    let refused = ApiError::new(
+        404,
+        "PGRST202",
+        format!("Could not find the function {schema}.{name}{listed} in the schema cache"),
+    )
+    .details(format!(
+        "Searched for the function {schema}.{name}{parameters}, but no matches were found in the schema cache."
+    ));
+    if one_value.is_some() {
+        return refused;
+    }
+    // A function whose name is near, or the arguments of one of this name.
+    let nearest = if candidates.is_empty() {
+        let mut names: Vec<String> = Vec::new();
+        for function in cache.functions.iter().filter(|function| function.schema == schema && function.callable) {
+            if names.last() != Some(&function.name) {
+                names.push(function.name.clone());
+            }
+        }
+        super::hints::nearest(&names, name, 0.75)
+    } else {
+        let in_brackets = |mut names: Vec<String>| {
+            names.sort_unstable();
+            format!("({})", names.join(", "))
+        };
+        let ways: Vec<String> = candidates
+            .iter()
+            .map(|function| in_brackets(function.arguments.iter().map(|one| one.name.clone()).collect()))
+            .collect();
+        super::hints::nearest(&ways, &in_brackets(given), super::hints::LEAST).map(|way| format!("{name}{way}"))
+    };
+    match nearest {
+        Some(nearest) => refused.hint(format!("Perhaps you meant to call the function {schema}.{nearest}")),
+        None => refused,
     }
 }
 
@@ -749,7 +898,8 @@ fn resolve<'a>(
 const ROW_NUMBER: &str = "pgrst_row_number";
 
 /// The statement of a call of a function (`/rpc/<name>`). `arguments_text` : the JSON object of its arguments (the body of a
-/// `POST`), or, for a function of one unnamed `json` argument, the whole body. The ones of a `GET` are the ones of its query.
+/// `POST`), or, for a function of one argument without a name, the whole body. The ones of a `GET`, which has none, and of a
+/// form are the ones of the query.
 ///
 /// # Errors
 ///
@@ -758,7 +908,7 @@ pub fn call(
     cache: &SchemaCache,
     schema: &str,
     function: &Function,
-    arguments_text: &str,
+    arguments_text: Option<&str>,
     given: &[String],
     query: &Query,
     shape: Shape,
@@ -766,16 +916,16 @@ pub fn call(
     // The rows of a composite type which is no table of an exposed schema (made below when it is needed) : they live
     // as long as the planner which reads them.
     let made: super::schema::Table;
-    let mut planner = Planner::new(cache, schema, query, shape.aggregates)?;
+    let purpose = Purpose { writes: false, aggregates: shape.aggregates, most: shape.max_rows };
+    let mut planner = Planner::new(cache, schema, query, purpose)?;
     let callee = qualified(&function.schema, &function.name);
-    let whole_body = function.arguments.len() == 1
-        && cache
-            .type_of(function.arguments[0].type_oid)
-            .is_some_and(|found| matches!(found.name.as_str(), "json" | "jsonb"))
-        && (function.arguments[0].name.is_empty() || !given.contains(&function.arguments[0].name));
-    let (args_cte, call_arguments) = if whole_body {
-        let payload = planner.statement.value(arguments_text.to_owned());
-        (String::new(), format!("{payload}::{}", cache.formatted(function.arguments[0].type_oid)))
+    let whole_body = match function.arguments.as_slice() {
+        [only] if only.name.is_empty() => Some(only.type_oid),
+        _ => None,
+    };
+    let (args_cte, call_arguments) = if let Some(type_oid) = whole_body {
+        let value = arguments_text.map(|text| planner.statement.value(text.to_owned()));
+        (String::new(), format!("{}::{}", value.as_deref().unwrap_or("NULL"), cache.argument_type(type_oid)))
     } else if !query.arguments.is_empty() {
         // A `GET` gives each argument as a text, which its type reads : a JSON one is that JSON, and the planner knows what
         // the function is asked for. The last one of a variadic function is a list of all which came under its name, of any
@@ -791,7 +941,7 @@ pub fn call(
             passed.push(format!(
                 "{variadic}{} := {place}::{}",
                 quote(&argument.name),
-                cache.formatted(argument.type_oid)
+                cache.argument_type(argument.type_oid)
             ));
         }
         (String::new(), passed.join(", "))
@@ -801,12 +951,17 @@ pub fn call(
         if passed.is_empty() {
             (String::new(), String::new())
         } else {
-            let payload = planner.statement.value(arguments_text.to_owned());
-            let definitions = passed
+            let taken: Vec<Taken> = passed
                 .iter()
-                .map(|argument| format!("{} {}", quote(&argument.name), cache.formatted(argument.type_oid)))
-                .collect::<Vec<_>>()
-                .join(", ");
+                .map(|argument| Taken {
+                    name: argument.name.clone(),
+                    kind: cache.argument_type(argument.type_oid),
+                    made_by: None,
+                    default: None,
+                })
+                .collect();
+            // (Of a list of objects, the first one gives the arguments.)
+            let rows = rows_of(&mut planner.statement, arguments_text.unwrap_or("{}"), &taken, true, false);
             let named = passed
                 .iter()
                 .map(|argument| {
@@ -819,15 +974,14 @@ pub fn call(
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            (format!("pgrst_args AS (SELECT * FROM json_to_record({payload}::json) AS _({definitions})), "), named)
+            (format!("pgrst_args AS (SELECT pgrst_body.* {rows}), "), named)
         }
     };
     let from_args = if args_cte.is_empty() { String::new() } else { "pgrst_args, ".to_owned() };
-    let alias = quote(&function.name);
     // The rows of a function come in its own order (the nearest first, the newest first), which joining their embedded
     // tables loses where PostgreSQL hashes them : they are numbered then, and ordered by that. Their range is taken
     // before they are joined where nothing else of the request leaves rows out.
-    let level = planner.root_level();
+    let level = planner.own().clone();
     let numbered = function.returns.is_set()
         && query.select.iter().any(|item| matches!(item, SelectItem::Embed(_)))
         && !has_aggregates(&query.select)
@@ -836,15 +990,60 @@ pub fn call(
         query.select.iter().any(|item| matches!(item, SelectItem::Embed(embed) if embed.join == Some(Join::Inner)));
     let counts = is_counted(shape.count);
     let ranged = numbered && !counts && level.filters.is_empty() && !inner;
+    // The table whose rows it gives. PostgREST names them by it (`record`, for columns the function names itself), or by the
+    // function when it gives values.
+    let (table, known, alias) = match &function.returns {
+        Returns::Rows { relation, type_oid, .. } => match cache.table(&relation.0, &relation.1) {
+            Some(table) => (table, true, relation.1.as_str()),
+            // A composite type which is no table of an exposed schema : its attributes are the columns.
+            None => {
+                made = cache
+                    .composite_table(*type_oid)
+                    .ok_or_else(|| ApiError::unknown_table(&relation.0, &relation.1))?;
+                (&made, false, relation.1.as_str())
+            }
+        },
+        Returns::Columns { columns, .. } => {
+            made = cache.table_of_columns(&function.schema, &function.name, columns);
+            (&made, false, "record")
+        }
+        // A value has no columns : what a request asks of one is not there, and PostgreSQL says so.
+        _ => {
+            made = cache.table_of_columns(&function.schema, &function.name, &[]);
+            (&made, false, function.name.as_str())
+        }
+    };
+    let source = Source::named(cache, "pgrst_rows", alias, table);
+    let source = if known { source } else { source.unknown() };
+    let mut root = planner.root(table, source, &query.select, numbered)?;
+    if numbered {
+        root = root.ordered_by(ROW_NUMBER);
+    }
+    if ranged {
+        root = root.of_every_row();
+    }
     let (rows_sql, scalar) = match &function.returns {
         Returns::Rows { .. } | Returns::Columns { .. } => {
-            let mut rows = format!("SELECT {alias}.* FROM {from_args}{callee}({call_arguments}) {alias}");
+            // The columns which are asked for, and the ones the rows are chosen and ordered by. (PostgREST forgets the last
+            // ones : an order by a column which is not selected fails there.)
+            let needed =
+                returned(known.then_some((cache, table)), &query.select, root.joined_by(), &[]).map(|mut names| {
+                    named_in(query, &root, &mut names);
+                    let ordered =
+                        level.order.iter().filter(|term| term.relation.is_none()).map(|term| &term.field.name);
+                    names.extend(ordered.map(String::as_str).filter(|name| table.column(name).is_some()));
+                    names.sort_unstable();
+                    names.dedup();
+                    names.iter().map(|name| format!("pgrst_call.{}", quote(name))).collect::<Vec<_>>().join(", ")
+                });
+            let needed = needed.unwrap_or_else(|| "pgrst_call.*".to_owned());
+            let mut rows = format!("SELECT {needed} FROM {from_args}{callee}({call_arguments}) pgrst_call");
             if ranged {
-                rows.push_str(&range_sql(&level, shape.max_rows));
+                rows.push_str(&range_sql(restricted(level.range, shape.max_rows)));
             }
             if numbered {
                 rows = format!(
-                    "SELECT {alias}.*, pg_catalog.row_number() OVER () AS {ROW_NUMBER} FROM ( {rows} ) {alias}"
+                    "SELECT pgrst_call.*, pg_catalog.row_number() OVER () AS {ROW_NUMBER} FROM ( {rows} ) pgrst_call"
                 );
             }
             (rows, false)
@@ -868,61 +1067,34 @@ pub fn call(
     // PostgreSQL writes a function which only reads into the statement, and stops at its range : not where the rows are
     // read twice (a count), nor for a function which may write, which it runs once.
     let mut sql = format!("WITH {args_cte}pgrst_rows AS ( {rows_sql} ), ");
-    if scalar {
-        // A set of values has a range as rows have. As one object or as CSV each is a row of one column.
-        let body = match (set, shape.media) {
-            (false, _) => "coalesce((json_agg(_postgrest_t.pgrst_scalar)->0)::text, 'null')",
-            (true, Media::Json) => "coalesce(json_agg(_postgrest_t.pgrst_scalar), '[]')::text",
-            (true, media) => body_sql(media),
-        };
-        let range = if set { range_sql(&level, shape.max_rows) } else { String::new() };
-        let _ = write!(sql, "pgrst_source AS ( SELECT pgrst_scalar FROM pgrst_rows{range} )");
-        let total = if counts { "(SELECT pg_catalog.count(*) FROM pgrst_rows)" } else { "null::bigint" };
-        finish(&mut sql, total, body, "null::bigint", "SELECT * FROM pgrst_source", None);
-    } else {
-        let table = match &function.returns {
-            Returns::Rows { relation, type_oid, .. } => match cache.table(&relation.0, &relation.1) {
-                Some(table) => table,
-                // A composite type which is no table of an exposed schema : its attributes are the columns.
-                None => {
-                    made = cache
-                        .composite_table(*type_oid)
-                        .ok_or_else(|| ApiError::unknown_table(&relation.0, &relation.1))?;
-                    &made
-                }
-            },
-            Returns::Columns { columns, .. } => {
-                made = cache.table_of_columns(&function.schema, &function.name, columns);
-                &made
-            }
-            _ => return Err(ApiError::not_implemented("function result")),
-        };
-        // PostgreSQL names it when a request asks for a column there is not, as under PostgREST.
-        let name = if matches!(function.returns, Returns::Columns { .. }) { "pgrst_call" } else { &function.name };
-        let mut root = planner.root(table, Source::named("pgrst_rows", name, table), &query.select, numbered)?;
-        if numbered {
-            root = root.ordered_by(ROW_NUMBER);
+    let source = planner.render(&root);
+    // A function which gives one row or one value gives one, whatever the range leaves of it.
+    let page = if set { ROWS_OF_THE_PAGE } else { "1::bigint" };
+    let (counted, total) = total_of(&mut planner, &root, shape, page, None);
+    let _ = write!(sql, "pgrst_source AS ( {source} ){counted}");
+    let body: Cow<'_, str> = match (scalar, set, shape.media) {
+        // One row of a function which gives one is an object, not a list of it.
+        (false, false, Media::Json) => body_sql(cache, Media::Object),
+        (false, false, Media::JsonWithoutNulls) => body_sql(cache, Media::ObjectWithoutNulls),
+        (true, false, Media::JsonWithoutNulls | Media::ObjectWithoutNulls) => {
+            "coalesce(json_strip_nulls(json_agg(_postgrest_t.pgrst_scalar)->0)::text, 'null')".into()
         }
-        if ranged {
-            root = root.of_every_row();
+        (true, false, Media::Json | Media::Object) => {
+            "coalesce((json_agg(_postgrest_t.pgrst_scalar)->0)::text, 'null')".into()
         }
-        let source = planner.render(&root, if ranged { None } else { shape.max_rows });
-        let total = if counts {
-            let counted = planner.count(&root);
-            format!("(SELECT pg_catalog.count(*) FROM ( {counted} ) _postgrest_count)")
-        } else {
-            "null::bigint".to_owned()
-        };
-        let _ = write!(sql, "pgrst_source AS ( {source} )");
-        let media = if set {
-            shape.media
-        } else if shape.media == Media::Json {
-            Media::Object
-        } else {
-            shape.media
-        };
-        finish(&mut sql, &total, body_sql(media), "null::bigint", "SELECT * FROM pgrst_source", None);
-    }
+        (true, true, Media::Json) => "coalesce(json_agg(_postgrest_t.pgrst_scalar), '[]')::text".into(),
+        (true, true, Media::JsonWithoutNulls) => {
+            "coalesce(json_strip_nulls(json_agg(_postgrest_t.pgrst_scalar)), '[]')::text".into()
+        }
+        // A value of a type of the project's own : its text, or its bytes.
+        (true, false, Media::Custom(at)) => {
+            let named = cache.handler(at).map(|handler| qualified(&handler.function.0, &handler.function.1));
+            let becomes = named.map(|named| format!("::{named}")).unwrap_or_default();
+            format!("(array_agg(_postgrest_t.pgrst_scalar{becomes}))[1]").into()
+        }
+        (_, _, media) => body_sql(cache, media),
+    };
+    finish_of(&mut sql, &total, page, &body, "null::bigint", "SELECT * FROM pgrst_source", None);
     let mut statement = planner.statement;
     statement.sql = sql;
     Ok(statement)
@@ -943,32 +1115,30 @@ mod tests {
         // `supabase.schema('pgmq_public').rpc('read', …)` : rows of `pgmq.message_record`, a schema not exposed.
         let cache = crate::rest::schema::tests::queues_catalog();
         let given = ["queue_name".to_owned(), "sleep_seconds".to_owned(), "n".to_owned()];
-        let read = function(&cache, "pgmq_public", "read", &given).expect("found");
+        let read = function(&cache, "pgmq_public", "read", &given, &Kind::Json).expect("found");
         let statement = call(
             &cache,
             "pgmq_public",
             read,
-            r#"{"queue_name":"jobs","sleep_seconds":30,"n":1}"#,
+            Some(r#"{"queue_name":"jobs","sleep_seconds":30,"n":1}"#),
             &given,
             &crate::rest::parse::query("select=msg_id,message").expect("read"),
             Shape { media: Media::Json, count: None, max_rows: None, aggregates: false },
         )
         .expect("built");
         assert!(statement.sql.contains("\"pgmq_public\".\"read\"("), "{}", statement.sql);
-        assert!(
-            statement.sql.contains("SELECT \"read\".\"msg_id\", \"read\".\"message\" FROM pgrst_rows AS \"read\""),
-            "the columns asked of the rows : {}",
-            statement.sql
-        );
+        let rows = "SELECT \"message_record\".\"msg_id\", \"message_record\".\"message\" FROM pgrst_rows AS \"message_record\"";
+        assert!(statement.sql.contains(rows), "the columns asked of the rows : {}", statement.sql);
+        assert!(statement.sql.contains("SELECT pgrst_call.\"message\", pgrst_call.\"msg_id\" FROM pgrst_args, "));
         // Without the type's attributes (a type the catalog did not describe) : PostgREST's PGRST205, as before.
         let mut unknown = cache.clone();
         unknown.types.remove(&9001);
-        let read = function(&unknown, "pgmq_public", "read", &given).expect("found");
+        let read = function(&unknown, "pgmq_public", "read", &given, &Kind::Json).expect("found");
         let refused = call(
             &unknown,
             "pgmq_public",
             read,
-            "{}",
+            Some("{}"),
             &given,
             &crate::rest::parse::query("").expect("read"),
             Shape { media: Media::Json, count: None, max_rows: None, aggregates: false },

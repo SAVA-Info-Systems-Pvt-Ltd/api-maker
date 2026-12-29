@@ -1,6 +1,5 @@
 //! A project whose `auth` is older than the programs of the OAuth 2.1 server : its sessions have no `oauth_client_id` and no
-//! `scopes`. The test needs a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`), beside which it makes one of its own :
-//! else it does nothing.
+//! `scopes`. The test needs a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`), beside which it makes one of its own.
 
 use bytes::Bytes;
 use serde_json::{Value, json};
@@ -36,7 +35,7 @@ async fn ask(context: &Context, method: &str, address: &str, key: &str, token: &
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn users_of_a_database_which_knows_no_programs_sign_in_and_stay_signed_in() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let (_folder, newer) = project(&url);
     let name = format!("older_auth_{}", uuid::Uuid::new_v4().simple());
     // (A database is made and removed outside a transaction.)

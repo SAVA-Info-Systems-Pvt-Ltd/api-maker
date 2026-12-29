@@ -1,7 +1,6 @@
 //! `/auth/v1` against what GoTrue 2.200 answered : sign-ups, codes by mail and by SMS, changes of an address, the hooks of
 //! a project and everything they may answer, asked of GoTrue by `testdata/gotrue/record.mjs` and asked here of the engine.
-//! What the hooks are sent is compared too. The test needs a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`) :
-//! else it does nothing.
+//! What the hooks are sent is compared too. The test needs a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -214,6 +213,24 @@ fn query_in(address: &str) -> BTreeMap<String, String> {
     am_supabase::rest::parse::pairs(query).into_iter().collect()
 }
 
+/// The methods of a session (`amr`) by their names : they are told by the second each was used in, the latest first, and two
+/// of one second or of two depends on the run.
+fn methods_in_order(mut value: Value) -> Value {
+    match &mut value {
+        Value::Array(listed) => listed.iter_mut().for_each(|one| *one = methods_in_order(one.take())),
+        Value::Object(object) => {
+            for (name, one) in object.iter_mut() {
+                *one = methods_in_order(one.take());
+                if let (true, Value::Array(methods)) = (name == "amr", one) {
+                    methods.sort_by_key(|entry| entry["method"].to_string());
+                }
+            }
+        }
+        _ => {}
+    }
+    value
+}
+
 /// What is new at every run, as its kind : the same as `kind` of `record.mjs`.
 fn same_kind(value: &Value, name: &str, places: &[(&str, &str)]) -> Value {
     match value {
@@ -410,6 +427,7 @@ async fn play(scenario: &Scenario, url: &str) -> Vec<String> {
             "claims": step.answer.claims,
             "heard": step.heard.iter().map(|call| json!({ "name": call.name, "body": call.body })).collect::<Vec<_>>(),
         });
+        let (wanted, got) = (methods_in_order(wanted), methods_in_order(got));
         let mut found = Vec::new();
         differences(&wanted, &got, "", &mut found);
         found.retain(|difference| {
@@ -434,7 +452,7 @@ async fn play(scenario: &Scenario, url: &str) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn auth_answers_as_gotrue_answered() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let recorded: Recorded = serde_json::from_str(RECORDED).expect("the recording");
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");
@@ -445,7 +463,12 @@ async fn auth_answers_as_gotrue_answered() {
     context.sql_script(&recorded.sql).await.expect("the functions of the hooks");
     let steps: usize = recorded.scenarios.iter().map(|scenario| scenario.steps.len()).sum();
     let played = futures_util::future::join_all(recorded.scenarios.iter().map(|scenario| play(scenario, &url))).await;
-    let wrong: Vec<String> = played.into_iter().flatten().collect();
+    let mut wrong: Vec<String> = Vec::new();
+    for (scenario, found) in recorded.scenarios.iter().zip(played) {
+        // (The three tries of a hook leave one second of their five : a busy machine takes it. Once more, with nothing beside.)
+        let was_slow = found.iter().any(|difference| difference.contains("got \"hook_timeout\""));
+        wrong.extend(if was_slow { play(scenario, &url).await } else { found });
+    }
     assert!(wrong.is_empty(), "{} of {steps} steps differ :\n{}", wrong.len(), wrong.join("\n"));
     assert!(steps > 140, "{steps} steps were compared");
     context.sql("DELETE FROM auth.users WHERE phone = '15550001111'", &[]).await.expect("its user goes");

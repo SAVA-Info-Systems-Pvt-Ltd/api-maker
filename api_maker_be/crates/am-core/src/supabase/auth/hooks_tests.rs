@@ -12,6 +12,25 @@ fn project(text: &str) -> Project {
 }
 
 #[test]
+fn the_claims_supabase_refuses_are_named() {
+    let whole = json!({
+        "aud": "authenticated", "exp": 10, "iat": 1, "sub": "u", "email": "", "phone": "", "role": "authenticated", "aal": "aal1",
+        "session_id": "s", "is_anonymous": false, "amr": [], "user_metadata": {}, "mine": 5
+    });
+    let mut claims = whole.as_object().cloned().unwrap();
+    assert!(wrong_claims(&claims).is_empty());
+    claims.insert("aud".to_owned(), json!(["a", "b"]));
+    assert!(wrong_claims(&claims).is_empty(), "a list of audiences");
+    claims.remove("sub");
+    claims.insert("aal".to_owned(), json!(2));
+    claims.insert("exp".to_owned(), json!(1.5));
+    let wrong = wrong_claims(&claims);
+    assert_eq!(wrong[0], "(root): sub is required");
+    assert!(wrong.contains(&"aal: Invalid type. Expected: string, given: integer".to_owned()), "{wrong:?}");
+    assert!(wrong.contains(&"exp: Invalid type. Expected: integer, given: number".to_owned()), "{wrong:?}");
+}
+
+#[test]
 fn hooks_are_read_from_the_settings() {
     let hooks = Hooks::of(&project(
         r#"

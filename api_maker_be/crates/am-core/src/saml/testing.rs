@@ -206,3 +206,32 @@ impl TestProvider {
         if said.sign_response { self.signed(&response, &id, &[]) } else { response }
     }
 }
+
+/// A key of a service provider : itself (PKCS#8), and its public half (PKCS#1).
+pub(crate) fn service_key() -> (Vec<u8>, Vec<u8>) {
+    use ring::signature::KeyPair as _;
+    let pem = include_str!("../supabase/testdata/service_key.pem");
+    let text: String = pem.lines().filter(|line| !line.starts_with("-----")).collect();
+    let der = STANDARD.decode(text).expect("Base64");
+    let pair = ring::signature::RsaKeyPair::from_pkcs8(&der).expect("a key");
+    (der, pair.public_key().as_ref().to_vec())
+}
+
+/// An assertion only the owner of a key can read : AES of 128 bits in GCM, its key wrapped with RSA-OAEP.
+pub(crate) fn encrypted(assertion: &str, public: &[u8]) -> String {
+    use ring::aead::{AES_128_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+    let (key, nonce) = ([5_u8; 16], [6_u8; 12]);
+    let sealing = LessSafeKey::new(UnboundKey::new(&AES_128_GCM, &key).expect("a key"));
+    let mut body = assertion.as_bytes().to_vec();
+    sealing.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut body).expect("sealed");
+    let body = STANDARD.encode([&nonce[..], &body[..]].concat());
+    let wrapped = STANDARD.encode(am_crypto::saml_key::wrap(public, &key).expect("wrapped"));
+    let xenc = "http://www.w3.org/2001/04/xmlenc#";
+    format!(
+        "<saml:EncryptedAssertion><xenc:EncryptedData xmlns:xenc=\"{xenc}\"><xenc:EncryptionMethod \
+         Algorithm=\"http://www.w3.org/2009/xmlenc11#aes128-gcm\"/><ds:KeyInfo xmlns:ds=\"{DSIG}\"><xenc:EncryptedKey>\
+         <xenc:EncryptionMethod Algorithm=\"{xenc}rsa-oaep-mgf1p\"/><xenc:CipherData><xenc:CipherValue>{wrapped}</xenc:CipherValue>\
+         </xenc:CipherData></xenc:EncryptedKey></ds:KeyInfo><xenc:CipherData><xenc:CipherValue>{body}</xenc:CipherValue>\
+         </xenc:CipherData></xenc:EncryptedData></saml:EncryptedAssertion>"
+    )
+}

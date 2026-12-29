@@ -20,12 +20,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::engine::postgres::{Dedicated, Failed, Rows};
 
 use super::super::Context;
+use super::kept::Payload;
 
 /// How often the slots are read.
 const POLL: Duration = Duration::from_millis(100);
@@ -541,12 +543,17 @@ fn deliver_messages(context: &Context, rows: &Rows) {
         let Some(Some(data)) = row.first() else { continue };
         if let Some(message) = message_of(data) {
             context.realtime.deliver_database_broadcast(&message);
+            let (bytes, payload) = match message.payload {
+                Payload::Json(json) => (false, json),
+                Payload::Bytes(bytes) => (true, base64::engine::general_purpose::STANDARD.encode(bytes)),
+            };
             context.realtime.publish(super::cluster::Remote::Database {
                 id: message.id,
                 topic: message.topic,
                 event: message.event,
                 private: message.private,
-                payload: message.payload,
+                payload,
+                bytes,
             });
         }
     }
@@ -560,10 +567,11 @@ pub(super) struct Message {
     pub event: String,
     pub private: bool,
     /// The payload, as PostgreSQL wrote it.
-    pub payload: String,
+    pub payload: Payload,
 }
 
-/// The broadcast a change of `wal2json` (format 2) is, when it is an insert of a broadcast in `realtime.messages`.
+/// The broadcast a change of `wal2json` (format 2) is, when it is an insert of a broadcast in `realtime.messages` which was not
+/// sent already. One without any payload is none.
 pub(super) fn message_of(data: &str) -> Option<Message> {
     let change: Value = serde_json::from_str(data).ok()?;
     if change.get("schema").and_then(Value::as_str) != Some("realtime")
@@ -585,12 +593,16 @@ pub(super) fn message_of(data: &str) -> Option<Message> {
     {
         return None;
     }
+    let payload = match text("binary_payload") {
+        Some(bytes) => Payload::Bytes(hex::decode(bytes.strip_prefix("\\x").unwrap_or(&bytes)).ok()?),
+        None => Payload::Json(text("payload")?),
+    };
     Some(Message {
         id: text("id")?,
         topic: text("topic")?,
         event: text("event").unwrap_or_default(),
         private: value("private").and_then(Value::as_bool).unwrap_or(true),
-        payload: text("payload").unwrap_or_else(|| "{}".to_owned()),
+        payload,
     })
 }
 
@@ -640,7 +652,11 @@ mod tests {
         assert_eq!(message.event, "ev");
         assert!(!message.private);
         assert_eq!(message.id, "a86fc587-530b-4181-b82b-fa72c25103f4");
-        assert_eq!(message.payload, r#"{"n": 1, "id": "a86fc587-530b-4181-b82b-fa72c25103f4", "text": "hi"}"#);
+        let json = r#"{"n": 1, "id": "a86fc587-530b-4181-b82b-fa72c25103f4", "text": "hi"}"#;
+        assert_eq!(message.payload, Payload::Json(json.to_owned()));
+        // `realtime.send_binary` writes bytes, and no JSON.
+        let bytes = data.replace(r#""type":"bytea","value":null"#, r#""type":"bytea","value":"0001feff""#);
+        assert_eq!(message_of(&bytes).unwrap().payload, Payload::Bytes(vec![0, 1, 254, 255]));
         // Not a broadcast : another table, a skipped one, presence.
         assert!(message_of(&data.replace("messages_2026_12_14", "subscription")).is_none());
         assert!(
@@ -685,7 +701,7 @@ mod tests {
     /// again at once.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_read_does_only_the_work_its_changes_are_needed_for() {
-        let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+        let Some(url) = crate::supabase::test_services::supabase_database() else { return };
         let _slots = super::super::SLOTS.lock().await;
         let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
         let (published, hooked) = (format!("am_read_{tag}"), format!("am_read_hooked_{tag}"));
@@ -737,6 +753,7 @@ mod tests {
                     Some("[]".to_owned()),
                     Some(r#"{"role":"anon"}"#.to_owned()),
                     Some("*".to_owned()),
+                    None,
                 ],
             )
             .await

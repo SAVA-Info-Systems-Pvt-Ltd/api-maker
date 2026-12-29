@@ -7,14 +7,15 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::storage::{Result, Served, StorageError, read_bytes, read_part};
+use super::storage_checks::robots;
 use super::{Asked, Context, Reply};
 
 /// How HTTP writes a time.
-const HTTP_TIME: &str = "%a, %d %b %Y %H:%M:%S GMT";
+pub(super) const HTTP_TIME: &str = "%a, %d %b %Y %H:%M:%S GMT";
 
 /// What of a file is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Given {
+pub(super) enum Given {
     /// All of it.
     Whole,
     /// Its bytes from the first of the two to the second one.
@@ -25,15 +26,8 @@ enum Given {
 
 /// The type a file is given with. A page is given as a text, as Storage does : shown at the address of the API, its scripts
 /// would run as the API's own.
-fn type_of(kind: &str) -> String {
-    let media = kind.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
-    if kind.to_ascii_lowercase().contains("text/html") {
-        "text/plain; charset=UTF-8".to_owned()
-    } else if matches!(media.as_str(), "text/plain" | "text/xml") && !kind.contains("charset") {
-        format!("{kind}; charset=UTF-8")
-    } else {
-        kind.to_owned()
-    }
+pub(super) fn type_of(kind: &str) -> &str {
+    if kind.to_ascii_lowercase().contains("text/html") { "text/plain" } else { kind }
 }
 
 /// The values of a list of a header : a comma between quotes is part of a value.
@@ -49,7 +43,7 @@ fn listed(list: &str) -> impl Iterator<Item = &str> {
 
 /// Whether the `ETag` of a file is among the ones of a condition. `strong` : a weak one (`W/"…"`) is the same as none (RFC
 /// 9110, 8.8.3.2).
-fn is_among(condition: &str, etag: &str, strong: bool) -> bool {
+pub(super) fn is_among(condition: &str, etag: &str, strong: bool) -> bool {
     let bare = |tag: &str| {
         let tag = tag.trim();
         let tag = tag.strip_prefix("W/").unwrap_or(tag);
@@ -64,7 +58,7 @@ fn is_among(condition: &str, etag: &str, strong: bool) -> bool {
 }
 
 /// A time of a header, in seconds ; none for what is no time of HTTP.
-fn http_time(text: &str) -> Option<i64> {
+pub(super) fn http_time(text: &str) -> Option<i64> {
     let time = httpdate::parse_http_date(text.trim()).ok()?;
     i64::try_from(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).ok()
 }
@@ -89,7 +83,7 @@ fn range_of(range: &str, size: u64) -> Option<(u64, u64)> {
 }
 
 /// What of a file a request is given, by its conditions and its range, in the order HTTP reads them (RFC 9110, 13.2.2).
-fn given(asked: &Asked, etag: &str, modified: Option<i64>, size: u64) -> Result<Given> {
+pub(super) fn given(asked: &Asked, etag: &str, modified: Option<i64>, size: u64) -> Result<Given> {
     let since = |name: &str| modified.zip(asked.header(name).and_then(http_time));
     let holds = match asked.header("if-match") {
         Some(wanted) => wanted.trim() == "*" || is_among(wanted, etag, true),
@@ -119,13 +113,26 @@ fn given(asked: &Asked, etag: &str, modified: Option<i64>, size: u64) -> Result<
 }
 
 /// `Cache-Control` with one more directive, unless it says that one already.
-fn with_directive(cache: &str, directive: &str) -> String {
+pub(super) fn with_directive(cache: &str, directive: &str) -> String {
+    if has_directive(cache, directive) { cache.to_owned() } else { format!("{cache}, {directive}") }
+}
+
+/// Whether `Cache-Control` says a directive, whatever its value is.
+fn has_directive(cache: &str, directive: &str) -> bool {
     let name = |directive: &str| directive.split('=').next().unwrap_or_default().trim().to_ascii_lowercase();
-    if listed(cache).any(|one| name(one) == name(directive)) {
-        cache.to_owned()
-    } else {
-        format!("{cache}, {directive}")
-    }
+    listed(cache).any(|one| name(one) == name(directive))
+}
+
+/// `Cache-Control` of what a signed link gives : `Expires` says how long it is kept, and nothing else but that nobody may change it on
+/// its way.
+pub(super) fn cache_of_a_link(cache: &str) -> Option<&'static str> {
+    has_directive(cache, "no-transform").then_some("no-transform")
+}
+
+/// `Expires` of what a signed link gives : when its token ends.
+pub(super) fn expires_of(claims: &serde_json::Map<String, Value>) -> String {
+    let ends = claims.get("exp").and_then(Value::as_i64).and_then(|ends| DateTime::from_timestamp(ends, 0));
+    ends.map(|time| time.format(HTTP_TIME).to_string()).unwrap_or_default()
 }
 
 /// The answer to a request for a file : its bytes, or the part which was asked for, with Storage's headers. `extra` : the headers of
@@ -155,11 +162,15 @@ pub(super) async fn serve_file(
     // (`HEAD` is about the whole file : no condition and no range is read.)
     let given = if head { Given::Whole } else { given(asked, etag, modified.map(|time| time.timestamp()), size)? };
     let mut headers = vec![
-        ("content-type".to_owned(), type_of(text("mimetype").unwrap_or("application/octet-stream"))),
+        ("content-type".to_owned(), type_of(text("mimetype").unwrap_or("application/octet-stream")).to_owned()),
         ("accept-ranges".to_owned(), "bytes".to_owned()),
         ("etag".to_owned(), etag.to_owned()),
-        ("x-robots-tag".to_owned(), "none".to_owned()),
+        ("x-robots-tag".to_owned(), text("xRobotsTag").filter(|tag| robots(tag).is_ok()).unwrap_or("none").to_owned()),
     ];
+    // The bytes are kept as they came : packed ones are given as what they are.
+    if let Some(encoding) = text("contentEncoding").filter(|encoding| !encoding.is_empty()) {
+        headers.push(("content-encoding".to_owned(), encoding.to_owned()));
+    }
     if let Some(modified) = modified {
         headers.push(("last-modified".to_owned(), modified.with_timezone(&Utc).format(HTTP_TIME).to_string()));
     }
@@ -172,6 +183,8 @@ pub(super) async fn serve_file(
             cache = with_directive(&cache, if head { "must-revalidate" } else { "stale-while-revalidate=30" });
         }
         headers.push(("cache-control".to_owned(), cache));
+    } else if let Some(cache) = cache_of_a_link(text("cacheControl").unwrap_or_default()) {
+        headers.push(("cache-control".to_owned(), cache.to_owned()));
     }
     let (status, body) = match given {
         _ if head => {

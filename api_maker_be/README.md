@@ -321,7 +321,8 @@ the engine.
 ## Tests
 
 ```sh
-CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm cargo test --workspace
+CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm AM_TEST_WITHOUT_SUPABASE=1 cargo test --workspace
+scripts/test-all/run.sh supabase      # what Supabase answers, asked of this engine (Docker)
 ```
 
 > [!TIP]

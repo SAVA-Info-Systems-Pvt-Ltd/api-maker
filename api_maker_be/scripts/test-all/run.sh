@@ -31,6 +31,9 @@ counts_of() {
         grep -E '^# (pass|fail|skipped) ' <<<"$plain" | sed 's/^# //' | tr '\n' ' '
     elif grep -qE '^Tests: ' <<<"$plain"; then
         grep -E '^Tests: ' <<<"$plain" | tail -1
+    elif grep -qE ' : [0-9]+ of [0-9]+ the same, ' <<<"$plain"; then
+        grep -E ' : [0-9]+ of [0-9]+ the same, ' <<<"$plain" | sed -E 's/^.* : ([0-9]+) of ([0-9]+) the same, ([0-9]+) different on purpose, ([0-9]+) wrong.*/\1 \2 \3 \4/' \
+            | awk '{ same += $1; all += $2; purpose += $3; wrong += $4 } END { printf "%d of %d the same, %d different on purpose, %d wrong", same, all, purpose, wrong }'
     elif grep -qE '━━━ (PASSED|FAILED)' <<<"$plain"; then
         grep -E '━━━ (PASSED|FAILED)' <<<"$plain" | tail -1 | sed 's/━//g; s/^ *//'
     fi
@@ -100,6 +103,14 @@ cargo_in_target() {
     CARGO_TARGET_DIR="$TARGET" nice -n 5 cargo "$what" "$@"
 }
 
+# The server and am_tools alone : what a stage needs which runs no sandbox.
+SERVER_BUILT=0
+stage_server() {
+    [ "$SERVER_BUILT" -eq 1 ] && return 0
+    SERVER_BUILT=1
+    step build-server cargo_in_target build -p api-maker-be -p am-tools || exit 1
+}
+
 # The agents, the server and am_tools of this tree as it is now : the name of a build hashes the sources, and an agent of
 # other sources is left out by a server. With nothing changed it finds nothing to do.
 stage_build() {
@@ -108,7 +119,7 @@ stage_build() {
     step build-core-linux env "AMRS_CORE_OUT=$SANDBOX_CORE" AMRS_CORE_JOBS=6 nice -n 10 "$BE/scripts/dev/sandbox-core.sh" || exit 1
     step build-core-native env CARGO_PROFILE_FAST_CODEGEN_BACKEND=llvm CARGO_PROFILE_FAST_OPT_LEVEL=3 nice -n 10 \
         cargo build --profile fast -p am-napi -p am-ffi --target-dir "$TARGET" || exit 1
-    step build-server cargo_in_target build -p api-maker-be -p am-tools || exit 1
+    stage_server
 }
 
 # The server of this tree : started again when it was built after it started.
@@ -133,6 +144,52 @@ stage_cargo() {
     else
         step cargo cargo_in_target test --no-fail-fast "$@"
     fi
+}
+
+# The engine of the comparison with Supabase (tools/supabase_compat), its project below the folder of this run.
+supabase_engine() {
+    AM_COMPAT_DIR="$WORK/supabase" AM_COMPAT_ENGINE="$TARGET/debug/api_maker_be" "$BE/tools/supabase_compat/engine.sh" "$1"
+}
+
+supabase_answers() {
+    AM_COMPAT_DIR="$WORK/supabase" AM_COMPAT_ENGINE="$TARGET/debug/api_maker_be" node "$BE/tools/supabase_compat/run.mjs" --replay --show "$@"
+}
+
+# A whole app made for Supabase (tools/supabase_to_api_maker_project), moved by the engine's own import, and its tests : they hold what
+# Supabase answered too.
+supabase_sample() {
+    AM_SAMPLE_DIR="$WORK/sample" "$BE/tools/supabase_to_api_maker_project/scripts/on-api-maker.sh" "$TARGET/debug/api_maker_be"
+}
+
+# What Supabase answered, asked of the engine of this tree. Passed whole, it is noted : release.sh asks for that.
+stage_supabase() {
+    local failed_before="$FAILED" compared
+    FAILED=0
+    docker_room
+    compared="$("$AM_ALL_HERE/supabase-passed.sh" sources)"
+    step supabase-gate python3 "$AM_ALL_HERE/test_supabase_passed.py"
+    stage_server
+    step supabase-lists node "$BE/tools/supabase_compat/surface.mjs"
+    if step supabase-engine supabase_engine up; then
+        step supabase-answers supabase_answers "$@"
+    fi
+    # (What the engine said meanwhile goes with its project.)
+    cp "$WORK/supabase/engine/api_maker/.run/engine.log" "$LOGS/supabase-engine-said.log" 2>/dev/null
+    supabase_engine down >/dev/null 2>&1
+    [ $# -eq 0 ] && step supabase-sample supabase_sample
+    [ "$FAILED" -eq 0 ] && [ $# -eq 0 ] && step supabase-note "$AM_ALL_HERE/supabase-passed.sh" note "$compared"
+    [ "$FAILED" -eq 1 ] || FAILED="$failed_before"
+}
+
+# A newer Supabase than the one the comparison is made with : what it is, for whoever keeps the comparison up to date.
+supabase_watch() {
+    node "$BE/tools/supabase_compat/watch.mjs"
+}
+
+# Supabase's own tests of its clients, against the engine of this tree.
+supabase_clients() {
+    AM_COMPAT_DIR="$WORK/supabase" AM_COMPAT_ENGINE="$TARGET/debug/api_maker_be" node "$BE/tools/supabase_compat/clients.mjs" get &&
+        AM_COMPAT_DIR="$WORK/supabase" AM_COMPAT_ENGINE="$TARGET/debug/api_maker_be" node "$BE/tools/supabase_compat/clients.mjs"
 }
 
 deny() {
@@ -289,7 +346,7 @@ stage_live() {
     services_up
     stage_build
     local name
-    for name in ${*:-native-languages postgres-tls measures writers packages}; do
+    for name in ${*:-native-languages postgres-tls measures writers packages supabase-clients supabase-watch}; do
         step "$name" "$(tr - _ <<<"$name")"
     done
 }
@@ -318,6 +375,7 @@ The stages :
   services   the scratch databases and Redis
   build      the agents, the server and am_tools of this tree
   cargo      every test of the Rust workspace, every gate on
+  supabase   what Supabase answered (tools/supabase_compat/recorded), asked of the engine of this tree
   lint       cargo fmt, clippy, cargo deny, the drivers of vendor/
   other      local client, launcher, type check of the API sheets
   sheets     the API sheets of api-tests/ against the server of this tree
@@ -335,7 +393,7 @@ fi
 stages=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do
     case "$1" in
-        all) stages+=(cargo lint other sheets live down) ;;
+        all) stages+=(cargo supabase lint other sheets live down) ;;
         quick) stages+=(lint other) ;;
         *) stages+=("$1") ;;
     esac

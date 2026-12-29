@@ -19,6 +19,8 @@ use serde_json::{Map, Value};
 const KEEP: Duration = Duration::from_secs(60 * 60);
 /// How long reading one may take.
 const PATIENCE: Duration = Duration::from_secs(15);
+/// How far the clock of an issuer may be ahead, for a token which is not good yet (`nbf`).
+const AHEAD: i64 = 5 * 60;
 /// A set of keys is read again for an unknown key id no more often than this.
 const REREAD_AFTER: Duration = Duration::from_secs(60);
 /// The most documents, and sets of keys, kept.
@@ -39,6 +41,31 @@ pub struct Discovery {
     pub userinfo_endpoint: Option<String>,
     /// `jwks_uri`.
     pub jwks_uri: String,
+    /// `id_token_signing_alg_values_supported` : what its tokens are signed with ; none said : `RS256`.
+    pub algorithms: Vec<String>,
+    /// The whole document.
+    pub document: Map<String, Value>,
+}
+
+impl Discovery {
+    /// Of a document.
+    ///
+    /// # Errors
+    ///
+    /// One which says no keys.
+    fn of(document: Map<String, Value>, url: &str) -> Result<Self, String> {
+        let text = |name: &str| document.get(name).and_then(Value::as_str).map(str::to_owned);
+        let algorithms = document.get("id_token_signing_alg_values_supported").and_then(Value::as_array);
+        Ok(Self {
+            issuer: text("issuer").unwrap_or_default(),
+            authorization_endpoint: text("authorization_endpoint"),
+            token_endpoint: text("token_endpoint"),
+            userinfo_endpoint: text("userinfo_endpoint"),
+            jwks_uri: text("jwks_uri").ok_or_else(|| format!("{url}: no jwks_uri"))?,
+            algorithms: algorithms.into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+            document,
+        })
+    }
 }
 
 /// What was read, and until when it is kept.
@@ -99,22 +126,51 @@ pub async fn discover(issuer: &str) -> Result<Arc<Discovery>, String> {
         return Ok(Arc::clone(&found.value));
     }
     let (document, max_age) = read_json(&url).await?;
-    let text = |name: &str| document.get(name).and_then(Value::as_str).map(str::to_owned);
-    let said = text("issuer").unwrap_or_default();
-    if !same_issuer(&said, issuer) {
+    let discovery = Discovery::of(document, &url)?;
+    let said = &discovery.issuer;
+    if !same_issuer(said, issuer) {
         return Err(format!(
             "the issuer did not match the issuer returned by the provider, expected \"{issuer}\" got \"{said}\""
         ));
     }
-    let jwks_uri = text("jwks_uri").ok_or_else(|| format!("{url}: no jwks_uri"))?;
-    let discovery = Arc::new(Discovery {
-        issuer: said,
-        authorization_endpoint: text("authorization_endpoint"),
-        token_endpoint: text("token_endpoint"),
-        userinfo_endpoint: text("userinfo_endpoint"),
-        jwks_uri,
-    });
+    let discovery = Arc::new(discovery);
     keep(&mut DISCOVERED.lock(), &url, Arc::clone(&discovery), max_age);
+    Ok(discovery)
+}
+
+/// The discovery document at an address somebody gave through an API, kept : it is read at a public address alone, and must
+/// name `issuer` letter by letter. `again` : read now, whatever is kept.
+///
+/// # Errors
+///
+/// In GoTrue's words : what it could not be read for, or what it lacks.
+pub async fn discover_at(issuer: &str, url: &str, again: bool) -> Result<Arc<Discovery>, String> {
+    let kept = |found: &&Kept<Discovery>| found.until > Instant::now() && found.value.issuer == issuer;
+    if !again && let Some(found) = DISCOVERED.lock().get(url).filter(kept) {
+        return Ok(Arc::clone(&found.value));
+    }
+    let asked = crate::fetch::Asked {
+        method: "GET".to_owned(),
+        url: url.to_owned(),
+        headers: vec![("accept".to_owned(), "application/json".to_owned())],
+        body: Vec::new(),
+    };
+    let answered = crate::fetch::request_public(asked, PATIENCE, MOST_BYTES)
+        .await
+        .map_err(|error| format!("oidc: discovery request to {url} failed: {error}"))?;
+    if answered.status != 200 {
+        let status = format!("{} {}", answered.status, answered.status_text);
+        return Err(format!("oidc: discovery request to {url} returned {}", status.trim_end()));
+    }
+    let document: Map<String, Value> = serde_json::from_slice(&answered.body)
+        .map_err(|error| format!("oidc: failed to decode discovery document from {url}: {error}"))?;
+    let discovery = Discovery::of(document, url);
+    let said = discovery.as_ref().map_or("", |discovery| &discovery.issuer);
+    if discovery.is_ok() && said != issuer {
+        return Err(format!("oidc: issuer mismatch, expected {issuer:?} got {said:?}"));
+    }
+    let discovery = Arc::new(discovery?);
+    keep(&mut DISCOVERED.lock(), url, Arc::clone(&discovery), None);
     Ok(discovery)
 }
 
@@ -145,10 +201,10 @@ pub struct Checks {
     pub issuers: Vec<String>,
     /// `aud` (or one of them) must be one of these ; none : not checked.
     pub audiences: Vec<String>,
+    /// The access token which came with it : the token's `at_hash`, when it has one, must be of it.
+    pub access_token: Option<String>,
     /// Now, in seconds.
     pub now: i64,
-    /// Seconds the clocks may differ by.
-    pub leeway: i64,
 }
 
 /// Why an ID token was not taken.
@@ -175,12 +231,15 @@ pub enum Refused {
     /// Another audience.
     #[error("the audience {0} is not expected")]
     Audience(String),
-    /// `exp` is past.
+    /// `exp` is past, or not said.
     #[error("the token is expired")]
     Expired,
     /// `nbf` (or `iat`) is to come.
     #[error("the token is not valid yet")]
     NotYet,
+    /// `at_hash` is of another access token.
+    #[error("the token is of another access token")]
+    AccessToken,
 }
 
 /// The parts of a token : its header, its claims, what is signed, the signature.
@@ -261,8 +320,8 @@ fn candidates<'a>(set: &'a [Value], kid: Option<&str>) -> Vec<&'a Value> {
         .collect()
 }
 
-/// Checks the signature of a token with the keys at `jwks_uri` : the keys are read again once for a key id the kept
-/// ones do not have.
+/// Checks the signature of a token with the keys at `jwks_uri` : the keys are read again once when none of the kept ones
+/// signed it.
 ///
 /// # Errors
 ///
@@ -286,7 +345,10 @@ pub async fn verify_signature(token: &str, jwks_uri: &str) -> Result<Map<String,
         if found.iter().any(|key| key_verifies(key, &algorithm, signed.as_bytes(), &signature)) {
             return Ok(claims);
         }
-        return Err(Refused::Signature);
+        // (An issuer may have another key under the same id since.)
+        if again {
+            return Err(Refused::Signature);
+        }
     }
     Err(Refused::NoKey(kid.unwrap_or_default()))
 }
@@ -306,14 +368,11 @@ pub fn check_claims(claims: &Map<String, Value>, checks: &Checks) -> Result<(), 
         return Err(Refused::Audience(audiences.join(", ")));
     }
     let number = |name: &str| claims.get(name).and_then(Value::as_f64);
-    if let Some(expires) = number("exp")
-        && expires + checks.leeway as f64 <= checks.now as f64
-    {
+    // An ID token says when it ends (OpenID Connect Core 2).
+    if number("exp").is_none_or(|expires| expires <= checks.now as f64) {
         return Err(Refused::Expired);
     }
-    if let Some(not_before) = number("nbf")
-        && not_before - checks.leeway as f64 > checks.now as f64
-    {
+    if number("nbf").is_some_and(|not_before| not_before > (checks.now + AHEAD) as f64) {
         return Err(Refused::NotYet);
     }
     Ok(())
@@ -329,14 +388,31 @@ pub fn audiences_of(claims: &Map<String, Value>) -> Vec<String> {
     }
 }
 
-/// Checks an ID token : its signature with the keys at `jwks_uri`, then its claims.
+/// Checks an ID token of an issuer : what it is signed with, its claims, its signature with the issuer's keys, and that the
+/// access token beside it is its own.
 ///
 /// # Errors
 ///
 /// [`Refused`] says why.
-pub async fn verify(token: &str, jwks_uri: &str, checks: &Checks) -> Result<Map<String, Value>, Refused> {
-    let claims = verify_signature(token, jwks_uri).await?;
+pub async fn verify(token: &str, discovery: &Discovery, checks: &Checks) -> Result<Map<String, Value>, Refused> {
+    let (header, claims) = am_crypto::jws::read_unchecked(token).ok_or(Refused::Malformed)?;
+    let algorithm = header.get("alg").and_then(Value::as_str).unwrap_or_default();
+    let is_its = if discovery.algorithms.is_empty() {
+        algorithm == "RS256"
+    } else {
+        discovery.algorithms.iter().any(|known| known == algorithm)
+    };
+    if !is_its {
+        return Err(Refused::Algorithm(algorithm.to_owned()));
+    }
     check_claims(&claims, checks)?;
+    let claims = verify_signature(token, &discovery.jwks_uri).await?;
+    let hash = claims.get("at_hash").and_then(Value::as_str).filter(|hash| !hash.is_empty());
+    if let (Some(access), Some(hash)) = (&checks.access_token, hash)
+        && !access_token_matches(algorithm, access, hash)
+    {
+        return Err(Refused::AccessToken);
+    }
     Ok(claims)
 }
 
@@ -354,8 +430,8 @@ pub fn access_token_matches(algorithm: &str, access_token: &str, at_hash: &str) 
     am_crypto::hash::same_secret(URL_SAFE_NO_PAD.encode(half).as_bytes(), at_hash.trim_end_matches('=').as_bytes())
 }
 
-/// Forgets what was kept of the addresses which begin with `prefix` (the tests : each its own server).
-#[cfg(test)]
+/// Forgets what was kept of the addresses which begin with `prefix` : a provider which was changed (and the tests, each with
+/// its own server).
 pub(crate) fn forget(prefix: &str) {
     DISCOVERED.lock().retain(|url, _| !url.starts_with(prefix));
     KEY_SETS.lock().retain(|url, _| !url.starts_with(prefix));

@@ -12,7 +12,7 @@
 //! custom APIs, so they are outside `src/`), then in `supabase/functions/<name>/` (a project not imported yet), or
 //! where `[functions.<name>] entrypoint` says. Its packages (`npm:`, `jsr:`, `https:`) are the ones its code names, with
 //! the settings it has on Supabase : `[functions.<name>] import_map`, its `deno.json`, its `import_map.json`, the
-//! `import_map.json` of all functions.
+//! `import_map.json` or `deno.json` of all functions, the `deno.json` beside Supabase's settings.
 //!
 //! An answer is sent on as the function makes it (server-sent events, a long text of a model), and a function may be
 //! a WebSocket ([`socket`]).
@@ -32,7 +32,7 @@ use http_body_util::{BodyExt as _, Full};
 use serde_json::{Value, json};
 
 use super::{Answer, Asked, Context, Reply};
-use worker::{Code, Place};
+use worker::{Code, NotUp, Place};
 
 /// How long a function may take until it answers, unless `[edge_runtime] timeout` says it (Supabase's limit : 150 s).
 const PATIENCE: i64 = 150;
@@ -65,7 +65,7 @@ pub async fn handle(context: &Context, asked: &Asked, now: i64) -> Answer {
                     context.functions.kill(&name, &at).await;
                 }
                 let message = "Worker failed to respond due to a resource limit (please check logs)";
-                return Reply::json(546, &json!({ "code": "WORKER_LIMIT", "message": message })).into();
+                return failed_with(546, "WORKER_LIMIT", message).into();
             }
             Err(failed) => {
                 tracing::warn!(?failed, function = %name, "functions : the call failed");
@@ -77,18 +77,35 @@ pub async fn handle(context: &Context, asked: &Asked, now: i64) -> Answer {
             }
         }
     }
-    let message = "Function exited due to an error (please check logs)";
-    Reply::json(500, &json!({ "code": "WORKER_ERROR", "message": message })).into()
+    exited().into()
 }
 
-fn not_started(name: &str, why: &str) -> Reply {
+/// The answer in place of a function which gave none.
+fn failed_with(status: u16, code: &str, message: &str) -> Reply {
+    let mut reply = Reply::json(status, &json!({ "code": code, "message": message }));
+    // (Supabase's says no charset.)
+    reply.headers.iter_mut().for_each(|(_, kind)| "application/json".clone_into(kind));
+    reply
+}
+
+fn exited() -> Reply {
+    failed_with(500, "WORKER_ERROR", "Function exited due to an error (please check logs)")
+}
+
+fn not_started(name: &str, why: &NotUp) -> Reply {
     tracing::warn!(function = name, "functions : it does not start : {why}");
-    Reply::json(503, &json!({ "code": "BOOT_ERROR", "message": "Function failed to start (please check logs)" }))
+    match why {
+        NotUp::Threw(_) => exited(),
+        NotUp::Broken(_) => failed_with(503, "BOOT_ERROR", "Function failed to start (please check logs)"),
+    }
 }
 
 /// The function a request is for, once the gateway lets it through.
 fn admitted(context: &Context, asked: &Asked, now: i64) -> Result<(String, Code), Reply> {
     let rest = asked.path.strip_prefix("/functions/v1").unwrap_or_default();
+    if rest.is_empty() {
+        return Err(super::no_service());
+    }
     let name = rest.trim_start_matches('/').split('/').next().unwrap_or_default();
     let code = code_of(context, name).ok_or_else(not_found)?;
     // A preflight is answered before (`super::gateway_preflight`) ; another `OPTIONS` goes to the function, unchecked.
@@ -108,7 +125,7 @@ fn admitted(context: &Context, asked: &Asked, now: i64) -> Result<(String, Code)
 /// Why it does not start.
 pub async fn ready(context: &Context, name: &str) -> Result<(), String> {
     let code = code_of(context, name).ok_or_else(|| format!("no function is named {name}"))?;
-    context.functions.place(context, name, &code).await.map(|_| ())
+    context.functions.place(context, name, &code).await.map(|_| ()).map_err(|why| why.to_string())
 }
 
 /// Fetches what the functions of a project need, one after the other : their sandbox or Deno, then the packages of each.
@@ -161,9 +178,16 @@ fn refusal(code: &str, message: &str) -> Reply {
 
 /// `verify_jwt` : the caller has a JWT of the project, or a publishable or secret key.
 fn verify_jwt(context: &Context, asked: &Asked, now: i64) -> Result<(), Reply> {
+    let after_the_word = |value: &str| -> Option<String> {
+        let rest = value.strip_prefix("Bearer").or_else(|| value.strip_prefix("bearer"))?;
+        rest.starts_with(char::is_whitespace).then(|| rest.trim().to_owned())
+    };
     let token = match asked.header("authorization") {
-        Some(value) => match value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")) {
-            Some(token) => token.trim().to_owned(),
+        Some("") => return Err(refusal("UNAUTHORIZED_NO_AUTH_HEADER", "Missing authorization header")),
+        Some(value) => match after_the_word(value) {
+            Some(token) => token,
+            // (Supabase's gateway takes a token which stands there alone.)
+            None if value.split('.').count() == 3 && !value.contains(' ') => value.to_owned(),
             None => return Err(refusal("UNAUTHORIZED_INVALID_JWT_FORMAT", "Invalid JWT format")),
         },
         None => match asked.header("apikey").map(str::trim) {
@@ -206,7 +230,17 @@ pub fn entry_of(context: &Context, name: &str) -> Option<PathBuf> {
     }
     [context.folder.join(FOLDER).join(name), app.join("supabase").join("functions").join(name)]
         .into_iter()
+        .filter(|folder| is_named(folder, name))
         .find_map(|folder| ENTRIES.iter().map(|entry| folder.join(entry)).find(|file| file.is_file()))
+}
+
+/// Whether a folder has this very name : macOS and Windows find `Mail` when `mail` is asked for, and the server of tomorrow does
+/// not.
+fn is_named(folder: &Path, name: &str) -> bool {
+    if !cfg!(any(target_os = "macos", windows)) || folder.is_symlink() {
+        return true;
+    }
+    folder.canonicalize().is_ok_and(|real| real.file_name().is_some_and(|real| real == name))
 }
 
 /// The names of the functions of a project.
@@ -259,6 +293,13 @@ pub fn code_of(context: &Context, name: &str) -> Option<Code> {
         .into_iter()
         .chain(["deno.json", "deno.jsonc", "import_map.json"].map(|file| own.join(file)))
         .chain(["import_map.json", "deno.json", "deno.jsonc"].map(|file| folder.join(file)))
+        // (`supabase/deno.json`, which `supabase functions serve` finds : the importer writes it as the one of all functions.)
+        .chain(
+            supabase
+                .iter()
+                .filter(|supabase| folder.starts_with(supabase))
+                .flat_map(|supabase| ["deno.json", "deno.jsonc"].map(|file| supabase.join(file))),
+        )
         .find(|file| file.is_file());
     // `./functions/mail/*.html` : its folder.
     let files = said.map(|said| said.static_files.as_slice()).unwrap_or_default().iter();
@@ -305,7 +346,7 @@ pub fn secrets(context: &Context) -> Vec<crate::env_secrets::EnvSecret> {
         engine("SUPABASE_SERVICE_ROLE_KEY", keys.service_role_key.clone()),
         engine("SUPABASE_DB_URL", context.db_url.clone()),
         engine("SUPABASE_JWKS", keys.jwks().to_string()),
-        engine("SB_JWT_ISSUER", format!("{}/auth/v1", context.project.external_url)),
+        engine("SB_JWT_ISSUER", super::auth::Settings::of(context).token_issuer.clone()),
     ];
     if let Some(publishable) = keys.publishable.first() {
         values.push(engine("SUPABASE_PUBLISHABLE_KEY", publishable.clone()));
@@ -364,7 +405,8 @@ pub fn environment(context: &Context) -> Vec<(String, String)> {
 /// What one function reads from its environment : what every function reads ([`environment`]), and over it the
 /// `.env` file of its own folder (`supabase/functions/<name>/.env`, then `api_maker/edge_functions/<name>/.env`), as
 /// `supabase functions serve` reads it. A name which begins with `SUPABASE_` is not taken from there, as by the CLI.
-/// `SUPABASE_FUNCTION_SLUG` is its own name.
+/// `SUPABASE_FUNCTION_SLUG` is its own name, `SB_REGION` where it runs and `DENO_DEPLOYMENT_ID` which version of it runs, as at
+/// supabase.com.
 #[must_use]
 pub fn environment_for(context: &Context, name: &str) -> Vec<(String, String)> {
     let mut values = environment(context);
@@ -386,7 +428,26 @@ pub fn environment_for(context: &Context, name: &str) -> Vec<(String, String)> {
             }
         }
     }
+    // What the settings give this function alone (`[functions.<name>.env]`).
+    for (variable, value) in context.project.functions.get(name).map(|said| &said.env).into_iter().flatten() {
+        match values.iter_mut().find(|(known, _)| known == variable) {
+            Some(found) => found.1.clone_from(value),
+            None => values.push((variable.clone(), value.clone())),
+        }
+    }
     values.push(("SUPABASE_FUNCTION_SLUG".to_owned(), name.to_owned()));
+    let version = || {
+        let entry = entry_of(context, name).and_then(|entry| std::fs::read(entry).ok()).unwrap_or_default();
+        format!("{}_{name}_{}", context.project.name, &crate::s3::sign::sha256_hex(&entry)[..8])
+    };
+    let told: [(&str, &dyn Fn() -> String); 2] =
+        [("SB_REGION", &|| super::s3::REGION.to_owned()), ("DENO_DEPLOYMENT_ID", &version)];
+    for (variable, value) in told {
+        // (A project names its own region.)
+        if !values.iter().any(|(known, _)| known == variable) {
+            values.push((variable.to_owned(), value()));
+        }
+    }
     values
 }
 
@@ -406,32 +467,6 @@ fn is_of_connection(name: &str) -> bool {
     matches!(name, "host" | "connection" | "keep-alive" | "transfer-encoding" | "content-length" | "upgrade")
 }
 
-/// Where the caller found the gateway, in the headers Supabase's gateway gives a function (`x-forwarded-…`) : the
-/// packages which name the address of the function read them (`@supabase/server`, for the sign-in of an MCP server).
-/// What a proxy in front of the engine said stays.
-fn forwarded(asked: &Asked) -> Vec<(&'static str, String)> {
-    let scheme = asked.header("x-forwarded-proto").unwrap_or("http");
-    let host = asked.header("x-forwarded-host").or_else(|| asked.header("host")).unwrap_or("127.0.0.1");
-    // The port after the last colon, but for the colons of an IPv6 address.
-    let (name, port) = match host.rsplit_once(':') {
-        Some((name, port)) if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) => (name, port),
-        _ => (host, if scheme == "https" { "443" } else { "80" }),
-    };
-    let caller = asked.remote.to_string();
-    [
-        ("x-forwarded-for", caller.clone()),
-        ("x-real-ip", caller),
-        ("x-forwarded-host", name.to_owned()),
-        ("x-forwarded-port", port.to_owned()),
-        ("x-forwarded-proto", scheme.to_owned()),
-        ("x-forwarded-path", asked.path.clone()),
-        ("x-forwarded-prefix", "/functions/v1/".to_owned()),
-    ]
-    .into_iter()
-    .filter(|(header, _)| asked.header(header).is_none())
-    .collect()
-}
-
 /// A request of the gateway, as a function is sent it.
 fn sent(at: &Place, asked: &Asked) -> Result<hyper::Request<Full<Bytes>>, Failed> {
     let rest = asked.path.strip_prefix("/functions/v1").unwrap_or(&asked.path);
@@ -439,11 +474,14 @@ fn sent(at: &Place, asked: &Asked) -> Result<hyper::Request<Full<Bytes>>, Failed
     let mut request =
         hyper::Request::builder().method(asked.method.as_str()).uri(format!("http://127.0.0.1:{}{path}", at.port));
     for (header, value) in &asked.headers {
-        if !is_of_connection(header) && !header.starts_with("x-am-") {
-            request = request.header(header.as_str(), value.as_str());
+        if !is_of_connection(header)
+            && !header.starts_with("x-am-")
+            && let Some(value) = super::header_of(value)
+        {
+            request = request.header(header.as_str(), value);
         }
     }
-    for (header, value) in forwarded(asked) {
+    for (header, value) in asked.forwarded("/functions/v1/") {
         request = request.header(header, value);
     }
     request
@@ -458,7 +496,7 @@ fn headers_of(headers: &hyper::HeaderMap) -> Vec<(String, String)> {
     headers
         .iter()
         .filter(|(name, _)| !is_of_connection(name.as_str()) && name.as_str() != "date")
-        .filter_map(|(name, value)| value.to_str().ok().map(|value| (name.as_str().to_owned(), value.to_owned())))
+        .map(|(name, value)| (name.as_str().to_owned(), super::letters_of(value.as_bytes())))
         .collect()
 }
 
@@ -518,10 +556,7 @@ pub struct Socket {
 pub async fn socket(context: &Context, asked: &Asked, now: i64) -> Result<Socket, Answer> {
     let broken = |why: String| {
         tracing::warn!(%why, "functions : a WebSocket could not be opened");
-        Answer::from(Reply::json(
-            500,
-            &json!({ "code": "WORKER_ERROR", "message": "Function exited due to an error (please check logs)" }),
-        ))
+        Answer::from(exited())
     };
     let (name, code) = admitted(context, asked, now)?;
     let at = context.functions.place(context, &name, &code).await.map_err(|why| not_started(&name, &why))?;

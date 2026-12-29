@@ -1,7 +1,6 @@
 //! Kept answers and what only the database of a project can tell : a function which puts its statement together, a trigger
 //! which runs at the end of the transaction, a table of another server, a mutation of GraphQL, a policy which reads another
-//! table, a change somebody made with a tool of his own. The tests need what the ones of `kept_answers_tests.rs` need : else
-//! they do nothing.
+//! table, a change somebody made with a tool of his own. The tests need what the ones of `kept_answers_tests.rs` need.
 
 use bson::{Document, doc};
 
@@ -56,6 +55,7 @@ impl<'a> Asking<'a> {
         self.change_unseen().await;
         self.forget().await;
         let first = self.all().await;
+        self.shop.settles().await;
         self.change_unseen().await;
         assert_eq!(self.all().await, first, "{says} : every answer is kept");
         change.await;
@@ -482,6 +482,7 @@ async fn what_is_made_with_another_tool_is_known_once_the_database_says_so() {
     let mut is_kept = false;
     for number in 0..20 {
         let kept = rows("notes").await;
+        shop.settles().await;
         unseen(&shop, &format!("UPDATE {s}.notes SET body = 'unseen {number}'; NOTIFY pgrst, 'reload config'")).await;
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         is_kept = rows("notes").await == kept;
@@ -508,6 +509,7 @@ async fn what_is_kept_once_a_transaction_began_goes_with_it_too() {
     shop.keep_everything().await;
     let secret = Caller::secret(&shop);
     let first = secret.rows(&notes).await;
+    shop.settles().await;
     unseen(&shop, &update).await;
     assert_eq!(secret.rows(&notes).await, first, "kept");
     watch.tell(true).await;
@@ -550,6 +552,7 @@ async fn nothing_is_worked_out_for_an_account_which_keeps_nothing() {
     shop.keep_everything().await;
     let secret = Caller::secret(&shop);
     let first = secret.rows(&notes).await;
+    shop.settles().await;
     unseen(&shop, &update).await;
     assert_eq!(secret.rows(&notes).await, first, "kept");
     writes("two").await;
@@ -605,7 +608,7 @@ async fn what_was_found_for_a_statement_is_good_for_a_moment() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_write_of_an_endpoint_goes_to_redis_only_for_what_can_be_old() {
     let _keys_stay = crate::testing::INTERNAL_KEYS.write().await;
-    let Ok(redis) = std::env::var("AM_TEST_REDIS") else { return };
+    let Some(redis) = crate::supabase::test_services::redis() else { return };
     let gate = Gate::to(&redis, "AM:temp:user:nobody").await;
     let nodes = gate.as_a_variable();
     let more = [("am__redisExternal", nodes.as_str())];
@@ -873,6 +876,7 @@ async fn the_database_of_a_project_is_found_whatever_its_instances_say() {
         envelope.get("data").cloned()
     };
     let first = twin().await;
+    shop.settles().await;
     unseen(&shop, &format!("UPDATE {notes} SET body = 'unseen'")).await;
     assert_eq!(twin().await, first, "kept");
     let reply = shop.rest("PATCH", "notes?id=eq.1", None, r#"{"body":"new"}"#).await;

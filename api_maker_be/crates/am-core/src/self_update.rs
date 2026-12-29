@@ -22,9 +22,9 @@
 //!
 //! A server run from the sources of API Maker (a build of cargo), and a server of macOS or Windows, refuse. So does a
 //! server in a container whose image holds its program (the image of Docker Hub, [`crate::product::DOCKER_REPOSITORY`],
-//! which API Maker Launchpad runs too) : its version is the version of the image, a new image is a new version
-//! ([`refusal_here`] ; the admin panel says so on its page, `selfUpdateRefusal` of the settings of the backend). The
-//! progress goes to the page as it happens (`BROWSER_DEPLOY_API_MAKER_PROGRESS`).
+//! which API Maker Launchpad and API Maker Cloud run too) : its version is the version of the image, a new image is a
+//! new version ([`refusal_here`] ; the admin panel says so on its page, `selfUpdateRefusal` of the settings of the
+//! backend). The progress goes to the page as it happens (`BROWSER_DEPLOY_API_MAKER_PROGRESS`).
 
 mod latest;
 mod launchpad;
@@ -32,7 +32,7 @@ mod origin;
 mod switch;
 
 pub use latest::engine_version;
-pub use origin::{InstalledBy, installed_by};
+pub use origin::{InstalledBy, container_run_by, installed_by};
 pub use switch::{at_start, become_program, become_program_with, exec_failed, program_to_start, serving, start_failed};
 
 use std::io::Read;
@@ -195,7 +195,7 @@ pub async fn handle(app: &Arc<App>, request: &ApiRequest, api_path: &str) -> Res
     };
     reporter.user_id = user.get("_id").map(to_text).unwrap_or_default();
     // A server in a container of an image (Docker Hub, API Maker Launchpad) : refused before anything is sent to it.
-    if let Some(refused) = refusal_here() {
+    if let Some(refused) = refusal_here(&app.settings) {
         return Err(failed(reporter, Arc::clone(app), refused).await);
     }
     // A piece of a package the page sends in pieces : kept until the page asks for the deployment.
@@ -978,7 +978,7 @@ async fn deploy_here(app: &Arc<App>, data: &Document, reporter: &Reporter) -> Re
     let program =
         std::env::current_exe().map_err(|error| format!("The program of this server can not be found : {error}"))?;
     // A container of an image : its version is the one of the image.
-    if let Some(refused) = container_refusal(&program) {
+    if let Some(refused) = container_refusal(&program, &app.settings) {
         return Err(refused);
     }
     let installed = installed_of(&program)?;
@@ -1332,27 +1332,19 @@ pub fn docker_image() -> Option<String> {
 /// A new version would last only as long as the container : the next container of the image runs the version of the
 /// image again. A program in a folder of the machine mounted into a container updates itself as before.
 #[must_use]
-pub fn refusal_here() -> Option<String> {
+pub fn refusal_here(settings: &am_settings::Settings) -> Option<String> {
     let program = std::env::current_exe().ok()?;
-    container_refusal(&program)
+    container_refusal(&program, settings)
 }
 
-fn container_refusal(program: &Path) -> Option<String> {
+fn container_refusal(program: &Path, settings: &am_settings::Settings) -> Option<String> {
     let image = docker_image();
     let inside = image.is_some() || program.parent().is_some_and(runs_in_the_container_itself);
-    refusal_of_container(image.as_deref(), inside, run_by_launchpad())
-}
-
-/// Whether API Maker Launchpad started this server (its token, or its Local mode, in the environment).
-#[must_use]
-pub fn run_by_launchpad() -> bool {
-    ["AM_LOCAL_RUN_TOKEN", "AM_LOCAL_RUN"]
-        .iter()
-        .any(|name| std::env::var(name).is_ok_and(|value| !value.trim().is_empty()))
+    refusal_of_container(image.as_deref(), inside, container_run_by(settings))
 }
 
 /// The words of [`refusal_here`] : what runs this server, and how its version changes.
-fn refusal_of_container(image: Option<&str>, inside: bool, by_launchpad: bool) -> Option<String> {
+fn refusal_of_container(image: Option<&str>, inside: bool, run_by: InstalledBy) -> Option<String> {
     if !inside {
         return None;
     }
@@ -1360,7 +1352,12 @@ fn refusal_of_container(image: Option<&str>, inside: bool, by_launchpad: bool) -
         || "a Docker container, its program inside the container".to_owned(),
         |image| format!("a Docker container of the image {image}"),
     );
-    if by_launchpad {
+    if run_by == InstalledBy::Cloud {
+        return Some(format!(
+            "This server runs in {runs}, which API Maker Cloud runs : API Maker Cloud brings it new versions of API Maker. The admin panel does not change the version of a container."
+        ));
+    }
+    if run_by == InstalledBy::Launchpad {
         return Some(format!(
             "This server runs in {runs}, which API Maker Launchpad runs : choose the version of API Maker in Launchpad (the settings of the project, or of the environment). Launchpad pulls the image of that version and starts it. The admin panel does not change the version of a container."
         ));
@@ -1942,23 +1939,28 @@ mod tests {
     #[test]
     fn a_container_of_an_image_never_updates_itself() {
         // A server of the machine (or a program in a folder mounted into a container) : allowed.
-        assert_eq!(refusal_of_container(None, false, false), None);
-        assert_eq!(refusal_of_container(None, false, true), None);
+        assert_eq!(refusal_of_container(None, false, InstalledBy::Docker), None);
+        assert_eq!(refusal_of_container(None, false, InstalledBy::Launchpad), None);
+        assert_eq!(refusal_of_container(None, false, InstalledBy::Cloud), None);
         // The image of Docker Hub : its version is the one of the image, a new image is a new version.
         let image = format!("{DOCKER_REPOSITORY}:4.6.0");
-        let docker = refusal_of_container(Some(&image), true, false).expect("refused");
+        let docker = refusal_of_container(Some(&image), true, InstalledBy::Docker).expect("refused");
         assert!(docker.contains(&format!("the image {image}")), "{docker}");
         assert!(docker.contains("docker compose pull && docker compose up -d"), "{docker}");
         assert!(docker.contains(&format!("docker pull {DOCKER_REPOSITORY}:<version>")), "{docker}");
         // Another repository (a mirror) is named as it is.
-        let mirror =
-            refusal_of_container(Some("registry.example.com/am/api-maker:4.6.0"), true, false).expect("refused");
+        let mirror = refusal_of_container(Some("registry.example.com/am/api-maker:4.6.0"), true, InstalledBy::Docker)
+            .expect("refused");
         assert!(mirror.contains("docker pull registry.example.com/am/api-maker:<version>"), "{mirror}");
         // API Maker Launchpad runs the container : the version is chosen there.
-        let launchpad = refusal_of_container(Some(&image), true, true).expect("refused");
+        let launchpad = refusal_of_container(Some(&image), true, InstalledBy::Launchpad).expect("refused");
         assert!(launchpad.contains("API Maker Launchpad runs") && !launchpad.contains("docker compose"), "{launchpad}");
+        // API Maker Cloud runs the container : it brings the versions, and nobody is sent to Launchpad.
+        let cloud = refusal_of_container(Some(&image), true, InstalledBy::Cloud).expect("refused");
+        assert!(cloud.contains("API Maker Cloud brings it new versions"), "{cloud}");
+        assert!(!cloud.contains("Launchpad") && !cloud.contains("docker compose"), "{cloud}");
         // Any other container with its program inside it.
-        let inside = refusal_of_container(None, true, false).expect("refused");
+        let inside = refusal_of_container(None, true, InstalledBy::Docker).expect("refused");
         assert!(inside.contains("its program inside the container"), "{inside}");
         assert!(inside.contains(&format!("docker pull {DOCKER_REPOSITORY}:<version>")), "{inside}");
     }

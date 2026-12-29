@@ -491,12 +491,16 @@ pnpm run build:prod-fe      # the static build, in dist/
 ## Tests
 
 ```sh
-cd api_maker_be && CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm cargo test --workspace
+cd api_maker_be && CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm AM_TEST_WITHOUT_SUPABASE=1 cargo test --workspace
 cd api_maker_fe && npm test
 ```
 
 Some engine tests need running databases (MySQL, MariaDB, PostgreSQL, MongoDB) or Redis, and are skipped without
 them. The variables that turn them on are in [api_maker_be/internal/README.md](api_maker_be/internal/README.md).
+
+What API Maker answers a Supabase app is compared with what Supabase answers: `api_maker_be/scripts/test-all/run.sh
+supabase` asks the engine what Supabase was asked, about 8,700 times, and fails at the first different answer that has no
+reason written down.
 
 ## FAQ
 

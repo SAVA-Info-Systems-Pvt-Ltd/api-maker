@@ -2,11 +2,13 @@
 //! real project in the process is `tests/live.rs`.
 
 use std::ffi::c_void;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+use am_core::supabase::{Context, realtime};
+
 use crate::c::{self, AmBytes};
-use crate::wire;
+use crate::{pieces, wire};
 
 /// The bytes the library gave, copied out and given back.
 fn taken(bytes: AmBytes) -> Vec<u8> {
@@ -222,4 +224,32 @@ fn a_queue_of_the_app_is_taken_from_by_a_thread_or_polled_by_a_loop() {
     #[cfg(unix)]
     assert!(c::am_engine_signal(queue) >= 0);
     c::am_engine_queue_close(queue);
+}
+
+/// A channel of an app ends as its token does, though the app says nothing meanwhile.
+#[tokio::test]
+async fn a_channel_ends_with_its_token() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let own = folder.path().join("api_maker");
+    std::fs::create_dir_all(&own).expect("the folder of the project");
+    let settings =
+        "[project]\nname = \"ends\"\n\n[db]\nurl = \"postgresql://postgres:postgres@127.0.0.1:1/postgres\"\n";
+    std::fs::write(own.join("config.toml"), settings).expect("its settings");
+    let context = Arc::new(Context::of_folder(&own, &|_| None).expect("a project"));
+    let now = std::time::UNIX_EPOCH.elapsed().expect("a time").as_secs().cast_signed();
+    let query = format!("apikey={}&vsn=2.0.0", context.keys.anon_key);
+    let headers = [("host".to_owned(), "127.0.0.1".to_owned())];
+    let Ok((socket, outbox)) = realtime::Socket::open(&context, &query, &headers, now) else { panic!("a socket") };
+    let (commands, stream) = pieces::socket(socket, outbox);
+    let id = pieces::keep(stream, None);
+    let claims = serde_json::json!({ "role": "authenticated", "exp": now + 1 });
+    let token = am_crypto::jws::sign_hs256(claims.as_object().expect("claims"), context.keys.jwt_secret.as_bytes());
+    let join = format!(r#"["1","1","realtime:a","phx_join",{{"config":{{}},"access_token":"{token}"}}]"#);
+    commands.send(pieces::Command::Text(join)).expect("the socket listens");
+    let mut said = String::new();
+    while !said.contains("phx_close") {
+        let piece = tokio::time::timeout(Duration::from_secs(10), pieces::next(id)).await;
+        said.push_str(&String::from_utf8_lossy(&piece.expect("the channel ends by itself")));
+    }
+    assert!(said.contains("Token has expired"), "{said}");
 }

@@ -9,8 +9,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use ring::rand::SystemRandom;
+use ring::rsa::KeyPairComponents as RsaKeyPairComponents;
 use ring::signature::{
-    ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _, UnparsedPublicKey,
+    ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _, RSA_PKCS1_SHA256, RsaKeyPair,
+    RsaPublicKeyComponents, UnparsedPublicKey,
 };
 use serde_json::{Map, Value, json};
 use sha2::Sha256;
@@ -148,6 +150,49 @@ impl EcKey {
     }
 }
 
+/// A new signing key as a JWK with its private parts, as `supabase gen signing-key` writes it. `algorithm` : `ES256` (a key of
+/// P-256), or `RS256` (a key of RSA of 2048 bits).
+///
+/// # Errors
+///
+/// When the algorithm is another one, or the system gives no randomness.
+pub fn new_private_jwk(algorithm: &str, kid: &str) -> Result<Value, KeyError> {
+    let text = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
+    match algorithm {
+        "ES256" => {
+            let key = EcKey::generate(kid)?;
+            // (The scalar stands behind the fixed beginning of the document : [`pkcs8_of`].)
+            let (d, public) = (key.pkcs8.get(36..68).unwrap_or_default(), key.public_jwk());
+            Ok(json!({
+                "kty": "EC", "kid": kid, "use": "sig", "key_ops": ["sign", "verify"], "alg": algorithm, "ext": true,
+                "d": text(d), "crv": "P-256", "x": public["x"], "y": public["y"],
+            }))
+        }
+        "RS256" => {
+            use rsa::traits::{PrivateKeyParts as _, PublicKeyParts as _};
+            use rsa::{BoxedUint, PrivateKey};
+            let failed = || KeyError("no key of RSA could be made".to_owned());
+            let key = PrivateKey::new(&mut getrandom::SysRng, 2048).map_err(|_| failed())?;
+            // (A part of a key has the length of the modulus, or of a prime, whatever its first bytes are.)
+            let part = |number: Option<&BoxedUint>, length: usize| {
+                let bytes = number.ok_or_else(failed)?.to_be_bytes();
+                let zeros = bytes.len().saturating_sub(length);
+                bytes.get(zeros..).map(text).ok_or_else(failed)
+            };
+            let (whole, half) = (key.size(), key.size() / 2);
+            let [p, q] = key.primes() else { return Err(failed()) };
+            Ok(json!({
+                "kty": "RSA", "kid": kid, "use": "sig", "key_ops": ["sign", "verify"], "alg": algorithm, "ext": true,
+                "n": text(&key.n_bytes()), "e": text(&key.e_bytes()), "d": part(Some(key.d()), whole)?,
+                "p": part(Some(p.as_ref()), half)?, "q": part(Some(q.as_ref()), half)?,
+                "dp": part(key.dp(), half)?, "dq": part(key.dq(), half)?,
+                "qi": part(key.crt_coefficient().as_ref(), half)?,
+            }))
+        }
+        other => Err(KeyError(format!("{other} : a signing key is of ES256 or RS256"))),
+    }
+}
+
 /// A PKCS#8 document of a key of P-256 from its private scalar and its public point (RFC 5915 inside RFC 5208), as
 /// ring reads it.
 fn pkcs8_of(private: &[u8], public: &[u8]) -> Vec<u8> {
@@ -163,6 +208,118 @@ fn pkcs8_of(private: &[u8], public: &[u8]) -> Vec<u8> {
     document.extend_from_slice(&MIDDLE);
     document.extend_from_slice(public);
     document
+}
+
+/// A signing key of RSA (RS256) : its id, and its key pair.
+#[derive(Debug, Clone)]
+pub struct RsaKey {
+    /// `kid`.
+    pub kid: String,
+    pair: std::sync::Arc<RsaKeyPair>,
+    /// The modulus and the exponent, as its JWK writes them.
+    public: (String, String),
+}
+
+impl RsaKey {
+    /// The key of a JWK with its private parts, as `supabase gen signing-key --algorithm RS256` writes it.
+    ///
+    /// # Errors
+    ///
+    /// When the JWK is no private key of RSA.
+    pub fn from_jwk(jwk: &Value) -> Result<Self, KeyError> {
+        let text = |name: &str| {
+            jwk.get(name).and_then(Value::as_str).ok_or_else(|| KeyError(format!("the JWK has no {name}")))
+        };
+        let field = |name: &str| {
+            URL_SAFE_NO_PAD.decode(text(name)?).map_err(|_| KeyError(format!("{name} of the JWK is no Base64")))
+        };
+        let (n, e, d, p, q) = (field("n")?, field("e")?, field("d")?, field("p")?, field("q")?);
+        let (dp, dq, qi) = (field("dp")?, field("dq")?, field("qi")?);
+        let parts = RsaKeyPairComponents {
+            public_key: RsaPublicKeyComponents { n: &n, e: &e },
+            d: &d,
+            p: &p,
+            q: &q,
+            dP: &dp,
+            dQ: &dq,
+            qInv: &qi,
+        };
+        let pair = RsaKeyPair::from_components(&parts)
+            .map_err(|error| KeyError(format!("the JWK is no key of RSA : {error}")))?;
+        let kid = jwk.get("kid").and_then(Value::as_str).unwrap_or_default().to_owned();
+        Ok(Self { kid, pair: std::sync::Arc::new(pair), public: (text("n")?.to_owned(), text("e")?.to_owned()) })
+    }
+}
+
+/// A key user tokens are signed with.
+#[derive(Debug, Clone)]
+#[expect(clippy::large_enum_variant, reason = "a project has one, or a few")]
+pub enum SigningKey {
+    /// ES256.
+    Ec(EcKey),
+    /// RS256.
+    Rsa(RsaKey),
+}
+
+impl SigningKey {
+    /// The key of a JWK with its private part.
+    ///
+    /// # Errors
+    ///
+    /// When it is no private key of P-256 or RSA.
+    pub fn from_jwk(jwk: &Value) -> Result<Self, KeyError> {
+        if jwk.get("kty").and_then(Value::as_str) == Some("RSA") {
+            return RsaKey::from_jwk(jwk).map(Self::Rsa);
+        }
+        EcKey::from_jwk(jwk).map(Self::Ec)
+    }
+
+    /// Its id.
+    #[must_use]
+    pub fn kid(&self) -> &str {
+        match self {
+            Self::Ec(key) => &key.kid,
+            Self::Rsa(key) => &key.kid,
+        }
+    }
+
+    /// Its public half as a JWK, as Supabase publishes it.
+    #[must_use]
+    pub fn public_jwk(&self) -> Value {
+        match self {
+            Self::Ec(key) => key.public_jwk(),
+            Self::Rsa(key) => json!({
+                "alg": "RS256",
+                "e": key.public.1,
+                "ext": true,
+                "key_ops": ["verify"],
+                "kid": key.kid,
+                "kty": "RSA",
+                "n": key.public.0,
+                "use": "sig",
+            }),
+        }
+    }
+
+    /// Signs claims.
+    ///
+    /// # Errors
+    ///
+    /// When the system gives no randomness for the signature.
+    pub fn sign(&self, claims: &Map<String, Value>) -> Result<String, KeyError> {
+        let key = match self {
+            Self::Ec(key) => return sign_es256(claims, key),
+            Self::Rsa(key) => key,
+        };
+        let header = json!({ "alg": "RS256", "kid": key.kid, "typ": "JWT" });
+        let payload = Value::Object(claims.clone()).to_string();
+        let input = format!("{}.{}", URL_SAFE_NO_PAD.encode(header.to_string()), URL_SAFE_NO_PAD.encode(payload));
+        let mut signature = vec![0; key.pair.public().modulus_len()];
+        key.pair
+            .sign(&RSA_PKCS1_SHA256, &SystemRandom::new(), input.as_bytes(), &mut signature)
+            .map_err(|_| KeyError("the token could not be signed".to_owned()))?;
+        Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature)))
+    }
 }
 
 /// The keys a token may be checked with.
@@ -308,6 +465,32 @@ mod tests {
             verify(&anon, &Keys { secret: Some(secret), public: Vec::new() }, 1_983_812_996),
             Err(Refused::Expired)
         );
+    }
+
+    #[test]
+    fn a_new_signing_key_signs_what_its_public_half_checks() {
+        for (algorithm, names) in [
+            ("ES256", "alg crv d ext key_ops kid kty use x y"),
+            ("RS256", "alg d dp dq e ext key_ops kid kty n p q qi use"),
+        ] {
+            let jwk = new_private_jwk(algorithm, "k1").expect("a key");
+            // (The names `supabase gen signing-key` of the command line 3.6 writes.)
+            let mut written: Vec<&str> = jwk.as_object().expect("an object").keys().map(String::as_str).collect();
+            written.sort_unstable();
+            assert_eq!(written.join(" "), names);
+            let key = SigningKey::from_jwk(&jwk).expect("it is read again");
+            assert_eq!(key.kid(), "k1");
+            let token = key.sign(&claims(json!({ "sub": "u1", "exp": 2_000_000_000 }))).expect("signed");
+            assert_eq!(read_unchecked(&token).expect("read").0.get("alg"), Some(&json!(algorithm)));
+            assert_ne!(new_private_jwk(algorithm, "k1").expect("another key")["d"], jwk["d"]);
+            assert_eq!(token.rsplit('.').next().map(str::len), Some(if algorithm == "ES256" { 86 } else { 342 }));
+            if let SigningKey::Ec(key) = &key {
+                let public = key.public_bytes();
+                let keys = Keys { secret: None, public: vec![("k1", public.as_slice())] };
+                assert!(verify(&token, &keys, 1_900_000_000).is_ok());
+            }
+        }
+        assert!(new_private_jwk("HS256", "k1").is_err());
     }
 
     #[test]

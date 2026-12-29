@@ -88,7 +88,11 @@ impl SupabaseFile {
     pub const NAMES: [&'static str; 3] = ["config.json", "config.jsonc", "config.toml"];
 
     /// The settings it holds.
-    fn table(&self) -> Result<Table, String> {
+    ///
+    /// # Errors
+    ///
+    /// When it can not be read as what its name says.
+    pub fn table(&self) -> Result<Table, String> {
         let failed = |why: String| format!("supabase/{} : {why}", self.name);
         if self.name == "config.toml" {
             return self.text.parse::<Table>().map_err(|error| failed(error.to_string()));
@@ -118,6 +122,8 @@ pub struct FunctionSettings {
     pub enabled: bool,
     /// Files beside its code it reads.
     pub static_files: Vec<String>,
+    /// Variables of the project's environment it reads (`[functions.<name>.env]`).
+    pub env: BTreeMap<String, String>,
 }
 
 /// A bucket of Storage the settings make (`[storage.buckets.<name>]`) : made, or set as the settings say, when the
@@ -216,8 +222,11 @@ pub struct Project {
     pub merged: Table,
 }
 
-/// The image of PostgreSQL a project which came from a local Supabase starts : the one its CLI runs.
-pub const SUPABASE_POSTGRES_IMAGE: &str = "public.ecr.aws/supabase/postgres:17.12.0.006";
+/// The image of PostgreSQL a project which came from a local Supabase starts : the one its CLI runs (3.8.0, the version of
+/// `tools/supabase_compat/versions.json`).
+pub const SUPABASE_POSTGRES_IMAGE: &str = "public.ecr.aws/supabase/postgres:17.12.0.012";
+/// The one its CLI runs for a project of `[db] major_version = 15` : some extensions (`plv8`, `timescaledb`) are there alone.
+pub const SUPABASE_POSTGRES_15_IMAGE: &str = "public.ecr.aws/supabase/postgres:15.20.0.012";
 /// The image of Redis.
 pub const REDIS_IMAGE: &str = "redis:7-alpine";
 
@@ -241,6 +250,7 @@ impl Project {
         let from_supabase = supabase.is_some();
         // `SUPABASE_AUTH_SITE_URL` overrides `[auth] site_url` of the Supabase file.
         override_from_env(&mut from, "SUPABASE", env);
+        add_from_env(&mut from, env);
         let mut merged = from.clone();
         merge(&mut merged, own);
         resolve_env(&mut merged, env);
@@ -356,6 +366,7 @@ impl Project {
                         static_files: files
                             .map(|files| files.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                             .unwrap_or_default(),
+                        env: texts_of(settings.get("env")),
                     },
                 );
             }
@@ -366,14 +377,7 @@ impl Project {
         let seed_enabled = get(&merged, "db.seed.enabled").and_then(yes_or_no).unwrap_or(true);
         // Supabase's default : `./seed.sql`. A list which is empty names no file.
         let seed_paths = list("db.seed.sql_paths").unwrap_or_else(|| vec!["./seed.sql".to_owned()]);
-        let vault = match get(&merged, "db.vault") {
-            Some(Value::Table(secrets)) => secrets
-                .iter()
-                .filter_map(|(name, value)| Some((name.clone(), scalar_text(value)?)))
-                .filter(|(_, value)| !value.is_empty())
-                .collect(),
-            _ => BTreeMap::new(),
-        };
+        let vault = texts_of(get(&merged, "db.vault"));
         let buckets = buckets_of(&merged);
         let third_party = third_party_of(&merged)?;
         Ok(Self {
@@ -412,13 +416,25 @@ impl Project {
     /// machine. What has nobody behind it there (mails, SMS) is kept for the developer to read.
     #[must_use]
     pub fn is_local(&self) -> bool {
+        is_private_host(self.host())
+    }
+
+    /// Whether the project is reached on this machine alone, as `[api] external_url` says (`127.0.0.1`, `localhost`).
+    #[must_use]
+    pub fn is_of_this_machine(&self) -> bool {
+        let host = self.host();
+        host.eq_ignore_ascii_case("localhost")
+            || host.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback())
+    }
+
+    /// The host of `[api] external_url`.
+    fn host(&self) -> &str {
         let address = self.external_url.split_once("://").map_or(self.external_url.as_str(), |(_, rest)| rest);
         let authority = address.split(['/', '?']).next().unwrap_or_default();
-        let host = match authority.strip_prefix('[') {
+        match authority.strip_prefix('[') {
             Some(rest) => rest.split(']').next().unwrap_or_default(),
             None => authority.split(':').next().unwrap_or_default(),
-        };
-        is_private_host(host)
+        }
     }
 
     /// A text setting by its path (`auth.site_url`).
@@ -482,6 +498,16 @@ pub fn is_private_host(host: &str) -> bool {
             || first & 0xffc0 == 0xfe80;
     }
     !host.contains('.') || [".localhost", ".local", ".test", ".internal"].iter().any(|ending| host.ends_with(ending))
+}
+
+/// The names of a table with their values as text, the empty ones left out.
+fn texts_of(table: Option<&Value>) -> BTreeMap<String, String> {
+    let Some(Value::Table(table)) = table else { return BTreeMap::new() };
+    table
+        .iter()
+        .filter_map(|(name, value)| Some((name.clone(), scalar_text(value)?)))
+        .filter(|(_, value)| !value.is_empty())
+        .collect()
 }
 
 /// A value by its path of keys (`auth.external.github.client_id`).
@@ -751,21 +777,50 @@ fn override_from_env(table: &mut Table, prefix: &str, env: &dyn Fn(&str) -> Opti
         let Some(value) = table.get_mut(&key) else { continue };
         match value {
             Value::Table(inner) => override_from_env(inner, &name, env),
-            Value::String(_) | Value::Integer(_) | Value::Boolean(_) | Value::Float(_) => {
+            value => {
                 if let Some(found) = env(&name) {
-                    *value = match value {
-                        Value::Integer(_) => found.parse::<i64>().map_or(Value::String(found), Value::Integer),
-                        Value::Boolean(_) => match found.as_str() {
-                            "true" | "1" => Value::Boolean(true),
-                            "false" | "0" => Value::Boolean(false),
-                            _ => Value::String(found),
-                        },
-                        _ => Value::String(found),
-                    };
+                    *value = said_by_env(found, value);
                 }
             }
-            _ => {}
         }
+    }
+}
+
+/// The settings of Supabase which a file does not name, and the environment does.
+fn add_from_env(table: &mut Table, env: &dyn Fn(&str) -> Option<String>) {
+    for entry in crate::surface::settings() {
+        if get(table, entry.name).is_some() {
+            continue;
+        }
+        let Some(found) = env(&format!("SUPABASE_{}", entry.name.to_ascii_uppercase().replace(['.', '-'], "_"))) else {
+            continue;
+        };
+        let like = entry.default.clone().and_then(|default| Value::try_from(default).ok());
+        let value = said_by_env(found, &like.unwrap_or_else(|| Value::String(String::new())));
+        let nested = entry.name.rsplit('.').fold(value, |value, key| {
+            let mut table = Table::new();
+            table.insert(key.to_owned(), value);
+            Value::Table(table)
+        });
+        if let Value::Table(nested) = nested {
+            merge(table, nested);
+        }
+    }
+}
+
+/// A value of the environment, of the kind of another one : a list is written with commas.
+fn said_by_env(found: String, like: &Value) -> Value {
+    match like {
+        Value::Integer(_) => found.parse::<i64>().map_or(Value::String(found), Value::Integer),
+        Value::Boolean(_) => match found.as_str() {
+            "true" | "1" => Value::Boolean(true),
+            "false" | "0" => Value::Boolean(false),
+            _ => Value::String(found),
+        },
+        Value::Array(_) => {
+            found.split(',').map(|part| Value::String(part.trim().to_owned())).collect::<Vec<_>>().into()
+        }
+        _ => Value::String(found),
     }
 }
 
@@ -822,6 +877,32 @@ mod tests {
         assert_eq!((today.name.as_str(), today.port, today.number("auth.jwt_expiry")), ("board", 50000, Some(60)));
         assert_eq!(today.text("auth.site_url"), Some("https://app.example.com"));
         assert_eq!(read("config.toml", SAMPLE_IN_TOML), today);
+    }
+
+    #[test]
+    fn the_environment_names_any_setting() {
+        let env = |name: &str| {
+            let said = match name {
+                "SUPABASE_API_SCHEMAS" => "public, storage",
+                "SUPABASE_AUTH_ENABLE_SIGNUP" => "false",
+                "SUPABASE_AUTH_EMAIL_OTP_LENGTH" => "8",
+                "SUPABASE_AUTH_SESSIONS_TIMEBOX" => "24h",
+                "SUPABASE_AUTH_ADDITIONAL_REDIRECT_URLS" => "https://a.test/**,https://b.test",
+                _ => return None,
+            };
+            Some(said.to_owned())
+        };
+        let file_of = "[api]\nschemas = [\"public\"]\n\n[auth.email]\nenable_signup = true\n";
+        let project = of("config.toml", file_of, &env).expect("read");
+        assert_eq!(project.schemas, ["public", "storage"], "a list of the file");
+        assert_eq!(project.flag("auth.enable_signup"), Some(false), "what the file does not name");
+        assert_eq!(project.flag("auth.email.enable_signup"), Some(true), "the rest of the file stays");
+        assert_eq!(
+            (project.number("auth.email.otp_length"), project.text("auth.sessions.timebox")),
+            (Some(8), Some("24h"))
+        );
+        let urls = project.merged["auth"]["additional_redirect_urls"].as_array().expect("a list");
+        assert_eq!(urls.len(), 2);
     }
 
     #[test]

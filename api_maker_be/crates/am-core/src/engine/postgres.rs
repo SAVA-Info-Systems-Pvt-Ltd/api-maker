@@ -23,7 +23,7 @@ use postgres_protocol::authentication::md5_hash;
 use postgres_protocol::authentication::sasl::{ChannelBinding, SCRAM_SHA_256, ScramSha256};
 use postgres_protocol::message::backend::{ErrorFields, Message};
 use postgres_protocol::message::frontend;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
@@ -45,11 +45,12 @@ use super::pg_things::{self, TAKE_OFF};
 use super::pg_tls::{Refused, Stream, Tls};
 use super::places::{Place, Places, PlacesOf};
 use super::script;
-use super::sql::{SqlDriver, Write, error_as_it_is};
+use super::sql::{self, FoundBy, Insert, Made, SqlDriver, Write, error_as_it_is};
 use super::things::{self, CONTEXT, Carried, Cleaned, Found, Kept, KeptOf, Lends, STATEMENTS};
 use super::{Engine, Family, Kind, Store, connection_string, max_connections, schema_and_table};
 use crate::app::App;
 use crate::error::{Exception, Outcome, ResponseError, Thrown};
+use crate::instance::schema;
 use crate::instance::statements::has_word;
 use crate::links::sql::{ends_its_own, only_opens};
 use crate::request::{AmData, Sender};
@@ -807,8 +808,10 @@ impl SqlDriver for PostgreSql {
     }
 
     fn finish(&self, kind: Write, statement: &mut Built, key: Option<&str>) {
-        // The rows a statement wrote are told, and counted, by what it gives back.
+        // The rows a statement wrote are told, and counted, by what it gives back. (An insert gives every column of the key
+        // back : [`Self::insert_statement`].)
         match (kind, key) {
+            (Write::Insert { .. }, Some(_)) => {}
             (_, Some(key)) => statement.sql.push_str(&format!(" RETURNING \"{key}\"")),
             (Write::Insert { .. } | Write::DeleteMany, None) => statement.sql.push_str(" RETURNING *"),
             (Write::UpdateOne | Write::UpdateMany | Write::DeleteOne, None) => {}
@@ -852,9 +855,30 @@ impl SqlDriver for PostgreSql {
         }
     }
 
-    fn ids_of_inserted(&self, written: &Written, key: &str, _sent: &dyn Fn(usize) -> Option<Bson>) -> Vec<Bson> {
-        let of = |row: &Bson| row.as_document().and_then(|row| row.get(key)).cloned().unwrap_or(Bson::Undefined);
-        written.rows.iter().map(of).collect()
+    /// The key of each row comes back as its text : a number JavaScript does not hold, or a moment of less than a millisecond, would
+    /// be the one of another row.
+    fn insert_statement(&self, am: &AmData, rows: &Bson, of_insert_api: bool) -> Outcome<Insert> {
+        let mut insert = sql::insert_statement(self, am, rows, of_insert_api)?;
+        let key = am.schema.as_deref().map(schema::key_columns).unwrap_or_default();
+        if !key.is_empty() {
+            let given = |name: &String| format!("{0}::text AS {0}", quoted(name));
+            let columns: Vec<String> = key.iter().map(given).collect();
+            insert.statement.sql.push_str(&format!(" RETURNING {}", columns.join(", ")));
+        }
+        Ok(insert)
+    }
+
+    fn found_by(&self, written: &Written, made: &Made<'_>) -> FoundBy {
+        let of = |row: &Bson| {
+            let row = row.as_document()?;
+            // (The server reads a text as the type of the column beside it.)
+            let value = |column: &String| {
+                let text = row.get(column)?.as_str()?.to_owned();
+                Some((column.clone(), if made.is_number(column) { sql::number_of(text) } else { Bson::String(text) }))
+            };
+            made.key.iter().map(value).collect::<Option<Document>>()
+        };
+        FoundBy::in_order(written.rows.iter().map(of).collect())
     }
 }
 
@@ -1660,6 +1684,41 @@ pub struct Rows {
     pub names: HashMap<u32, Named>,
 }
 
+/// How many bytes are written at once with nothing read meanwhile : what always lies between two programs.
+const FITS_BETWEEN: usize = 32 * 1024;
+
+/// The server closed the connection.
+fn ended() -> Failure {
+    std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "Connection terminated unexpectedly").into()
+}
+
+/// Writes many bytes (the statements of a long script), and reads what the server answers to the first ones meanwhile : else each
+/// of the two would wait for the other to read, once what lies between them is full.
+async fn write_long<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    mut bytes: &[u8],
+    read: &mut BytesMut,
+) -> Result<(), Failure> {
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    loop {
+        // (Over TLS the last records may still wait for their place : they are flushed.)
+        let writes = async {
+            if bytes.is_empty() { writer.flush().await.map(|()| None) } else { writer.write(bytes).await.map(Some) }
+        };
+        tokio::select! {
+            biased;
+            written = writes => match written? {
+                None => return Ok(()),
+                Some(0) => return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into()),
+                Some(written) => bytes = &bytes[written..],
+            },
+            got = reader.read_buf(read) => if got? == 0 {
+                return Err(ended());
+            },
+        }
+    }
+}
+
 /// What went wrong with a statement.
 #[derive(Debug)]
 enum Failure {
@@ -1864,13 +1923,20 @@ impl Connection {
     /// Sends bytes to the server.
     async fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
         if !std::mem::take(&mut self.gives_back) {
-            return Ok(self.stream.write_all(bytes).await?);
+            return self.write_all(bytes).await;
         }
         let mut out = BytesMut::with_capacity(bytes.len() + 80);
         frontend::query(TAKES_BACK, &mut out)?;
         out.extend_from_slice(bytes);
         self.gave_back = true;
-        Ok(self.stream.write_all(&out).await?)
+        self.write_all(&out).await
+    }
+
+    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        if bytes.len() <= FITS_BETWEEN {
+            return Ok(self.stream.write_all(bytes).await?);
+        }
+        write_long(&mut self.stream, bytes, &mut self.read).await
     }
 
     /// Reads that the server gave the settings back.
@@ -1892,11 +1958,7 @@ impl Connection {
                 return Ok(message);
             }
             if self.stream.read_buf(&mut self.read).await? == 0 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "Connection terminated unexpectedly",
-                )
-                .into());
+                return Err(ended());
             }
         }
     }
@@ -2818,6 +2880,8 @@ pub struct Transaction {
     prepared: bool,
     /// Its statements are texts of somebody ([`Transaction::runs_texts_of_others`]).
     is_of_others: bool,
+    /// Its connection stays with it after its `COMMIT`, and when a statement failed ([`Transaction::is_a_script`]).
+    stays: bool,
     /// What its statements can leave on the connection, and who finds it again.
     leaves: Leaves,
     sender: Option<Sender>,
@@ -2846,6 +2910,7 @@ impl Transaction {
             begin: begin.to_owned(),
             prepared: false,
             is_of_others: false,
+            stays: false,
             leaves: theirs.written.map(|written| written.leaves.clone()).unwrap_or_default(),
             sender: theirs.sender,
         })
@@ -2855,6 +2920,26 @@ impl Transaction {
     /// nobody's (`SELECT set_config('search_path', '', false)`), and goes before anybody else gets it.
     pub fn runs_texts_of_others(&mut self) {
         self.is_of_others = true;
+    }
+
+    /// It runs a whole script, in more than one transaction when a statement of it can stand in none ([`Self::run_alone`]) : its
+    /// connection, with what the script set on it, stays after a `COMMIT`, and after a statement which failed (what was not
+    /// committed is taken back). The next [`Self::run`] begins the next transaction ; [`Self::commit`] ends the script.
+    pub fn is_a_script(&mut self) {
+        self.runs_texts_of_others();
+        self.stays = true;
+    }
+
+    /// Runs a statement of a script between its transactions : one PostgreSQL takes in none (`create index concurrently`, `vacuum`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::run`].
+    pub async fn run_alone(&mut self, sql: &str) -> Result<(), Failed> {
+        let begin = std::mem::take(&mut self.begin);
+        let ran = self.run(&[(sql, &[])], false).await;
+        (self.begin, self.begun) = (begin, false);
+        ran.map(|_| ())
     }
 
     /// Keeps the statements of the transaction prepared on its connection, and binds the ones the connection kept before
@@ -2884,7 +2969,7 @@ impl Transaction {
             return Err(Failed::Other(Thrown::exception("The transaction is over.")));
         };
         let mut sent: Vec<(&str, &[Option<String>])> = Vec::with_capacity(statements.len() + 2);
-        let began_here = !self.begun;
+        let began_here = !self.begun && !self.begin.is_empty();
         if began_here {
             sent.push((self.begin.as_str(), &[]));
         }
@@ -2932,7 +3017,10 @@ impl Transaction {
                     once_more = false;
                     continue;
                 }
-                if ready {
+                if ready && self.stays {
+                    self.begun = false;
+                    self.connection = Some(connection);
+                } else if ready {
                     self.pool.give_back(connection);
                 } else {
                     connection.close();
@@ -2940,7 +3028,8 @@ impl Transaction {
                 let place = if began_here { place.saturating_sub(1) } else { place };
                 return Err(Failed::Statement(place, error));
             }
-            if !then_commit {
+            if !then_commit || self.stays {
+                self.begun = !then_commit;
                 self.connection = Some(connection);
             } else if self.is_committed(&mut connection).await {
                 self.pool.give_back(connection);
@@ -3022,6 +3111,15 @@ impl Transaction {
     /// When the server refused the commit (a deferred constraint), or the connection failed.
     pub async fn commit(mut self) -> Result<(), Failed> {
         let Some(mut connection) = self.connection.take() else { return Ok(()) };
+        if self.stays && !self.begun {
+            // A script whose last transaction is over.
+            if self.is_committed(&mut connection).await {
+                self.pool.give_back(connection);
+            } else {
+                connection.close();
+            }
+            return Ok(());
+        }
         match connection.query("COMMIT", &[]).await {
             Ok(_) => {
                 if self.is_committed(&mut connection).await {
@@ -3376,6 +3474,63 @@ mod tests {
             request.insert("indexTypePostgreSQL", kind);
         }
         request
+    }
+
+    /// The server writes its answers to the first statements before it reads the last ones, and little fits between the two.
+    #[tokio::test]
+    async fn a_long_text_is_written_while_its_answers_are_read() {
+        let (mut ours, mut theirs) = tokio::io::duplex(64);
+        let server = tokio::spawn(async move {
+            theirs.write_all(&[7; 100_000]).await.unwrap();
+            let mut got = vec![0; 100_000];
+            theirs.read_exact(&mut got).await.unwrap();
+            got
+        });
+        let (sent, mut read) = (vec![9; 100_000], BytesMut::new());
+        let patience = std::time::Duration::from_secs(20);
+        let written = tokio::time::timeout(patience, write_long(&mut ours, &sent, &mut read)).await;
+        written.expect("neither waits for the other").unwrap();
+        assert!(server.await.unwrap() == sent);
+        assert_eq!(read.len(), 100_000);
+        // A server which goes away meanwhile is no endless wait.
+        let (mut ours, theirs) = tokio::io::duplex(64);
+        drop(theirs);
+        assert!(write_long(&mut ours, &sent, &mut read).await.is_err());
+    }
+
+    /// An insert gives every column of the key back, as the text the server has of it : what finds the very row.
+    #[test]
+    fn an_insert_tells_the_whole_key_of_its_rows() {
+        use bson::bson;
+        let engine = PostgreSql::default();
+        let am = super::super::sql::request_with(sql::schema_with(
+            &["team_id", "user_id"],
+            doc! { "words": "string" },
+            false,
+        ));
+        let rows = bson!([{ "team_id": 5, "user_id": 1, "words": "a" }]);
+        let insert = engine.insert_statement(&am, &rows, true).expect("a statement");
+        let told = " RETURNING \"team_id\"::text AS \"team_id\", \"user_id\"::text AS \"user_id\"";
+        assert!(insert.statement.sql.ends_with(told), "{}", insert.statement.sql);
+        // Without a key : every column, for the answer.
+        let am = super::super::sql::request_with(doc! { "properties": { "words": "string" } });
+        let insert = engine.insert_statement(&am, &bson!({ "words": "a" }), true).expect("a statement");
+        assert!(insert.statement.sql.ends_with(") RETURNING *"), "{}", insert.statement.sql);
+
+        // A number is one as far as JavaScript holds it ; a text is one whatever it says.
+        let mut schema = sql::schema_with(&["id"], Document::new(), true);
+        let key = ["id".to_owned()];
+        let written = |ids: &[&str]| Written {
+            rows: ids.iter().map(|id| bson!({ "id": (*id) })).collect(),
+            ..Written::default()
+        };
+        let rows = bson!([{}, {}]);
+        let found = engine.found_by(&written(&["7", "288230376151711747"]), &Made::of(&rows, Some(&schema), &key));
+        let large = Some(doc! { "id": "288230376151711747" });
+        assert_eq!(found, FoundBy::in_order(vec![Some(doc! { "id": 7 }), large]));
+        schema.insert("properties", doc! { "id": { "__type": "string", "isPrimaryKey": true } });
+        let found = engine.found_by(&written(&["7", "07"]), &Made::of(&rows, Some(&schema), &key));
+        assert_eq!(found.rows, [Some(doc! { "id": "7" }), Some(doc! { "id": "07" })]);
     }
 
     #[test]

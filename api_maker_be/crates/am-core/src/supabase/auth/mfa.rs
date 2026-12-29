@@ -1,22 +1,33 @@
-//! Multi-factor authentication with TOTP (RFC 6238 : HMAC-SHA1, 30 seconds, 6 digits) : `POST /factors`,
-//! `/factors/{id}/challenge`, `/factors/{id}/verify`, `DELETE /factors/{id}`. A verified code raises the session to
-//! `aal2` and adds `totp` to its methods (`amr`).
+//! The second factor of a sign-in : `POST /factors`, `/factors/{id}/challenge`, `/factors/{id}/verify`, `DELETE /factors/{id}`.
+//! A code of an authenticator app (TOTP, RFC 6238 : HMAC-SHA1, 30 seconds, 6 digits), a code by SMS (`[auth.mfa.phone]`), a
+//! passkey ([`super::webauthn_factors`]), and codes to come back with when all of them are lost ([`super::recovery_codes`]).
 //!
-//! And with WebAuthn (`[auth.mfa.web_authn]`) : the first challenge of a factor asks the browser to make a credential
-//! (`create`), the next ones to sign with it (`request`) ; a verified one raises the session the same way, with
-//! `mfa/webauthn`. The credential is kept in the factor (`web_authn_credential`), as GoTrue keeps it.
+//! A verified factor raises the session to `aal2` and adds its way to the methods of it (`amr`). It is worth what guards it :
+//! once an account has one, a session which was not raised adds no other factor and changes no password, address or phone
+//! ([`super::users::update_user`]) ; the sessions which were not raised end when it is used ; the ones it raised are lowered
+//! when it goes ; and a challenge is good once, for who asked for it.
 
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use serde_json::{Map, Value, json};
 
+use super::audit::{self, Actor, Entry};
 use super::hooks::{self, Name};
-use super::users::{self, field};
-use super::{AuthError, Result, Settings, ok, text};
+use super::mail::{self, Change};
+use super::users::{self, Session, field};
+use super::{
+    AuthError, Result, Settings, no_method, nowhere, ok, params, recovery_codes, sessions, sms, webauthn_factors,
+};
 use crate::supabase::keys::Caller;
 use crate::supabase::{Asked, Context, Reply};
 
 /// How long a challenge may be answered, in seconds.
-const CHALLENGE_SECONDS: i64 = 300;
+pub(super) const CHALLENGE_SECONDS: i64 = 300;
+
+/// The most factors which count of one user, whatever the settings let them begin.
+const MOST_VERIFIED: usize = 10;
+
+/// What an unknown kind of factor is answered.
+const KINDS: &str = "factor_type needs to be totp, phone, or webauthn";
 
 const BASE32: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -84,9 +95,11 @@ pub fn code_matches(secret: &str, code: &str, now: i64) -> bool {
     [-30, 0, 30].iter().any(|shift| am_crypto::hash::same_secret(totp(secret, now + shift).as_bytes(), code.as_bytes()))
 }
 
-/// The QR code of a URI as an SVG, as GoTrue draws it (squares of 3 pixels, a margin of 4 squares).
+/// The QR code of a URI as an SVG, as GoTrue draws it (squares of 3 pixels, a margin of 4 squares, the highest correction).
 fn qr_svg(uri: &str) -> String {
-    let Ok(code) = qrcode::QrCode::new(uri.as_bytes()) else { return String::new() };
+    let Ok(code) = qrcode::QrCode::with_error_correction_level(uri.as_bytes(), qrcode::EcLevel::H) else {
+        return String::new();
+    };
     let width = code.width();
     let colors = code.to_colors();
     let size = (width + 8) * 3;
@@ -106,86 +119,276 @@ fn qr_svg(uri: &str) -> String {
     svg
 }
 
-/// `POST /factors` : a new TOTP factor of the caller, unverified, with its secret, its URI and its QR code.
-pub(super) async fn enroll(
+/// Who asks about factors : the user, and the session of their token.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Of<'a> {
+    pub user: &'a Value,
+    pub session: &'a Session,
+}
+
+impl Of<'_> {
+    /// The id of the user.
+    pub(super) fn id(&self) -> &str {
+        field(self.user, "id").unwrap_or_default()
+    }
+
+    /// Their session, which a factor is of.
+    ///
+    /// # Errors
+    ///
+    /// When the token has none : one the project signed itself.
+    fn in_session(&self, what: &str) -> Result<&str> {
+        if self.session.id.is_empty() {
+            return Err(AuthError::unexpected(format!("A valid session and {what}")));
+        }
+        Ok(&self.session.id)
+    }
+}
+
+/// `/factors…`.
+///
+/// # Errors
+///
+/// A caller who is not signed in, or a guest, and what each step refuses.
+pub(super) async fn route(
     context: &Context,
     settings: &Settings,
+    asked: &Asked,
     caller: &Caller,
-    body: &Map<String, Value>,
+    path: &str,
+    now: i64,
 ) -> Result<Reply> {
-    let user = users::signed_in_user(context, caller).await?;
-    let kind = text(body, "factor_type").unwrap_or_default();
-    if kind == "webauthn" {
-        return enroll_webauthn(context, settings, &user, body).await;
+    let (user, session) = users::signed_in_self(context, caller).await?;
+    // (GoTrue reads it in the token : a guest who became somebody asks for a new one first.)
+    if caller.claims.get("is_anonymous").and_then(Value::as_bool).unwrap_or(false) {
+        let said = "Anonymous user not allowed to perform these actions";
+        return Err(AuthError::new(403, "no_authorization", said));
     }
-    if kind != "totp" {
-        return Err(AuthError::new(
-            422,
-            "mfa_factor_type_not_supported",
-            format!("Factor type {kind} is not supported by this engine yet"),
-        ));
+    let of = Of { user: &user, session: &session };
+    let rest = path.trim_start_matches("/factors").trim_start_matches('/');
+    let method = asked.method.as_str();
+    if rest.is_empty() {
+        return if method == "POST" { enroll(context, settings, asked, of).await } else { Ok(no_method()) };
     }
-    if !settings.totp_enroll {
-        return Err(AuthError::new(422, "mfa_totp_enroll_not_enabled", "MFA enroll is disabled for TOTP"));
+    if let Some(step) = rest.strip_prefix("recovery-codes") {
+        return recovery_codes::route(context, settings, asked, of, step, now).await;
     }
-    let id = field(&user, "id").unwrap_or_default().to_owned();
-    let friendly = text(body, "friendly_name").map(str::to_owned);
-    let count = context
-        .sql("SELECT count(*)::text FROM auth.mfa_factors WHERE user_id = $1::uuid", &[Some(id.clone())])
+    let (id, step) = rest.split_once('/').unwrap_or((rest, ""));
+    let factor = factor_of(context, of.id(), id).await?;
+    match (method, step) {
+        ("POST", "challenge") => challenge(context, settings, asked, of, &factor, now).await,
+        ("POST", "verify") => verify(context, settings, asked, of, &factor, now).await,
+        ("DELETE", "") => unenroll(context, settings, asked, of, &factor).await,
+        (_, "challenge" | "verify" | "") => Ok(no_method()),
+        _ => Ok(nowhere(path)),
+    }
+}
+
+/// The factor of a user with an id.
+///
+/// # Errors
+///
+/// An id which is none, a factor which is not theirs.
+pub(super) async fn factor_of(context: &Context, user_id: &str, factor: &str) -> Result<Value> {
+    if params::id(factor).is_err() {
+        return Err(AuthError::new(404, "validation_failed", "factor_id must be an UUID"));
+    }
+    context
+        .sql_json(
+            "SELECT json_build_object('id', id, 'status', status, 'secret', secret, 'factor_type', factor_type, 'phone', phone, \
+             'challenged', extract(epoch from last_challenged_at), 'credential', web_authn_credential)::text \
+             FROM auth.mfa_factors WHERE id = $1::uuid AND user_id = $2::uuid",
+            &[Some(factor.to_owned()), Some(user_id.to_owned())],
+        )
         .await
-        .map_err(|error| AuthError::database("Database error finding factors", &error))?;
-    let enrolled: i64 = count
-        .rows
-        .first()
-        .and_then(|row| row.first().cloned().flatten())
-        .and_then(|text| text.parse().ok())
-        .unwrap_or(0);
-    if enrolled >= settings.max_factors {
-        return Err(AuthError::new(
-            422,
-            "too_many_enrolled_mfa_factors",
-            "Maximum number of verified factors reached, unenroll to continue",
-        ));
+        .map_err(|error| AuthError::database("Database error loading factor", &error))?
+        .ok_or_else(|| AuthError::new(404, "mfa_factor_not_found", "Factor not found"))
+}
+
+/// A factor a user has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Had {
+    name: String,
+    /// `totp`, `phone`, `webauthn`, `recovery_code`.
+    pub kind: String,
+    pub verified: bool,
+}
+
+/// What a new factor has to keep to (GoTrue's `validateFactors`). The ones somebody began and left go first. Gives the factors
+/// the user has.
+///
+/// # Errors
+///
+/// A name another one has, too many of them, a session which no factor raised though the user has one.
+pub(super) async fn may_enroll(context: &Context, settings: &Settings, of: Of<'_>, name: &str) -> Result<Vec<Had>> {
+    let sql = format!(
+        "WITH left_over AS (DELETE FROM auth.mfa_factors f WHERE f.status <> 'verified' \
+           AND NOT EXISTS (SELECT 1 FROM auth.mfa_challenges c WHERE c.factor_id = f.id) \
+           AND f.created_at + interval '{CHALLENGE_SECONDS} seconds' < now() RETURNING f.id) \
+         SELECT coalesce(json_agg(json_build_object('name', coalesce(f.friendly_name, ''), 'kind', f.factor_type, \
+           'verified', f.status = 'verified')), '[]')::text FROM auth.mfa_factors f \
+         WHERE f.user_id = $1::uuid AND f.id NOT IN (SELECT id FROM left_over)"
+    );
+    let found = context
+        .sql_json(&sql, &[Some(of.id().to_owned())])
+        .await
+        .map_err(|error| AuthError::database("Database error finding factors", &error))?
+        .unwrap_or_default();
+    let text = |factor: &Value, name: &str| factor[name].as_str().unwrap_or_default().to_owned();
+    let had: Vec<Had> = found
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|factor| Had {
+            name: text(factor, "name"),
+            kind: text(factor, "kind"),
+            verified: factor["verified"].as_bool().unwrap_or(false),
+        })
+        .collect();
+    if had.iter().any(|factor| factor.name == name) {
+        let quoted = crate::supabase::tokens::go_quote(name);
+        let said = format!("A factor with the friendly name {quoted} for this user already exists");
+        return Err(AuthError::new(422, "mfa_factor_name_conflict", said));
     }
-    let issuer = text(body, "issuer").map(str::to_owned).unwrap_or_else(|| {
-        settings
-            .site_url
-            .split("://")
-            .nth(1)
-            .unwrap_or(&settings.site_url)
-            .split(['/', ':'])
-            .next()
-            .unwrap_or_default()
-            .to_owned()
-    });
-    let account = field(&user, "email").or_else(|| field(&user, "phone")).unwrap_or_default().to_owned();
+    let verified = had.iter().filter(|factor| factor.verified).count();
+    if had.len() as i64 >= settings.max_factors || verified >= MOST_VERIFIED {
+        let said = "Maximum number of verified factors reached, unenroll to continue";
+        return Err(AuthError::new(422, "too_many_enrolled_mfa_factors", said));
+    }
+    if verified > 0 && !of.session.raised {
+        return Err(AuthError::new(403, "insufficient_aal", "AAL2 required to enroll a new factor"));
+    }
+    Ok(had)
+}
+
+/// Writes a new factor, not verified yet : its id.
+pub(super) async fn keep_factor(
+    context: &Context,
+    of: Of<'_>,
+    kind: &str,
+    name: &str,
+    (secret, phone): (Option<&str>, Option<&str>),
+) -> Result<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    // (A factor without a secret has an empty one : Supabase Auth reads no user one of whose factors has NULL there.)
+    let sql = "INSERT INTO auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret, phone) \
+               VALUES ($1::uuid, $2::uuid, $3::text, $4::text::auth.factor_type, 'unverified', now(), now(), coalesce($5::text, ''), $6::text)";
+    let values =
+        [Some(&*id), Some(of.id()), Some(name), Some(kind), secret, phone].map(|value| value.map(str::to_owned));
+    context.sql(sql, &values).await.map_err(|error| {
+        // Two requests at once : the second one finds the name, or the number, taken.
+        if error.code() == Some("23505") {
+            let quoted = crate::supabase::tokens::go_quote(name);
+            let said = format!("A factor with the friendly name {quoted} for this user already exists");
+            AuthError::new(422, "mfa_factor_name_conflict", said)
+        } else {
+            AuthError::database("Database error creating factor", &error)
+        }
+    })?;
+    Ok(id)
+}
+
+/// `POST /factors` : a new factor of the caller, not verified yet.
+async fn enroll(context: &Context, settings: &Settings, asked: &Asked, of: Of<'_>) -> Result<Reply> {
+    of.in_session("a registered user are required to enroll a factor")?;
+    let body = params::of(asked, &params::ENROLL)?;
+    let given = |name: &str| body.get(name).and_then(Value::as_str).unwrap_or_default();
+    let name = given("friendly_name");
+    let off = |kind: &str, said: &str| {
+        let code = format!("mfa_{kind}_enroll_not_enabled");
+        Err(AuthError::new(422, &code, format!("MFA enroll is disabled for {said}")))
+    };
+    match given("factor_type") {
+        "phone" if !settings.phone_factor.enroll => off("phone", "Phone"),
+        "totp" if !settings.totp_enroll => off("totp", "TOTP"),
+        "webauthn" if !settings.webauthn_enroll => off("webauthn", "WebAuthn"),
+        "phone" => enroll_phone(context, settings, asked, of, name, given("phone")).await,
+        "totp" => enroll_totp(context, settings, asked, of, name, given("issuer")).await,
+        "webauthn" => {
+            may_enroll(context, settings, of, name).await?;
+            let id = keep_factor(context, of, "webauthn", name, (None, None)).await?;
+            let about = json!({ "factor_id": id, "factor_type": "webauthn" });
+            note(context, settings, asked, of, audit::FACTOR_ENROLLED, about).await;
+            Ok(ok(&json!({ "id": id, "type": "webauthn", "friendly_name": name })))
+        }
+        _ => Err(AuthError::validation(KINDS)),
+    }
+}
+
+/// Notes what a user did with their factors, and from where.
+pub(super) async fn note(
+    context: &Context,
+    settings: &Settings,
+    asked: &Asked,
+    of: Of<'_>,
+    action: audit::Action,
+    about: Value,
+) {
+    audit::note(context, settings, &[Entry::of(&Actor::user(of.user), action, about).from(asked)]).await;
+}
+
+/// A phone number the codes of a second factor go to.
+async fn enroll_phone(
+    context: &Context,
+    settings: &Settings,
+    asked: &Asked,
+    of: Of<'_>,
+    name: &str,
+    given: &str,
+) -> Result<Reply> {
+    if given.is_empty() {
+        return Err(AuthError::validation("Phone number required to enroll Phone factor"));
+    }
+    let phone = users::valid_phone(given)?;
+    let same = |factor: &&Value| factor["factor_type"] == "phone" && factor["phone"] == *phone;
+    let factors = of.user["factors"].as_array();
+    if factors.into_iter().flatten().filter(same).any(|factor| factor["status"] == "verified") {
+        let said = "A verified phone factor already exists, unenroll the existing factor to continue";
+        return Err(AuthError::new(422, "mfa_verified_factor_exists", said));
+    }
+    // The same number begun again : the first one was never used.
+    context
+        .sql(
+            "DELETE FROM auth.mfa_factors WHERE user_id = $1::uuid AND factor_type = 'phone' AND status <> 'verified' \
+             AND phone = $2::text",
+            &[Some(of.id().to_owned()), Some(phone.clone())],
+        )
+        .await
+        .map_err(|error| AuthError::database("Database error deleting unverified phone factors", &error))?;
+    may_enroll(context, settings, of, name).await?;
+    let id = keep_factor(context, of, "phone", name, (None, Some(&phone))).await?;
+    let about = json!({ "factor_id": id, "factor_type": "phone" });
+    note(context, settings, asked, of, audit::FACTOR_ENROLLED, about).await;
+    Ok(ok(&json!({ "id": id, "type": "phone", "friendly_name": name, "phone": given })))
+}
+
+/// An authenticator app : its secret, its URI and its QR code.
+async fn enroll_totp(
+    context: &Context,
+    settings: &Settings,
+    asked: &Asked,
+    of: Of<'_>,
+    name: &str,
+    issuer: &str,
+) -> Result<Reply> {
+    let site = settings.site_url.split_once("://").map_or(settings.site_url.as_str(), |(_, rest)| rest);
+    let issuer = if issuer.is_empty() { site.split('/').next().unwrap_or(site) } else { issuer };
+    may_enroll(context, settings, of, name).await?;
+    let account = field(of.user, "email").or_else(|| field(of.user, "phone")).unwrap_or_default();
     let secret = new_secret();
     // As GoTrue writes it (pquerna/otp : a `url.URL` of Go) : the label is a path, the issuer a value of the query.
     let uri = format!(
         "otpauth://totp/{}:{}?algorithm=SHA1&digits=6&issuer={}&period=30&secret={secret}",
-        go_path_escape(&issuer),
-        go_path_escape(&account),
-        super::external::go_escape(&issuer)
+        go_path_escape(issuer),
+        go_path_escape(account),
+        super::external::go_escape(issuer)
     );
-    let factor = uuid::Uuid::new_v4().to_string();
-    context
-        .sql(
-            "INSERT INTO auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret) \
-             VALUES ($1::uuid, $2::uuid, $3::text, 'totp', 'unverified', now(), now(), $4::text)",
-            &[Some(factor.clone()), Some(id), friendly.clone(), Some(secret.clone())],
-        )
-        .await
-        .map_err(|error| {
-            if error.code() == Some("23505") {
-                AuthError::new(422, "mfa_factor_name_conflict", "A factor with the friendly name already exists")
-            } else {
-                AuthError::database("Database error saving factor", &error)
-            }
-        })?;
+    let id = keep_factor(context, of, "totp", name, (Some(&secret), None)).await?;
+    note(context, settings, asked, of, audit::FACTOR_ENROLLED, json!({ "factor_id": id })).await;
     Ok(ok(&json!({
-        "id": factor,
+        "id": id,
         "type": "totp",
-        "friendly_name": friendly.unwrap_or_default(),
+        "friendly_name": name,
         "totp": { "qr_code": qr_svg(&uri), "secret": secret, "uri": uri },
     })))
 }
@@ -204,406 +407,331 @@ fn go_path_escape(text: &str) -> String {
     out
 }
 
-/// The factor of the caller with an id.
-async fn factor_of(context: &Context, user_id: &str, factor: &str) -> Result<Value> {
-    if uuid::Uuid::parse_str(factor).is_err() {
-        return Err(AuthError::new(404, "mfa_factor_not_found", "Factor not found"));
+/// Whether a kind of factor may be used, else GoTrue's refusal.
+fn may_verify(settings: &Settings, kind: &str) -> Result<()> {
+    let (on, name) = match kind {
+        "phone" => (settings.phone_factor.verify, "Phone"),
+        "totp" => (settings.totp_verify, "TOTP"),
+        "webauthn" => (settings.webauthn_verify, "WebAuthn"),
+        _ => return Err(AuthError::validation(KINDS)),
+    };
+    if on {
+        return Ok(());
     }
-    context
-        .sql_json(
-            "SELECT json_build_object('id', id, 'status', status, 'secret', secret, 'factor_type', factor_type, \
-             'credential', web_authn_credential)::text \
-             FROM auth.mfa_factors WHERE id = $1::uuid AND user_id = $2::uuid",
-            &[Some(factor.to_owned()), Some(user_id.to_owned())],
-        )
-        .await
-        .map_err(|error| AuthError::database("Database error finding factor", &error))?
-        .ok_or_else(|| AuthError::new(404, "mfa_factor_not_found", "Factor not found"))
+    let code = format!("mfa_{kind}_verify_not_enabled");
+    Err(AuthError::new(422, &code, format!("MFA verification is disabled for {name}")))
 }
 
-/// `/factors/{id}/challenge`, `/factors/{id}/verify`, `DELETE /factors/{id}`.
-pub(super) async fn route(
+/// Notes a challenge of a factor, and that it was challenged now.
+pub(super) async fn keep_challenge(
+    context: &Context,
+    asked: &Asked,
+    factor_id: &str,
+    (code, session): (Option<&str>, Option<&Value>),
+) -> Result<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let sql = format!(
+        "{}, made AS (INSERT INTO auth.mfa_challenges (id, factor_id, created_at, ip_address, otp_code, web_authn_session_data) \
+         VALUES ($1::uuid, $2::uuid, now(), $3::inet, $4::text, $5::jsonb) RETURNING id) \
+         UPDATE auth.mfa_factors SET last_challenged_at = now() WHERE id = $2::uuid",
+        super::without_old("mfa_challenges", super::A_DAY_OLD)
+    );
+    let values = [
+        Some(id.clone()),
+        Some(factor_id.to_owned()),
+        Some(super::ip_of(asked)),
+        code.map(str::to_owned),
+        session.map(Value::to_string),
+    ];
+    context.sql(&sql, &values).await.map_err(|error| AuthError::database("Database error saving challenge", &error))?;
+    Ok(id)
+}
+
+/// `POST /factors/{id}/challenge`.
+async fn challenge(
     context: &Context,
     settings: &Settings,
     asked: &Asked,
-    caller: &Caller,
-    rest: &str,
-    body: &Map<String, Value>,
+    of: Of<'_>,
+    factor: &Value,
     now: i64,
 ) -> Result<Reply> {
-    let user = users::signed_in_user(context, caller).await?;
-    let user_id = field(&user, "id").unwrap_or_default().to_owned();
-    let mut parts = rest.split('/');
-    let factor_id = parts.next().unwrap_or_default().to_owned();
-    let action = parts.next();
-    let factor = factor_of(context, &user_id, &factor_id).await?;
-    let webauthn = factor.get("factor_type").and_then(Value::as_str) == Some("webauthn");
-    match (asked.method.as_str(), action) {
-        ("POST", Some("challenge")) if webauthn => {
-            webauthn_challenge(context, settings, asked, &user, &factor, body, now).await
-        }
-        ("POST", Some("verify")) if webauthn => {
-            webauthn_verify(context, settings, caller, &user_id, &factor_id, &factor, body, now).await
-        }
-        ("POST", Some("challenge")) => {
-            let challenge = uuid::Uuid::new_v4().to_string();
-            context
-                .sql(
-                    "WITH made AS (INSERT INTO auth.mfa_challenges (id, factor_id, created_at, ip_address) \
-                     VALUES ($1::uuid, $2::uuid, now(), $3::inet) RETURNING id) \
-                     UPDATE auth.mfa_factors SET last_challenged_at = now() WHERE id = $2::uuid",
-                    &[Some(challenge.clone()), Some(factor_id.clone()), Some(asked.remote.to_string())],
-                )
-                .await
-                .map_err(|error| AuthError::database("Database error saving challenge", &error))?;
-            Ok(ok(&json!({ "id": challenge, "type": "totp", "expires_at": now + CHALLENGE_SECONDS })))
-        }
-        ("POST", Some("verify")) => {
-            if !settings.totp_verify {
-                return Err(AuthError::new(
-                    422,
-                    "mfa_totp_verify_not_enabled",
-                    "MFA verification is disabled for TOTP",
-                ));
+    let kind = field(factor, "factor_type").unwrap_or_default();
+    let factor_id = field(factor, "id").unwrap_or_default();
+    may_verify(settings, kind)?;
+    let code = match kind {
+        "webauthn" => return webauthn_factors::challenge(context, settings, asked, of, factor, now).await,
+        "phone" => {
+            let body = params::of(asked, &params::CHALLENGE)?;
+            users::check_channel(settings, &body)?;
+            let phone = field(factor, "phone").unwrap_or_default();
+            let frequency = settings.phone_factor.frequency;
+            if let Some(wait) = users::too_soon(factor["challenged"].as_f64(), frequency, users::exact(now)) {
+                return Err(users::rate_limited("over_sms_send_rate_limit", wait));
             }
-            let challenge = text(body, "challenge_id").unwrap_or_default().to_owned();
-            let code = text(body, "code").unwrap_or_default().to_owned();
-            let found = context
-                .sql_json(
-                    "SELECT json_build_object('age', extract(epoch from now() - created_at), 'verified', verified_at IS NOT NULL)::text \
-                     FROM auth.mfa_challenges WHERE id = $1::uuid AND factor_id = $2::uuid",
-                    &[Some(challenge.clone()).filter(|id| uuid::Uuid::parse_str(id).is_ok()).or(Some(uuid::Uuid::nil().to_string())), Some(factor_id.clone())],
-                )
-                .await
-                .map_err(|error| AuthError::database("Database error finding challenge", &error))?
-                .ok_or_else(|| AuthError::new(404, "mfa_challenge_not_found", "Challenge not found"))?;
-            if found.get("age").and_then(Value::as_f64).unwrap_or(f64::MAX) > CHALLENGE_SECONDS as f64 {
-                return Err(AuthError::new(
-                    422,
-                    "mfa_challenge_expired",
-                    format!(
-                        "MFA challenge {challenge} has expired, verify against another challenge or create a new challenge."
-                    ),
-                ));
-            }
-            let secret = factor.get("secret").and_then(Value::as_str).unwrap_or_default();
-            let valid = code_matches(secret, &code, now);
-            // The project's own rule of how often a code is tried (`mfa_verification_attempt`).
-            let about = || {
-                let mut about = Map::new();
-                about.insert("user_id".to_owned(), json!(user_id));
-                about.insert("factor_id".to_owned(), json!(factor_id));
-                about.insert("factor_type".to_owned(), json!("totp"));
-                about.insert("valid".to_owned(), json!(valid));
-                about
-            };
-            if let Some(rejected) = hooks::attempt(context, settings, Name::MfaVerification, about).await? {
-                super::sessions::end_sessions(context, &user_id).await?;
-                return Err(AuthError::new(403, "mfa_verification_rejected", rejected.message));
-            }
-            if !valid {
-                return Err(AuthError::new(422, "mfa_verification_failed", "Invalid TOTP code entered"));
-            }
-            raise(context, settings, caller, &user_id, &factor_id, &challenge, "totp", now).await
+            let code = users::code(settings.phone_factor.otp_length);
+            sms::send_second_factor(context, settings, &users::present(of.user, false), phone, &code).await?;
+            Some(code)
         }
-        ("DELETE", None) => {
-            let verified = factor.get("status").and_then(Value::as_str) == Some("verified");
-            let aal = caller.claims.get("aal").and_then(Value::as_str).unwrap_or("aal1");
-            if verified && aal != "aal2" {
-                return Err(AuthError::new(403, "insufficient_aal", "AAL2 required to unenroll verified factor"));
-            }
-            context
-                .sql("DELETE FROM auth.mfa_factors WHERE id = $1::uuid", &[Some(factor_id.clone())])
-                .await
-                .map_err(|error| AuthError::database("Database error deleting factor", &error))?;
-            Ok(ok(&json!({ "id": factor_id })))
-        }
-        _ => Err(AuthError::new(404, "not_found", "Not Found")),
+        _ => None,
+    };
+    let id = keep_challenge(context, asked, factor_id, (code.as_deref(), None)).await?;
+    let about = json!({ "factor_id": factor_id, "factor_status": factor["status"] });
+    note(context, settings, asked, of, audit::CHALLENGE_CREATED, about).await;
+    Ok(ok(&json!({ "id": id, "type": kind, "expires_at": now + CHALLENGE_SECONDS })))
+}
+
+/// The challenge which is answered : one of this factor, not used yet, asked for from the same address, in time.
+///
+/// # Errors
+///
+/// In GoTrue's words, for any other one.
+pub(super) async fn challenge_of(context: &Context, asked: &Asked, factor_id: &str, id: &str) -> Result<Value> {
+    let id = params::id(id).unwrap_or_default().to_string();
+    let sql = format!(
+        "SELECT json_build_object('id', id, 'age', extract(epoch from now() - created_at), 'used', verified_at IS NOT NULL, \
+         'created', {}, 'address', host(ip_address), 'code', otp_code, 'session', web_authn_session_data)::text \
+         FROM auth.mfa_challenges WHERE id = $1::uuid AND factor_id = $2::uuid",
+        users::ts("created_at")
+    );
+    let found = context
+        .sql_json(&sql, &[Some(id.clone()), Some(factor_id.to_owned())])
+        .await
+        .map_err(|error| AuthError::database("Database error finding Challenge", &error))?
+        .ok_or_else(|| {
+            let said = "MFA factor with the provided challenge ID not found";
+            AuthError::new(422, "mfa_factor_not_found", said)
+        })?;
+    if found["used"].as_bool().unwrap_or(true) || found["address"].as_str() != Some(super::ip_of(asked).as_str()) {
+        let said = "Challenge and verify IP addresses mismatch.";
+        return Err(AuthError::new(422, "mfa_ip_address_mismatch", said));
+    }
+    if found["age"].as_f64().unwrap_or(f64::MAX) > CHALLENGE_SECONDS as f64 {
+        context
+            .sql("DELETE FROM auth.mfa_challenges WHERE id = $1::uuid", &[Some(id.clone())])
+            .await
+            .map_err(|error| AuthError::database("Database error deleting challenge", &error))?;
+        let said =
+            format!("MFA challenge {id} has expired, verify against another challenge or create a new challenge.");
+        return Err(AuthError::new(422, "mfa_challenge_expired", said));
+    }
+    Ok(found)
+}
+
+/// The project's own rule of how often a factor is tried (`mfa_verification_attempt`).
+///
+/// # Errors
+///
+/// What it refuses : the sessions of the user are over then.
+pub(super) async fn attempted(
+    context: &Context,
+    settings: &Settings,
+    of: Of<'_>,
+    (factor_id, kind): (&str, &str),
+    valid: bool,
+) -> Result<()> {
+    let about = || {
+        let mut about = Map::new();
+        about.insert("user_id".to_owned(), json!(of.id()));
+        about.insert("factor_id".to_owned(), json!(factor_id));
+        about.insert("factor_type".to_owned(), json!(kind));
+        about.insert("valid".to_owned(), json!(valid));
+        about
+    };
+    let Some(rejected) = hooks::attempt(context, settings, Name::MfaVerification, about).await? else { return Ok(()) };
+    sessions::end_sessions(context, of.id()).await?;
+    Err(AuthError::new(403, "mfa_verification_rejected", rejected.message))
+}
+
+/// `POST /factors/{id}/verify`.
+async fn verify(
+    context: &Context,
+    settings: &Settings,
+    asked: &Asked,
+    of: Of<'_>,
+    factor: &Value,
+    now: i64,
+) -> Result<Reply> {
+    let kind = field(factor, "factor_type").unwrap_or_default();
+    let factor_id = field(factor, "id").unwrap_or_default();
+    let body = params::of(asked, &params::VERIFY_FACTOR)?;
+    let given = |name: &str| body.get(name).and_then(Value::as_str).unwrap_or_default();
+    let code = given("code");
+    if code.is_empty() && kind != "webauthn" {
+        return Err(AuthError::validation("Code needs to be non-empty"));
+    }
+    may_verify(settings, kind)?;
+    if kind == "webauthn" {
+        return webauthn_factors::verify(context, settings, asked, of, factor, &body, now).await;
+    }
+    let challenge = challenge_of(context, asked, factor_id, given("challenge_id")).await?;
+    let (valid, method, wrong) = if kind == "phone" {
+        let sent = field(&challenge, "code").unwrap_or_default();
+        let same = !sent.is_empty() && am_crypto::hash::same_secret(sent.as_bytes(), code.as_bytes());
+        (same, "mfa/phone", "Invalid MFA Phone code entered")
+    } else {
+        let secret = field(factor, "secret").unwrap_or_default();
+        (code_matches(secret, code, now), "totp", "Invalid TOTP code entered")
+    };
+    attempted(context, settings, of, (factor_id, kind), valid).await?;
+    if !valid {
+        return Err(AuthError::new(422, "mfa_verification_failed", wrong));
+    }
+    let token = token_of_raised(context, settings, of, method, now).await?;
+    let challenge = field(&challenge, "id");
+    let raised = raise(context, settings, of, factor_id, challenge, method, token).await?;
+    verified(context, settings, asked, of, factor, challenge.unwrap_or_default()).await;
+    Ok(raised)
+}
+
+/// Notes what raised a session, whose refresh token another one took the place of.
+pub(super) async fn raising(
+    context: &Context,
+    settings: &Settings,
+    asked: &Asked,
+    of: Of<'_>,
+    action: audit::Action,
+    about: Value,
+) {
+    let actor = Actor::user(of.user);
+    let noted = [Entry::of(&actor, action, about).from(asked), Entry::of(&actor, audit::TOKEN_REVOKED, Value::Null)];
+    audit::note(context, settings, &noted).await;
+}
+
+/// Notes that a factor was verified, and tells its user of one which counts from now on.
+pub(super) async fn verified(
+    context: &Context,
+    settings: &Settings,
+    asked: &Asked,
+    of: Of<'_>,
+    factor: &Value,
+    challenge: &str,
+) {
+    let kind = field(factor, "factor_type").unwrap_or_default();
+    let about = json!({ "challenge_id": challenge, "factor_id": factor["id"], "factor_type": kind });
+    raising(context, settings, asked, of, audit::VERIFICATION_ATTEMPTED, about).await;
+    if factor["status"] != "verified" {
+        let change = Change { factor_type: kind, ..Change::default() };
+        mail::notify(context, settings, mail::Kind::FactorEnrolled, of.id(), change).await;
     }
 }
 
-/// A verified challenge raises the session of the caller to `aal2` with its method, the factor verified, a new refresh
-/// token : the answer of a sign-in with it.
-#[expect(clippy::too_many_arguments, reason = "the parts of the verification, each named where it is called")]
-async fn raise(
+/// The access token of the session a factor is about to raise. It is made first : a hook of the project which refuses it leaves
+/// the session, the challenge and the codes as they were.
+pub(super) async fn token_of_raised(
     context: &Context,
     settings: &Settings,
-    caller: &Caller,
-    user_id: &str,
-    factor_id: &str,
-    challenge: &str,
+    of: Of<'_>,
     method: &str,
     now: i64,
+) -> Result<(String, i64)> {
+    let session = of.in_session("a registered user are required to verify a factor")?;
+    sessions::token_of_raised(context, settings, of.user, session, method, now).await
+}
+
+/// A verified factor raises the session of the caller to `aal2`, by its method, with a new refresh token : the answer of a
+/// sign-in with it. The factor counts from now on. The other sessions of the user which no factor raised end, but the ones of
+/// programs they signed in to, and what they began of the same kind goes.
+pub(super) async fn raise(
+    context: &Context,
+    settings: &Settings,
+    of: Of<'_>,
+    factor_id: &str,
+    challenge: Option<&str>,
+    method: &str,
+    token: (String, i64),
 ) -> Result<Reply> {
-    let session = caller.claims.get("session_id").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let refresh = super::sessions::refresh_token_for_mfa();
-    context
+    let refresh = sessions::refresh_token();
+    let raised = context
         .sql(
-            "WITH challenge AS (UPDATE auth.mfa_challenges SET verified_at = now() WHERE id = $1::uuid RETURNING id), \
-             factor AS (UPDATE auth.mfa_factors SET status = 'verified', updated_at = now() WHERE id = $2::uuid RETURNING id), \
-             session AS (UPDATE auth.sessions SET aal = 'aal2', factor_id = $2::uuid, updated_at = now() WHERE id = $3::uuid RETURNING id), \
+            "WITH challenge AS (UPDATE auth.mfa_challenges SET verified_at = now() WHERE id = $1::uuid AND verified_at IS NULL \
+               RETURNING id), \
+             factor AS (UPDATE auth.mfa_factors SET status = 'verified', updated_at = now() WHERE id = $2::uuid \
+               AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM challenge)) RETURNING id, factor_type), \
+             session AS (UPDATE auth.sessions SET aal = 'aal2', factor_id = $2::uuid, updated_at = now() WHERE id = $3::uuid \
+               AND EXISTS (SELECT 1 FROM factor) RETURNING id), \
              claim AS (INSERT INTO auth.mfa_amr_claims (id, session_id, created_at, updated_at, authentication_method) \
                SELECT gen_random_uuid(), id, now(), now(), $7::text FROM session \
                ON CONFLICT (session_id, authentication_method) DO UPDATE SET updated_at = now() RETURNING id), \
-             revoked AS (UPDATE auth.refresh_tokens SET revoked = true, updated_at = now() WHERE session_id = $3::uuid AND NOT coalesce(revoked, false) RETURNING token), \
+             revoked AS (UPDATE auth.refresh_tokens SET revoked = true, updated_at = now() WHERE session_id = $3::uuid \
+               AND NOT coalesce(revoked, false) AND EXISTS (SELECT 1 FROM session) RETURNING token), \
              token AS (INSERT INTO auth.refresh_tokens (instance_id, token, user_id, revoked, created_at, updated_at, parent, session_id) \
-               SELECT $4::uuid, $5::text, $6::text, false, now(), now(), (SELECT token FROM revoked LIMIT 1), id FROM session RETURNING id) \
-             SELECT (SELECT count(*) FROM session)",
+               SELECT $4::uuid, $5::text, $6::text, false, now(), now(), (SELECT token FROM revoked LIMIT 1), id FROM session RETURNING id), \
+             ended AS (DELETE FROM auth.sessions s WHERE s.user_id = $6::uuid AND s.id <> $3::uuid \
+               AND (s.aal IS NULL OR s.aal < 'aal2') AND to_jsonb(s)->>'oauth_client_id' IS NULL \
+               AND EXISTS (SELECT 1 FROM session) RETURNING s.id), \
+             begun AS (DELETE FROM auth.mfa_factors f USING factor WHERE f.user_id = $6::uuid AND f.id <> factor.id \
+               AND f.status <> 'verified' AND f.factor_type = factor.factor_type AND EXISTS (SELECT 1 FROM session) RETURNING f.id) \
+             SELECT (SELECT count(*) FROM session)::text",
             &[
-                Some(challenge.to_owned()),
+                challenge.map(str::to_owned),
                 Some(factor_id.to_owned()),
-                Some(session.clone()),
+                Some(of.session.id.clone()),
                 Some(users::INSTANCE.to_owned()),
                 Some(refresh.clone()),
-                Some(user_id.to_owned()),
+                Some(of.id().to_owned()),
                 Some(method.to_owned()),
             ],
         )
         .await
         .map_err(|error| AuthError::database("Database error verifying factor", &error))?;
-    super::sessions::reissue(context, settings, user_id, &session, &refresh, method, now).await
+    if raised.rows.first().and_then(|row| row.first()).and_then(Option::as_deref) != Some("1") {
+        // Another request with the same challenge was faster.
+        let said = "Challenge and verify IP addresses mismatch.";
+        return Err(AuthError::new(422, "mfa_ip_address_mismatch", said));
+    }
+    sessions::raised(context, settings, of.id(), &of.session.id, &refresh, token).await
 }
 
-/// `POST /factors` with `factor_type: "webauthn"` : a factor without a credential yet ; its first challenge makes it.
-async fn enroll_webauthn(
-    context: &Context,
-    settings: &Settings,
-    user: &Value,
-    body: &Map<String, Value>,
-) -> Result<Reply> {
-    if !settings.webauthn_enroll {
-        return Err(AuthError::new(422, "mfa_webauthn_enroll_not_enabled", "MFA enroll is disabled for WebAuthn"));
+/// `DELETE /factors/{id}`.
+async fn unenroll(context: &Context, settings: &Settings, asked: &Asked, of: Of<'_>, factor: &Value) -> Result<Reply> {
+    if factor["factor_type"] == "recovery_code" {
+        let said = "Recovery codes cannot be unenrolled with this endpoint, use DELETE /factors/recovery-codes";
+        return Err(AuthError::new(422, "validation_failed", said));
     }
-    let id = field(user, "id").unwrap_or_default().to_owned();
-    let enrolled = context
-        .sql("SELECT count(*)::text FROM auth.mfa_factors WHERE user_id = $1::uuid", &[Some(id.clone())])
-        .await
-        .map_err(|error| AuthError::database("Database error finding factors", &error))?
-        .rows
-        .first()
-        .and_then(|row| row.first().cloned().flatten())
-        .and_then(|text| text.parse::<i64>().ok())
-        .unwrap_or(0);
-    if enrolled >= settings.max_factors {
-        return Err(AuthError::new(
-            422,
-            "too_many_enrolled_mfa_factors",
-            "Maximum number of verified factors reached, unenroll to continue",
-        ));
+    if factor["status"] == "verified" && !of.session.raised {
+        return Err(AuthError::new(422, "insufficient_aal", "AAL2 required to unenroll verified factor"));
     }
-    let friendly = text(body, "friendly_name").map(str::to_owned);
-    let factor = uuid::Uuid::new_v4().to_string();
+    let codes = remove(context, of.id(), factor).await?;
+    let about = json!({ "factor_id": factor["id"], "factor_status": factor["status"], "session_id": of.session.id });
+    let noted = Entry::of(&Actor::user(of.user), audit::FACTOR_UNENROLLED, about).from(asked);
+    let noted: Vec<Entry> = codes_gone(of.user, asked, codes).into_iter().chain([noted]).collect();
+    audit::note(context, settings, &noted).await;
+    let change = Change { factor_type: field(factor, "factor_type").unwrap_or_default(), ..Change::default() };
+    mail::notify(context, settings, mail::Kind::FactorUnenrolled, of.id(), change).await;
+    Ok(ok(&json!({ "id": factor["id"] })))
+}
+
+/// The entry of recovery codes which went with the last factor beside them.
+pub(super) fn codes_gone(user: &Value, asked: &Asked, codes: Option<String>) -> Option<Entry> {
+    let about = json!({ "factor_id": codes?, "reason": "last_factor_removed" });
+    Some(Entry::of(&Actor::user(user), audit::RECOVERY_CODES_DELETED, about).from(asked))
+}
+
+/// Removes a factor of a user, and the recovery codes with the last one which counts : they are no factor of their own. The
+/// sessions they raised are lowered. Gives the factor of the codes, when they went with it.
+///
+/// # Errors
+///
+/// When the database refused it.
+pub(super) async fn remove(context: &Context, user_id: &str, factor: &Value) -> Result<Option<String>> {
+    let last = factor["status"] == "verified" && factor["factor_type"] != "recovery_code";
     context
         .sql(
-            "INSERT INTO auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at) \
-             VALUES ($1::uuid, $2::uuid, $3::text, 'webauthn', 'unverified', now(), now())",
-            &[Some(factor.clone()), Some(id), friendly.clone()],
+            "WITH gone AS (DELETE FROM auth.mfa_factors f WHERE f.user_id = $2::uuid AND (f.id = $1::uuid \
+               OR ($3::boolean AND f.factor_type::text = 'recovery_code' AND NOT EXISTS (SELECT 1 FROM auth.mfa_factors other \
+                 WHERE other.user_id = $2::uuid AND other.id <> $1::uuid AND other.status = 'verified' \
+                 AND other.factor_type::text <> 'recovery_code'))) RETURNING f.id, f.factor_type::text AS kind), \
+             lowered AS (UPDATE auth.sessions s SET aal = 'aal1', factor_id = NULL FROM gone WHERE s.user_id = $2::uuid \
+               AND s.factor_id = gone.id RETURNING s.id, gone.kind), \
+             ways AS (DELETE FROM auth.mfa_amr_claims c USING lowered WHERE c.session_id = lowered.id \
+               AND c.authentication_method = CASE lowered.kind WHEN 'totp' THEN 'totp' ELSE 'mfa/' || lowered.kind END RETURNING c.id) \
+             SELECT id::text FROM gone WHERE id <> $1::uuid",
+            &[factor["id"].as_str().map(str::to_owned), Some(user_id.to_owned()), Some(last.to_string())],
         )
         .await
-        .map_err(|error| {
-            if error.code() == Some("23505") {
-                AuthError::new(422, "mfa_factor_name_conflict", "A factor with the friendly name already exists")
-            } else {
-                AuthError::database("Database error saving factor", &error)
-            }
-        })?;
-    Ok(ok(&json!({ "id": factor, "type": "webauthn", "friendly_name": friendly.unwrap_or_default() })))
-}
-
-/// The party of a challenge : the one the client names (`webauthn.rpId`, `rpOrigins` : the browser binds credentials
-/// to the page anyway), else the project's.
-fn party_of(settings: &Settings, body: &Map<String, Value>) -> crate::webauthn::RelyingParty {
-    let mut party = super::passkeys::party(settings);
-    let asked = body.get("webauthn");
-    if let Some(id) = asked.and_then(|asked| asked.get("rpId")).and_then(Value::as_str).filter(|id| !id.is_empty()) {
-        id.clone_into(&mut party.id);
-    }
-    if let Some(Value::Array(origins)) = asked.and_then(|asked| asked.get("rpOrigins")) {
-        let origins: Vec<String> = origins.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-        if !origins.is_empty() {
-            party.origins = origins;
-        }
-    }
-    party
-}
-
-/// `POST /factors/{id}/challenge` of a WebAuthn factor : the options of the browser, to make its credential or to
-/// sign with it.
-async fn webauthn_challenge(
-    context: &Context,
-    settings: &Settings,
-    asked: &Asked,
-    user: &Value,
-    factor: &Value,
-    body: &Map<String, Value>,
-    now: i64,
-) -> Result<Reply> {
-    use crate::webauthn;
-    let party = party_of(settings, body);
-    let challenge = webauthn::challenge();
-    let user_id = field(user, "id").unwrap_or_default().to_owned();
-    let unverified = factor.get("status").and_then(Value::as_str) != Some("verified");
-    let (kind, options) = if unverified {
-        let name = field(user, "email").filter(|email| !email.is_empty()).unwrap_or(&user_id).to_owned();
-        let options = webauthn::creation_options(
-            &party,
-            &super::passkeys::user_handle(&user_id),
-            &name,
-            &name,
-            &challenge,
-            &[],
-            "discouraged",
-            "preferred",
-        );
-        ("create", options)
-    } else {
-        let id = factor
-            .get("credential")
-            .and_then(|credential| credential.get("id"))
-            .and_then(Value::as_str)
-            .and_then(webauthn::unb64)
-            .unwrap_or_default();
-        (
-            "request",
-            webauthn::request_options(
-                &party,
-                &challenge,
-                &[webauthn::Named { id, transports: Vec::new() }],
-                "preferred",
-            ),
-        )
-    };
-    let session = json!({
-        "challenge": webauthn::b64(&challenge),
-        "type": kind,
-        "rp_id": party.id,
-        "rp_origins": party.origins,
-    });
-    let id = uuid::Uuid::new_v4().to_string();
-    context
-        .sql(
-            "WITH made AS (INSERT INTO auth.mfa_challenges (id, factor_id, created_at, ip_address, web_authn_session_data) \
-             VALUES ($1::uuid, $2::uuid, now(), $3::inet, $4::jsonb) RETURNING id) \
-             UPDATE auth.mfa_factors SET last_challenged_at = now(), last_webauthn_challenge_data = $4::jsonb WHERE id = $2::uuid",
-            &[
-                Some(id.clone()),
-                factor.get("id").and_then(Value::as_str).map(str::to_owned),
-                Some(asked.remote.to_string()),
-                Some(session.to_string()),
-            ],
-        )
-        .await
-        .map_err(|error| AuthError::database("Database error saving challenge", &error))?;
-    Ok(ok(&json!({
-        "id": id,
-        "type": "webauthn",
-        "expires_at": now + CHALLENGE_SECONDS,
-        "webauthn": { "type": kind, "credential_options": { "publicKey": options } },
-    })))
-}
-
-/// `POST /factors/{id}/verify` of a WebAuthn factor : the credential the browser made is kept, or what it signed is
-/// checked with it ; the session is raised.
-#[expect(clippy::too_many_arguments, reason = "the parts of the verification, each named where it is called")]
-async fn webauthn_verify(
-    context: &Context,
-    settings: &Settings,
-    caller: &Caller,
-    user_id: &str,
-    factor_id: &str,
-    factor: &Value,
-    body: &Map<String, Value>,
-    now: i64,
-) -> Result<Reply> {
-    use crate::webauthn;
-    if !settings.webauthn_verify {
-        return Err(AuthError::new(
-            422,
-            "mfa_webauthn_verify_not_enabled",
-            "MFA verification is disabled for WebAuthn",
-        ));
-    }
-    let challenge = text(body, "challenge_id").unwrap_or_default().to_owned();
-    let found = context
-        .sql_json(
-            "SELECT json_build_object('age', extract(epoch from now() - created_at), 'session', web_authn_session_data)::text \
-             FROM auth.mfa_challenges WHERE id = $1::uuid AND factor_id = $2::uuid AND verified_at IS NULL",
-            &[
-                Some(challenge.clone()).filter(|id| uuid::Uuid::parse_str(id).is_ok()).or(Some(uuid::Uuid::nil().to_string())),
-                Some(factor_id.to_owned()),
-            ],
-        )
-        .await
-        .map_err(|error| AuthError::database("Database error finding challenge", &error))?
-        .ok_or_else(|| AuthError::new(404, "mfa_challenge_not_found", "Challenge not found"))?;
-    if found.get("age").and_then(Value::as_f64).unwrap_or(f64::MAX) > CHALLENGE_SECONDS as f64 {
-        return Err(AuthError::new(
-            422,
-            "mfa_challenge_expired",
-            format!(
-                "MFA challenge {challenge} has expired, verify against another challenge or create a new challenge."
-            ),
-        ));
-    }
-    let session = found.get("session").cloned().unwrap_or(Value::Null);
-    let party = webauthn::RelyingParty {
-        id: session.get("rp_id").and_then(Value::as_str).unwrap_or_default().to_owned(),
-        name: settings.webauthn.rp_display_name.clone(),
-        origins: session
-            .get("rp_origins")
-            .and_then(Value::as_array)
-            .map(|origins| origins.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-            .unwrap_or_default(),
-    };
-    let expected = session.get("challenge").and_then(Value::as_str).and_then(webauthn::unb64).unwrap_or_default();
-    let response =
-        body.get("webauthn").and_then(|asked| asked.get("credential_response")).cloned().unwrap_or(Value::Null);
-    let refused = |error: webauthn::Refused| {
-        AuthError::new(422, "mfa_verification_failed", format!("WebAuthn verification failed: {}", error.0))
-    };
-    if session.get("type").and_then(Value::as_str) == Some("create") {
-        let made = webauthn::verify_registration(&party, &expected, &response, false).map_err(refused)?;
-        let credential = json!({
-            "id": webauthn::b64(&made.credential_id),
-            "public_key": webauthn::b64(&made.public_key),
-            "sign_count": made.sign_count,
-            "attestation_type": made.attestation_type,
-            "transports": made.transports,
-            "backup_eligible": made.backup_eligible,
-            "backed_up": made.backed_up,
-        });
-        context
-            .sql(
-                "UPDATE auth.mfa_factors SET web_authn_credential = $2::jsonb, web_authn_aaguid = $3::uuid, updated_at = now() \
-                 WHERE id = $1::uuid",
-                &[
-                    Some(factor_id.to_owned()),
-                    Some(credential.to_string()),
-                    Some(uuid::Uuid::from_bytes(made.aaguid).to_string()),
-                ],
-            )
-            .await
-            .map_err(|error| AuthError::database("Database error saving factor", &error))?;
-    } else {
-        let kept = factor.get("credential").cloned().unwrap_or(Value::Null);
-        let key = kept.get("public_key").and_then(Value::as_str).and_then(webauthn::unb64).unwrap_or_default();
-        let count =
-            kept.get("sign_count").and_then(Value::as_u64).and_then(|count| u32::try_from(count).ok()).unwrap_or(0);
-        let id_kept = kept.get("id").and_then(Value::as_str).and_then(webauthn::unb64);
-        if webauthn::credential_id_of(&response) != id_kept {
-            return Err(refused(webauthn::Refused("the credential is not the one of the factor".to_owned())));
-        }
-        let asserted = webauthn::verify_assertion(&party, &expected, &response, &key, count, false).map_err(refused)?;
-        context
-            .sql(
-                "UPDATE auth.mfa_factors SET web_authn_credential = web_authn_credential || jsonb_build_object('sign_count', $2::bigint), \
-                 updated_at = now() WHERE id = $1::uuid",
-                &[Some(factor_id.to_owned()), Some(asserted.sign_count.to_string())],
-            )
-            .await
-            .map_err(|error| AuthError::database("Database error saving factor", &error))?;
-    }
-    raise(context, settings, caller, user_id, factor_id, &challenge, "mfa/webauthn", now).await
+        .map(|gone| gone.rows.into_iter().next().and_then(|row| row.into_iter().next().flatten()))
+        .map_err(|error| AuthError::database("Database error deleting factor", &error))
 }
 
 #[cfg(test)]

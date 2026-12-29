@@ -19,6 +19,7 @@ use futures_util::future::BoxFuture;
 use am_value::js::value::{is_empty, to_text};
 
 use super::keys::{self, CLIENTS, CONDITIONS, Event};
+use crate::instance::heard::Heard;
 
 /// The most messages handed to the store at once, and the most bytes of them : what is told to the clients of a
 /// long answer is never all in memory.
@@ -35,6 +36,11 @@ pub trait Store: Send + Sync {
     /// under a prefix when its key is the prefix, `:`, its client and its registration : the clients of a
     /// condition whose hash only begins the same are not.
     fn clients<'a>(&'a self, prefixes: &'a [String]) -> BoxFuture<'a, Vec<Vec<(String, String)>>>;
+    /// What the client which registered this is told of the rows of the answer ([`crate::instance::heard`]) : all of them, for the
+    /// event of anything but an API of a table.
+    fn heard<'a>(&'a self, _registered: &'a Document, _rows: &'a [Bson]) -> BoxFuture<'a, Heard> {
+        Box::pin(async { Heard::All })
+    }
     /// Publishes messages on channels, in their order : `(channel, message)`. It may give them to another task and
     /// return before they are written ([`Store::written`]).
     fn publish<'a>(&'a self, messages: Vec<(String, String)>) -> BoxFuture<'a, ()>;
@@ -109,7 +115,17 @@ pub async fn trigger(store: &dyn Store, user: &str, event: &Event, answered: Ans
                 Entry::Occupied(known) => known.into_mut(),
                 Entry::Vacant(new) => {
                     let (objects, is_list) = rows.get_or_insert_with(|| rows_of(&answered));
-                    let after_id = after_event_id(new.key(), objects, *is_list);
+                    let registered = registered_as(new.key());
+                    let after_id = match store.heard(&registered, objects).await {
+                        Heard::All => after_event_id(&registered, objects, *is_list),
+                        Heard::Rows(mut rows) => is_met(&registered, &mut rows)
+                            .then(|| after_event_id(&registered, &rows, *is_list))
+                            .flatten(),
+                        Heard::Happened => {
+                            is_met(&registered, &mut []).then(|| after_event_id(&registered, &[], false)).flatten()
+                        }
+                        Heard::Nothing => None,
+                    };
                     new.insert(after_id)
                 }
             };
@@ -146,11 +162,7 @@ fn notification(event_id: &str, after_id: &str) -> String {
 /// What a client which registered with `value` is told after the id of its registration : nothing more, or the
 /// rows (all of them, or the one of an answer which is no list) with what it selected. `None` for a client whose
 /// condition is of another kind than `RESPONSE` : it is not told.
-fn after_event_id(value: &str, objects: &[Bson], is_list: bool) -> Option<String> {
-    let registered = match am_value::json::parse(value) {
-        Ok(Bson::Document(registered)) => registered,
-        _ => Document::new(),
-    };
+fn after_event_id(registered: &Document, objects: &[Bson], is_list: bool) -> Option<String> {
     let kind = registered
         .get_document("condition")
         .ok()
@@ -168,6 +180,23 @@ fn after_event_id(value: &str, objects: &[Bson], is_list: bool) -> Option<String
         }
     }
     Some("}}".to_owned())
+}
+
+/// What a client registered, as it is kept.
+fn registered_as(value: &str) -> Document {
+    match am_value::json::parse(value) {
+        Ok(Bson::Document(registered)) => registered,
+        _ => Document::new(),
+    }
+}
+
+/// Whether one of the rows a client is told of meets the condition it waits with. The client was found by the rows of the
+/// answer : one it is not told of may have met it, and then nothing of the answer is for this client.
+fn is_met(registered: &Document, rows: &mut [Bson]) -> bool {
+    let criteria = registered.get_document("condition").ok().and_then(|condition| condition.get("criteria"));
+    let Some(criteria) = criteria.filter(|criteria| !is_empty(criteria)) else { return true };
+    let wanted = keys::hash(criteria);
+    rows.iter_mut().any(|row| keys::hash(&keys::condition_of_row(criteria, row)) == wanted)
 }
 
 /// The rows of an answer, and whether it is a list of them (`getResponseObjectsIfNotAvailable`).
@@ -303,6 +332,11 @@ mod tests {
 
     use super::*;
 
+    /// [`super::after_event_id`] of what a client registered, as its text.
+    fn after_event_id(value: &str, objects: &[Bson], is_list: bool) -> Option<String> {
+        super::after_event_id(&registered_as(value), objects, is_list)
+    }
+
     const USER: &str = "608ea15e890e0c4d20101a4d";
 
     /// Redis as lists : the clients and the shapes in the order they registered, what was asked and published noted.
@@ -312,6 +346,8 @@ mod tests {
         clients: Vec<(String, String)>,
         asked: Mutex<Vec<Vec<String>>>,
         published: Mutex<Vec<Vec<(String, String)>>>,
+        /// What the clients of an API user are told of an answer : all of it when nothing is said.
+        hears: Vec<(&'static str, Heard)>,
     }
 
     impl Fake {
@@ -355,6 +391,12 @@ mod tests {
                     .map(|prefix| self.clients.iter().filter(|(key, _)| under(key, prefix)).cloned().collect())
                     .collect()
             })
+        }
+
+        fn heard<'a>(&'a self, registered: &'a Document, _rows: &'a [Bson]) -> BoxFuture<'a, Heard> {
+            let name = registered.get_document(keys::WHO).and_then(|who| who.get_str("apiUser")).unwrap_or_default();
+            let heard = self.hears.iter().find(|(known, _)| *known == name).map(|(_, heard)| heard.clone());
+            Box::pin(async move { heard.unwrap_or(Heard::All) })
         }
 
         fn publish<'a>(&'a self, messages: Vec<(String, String)>) -> BoxFuture<'a, ()> {
@@ -535,6 +577,73 @@ mod tests {
         // Another kind of event with the same name is another event.
         let custom_api = Event { kind: "CUSTOM_APIS".to_owned(), ..longer };
         assert_eq!(told(&fake, &custom_api, Bson::Document(doc! { "a": 1 })).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_client_is_told_what_its_own_call_would_be_answered() {
+        let on = |name: &str, more: Document| {
+            let mut on_event = doc! {
+                "eventType": "INSTANCES", "instance": "pg", "database": "shop", "collection": "orders", "apiName": "SCHEMA_GET_ALL",
+                "getEventData": true, keys::WHO: { "apiUser": name },
+            };
+            on_event.extend(more);
+            on_event
+        };
+        let row = |id: i32, status: &str| Bson::from(doc! { "id": id, "status": status });
+        let hears = vec![
+            ("two", Heard::Rows(vec![row(2, "paid")])),
+            ("happened", Heard::Happened),
+            ("nothing", Heard::Nothing),
+        ];
+        let mut fake = Fake { hears, ..Fake::default() };
+        let paid = || doc! { "condition": { "criteria": { "status": "paid" } } };
+        let open = || doc! { "condition": { "criteria": { "status": "open" } } };
+        for (id, name, more) in [
+            ("e1", "everything", doc! {}),
+            ("e2", "two", doc! {}),
+            ("e3", "two", doc! { "getEventData": false }),
+            ("e4", "two", doc! { "select": { "id": 1 } }),
+            ("e5", "happened", doc! {}),
+            ("e6", "nothing", doc! {}),
+            // The row which meets the condition is one of its own, or one it is not told of.
+            ("e7", "two", paid()),
+            ("e8", "two", open()),
+            ("e9", "happened", open()),
+            ("e10", "everything", open()),
+        ] {
+            fake.register(&format!("g{id}"), id, on(name, more));
+        }
+        let event = Event {
+            kind: "INSTANCES".to_owned(),
+            api_name: "SCHEMA_GET_ALL".to_owned(),
+            instance: "pg".to_owned(),
+            database: "shop".to_owned(),
+            table: "orders".to_owned(),
+        };
+        let all = Bson::Array(vec![row(1, "open"), row(2, "paid")]);
+        told(&fake, &event, all.clone()).await;
+        let mut heard: Vec<(String, Option<Bson>)> = fake
+            .published()
+            .iter()
+            .map(|(_, message)| {
+                let message = am_value::json::parse(message).expect("JSON");
+                let response = message.as_document().and_then(|message| message.get_document("response").ok());
+                let response = response.expect("a response");
+                (response.get_str("eventId").expect("an id").to_owned(), response.get("eventData").cloned())
+            })
+            .collect();
+        heard.sort_by_key(|(id, _)| id.trim_start_matches('e').parse::<u8>().expect("a number"));
+        let own = Bson::Array(vec![row(2, "paid")]);
+        let wanted = [
+            ("e1", Some(all.clone())),
+            ("e2", Some(own.clone())),
+            ("e3", None),
+            ("e4", Some(Bson::Array(vec![Bson::from(doc! { "id": 2 })]))),
+            ("e5", None),
+            ("e7", Some(own)),
+            ("e10", Some(all)),
+        ];
+        assert_eq!(heard, wanted.map(|(id, data)| (id.to_owned(), data)));
     }
 
     #[tokio::test]

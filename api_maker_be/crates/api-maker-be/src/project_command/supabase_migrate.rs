@@ -27,7 +27,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use am_core::supabase::{environment_of, importer, read_settings};
-use am_supabase::config::{DockerDatabase, Project, SUPABASE_POSTGRES_IMAGE};
+use am_supabase::config::{DockerDatabase, Project, SUPABASE_POSTGRES_15_IMAGE, SUPABASE_POSTGRES_IMAGE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Digest as _;
@@ -444,7 +444,7 @@ fn major_of(image: &str) -> Option<u64> {
 }
 
 /// The image of Supabase's PostgreSQL for a database volume : the one a container of the volume ran, else the newest
-/// local one of the major version of the project, else API Maker's own when its major version is that one.
+/// local one of the major version of the project, else the one Supabase's CLI runs for that version (15 and 17 : it knows no other).
 fn image_for_volume(volume: Option<&str>, major: u64, local: &[String]) -> Option<String> {
     if let Some(volume) = volume {
         let used = containers(&format!("volume={volume}"));
@@ -452,11 +452,12 @@ fn image_for_volume(volume: Option<&str>, major: u64, local: &[String]) -> Optio
             return Some(container.image.clone());
         }
     }
-    local
-        .iter()
-        .find(|image| major_of(image) == Some(major))
-        .cloned()
-        .or_else(|| (major_of(SUPABASE_POSTGRES_IMAGE) == Some(major)).then(|| SUPABASE_POSTGRES_IMAGE.to_owned()))
+    local.iter().find(|image| major_of(image) == Some(major)).cloned().or_else(|| {
+        [SUPABASE_POSTGRES_IMAGE, SUPABASE_POSTGRES_15_IMAGE]
+            .into_iter()
+            .find(|image| major_of(image) == Some(major))
+            .map(str::to_owned)
+    })
 }
 
 /// Everything the verbs look at, read once.
@@ -1742,7 +1743,8 @@ impl Migration {
                     let mut applied: Vec<String> = Vec::new();
                     {
                         let mut tell = |line: &str| applied.push(line.to_owned());
-                        super::prepare_fresh_database_said(&folder, true, &mut tell).map_err(Problem::from)?;
+                        super::prepare_fresh_database_said(&folder, &super::machine::Fresh::default(), &mut tell)
+                            .map_err(Problem::from)?;
                     }
                     for line in &applied {
                         self.log("database", line);
@@ -1860,11 +1862,8 @@ impl Migration {
             verbs: Vec::new(),
             named: vec![("dir".to_owned(), self.facts.folder.to_string_lossy().into_owned())],
         };
-        let described = super::start(&options).map_err(|failure| match failure {
-            Failure::Check(said) | Failure::Usage(said) => {
-                Problem::new(said, "`npx api-maker logs` : the end of the engine's log")
-            }
-        })?;
+        let described = super::start(&options)
+            .map_err(|failure| Problem::new(failure.said(), "`npx api-maker logs` : the end of the engine's log"))?;
         self.facts.engine = Some(described.clone());
         let field = |name: &str| described.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         Ok(format!("API Maker answers at {} ; its admin panel at {}.", field("api"), field("panel")))
@@ -2178,9 +2177,7 @@ fn stop_engine(folder: &Path) -> Result<Option<u32>, Problem> {
         return Ok(None);
     }
     let options = Options { verbs: Vec::new(), named: vec![("dir".to_owned(), folder.to_string_lossy().into_owned())] };
-    super::stop_quietly(&options).map_err(|failure| match failure {
-        Failure::Check(said) | Failure::Usage(said) => Problem::from(said),
-    })?;
+    super::stop_quietly(&options).map_err(|failure| Problem::from(failure.said()))?;
     Ok(Some(pid))
 }
 

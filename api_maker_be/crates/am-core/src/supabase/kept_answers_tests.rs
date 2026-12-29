@@ -1,5 +1,5 @@
 //! The answers API Maker keeps of the tables of a project, once an endpoint of the project wrote them. The live tests need
-//! a database with Supabase's roles (`AM_TEST_SUPABASE_DB`) and a Redis (`AM_TEST_REDIS`) : else they do nothing.
+//! a database with Supabase's roles (`AM_TEST_SUPABASE_DB`) and a Redis (`AM_TEST_REDIS`).
 
 use std::collections::BTreeSet;
 
@@ -140,12 +140,12 @@ impl Shop {
 
     /// [`Shop::open`] with more variables of the environment.
     pub(super) async fn open_with(name: &str, more: &[(&str, &str)]) -> Option<Self> {
-        Self::open_at(&std::env::var("AM_TEST_SUPABASE_DB").ok()?, name, more).await
+        Self::open_at(&crate::supabase::test_services::supabase_database()?, name, more).await
     }
 
     /// [`Shop::open_with`] on the database a connection string leads to.
     async fn open_at(url: &str, name: &str, more: &[(&str, &str)]) -> Option<Self> {
-        let redis = std::env::var("AM_TEST_REDIS").ok()?;
+        let redis = crate::supabase::test_services::redis()?;
         let (host, port) = redis.split_once(':')?;
         let nodes = format!(r#"{{nodes: [{{port: {port}, host: "{host}", pass: ""}}]}}"#);
         let settings: Vec<_> =
@@ -359,6 +359,11 @@ impl Shop {
         }
     }
 
+    /// Waits until what was answered is kept : that goes on behind an answer.
+    pub(super) async fn settles(&self) {
+        self.app.background.wait_for_all().await;
+    }
+
     fn key_of(&self, name: &str) -> String {
         let account = self.account.to_hex();
         if name == "report" {
@@ -460,7 +465,7 @@ async fn cut_after_a_commit(url: &str) -> (String, Arc<std::sync::atomic::Atomic
 /// The connection is lost while a transaction is committed : it was, and nobody says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_a_transaction_wrote_goes_though_nobody_heard_that_it_was_committed() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let (url, cuts) = cut_after_a_commit(&url).await;
     let Some(shop) = Shop::open_at(&url, "kept_cut", &[]).await else { return };
     shop.is_known().await;

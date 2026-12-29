@@ -12,11 +12,12 @@
 use std::path::{Path, PathBuf};
 
 use am_supabase::config::{Project, WebhookMode};
+use am_supabase::ident::literal;
 use am_supabase::import::classify::{self, Object};
 use am_supabase::import::{self as import, Decision, FunctionFound, Lock, Locked, Report, Written};
 
 use super::functions::ENTRIES;
-use super::{Context, cli, environment_of, read_settings};
+use super::{Context, cli, environment_of, migrations, read_settings};
 
 /// The lock file of the importer.
 pub const LOCK: &str = "import.lock.json";
@@ -237,6 +238,268 @@ fn auth_notes(project: &Project) -> Vec<String> {
     notes
 }
 
+/// The files of the Edge Functions of `supabase/functions` which are `wanted`, with what all of them share, as they go into
+/// `edge_functions/` ; and what each of these functions is.
+fn functions_of(
+    supabase: &Path,
+    project: &Project,
+    wanted: &dyn Fn(&str) -> bool,
+) -> Result<(Vec<Made>, Vec<FunctionFound>), String> {
+    let functions = supabase.join("functions");
+    let (mut made, mut found) = (Vec::new(), Vec::new());
+    if let Some(name) = settings_of_all_functions(supabase) {
+        let text = std::fs::read_to_string(supabase.join(name)).unwrap_or_default();
+        made.push(Made {
+            path: "edge_functions/deno.json".to_owned(),
+            source: format!("supabase/{name}"),
+            // The files of `functions/` it names lie beside it then.
+            content: text.replace("\"./functions/", "\"./").into_bytes(),
+        });
+    }
+    for entry in sorted_entries(&functions) {
+        let name = entry.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        if name.starts_with('.') && name != NPMRC {
+            continue;
+        }
+        if entry.is_file() {
+            // `deno.json`, `import_map.json`, `.npmrc` of the functions : beside the converted ones. The secrets stay where they
+            // are.
+            if matches!(name.as_str(), "deno.json" | "deno.jsonc" | "import_map.json" | "deno.lock" | NPMRC) {
+                made.push(Made {
+                    path: format!("edge_functions/{name}"),
+                    source: format!("supabase/functions/{name}"),
+                    content: std::fs::read(&entry).unwrap_or_default(),
+                });
+            }
+            continue;
+        }
+        let shared = name.starts_with('_');
+        if !shared && !wanted(&name) {
+            continue;
+        }
+        // `[functions.<name>] entrypoint` may start it from another file.
+        let named = project.functions.get(&name).and_then(|settings| settings.entrypoint.as_deref());
+        let entry_of = |file: &str| entry.join(file).is_file();
+        if !shared
+            && !ENTRIES.iter().any(|file| entry_of(file))
+            && !named.is_some_and(|path| supabase.join(path).is_file())
+        {
+            continue;
+        }
+        let mut texts = String::new();
+        for file in files_of(&entry) {
+            let relative =
+                file.strip_prefix(&functions).map(|path| path.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            let content = std::fs::read(&file).map_err(|error| format!("{} : {error}", file.display()))?;
+            if matches!(
+                file.extension().and_then(|extension| extension.to_str()),
+                Some("ts" | "js" | "mts" | "mjs" | "tsx" | "jsx")
+            ) {
+                texts.push_str(&String::from_utf8_lossy(&content));
+                texts.push('\n');
+            }
+            made.push(Made {
+                path: format!("edge_functions/{relative}"),
+                source: format!("supabase/functions/{relative}"),
+                content,
+            });
+        }
+        if !shared {
+            let (packages, unsupported) = import::deno_findings(&texts);
+            let verify_jwt = project.functions.get(&name).is_none_or(|settings| settings.verify_jwt);
+            found.push(FunctionFound { name, verify_jwt, packages, unsupported });
+        }
+    }
+    Ok((made, found))
+}
+
+/// What [`deploy_functions`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Deployed {
+    /// The functions the engine serves now as `supabase/functions` has them.
+    pub functions: Vec<String>,
+    /// How many files were written.
+    pub written: usize,
+    /// The functions `edge_functions/` has and `supabase/functions` has not.
+    pub others: Vec<String>,
+}
+
+/// Brings Edge Functions of `supabase/functions` (`names`, or all of them) into `edge_functions/` of the project folder, where the engine
+/// serves them from, with what they share : a file which went from the source goes there too. A copy somebody changed is said and
+/// kept, unless `over` : nothing is written then.
+///
+/// # Errors
+///
+/// A function which is not there, the copies somebody changed, or a file which can not be read or written.
+pub fn deploy_functions(folder: &Path, names: &[String], over: bool) -> Result<Deployed, String> {
+    let app = absolute_parent(folder)?;
+    let project = super::machine::project_of(folder)?;
+    let (made, found) =
+        functions_of(&app.join("supabase"), &project, &|name| names.is_empty() || names.iter().any(|one| one == name))?;
+    if let Some(missing) = names.iter().find(|name| found.iter().all(|function| function.name != **name)) {
+        return Err(format!("supabase/functions/{missing} : no such function"));
+    }
+    let mut lock = lock_of(folder);
+    let decided: Vec<(Decision, &Made)> = made
+        .iter()
+        .map(|file| {
+            let there = std::fs::read(folder.join(&file.path)).ok();
+            (import::decide(&lock, &file.path, there.as_deref(), &file.content), file)
+        })
+        .collect();
+    let theirs: Vec<&str> = decided
+        .iter()
+        .filter(|(decision, _)| *decision == Decision::Theirs)
+        .map(|(_, file)| file.path.as_str())
+        .collect();
+    if !over && !theirs.is_empty() {
+        return Err(format!(
+            "Changed in {} since they came from supabase/functions, and not the same there :\n  {}\n\
+             `functions download` takes these changes into supabase/functions ; --yes writes over them.",
+            folder.join(super::functions::FOLDER).display(),
+            theirs.join("\n  ")
+        ));
+    }
+    let mut deployed = Deployed::default();
+    for (decision, file) in decided {
+        if decision != Decision::Same {
+            write(&folder.join(&file.path), &file.content)?;
+            deployed.written += 1;
+        }
+        let locked = Locked { source: file.source.clone(), hash: import::hash(&file.content) };
+        lock.files.insert(file.path.clone(), locked);
+    }
+    deployed.functions = found.into_iter().map(|function| function.name).collect();
+    // What the copy has besides : a file whose source went, as long as nobody changed it.
+    let of = |path: &str| {
+        path.strip_prefix("edge_functions/").and_then(|path| path.split_once('/')).map(|(name, _)| name.to_owned())
+    };
+    let gone: Vec<String> = lock
+        .files
+        .keys()
+        .filter(|path| of(path).is_some_and(|name| deployed.functions.contains(&name)))
+        .filter(|path| made.iter().all(|file| file.path != **path))
+        .cloned()
+        .collect();
+    for path in gone {
+        let file = folder.join(&path);
+        if std::fs::read(&file)
+            .is_ok_and(|there| lock.files.get(&path).is_some_and(|one| one.hash == import::hash(&there)))
+        {
+            std::fs::remove_file(&file).map_err(|error| format!("{} : {error}", file.display()))?;
+        }
+        lock.files.remove(&path);
+    }
+    save_lock(folder, &lock)?;
+    // Served again, when `functions delete` had switched it off.
+    for name in &deployed.functions {
+        serve_function(folder, name, true)?;
+    }
+    let source = app.join("supabase").join("functions");
+    let others = sorted_entries(&folder.join(super::functions::FOLDER)).into_iter().filter(|path| path.is_dir());
+    let others = others.filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()));
+    deployed.others = others.filter(|name| !name.starts_with(['_', '.']) && !source.join(name).is_dir()).collect();
+    Ok(deployed)
+}
+
+/// Takes a function away from the ones the engine serves (`supabase functions delete`) : its copy in `edge_functions/` goes, and it is
+/// switched off in `config.toml` when `supabase/functions` has it, which stays as it is. Whether there was one.
+///
+/// # Errors
+///
+/// When the folder can not be removed, or the settings not written.
+pub fn remove_function(folder: &Path, name: &str) -> Result<bool, String> {
+    let copy = folder.join(super::functions::FOLDER).join(name);
+    let source = absolute_parent(folder)?.join("supabase").join("functions").join(name);
+    let was_there = copy.is_dir();
+    if was_there {
+        std::fs::remove_dir_all(&copy).map_err(|error| format!("{} : {error}", copy.display()))?;
+        let mut lock = lock_of(folder);
+        let of_it = format!("{}/{name}/", super::functions::FOLDER);
+        lock.files.retain(|path, _| !path.starts_with(&of_it));
+        save_lock(folder, &lock)?;
+    }
+    if source.is_dir() {
+        serve_function(folder, name, false)?;
+    }
+    Ok(was_there || source.is_dir())
+}
+
+/// Switches a function on or off in `config.toml` of the project : on is what it is without a word.
+fn serve_function(folder: &Path, name: &str, on: bool) -> Result<(), String> {
+    use super::config_file::{Toml, write_keys};
+    let own = std::fs::read_to_string(folder.join("config.toml")).unwrap_or_default();
+    let table = format!("functions.{name}");
+    let is_off = am_supabase::config::Project::read(Some(&own), None, &|_| None)
+        .is_ok_and(|project| project.functions.get(name).is_some_and(|function| !function.enabled));
+    if on != is_off {
+        return Ok(());
+    }
+    let value = (!on).then_some(Toml::Bool(false));
+    write_keys(folder, &table, &[("enabled", value)]).map_err(|error| format!("{} : {error}", folder.display()))
+}
+
+/// Takes the copies of `edge_functions/` back into `supabase/functions` (`supabase functions download`) : one function, or all of them.
+/// The names ; and the files of `supabase/functions` which are not the same, when `over` does not say to write over them (nothing is
+/// written then).
+///
+/// # Errors
+///
+/// When there is no such copy, or a file can not be read or written.
+pub fn download_functions(folder: &Path, only: Option<&str>, over: bool) -> Result<(Vec<String>, Vec<String>), String> {
+    let copies = folder.join(super::functions::FOLDER);
+    let supabase = absolute_parent(folder)?.join("supabase");
+    let names: Vec<String> = sorted_entries(&copies)
+        .into_iter()
+        .filter(|path| path.is_dir())
+        .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .filter(|name| !name.starts_with('.') && only.is_none_or(|only| only == name || name.starts_with('_')))
+        .collect();
+    let functions: Vec<String> = names.iter().filter(|name| !name.starts_with('_')).cloned().collect();
+    if functions.is_empty() {
+        return Err(match only {
+            Some(name) if supabase.join("functions").join(name).is_dir() => {
+                format!("{name} is served from supabase/functions/{name} itself : there is nothing to bring")
+            }
+            Some(name) => format!("{name} : no such function"),
+            None => format!("{} holds no function", copies.display()),
+        });
+    }
+    let mut files = Vec::new();
+    for file in names.iter().flat_map(|name| files_of(&copies.join(name))) {
+        let relative =
+            file.strip_prefix(&copies).map(|path| path.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        let content = std::fs::read(&file).map_err(|error| format!("{} : {error}", file.display()))?;
+        files.push((relative, content));
+    }
+    let differ = files.iter().filter(|(path, content)| {
+        std::fs::read(supabase.join("functions").join(path)).is_ok_and(|there| there != *content)
+    });
+    let differ: Vec<String> = differ.map(|(path, _)| format!("supabase/functions/{path}")).collect();
+    if !over && !differ.is_empty() {
+        return Ok((functions, differ));
+    }
+    let mut lock = lock_of(folder);
+    for (path, content) in files {
+        write(&supabase.join("functions").join(&path), &content)?;
+        // The same in both from now on.
+        let locked = Locked { source: format!("supabase/functions/{path}"), hash: import::hash(&content) };
+        lock.files.insert(format!("{}/{path}", super::functions::FOLDER), locked);
+    }
+    save_lock(folder, &lock)?;
+    Ok((functions, Vec::new()))
+}
+
+/// What the importer wrote, and from what ([`LOCK`]).
+fn lock_of(folder: &Path) -> Lock {
+    let text = std::fs::read_to_string(folder.join(LOCK)).ok();
+    Lock { version: 1, ..text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default() }
+}
+
+fn save_lock(folder: &Path, lock: &Lock) -> Result<(), String> {
+    write(&folder.join(LOCK), format!("{}\n", serde_json::to_string_pretty(lock).unwrap_or_default()).as_bytes())
+}
+
 /// Imports the `supabase/` folder beside the api_maker folder `folder`.
 ///
 /// # Errors
@@ -254,9 +517,15 @@ pub async fn import(folder: &Path, options: Options) -> Result<Report, String> {
         ));
     };
     let project = Project::read(own.as_deref(), Some(&settings), &|name| environment.get(name).cloned())?;
+    let asked = am_supabase::surface::asked_by(&settings.table()?);
     let settings = format!("supabase/{}", settings.name);
     let mut made: Vec<Made> = Vec::new();
-    let mut report = Report { project: project.name.clone(), ..Report::default() };
+    let mut report = Report {
+        project: project.name.clone(),
+        settings_followed: asked.followed,
+        settings: asked.missed.into_iter().chain(super::without_a_value(&project)).collect(),
+        ..Report::default()
+    };
 
     // The migrations, in order : the webhooks of one file may be the functions of an earlier one.
     let migrations = migrations_in(&supabase.join("migrations"));
@@ -365,59 +634,14 @@ pub async fn import(folder: &Path, options: Options) -> Result<Report, String> {
     }
 
     // The Edge Functions, with what they share.
-    let functions = supabase.join("functions");
-    for entry in sorted_entries(&functions) {
-        let name = entry.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        if name.starts_with('.') && name != NPMRC {
-            continue;
-        }
-        if entry.is_file() {
-            // `deno.json`, `import_map.json`, `.npmrc` of the functions : beside the converted ones. The secrets stay where they
-            // are.
-            if matches!(name.as_str(), "deno.json" | "deno.jsonc" | "import_map.json" | "deno.lock" | NPMRC) {
-                made.push(Made {
-                    path: format!("edge_functions/{name}"),
-                    source: format!("supabase/functions/{name}"),
-                    content: std::fs::read(&entry).unwrap_or_default(),
-                });
-            }
-            continue;
-        }
-        let shared = name.starts_with('_');
-        // `[functions.<name>] entrypoint` may start it from another file.
-        let named = project.functions.get(&name).and_then(|settings| settings.entrypoint.as_deref());
-        let entry_of = |file: &str| entry.join(file).is_file();
-        if !shared
-            && !ENTRIES.iter().any(|file| entry_of(file))
-            && !named.is_some_and(|path| supabase.join(path).is_file())
-        {
-            continue;
-        }
-        let mut texts = String::new();
-        for file in files_of(&entry) {
-            let relative =
-                file.strip_prefix(&functions).map(|path| path.to_string_lossy().replace('\\', "/")).unwrap_or_default();
-            let content = std::fs::read(&file).map_err(|error| format!("{} : {error}", file.display()))?;
-            if matches!(
-                file.extension().and_then(|extension| extension.to_str()),
-                Some("ts" | "js" | "mts" | "mjs" | "tsx" | "jsx")
-            ) {
-                texts.push_str(&String::from_utf8_lossy(&content));
-                texts.push('\n');
-            }
-            made.push(Made {
-                path: format!("edge_functions/{relative}"),
-                source: format!("supabase/functions/{relative}"),
-                content,
-            });
-        }
-        if !shared {
-            let (packages, unsupported) = import::deno_findings(&texts);
-            let verify_jwt = project.functions.get(&name).is_none_or(|settings| settings.verify_jwt);
-            report.functions.push(FunctionFound { name, verify_jwt, packages, unsupported });
-        }
-    }
+    let (files, functions) = functions_of(&supabase, &project, &|_| true)?;
+    made.extend(files);
+    report.functions = functions;
 
+    let not_read = not_read_of(&supabase);
+    if !not_read.is_empty() {
+        report.notes.push(format!("Not read : {}.", not_read.join(", ")));
+    }
     if project.number("edge_runtime.deno_version") == Some(1) && !report.functions.is_empty() {
         report.notes.push(
             "The functions ran on Deno 1 on Supabase (`[edge_runtime] deno_version = 1`), and run on Deno 2 here : one which uses what \
@@ -466,10 +690,7 @@ pub async fn import(folder: &Path, options: Options) -> Result<Report, String> {
 
     // Written with their owner kept : each item of `src/` with its guid.
     with_guids(folder, &mut made);
-    let lock_path = folder.join(LOCK);
-    let mut lock: Lock =
-        std::fs::read_to_string(&lock_path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-    lock.version = 1;
+    let mut lock = lock_of(folder);
     for file in made {
         let target = folder.join(&file.path);
         let there = std::fs::read(&target).ok();
@@ -501,7 +722,7 @@ pub async fn import(folder: &Path, options: Options) -> Result<Report, String> {
             &reports.join("import.json"),
             format!("{}\n", serde_json::to_string_pretty(&report.json()).unwrap_or_default()).as_bytes(),
         )?;
-        write(&lock_path, format!("{}\n", serde_json::to_string_pretty(&lock).unwrap_or_default()).as_bytes())?;
+        save_lock(folder, &lock)?;
     }
     Ok(report)
 }
@@ -514,56 +735,20 @@ pub async fn import(folder: &Path, options: Options) -> Result<Report, String> {
 ///
 /// The first migration which failed (the ones before it stay applied).
 pub async fn migration_up(context: &Context) -> Result<Vec<String>, String> {
-    let app = context.folder.parent().ok_or("the api_maker folder has no parent")?;
-    let history = "CREATE SCHEMA IF NOT EXISTS supabase_migrations";
-    let table = "CREATE TABLE IF NOT EXISTS supabase_migrations.schema_migrations (version text PRIMARY KEY, statements text[], name text)";
-    context.sql(history, &[]).await.map_err(|error| error.to_string())?;
-    context.sql(table, &[]).await.map_err(|error| error.to_string())?;
-    let applied = context
-        .sql("SELECT coalesce(json_agg(version), '[]')::text FROM supabase_migrations.schema_migrations", &[])
-        .await
-        .map_err(|error| error.to_string())?;
-    let applied: Vec<String> = applied
-        .rows
-        .first()
-        .and_then(|row| row.first().cloned().flatten())
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
-    let _ = app;
-    let mut done = Vec::new();
-    for path in migration_files(&context.folder) {
-        let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
-        let (version, name) = stem.split_once('_').map_or((stem.as_str(), ""), |(version, name)| (version, name));
-        if applied.iter().any(|found| found == version) {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).map_err(|error| format!("{} : {error}", path.display()))?;
-        let statements: Vec<String> = import::sql::split(&text).into_iter().map(|statement| statement.text).collect();
-        let pool = context.pool().map_err(|error| error.message)?;
-        let mut transaction =
-            crate::engine::postgres::Transaction::open(pool, "BEGIN").await.map_err(|thrown| format!("{thrown:?}"))?;
-        let record = am_supabase::ident::array_literal(statements.iter().map(|statement| Some(statement.as_str())));
-        let values = [Some(version.to_owned()), Some(record), Some(name.to_owned())];
-        let mut steps: Vec<(&str, &[Option<String>])> =
-            statements.iter().map(|statement| (statement.as_str(), &[] as &[Option<String>])).collect();
-        steps.push(("INSERT INTO supabase_migrations.schema_migrations (version, statements, name) VALUES ($1::text, $2::text[], $3::text)", &values));
-        transaction.runs_texts_of_others();
-        let ran = transaction.run(&steps, true).await;
-        if !matches!(ran, Err(crate::engine::postgres::Failed::Statement(..))) {
-            super::kept_answers::changed(context).await;
-        }
-        if let Err(failed) = ran {
-            let said = match failed {
-                crate::engine::postgres::Failed::Statement(place, error) => {
-                    format!("statement {} of {stem}.sql : {} ({})", place + 1, error.message, error.code)
-                }
-                crate::engine::postgres::Failed::Other(thrown) => format!("{stem}.sql : {thrown:?}"),
-            };
-            return Err(said);
-        }
-        done.push(version.to_owned());
-    }
-    Ok(done)
+    migration_up_to(context, None).await
+}
+
+/// [`migration_up`], up to a version only (`supabase db reset --version`).
+///
+/// # Errors
+///
+/// As [`migration_up`].
+pub async fn migration_up_to(context: &Context, last: Option<&str>) -> Result<Vec<String>, String> {
+    let files = migrations::files(&context.folder);
+    let mut pending = migrations::compare(files, &migrations::applied(context).await?).pending;
+    pending.retain(|migration| last.is_none_or(|last| migration.version.as_str() <= last));
+    migrations::apply(context, &pending, |_| ()).await?;
+    Ok(pending.into_iter().map(|migration| migration.version).collect())
 }
 
 /// What the Supabase CLI runs on a new database when `[api] auto_expose_new_tables = false` (`revoke-api-privileges.sql`) :
@@ -577,36 +762,13 @@ alter default privileges for role postgres in schema public
   revoke execute on functions from anon, authenticated, service_role;
 ";
 
-/// Runs the statements of a script in one transaction : the first which fails is said with its place (nothing of the
-/// script stays then). How many ran.
+/// Runs the statements of a script : the first which fails is said with its place. How many ran.
 async fn run_script(context: &Context, text: &str, what: &str) -> Result<usize, String> {
     let statements: Vec<String> = import::sql::split(text).into_iter().map(|statement| statement.text).collect();
     let steps: Vec<(&str, Vec<Option<String>>)> =
         statements.iter().map(|statement| (statement.as_str(), Vec::new())).collect();
-    run_steps(context, &steps, what).await?;
+    migrations::run(context, &steps, what).await?;
     Ok(statements.len())
-}
-
-/// Runs statements with their values in one transaction.
-async fn run_steps(context: &Context, steps: &[(&str, Vec<Option<String>>)], what: &str) -> Result<(), String> {
-    if steps.is_empty() {
-        return Ok(());
-    }
-    let pool = context.pool().map_err(|error| error.message)?;
-    let mut transaction =
-        crate::engine::postgres::Transaction::open(pool, "BEGIN").await.map_err(|thrown| format!("{thrown:?}"))?;
-    let steps: Vec<(&str, &[Option<String>])> = steps.iter().map(|(sql, values)| (*sql, values.as_slice())).collect();
-    transaction.runs_texts_of_others();
-    let ran = transaction.run(&steps, true).await;
-    if !matches!(ran, Err(crate::engine::postgres::Failed::Statement(..))) {
-        super::kept_answers::changed(context).await;
-    }
-    ran.map(|_| ()).map_err(|failed| match failed {
-        crate::engine::postgres::Failed::Statement(place, error) => {
-            format!("statement {} of {what} : {} ({})", place + 1, error.message, error.code)
-        }
-        crate::engine::postgres::Failed::Other(thrown) => format!("{what} : {thrown:?}"),
-    })
 }
 
 /// What the Supabase CLI does to a new database before its migrations (`supabase start`, `supabase db reset`), in its
@@ -626,24 +788,69 @@ pub async fn prepare(context: &Context) -> Result<Vec<String>, String> {
                 .to_owned(),
         );
     }
-    let written = vault_secrets(context).await?;
+    let written = write_vault(context).await?;
     if written > 0 {
         done.push(format!("Wrote {written} secret(s) of [db.vault] into Vault."));
     }
-    if let Some(app) = context.folder.parent() {
-        let roles = app.join("supabase").join("roles.sql");
-        if roles.is_file() {
-            let text = std::fs::read_to_string(&roles).map_err(|error| format!("{} : {error}", roles.display()))?;
-            let ran = run_script(context, &text, "supabase/roles.sql").await?;
-            done.push(format!("Ran supabase/roles.sql ({ran} statements)."));
-        }
+    if let Some(ran) = run_roles(context).await? {
+        done.push(format!("Ran supabase/roles.sql ({ran} statements)."));
     }
     Ok(done)
 }
 
+/// The settings `app.settings.jwt_secret` and `app.settings.jwt_exp` of the database : the Supabase CLI sets them on every one it
+/// makes, for SQL which signs tokens itself (`sign(…, current_setting('app.settings.jwt_secret'))`). The statement a superuser
+/// sets them with, when the SQL of the project names one : a role which may read a setting reads the secret of the project too, so
+/// it stays out of every other database.
+///
+/// # Errors
+///
+/// When the keys of the project can not be read.
+pub fn token_settings(folder: &Path, project: &Project) -> Result<Option<String>, String> {
+    let Some(app) = folder.parent() else { return Ok(None) };
+    let seeds = seed_files(app, &project.seed_paths).0;
+    let mut files = migration_files(folder)
+        .into_iter()
+        .chain(seeds.iter().map(|name| absolute_seed(app, name)))
+        .chain(roles_file(folder));
+    if !files.any(|file| std::fs::read_to_string(file).is_ok_and(|text| text.contains("app.settings.jwt_"))) {
+        return Ok(None);
+    }
+    let environment = environment_of(folder);
+    let keys = super::keys::ProjectKeys::load(project, &folder.join("data"), &|name| environment.get(name).cloned())?;
+    let expiry = project.number("auth.jwt_expiry").unwrap_or(3600).to_string();
+    let set = [("app.settings.jwt_secret", keys.jwt_secret.as_str()), ("app.settings.jwt_exp", expiry.as_str())];
+    let set = set.map(|(name, value)| {
+        let (name, value) = (literal(name), literal(value));
+        format!("EXECUTE format('ALTER DATABASE %I SET %I TO %L', current_database(), {name}, {value});")
+    });
+    Ok(Some(format!("DO $settings$ BEGIN {} END $settings$;", set.join(" "))))
+}
+
+/// The roles a project makes itself : `supabase/roles.sql`, when it has one.
+#[must_use]
+pub fn roles_file(folder: &Path) -> Option<PathBuf> {
+    folder.parent().map(|app| app.join("supabase").join("roles.sql")).filter(|roles| roles.is_file())
+}
+
+/// Runs `supabase/roles.sql` : how many statements it had, `None` when there is none.
+///
+/// # Errors
+///
+/// The statement which failed.
+pub async fn run_roles(context: &Context) -> Result<Option<usize>, String> {
+    let Some(roles) = roles_file(&context.folder) else { return Ok(None) };
+    let text = std::fs::read_to_string(&roles).map_err(|error| format!("{} : {error}", roles.display()))?;
+    run_script(context, &text, "supabase/roles.sql").await.map(Some)
+}
+
 /// Writes the secrets of `[db.vault]` into Vault, as the Supabase CLI does : a secret of the same name gets the new
 /// value, another one is made. How many.
-async fn vault_secrets(context: &Context) -> Result<usize, String> {
+///
+/// # Errors
+///
+/// When the database refuses them.
+pub async fn write_vault(context: &Context) -> Result<usize, String> {
     let secrets = &context.project.vault;
     if secrets.is_empty() {
         return Ok(0);
@@ -668,7 +875,7 @@ async fn vault_secrets(context: &Context) -> Result<usize, String> {
             None => ("SELECT vault.create_secret($1::text, $2::text)", vec![Some(value.clone()), Some(name.clone())]),
         })
         .collect();
-    run_steps(context, &steps, "[db.vault]").await?;
+    migrations::run(context, &steps, "[db.vault]").await?;
     Ok(steps.len())
 }
 
@@ -681,63 +888,88 @@ pub struct Seeded {
     pub warnings: Vec<String>,
 }
 
-/// Applies the seed of the project after its migrations, as `supabase db reset` does : nothing when `[db.seed] enabled =
-/// false` ; else each file of `[db.seed] sql_paths` ([`seed_files`]) in a transaction of its own, written down in
-/// `supabase_migrations.seed_files` with its SHA-256. A file written down with the same hash does not run again ; one
-/// whose hash changed gets its new hash only, as the CLI does.
+/// A file of the seed the database does not know, or knows with another text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seed {
+    /// Its name, as the Supabase CLI writes it (`supabase/seed.sql`).
+    pub file: String,
+    /// The SHA-256 of its text.
+    hash: String,
+    text: String,
+    /// It ran already, with another text : its new hash is noted only, as the CLI does.
+    pub is_known: bool,
+}
+
+/// The files of `[db.seed] sql_paths` ([`seed_files`]) the database does not have as they are (none when `[db.seed] enabled = false`),
+/// and the paths and patterns which matched no file.
 ///
 /// # Errors
 ///
-/// The statement which failed (nothing of its file stays ; the files before it do).
-pub async fn seed(context: &Context) -> Result<Seeded, String> {
+/// When a file or the database can not be read.
+pub async fn pending_seeds(context: &Context) -> Result<(Vec<Seed>, Vec<String>), String> {
     use sha2::Digest as _;
-    let mut seeded = Seeded::default();
     if !context.project.seed_enabled {
-        return Ok(seeded);
+        return Ok((Vec::new(), Vec::new()));
     }
     let app = context.folder.parent().ok_or("the api_maker folder has no parent")?;
     let (files, warnings) = seed_files(app, &context.project.seed_paths);
-    seeded.warnings = warnings;
-    if files.is_empty() {
-        return Ok(seeded);
+    let there = "SELECT to_json(to_regclass('supabase_migrations.seed_files') IS NOT NULL)::text";
+    let of_the_table = |error: super::SqlError| format!("the table of the seed : {error}");
+    let known = if context.sql_json(there, &[]).await.map_err(of_the_table)? == Some(true.into()) {
+        let sql = "SELECT json_object_agg(path, hash)::text FROM supabase_migrations.seed_files";
+        context.sql_json(sql, &[]).await.map_err(of_the_table)?.unwrap_or_default()
+    } else {
+        serde_json::Value::Null
+    };
+    let mut seeds = Vec::new();
+    for file in files {
+        let path = absolute_seed(app, &file);
+        let bytes = std::fs::read(&path).map_err(|error| format!("{} : {error}", path.display()))?;
+        let hash = hex::encode(sha2::Sha256::digest(&bytes));
+        let was = known.get(&file).and_then(serde_json::Value::as_str);
+        if was != Some(hash.as_str()) {
+            let is_known = was.is_some();
+            seeds.push(Seed { file, hash, text: String::from_utf8_lossy(&bytes).into_owned(), is_known });
+        }
     }
+    Ok((seeds, warnings))
+}
+
+/// Runs a file of the seed in a transaction of its own, and writes it down in `supabase_migrations.seed_files` with its hash. How many
+/// statements ran.
+///
+/// # Errors
+///
+/// The statement which failed (nothing of its transaction stays).
+pub async fn run_seed(context: &Context, seed: &Seed) -> Result<usize, String> {
     for statement in [
         "CREATE SCHEMA IF NOT EXISTS supabase_migrations",
         "CREATE TABLE IF NOT EXISTS supabase_migrations.seed_files (path text NOT NULL PRIMARY KEY, hash text NOT NULL)",
     ] {
         context.sql(statement, &[]).await.map_err(|error| format!("the table of the seed : {error}"))?;
     }
-    let known = context
-        .sql("SELECT coalesce(json_object_agg(path, hash), '{}')::text FROM supabase_migrations.seed_files", &[])
-        .await
-        .map_err(|error| format!("the table of the seed : {error}"))?;
-    let known: serde_json::Map<String, serde_json::Value> = known
-        .rows
-        .first()
-        .and_then(|row| row.first().cloned().flatten())
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
+    let statements = if seed.is_known { Vec::new() } else { import::sql::split(&seed.text) };
+    let mut steps: Vec<(&str, Vec<Option<String>>)> =
+        statements.iter().map(|statement| (statement.text.as_str(), Vec::new())).collect();
     let record = "INSERT INTO supabase_migrations.seed_files(path, hash) VALUES($1::text, $2::text) ON CONFLICT (path) DO UPDATE SET hash = EXCLUDED.hash";
-    for name in files {
-        let path = absolute_seed(app, &name);
-        let bytes = std::fs::read(&path).map_err(|error| format!("{} : {error}", path.display()))?;
-        let hash = hex::encode(sha2::Sha256::digest(&bytes));
-        let was = known.get(&name).and_then(serde_json::Value::as_str);
-        if was == Some(hash.as_str()) {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        let statements: Vec<String> = if was.is_some() {
-            Vec::new()
-        } else {
-            import::sql::split(&text).into_iter().map(|statement| statement.text).collect()
-        };
-        let mut steps: Vec<(&str, Vec<Option<String>>)> =
-            statements.iter().map(|statement| (statement.as_str(), Vec::new())).collect();
-        steps.push((record, vec![Some(name.clone()), Some(hash)]));
-        run_steps(context, &steps, &name).await?;
-        if was.is_none() {
-            seeded.files.push((name, statements.len()));
+    steps.push((record, vec![Some(seed.file.clone()), Some(seed.hash.clone())]));
+    migrations::run(context, &steps, &seed.file).await?;
+    Ok(statements.len())
+}
+
+/// Applies the seed of the project after its migrations, as `supabase db reset` does : each file the database does not know
+/// ([`pending_seeds`]).
+///
+/// # Errors
+///
+/// The statement which failed (the files before it stay).
+pub async fn seed(context: &Context) -> Result<Seeded, String> {
+    let (seeds, warnings) = pending_seeds(context).await?;
+    let mut seeded = Seeded { files: Vec::new(), warnings };
+    for seed in seeds {
+        let statements = run_seed(context, &seed).await?;
+        if !seed.is_known {
+            seeded.files.push((seed.file, statements));
         }
     }
     Ok(seeded)
@@ -911,6 +1143,78 @@ async fn types_of(folder: &Path, project: &Project) -> Result<String, String> {
     cli::gen_types(&context, &schemas).await.map(|types| types.text)
 }
 
+/// The settings of Deno beside Supabase's (`supabase/deno.json`), which count for every function : unless `functions/` has some
+/// for all of them.
+fn settings_of_all_functions(supabase: &Path) -> Option<&'static str> {
+    let there = |folder: &Path, names: &[&'static str]| names.iter().copied().find(|name| folder.join(name).is_file());
+    match there(&supabase.join("functions"), &["import_map.json", "deno.json", "deno.jsonc"]) {
+        Some(_) => None,
+        None => there(supabase, &["deno.json", "deno.jsonc"]),
+    }
+}
+
+/// What lies in `supabase/` and nothing of API Maker reads, as the report names it.
+fn not_read_of(supabase: &Path) -> Vec<String> {
+    const READ: [&str; 11] = [
+        "config.json",
+        "config.jsonc",
+        "config.toml",
+        "functions",
+        "migrations",
+        "roles.sql",
+        "seed.sql",
+        "seeds",
+        "signing_keys.json",
+        "templates",
+        "tests",
+    ];
+    let of_functions = settings_of_all_functions(supabase);
+    let named = named_by_settings(supabase);
+    let mut names: Vec<String> = std::fs::read_dir(supabase)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.') && !READ.contains(&name.as_str()) && of_functions != Some(name.as_str()))
+        .filter(|name| !named.contains(name))
+        .map(|name| match name.as_str() {
+            "schemas" => {
+                "`supabase/schemas` (Supabase's `db diff` reads it : the migrations it wrote are applied)".to_owned()
+            }
+            _ => format!("`supabase/{name}`"),
+        })
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// The entries of `supabase/` a setting names a path in : the files of a bucket (`objects_path`), a template of a mail.
+fn named_by_settings(supabase: &Path) -> Vec<String> {
+    use am_supabase::toml::Value;
+    fn look(name: &str, value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::Table(table) => table.iter().for_each(|(name, value)| look(name, value, found)),
+            Value::Array(values) => values.iter().for_each(|value| look(name, value, found)),
+            Value::String(path)
+                if name.ends_with("path")
+                    || name.ends_with("paths")
+                    || ["entrypoint", "import_map", "static_files"].contains(&name) =>
+            {
+                let path = path.strip_prefix("./").unwrap_or(path);
+                found.extend(path.strip_prefix("supabase/").unwrap_or(path).split('/').next().map(str::to_owned));
+            }
+            _ => {}
+        }
+    }
+    // (The folder of API Maker is beside the one of Supabase.)
+    let settings = super::read_settings(&supabase.with_file_name("api_maker"));
+    let Some(Ok(settings)) = settings.ok().and_then(|(_, file)| file).map(|file| file.table()) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    settings.iter().for_each(|(name, value)| look(name, value, &mut found));
+    found
+}
+
 /// The app folder : the parent of the api_maker folder.
 fn absolute_parent(folder: &Path) -> Result<PathBuf, String> {
     let absolute = if folder.is_absolute() {
@@ -1010,6 +1314,16 @@ mod tests {
     use super::*;
 
     /// A copy of the sample project's `supabase/` folder, and its api_maker folder (not there yet).
+    /// The sample works as on Supabase, but for the limits of the mails and SMS of an hour : the report names them, and is not
+    /// at 100 % for it.
+    fn works_whole(report: &Report) {
+        let missed: Vec<&str> =
+            report.settings.iter().flat_map(|missed| &missed.settings).map(String::as_str).collect();
+        assert_eq!(missed, ["auth.rate_limit.email_sent", "auth.rate_limit.sms_sent"], "{}", report.markdown());
+        let (works, total) = report.score();
+        assert_eq!((total - works, report.percent()), (2, 99), "{}", report.markdown());
+    }
+
     fn sample() -> (tempfile::TempDir, PathBuf) {
         let app = tempfile::tempdir().unwrap();
         let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/supabase_to_api_maker_project/supabase");
@@ -1187,6 +1501,49 @@ mod tests {
         assert!(report.markdown().contains("in a sandbox of the project"));
     }
 
+    /// `supabase/deno.json` : the settings of every function, unless `functions/` has some for all of them.
+    #[test]
+    fn the_settings_beside_supabase_s_are_the_ones_of_every_function() {
+        let app = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = app.path().join("supabase").join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("functions/pay/index.ts", "Deno.serve(() => new Response())");
+        let supabase = app.path().join("supabase");
+        assert_eq!(settings_of_all_functions(&supabase), None);
+        write("deno.json", r#"{ "imports": { "@/": "./functions/_shared/" } }"#);
+        assert_eq!(settings_of_all_functions(&supabase), Some("deno.json"));
+        assert!(not_read_of(&supabase).is_empty());
+        write("functions/deno.json", "{}");
+        assert_eq!(settings_of_all_functions(&supabase), None);
+        assert_eq!(not_read_of(&supabase), ["`supabase/deno.json`"]);
+    }
+
+    /// What a setting names is read when it is needed : the report does not tell it as left out.
+    #[test]
+    fn what_a_setting_names_is_not_told_as_left_out() {
+        let app = tempfile::tempdir().unwrap();
+        let supabase = app.path().join("supabase");
+        for (path, text) in [
+            (
+                "config.toml",
+                "[storage.buckets.brand]\nobjects_path = \"./brand\"\nobjects_metadata_path = \"brand.json\"\n\n\
+                 [auth.email.template.invite]\ncontent_path = \"./supabase/mails/invite.html\"\n",
+            ),
+            ("brand/logo.png", "PNG"),
+            ("brand.json", "{}"),
+            ("mails/invite.html", "<p>Come in</p>"),
+            ("plans/next.md", "later"),
+        ] {
+            let path = supabase.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        assert_eq!(not_read_of(&supabase), ["`supabase/plans`"]);
+    }
+
     #[tokio::test]
     async fn the_sample_imports_whole() {
         let (app, _) = sample();
@@ -1203,8 +1560,8 @@ mod tests {
         assert!(report.functions.iter().all(|function| function.unsupported.is_empty()));
         let hello = report.functions.iter().find(|function| function.name == "hello").unwrap();
         assert!(!hello.verify_jwt);
-        // Every object of the sample works as on Supabase.
-        assert_eq!(report.percent(), 100, "{}", report.markdown());
+        // Every object of the sample works as on Supabase, and its settings but two.
+        works_whole(&report);
         let count = |kind: &str| {
             report.objects.iter().filter(|object| serde_json::to_value(&object.object).unwrap()["kind"] == kind).count()
         };
@@ -1282,7 +1639,7 @@ mod tests {
         assert!(files.last().unwrap().ends_with("supabase/migrations/20990101000000_later.sql"));
         assert!(report.notes.iter().any(|note| note.contains("types/database.types.ts was not written")));
         let markdown = std::fs::read_to_string(folder.join("reports/import.md")).unwrap();
-        assert!(markdown.contains("Compatibility : **100 %**"));
+        assert!(markdown.contains("Compatibility : **99 %**"));
         assert!(markdown.contains("The hook `custom_access_token` is called as on Supabase"), "{markdown}");
         assert!(markdown.contains("SMS : your hook `send_sms` sends them, as on Supabase"), "{markdown}");
         // The value of a Vault secret is never repeated.
@@ -1304,7 +1661,7 @@ mod tests {
         // trigger all the same).
         assert!(config.contains("name = \"teamboard\"") && config.contains("port = 54321"), "{config}");
         assert!(config.contains("[webhooks]\n") && config.contains("mode = \"events\""), "{config}");
-        assert_eq!(report.percent(), 100);
+        works_whole(&report);
     }
 
     /// A project of today's Supabase CLI has its settings in `config.jsonc`, one of an older version in `config.toml` :
@@ -1324,7 +1681,7 @@ mod tests {
         for (app, name) in [(&today, "supabase/config.jsonc"), (&older, "supabase/config.toml")] {
             let folder = app.path().join("api_maker");
             let report = import(&folder, Options::default()).await.unwrap();
-            assert_eq!(report.percent(), 100, "{}", report.markdown());
+            works_whole(&report);
             let hello = report.functions.iter().find(|function| function.name == "hello").unwrap();
             assert!(!hello.verify_jwt, "a setting of a function");
             let of_the_settings: Vec<&str> =
@@ -1442,7 +1799,7 @@ mod tests {
             "{:?}",
             report.notes
         );
-        assert_eq!(report.percent(), 100, "{}", report.markdown());
+        works_whole(&report);
         let webhooks = super::super::webhooks::Webhooks::read(&folder);
         assert_eq!(webhooks.tables(), ["public.tasks"]);
     }

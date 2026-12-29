@@ -2,48 +2,153 @@
 //! unformatted), byte for byte. `createClient<Database>(…)` keeps its types.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::schema::{
     Argument, Cardinality, Column, Function, Generated, Relationship, Returns, SchemaCache, Table, Type,
 };
 
-/// The statement which reads what the types need beside the catalog : how PostgreSQL writes the arguments of each function,
-/// and what it gives. The ways to call a function of one name stand in the order of these texts. One JSON text, `$1` the
-/// schemas (a text array).
-pub const SIGNATURES: &str = "SELECT coalesce(json_object_agg(p.oid::int8, json_build_array(\
-     pg_get_function_arguments(p.oid), pg_get_function_result(p.oid))), '{}')::text AS signatures \
-     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prokind = 'f' AND n.nspname = ANY($1::text[])";
+/// The statement which reads what the types need beside the catalog, one JSON text, `$1` the schemas (a text array) :
+/// - `signatures` : how PostgreSQL writes the arguments of each function, and what it gives. The ways to call a function of one name
+///   stand in the order of these texts ;
+/// - `views` : the rule of each view, and of the ones it reads, with the columns of tables there which are `NOT NULL` ;
+/// - `stands` : for a domain and a list of domains, the type a column of it is written as (one step down) and the one an argument
+///   or an attribute is written as (the end of the domains), as Supabase's generator reads each ;
+/// - `types` : those types.
+pub const MORE: &str = r"
+WITH RECURSIVE asked AS (SELECT unnest($1::text[]) AS name),
+views(oid) AS (
+  SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('v', 'm') AND n.nspname IN (SELECT name FROM asked)
+  UNION
+  SELECT d.refobjid FROM views v JOIN pg_rewrite r ON r.ev_class = v.oid AND r.rulename = '_RETURN'
+  JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid AND d.refclassid = 'pg_class'::regclass
+  JOIN pg_class c ON c.oid = d.refobjid AND c.relkind IN ('v', 'm')
+),
+under(domain, base) AS (
+  SELECT t.oid, t.typbasetype FROM pg_type t WHERE t.typtype = 'd'
+  UNION ALL SELECT u.domain, b.typbasetype FROM under u JOIN pg_type b ON b.oid = u.base WHERE b.typtype = 'd'
+),
+ends AS (SELECT u.domain, u.base FROM under u JOIN pg_type b ON b.oid = u.base WHERE b.typtype <> 'd'),
+lists AS (
+  SELECT a.oid AS list, nullif(b.typarray, 0) AS base
+  FROM pg_type a JOIN ends e ON e.domain = a.typelem JOIN pg_type b ON b.oid = e.base WHERE a.typtype <> 'd'
+),
+stands AS (
+  SELECT t.oid, CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE nullif(made.typarray, 0) END AS shown,
+         coalesce(of_list.base, e.base, l.base) AS named
+  FROM pg_type t
+  LEFT JOIN ends e ON e.domain = t.oid LEFT JOIN lists of_list ON of_list.list = e.base LEFT JOIN lists l ON l.list = t.oid
+  LEFT JOIN pg_type item ON t.typtype <> 'd' AND item.oid = t.typelem AND item.typtype = 'd'
+  LEFT JOIN pg_type made ON made.oid = item.typbasetype
+  WHERE e.domain IS NOT NULL OR l.list IS NOT NULL
+),
+reached AS (SELECT shown AS oid FROM stands UNION SELECT named FROM stands),
+written AS (SELECT oid FROM reached UNION SELECT t.typelem FROM reached r JOIN pg_type t ON t.oid = r.oid)
+SELECT json_build_object(
+  'signatures', (SELECT coalesce(json_object_agg(p.oid::int8, json_build_array(pg_get_function_arguments(p.oid), pg_get_function_result(p.oid))), '{}')
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.prokind = 'f' AND n.nspname IN (SELECT name FROM asked)),
+  'views', (SELECT coalesce(json_agg(json_build_object('view', v.oid::int8, 'rule', r.ev_action::text,
+      'never', (SELECT coalesce(json_agg(json_build_array(d.refobjid::int8, d.refobjsubid)), '[]')
+        FROM pg_depend d JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid JOIN pg_type t ON t.oid = a.atttypid
+        WHERE d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid AND d.refclassid = 'pg_class'::regclass AND d.refobjsubid > 0
+          AND (a.attnotnull OR t.typtype = 'd' AND t.typnotnull))) ORDER BY v.oid), '[]')
+    FROM views v JOIN pg_rewrite r ON r.ev_class = v.oid AND r.rulename = '_RETURN'),
+  'stands', (SELECT coalesce(json_agg(json_build_array(s.oid::int8, s.shown::int8, s.named::int8) ORDER BY s.oid), '[]') FROM stands s),
+  'types', (SELECT coalesce(json_agg(json_build_object(
+      'oid', t.oid::int8, 'schema', n.nspname, 'name', t.typname, 'kind', t.typtype::text, 'category', t.typcategory::text,
+      'element', CASE WHEN t.typcategory = 'A' THEN t.typelem::int8 END, 'relation', nullif(t.typrelid, 0)::int8,
+      'relation_kind', (SELECT c.relkind::text FROM pg_class c WHERE c.oid = t.typrelid),
+      'labels', (SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid)) ORDER BY t.oid), '[]')
+    FROM written w JOIN pg_type t ON t.oid = w.oid JOIN pg_namespace n ON n.oid = t.typnamespace)
+)::text";
 
-/// The answer of [`SIGNATURES`] : by the id of a function, its arguments and what it gives.
+/// The answer of [`MORE`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Signatures(BTreeMap<i64, (String, String)>);
+pub struct More {
+    /// By the id of a function : its arguments, and what it gives.
+    signatures: BTreeMap<i64, (String, String)>,
+    /// The columns of views which are never null.
+    never_null: BTreeSet<(i64, i64)>,
+    /// By the id of a type : what a column of it is written as, what anything else of it is.
+    stands: BTreeMap<i64, (Option<i64>, Option<i64>)>,
+    types: BTreeMap<i64, Type>,
+}
 
-impl Signatures {
+impl More {
     /// From the JSON the statement gives.
     ///
     /// # Errors
     ///
     /// When the text is not what the statement gives.
     pub fn from_json(text: &str) -> Result<Self, String> {
-        let read: BTreeMap<String, (String, String)> =
-            serde_json::from_str(text).map_err(|error| format!("the functions can not be read : {error}"))?;
-        Ok(Self(read.into_iter().filter_map(|(oid, texts)| Some((oid.parse().ok()?, texts))).collect()))
+        #[derive(serde::Deserialize)]
+        struct Found {
+            signatures: BTreeMap<String, (String, String)>,
+            views: Vec<super::never_null::View>,
+            stands: Vec<(i64, Option<i64>, Option<i64>)>,
+            types: Vec<Written>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Written {
+            oid: i64,
+            schema: String,
+            name: String,
+            kind: char,
+            category: char,
+            element: Option<i64>,
+            relation: Option<i64>,
+            relation_kind: Option<char>,
+            labels: Option<Vec<String>>,
+        }
+        let found: Found =
+            serde_json::from_str(text).map_err(|error| format!("the database can not be read : {error}"))?;
+        let type_of = |one: Written| Type {
+            oid: one.oid,
+            schema: one.schema,
+            name: one.name,
+            kind: one.kind,
+            category: one.category,
+            element: one.element,
+            relation: one.relation,
+            relation_kind: one.relation_kind,
+            base: None,
+            made_of: None,
+            formatted: String::new(),
+            labels: one.labels.unwrap_or_default(),
+            attributes: Vec::new(),
+        };
+        Ok(Self {
+            signatures: found
+                .signatures
+                .into_iter()
+                .filter_map(|(oid, texts)| Some((oid.parse().ok()?, texts)))
+                .collect(),
+            never_null: super::never_null::columns_of(&found.views),
+            stands: found.stands.into_iter().map(|(oid, shown, named)| (oid, (shown, named))).collect(),
+            types: found.types.into_iter().map(|one| (one.oid, type_of(one))).collect(),
+        })
     }
 
     /// The order of two ways to call a function of one name : their arguments, then what they give, then their ids.
     fn order(&self, a: &Function, b: &Function) -> Ordering {
-        let texts = |function: &Function| self.0.get(&function.oid).cloned().unwrap_or_default();
+        let texts = |function: &Function| self.signatures.get(&function.oid).cloned().unwrap_or_default();
         let ((arguments_a, gives_a), (arguments_b, gives_b)) = (texts(a), texts(b));
         by_name(&arguments_a, &arguments_b).then_with(|| by_name(&gives_a, &gives_b)).then_with(|| a.oid.cmp(&b.oid))
     }
 }
 
+/// Whether a line of the comment of a column is this word and nothing else : what a person says of it where PostgreSQL can not
+/// know (`@notNull` : a column of a view which is never null ; `@hasDefault` : one something else than a default fills, a trigger).
+fn is_said(column: &Column, word: &str) -> bool {
+    column.comment.as_deref().is_some_and(|comment| comment.lines().any(|line| line.trim() == word))
+}
+
 /// The text of `database.types.ts` for `schemas`, in their order of names. A schema the database does not have is left out
 /// ([`SchemaCache::missing`] names it).
 #[must_use]
-pub fn database_types(cache: &SchemaCache, schemas: &[String], signatures: &Signatures) -> String {
+pub fn database_types(cache: &SchemaCache, schemas: &[String], more: &More) -> String {
     let mut sorted: Vec<&String> = schemas.iter().filter(|schema| !cache.missing.contains(schema)).collect();
     sorted.sort();
     sorted.dedup();
@@ -52,7 +157,7 @@ pub fn database_types(cache: &SchemaCache, schemas: &[String], signatures: &Sign
         "\nexport type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[]\n\n",
     );
     out.push_str("export type Database = {\n  \n  ");
-    let context = Context { cache, schemas: &sorted, signatures };
+    let context = Context { cache, schemas: &sorted, more };
     let parts: Vec<String> = sorted.iter().map(|schema| schema_block(&context, schema)).collect();
     out.push_str(&parts.join(","));
     out.push_str("\n}\n\n");
@@ -288,7 +393,7 @@ fn schema_block(context: &Context<'_>, schema: &str) -> String {
 struct Context<'a> {
     cache: &'a SchemaCache,
     schemas: &'a [&'a String],
-    signatures: &'a Signatures,
+    more: &'a More,
 }
 
 impl Context<'_> {
@@ -300,7 +405,7 @@ impl Context<'_> {
             .iter()
             .filter(|function| function.schema == schema && self.is_written(function))
             .collect();
-        functions.sort_by(|a, b| by_name(&a.name, &b.name).then_with(|| self.signatures.order(a, b)));
+        functions.sort_by(|a, b| by_name(&a.name, &b.name).then_with(|| self.more.order(a, b)));
         functions
     }
 
@@ -324,10 +429,24 @@ impl Context<'_> {
         self.cache.type_of(type_oid).is_some_and(|found| found.relation.is_some())
     }
 
-    /// The TypeScript type of a type as its name says it (`pgTypeToTsType` of the CLI) : of an argument, of what a function
-    /// gives, of the items of an array. A domain says nothing of the type it is made of there.
+    /// A type : of the catalog, or one a domain is made of.
+    fn type_of(&self, oid: i64) -> Option<&Type> {
+        self.cache.type_of(oid).or_else(|| self.more.types.get(&oid))
+    }
+
+    /// The TypeScript type of an argument, of what a function gives, of an attribute : a domain is the type at its end.
     fn named_type(&self, oid: i64) -> String {
-        let Some(found) = self.cache.type_of(oid) else { return "unknown".to_owned() };
+        self.written(self.end_of(oid))
+    }
+
+    /// The type an argument is written as : its own, or the one at the end of the domains it is made of.
+    fn end_of(&self, oid: i64) -> i64 {
+        self.more.stands.get(&oid).and_then(|(_, named)| *named).unwrap_or(oid)
+    }
+
+    /// The TypeScript type of a type as its name says it (`pgTypeToTsType` of the CLI).
+    fn written(&self, oid: i64) -> String {
+        let Some(found) = self.type_of(oid) else { return "unknown".to_owned() };
         match found.name.as_str() {
             "bool" => return "boolean".to_owned(),
             "int2" | "int4" | "int8" | "float4" | "float8" | "numeric" => return "number".to_owned(),
@@ -338,10 +457,11 @@ impl Context<'_> {
             "record" => return "Record<string, unknown>".to_owned(),
             _ => {}
         }
-        if found.category == 'A'
+        // (Only a list has a name which begins so : a domain which is made of a list is of the same category.)
+        if found.name.starts_with('_')
             && let Some(element) = found.element
         {
-            return format!("({})[]", self.named_type(element));
+            return format!("({})[]", self.written(element));
         }
         let is_listed = self.schemas.iter().any(|schema| **schema == found.schema);
         if found.kind == 'e' {
@@ -359,16 +479,15 @@ impl Context<'_> {
         "unknown".to_owned()
     }
 
-    /// The TypeScript type of a column : the one a domain is made of.
+    /// The TypeScript type of a column : the one its domain is made of, one step down.
     fn column_type(&self, oid: i64) -> String {
-        let base = self.cache.type_of(oid).filter(|found| found.kind == 'd').and_then(|found| found.base);
-        self.named_type(base.unwrap_or(oid))
+        self.written(self.more.stands.get(&oid).and_then(|(shown, _)| *shown).unwrap_or(oid))
     }
 
     /// The type of an argument : a row is asked without the fields its functions compute.
     fn argument_type(&self, argument: &Argument) -> String {
         let ts = self.named_type(argument.type_oid);
-        if let Some(found) = self.cache.type_of(argument.type_oid)
+        if let Some(found) = self.type_of(self.end_of(argument.type_oid))
             && !argument.name.is_empty()
             && found.kind == 'c'
             && ts.ends_with("['Row']")
@@ -384,8 +503,9 @@ impl Context<'_> {
     }
 
     /// Whether a column of a table or a view may be null.
-    fn nullable(table: &Table, column: &Column) -> bool {
-        if table.kind.is_view() { !column.shows_not_null } else { !column.not_null }
+    fn nullable(&self, table: &Table, column: &Column) -> bool {
+        let is_never = |oid: i64| self.more.never_null.contains(&(oid, column.position)) || is_said(column, "@notNull");
+        !column.not_null && !(table.kind.is_view() && is_never(table.oid))
     }
 
     /// The columns of a table with their types, by their names.
@@ -393,7 +513,7 @@ impl Context<'_> {
         in_order(&table.columns, |column| &column.name)
             .into_iter()
             .map(|column| {
-                format!("{}: {}", json_text(&column.name), self.row_type(column, Self::nullable(table, column)))
+                format!("{}: {}", json_text(&column.name), self.row_type(column, self.nullable(table, column)))
             })
             .collect()
     }
@@ -590,9 +710,11 @@ fn table_block(context: &Context<'_>, table: &Table, functions: &[&Function]) ->
                 if matches!(column.generated, Generated::IdentityAlways | Generated::Stored) {
                     return format!("{name}?: never");
                 }
-                let nullable = Context::nullable(table, column);
-                let optional =
-                    nullable || column.default.is_some() || matches!(column.generated, Generated::IdentityByDefault);
+                let nullable = context.nullable(table, column);
+                let optional = nullable
+                    || column.default.is_some()
+                    || matches!(column.generated, Generated::IdentityByDefault)
+                    || is_said(column, "@hasDefault");
                 format!("{name}{}: {}", if optional { "?" } else { "" }, context.row_type(column, nullable))
             })
             .collect();
@@ -603,7 +725,7 @@ fn table_block(context: &Context<'_>, table: &Table, functions: &[&Function]) ->
                 if matches!(column.generated, Generated::IdentityAlways | Generated::Stored) {
                     return format!("{name}?: never");
                 }
-                format!("{name}?: {}", context.row_type(column, Context::nullable(table, column)))
+                format!("{name}?: {}", context.row_type(column, context.nullable(table, column)))
             })
             .collect();
         let _ = write!(
@@ -670,7 +792,12 @@ fn function_block(context: &Context<'_>, ways: &[&Function], function: &Function
     let options = if let Returns::Rows { relation, .. } = &function.returns {
         let from = match function.arguments.as_slice() {
             [argument] if context.is_row(argument.type_oid) => {
-                context.cache.type_of(argument.type_oid).map(|found| found.formatted.clone())
+                context.cache.type_of(argument.type_oid).map(|found| {
+                    // (Supabase writes it as a session does which looks into `public` and `extensions`.)
+                    let written = found.formatted.as_str();
+                    let near = written.strip_prefix("public.").or_else(|| written.strip_prefix("extensions."));
+                    near.unwrap_or(written).to_owned()
+                })
             }
             _ => None,
         };

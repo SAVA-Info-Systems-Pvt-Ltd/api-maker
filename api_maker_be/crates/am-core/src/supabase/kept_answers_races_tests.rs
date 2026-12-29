@@ -1,6 +1,6 @@
 //! What is kept is never older than the last change ([`crate::cache`]) : a read which began before a change is not kept
 //! after it, and a table is found by every name a setting can give it. The tests need what the ones of
-//! `kept_answers_tests.rs` need : else they do nothing.
+//! `kept_answers_tests.rs` need.
 
 use std::sync::Arc;
 

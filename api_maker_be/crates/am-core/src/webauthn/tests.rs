@@ -162,22 +162,19 @@ fn the_options_are_the_json_the_browser_reads() {
     let party = party();
     let options = creation_options(
         &party,
-        b"user-1",
-        "ann@example.test",
-        "Ann",
+        (b"user-1", "ann@example.test", "Ann"),
         &[1, 2, 3],
         &[Named { id: vec![9, 9], transports: vec!["usb".to_owned()] }],
-        "required",
-        "preferred",
+        json!({ "authenticatorSelection": { "residentKey": "required" }, "attestation": "none" }),
     );
     assert_eq!(options["rp"], json!({ "name": "App", "id": "app.example.test" }));
     assert_eq!(options["user"]["id"], json!(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"user-1")));
     assert_eq!(options["challenge"], json!("AQID"));
     assert_eq!(options["pubKeyCredParams"][0], json!({ "type": "public-key", "alg": -7 }));
     assert_eq!(options["excludeCredentials"], json!([{ "type": "public-key", "id": "CQk", "transports": ["usb"] }]));
-    assert_eq!(options["authenticatorSelection"]["requireResidentKey"], json!(true));
+    assert_eq!(options["authenticatorSelection"], json!({ "residentKey": "required" }));
     assert_eq!(options["attestation"], json!("none"));
-    let request = request_options(&party, &[1, 2, 3], &[], "preferred");
+    let request = request_options(&party, &[1, 2, 3], &[], Some("preferred"));
     assert_eq!(
         request,
         json!({ "challenge": "AQID", "timeout": 300_000, "rpId": "app.example.test", "userVerification": "preferred" })

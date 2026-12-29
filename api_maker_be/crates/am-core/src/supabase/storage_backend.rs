@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use am_supabase::config::Project;
 use serde_json::{Value, json};
+use sha2::Digest as _;
 use tokio_util::sync::CancellationToken;
 
 use crate::s3::{Bucket, Holder, S3Error, UploadOptions};
@@ -54,10 +55,15 @@ pub enum Backend {
 }
 
 /// The place of a version of an object, below the folder or the prefix : `<bucket>/<name>/<version>`
-/// (`<bucket>/<name>` for no version). `None` when a part could climb out of its place.
+/// (`<bucket>/<name>` for no version). `None` when a part could climb out of its place, or is none. A name may end with a `/`
+/// (`photos/`, a folder some clients make), as in Storage.
 #[must_use]
 pub fn place(bucket: &str, name: &str, version: &str) -> Option<String> {
-    let unsafe_part = |part: &str| part.split('/').any(|piece| piece == ".." || piece == "." || piece.is_empty());
+    let unsafe_part = |part: &str| {
+        part.trim_matches('/').is_empty()
+            || part.split('/').any(|piece| piece == ".." || piece == ".")
+            || part.chars().any(char::is_control)
+    };
     if unsafe_part(bucket) || unsafe_part(name) || bucket.contains('/') {
         return None;
     }
@@ -68,6 +74,29 @@ pub fn place(bucket: &str, name: &str, version: &str) -> Option<String> {
         return None;
     }
     Some(format!("{bucket}/{name}/{version}"))
+}
+
+/// The longest name of a file or a folder of a file system, in bytes.
+const LONGEST: usize = 255;
+
+/// The path of a place below a folder. A piece of a name which is longer than file systems take (Supabase keeps its files in a
+/// bucket, where a whole name may have 1024 bytes) is kept by its beginning and its hash.
+fn below(folder: &Path, at: &str) -> PathBuf {
+    if at.split('/').all(|piece| piece.len() <= LONGEST) {
+        return folder.join(at);
+    }
+    let mut path = folder.to_path_buf();
+    for piece in at.split('/') {
+        if piece.len() <= LONGEST {
+            path.push(piece);
+        } else {
+            let hash = hex::encode(sha2::Sha256::digest(piece.as_bytes()));
+            let most = LONGEST - hash.len() - 1;
+            let end = (0..=most).rev().find(|end| piece.is_char_boundary(*end)).unwrap_or(0);
+            path.push(format!("{}~{hash}", &piece[..end]));
+        }
+    }
+    path
 }
 
 /// A text setting of `[storage.s3]`, empty ones none.
@@ -148,9 +177,9 @@ impl Backend {
     pub async fn read(&self, bucket: &str, name: &str, version: &str) -> Result<Vec<u8>, Unread> {
         let at = place(bucket, name, version).ok_or(Unread::Missing)?;
         match self {
-            Self::Folder(folder) => tokio::fs::read(folder.join(&at)).await.map_err(|error| match error.kind() {
+            Self::Folder(folder) => tokio::fs::read(below(folder, &at)).await.map_err(|error| match error.kind() {
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => Unread::Missing,
-                _ if folder.join(&at).is_dir() => Unread::Missing,
+                _ if below(folder, &at).is_dir() => Unread::Missing,
                 _ => Unread::Failed(error.to_string()),
             }),
             Self::S3(s3) => s3.read(&at).await,
@@ -178,7 +207,7 @@ impl Backend {
                     std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => Unread::Missing,
                     _ => Unread::Failed(error.to_string()),
                 };
-                let mut file = tokio::fs::File::open(folder.join(&at)).await.map_err(failed)?;
+                let mut file = tokio::fs::File::open(below(folder, &at)).await.map_err(failed)?;
                 file.seek(std::io::SeekFrom::Start(first)).await.map_err(failed)?;
                 let mut part = Vec::with_capacity(wanted);
                 file.take(last - first + 1).read_to_end(&mut part).await.map_err(failed)?;
@@ -197,7 +226,9 @@ impl Backend {
     pub async fn has(&self, bucket: &str, name: &str, version: &str) -> Result<bool, String> {
         let Some(at) = place(bucket, name, version) else { return Ok(false) };
         match self {
-            Self::Folder(folder) => Ok(tokio::fs::metadata(folder.join(&at)).await.is_ok_and(|found| found.is_file())),
+            Self::Folder(folder) => {
+                Ok(tokio::fs::metadata(below(folder, &at)).await.is_ok_and(|found| found.is_file()))
+            }
             Self::S3(s3) => {
                 let driver = s3.driver()?;
                 s3.bucket.head(&driver, &s3.key(&at)).await.map(|found| found.is_some()).map_err(|error| said(&error))
@@ -214,7 +245,7 @@ impl Backend {
         let at = place(bucket, name, version).ok_or_else(|| "The object name is invalid".to_owned())?;
         match self {
             Self::Folder(folder) => {
-                let file = folder.join(&at);
+                let file = below(folder, &at);
                 if let Some(parent) = file.parent() {
                     tokio::fs::create_dir_all(parent).await.map_err(|error| error.to_string())?;
                 }
@@ -248,7 +279,7 @@ impl Backend {
         let at = place(bucket, name, version).ok_or_else(|| "The object name is invalid".to_owned())?;
         match self {
             Self::Folder(folder) => {
-                let target = folder.join(&at);
+                let target = below(folder, &at);
                 if let Some(parent) = target.parent() {
                     tokio::fs::create_dir_all(parent).await.map_err(|error| error.to_string())?;
                 }
@@ -282,7 +313,7 @@ impl Backend {
     pub async fn remove(&self, bucket: &str, name: &str, version: &str) -> Result<(), String> {
         let Some(at) = place(bucket, name, version) else { return Ok(()) };
         match self {
-            Self::Folder(folder) => match tokio::fs::remove_file(folder.join(&at)).await {
+            Self::Folder(folder) => match tokio::fs::remove_file(below(folder, &at)).await {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(error.to_string()),
@@ -304,7 +335,7 @@ impl Backend {
         let target = place(to.0, to.1, to.2).ok_or_else(|| Unread::Failed("The object name is invalid".to_owned()))?;
         match self {
             Self::Folder(folder) => {
-                let (source, target) = (folder.join(source), folder.join(target));
+                let (source, target) = (below(folder, &source), below(folder, &target));
                 if !source.is_file() {
                     return Err(Unread::Missing);
                 }
@@ -331,7 +362,7 @@ impl Backend {
                 let source = place(from.0, from.1, from.2).ok_or(Unread::Missing)?;
                 let target =
                     place(to.0, to.1, to.2).ok_or_else(|| Unread::Failed("The object name is invalid".to_owned()))?;
-                let (source, target) = (folder.join(source), folder.join(target));
+                let (source, target) = (below(folder, &source), below(folder, &target));
                 if !source.is_file() {
                     return Err(Unread::Missing);
                 }

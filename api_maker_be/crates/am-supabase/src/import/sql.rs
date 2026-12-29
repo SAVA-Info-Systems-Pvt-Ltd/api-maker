@@ -1,5 +1,5 @@
 //! The statements of a file of SQL : split where PostgreSQL ends them (`;` outside strings, quoted names, comments and
-//! dollar-quoted bodies), each with the line it starts on, and read into words for [`super::classify`].
+//! bodies), each with the line it starts on, and read into words for [`super::classify`].
 
 /// One statement of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,137 +14,145 @@ pub struct Statement {
 #[must_use]
 pub fn split(sql: &str) -> Vec<Statement> {
     let chars: Vec<char> = sql.chars().collect();
-    let mut statements = Vec::new();
-    let mut current = String::new();
-    let mut start_line = 1;
-    let mut line = 1;
-    let mut at = 0;
-    // Whether the statement holds something other than blanks and comments.
-    let mut has_text = false;
+    let text = |from: usize, to: usize| chars[from..to].iter().collect::<String>().trim().to_owned();
+    let found = pieces(&chars).into_iter();
+    found.filter_map(|piece| piece.start.map(|(at, line)| Statement { text: text(at, piece.end), line })).collect()
+}
+
+/// The statements of a text of SQL as the history of the migrations keeps them (`supabase_migrations.schema_migrations`) : each with
+/// the comments before it, and the comments after the last one as one more. `supabase migration fetch` writes the file again from them.
+#[must_use]
+pub fn kept(sql: &str) -> Vec<String> {
+    let chars: Vec<char> = sql.chars().collect();
+    let texts = pieces(&chars).into_iter().map(|piece| chars[piece.from..piece.end].iter().collect::<String>());
+    texts.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty()).collect()
+}
+
+/// What stands between two ends of statements.
+struct Piece {
+    /// Where the end before it was.
+    from: usize,
+    /// Where its first word is, and the line : none when it holds blanks and comments only.
+    start: Option<(usize, usize)>,
+    /// Its `;`, or the end of the text.
+    end: usize,
+}
+
+/// A text cut where PostgreSQL's own `psql` ends its statements : at each `;` which stands in no string, name, comment or body, between no
+/// parentheses (the actions of a rule), and not within `BEGIN ATOMIC … END`, the body of a function in SQL (`pg_dump` writes them).
+fn pieces(chars: &[char]) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    let (mut at, mut line, mut from, mut start) = (0, 1, 0, None);
+    let (mut parentheses, mut bodies) = (0_usize, 0_usize);
+    // The first words of the statement : whether it makes a function.
+    let mut first: Vec<String> = Vec::new();
     while at < chars.len() {
         let letter = chars[at];
-        // A comment to the end of the line, or one between /* and */ (they nest in PostgreSQL).
-        if letter == '-' && chars.get(at + 1) == Some(&'-') {
-            while at < chars.len() && chars[at] != '\n' {
-                if has_text {
-                    current.push(chars[at]);
-                }
-                at += 1;
-            }
-            continue;
-        }
-        if letter == '/' && chars.get(at + 1) == Some(&'*') {
-            let mut depth = 0;
-            while at < chars.len() {
-                if chars[at] == '/' && chars.get(at + 1) == Some(&'*') {
-                    depth += 1;
-                    if has_text {
-                        current.push_str("/*");
-                    }
-                    at += 2;
-                    continue;
-                }
-                if chars[at] == '*' && chars.get(at + 1) == Some(&'/') {
-                    depth -= 1;
-                    if has_text {
-                        current.push_str("*/");
-                    }
-                    at += 2;
-                    if depth == 0 {
-                        break;
-                    }
-                    continue;
-                }
-                if chars[at] == '\n' {
-                    line += 1;
-                }
-                if has_text {
-                    current.push(chars[at]);
-                }
-                at += 1;
-            }
-            continue;
-        }
-        if !has_text && !letter.is_whitespace() && letter != ';' {
-            has_text = true;
-            start_line = line;
-        }
-        match letter {
-            '\'' | '"' => {
-                // A string ('it''s', E'\'') or a quoted name ("a""b") : to its closing quote.
-                let escapes = letter == '\''
-                    && at > 0
-                    && matches!(chars[at - 1], 'e' | 'E')
-                    && (at < 2 || !chars[at - 2].is_alphanumeric());
-                current.push(letter);
-                at += 1;
-                while at < chars.len() {
-                    let inner = chars[at];
-                    current.push(inner);
-                    at += 1;
-                    if inner == '\n' {
-                        line += 1;
-                    }
-                    if escapes && inner == '\\' && at < chars.len() {
-                        current.push(chars[at]);
-                        at += 1;
-                        continue;
-                    }
-                    if inner == letter {
-                        if chars.get(at) == Some(&letter) {
-                            current.push(letter);
-                            at += 1;
-                            continue;
+        let end = token_end(chars, at);
+        let is_comment = matches!((letter, chars.get(at + 1)), ('-', Some('-')) | ('/', Some('*')));
+        if letter == ';' && parentheses == 0 && bodies == 0 {
+            pieces.push(Piece { from, start: start.take(), end: at });
+            from = end;
+            first.clear();
+        } else if !is_comment && !letter.is_whitespace() {
+            start.get_or_insert((at, line));
+            match letter {
+                '(' => parentheses += 1,
+                ')' => parentheses = parentheses.saturating_sub(1),
+                _ if letter.is_alphanumeric() || letter == '_' => {
+                    let word = chars[at..end].iter().collect::<String>().to_lowercase();
+                    if parentheses == 0 && makes_a_function(&first) {
+                        match word.as_str() {
+                            "begin" => bodies += 1,
+                            // (It ends with END as well.)
+                            "case" if bodies > 0 => bodies += 1,
+                            "end" => bodies = bodies.saturating_sub(1),
+                            _ => {}
                         }
-                        break;
+                    }
+                    if first.len() < 4 {
+                        first.push(word);
                     }
                 }
-                continue;
+                _ => {}
             }
-            '$' => {
-                // A dollar-quoted body : $$ … $$ or $tag$ … $tag$ (not a parameter like $1).
-                if let Some(tag) = dollar_tag(&chars, at) {
-                    let tag_chars: Vec<char> = tag.chars().collect();
-                    current.push_str(&tag);
-                    at += tag_chars.len();
-                    while at < chars.len() {
-                        if chars[at] == '$' && chars[at..].starts_with(&tag_chars) {
-                            current.push_str(&tag);
-                            at += tag_chars.len();
-                            break;
-                        }
-                        if chars[at] == '\n' {
-                            line += 1;
-                        }
-                        current.push(chars[at]);
-                        at += 1;
-                    }
-                    continue;
-                }
-            }
-            ';' => {
-                let text = current.trim().to_owned();
-                if !text.is_empty() {
-                    statements.push(Statement { text, line: start_line });
-                }
-                current.clear();
-                has_text = false;
-                at += 1;
-                continue;
-            }
-            '\n' => line += 1,
-            _ => {}
         }
-        if has_text {
-            current.push(letter);
-        }
-        at += 1;
+        line += chars[at..end].iter().filter(|letter| **letter == '\n').count();
+        at = end;
     }
-    let text = current.trim().to_owned();
-    if !text.is_empty() {
-        statements.push(Statement { text, line: start_line });
+    pieces.push(Piece { from, start, end: chars.len() });
+    pieces
+}
+
+/// Whether a statement which begins with these words makes a function or a procedure.
+fn makes_a_function(first: &[String]) -> bool {
+    let words: Vec<&str> = first.iter().map(String::as_str).collect();
+    matches!(
+        words.as_slice(),
+        ["create", "function" | "procedure", ..] | ["create", "or", "replace", "function" | "procedure"]
+    )
+}
+
+/// Where what begins at `at` ends : a comment, a string, a quoted name, a body between dollars, a word, or one sign.
+fn token_end(chars: &[char], at: usize) -> usize {
+    let letter = chars[at];
+    let mut end = at + 1;
+    match letter {
+        // To the end of the line.
+        '-' if chars.get(end) == Some(&'-') => {
+            while end < chars.len() && chars[end] != '\n' {
+                end += 1;
+            }
+        }
+        // Between /* and */ : they nest in PostgreSQL.
+        '/' if chars.get(end) == Some(&'*') => {
+            let mut depth = 1;
+            end += 1;
+            while end < chars.len() && depth > 0 {
+                match (chars[end], chars.get(end + 1)) {
+                    ('/', Some('*')) => (depth, end) = (depth + 1, end + 2),
+                    ('*', Some('/')) => (depth, end) = (depth - 1, end + 2),
+                    _ => end += 1,
+                }
+            }
+        }
+        // A string ('it''s', E'\'') or a quoted name ("a""b") : to its closing quote.
+        '\'' | '"' => {
+            let escapes = letter == '\''
+                && at > 0
+                && matches!(chars[at - 1], 'e' | 'E')
+                && (at < 2 || !chars[at - 2].is_alphanumeric());
+            while end < chars.len() {
+                if escapes && chars[end] == '\\' {
+                    end += 2;
+                } else if chars[end] != letter {
+                    end += 1;
+                } else if chars.get(end + 1) == Some(&letter) {
+                    end += 2;
+                } else {
+                    return end + 1;
+                }
+            }
+        }
+        // $$ … $$ or $tag$ … $tag$ (not a parameter like $1).
+        '$' => {
+            if let Some(tag) = dollar_tag(chars, at) {
+                let tag: Vec<char> = tag.chars().collect();
+                end = at + tag.len();
+                while end < chars.len() && !chars[end..].starts_with(&tag) {
+                    end += 1;
+                }
+                end += tag.len();
+            }
+        }
+        _ if letter.is_alphanumeric() || letter == '_' => {
+            while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_') {
+                end += 1;
+            }
+        }
+        _ => {}
     }
-    statements
+    end.min(chars.len())
 }
 
 /// The tag of a dollar quote starting at `at` (`$$`, `$body$`), when it is one.
@@ -274,6 +282,43 @@ mod tests {
         assert_eq!(texts[6], "select 'it''s; fine'");
         assert_eq!(statements[0].line, 2);
         assert_eq!(statements[6].line, 7);
+    }
+
+    #[test]
+    fn a_function_whose_body_is_sql_is_one_statement() {
+        // As `pg_dump` writes them, and as `supabase migration up` takes them.
+        let sql = "create table a (id int);\ncreate or replace function two(a int) returns int language sql\nbegin atomic\n  \
+                   select case when a > 1 then 1 else 2 end;\n  select (case a when 1 then 2 end);\n  select a + 1;\nend;\n\
+                   CREATE PROCEDURE p() LANGUAGE sql BEGIN ATOMIC INSERT INTO a VALUES (1); INSERT INTO a VALUES (2); END;\n\
+                   create function f() returns int language sql return 1; select 1 as begin; select 2 as \"end\";\nbegin; select 3; commit";
+        let texts: Vec<String> = split(sql).into_iter().map(|statement| statement.text).collect();
+        assert_eq!(texts.len(), 9, "{texts:#?}");
+        assert!(texts[1].starts_with("create or replace function two") && texts[1].ends_with("select a + 1;\nend"));
+        assert!(texts[2].ends_with("VALUES (2); END"), "{}", texts[2]);
+        assert_eq!(texts[3], "create function f() returns int language sql return 1");
+        assert_eq!(&texts[4..], ["select 1 as begin", "select 2 as \"end\"", "begin", "select 3", "commit"]);
+    }
+
+    #[test]
+    fn the_actions_of_a_rule_are_one_statement() {
+        let sql =
+            "create rule r as on insert to a do also (insert into b values (1); insert into b values (';)')); select 1";
+        let texts: Vec<String> = split(sql).into_iter().map(|statement| statement.text).collect();
+        assert_eq!(texts.len(), 2, "{texts:#?}");
+        assert!(texts[0].ends_with("values (';)'))"));
+        // A parenthesis too many keeps the statements after it apart.
+        assert_eq!(split("select 1); select 2; select 3").len(), 3);
+    }
+
+    #[test]
+    fn the_history_of_the_migrations_keeps_the_comments() {
+        let sql = "-- one ; of them\ncreate table a (id int);\n\n/* two */ select 1 -- in it\n;;\n-- the end\n";
+        assert_eq!(
+            kept(sql),
+            ["-- one ; of them\ncreate table a (id int)", "/* two */ select 1 -- in it", "-- the end"]
+        );
+        assert_eq!(split(sql).len(), 2);
+        assert_eq!(kept(" \n;\n"), Vec::<String>::new());
     }
 
     #[test]

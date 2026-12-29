@@ -13,6 +13,8 @@ pub mod after;
 pub(crate) mod asked;
 #[cfg(test)]
 mod asked_live_tests;
+#[cfg(test)]
+mod change_by_id_live_tests;
 pub(crate) mod columns;
 pub mod context;
 pub mod convert;
@@ -22,6 +24,7 @@ pub mod fills;
 #[cfg(test)]
 mod find_live_tests;
 pub mod flat;
+pub(crate) mod heard;
 pub mod hooks;
 pub mod join;
 #[cfg(test)]
@@ -59,6 +62,8 @@ pub mod read;
 pub(crate) mod row_owner;
 #[cfg(test)]
 pub(crate) mod row_owner_live_tests;
+#[cfg(test)]
+mod rows_written_live_tests;
 pub mod schema;
 pub(crate) mod seen;
 pub mod shape;

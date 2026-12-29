@@ -1,0 +1,247 @@
+# Every public method of supabase-js, and what a client of API Maker's server gets of it.
+#
+# From the sources of supabase-js 2.121.0 (its packages postgrest-js, auth-js, storage-js, realtime-js, functions-js).
+#
+#   same       the server answers as Supabase does
+#   local      the client does it alone, no server is asked
+#   different  it is done in another way, on purpose
+#   absent     API Maker has no such thing
+#   open       it is to be done
+
+from | same
+schema | local | The client does it alone.
+getOpenApiSpec | same
+rpc | same
+channel | local | The client does it alone.
+getChannels | local | The client does it alone.
+removeChannel | same
+removeAllChannels | same
+from().throwOnError | local | The client does it alone.
+from().stripNulls | same
+from().setHeader | local | The client does it alone.
+from().retry | local | The client does it alone.
+from().then | local | The client does it alone.
+from().returns | local | The client does it alone.
+from().overrideTypes | local | The client does it alone.
+from().eq | same
+from().neq | same
+from().gt | same
+from().gte | same
+from().lt | same
+from().lte | same
+from().like | same
+from().likeAllOf | same
+from().likeAnyOf | same
+from().ilike | same
+from().ilikeAllOf | same
+from().ilikeAnyOf | same
+from().regexMatch | same
+from().regexIMatch | same
+from().is | same
+from().isDistinct | same
+from().in | same
+from().notIn | same
+from().contains | same
+from().containedBy | same
+from().rangeGt | same
+from().rangeGte | same
+from().rangeLt | same
+from().rangeLte | same
+from().rangeAdjacent | same
+from().overlaps | same
+from().textSearch | same
+from().match | same
+from().not | same
+from().or | same
+from().filter | same
+from().select | same
+from().insert | same
+from().upsert | same
+from().update | same
+from().delete | same
+from().order | same
+from().limit | same
+from().range | same
+from().abortSignal | local | The client does it alone.
+from().single | same
+from().maybeSingle | same
+from().csv | same
+from().geojson | same
+from().explain | same
+from().rollback | same
+from().maxAffected | same
+auth.admin.signOut | same
+auth.admin.inviteUserByEmail | same
+auth.admin.generateLink | same
+auth.admin.createUser | same
+auth.admin.listUsers | same
+auth.admin.getUserById | same
+auth.admin.updateUserById | same
+auth.admin.deleteUser | same
+auth.isThrowOnErrorEnabled | local | The client does it alone.
+auth.initialize | local | The client does it alone.
+auth.signInAnonymously | same
+auth.signUp | same
+auth.signInWithPassword | same
+auth.signInWithOAuth | same
+auth.exchangeCodeForSession | same
+auth.signInWithWeb3 | absent | Nobody signs in with a wallet (Web3).
+auth.signInWithIdToken | same
+auth.signInWithOtp | same
+auth.verifyOtp | same
+auth.signInWithSSO | same
+auth.reauthenticate | same
+auth.resend | same
+auth.getSession | same
+auth.getUser | same
+auth.updateUser | same
+auth.setSession | same
+auth.refreshSession | same
+auth.signOut | same
+auth.onAuthStateChange | local | The client does it alone.
+auth.resetPasswordForEmail | same
+auth.getUserIdentities | same
+auth.linkIdentity | same
+auth.unlinkIdentity | same
+auth.startAutoRefresh | local | The client does it alone.
+auth.stopAutoRefresh | local | The client does it alone.
+auth.dispose | local | The client does it alone.
+auth.getClaims | same
+auth.signInWithPasskey | same
+auth.registerPasskey | same
+auth.mfa.recoveryCodes.getStatus | same
+auth.mfa.recoveryCodes.generate | same
+auth.mfa.recoveryCodes.verify | same
+auth.mfa.recoveryCodes.regenerate | same
+auth.mfa.recoveryCodes.unenroll | same
+auth.mfa.enroll | same
+auth.mfa.challenge | same
+auth.mfa.verify | same
+auth.mfa.unenroll | same
+auth.mfa.challengeAndVerify | same
+auth.mfa.listFactors | same
+auth.mfa.getAuthenticatorAssuranceLevel | local | The client does it alone.
+auth.admin.mfa.listFactors | same
+auth.admin.mfa.deleteFactor | same
+auth.admin.oauth.listClients | same
+auth.admin.oauth.createClient | same
+auth.admin.oauth.getClient | same
+auth.admin.oauth.updateClient | same
+auth.admin.oauth.deleteClient | same
+auth.admin.oauth.regenerateClientSecret | same
+auth.admin.customProviders.listProviders | same
+auth.admin.customProviders.createProvider | same
+auth.admin.customProviders.getProvider | same
+auth.admin.customProviders.updateProvider | same
+auth.admin.customProviders.deleteProvider | same
+auth.oauth.getAuthorizationDetails | same
+auth.oauth.approveAuthorization | same
+auth.oauth.denyAuthorization | same
+auth.oauth.listGrants | same
+auth.oauth.revokeGrant | same
+auth.passkey.startRegistration | same
+auth.passkey.verifyRegistration | same
+auth.passkey.startAuthentication | same
+auth.passkey.verifyAuthentication | same
+auth.passkey.list | same
+auth.passkey.update | same
+auth.passkey.delete | same
+auth.admin.passkey.listPasskeys | same
+auth.admin.passkey.deletePasskey | same
+storage.from | local | The client does it alone.
+storage.from().download().asStream | local | The client does it alone.
+storage.from().download().then | local | The client does it alone.
+storage.from().download().finally | local | The client does it alone.
+storage.analytics.createBucket | absent | There are no analytics buckets (Iceberg).
+storage.analytics.listBuckets | absent | There are no analytics buckets (Iceberg).
+storage.analytics.deleteBucket | absent | There are no analytics buckets (Iceberg).
+storage.analytics.from | absent | There are no analytics buckets (Iceberg).
+storage.listBuckets | same
+storage.getBucket | same
+storage.createBucket | same
+storage.updateBucket | same
+storage.emptyBucket | same
+storage.deleteBucket | same
+storage.getBucketLifecycle | different | No file goes by itself after some days : the answer is the one of a Supabase where this is off (FeatureNotEnabled).
+storage.updateBucketLifecycle | different | No file goes by itself after some days : the answer is the one of a Supabase where this is off (FeatureNotEnabled).
+storage.deleteBucketLifecycle | different | No file goes by itself after some days : the answer is the one of a Supabase where this is off (FeatureNotEnabled).
+storage.purgeBucketCache | different | There is no CDN between the server and a browser : the answer is the one of a Supabase without one.
+storage.from().upload | same
+storage.from().uploadToSignedUrl | same
+storage.from().createSignedUploadUrl | same
+storage.from().update | same
+storage.from().move | same
+storage.from().copy | same
+storage.from().createSignedUrl | same
+storage.from().createSignedUrls | same
+storage.from().download | same
+storage.from().info | same
+storage.from().exists | same
+storage.from().getPublicUrl | local | The client does it alone.
+storage.from().remove | same
+storage.from().purgeCache | different | There is no CDN between the server and a browser : the answer is the one of a Supabase without one.
+storage.from().list | same
+storage.from().listV2 | same
+storage.from().toBase64 | local | The client does it alone.
+storage.vectors.from | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.createBucket | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.getBucket | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.listBuckets | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.deleteBucket | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.from().createIndex | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.from().listIndexes | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.from().getIndex | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.from().deleteIndex | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.from().index | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.from().index().putVectors | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.from().index().getVectors | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.from().index().listVectors | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.from().index().queryVectors | absent | There are no vector buckets. pgvector in the database works.
+storage.vectors.from().index().deleteVectors | absent | There are no vector buckets. pgvector in the database works.
+channel().subscribe | same
+channel().presenceState | local | The client does it alone.
+channel().track | same
+channel().untrack | same
+channel().on | same
+channel().httpSend | same
+channel().send | same
+channel().updateJoinPayload | local | The client does it alone.
+channel().unsubscribe | same
+channel().teardown | local | The client does it alone.
+channel().copyBindings | local | The client does it alone.
+realtime.accessToken | local | The client does it alone.
+realtime.connect | same
+realtime.endpointURL | local | The client does it alone.
+realtime.disconnect | same
+realtime.getChannels | local | The client does it alone.
+realtime.removeChannel | same
+realtime.removeAllChannels | same
+realtime.log | local | The client does it alone.
+realtime.hasLogger | local | The client does it alone.
+realtime.connectionState | local | The client does it alone.
+realtime.isConnected | local | The client does it alone.
+realtime.isConnecting | local | The client does it alone.
+realtime.isDisconnecting | local | The client does it alone.
+realtime.channel | local | The client does it alone.
+realtime.push | local | The client does it alone.
+realtime.setAuth | same
+realtime.sendHeartbeat | same
+realtime.onHeartbeat | local | The client does it alone.
+changes filter.eq | same
+changes filter.neq | same
+changes filter.gt | same
+changes filter.gte | same
+changes filter.lt | same
+changes filter.lte | same
+changes filter.in | same
+changes filter.like | same
+changes filter.ilike | same
+changes filter.match | same
+changes filter.imatch | same
+changes filter.is | same
+changes filter.isDistinct | same
+changes filter.not | same
+changes filter.build | local | The client does it alone.
+changes filter.toString | local | The client does it alone.
+functions.setAuth | local | The client does it alone.
+functions.invoke | same

@@ -34,6 +34,9 @@ pub struct Hooks {
     pub api: Option<Arc<Document>>,
     /// Whose the rows of the table are, when its settings say it : done before the hooks run ([`row_owner`]).
     pub(crate) row_owner: Option<Arc<row_owner::Declared>>,
+    /// The condition the rows of the person meet who sends the request, once it was limited to them by that : no answer holds a
+    /// row which does not, whatever the request wrote.
+    pub(crate) own_rows: Option<Arc<Document>>,
 }
 
 impl Hooks {
@@ -188,6 +191,7 @@ pub(crate) async fn before(
     mut query: Query<'_>,
 ) -> Api<Option<Bson>> {
     let Some(scope) = scope_of(app, am).await? else { return run_before(app, request, am, query).await };
+    am.hooks.own_rows = Some(Arc::new(scope.condition().clone()));
     let api = am.api.id.clone();
     scope.on(request, &api, &mut query)?;
     let answer = match &mut query {
@@ -360,6 +364,7 @@ pub(super) async fn before_on_body(
 ) -> Api<Option<Bson>> {
     let scope = scope_of(app, am).await?;
     if let Some(scope) = &scope {
+        am.hooks.own_rows = Some(Arc::new(scope.condition().clone()));
         scope.on_body(&am.api.id, body)?;
     }
     note_body(am, body);

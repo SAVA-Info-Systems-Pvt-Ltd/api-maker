@@ -119,6 +119,7 @@ pub fn status_values(context: &Context, running: Option<&Value>, supabase_names:
     let said = |name: &str| running.and_then(|running| running.get(name)).and_then(Value::as_str).map(str::to_owned);
     let api = said("api").unwrap_or_else(|| api_url(project));
     let mail = said("mail").unwrap_or_else(|| format!("http://127.0.0.1:{}", project.mail_port));
+    let panel = said("panel").unwrap_or_else(|| format!("http://127.0.0.1:{}", project.panel_port));
     let mut values: Vec<(String, String)> = vec![
         ("ANON_KEY".to_owned(), keys.anon_key.clone()),
         ("API_URL".to_owned(), api.clone()),
@@ -138,14 +139,15 @@ pub fn status_values(context: &Context, running: Option<&Value>, supabase_names:
     values.push(("GRAPHQL_URL".to_owned(), format!("{api}{}", super::graphql::PATH)));
     if supabase_names {
         values.push(("FUNCTIONS_URL".to_owned(), format!("{api}/functions/v1")));
+        // (The name of the mail catcher before Mailpit : scripts of tests ask for it still.)
+        values.push(("INBUCKET_URL".to_owned(), mail.clone()));
         values.push(("MAILPIT_URL".to_owned(), mail));
         values.push(("REST_URL".to_owned(), format!("{api}/rest/v1")));
+        // The admin panel stands where Studio stood.
+        values.push(("STUDIO_URL".to_owned(), panel));
     } else {
         values.push(("MAIL_URL".to_owned(), mail));
-        values.push((
-            "PANEL_URL".to_owned(),
-            said("panel").unwrap_or_else(|| format!("http://127.0.0.1:{}", project.panel_port)),
-        ));
+        values.push(("PANEL_URL".to_owned(), panel));
         values.push(("PROJECT".to_owned(), project.name.clone()));
         values.push(("FOLDER".to_owned(), context.folder.to_string_lossy().into_owned()));
         if let Some(socket) = said("socket") {
@@ -160,10 +162,58 @@ pub fn status_values(context: &Context, running: Option<&Value>, supabase_names:
     values
 }
 
-/// The values as `-o env` (`NAME="value"`), `-o json`, or as lines for a person (`pretty`, the default).
+/// The values [`status_values`] gives by the names `supabase status --override-name api.url=NEXT_PUBLIC_SUPABASE_URL` knows them by.
+const SETTINGS_OF_STATUS: [(&str, &str); 18] = [
+    ("api.url", "API_URL"),
+    ("api.rest_url", "REST_URL"),
+    ("api.graphql_url", "GRAPHQL_URL"),
+    ("api.storage_s3_url", "STORAGE_S3_URL"),
+    ("api.functions_url", "FUNCTIONS_URL"),
+    // (Of Supabase's Studio : there is no such address here.)
+    ("api.mcp_url", "MCP_URL"),
+    ("db.url", "DB_URL"),
+    ("studio.url", "STUDIO_URL"),
+    ("mailpit.url", "MAILPIT_URL"),
+    ("inbucket.url", "INBUCKET_URL"),
+    ("auth.publishable_key", "PUBLISHABLE_KEY"),
+    ("auth.secret_key", "SECRET_KEY"),
+    ("auth.jwt_secret", "JWT_SECRET"),
+    ("auth.anon_key", "ANON_KEY"),
+    ("auth.service_role_key", "SERVICE_ROLE_KEY"),
+    ("storage.s3_access_key_id", "S3_PROTOCOL_ACCESS_KEY_ID"),
+    ("storage.s3_secret_access_key", "S3_PROTOCOL_ACCESS_KEY_SECRET"),
+    ("storage.s3_region", "S3_PROTOCOL_REGION"),
+];
+
+/// Gives values of `status` other names (`supabase status --override-name api.url=MY_URL`).
+///
+/// # Errors
+///
+/// A name nothing has.
+pub fn rename_status(values: &mut [(String, String)], names: &[String]) -> Result<(), String> {
+    for name in names {
+        let (setting, new) = name
+            .split_once('=')
+            .ok_or_else(|| format!("{name} must be formatted as name=NEW_NAME (api.url=MY_URL)"))?;
+        let Some((_, known)) = SETTINGS_OF_STATUS.iter().find(|(known, _)| *known == setting) else {
+            let names: Vec<&str> = SETTINGS_OF_STATUS.iter().map(|(name, _)| *name).collect();
+            return Err(format!("{setting} : --override-name takes {}", names.join(", ")));
+        };
+        if let Some((name, _)) = values.iter_mut().find(|(name, _)| name == known) {
+            new.clone_into(name);
+        }
+    }
+    values.sort();
+    Ok(())
+}
+
+/// The values as `-o env` (`NAME="value"`), `-o json`, `-o toml`, `-o yaml`, or as lines for a person (`pretty`, the default).
 #[must_use]
 pub fn format_status(values: &[(String, String)], output: &str) -> String {
     match output {
+        "toml" => values.iter().map(|(name, value)| format!("{name} = {}\n", Value::String(value.clone()))).collect(),
+        // (A text between double quotes is written in YAML as in JSON.)
+        "yaml" => values.iter().map(|(name, value)| format!("{name}: {}\n", Value::String(value.clone()))).collect(),
         "env" => values.iter().map(|(name, value)| format!("{name}={}\n", Value::String(value.clone()))).collect(),
         "json" => {
             let object: Map<String, Value> =
@@ -175,6 +225,80 @@ pub fn format_status(values: &[(String, String)], output: &str) -> String {
             values.iter().map(|(name, value)| format!("{:>width$} : {value}\n", name.replace('_', " "))).collect()
         }
     }
+}
+
+/// What `supabase gen bearer-jwt` is asked.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BearerToken<'a> {
+    /// `--role`.
+    pub role: Option<&'a str>,
+    /// `--sub` : the id of a user.
+    pub sub: Option<&'a str>,
+    /// `--exp` : a time as `2030-01-01T00:00:00Z`.
+    pub exp: Option<&'a str>,
+    /// `--valid-for` : a duration as `30m`.
+    pub valid_for: Option<&'a str>,
+    /// `--payload` : more claims, a JSON object. They win over the others.
+    pub payload: Option<&'a str>,
+}
+
+/// A token of the project with these claims, signed with its signing key, as `supabase gen bearer-jwt` makes one. `authenticated`
+/// with no id is an anonymous user.
+///
+/// # Errors
+///
+/// An option which is missing or can not be read.
+pub fn bearer_token(context: &Context, asked: BearerToken<'_>, now: i64) -> Result<String, String> {
+    let role = asked.role.filter(|role| !role.is_empty()).ok_or("required flag(s) \"role\" not set")?;
+    let valid_for = super::auth::go_duration(asked.valid_for.unwrap_or("30m"))?;
+    #[expect(clippy::cast_possible_truncation, reason = "seconds of a duration a person wrote")]
+    let valid_for = valid_for as i64;
+    let expires = match asked.exp {
+        Some(exp) => chrono::DateTime::parse_from_rfc3339(exp)
+            .map_err(|_| format!("invalid time format `{exp}` : write it as 2030-01-01T00:00:00Z"))?
+            .timestamp(),
+        None => now + valid_for,
+    };
+    let mut claims = Map::new();
+    claims.insert("exp".to_owned(), expires.into());
+    claims.insert("iat".to_owned(), (expires - valid_for).into());
+    claims.insert("role".to_owned(), role.into());
+    match asked.sub {
+        Some(sub) => drop(claims.insert("sub".to_owned(), sub.into())),
+        None if role == "authenticated" => drop(claims.insert("is_anonymous".to_owned(), true.into())),
+        None => {}
+    }
+    if let Some(payload) = asked.payload {
+        let given = serde_json::from_str::<Map<String, Value>>(payload);
+        claims.extend(given.map_err(|error| format!("failed to parse payload: {error}"))?);
+    }
+    context.keys.signing.sign(&claims).map_err(|error| error.to_string())
+}
+
+/// Runs one statement on the database of a project as it is written (`supabase db query`) : in no transaction of ours, or in one which
+/// only reads.
+///
+/// # Errors
+///
+/// What the database says of it.
+pub async fn query(
+    context: &Context,
+    sql: &str,
+    read_only: bool,
+) -> Result<crate::engine::postgres::Rows, super::SqlError> {
+    use crate::engine::postgres::{Failed, Transaction};
+    let unreachable = |thrown: crate::error::Thrown| super::SqlError::Unreachable(super::said(&thrown));
+    let pool = context.pool().map_err(|error| super::SqlError::Unreachable(error.message))?;
+    let begin = if read_only { "BEGIN READ ONLY" } else { "" };
+    let mut transaction = Transaction::open(pool, begin).await.map_err(unreachable)?;
+    let ran = transaction.run(&[(sql, &[])], read_only).await;
+    if !read_only {
+        super::kept_answers::changed(context).await;
+    }
+    ran.map(|mut rows| rows.pop().unwrap_or_default()).map_err(|failed| match failed {
+        Failed::Statement(_, error) => super::SqlError::Server(error),
+        Failed::Other(thrown) => unreachable(thrown),
+    })
 }
 
 /// The TypeScript types of a database.
@@ -192,13 +316,13 @@ pub struct Types {
 ///
 /// When the database can not be read.
 pub async fn gen_types(context: &Context, schemas: &[String]) -> Result<Types, String> {
-    use am_supabase::rest::types_ts::{SIGNATURES, Signatures, database_types};
+    use am_supabase::rest::types_ts::{MORE, More, database_types};
     let schemas: Vec<String> = if schemas.is_empty() { vec!["public".to_owned()] } else { schemas.to_vec() };
     let cache = context.read_schema_cache(&schemas).await.map_err(|error| error.message)?;
     let listed = am_supabase::ident::array_literal(schemas.iter().map(|schema| Some(schema.as_str())));
-    let read = context.sql(SIGNATURES, &[Some(listed)]).await.map_err(|error| error.to_string())?;
+    let read = context.sql(MORE, &[Some(listed)]).await.map_err(|error| error.to_string())?;
     let read = read.rows.first().and_then(|row| row.first().cloned().flatten()).unwrap_or_default();
-    let text = database_types(&cache, &schemas, &Signatures::from_json(&read)?);
+    let text = database_types(&cache, &schemas, &More::from_json(&read)?);
     Ok(Types { text, missing: cache.missing })
 }
 
@@ -308,7 +432,8 @@ pub fn config_toml(name: &str, supabase: Option<&Project>) -> String {
 [api]\nport = {port}\npanel_port = {panel_port}\n# sum(), avg(), count() in `select` of /rest/v1 : off on Supabase unless it was turned on.\n# aggregates = true\n\n\
 [db]\n# An existing PostgreSQL (a Supabase database, any other), or one in Docker : docker = true\nurl = \"env(SUPABASE_DB_URL)\"\n\n\
 [redis]\n# A Redis of this machine, or one in Docker : docker = true\nurl = \"env(REDIS_URL)\"\n\n\
-[mail]\n# The mail catcher (Mailpit's API) keeps every mail and SMS of sign-in : on your machine, nothing else has to be set.\n# Before people use the app on the Internet, send them with your own provider :\n#   npx api-maker hook new send-email --provider=resend\n#   npx api-maker hook new send-sms --provider=twilio\nport = {mail_port}\n",
+[mail]\n# The mail catcher (Mailpit's API) keeps every mail and SMS of sign-in : on your machine, nothing else has to be set.\n# Before people use the app on the Internet, send them with your own provider :\n#   npx api-maker hook new send-email --provider=resend\n#   npx api-maker hook new send-sms --provider=twilio\nport = {mail_port}\n\n\
+[auth.rate_limit]\n# How often one address may sign in, sign up and ask for codes, once people reach the project from the Internet.\n# On your own machine nothing is counted.\nenabled = true\n",
         Value::String(name.to_owned())
     )
 }
@@ -405,7 +530,7 @@ mod tests {
     #[test]
     fn status_prints_supabase_names() {
         let (_app, context) = context();
-        let values = status_values(&context, None, true);
+        let mut values = status_values(&context, None, true);
         let names: Vec<&str> = values.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(
             names,
@@ -415,6 +540,7 @@ mod tests {
                 "DB_URL",
                 "FUNCTIONS_URL",
                 "GRAPHQL_URL",
+                "INBUCKET_URL",
                 "JWT_SECRET",
                 "MAILPIT_URL",
                 "PUBLISHABLE_KEY",
@@ -424,7 +550,8 @@ mod tests {
                 "S3_PROTOCOL_REGION",
                 "SECRET_KEY",
                 "SERVICE_ROLE_KEY",
-                "STORAGE_S3_URL"
+                "STORAGE_S3_URL",
+                "STUDIO_URL"
             ]
         );
         let env = format_status(&values, "env");
@@ -438,6 +565,18 @@ mod tests {
         assert!(env.contains("MAILPIT_URL=\"http://127.0.0.1:54324\"\n"));
         let json: Value = serde_json::from_str(&format_status(&values, "json")).unwrap();
         assert_eq!(json["REST_URL"], "http://127.0.0.1:54321/rest/v1");
+        assert!(format_status(&values, "toml").contains("API_URL = \"http://127.0.0.1:54321\"\n"));
+        assert!(format_status(&values, "yaml").contains("API_URL: \"http://127.0.0.1:54321\"\n"));
+        // `--override-name api.url=NEXT_PUBLIC_SUPABASE_URL` : the names an app asks for.
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        let given = names(&["api.url=NEXT_PUBLIC_SUPABASE_URL", "auth.anon_key=ANON", "api.mcp_url=MCP"]);
+        rename_status(&mut values, &given).unwrap();
+        let env = format_status(&values, "env");
+        assert!(env.contains("NEXT_PUBLIC_SUPABASE_URL=\"http://127.0.0.1:54321\"\n") && !env.contains("\nAPI_URL="));
+        assert!(env.starts_with("ANON=\"") && !env.contains("MCP"));
+        for wrong in ["api.nothing=X", "api.url"] {
+            assert!(rename_status(&mut values, &names(&[wrong])).is_err(), "{wrong}");
+        }
         // A running engine says where it answers.
         let running =
             json!({ "api": "http://127.0.0.1:60000", "mail": "http://127.0.0.1:60004", "pid": 7, "socket": "/s" });
@@ -448,6 +587,44 @@ mod tests {
         assert_eq!(value("SOCKET"), Some("/s"));
         assert_eq!(value("RUNNING"), Some("true"));
         assert!(format_status(&values, "pretty").contains("API URL : http://127.0.0.1:60000"));
+    }
+
+    /// Each of them as `supabase gen bearer-jwt` of the command line 3.6 answered it (29 Dec 2026).
+    #[test]
+    fn a_token_to_try_the_api_with_has_the_claims_which_were_asked() {
+        let (_app, context) = context();
+        let now = 1_798_502_285;
+        let claims = |asked: BearerToken<'_>| {
+            let token = bearer_token(&context, asked, now)?;
+            assert!(context.keys.verify(&token, now).is_ok() || asked.payload.is_some(), "the project takes it");
+            Ok::<_, String>(Value::Object(am_crypto::jws::read_unchecked(&token).expect("a token").1))
+        };
+        let of = |role| BearerToken { role: Some(role), ..BearerToken::default() };
+        assert_eq!(
+            claims(of("authenticated")).unwrap(),
+            json!({ "exp": now + 1800, "iat": now, "is_anonymous": true, "role": "authenticated" })
+        );
+        assert_eq!(
+            claims(BearerToken { sub: Some("notauuid"), valid_for: Some("1h5m"), ..of("x") }).unwrap(),
+            json!({ "exp": now + 3900, "iat": now, "role": "x", "sub": "notauuid" })
+        );
+        assert_eq!(
+            claims(BearerToken { exp: Some("2030-01-01T00:00:00Z"), valid_for: Some("1h"), ..of("a") }).unwrap(),
+            json!({ "exp": 1_893_456_000, "iat": 1_893_452_400, "role": "a" })
+        );
+        assert_eq!(
+            claims(BearerToken { payload: Some(r#"{"role":"b","exp":5,"sub":"z"}"#), ..of("a") }).unwrap(),
+            json!({ "exp": 5, "iat": now, "role": "b", "sub": "z" })
+        );
+        for refused in [
+            BearerToken::default(),
+            BearerToken { valid_for: Some("5"), ..of("a") },
+            BearerToken { exp: Some("1893456000"), ..of("a") },
+            BearerToken { payload: Some("nojson"), ..of("a") },
+            BearerToken { payload: Some("[1]"), ..of("a") },
+        ] {
+            assert!(claims(refused).is_err(), "{refused:?}");
+        }
     }
 
     #[test]

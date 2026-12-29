@@ -1,5 +1,5 @@
 //! How each service of a Supabase stack checks the user token of a request, and its words when it refuses one :
-//! PostgREST (`/rest/v1`, `/graphql/v1`), Auth (GoTrue), Storage, and the Edge Runtime (`verify_jwt` of a function). Each
+//! PostgREST (`/rest/v1`, `/graphql/v1`), Auth (GoTrue), Storage, Realtime, and the Edge Runtime (`verify_jwt` of a function). Each
 //! one reads a token in its own order, takes its own algorithms with its own leeway, and says why it refused a token in
 //! its own words. Here as Supabase CLI 3.6.0 serves them (PostgREST v16.7, GoTrue v2.199.0, storage-api v1.106.5,
 //! edge-runtime v1.81.0) : each rule and each text was measured there with the same tokens (`tokens_tests.rs`).
@@ -28,17 +28,110 @@ use am_supabase::rest::error::ApiError;
 pub struct Keys<'a> {
     /// The JWT secret : HS256, and HS384, HS512 where the service takes them.
     pub secret: &'a [u8],
-    /// The project's own public keys of ES256 (uncompressed points), with their ids.
-    pub own: Vec<(&'a str, &'a [u8])>,
+    /// The project's own keys, with their ids.
+    pub own: &'a [(String, OwnKey)],
     /// The keys the issuers of `[auth.third_party]` publish, each with its issuer.
     pub outside: &'a [(String, Value)],
+}
+
+/// A key of the project which a token names by its id (`kid`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum OwnKey {
+    /// ES256 : the public point (65 bytes), and its JWK.
+    Point(Vec<u8>, Value),
+    /// Another one, as its JWK : RSA, a secret (`oct`), another curve.
+    Jwk(Value),
+}
+
+impl OwnKey {
+    /// The key of a JWK : its public half, or the whole of a secret.
+    #[must_use]
+    pub fn of(jwk: &Value) -> Self {
+        let text = |name: &str| jwk.get(name).and_then(Value::as_str).unwrap_or_default();
+        let mut public = jwk.clone();
+        if let Some(fields) = public.as_object_mut().filter(|_| text("kty") != "oct") {
+            for private in ["d", "p", "q", "dp", "dq", "qi", "oth"] {
+                fields.remove(private);
+            }
+            fields.insert("key_ops".to_owned(), serde_json::json!(["verify"]));
+        }
+        let half = |name: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(text(name)).ok();
+        match (text("kty"), text("crv"), half("x"), half("y")) {
+            ("EC", "P-256", Some(x), Some(y)) if x.len() == 32 && y.len() == 32 => {
+                Self::Point([&[4], x.as_slice(), y.as_slice()].concat(), public)
+            }
+            _ => Self::Jwk(public),
+        }
+    }
+
+    /// The point of a key of ES256.
+    #[must_use]
+    pub fn point(&self) -> Option<&[u8]> {
+        match self {
+            Self::Point(point, _) => Some(point),
+            Self::Jwk(_) => None,
+        }
+    }
+
+    /// The JWK everybody may see. A secret has none.
+    #[must_use]
+    pub fn published(&self) -> Option<Value> {
+        let (Self::Point(_, jwk) | Self::Jwk(jwk)) = self;
+        (jwk.get("kty").and_then(Value::as_str) != Some("oct")).then(|| jwk.clone())
+    }
+
+    /// Whether the key is of the kind an algorithm needs.
+    #[must_use]
+    pub fn fits(&self, algorithm: &str) -> bool {
+        match self {
+            Self::Point(..) => algorithm == "ES256",
+            Self::Jwk(jwk) => jwk_fits(jwk, algorithm),
+        }
+    }
+
+    /// Whether the key signed something.
+    #[must_use]
+    pub fn verifies(&self, algorithm: &str, signed: &[u8], signature: &[u8]) -> bool {
+        match self {
+            Self::Point(point, _) => {
+                algorithm == "ES256"
+                    && Checked::once([point, signed, signature], || {
+                        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, point).verify(signed, signature).is_ok()
+                    })
+            }
+            Self::Jwk(jwk) if jwk.get("kty").and_then(Value::as_str) == Some("oct") => {
+                let secret = jwk.get("k").and_then(Value::as_str).unwrap_or_default();
+                let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(secret);
+                secret.is_ok_and(|secret| !secret.is_empty() && hmac_verifies(algorithm, &secret, signed, signature))
+            }
+            Self::Jwk(jwk) => crate::oidc::key_verifies(jwk, algorithm, signed, signature),
+        }
+    }
+}
+
+/// Whether a JWK is of the kind an algorithm needs, and of its own `alg` when it names one.
+fn jwk_fits(jwk: &Value, algorithm: &str) -> bool {
+    let text = |name: &str| jwk.get(name).and_then(Value::as_str);
+    if text("alg").is_some_and(|named| named != algorithm) || text("use").is_some_and(|used| used != "sig") {
+        return false;
+    }
+    match text("kty").unwrap_or_default() {
+        "RSA" => matches!(algorithm, "RS256" | "RS384" | "RS512" | "PS256" | "PS384" | "PS512"),
+        "EC" => matches!(
+            (text("crv").unwrap_or_default(), algorithm),
+            ("P-256", "ES256") | ("P-384", "ES384") | ("P-521", "ES512")
+        ),
+        "OKP" => algorithm == "EdDSA",
+        "oct" => matches!(algorithm, "HS256" | "HS384" | "HS512"),
+        _ => false,
+    }
 }
 
 /// A key a token may have been signed with.
 #[derive(Debug, Clone, Copy)]
 enum Key<'a> {
     Secret(&'a [u8]),
-    Own(&'a str, &'a [u8]),
+    Own(&'a str, &'a OwnKey),
     Outside(&'a str, &'a Value),
 }
 
@@ -103,35 +196,16 @@ impl Key<'_> {
     fn fits(&self, algorithm: &str) -> bool {
         match self {
             Self::Secret(_) => matches!(algorithm, "HS256" | "HS384" | "HS512"),
-            Self::Own(..) => algorithm == "ES256",
-            Self::Outside(_, jwk) => {
-                let text = |name: &str| jwk.get(name).and_then(Value::as_str);
-                if text("alg").is_some_and(|named| named != algorithm) || text("use").is_some_and(|used| used != "sig")
-                {
-                    return false;
-                }
-                match text("kty").unwrap_or_default() {
-                    "RSA" => matches!(algorithm, "RS256" | "RS384" | "RS512" | "PS256" | "PS384" | "PS512"),
-                    "EC" => matches!(
-                        (text("crv").unwrap_or_default(), algorithm),
-                        ("P-256", "ES256") | ("P-384", "ES384") | ("P-521", "ES512")
-                    ),
-                    "OKP" => algorithm == "EdDSA",
-                    _ => false,
-                }
-            }
+            Self::Own(_, key) => key.fits(algorithm),
+            // (The key an issuer publishes is never a secret.)
+            Self::Outside(_, jwk) => jwk.get("kty").and_then(Value::as_str) != Some("oct") && jwk_fits(jwk, algorithm),
         }
     }
 
     fn verifies(&self, algorithm: &str, signed: &[u8], signature: &[u8]) -> bool {
         match self {
             Self::Secret(secret) => hmac_verifies(algorithm, secret, signed, signature),
-            Self::Own(_, public) => {
-                algorithm == "ES256"
-                    && Checked::once([public, signed, signature], || {
-                        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public).verify(signed, signature).is_ok()
-                    })
-            }
+            Self::Own(_, key) => key.verifies(algorithm, signed, signature),
             Self::Outside(_, jwk) => crate::oidc::key_verifies(jwk, algorithm, signed, signature),
         }
     }
@@ -173,7 +247,7 @@ impl<'a> Keys<'a> {
     /// Every key : the secret, the project's own, those of the issuers.
     fn all(&self) -> impl Iterator<Item = Key<'a>> + '_ {
         std::iter::once(Key::Secret(self.secret))
-            .chain(self.own.iter().map(|(kid, public)| Key::Own(kid, public)))
+            .chain(self.own.iter().map(|(kid, key)| Key::Own(kid, key)))
             .chain(self.outside.iter().map(|(issuer, jwk)| Key::Outside(issuer.as_str(), jwk)))
     }
 }
@@ -210,6 +284,65 @@ fn time_claim(claims: &Map<String, Value>, name: &str) -> Result<Option<f64>, ()
         None | Some(Value::Null) => Ok(None),
         Some(value) => value.as_f64().map(Some).ok_or(()),
     }
+}
+
+// ───────────────────────────────────────────── Realtime
+
+/// Checks a token as Realtime does (a join, a new token of a channel, a broadcast over HTTP) : three parts, claims and a header it
+/// reads, a key of the kind its algorithm needs with the id it names (HS256, HS384 and HS512 : the secret, unless a secret has that
+/// id), the signature, then `exp` without leeway.
+///
+/// Two things are taken here which Realtime refuses : a token which names no key id when one of the project's keys signed it,
+/// and one without `role` or `exp` (who asks is nobody then, and it does not end).
+///
+/// # Errors
+///
+/// Realtime's code and words.
+pub fn realtime(token: &str, keys: &Keys<'_>, now: i64) -> Result<Map<String, Value>, (&'static str, String)> {
+    let malformed = || ("MalformedJWT", "The token provided is not a valid JWT".to_owned());
+    let token: String = token.chars().filter(|letter| !letter.is_whitespace()).collect();
+    let parts: Vec<&str> = token.split('.').collect();
+    let [header, payload, signature] = parts[..] else { return Err(malformed()) };
+    let claims = lenient(payload).as_deref().and_then(object_of).ok_or_else(malformed)?;
+    let header = lenient(header).as_deref().and_then(object_of).ok_or_else(malformed)?;
+    let kid = header.get("kid").and_then(Value::as_str);
+    let unsigned = |kid: Option<&str>| {
+        let of = kid.map(|kid| format!(" for key ID (kid) {kid:?}")).unwrap_or_default();
+        let said = format!("Failed to generate JWT signer{of}, check your JWT secret or JWKS configuration");
+        ("JwtSignerError", said)
+    };
+    let algorithm = algorithm_of(&header).unwrap_or_default();
+    let (signed, _) = token.rsplit_once('.').ok_or_else(malformed)?;
+    let wrong = || ("JwtSignatureError", "Failed to validate JWT signature".to_owned());
+    let signature = lenient(signature).ok_or_else(wrong)?;
+    let of_kind: Vec<Key<'_>> = keys.all().filter(|key| key.fits(algorithm)).collect();
+    if of_kind.is_empty() {
+        let known = ["RS", "ES", "Ed"].iter().any(|kind| algorithm.starts_with(kind));
+        return Err(unsigned(kid.filter(|_| known)));
+    }
+    let is_signed = |key: &Key<'_>| key.signed(algorithm, signed.as_bytes(), &signature, Some(&claims));
+    match of_kind.iter().find(|key| kid.is_some() && key.kid() == kid) {
+        Some(key) if is_signed(key) => {}
+        Some(_) => return Err(wrong()),
+        None if algorithm.starts_with("HS") => {
+            if !of_kind.iter().filter(|key| matches!(key, Key::Secret(_))).any(is_signed) {
+                return Err(wrong());
+            }
+        }
+        None if kid.is_none() && of_kind.iter().any(is_signed) => {}
+        None => return Err(unsigned(kid)),
+    }
+    let odd = |claim: &str| ("InvalidJWTToken", format!("JWT claim `{claim}` is invalid"));
+    match time_claim(&claims, "exp") {
+        Ok(Some(ends)) if ends.round() <= now as f64 => {
+            let since = (now as f64 - ends.round()) as i64;
+            return Err(("InvalidJWTToken", format!("Token has expired {since} seconds ago")));
+        }
+        Ok(_) => {}
+        Err(()) => return Err(odd("exp")),
+    }
+    time_claim(&claims, "iat").map_err(|()| odd("iat"))?;
+    Ok(claims)
 }
 
 // ───────────────────────────────────────────── PostgREST
@@ -290,6 +423,14 @@ pub fn postgrest(token: &str, keys: &Keys<'_>, now: i64) -> Result<Map<String, V
     if number("iat")?.is_some_and(|iat| iat > now + POSTGREST_LEEWAY) {
         return Err(postgrest_claims("JWT issued at future"));
     }
+    let is_audience = match claims.get("aud") {
+        None | Some(Value::Null | Value::String(_)) => true,
+        Some(Value::Array(all)) => all.iter().all(Value::is_string),
+        Some(_) => false,
+    };
+    if !is_audience {
+        return Err(postgrest_claims("The JWT 'aud' claim must be a string or an array of strings"));
+    }
     Ok(claims)
 }
 
@@ -336,15 +477,15 @@ pub fn gotrue(token: &str, keys: &Keys<'_>, now: i64) -> Result<Map<String, Valu
     if !GOTRUE_METHODS.contains(&algorithm) {
         return Err(format!("token signature is invalid: signing method {algorithm} is invalid"));
     }
+    let named = match header.get("kid") {
+        Some(Value::String(kid)) => keys.own.iter().find(|(id, _)| id == kid).map(|(id, key)| Key::Own(id, key)),
+        _ => None,
+    };
     let key = if algorithm == "HS256" {
-        Key::Secret(keys.secret)
+        // (A secret which has an id is one of the project's keys ; the JWT secret has none.)
+        named.filter(|key| key.fits(algorithm)).unwrap_or(Key::Secret(keys.secret))
     } else {
-        let found = match header.get("kid") {
-            Some(Value::String(kid)) => {
-                keys.own.iter().find(|(id, _)| id == kid).map(|(id, public)| Key::Own(id, public))
-            }
-            _ => None,
-        };
+        let found = named;
         found.ok_or_else(|| {
             format!(
                 "token is unverifiable: error while executing keyfunc: unrecognized JWT kid {} for algorithm {algorithm}",
@@ -357,9 +498,10 @@ pub fn gotrue(token: &str, keys: &Keys<'_>, now: i64) -> Result<Map<String, Valu
     })?;
     let signed = token.rsplit_once('.').map_or(token, |(signed, _)| signed);
     if !key.verifies(algorithm, signed.as_bytes(), &signature) {
-        // Auth's keys are of ES256 : an RS256 token with the id of one of them is checked with a key of the wrong kind.
+        // A token which names a key of another kind than its algorithm needs says so.
         let why = match algorithm {
             "HS256" => "signature is invalid",
+            "RS256" if key.fits("RS256") => "crypto/rsa: verification error",
             "RS256" => "key is of invalid type: RSA verify expects *rsa.PublicKey",
             _ => "crypto/ecdsa: verification error",
         };
@@ -411,7 +553,7 @@ fn go_numeric_dates(claims: &Map<String, Value>) -> Result<(), String> {
 
 /// JSON read as Go's `encoding/json` reads it into a map or a struct : Go's words for the first fault, or for a value
 /// which is no object. `null` is an empty object.
-fn go_unmarshal(bytes: &[u8], into: &str) -> Result<Map<String, Value>, String> {
+pub(super) fn go_unmarshal(bytes: &[u8], into: &str) -> Result<Map<String, Value>, String> {
     if let Some(fault) = go_json_fault(bytes) {
         return Err(fault);
     }
@@ -428,7 +570,7 @@ fn go_unmarshal(bytes: &[u8], into: &str) -> Result<Map<String, Value>, String> 
 }
 
 /// The kind of a value in Go's words.
-fn go_kind(value: &Value) -> &'static str {
+pub(super) fn go_kind(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "bool",
@@ -463,7 +605,7 @@ fn go_float(value: f64) -> String {
 }
 
 /// Go's `strconv.Quote` of a text.
-fn go_quote(text: &str) -> String {
+pub(super) fn go_quote(text: &str) -> String {
     let mut quoted = String::from("\"");
     for character in text.chars() {
         match character {
@@ -809,7 +951,9 @@ pub fn storage(token: &str, keys: &Keys<'_>, now: i64) -> Result<Map<String, Val
             "Key for the {algorithm} algorithm must be one of type CryptoKey, KeyObject, or JSON Web Key. Received an instance of Uint8Array"
         ));
     }
-    let signature = lenient(signature).ok_or_else(|| "Failed to base64url decode the signature".to_owned())?;
+    // (White space in it is skipped.)
+    let signature = lenient(&signature.split_ascii_whitespace().collect::<String>())
+        .ok_or_else(|| "Failed to base64url decode the signature".to_owned())?;
     let signed = token.rsplit_once('.').map_or(token, |(signed, _)| signed);
     if !key.signed(algorithm, signed.as_bytes(), &signature, unchecked.as_ref()) {
         return Err("signature verification failed".to_owned());
@@ -877,7 +1021,12 @@ impl FunctionRefusal {
 /// Why, as the Edge Runtime says it ([`FunctionRefusal`]).
 pub fn edge_runtime(token: &str, keys: &Keys<'_>, now: i64) -> Result<Map<String, Value>, FunctionRefusal> {
     let parts: Vec<&str> = token.split('.').collect();
-    let [header, payload, signature] = parts[..] else { return Err(FunctionRefusal::Format) };
+    // (An encrypted token has five parts : its header is read all the same, and no key verifies it.)
+    let (header, signed) = match parts[..] {
+        [header, payload, signature] => (header, Some((payload, signature))),
+        [header, _, _, _, _] => (header, None),
+        _ => return Err(FunctionRefusal::Format),
+    };
     let header = lenient(header).as_deref().and_then(object_of).ok_or(FunctionRefusal::Format)?;
     let algorithm = algorithm_of(&header).ok_or(FunctionRefusal::Format)?;
     let refused = match algorithm {
@@ -885,6 +1034,7 @@ pub fn edge_runtime(token: &str, keys: &Keys<'_>, now: i64) -> Result<Map<String
         "ES256" | "RS256" => FunctionRefusal::Asymmetric,
         other => return Err(FunctionRefusal::Algorithm(other.to_owned())),
     };
+    let (payload, signature) = signed.ok_or_else(|| refused.clone())?;
     let unchecked = lenient(payload).as_deref().and_then(object_of);
     let kid = header.get("kid").and_then(Value::as_str);
     let candidates: Vec<Key<'_>> = if algorithm == "HS256" {

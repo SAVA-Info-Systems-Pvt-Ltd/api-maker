@@ -106,11 +106,18 @@ npx api-maker stop
 npm run issuer:stop
 ```
 
+One command does all of it for a build of the engine, in a copy with ports of its own, and leaves nothing behind. It is a step of
+`scripts/test-all/run.sh supabase` :
+
+```sh
+scripts/on-api-maker.sh <api_maker_be>/target/<profile>/api_maker_be        # or some groups : … rest auth
+```
+
 Before the engine's npm package carries the `project` verbs, a build of API Maker's sources runs the same commands :
 `AM_ENGINE_PATH=<api_maker_be>/target/<profile>/api_maker_be npm run env:api-maker`, and
 `$AM_ENGINE_PATH project start` (each verb is `api_maker_be project <verb>`).
 
-Every group is green on API Maker (16 Dec 2026) : 13 files, 191 tests, with Supabase's stack stopped and the
+Every group is green on API Maker (29 Dec 2026) : 13 files, 191 tests, with Supabase's stack stopped and the
 engine on its own PostgreSQL (`[db] docker`).
 
 ## How the comparison works
@@ -145,14 +152,16 @@ group `settings` (6 tests) came the same day, with `config.toml` turned into `co
 no recorded answer changed, 149 of 149 on Supabase. The settings of the project (`[db.vault]`, `roles.sql`, seed files, a
 bucket of the settings, the tokens of another sign-in service : 7 tests) and the group `tokens` (35 tests) were recorded
 the same day, in the evening : 191 of 191 on Supabase, no earlier recorded answer changed but the list of buckets and the
-types (the new bucket, the new tables). Each time with:
+types (the new bucket, the new tables). On 29 Dec 2026 all of it was recorded anew with the versions below, 191 of 191 : two
+answers and one type of a view were other ones (`move` of Storage says `Id` and `Key` too, the settings of Auth a field more,
+a view which counts gives numbers which are never empty).
 
 | What | Version |
 |---|---|
-| Supabase CLI (`supabase` on npm) | 3.6.0 |
-| `@supabase/supabase-js` (and postgrest-js, auth-js, storage-js, realtime-js, functions-js) | 2.120.0 |
-| Images `supabase start` used | `supabase/postgres:17.12.0.006`, `gotrue:v2.199.0`, `postgrest:v16.7`, `realtime:v2.190.3`, `storage-api:v1.106.5`, `edge-runtime:v1.81.0`, `kong:2.8.1`, `mailpit:v1.31.3` |
-| Node.js, vitest, TypeScript | 22.17.0, 5.1.2, 6.0.3 |
+| Supabase CLI (`supabase` on npm) | 3.8.0 |
+| `@supabase/supabase-js` (and postgrest-js, auth-js, storage-js, realtime-js, functions-js) | 2.121.0 |
+| Images `supabase start` used | `supabase/postgres:17.12.0.012`, `gotrue:v2.200.0`, `postgrest:v16.8`, `realtime:v2.194.4`, `storage-api:v1.112.34`, `edge-runtime:v1.77.8` |
+| Node.js, vitest, TypeScript | 24.22.3, 5.1.2, 6.0.3 |
 
 What the recording taught the sample (each fixed in the sample, never in a golden file):
 

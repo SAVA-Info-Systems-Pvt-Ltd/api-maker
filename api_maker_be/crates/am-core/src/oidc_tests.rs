@@ -86,8 +86,8 @@ fn the_claims_of_a_token_are_checked() {
     let checks = |issuers: &[&str], audiences: &[&str], now: i64| Checks {
         issuers: issuers.iter().map(|text| (*text).to_owned()).collect(),
         audiences: audiences.iter().map(|text| (*text).to_owned()).collect(),
+        access_token: None,
         now,
-        leeway: 30,
     };
     assert_eq!(check_claims(&claims, &checks(&["https://issuer.test"], &["two"], 950)), Ok(()));
     assert_eq!(check_claims(&claims, &checks(&[], &[], 950)), Ok(()), "nothing asked, nothing checked");
@@ -96,9 +96,12 @@ fn the_claims_of_a_token_are_checked() {
         Err(Refused::Issuer("https://issuer.test/".to_owned()))
     );
     assert_eq!(check_claims(&claims, &checks(&[], &["three"], 950)), Err(Refused::Audience("one, two".to_owned())));
-    assert_eq!(check_claims(&claims, &checks(&[], &[], 1029)), Ok(()), "the clocks may differ by 30 s");
-    assert_eq!(check_claims(&claims, &checks(&[], &[], 1030)), Err(Refused::Expired));
-    assert_eq!(check_claims(&claims, &checks(&[], &[], 869)), Err(Refused::NotYet));
+    assert_eq!(check_claims(&claims, &checks(&[], &[], 999)), Ok(()));
+    assert_eq!(check_claims(&claims, &checks(&[], &[], 1000)), Err(Refused::Expired));
+    let endless = object(json!({ "iss": "https://issuer.test/" }));
+    assert_eq!(check_claims(&endless, &checks(&[], &[], 950)), Err(Refused::Expired), "an ID token says when it ends");
+    assert_eq!(check_claims(&claims, &checks(&[], &[], 600)), Ok(()), "the clock of the issuer may be 5 minutes ahead");
+    assert_eq!(check_claims(&claims, &checks(&[], &[], 599)), Err(Refused::NotYet));
     assert_eq!(audiences_of(&object(json!({ "aud": "solo" }))), vec!["solo".to_owned()]);
 }
 
@@ -125,7 +128,8 @@ async fn an_issuer_is_found_and_its_tokens_are_checked() {
             let issuer = named.lock().clone();
             mock_json(
                 200,
-                &json!({ "issuer": issuer, "jwks_uri": format!("{issuer}/certs"), "token_endpoint": format!("{issuer}/token") }),
+                &json!({ "issuer": issuer, "jwks_uri": format!("{issuer}/certs"), "token_endpoint": format!("{issuer}/token"),
+                    "id_token_signing_alg_values_supported": ["RS256", "ES256", "none"] }),
             )
         }
         "/realm/certs" => mock_json(200, &json!({ "keys": keys.lock().clone() })),
@@ -142,10 +146,11 @@ async fn an_issuer_is_found_and_its_tokens_are_checked() {
     let now = chrono::Utc::now().timestamp();
     let claims = json!({ "iss": issuer, "aud": "client", "sub": "u1", "exp": now + 60 });
     let token = am_crypto::jws::sign_es256(&object(claims.clone()), &first.lock()).expect("signed");
-    let checks = Checks { issuers: vec![issuer.clone()], audiences: vec!["client".to_owned()], now, leeway: 0 };
-    let read = verify(&token, &discovery.jwks_uri, &checks).await.expect("taken");
+    let checks =
+        Checks { issuers: vec![issuer.clone()], audiences: vec!["client".to_owned()], access_token: None, now };
+    let read = verify(&token, &discovery, &checks).await.expect("taken");
     assert_eq!(read.get("sub"), Some(&json!("u1")));
-    verify(&token, &discovery.jwks_uri, &checks).await.expect("taken again");
+    verify(&token, &discovery, &checks).await.expect("taken again");
     let count = |path: &str| seen.lock().iter().filter(|asked| asked.path == path).count();
     assert_eq!(count("/realm/.well-known/openid-configuration"), 1, "the document is kept");
     assert_eq!(count("/realm/certs"), 1, "the keys are kept");
@@ -154,24 +159,47 @@ async fn an_issuer_is_found_and_its_tokens_are_checked() {
     published.lock().push(second.public_jwk());
     let token = am_crypto::jws::sign_es256(&object(claims.clone()), &second).expect("signed");
     // The keys were read a moment ago : they are read again only after a minute.
-    assert_eq!(verify(&token, &discovery.jwks_uri, &checks).await, Err(Refused::NoKey("k2".to_owned())));
+    assert_eq!(verify(&token, &discovery, &checks).await, Err(Refused::NoKey("k2".to_owned())));
     forget(&base);
-    verify(&token, &discovery.jwks_uri, &checks).await.expect("the new key");
+    verify(&token, &discovery, &checks).await.expect("the new key");
     // A key of the same id the issuer does not have.
     let stranger = am_crypto::jws::EcKey::generate("k1").expect("a key");
     let forged = am_crypto::jws::sign_es256(&object(claims.clone()), &stranger).expect("signed");
-    assert_eq!(verify(&forged, &discovery.jwks_uri, &checks).await, Err(Refused::Signature));
+    assert_eq!(verify(&forged, &discovery, &checks).await, Err(Refused::Signature));
     // Another audience.
     let other = Checks { audiences: vec!["another".to_owned()], ..checks.clone() };
-    assert!(matches!(verify(&token, &discovery.jwks_uri, &other).await, Err(Refused::Audience(_))));
+    assert!(matches!(verify(&token, &discovery, &other).await, Err(Refused::Audience(_))));
     // `alg: none` is never taken.
     let unsigned =
         format!("{}.{}.", URL_SAFE_NO_PAD.encode(r#"{"alg":"none"}"#), URL_SAFE_NO_PAD.encode(claims.to_string()));
-    assert_eq!(verify(&unsigned, &discovery.jwks_uri, &checks).await, Err(Refused::Algorithm("none".to_owned())));
+    assert_eq!(verify(&unsigned, &discovery, &checks).await, Err(Refused::Algorithm("none".to_owned())));
+    // What the issuer does not say it signs with : `RS256` alone, when it says nothing.
+    let silent = Discovery { algorithms: Vec::new(), ..(*discovery).clone() };
+    assert_eq!(verify(&token, &silent, &checks).await, Err(Refused::Algorithm("ES256".to_owned())));
+    // The access token beside it must be the one it is for.
+    let mut with_hash = claims.clone();
+    with_hash["at_hash"] = json!("77QmUPtjPfzWtF2AnpK9RQ");
+    let with_hash = am_crypto::jws::sign_es256(&object(with_hash), &second).expect("signed");
+    let access = |token: &str| Checks { access_token: Some(token.to_owned()), ..checks.clone() };
+    let its = access("jHkWEdUXMU1BwAsC4vtUsZwnNvTIxEl0z9K3vx5KF0Y");
+    assert!(verify(&with_hash, &discovery, &its).await.is_ok());
+    assert_eq!(verify(&with_hash, &discovery, &access("another")).await, Err(Refused::AccessToken));
+    assert!(verify(&with_hash, &discovery, &checks).await.is_ok(), "none beside it, nothing to compare");
     // A document which names another issuer is refused.
     forget(&base);
     assert!(discover(&format!("{base}/realm/")).await.is_ok(), "a slash at the end aside");
     forget(&base);
     *issuer_cell.lock() = "https://elsewhere.test".to_owned();
     assert!(discover(&issuer).await.unwrap_err().contains("did not match"));
+}
+
+#[tokio::test]
+async fn a_document_somebody_named_is_read_at_a_public_address_alone() {
+    let (base, seen) = mock_http(|_| mock_json(200, &json!({}))).await;
+    let why = discover_at(&base, &format!("{base}/x"), false).await.unwrap_err();
+    assert!(why.starts_with(&format!("oidc: discovery request to {base}/x failed: ")), "{why}");
+    let secure = base.replace("http://", "https://");
+    let why = discover_at(&secure, &format!("{secure}/x"), true).await.unwrap_err();
+    assert!(why.ends_with("127.0.0.1 is no public address : it is not asked"), "{why}");
+    assert!(seen.lock().is_empty(), "nobody was asked");
 }

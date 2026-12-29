@@ -52,12 +52,21 @@ Default sign-in of a new installation: `admin@admin.com` / `Admin_123456789`.
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets      # no warning
-CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm cargo test --workspace
+CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm AM_TEST_WITHOUT_SUPABASE=1 cargo test --workspace
 ```
 
 Tests that need a database, Redis or Docker are skipped unless a variable names it (`AM_TEST_REDIS`,
 `AM_TEST_MYSQL`, …): [internal/README.md](api_maker_be/internal/README.md) lists them. Run the ones your change
 touches.
+
+A change of what Supabase apps ask (`/rest/v1`, `/auth/v1`, `/storage/v1`, `/realtime/v1`, `/functions/v1`,
+`api_maker_be project supabase`) is held against what Supabase answered. With Docker running:
+
+```sh
+scripts/test-all/run.sh cargo supabase
+```
+
+`AM_TEST_WITHOUT_SUPABASE=1` above leaves these tests out. Without it, and without the services they ask, they fail.
 
 **The admin panel** (`api_maker_fe/`):
 

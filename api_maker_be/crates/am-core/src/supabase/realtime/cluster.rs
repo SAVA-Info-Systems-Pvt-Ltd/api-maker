@@ -93,8 +93,11 @@ pub enum Remote {
         event: String,
         /// On the private channel of the topic.
         private: bool,
-        /// Its payload, as PostgreSQL wrote it.
+        /// Its payload, as PostgreSQL wrote it ; in Base64 when it is bytes.
         payload: String,
+        /// Whether its payload is bytes.
+        #[serde(default)]
+        bytes: bool,
     },
     /// A change of the database, with the subscriptions which see it.
     Change {
@@ -406,6 +409,7 @@ mod tests {
                 event: "e".to_owned(),
                 private: true,
                 payload: r#"{"n": 1}"#.to_owned(),
+                bytes: false,
             },
             Remote::Change { ids: vec!["a3a1e000-1".to_owned()], data: r#"{"type":"INSERT"}"#.to_owned() },
             Remote::Presence {

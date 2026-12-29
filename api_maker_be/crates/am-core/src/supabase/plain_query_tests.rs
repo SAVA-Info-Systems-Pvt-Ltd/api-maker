@@ -1,6 +1,6 @@
 //! SQL of one's own on the database of a project (`executeQuery`, « Execute plain query ») : run as the role of the
 //! caller with the claims of its token when the instance asks for row level security, its values bound. The tests need a
-//! database with Supabase's roles (`AM_TEST_SUPABASE_DB`) : else they do nothing.
+//! database with Supabase's roles (`AM_TEST_SUPABASE_DB`).
 
 use std::sync::Arc;
 
@@ -42,7 +42,7 @@ fn message(outcome: Result<Vec<Document>, Thrown>) -> String {
 
 #[tokio::test]
 async fn a_plain_query_runs_as_its_caller() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let who = || Bson::from("select current_user::text as who, auth.uid()::text as uid");
     let user = "11111111-1111-4111-8111-111111111111";
     let signed_in = doc! { "role": "authenticated", "sub": user };
@@ -78,7 +78,7 @@ async fn a_plain_query_runs_as_its_caller() {
 
 #[tokio::test]
 async fn the_values_of_a_plain_query_are_bound() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let hostile = "x'; drop table users; --";
     let query = || {
         Bson::from(doc! {

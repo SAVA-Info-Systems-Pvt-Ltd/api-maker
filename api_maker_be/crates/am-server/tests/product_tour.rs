@@ -367,6 +367,15 @@ async fn launchpad_is_said_by_its_token() {
     // The admin panel suggests API Maker Launchpad only to a server that Launchpad does not run.
     let settings = installation.panel.data(Method::GET, BACKEND_SETTINGS, None).await;
     assert_eq!(settings["installedBy"], json!("launchpad"), "{}", short(&settings));
+
+    // API Maker Cloud starts its servers with a token too, and its record is in their folder : whoever takes the tour there
+    // has no Launchpad to go back to.
+    let record = installation.folder.path().join("app/.amc-install.json");
+    std::fs::write(&record, "{}").expect("the record of API Maker Cloud");
+    let facts = tour(&installation.panel, api_path, "state", &json!({ "facts": true })).await;
+    assert_eq!(facts["facts"]["launchpad"], json!(false), "{}", short(&facts));
+    let settings = installation.panel.data(Method::GET, BACKEND_SETTINGS, None).await;
+    assert_eq!(settings["installedBy"], json!("cloud"), "{}", short(&settings));
     installation.end().await;
 }
 

@@ -25,6 +25,10 @@ export AM_TEST_REDIS=127.0.0.1:6497
 export AM_TEST_MYSQL='mysql://root:scratch@127.0.0.1:33417'
 export AM_TEST_MARIADB='mysql://root:scratch@127.0.0.1:33418'
 export AM_TEST_POSTGRESQL='postgres://postgres:scratch@127.0.0.1:54417/postgres'
+# A PostgreSQL of Supabase's own image : what Supabase answers is compared on it. A test which misses it fails.
+export AM_TEST_SUPABASE_DB='postgresql://postgres:postgres@127.0.0.1:54419/postgres'
+# Tests which start containers of their own.
+export AM_TEST_DOCKER=1
 
 # What runs in Docker, and what the registry of npm answers.
 export AM_TEST_SANDBOX_DOCKER=1 AM_TEST_LANGUAGES_IN_DOCKER=1 AM_TEST_SANDBOX_NPM=1

@@ -274,7 +274,7 @@ isOneToOne: false
                   ]
                 },"v_expr": {
                   Row: {
-                    "one": number | null,"x": string | null,"y": string | null,"z": string
+                    "one": number,"x": string | null,"y": string,"z": string
                   }
                   ComputedFields: never
                   Insert: {
@@ -296,7 +296,7 @@ isOneToOne: false
                   ]
                 },"v_group": {
                   Row: {
-                    "id": number,"n": number | null,"name": string,"title": string | null
+                    "id": number,"n": number,"name": string,"title": string | null
                   }
                   ComputedFields: never
                   Relationships: [

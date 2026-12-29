@@ -45,6 +45,7 @@ pub async fn get_by_id(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData
     if let Some(answer) = hooks::before(app, request, &mut am.common, Query::Read(&mut query)).await? {
         return finish(app, request, am, answer, Slot::Absent);
     }
+    beside_the_id(am, &mut query);
 
     let Some(id) = request.params.get("id").filter(|id| !matches!(id, Bson::Undefined)) else {
         // This check writes its error the other way round than the one of the id itself.
@@ -491,19 +492,23 @@ pub(super) fn convert_find(am: &AmData, query: &mut Document) -> Outcome<()> {
 }
 
 /// The filter of an API which reaches one document of MongoDB by its id : the id, and the condition a hook (or the owner of
-/// the rows) put beside it. An id a hook takes from a token is a text : it gets the type of its column, as in the APIs
-/// which take a `find`, or it would match no row. Without a schema nobody knows the type : a text which reads as an id
-/// stands for both. (An `upsert` makes its row of the values of the filter : they stay as they are then.) A condition on
-/// the key itself is asked for beside the id, and never takes its place.
+/// the rows) put beside it ([`as_its_table_has_it`]). A condition on the key itself is asked for beside the id, and never takes
+/// its place.
 pub(super) fn filter_by_id(am: &AmData, primary_key: &str, id: Bson, find: Option<&Bson>, upsert: bool) -> Document {
-    let mut filter = Document::new();
-    filter.insert(primary_key, id);
-    let Some(Bson::Document(asked)) = find.filter(|find| is_truthy(find)) else { return filter };
-    let mut find = asked.clone();
+    let find = find.and_then(Bson::as_document).map(|find| as_its_table_has_it(am, find, upsert));
+    flat::both(doc! { primary_key: id }, find.as_ref())
+}
+
+/// A condition of a hook, or the one of the owner of the rows, as a collection of MongoDB is asked it. An id which comes from a
+/// token is a text : it gets the type of its column, as in the APIs which take a `find`, or it would match no row. Without a
+/// schema nobody knows the type : a text which reads as an id stands for both. (An `upsert` makes its row of the values of the
+/// filter : they stay as they are then.)
+fn as_its_table_has_it(am: &AmData, find: &Document, upsert: bool) -> Document {
+    let mut find = find.clone();
     match am.schema.as_deref() {
         Some(schema) => {
             let table = Table { schema, family: am.family() };
-            let mut typed = Bson::Document(asked.clone());
+            let mut typed = Bson::Document(find.clone());
             // A column the schema does not have : the condition goes as the hook wrote it.
             if let (Ok(()), Bson::Document(typed)) = (to_schema::query(table, &mut typed), typed) {
                 find = typed;
@@ -512,14 +517,30 @@ pub(super) fn filter_by_id(am: &AmData, primary_key: &str, id: Bson, find: Optio
         None if !upsert => ids_as_both(&mut find),
         None => {}
     }
-    if find.is_empty() {
-        return filter;
+    find
+}
+
+/// What every row of an answer has to meet, whatever finds it : it is one of the person who sends the request, when the
+/// settings of the table say whose its rows are ([`hooks::Hooks::own_rows`]).
+pub(super) fn own_rows(am: &AmData) -> Option<Document> {
+    let own = am.common.hooks.own_rows.as_deref()?;
+    Some(if am.is_documents() { as_its_table_has_it(am, own, false) } else { own.clone() })
+}
+
+/// What a call API Maker makes itself asks of the row beside its id ([`crate::request::Internals::beside`]), once the hooks had
+/// their turn : they can not take it away. (Whose the row is says the person who sends the request, and not the row they sent.)
+pub(super) fn beside_the_id(am: &AmData, query: &mut Document) {
+    let Some(beside) = am.common.internals.beside.as_deref() else { return };
+    let says_whose = |column: &String| am.common.hooks.own_rows.as_ref().is_some_and(|own| own.contains_key(column));
+    let beside: Document = beside
+        .iter()
+        .filter(|(column, _)| !says_whose(column))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    if !beside.is_empty() {
+        let find = query.get("find").and_then(Bson::as_document).cloned().unwrap_or_default();
+        query.insert("find", flat::both(find, Some(&beside)));
     }
-    if find.contains_key(primary_key) {
-        return doc! { "$and": [filter, find] };
-    }
-    filter.extend(find);
-    filter
 }
 
 /// The texts of a condition which read as ids of MongoDB : the id and the text both match.
@@ -705,7 +726,12 @@ async fn rows_and_total(
         Some(counted) => counted,
         None => total_of(app, am, query).await,
     };
-    let total = counted.map_err(|thrown| with_rows(thrown, &rows, &Slot::Absent))?;
+    let total = counted.map_err(|thrown| {
+        // What goes wrong with the count is answered with the rows, as the groups of the API user let it read them.
+        let mut rows = rows.clone();
+        let is_shown = columns::check_always(am, Sending::User, &mut rows).is_ok();
+        with_rows(thrown, if is_shown { &rows } else { &Bson::Null }, &Slot::Absent)
+    })?;
     Ok((rows, total))
 }
 

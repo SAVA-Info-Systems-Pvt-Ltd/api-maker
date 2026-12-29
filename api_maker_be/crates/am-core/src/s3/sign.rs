@@ -129,11 +129,18 @@ pub(crate) fn signature(
 ) -> String {
     let scope = format!("{day}/{region}/{service}/aws4_request");
     let to_sign = format!("{ALGORITHM}\n{amz_date}\n{scope}\n{}", sha256_hex(canonical.as_bytes()));
-    let mut key = hmac(format!("AWS4{}", keys.secret_key).as_bytes(), day.as_bytes());
-    for part in [region, service, "aws4_request"] {
-        key = hmac(&key, part.as_bytes());
-    }
-    hex::encode(hmac(&key, to_sign.as_bytes()))
+    signed(&key_of(&keys.secret_key, day, region, service), &to_sign)
+}
+
+/// The key a secret signs with on a day, in a region, for a service.
+pub(crate) fn key_of(secret: &str, day: &str, region: &str, service: &str) -> Vec<u8> {
+    let day = hmac(format!("AWS4{secret}").as_bytes(), day.as_bytes());
+    [region, service, "aws4_request"].iter().fold(day, |key, part| hmac(&key, part.as_bytes()))
+}
+
+/// A text signed with a key of [`key_of`], in hex.
+pub(crate) fn signed(key: &[u8], text: &str) -> String {
+    hex::encode(hmac(key, text.as_bytes()))
 }
 
 /// Signs a request to S3 in its headers : gives the headers to send besides the ones of the request (`x-amz-date`,

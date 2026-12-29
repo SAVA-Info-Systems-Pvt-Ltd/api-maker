@@ -73,9 +73,7 @@ fn asked_of(parts: &http::request::Parts, body: Bytes, remote: SocketAddr, tls: 
         headers: parts
             .headers
             .iter()
-            .filter_map(|(name, value)| {
-                value.to_str().ok().map(|value| (name.as_str().to_ascii_lowercase(), value.to_owned()))
-            })
+            .map(|(name, value)| (name.as_str().to_ascii_lowercase(), am_core::supabase::letters_of(value.as_bytes())))
             .collect(),
         body,
         remote: remote.ip(),
@@ -141,13 +139,20 @@ pub async fn function_upgrade(
     response
 }
 
-/// A response of the endpoints : a header which can not be one is left out.
+/// A response of the endpoints : a header which can not be one is left out, and [`REASON`](am_core::supabase::REASON) stands beside
+/// the status.
 fn response_of(status: u16, headers: Vec<(String, String)>, body: Body) -> Response<Body> {
     let mut response = Response::new(body);
     *response.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     for (name, value) in headers {
-        if let (Ok(name), Ok(value)) =
-            (http::HeaderName::from_bytes(name.as_bytes()), http::HeaderValue::from_str(&value))
+        if name == am_core::supabase::REASON {
+            if let Ok(words) = hyper::ext::ReasonPhrase::try_from(value.into_bytes()) {
+                response.extensions_mut().insert(words);
+            }
+            continue;
+        }
+        if let (Ok(name), Some(value)) =
+            (http::HeaderName::from_bytes(name.as_bytes()), am_core::supabase::header_of(&value))
         {
             response.headers_mut().append(name, value);
         }
@@ -362,6 +367,7 @@ async fn serve_channels<S>(
                     }
                 }
             }
+            () = am_core::supabase::realtime::until(socket.due()) => socket.on_time().await,
             _ = check.tick() => {
                 if heard.elapsed() >= SILENCE {
                     let _ = protocol.encode_message(&Message::Close(Some(sockudo_ws::error::CloseReason { code: 1000, reason: String::new() })), &mut written);

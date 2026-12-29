@@ -1,6 +1,6 @@
 //! Links to upload a file (`createSignedUploadUrl`) : who may make one, and what a link lets do ; the files of a folder in
 //! every order. What is expected is what Supabase's Storage answered to the same requests (27 Dec 2026). The tests need a
-//! database with Storage's schema (`AM_TEST_SUPABASE_DB`) : else they do nothing.
+//! database with Storage's schema (`AM_TEST_SUPABASE_DB`).
 
 use serde_json::{Value, json};
 
@@ -68,7 +68,7 @@ const TAKEN: (&str, &str, &str) = ("409", "KeyAlreadyExists", "The resource alre
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_link_to_upload_is_made_for_who_may_write_the_file_and_lets_do_that_alone() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");
     std::fs::create_dir_all(&own).unwrap();
@@ -113,7 +113,8 @@ async fn a_link_to_upload_is_made_for_who_may_write_the_file_and_lets_do_that_al
     assert_eq!(status, 200, "{link}");
     assert_eq!(rows(&hers).await, "0", "the check leaves no row");
     let address = link["url"].as_str().expect("a link").to_owned();
-    assert!(address.starts_with(&format!("/object/upload/sign/{bucket}/{ann}/a%20b.txt?token=")), "{address}");
+    // (The name as it is : supabase-js escapes the link it is given.)
+    assert!(address.starts_with(&format!("/object/upload/sign/{bucket}/{ann}/a b.txt?token=")), "{address}");
     let text = [("content-type", "text/plain")];
     let (status, kept) = asks.ask("PUT", &address, None, &text, "hello").await;
     assert_eq!((status, kept["Key"].as_str()), (200, Some(format!("{bucket}/{hers}").as_str())), "{kept}");
@@ -192,7 +193,7 @@ async fn a_link_to_upload_is_made_for_who_may_write_the_file_and_lets_do_that_al
 /// A project with one connection to its database : an upload which holds it and asks for a second one waits for ever.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn uploads_at_once_need_one_connection_each() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");
     std::fs::create_dir_all(&own).unwrap();
@@ -230,7 +231,7 @@ async fn uploads_at_once_need_one_connection_each() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn files_are_listed_as_storage_lists_them() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");
     std::fs::create_dir_all(&own).unwrap();

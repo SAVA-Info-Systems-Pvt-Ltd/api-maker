@@ -55,7 +55,10 @@ describe('hello (no JWT)', () => {
 
     it('a function that does not exist', async () => {
         const { error } = await anonClient().functions.invoke('no-such-function')
-        golden('unknown function', { error: await invokeError(error) })
+        const said = await invokeError(error)
+        // (What follows the first sentence tells what to do with the command line of Supabase.)
+        if (said?.answer && typeof said.answer.body === 'string') said.answer.body = said.answer.body.split('. ')[0]
+        golden('unknown function', { error: said })
     })
 })
 

@@ -1,0 +1,150 @@
+# Every command of Supabase's command line, and what `npx api-maker supabase <command>` does with it.
+#
+# From its own `--help` (3.6.0).
+#
+#   same       it does what it does on Supabase : the comparison (tools/supabase_compat) asks both and finds no difference
+#   different  it is done in another way, on purpose
+#   absent     API Maker has no such thing
+#   open       it is to be done
+
+backups list | absent | For a project at supabase.com, or the command line itself.
+backups restore | absent | For a project at supabase.com, or the command line itself.
+bootstrap | absent | For a project at supabase.com, or the command line itself.
+branches create | absent | For a project at supabase.com, or the command line itself.
+branches delete | absent | For a project at supabase.com, or the command line itself.
+branches get | absent | For a project at supabase.com, or the command line itself.
+branches list | absent | For a project at supabase.com, or the command line itself.
+branches pause | absent | For a project at supabase.com, or the command line itself.
+branches unpause | absent | For a project at supabase.com, or the command line itself.
+branches update | absent | For a project at supabase.com, or the command line itself.
+completion bash | absent | For a project at supabase.com, or the command line itself.
+completion fish | absent | For a project at supabase.com, or the command line itself.
+completion powershell | absent | For a project at supabase.com, or the command line itself.
+completion zsh | absent | For a project at supabase.com, or the command line itself.
+config convert | same | Supabase's own command line does it.
+config diff | absent | For a project at supabase.com, or the command line itself.
+config pull | absent | For a project at supabase.com, or the command line itself.
+config push | absent | For a project at supabase.com, or the command line itself.
+config validate | same | Supabase's own command line does it.
+db advisors | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+db diff | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+db dump | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+db lint | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+db pull | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+db push | same
+db query | different | A table and CSV hold the values as PostgreSQL writes them (`2026-01-01 10:00:00+00`, `{1,2}`), not in the words of a program.
+db reset | same | Only the database API Maker runs in Docker for the folder : never one of a server.
+db schema declarative generate | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+db schema declarative sync | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+db start | same | Without `--from-backup`.
+domains activate | absent | For a project at supabase.com, or the command line itself.
+domains create | absent | For a project at supabase.com, or the command line itself.
+domains delete | absent | For a project at supabase.com, or the command line itself.
+domains get | absent | For a project at supabase.com, or the command line itself.
+domains reverify | absent | For a project at supabase.com, or the command line itself.
+encryption get-root-key | absent | For a project at supabase.com, or the command line itself.
+encryption update-root-key | absent | For a project at supabase.com, or the command line itself.
+feedback add | absent | For a project at supabase.com, or the command line itself.
+feedback delete | absent | For a project at supabase.com, or the command line itself.
+functions delete | different | The engine of this project serves it no longer.
+functions deploy | different | The engine of this project serves them, not a project at supabase.com : `supabase/functions` is copied to `api_maker/edge_functions`.
+functions download | different | From `api_maker/edge_functions` back into `supabase/functions`.
+functions list | different | The functions of this project, not of one at supabase.com.
+functions new | different | A function without a package. `--auth=none` lets everybody call it.
+functions serve | different | The engine serves every function : it runs in the foreground (`api-maker dev`).
+gen bearer-jwt | same
+gen signing-key | different | A file which holds keys is not written again without `--append` or `--yes`.
+gen types | same | TypeScript is the engine's own work ; another language is Supabase's own command line's.
+init | different | It writes `api_maker/` from `supabase/`. `supabase init` of Supabase makes a new `supabase/`.
+inspect db bloat | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db blocking | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db cache-hit | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db calls | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db collation-drift | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db db-stats | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db index-sizes | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db index-stats | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db index-usage | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db locks | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db long-running-queries | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db outliers | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db replication-slots | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db role-configs | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db role-connections | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db role-stats | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db seq-scans | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db table-record-counts | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db table-sizes | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db table-stats | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db toast-sizes | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db traffic-profile | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db unused-indexes | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db vacuum-stats | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect db xid-age | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+inspect report | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+issue bug | absent | For a project at supabase.com, or the command line itself.
+issue docs | absent | For a project at supabase.com, or the command line itself.
+issue feature | absent | For a project at supabase.com, or the command line itself.
+issues | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+link | absent | For a project at supabase.com, or the command line itself.
+login | absent | For a project at supabase.com, or the command line itself.
+logout | absent | For a project at supabase.com, or the command line itself.
+logs | different | The end of the engine's log.
+logs sources | absent | One engine writes one log.
+migration down | same
+migration fetch | same
+migration list | same
+migration new | same
+migration repair | same
+migration squash | same | Supabase's own command line does it (`node_modules/.bin/supabase`, or the one of the machine), told where the database of the project is.
+migration up | different | It applies a migration which is older than the last one the database ran too, and says so. `db push` asks for `--include-all`, as on Supabase.
+network-bans get | absent | For a project at supabase.com, or the command line itself.
+network-bans remove | absent | For a project at supabase.com, or the command line itself.
+network-restrictions get | absent | For a project at supabase.com, or the command line itself.
+network-restrictions update | absent | For a project at supabase.com, or the command line itself.
+notebooks pull | absent | For a project at supabase.com, or the command line itself.
+notebooks push | absent | For a project at supabase.com, or the command line itself.
+orgs create | absent | For a project at supabase.com, or the command line itself.
+orgs list | absent | For a project at supabase.com, or the command line itself.
+postgres-config delete | absent | For a project at supabase.com, or the command line itself.
+postgres-config get | absent | For a project at supabase.com, or the command line itself.
+postgres-config update | absent | For a project at supabase.com, or the command line itself.
+projects api-keys | absent | For a project at supabase.com, or the command line itself.
+projects create | absent | For a project at supabase.com, or the command line itself.
+projects delete | absent | For a project at supabase.com, or the command line itself.
+projects list | absent | For a project at supabase.com, or the command line itself.
+pull | absent | For a project at supabase.com, or the command line itself.
+secrets list | different | The secrets of this project (`api_maker/edge_functions/.env`), not of one at supabase.com.
+secrets set | different | The secrets of this project (`api_maker/edge_functions/.env`), not of one at supabase.com.
+secrets unset | different | The secrets of this project (`api_maker/edge_functions/.env`), not of one at supabase.com.
+seed buckets | same
+services | absent | One engine : its version is `api_maker_be --version`.
+skill display | absent | For a project at supabase.com, or the command line itself.
+snippets download | absent | For a project at supabase.com, or the command line itself.
+snippets list | absent | For a project at supabase.com, or the command line itself.
+ssl-enforcement get | absent | For a project at supabase.com, or the command line itself.
+ssl-enforcement update | absent | For a project at supabase.com, or the command line itself.
+sso add | absent | For a project at supabase.com, or the command line itself.
+sso info | absent | For a project at supabase.com, or the command line itself.
+sso list | absent | For a project at supabase.com, or the command line itself.
+sso remove | absent | For a project at supabase.com, or the command line itself.
+sso show | absent | For a project at supabase.com, or the command line itself.
+sso update | absent | For a project at supabase.com, or the command line itself.
+start | different | One engine starts, not a container for each service : there is none to leave out (`--exclude`).
+status | same | With `INBUCKET_URL` (the older name of `MAILPIT_URL`) and `STUDIO_URL` (the admin panel) besides.
+stop | different | The engine stops, and the database is kept (`--no-backup` is not followed : `db reset` makes it again).
+storage cp | same
+storage ls | same
+storage mv | same
+storage rm | same
+telemetry disable | absent | For a project at supabase.com, or the command line itself.
+telemetry enable | absent | For a project at supabase.com, or the command line itself.
+telemetry status | absent | For a project at supabase.com, or the command line itself.
+test db | same
+test new | same
+unlink | absent | For a project at supabase.com, or the command line itself.
+vanity-subdomains activate | absent | For a project at supabase.com, or the command line itself.
+vanity-subdomains check-availability | absent | For a project at supabase.com, or the command line itself.
+vanity-subdomains delete | absent | For a project at supabase.com, or the command line itself.
+vanity-subdomains get | absent | For a project at supabase.com, or the command line itself.
+whoami | absent | For a project at supabase.com, or the command line itself.

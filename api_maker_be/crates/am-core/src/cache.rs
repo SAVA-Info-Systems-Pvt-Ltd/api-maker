@@ -1756,6 +1756,11 @@ fn hash_of_asked(am: &Common, request: &ApiRequest, table: Option<(&AmData, bool
     let counts = table.is_some_and(|table| table.kind.kind == crate::consts::InstanceApiKind::Count);
     question::text(&mut asked, if counts { "count" } else { "" });
     question::write(&mut asked, &request.body, Stands::Named);
+    // A call API Maker makes itself can name its row by more than the id ([`crate::request::Internals::beside`]).
+    if let Some(beside) = &internals.beside {
+        asked.push('b');
+        question::write(&mut asked, &Bson::Document(Document::clone(beside)), Stands::Named);
+    }
     // The code of a custom API which asked for its body as it came (`keepRawBody`) can read more there.
     if let Some(raw) = &internals.raw_body {
         asked.push_str(&am_crypto::hash::sha256_hex(raw));
@@ -1873,6 +1878,21 @@ mod tests {
     }
 
     const ACCOUNT: &str = "60ae24c8c37cd955cc144162";
+
+    /// A call API Maker makes itself can name its row by more than the id : what is kept for one row of a team is no answer for the
+    /// row of another member.
+    #[test]
+    fn a_row_which_is_named_by_more_than_its_id_has_an_answer_of_its_own() {
+        let mut am = orders(bson::doc! { "name": "shop" });
+        let mut key = |beside: Option<Document>| {
+            am.common.internals.beside = beside.map(Arc::new);
+            hash_of_asked(&am.common, &request(Document::new(), Document::new()), Some((&am, false)))
+        };
+        let (none, first, second) =
+            (key(None), key(Some(bson::doc! { "user_id": 1 })), key(Some(bson::doc! { "user_id": 2 })));
+        assert!(none != first && first != second && none != second);
+        assert_eq!(first, key(Some(bson::doc! { "user_id": 1 })));
+    }
 
     /// A request for the orders of the database `main` (`main_x1` on its server), of the account [`ACCOUNT`].
     fn orders(instance: Document) -> AmData {

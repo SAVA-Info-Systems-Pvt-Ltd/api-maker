@@ -49,18 +49,15 @@ pub fn location(table: &str, key: &[(String, String)]) -> String {
 }
 
 /// `Warning` of a request which names embedded tables by their names while the `select` gives them aliases : each
-/// (name, alias) once, the names in descending order, as PostgREST 16.7 lists them. `None` when there is none.
+/// (name, alias), in the order the answer has them. `None` when there is none.
 #[must_use]
 pub fn renamed_warning(renamed: &[(String, String)]) -> Option<String> {
-    let mut pairs: Vec<&(String, String)> = renamed.iter().collect();
-    if pairs.is_empty() {
+    if renamed.is_empty() {
         return None;
     }
-    pairs.sort_by(|a, b| b.cmp(a));
-    pairs.dedup();
-    let listed: Vec<String> = pairs.iter().map(|(name, alias)| format!("`{name}` to `{alias}`")).collect();
+    let listed: Vec<String> = renamed.iter().map(|(name, alias)| format!("`{name}` to `{alias}`")).collect();
     Some(format!(
-        "299 PostgRESTv16.7 \"Embedded resource was referenced by relation name even though it has an alias. This is deprecated and will stop working in a future release. Update {} in query string filters, orders or limits.\"",
+        "299 PostgRESTv16.8 \"Embedded resource was referenced by relation name even though it has an alias. This is deprecated and will stop working in a future release. Update {} in query string filters, orders or limits.\"",
         listed.join(", ")
     ))
 }
@@ -213,27 +210,22 @@ mod tests {
         );
     }
 
-    /// The warnings PostgREST 16.7 answered (17 Dec 2026).
+    /// The warnings PostgREST 16.8 answered (29 Dec 2026).
     #[test]
     fn a_deprecated_name_is_warned_of_as_postgrest_warns_of_it() {
         let pair = |name: &str, alias: &str| (name.to_owned(), alias.to_owned());
         assert_eq!(renamed_warning(&[]), None);
         assert_eq!(
-            renamed_warning(&[pair("projects", "project"), pair("projects", "project")]).as_deref(),
+            renamed_warning(&[pair("projects", "project")]).as_deref(),
             Some(
-                "299 PostgRESTv16.7 \"Embedded resource was referenced by relation name even though it has an alias. This is deprecated and will stop working in a future release. Update `projects` to `project` in query string filters, orders or limits.\""
+                "299 PostgRESTv16.8 \"Embedded resource was referenced by relation name even though it has an alias. This is deprecated and will stop working in a future release. Update `projects` to `project` in query string filters, orders or limits.\""
             )
         );
-        for pairs in [
-            [pair("projects", "project"), pair("task_people", "who")],
-            [pair("task_people", "who"), pair("projects", "project")],
-        ] {
-            assert_eq!(
-                renamed_warning(&pairs).as_deref(),
-                Some(
-                    "299 PostgRESTv16.7 \"Embedded resource was referenced by relation name even though it has an alias. This is deprecated and will stop working in a future release. Update `task_people` to `who`, `projects` to `project` in query string filters, orders or limits.\""
-                )
-            );
-        }
+        assert_eq!(
+            renamed_warning(&[pair("task_people", "who"), pair("projects", "project")]).as_deref(),
+            Some(
+                "299 PostgRESTv16.8 \"Embedded resource was referenced by relation name even though it has an alias. This is deprecated and will stop working in a future release. Update `task_people` to `who`, `projects` to `project` in query string filters, orders or limits.\""
+            )
+        );
     }
 }

@@ -120,9 +120,14 @@ pub async fn test(context: &Context, body: &Document) -> Result<Value, Thrown> {
     }
     let auth = Settings::of(context);
     let (user, hash) = (test_user(to, ""), crate::supabase::auth::users::token_hash(to, TEST_CODE));
-    let code = (TEST_CODE, hash.as_str());
-    let letter =
-        mail::Letter { kind: mail::Kind::MagicLink, user: &user, code, current: None, redirect: &auth.site_url };
+    let letter = mail::Letter {
+        kind: mail::Kind::MagicLink,
+        user: &user,
+        code: (TEST_CODE, hash.as_str()),
+        current: None,
+        redirect: &auth.site_url,
+        change: mail::Change::default(),
+    };
     let done = match Sending::of(&context.project) {
         Sending::Hook if auth.hooks.get(hooks::Name::SendEmail).is_ok_and(|hook| hook.is_some()) => {
             "Your mail provider took it."

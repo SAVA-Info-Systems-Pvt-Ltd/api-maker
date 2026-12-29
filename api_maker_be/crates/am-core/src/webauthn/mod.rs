@@ -18,8 +18,9 @@ use cbor::Cbor;
 /// How long a ceremony may take, in milliseconds.
 pub const TIMEOUT_MS: u64 = 300_000;
 
-/// The algorithms of the keys this module checks (COSE), in the order a page lists them.
-pub const ALGORITHMS: [i64; 9] = [-7, -8, -35, -257, -258, -259, -37, -38, -39];
+/// The algorithms of the keys this module checks (COSE), in the order a page lists them. (Supabase Auth lists one more, ES512
+/// after ES384 : no authenticator makes such a key when it can make one of ES256.)
+pub const ALGORITHMS: [i64; 9] = [-7, -35, -257, -258, -259, -37, -38, -39, -8];
 
 /// Who the credentials are for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,34 +127,28 @@ fn descriptors(credentials: &[Named]) -> Vec<Value> {
         .collect()
 }
 
-/// The options of `navigator.credentials.create()` (`PublicKeyCredentialCreationOptionsJSON`).
+/// The options of `navigator.credentials.create()` (`PublicKeyCredentialCreationOptionsJSON`), for a user : the handle, the name
+/// and the name which is shown. `more` is what else the options say (`authenticatorSelection`, `attestation`).
 #[must_use]
-#[expect(clippy::too_many_arguments, reason = "the parts of the options, each named where it is called")]
 pub fn creation_options(
     party: &RelyingParty,
-    user_id: &[u8],
-    user_name: &str,
-    display_name: &str,
+    (user_id, user_name, display_name): (&[u8], &str, &str),
     challenge: &[u8],
     exclude: &[Named],
-    resident_key: &str,
-    user_verification: &str,
+    more: Value,
 ) -> Value {
-    let mut selection = json!({ "residentKey": resident_key, "userVerification": user_verification });
-    if resident_key == "required" {
-        selection["requireResidentKey"] = json!(true);
-    }
     let mut options = json!({
         "rp": { "name": party.name, "id": party.id },
         "user": { "name": user_name, "displayName": display_name, "id": b64(user_id) },
         "challenge": b64(challenge),
         "pubKeyCredParams": ALGORITHMS.iter().map(|alg| json!({ "type": "public-key", "alg": alg })).collect::<Vec<_>>(),
         "timeout": TIMEOUT_MS,
-        "authenticatorSelection": selection,
-        "attestation": "none",
     });
     if !exclude.is_empty() {
         options["excludeCredentials"] = json!(descriptors(exclude));
+    }
+    if let (Some(options), Value::Object(more)) = (options.as_object_mut(), more) {
+        options.extend(more);
     }
     options
 }
@@ -161,13 +156,11 @@ pub fn creation_options(
 /// The options of `navigator.credentials.get()` (`PublicKeyCredentialRequestOptionsJSON`) : no credentials named
 /// lets the person pick any passkey of the site.
 #[must_use]
-pub fn request_options(party: &RelyingParty, challenge: &[u8], allow: &[Named], user_verification: &str) -> Value {
-    let mut options = json!({
-        "challenge": b64(challenge),
-        "timeout": TIMEOUT_MS,
-        "rpId": party.id,
-        "userVerification": user_verification,
-    });
+pub fn request_options(party: &RelyingParty, challenge: &[u8], allow: &[Named], verification: Option<&str>) -> Value {
+    let mut options = json!({ "challenge": b64(challenge), "timeout": TIMEOUT_MS, "rpId": party.id });
+    if let Some(verification) = verification {
+        options["userVerification"] = json!(verification);
+    }
     if !allow.is_empty() {
         options["allowCredentials"] = json!(descriptors(allow));
     }
@@ -428,6 +421,23 @@ pub fn verify_assertion(
         user_verified: data.flags & USER_VERIFIED != 0,
         clone_warning,
     })
+}
+
+/// Whether something is an answer of an authenticator at all : of `create()` when `made`, else of `get()`. Whether it is true is
+/// another question ([`verify_registration`], [`verify_assertion`]).
+#[must_use]
+pub fn is_answer(credential: &Value, made: bool) -> bool {
+    let response = &credential["response"];
+    let bytes = |name: &str| response[name].as_str().and_then(unb64).filter(|bytes| !bytes.is_empty());
+    let says = bytes("clientDataJSON")
+        .is_some_and(|data| serde_json::from_slice::<Value>(&data).is_ok_and(|data| data.is_object()));
+    let holds = if made {
+        bytes("attestationObject").is_some_and(|object| cbor::decode(&object).is_ok())
+    } else {
+        bytes("authenticatorData").is_some() && bytes("signature").is_some()
+    };
+    let named = credential["id"].as_str().is_some_and(|id| !id.is_empty()) && credential_id_of(credential).is_some();
+    named && credential["type"] == "public-key" && says && holds
 }
 
 /// The id of the credential an answer is of.

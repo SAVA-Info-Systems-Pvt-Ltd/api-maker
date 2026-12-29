@@ -1,0 +1,382 @@
+# Every setting of Supabase (`supabase/config.toml`, `config.jsonc`), and what API Maker does with it.
+#
+# From the schema of Supabase's command line 3.8.0. One line for a setting : its name, `= ` its default when it has one, then
+#
+#   same       it is followed as Supabase follows it
+#   local      it is for Supabase's own programs on a developer's machine : no app sees a difference
+#   different  it is not followed as it is : what happens instead
+#   absent     API Maker has no such thing
+#
+# `*` is any name. A line which says more of a name wins over one with a `*`.
+# The report of an import, `doctor` and the admin panel name every setting a project uses which is `different` or `absent`, and
+# every one which is not in this file.
+
+$schema | local | For the editor.
+project_id | same
+analytics.enabled = true | local | The log server of Supabase's containers.
+analytics.port = 54327 | local | The log server of Supabase's containers.
+analytics.backend = "postgres" | local | The log server of Supabase's containers.
+analytics.* | local | The log server of Supabase's containers.
+api.enabled = true | same
+api.port = 54321 | same
+api.schemas = ["public", "graphql_public"] | same
+api.extra_search_path = ["public", "extensions"] | same
+api.max_rows = 1000 | same
+api.db_pool | different | [db] max_connections of api_maker/config.toml says how many connections the endpoints open.
+api.auto_expose_new_tables | same
+api.tls.enabled = false | different | The engine speaks HTTP. TLS is the job of the proxy in front of it, or of the built-in web server.
+api.tls.cert_path | different | The engine speaks HTTP. TLS is the job of the proxy in front of it, or of the built-in web server.
+api.tls.key_path | different | The engine speaks HTTP. TLS is the job of the proxy in front of it, or of the built-in web server.
+api.external_url | same
+auth.enabled = true | different | Auth answers all the same. enable_signup = false lets nobody new in.
+auth.site_url = "http://127.0.0.1:3000" | same
+auth.additional_redirect_urls = ["https://127.0.0.1:3000"] | same
+auth.jwt_expiry = 3600 | same
+auth.jwt_issuer | same
+auth.signing_keys_path | same
+auth.enable_refresh_token_rotation = true | same
+auth.refresh_token_reuse_interval = 10 | same
+auth.enable_manual_linking = false | same
+auth.enable_signup = true | same
+auth.enable_anonymous_sign_ins = false | same
+auth.minimum_password_length = 6 | same
+auth.password_requirements = "" | same
+auth.publishable_key | same
+auth.secret_key | same
+auth.jwt_secret | same
+auth.anon_key | same
+auth.service_role_key | same
+auth.rate_limit.email_sent = 2 | different | The mails of an hour are not counted : your mail provider does it. [auth.email] max_frequency is followed.
+auth.rate_limit.sms_sent = 30 | different | The SMS of an hour are not counted : your SMS provider does it. [auth.sms] max_frequency is followed.
+auth.rate_limit.anonymous_users = 30 | same
+auth.rate_limit.token_refresh = 150 | same
+auth.rate_limit.sign_in_sign_ups = 30 | same
+auth.rate_limit.token_verifications = 30 | same
+auth.rate_limit.web3 = 30 | absent | Nobody signs in with a wallet (Web3).
+auth.captcha.enabled = false | same
+auth.captcha.provider | same
+auth.captcha.secret | same
+auth.hook.mfa_verification_attempt.enabled = false | same
+auth.hook.mfa_verification_attempt.uri | same
+auth.hook.mfa_verification_attempt.secrets | same
+auth.hook.password_verification_attempt.enabled = false | same
+auth.hook.password_verification_attempt.uri | same
+auth.hook.password_verification_attempt.secrets | same
+auth.hook.custom_access_token.enabled = false | same
+auth.hook.custom_access_token.uri | same
+auth.hook.custom_access_token.secrets | same
+auth.hook.send_sms.enabled = false | same
+auth.hook.send_sms.uri | same
+auth.hook.send_sms.secrets | same
+auth.hook.send_email.enabled = false | same
+auth.hook.send_email.uri | same
+auth.hook.send_email.secrets | same
+auth.hook.before_user_created.enabled = false | same
+auth.hook.before_user_created.uri | same
+auth.hook.before_user_created.secrets | same
+auth.mfa.totp.enroll_enabled = false | same
+auth.mfa.totp.verify_enabled = false | same
+auth.mfa.phone.enroll_enabled = false | same
+auth.mfa.phone.verify_enabled = false | same
+auth.mfa.phone.otp_length = 6 | same
+auth.mfa.phone.template = "Your code is {{ .Code }}" | same
+auth.mfa.phone.max_frequency = "5s" | same
+auth.mfa.web_authn.enroll_enabled = false | same
+auth.mfa.web_authn.verify_enabled = false | same
+auth.mfa.recovery_codes.enroll_enabled = false | same
+auth.mfa.recovery_codes.verify_enabled = false | same
+auth.mfa.max_enrolled_factors = 10 | same
+auth.sessions.timebox | same
+auth.sessions.inactivity_timeout | same
+auth.email.enabled = true | same
+auth.email.enable_signup = true | same
+auth.email.double_confirm_changes = true | same
+auth.email.enable_confirmations = false | same
+auth.email.secure_password_change = false | same
+auth.email.require_current_password = false | same
+auth.email.max_frequency = "1s" | same
+auth.email.otp_length = 6 | same
+auth.email.otp_expiry = 3600 | same
+auth.email.smtp.enabled = false | different | The mails go out by a function of yours : `npx api-maker hook new send-email --provider=smtp` writes it, with these values.
+auth.email.smtp.host | different | The mails go out by a function of yours : `npx api-maker hook new send-email --provider=smtp` writes it, with these values.
+auth.email.smtp.port | different | The mails go out by a function of yours : `npx api-maker hook new send-email --provider=smtp` writes it, with these values.
+auth.email.smtp.user | different | The mails go out by a function of yours : `npx api-maker hook new send-email --provider=smtp` writes it, with these values.
+auth.email.smtp.pass | different | The mails go out by a function of yours : `npx api-maker hook new send-email --provider=smtp` writes it, with these values.
+auth.email.smtp.admin_email | different | The mails go out by a function of yours : `npx api-maker hook new send-email --provider=smtp` writes it, with these values.
+auth.email.smtp.sender_name | different | The mails go out by a function of yours : `npx api-maker hook new send-email --provider=smtp` writes it, with these values.
+auth.email.template.*.subject = "" | same
+auth.email.template.*.content_path = "" | same
+auth.email.notification.*.enabled = false | same
+auth.email.notification.*.subject = "" | same
+auth.email.notification.*.content_path = "" | same
+auth.sms.enabled = false | same
+auth.sms.enable_signup = false | same
+auth.sms.enable_confirmations = false | same
+auth.sms.template = "Your code is {{ .Code }}" | same
+auth.sms.max_frequency = "5s" | same
+auth.sms.otp_length = 6 | same
+auth.sms.otp_expiry = 60 | same
+auth.sms.twilio.enabled = false | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=twilio` writes it, with these values.
+auth.sms.twilio.account_sid = "" | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=twilio` writes it, with these values.
+auth.sms.twilio.message_service_sid = "" | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=twilio` writes it, with these values.
+auth.sms.twilio.content_sid | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=twilio` writes it, with these values.
+auth.sms.twilio.auth_token | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=twilio` writes it, with these values.
+auth.sms.twilio_verify.enabled = false | different | Twilio Verify is not called. The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=twilio` writes it.
+auth.sms.twilio_verify.account_sid | different | Twilio Verify is not called. The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=twilio` writes it.
+auth.sms.twilio_verify.message_service_sid | different | Twilio Verify is not called. The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=twilio` writes it.
+auth.sms.twilio_verify.auth_token | different | Twilio Verify is not called. The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=twilio` writes it.
+auth.sms.messagebird.enabled = false | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=messagebird` writes it, with these values.
+auth.sms.messagebird.originator | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=messagebird` writes it, with these values.
+auth.sms.messagebird.access_key | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=messagebird` writes it, with these values.
+auth.sms.textlocal.enabled = false | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=textlocal` writes it, with these values.
+auth.sms.textlocal.sender | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=textlocal` writes it, with these values.
+auth.sms.textlocal.api_key | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=textlocal` writes it, with these values.
+auth.sms.vonage.enabled = false | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=vonage` writes it, with these values.
+auth.sms.vonage.from | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=vonage` writes it, with these values.
+auth.sms.vonage.api_key | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=vonage` writes it, with these values.
+auth.sms.vonage.api_secret | different | The SMS go out by a function of yours : `npx api-maker hook new send-sms --provider=vonage` writes it, with these values.
+auth.sms.test_otp.* | same
+auth.external.apple.enabled = false | same
+auth.external.apple.client_id = "" | same
+auth.external.apple.secret | same
+auth.external.apple.url = "" | same
+auth.external.apple.redirect_uri = "" | same
+auth.external.apple.skip_nonce_check = false | same
+auth.external.apple.email_optional = false | same
+auth.external.azure.enabled = false | same
+auth.external.azure.client_id = "" | same
+auth.external.azure.secret | same
+auth.external.azure.url = "" | same
+auth.external.azure.redirect_uri = "" | same
+auth.external.azure.skip_nonce_check = false | same
+auth.external.azure.email_optional = false | same
+auth.external.bitbucket.enabled = false | same
+auth.external.bitbucket.client_id = "" | same
+auth.external.bitbucket.secret | same
+auth.external.bitbucket.url = "" | same
+auth.external.bitbucket.redirect_uri = "" | same
+auth.external.bitbucket.skip_nonce_check = false | same
+auth.external.bitbucket.email_optional = false | same
+auth.external.discord.enabled = false | same
+auth.external.discord.client_id = "" | same
+auth.external.discord.secret | same
+auth.external.discord.url = "" | same
+auth.external.discord.redirect_uri = "" | same
+auth.external.discord.skip_nonce_check = false | same
+auth.external.discord.email_optional = false | same
+auth.external.facebook.enabled = false | same
+auth.external.facebook.client_id = "" | same
+auth.external.facebook.secret | same
+auth.external.facebook.url = "" | same
+auth.external.facebook.redirect_uri = "" | same
+auth.external.facebook.skip_nonce_check = false | same
+auth.external.facebook.email_optional = false | same
+auth.external.figma.enabled = false | same
+auth.external.figma.client_id = "" | same
+auth.external.figma.secret | same
+auth.external.figma.url = "" | same
+auth.external.figma.redirect_uri = "" | same
+auth.external.figma.skip_nonce_check = false | same
+auth.external.figma.email_optional = false | same
+auth.external.github.enabled = false | same
+auth.external.github.client_id = "" | same
+auth.external.github.secret | same
+auth.external.github.url = "" | same
+auth.external.github.redirect_uri = "" | same
+auth.external.github.skip_nonce_check = false | same
+auth.external.github.email_optional = false | same
+auth.external.gitlab.enabled = false | same
+auth.external.gitlab.client_id = "" | same
+auth.external.gitlab.secret | same
+auth.external.gitlab.url = "https://gitlab.com" | same
+auth.external.gitlab.redirect_uri = "" | same
+auth.external.gitlab.skip_nonce_check = false | same
+auth.external.gitlab.email_optional = false | same
+auth.external.google.enabled = false | same
+auth.external.google.client_id = "" | same
+auth.external.google.secret | same
+auth.external.google.url = "" | same
+auth.external.google.redirect_uri = "" | same
+auth.external.google.skip_nonce_check = false | same
+auth.external.google.email_optional = false | same
+auth.external.kakao.enabled = false | same
+auth.external.kakao.client_id = "" | same
+auth.external.kakao.secret | same
+auth.external.kakao.url = "" | same
+auth.external.kakao.redirect_uri = "" | same
+auth.external.kakao.skip_nonce_check = false | same
+auth.external.kakao.email_optional = false | same
+auth.external.keycloak.enabled = false | same
+auth.external.keycloak.client_id = "" | same
+auth.external.keycloak.secret | same
+auth.external.keycloak.url = "" | same
+auth.external.keycloak.redirect_uri = "" | same
+auth.external.keycloak.skip_nonce_check = false | same
+auth.external.keycloak.email_optional = false | same
+auth.external.linkedin_oidc.enabled = false | same
+auth.external.linkedin_oidc.client_id = "" | same
+auth.external.linkedin_oidc.secret | same
+auth.external.linkedin_oidc.url = "" | same
+auth.external.linkedin_oidc.redirect_uri = "" | same
+auth.external.linkedin_oidc.skip_nonce_check = false | same
+auth.external.linkedin_oidc.email_optional = false | same
+auth.external.notion.enabled = false | same
+auth.external.notion.client_id = "" | same
+auth.external.notion.secret | same
+auth.external.notion.url = "" | same
+auth.external.notion.redirect_uri = "" | same
+auth.external.notion.skip_nonce_check = false | same
+auth.external.notion.email_optional = false | same
+auth.external.twitch.enabled = false | same
+auth.external.twitch.client_id = "" | same
+auth.external.twitch.secret | same
+auth.external.twitch.url = "" | same
+auth.external.twitch.redirect_uri = "" | same
+auth.external.twitch.skip_nonce_check = false | same
+auth.external.twitch.email_optional = false | same
+auth.external.twitter.enabled = false | same
+auth.external.twitter.client_id = "" | same
+auth.external.twitter.secret | same
+auth.external.twitter.url = "" | same
+auth.external.twitter.redirect_uri = "" | same
+auth.external.twitter.skip_nonce_check = false | same
+auth.external.twitter.email_optional = false | same
+auth.external.x.enabled = false | same
+auth.external.x.client_id = "" | same
+auth.external.x.secret | same
+auth.external.x.url = "" | same
+auth.external.x.redirect_uri = "" | same
+auth.external.x.skip_nonce_check = false | same
+auth.external.x.email_optional = false | same
+auth.external.slack_oidc.enabled = false | same
+auth.external.slack_oidc.client_id = "" | same
+auth.external.slack_oidc.secret | same
+auth.external.slack_oidc.url = "" | same
+auth.external.slack_oidc.redirect_uri = "" | same
+auth.external.slack_oidc.skip_nonce_check = false | same
+auth.external.slack_oidc.email_optional = false | same
+auth.external.spotify.enabled = false | same
+auth.external.spotify.client_id = "" | same
+auth.external.spotify.secret | same
+auth.external.spotify.url = "" | same
+auth.external.spotify.redirect_uri = "" | same
+auth.external.spotify.skip_nonce_check = false | same
+auth.external.spotify.email_optional = false | same
+auth.external.workos.enabled = false | same
+auth.external.workos.client_id = "" | same
+auth.external.workos.secret | same
+auth.external.workos.url = "" | same
+auth.external.workos.redirect_uri = "" | same
+auth.external.workos.skip_nonce_check = false | same
+auth.external.workos.email_optional = false | same
+auth.external.zoom.enabled = false | same
+auth.external.zoom.client_id = "" | same
+auth.external.zoom.secret | same
+auth.external.zoom.url = "" | same
+auth.external.zoom.redirect_uri = "" | same
+auth.external.zoom.skip_nonce_check = false | same
+auth.external.zoom.email_optional = false | same
+auth.web3.solana.enabled = false | absent | Nobody signs in with a wallet (Web3).
+auth.web3.ethereum.enabled = false | absent | Nobody signs in with a wallet (Web3).
+auth.oauth_server.enabled = false | same
+auth.oauth_server.authorization_url_path = "/oauth/consent" | same
+auth.oauth_server.allow_dynamic_registration = false | same
+auth.third_party.firebase.enabled = false | same
+auth.third_party.firebase.project_id | same
+auth.third_party.auth0.enabled = false | same
+auth.third_party.auth0.tenant | same
+auth.third_party.auth0.tenant_region | same
+auth.third_party.aws_cognito.enabled = false | same
+auth.third_party.aws_cognito.user_pool_id | same
+auth.third_party.aws_cognito.user_pool_region | same
+auth.third_party.clerk.enabled = false | same
+auth.third_party.clerk.domain | same
+auth.third_party.workos.enabled = false | same
+auth.third_party.workos.issuer_url | same
+auth.third_party.custom.*.enabled = false | same
+auth.third_party.custom.*.issuer_url | same
+db.port = 54322 | same
+db.shadow_port = 54320 | local | For the command line of Supabase itself.
+db.health_timeout = "2m" | local | For the containers of Supabase.
+db.major_version = 17 | local | The import makes its database with this version (15 or 17). A database in Docker whose image you do not name is 17.
+db.orioledb_version | absent | OrioleDB is a storage engine of Supabase's own images.
+db.pooler.enabled = false | different | There is no pooler beside the database. The engine keeps its own connections ; other programs use the address of the database.
+db.pooler.port = 54329 | different | There is no pooler beside the database. The engine keeps its own connections ; other programs use the address of the database.
+db.pooler.pool_mode = "transaction" | different | There is no pooler beside the database. The engine keeps its own connections ; other programs use the address of the database.
+db.pooler.default_pool_size = 20 | different | There is no pooler beside the database. The engine keeps its own connections ; other programs use the address of the database.
+db.pooler.max_client_conn = 100 | different | There is no pooler beside the database. The engine keeps its own connections ; other programs use the address of the database.
+db.migrations.enabled = true | same
+db.migrations.schema_paths = [] | different | Declarative schemas are read by Supabase's `db diff` alone. The migrations it wrote are applied.
+db.migrations.checks.rls_disabled_in_public = "warn" | local | Checks of Supabase's `db lint`.
+db.migrations.checks.rls_enabled_no_policy = "warn" | local | Checks of Supabase's `db lint`.
+db.migrations.checks.policy_exists_rls_disabled = "warn" | local | Checks of Supabase's `db lint`.
+db.migrations.checks.security_definer_view = "warn" | local | Checks of Supabase's `db lint`.
+db.migrations.checks.rls_policy_always_true = "warn" | local | Checks of Supabase's `db lint`.
+db.migrations.checks.sensitive_columns_exposed = "warn" | local | Checks of Supabase's `db lint`.
+db.migrations.checks.auth_users_exposed = "warn" | local | Checks of Supabase's `db lint`.
+db.migrations.checks.function_search_path_mutable = "warn" | local | Checks of Supabase's `db lint`.
+db.migrations.checks.rls_references_user_metadata = "warn" | local | Checks of Supabase's `db lint`.
+db.migrations.checks.* | local | Checks of Supabase's `db lint`.
+db.seed.enabled = true | same
+db.seed.sql_paths = ["./seed.sql"] | same
+db.settings.* | different | Set it in your PostgreSQL : ALTER SYSTEM SET …, then a restart.
+db.network_restrictions.enabled = false | different | Who reaches your PostgreSQL is said at its server : pg_hba.conf, the firewall.
+db.network_restrictions.allowed_cidrs = ["0.0.0.0/0"] | different | Who reaches your PostgreSQL is said at its server : pg_hba.conf, the firewall.
+db.network_restrictions.allowed_cidrs_v6 = ["::/0"] | different | Who reaches your PostgreSQL is said at its server : pg_hba.conf, the firewall.
+db.ssl_enforcement.enabled = false | different | Whether your PostgreSQL asks for TLS is said at its server : pg_hba.conf.
+db.vault.* | same
+edge_runtime.enabled = true | different | The functions of supabase/functions are served all the same. [functions.<name>] enabled = false stops one.
+edge_runtime.policy = "per_worker" | local | How Supabase's local runtime reloads. The engine starts a function again when its files change.
+edge_runtime.inspector_port = 8083 | local | The debugger of Supabase's local runtime.
+edge_runtime.deno_version = 2 | different | The functions run on Deno 2.
+edge_runtime.secrets.* | same
+functions.*.enabled = true | same
+functions.*.verify_jwt = true | same
+functions.*.import_map = "" | same
+functions.*.entrypoint = "" | same
+functions.*.static_files = [] | same
+functions.*.env.* | same
+local_smtp.enabled = true | local | The mail catcher of a developer's machine.
+local_smtp.port = 54324 | same
+local_smtp.* | local | The mail catcher of a developer's machine.
+realtime.enabled = true | different | Realtime answers all the same.
+realtime.ip_version = "IPv4" | local | For the container of Supabase.
+realtime.max_header_length = 4096 | local | For the container of Supabase.
+storage.enabled = true | different | Storage answers all the same.
+storage.file_size_limit | same
+storage.image_transformation.enabled = false | same
+storage.buckets.*.public = false | same
+storage.buckets.*.file_size_limit | same
+storage.buckets.*.allowed_mime_types = [] | same
+storage.buckets.*.objects_path = "" | same
+storage.buckets.*.objects_metadata_path | same
+storage.s3_protocol.enabled = true | same
+storage.analytics.enabled = false | absent | There are no analytics buckets (Iceberg).
+storage.analytics.max_namespaces = 5 | absent | There are no analytics buckets (Iceberg).
+storage.analytics.max_tables = 10 | absent | There are no analytics buckets (Iceberg).
+storage.analytics.max_catalogs = 2 | absent | There are no analytics buckets (Iceberg).
+storage.analytics.* | absent | There are no analytics buckets (Iceberg).
+storage.vector.enabled = true | absent | There are no vector buckets. pgvector in the database works.
+storage.vector.max_buckets = 10 | absent | There are no vector buckets. pgvector in the database works.
+storage.vector.max_indexes = 5 | absent | There are no vector buckets. pgvector in the database works.
+storage.vector.* | absent | There are no vector buckets. pgvector in the database works.
+studio.enabled = true | local | Supabase Studio. The admin panel of API Maker takes its place.
+studio.port = 54323 | same
+studio.api_url = "http://127.0.0.1" | local | Supabase Studio. The admin panel of API Maker takes its place.
+studio.* | local | Supabase Studio. The admin panel of API Maker takes its place.
+compute.* | absent | API Maker runs no containers of an app (`supabase/compute`). Run them beside it.
+experimental.* | local | For the command line and the containers of Supabase.
+experimental.webhooks.enabled = false | same
+experimental.pgdelta.enabled = true | local | For the command line and the containers of Supabase.
+local.* | local | For the containers of Supabase.
+local.services.database.plpgsql_check_preload = "shared" | local | For the containers of Supabase.
+remotes.* | different | Settings of one branch or project of Supabase's platform. Write the ones you need in api_maker/config.toml.
+
+# Names of older versions of the command line, still in the files of older projects.
+inbucket.port | same
+inbucket.* | local | The mail catcher of a developer's machine.
+auth.external.fly.* | same
+auth.external.linkedin.* | same
+auth.external.slack.* | same
+auth.external.snapchat.* | same
+auth.external.vercel_marketplace.* | same

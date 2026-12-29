@@ -204,6 +204,17 @@ pub fn has_functions(schema: &Document) -> bool {
     functions
 }
 
+/// Whether a write asks a table with this schema which values it has already : a column whose values have to be unique, or
+/// several columns together (`schema.validations`).
+#[must_use]
+pub fn has_unique(schema: &Document) -> bool {
+    let (mut functions, mut table) = (false, false);
+    if let Some(properties) = schema.get("properties") {
+        asked_in(properties, &mut functions, &mut table);
+    }
+    table || schema.get_array("validations").is_ok_and(|validations| !validations.is_empty())
+}
+
 /// Whether the columns below a part of a schema have functions, and whether they ask their table for something.
 fn asked_in(node: &Bson, functions: &mut bool, table: &mut bool) {
     match node {
@@ -2053,6 +2064,17 @@ mod tests {
         let errors =
             converted(Mode::Save, bson!({ "customer_id": 1, "first_name": "Li", "address": {} })).expect_err("refused");
         assert_eq!(errors[0].get_str("field").ok(), Some("address.city"));
+    }
+
+    #[test]
+    fn a_schema_says_whether_values_have_to_be_unique() {
+        let of = |property: Bson| doc! { "properties": { "of": { "email": property } } };
+        assert!(has_unique(&of(bson!({ "__type": "string", "validations": { "unique": true } }))));
+        assert!(!has_unique(&of(bson!({ "__type": "string", "validations": { "maxLength": 5 } }))));
+        assert!(!has_unique(&doc! { "properties": { "email": "string" }, "validations": [] }));
+        // Several columns together.
+        let together = doc! { "properties": { "email": "string" }, "validations": [{ "paths": ["email", "of"] }] };
+        assert!(has_unique(&together));
     }
 
     #[test]

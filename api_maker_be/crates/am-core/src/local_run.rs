@@ -6,7 +6,8 @@
 //! instance of a database it started in one click (the credentials go into a block of the default secret of the
 //! administrator which the app manages, the instance names them like any other key of the secret), attaches a git
 //! repository to an administrator, reads or makes the sync token of the local client, takes the files a folder of
-//! the local client needs, and commits everything to the repository.
+//! the local client needs, and commits everything to the repository. API Maker Cloud makes the instances of the
+//! databases it installs on its servers with it too.
 
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -416,10 +417,12 @@ impl From<Vec<Document>> for Failed {
 
 type Done<T> = Result<T, Failed>;
 
-/// Whether Launchpad started this server : Launchpad alone hands it the token of this API.
+/// Whether Launchpad started this server : it has the token of this API. API Maker Cloud hands its servers one too, and
+/// they have its record : their people have no Launchpad.
 #[must_use]
 pub fn started_by_launchpad(app: &App) -> bool {
     app.settings.env.get(TOKEN_ENV).is_some_and(|token| token.encode_utf16().count() >= MIN_TOKEN_LENGTH)
+        && crate::self_update::installed_by(&app.settings) != crate::self_update::InstalledBy::Cloud
 }
 
 /// `authorize` : the API is on, the request comes from this computer, and it carries the token.
@@ -645,8 +648,17 @@ struct InstanceRequest {
     name: String,
     kind: String,
     connection_string: String,
-    max_pool_connections: i64,
+    /// The number the app asks for, when it says one.
+    max_pool_connections: Option<i64>,
     test: bool,
+}
+
+impl InstanceRequest {
+    /// The number of connections a new instance gets : the one the app asks for, else the usual one of its type.
+    fn connections(&self) -> i64 {
+        // The pool of MongoDB is no matter of this number.
+        self.max_pool_connections.unwrap_or(if self.kind == "MONGO_DB" { 10_000 } else { 20 })
+    }
 }
 
 /// A text of a body : nothing is an empty text, anything else which is no text is refused.
@@ -690,8 +702,7 @@ fn instance_request(body: &Bson) -> Result<InstanceRequest, Vec<Document>> {
     }
     let mut request = InstanceRequest {
         api_path: trim(&text_of(body, "apiPath")?).to_owned(),
-        // The pool of MongoDB is no matter of this number.
-        max_pool_connections: if kind == "MONGO_DB" { 10_000 } else { 20 },
+        max_pool_connections: None,
         name,
         kind,
         connection_string,
@@ -703,7 +714,7 @@ fn instance_request(body: &Bson) -> Result<InstanceRequest, Vec<Document>> {
             .filter(|number| number.fract() == 0.0);
         match whole {
             #[expect(clippy::cast_possible_truncation, reason = "a whole number from 10 to 100000")]
-            Some(number) if (10.0..=100_000.0).contains(&number) => request.max_pool_connections = number as i64,
+            Some(number) if (10.0..=100_000.0).contains(&number) => request.max_pool_connections = Some(number as i64),
             _ => return Err(bad_request("'maxPoolConnections' must be a whole number from 10 to 100000.")),
         }
     }
@@ -720,7 +731,7 @@ fn instance_of(request: &InstanceRequest, user_id: &str) -> Document {
         "username": "",
         "password": "",
         "privilege": "",
-        "maxPoolConnections": request.max_pool_connections,
+        "maxPoolConnections": request.connections(),
         "user": user_id,
         "active": true,
     }
@@ -729,6 +740,40 @@ fn instance_of(request: &InstanceRequest, user_id: &str) -> Document {
 /// `secretValues` : what goes into the block of the secret for the database.
 fn secret_values(request: &InstanceRequest) -> Document {
     doc! { "connectionString": request.connection_string.as_str() }
+}
+
+/// What an update saves of an instance which is there, `whole` being what a new one gets : how its database is reached.
+/// What a person set in the admin panel stays. The number of connections and the connection string of the sandboxes are
+/// for a type of database : another type (not `same_type`) gets new ones.
+fn changes_of(mut whole: Document, same_type: bool) -> Document {
+    whole.remove("active");
+    if same_type {
+        whole.remove("connectionStringSandbox");
+        whole.remove("maxPoolConnections");
+    }
+    whole
+}
+
+/// The number of connections an update brings, `None` when the one of the instance stays (`before` : what the block of
+/// the secret held of the database). The apps say a number with every request, the one with a new password too : only
+/// another one than the last time is meant, or it would undo what a person set. The last one is not known of an
+/// instance an older server made : its number stays.
+fn new_connections(request: &InstanceRequest, before: &Document) -> Option<i64> {
+    let asked = request.max_pool_connections?;
+    before.get("askedMaxPoolConnections").is_some_and(|last| to_text(last) != asked.to_string()).then_some(asked)
+}
+
+/// What the block of the secret holds of the database from now on (`before` : until now, nothing for a new one) : how
+/// it is reached, and the number of connections the app asked for last (the usual one for a new database, when it said
+/// none). What else is there stays : the Database Installer keeps the password of its demo customers next to them.
+fn entry_after(request: &InstanceRequest, before: Document) -> Document {
+    let says_a_number = before.is_empty() || request.max_pool_connections.is_some();
+    let mut entry = before;
+    entry.extend(secret_values(request));
+    if says_a_number {
+        entry.insert("askedMaxPoolConnections", request.connections());
+    }
+    entry
 }
 
 /// `assertSuccess` : the errors of an answer of the panel, or `message` when it has none.
@@ -757,7 +802,17 @@ pub(crate) async fn panel_call(
     generic::run(app, &mut call).await
 }
 
-/// `upsertInstance` : the instance of a database made, or changed when the app made it before.
+/// An instance which is there changed, as the admin panel changes it.
+async fn change_instance(app: &Arc<App>, instance: &Document, changes: Document) -> Done<()> {
+    let id = Some(id_text(instance));
+    let answer = panel_call(app, Model::Instances, Operation::Change, id, Bson::Document(changes)).await;
+    let name = instance.get_str("name").unwrap_or_default();
+    succeeded(&answer, &format!("Unable to update the instance '{name}'."))?;
+    Ok(())
+}
+
+/// `upsertInstance` : the instance of a database made, or changed when the app made it before. A change is about how
+/// the database is reached, and leaves the rest as a person set it ([`changes_of`], [`new_connections`]).
 async fn save_instance(app: &Arc<App>, body: &Bson) -> Done<Bson> {
     let request = instance_request(body)?;
     let _turn = QUEUE.lock().await;
@@ -774,27 +829,29 @@ async fn save_instance(app: &Arc<App>, body: &Bson) -> Done<Bson> {
         .into());
     }
     let instance = instance_of(&request, &user_id);
-    let values = secret_values(&request);
     if request.test {
-        test_connection(app, &instance, &values, &user_id).await?;
+        test_connection(app, &instance, &secret_values(&request), &user_id).await?;
+    }
+    // Another type under the same name is another database : what the block held of the one before does not count.
+    let same_type = existing.as_ref().is_some_and(|existing| existing.get("type") == instance.get("type"));
+    let before = if same_type { entry_of(app, &admin, &request.name).await? } else { Document::new() };
+    if let (Some(existing), Some(connections)) = (&existing, new_connections(&request, &before)) {
+        // Before the block says it : when a save after this one fails, the same request asks for it again.
+        change_instance(app, existing, doc! { "maxPoolConnections": connections }).await?;
     }
     let name = request.name.clone();
+    let entry = entry_after(&request, before);
     update_secret_databases(
         app,
         &admin,
         |databases| {
-            databases.insert(name.as_str(), values.clone());
+            databases.insert(name.as_str(), entry.clone());
         },
         true,
     )
     .await?;
     match &existing {
-        Some(existing) => {
-            let answer =
-                panel_call(app, Model::Instances, Operation::Change, Some(id_text(existing)), Bson::Document(instance))
-                    .await;
-            succeeded(&answer, &format!("Unable to update the instance '{}'.", request.name))?;
-        }
+        Some(existing) => change_instance(app, existing, changes_of(instance, same_type)).await?,
         None => {
             let answer = panel_call(app, Model::Instances, Operation::Create, None, Bson::Document(instance)).await;
             succeeded(&answer, &format!("Unable to create the instance '{}'.", request.name))?;
@@ -901,6 +958,20 @@ async fn test_connection(app: &Arc<App>, instance: &Document, values: &Document,
 /// The default secret of an administrator (`findDefaultSecret`).
 async fn default_secret(app: &App, admin: &Document) -> Result<Option<Document>, Thrown> {
     find_one(app, collection::SECRETS, doc! { "user": id_of(admin), "isDefault": true, "active": true }).await
+}
+
+/// The code of a secret as its person wrote it, empty when it can not be read.
+fn code_of(app: &App, secret: &Document) -> String {
+    let stored = secret.get("keysCode").filter(|code| is_truthy(code)).map(to_text).unwrap_or_default();
+    am_crypto::fixed_iv::decrypt(&stored, &app.settings.am.pass_db_encrypt_decrypt).unwrap_or_default()
+}
+
+/// What the block of Launchpad holds of a database, nothing when it does not have it. Nothing too when the block can
+/// not be read : its save says what is wrong.
+async fn entry_of(app: &App, admin: &Document, name: &str) -> Result<Document, Thrown> {
+    let Some(secret) = default_secret(app, admin).await? else { return Ok(Document::new()) };
+    let databases = read_block_in(&LAUNCHPAD_BLOCK, &code_of(app, &secret)).unwrap_or_default();
+    Ok(databases.get_document(name).cloned().unwrap_or_default())
 }
 
 /// A block of the default secret which a part of API Maker manages : the lines between its marks hold a JSON of the
@@ -1054,8 +1125,7 @@ async fn save_secret_databases(
     secret: &Document,
     change: &(impl Fn(&mut Document) + Sync),
 ) -> Done<()> {
-    let stored = secret.get("keysCode").filter(|code| is_truthy(code)).map(to_text).unwrap_or_default();
-    let code = am_crypto::fixed_iv::decrypt(&stored, &app.settings.am.pass_db_encrypt_decrypt).unwrap_or_default();
+    let code = code_of(app, secret);
     if code.is_empty() {
         return Err(vec![error(500, format!("Unable to read the default secret of '{}'.", api_path_of(admin)))].into());
     }
@@ -1688,5 +1758,161 @@ mod tests {
         assert_eq!(status_of(&Bson::Int32(404)), Some(404));
         assert_eq!(status_of(&Bson::String("401abc".to_owned())), Some(401));
         assert_eq!(status_of(&Bson::Boolean(true)), None);
+    }
+
+    #[test]
+    fn a_number_of_connections_counts_when_it_is_another_one_than_the_last_time() {
+        let request = |kind: &str, number: Bson| {
+            let body = doc! { "name": "shop", "type": kind, "connectionString": "x://y", "maxPoolConnections": number };
+            instance_request(&Bson::Document(body)).expect("a request")
+        };
+        let of_a_shop = |number: Bson| request("POSTGRE_SQL_DB", number);
+        // A new one : the number of the app, else the usual one of the type.
+        assert_eq!(of_a_shop(Bson::Int32(12)).connections(), 12);
+        assert_eq!(of_a_shop(Bson::Null).connections(), 20);
+        assert_eq!(request("MONGO_DB", Bson::Null).connections(), 10_000);
+        let entry = entry_after(&of_a_shop(Bson::Int32(20)), Document::new());
+        assert_eq!(entry, doc! { "connectionString": "x://y", "askedMaxPoolConnections": 20_i64 });
+
+        // As the block gives it back.
+        let block = write_block("", &doc! { "shop": entry }).expect("written");
+        let before = read_block(&block).expect("read").get_document("shop").cloned().expect("the database");
+        assert_eq!(new_connections(&of_a_shop(Bson::Int32(20)), &before), None);
+        assert_eq!(new_connections(&of_a_shop(Bson::Int32(11)), &before), Some(11));
+        assert_eq!(new_connections(&of_a_shop(Bson::Null), &before), None);
+        // An older server did not write it down.
+        let older = doc! { "connectionString": "x://y", "demoCustomerPassword": "demo" };
+        assert_eq!(new_connections(&of_a_shop(Bson::Int32(11)), &older), None);
+        // A request which says none leaves the last one, and what else is there.
+        assert_eq!(entry_after(&of_a_shop(Bson::Null), before.clone()), before);
+        assert_eq!(entry_after(&of_a_shop(Bson::Null), older.clone()), older);
+    }
+
+    /// An administrator with a default secret, on a server of its own. `None` without a Redis (`AM_TEST_REDIS`).
+    async fn with_an_administrator(name: &str) -> Option<(Arc<App>, tempfile::TempDir)> {
+        let (app, root) = crate::testing::installation(name).await?;
+        let person = crate::testing::person(&app, "ADMIN", "owner@shop.io", "secret-1").await;
+        let code = for_transfer(&app, "module.exports = { common: { word: 'mine' } };\n").expect("encrypted");
+        let mut secret = doc! { "name": "Default", "isDefault": true, "active": true, "keysCode": code };
+        secret.insert("user", person.get_str("_id").expect("an id"));
+        let made = panel_call(&app, Model::Secrets, Operation::Create, None, Bson::Document(secret)).await;
+        assert!(succeeded(&made, "").is_ok(), "{made}");
+        Some((app, root))
+    }
+
+    /// Asks for the instance `shop` as Launchpad and API Maker Cloud do : each request says a number of connections.
+    async fn ask(app: &Arc<App>, more: Document) -> Result<Document, Vec<Document>> {
+        let mut body = doc! {
+            "name": "shop", "type": "POSTGRE_SQL_DB", "connectionString": "postgresql://shop:first@db:5432",
+            "maxPoolConnections": 20, "test": false,
+        };
+        body.extend(more);
+        match save_instance(app, &Bson::Document(body)).await {
+            Ok(Bson::Document(answer)) => Ok(answer),
+            Ok(other) => panic!("{other}"),
+            Err(Failed::Errors(errors)) => Err(errors),
+            Err(Failed::NotDone(what)) => panic!("{what}"),
+        }
+    }
+
+    /// The instance `shop` as it is kept, but for the time of its last change.
+    async fn kept(app: &App) -> Document {
+        let found = find_one(app, collection::INSTANCES, doc! { "name": "shop" }).await.expect("a read");
+        let mut instance = found.expect("the instance");
+        instance.remove("updatedAt");
+        instance
+    }
+
+    /// The number of connections of an instance, and the instance without it.
+    fn apart(mut instance: Document) -> (Option<f64>, Document) {
+        let number = instance.remove("maxPoolConnections").as_ref().and_then(am_value::js::value::as_number);
+        (number, instance)
+    }
+
+    /// What code of the account finds under `localRun.shop` of its default secret.
+    async fn in_the_secret(app: &App) -> Document {
+        let secret = find_one(app, collection::SECRETS, doc! { "isDefault": true }).await.expect("a read");
+        let secret = Arc::new(secret.expect("the default secret"));
+        let keys = app.keys_of_secret(&secret).expect("its keys");
+        let keys = keys.as_ref().as_ref().expect("its keys");
+        keys.get_document(SECRET_ROOT).and_then(|all| all.get_document("shop")).cloned().expect("the database")
+    }
+
+    /// What a person sets in the instance `shop`, saved as the admin panel saves it.
+    async fn set(app: &Arc<App>, change: Document) {
+        let id = Some(id_text(&kept(app).await));
+        let saved = panel_call(app, Model::Instances, Operation::Change, id, Bson::Document(change)).await;
+        assert!(succeeded(&saved, "").is_ok(), "{saved}");
+    }
+
+    #[tokio::test]
+    async fn an_update_keeps_what_a_person_set_in_the_instance() {
+        let Some((app, _root)) = with_an_administrator("local_run_update").await else { return };
+        let made = ask(&app, doc! {}).await.expect("made");
+        assert_eq!(made.get_bool("created").ok(), Some(true));
+        let (number, instance) = apart(kept(&app).await);
+        assert_eq!((number, instance.get_bool("active").ok()), (Some(20.0), Some(true)));
+
+        let of_a_person = doc! {
+            "maxPoolConnections": 100, "connectionStringSandbox": "common.shopOfTheSandboxes", "active": false,
+        };
+        set(&app, of_a_person).await;
+        let theirs = kept(&app).await;
+        let (number, rest) = apart(theirs.clone());
+        assert_eq!((number, rest.get_bool("active").ok()), (Some(100.0), Some(false)));
+
+        // A new password, another port, and the number of connections every request says.
+        let moved = "postgresql://shop:second@db:5433";
+        let changed = ask(&app, doc! { "connectionString": moved }).await.expect("changed");
+        assert_eq!(changed.get_bool("created").ok(), Some(false));
+        assert_eq!(kept(&app).await, theirs);
+        assert_eq!(in_the_secret(&app).await.get_str("connectionString").ok(), Some(moved));
+
+        // Another number than the last time is meant : the database allows fewer connections now. Only once it answers.
+        let nowhere =
+            doc! { "connectionString": "postgresql://shop:x@127.0.0.1:1", "maxPoolConnections": 11, "test": true };
+        ask(&app, nowhere).await.expect_err("nothing answers there");
+        assert_eq!(kept(&app).await, theirs);
+        let fewer = doc! { "connectionString": moved, "maxPoolConnections": 11 };
+        ask(&app, fewer.clone()).await.expect("changed");
+        assert_eq!(apart(kept(&app).await), (Some(11.0), rest.clone()));
+
+        // The person has another one again : the same request leaves it, and so does one which says none.
+        set(&app, doc! { "maxPoolConnections": 15 }).await;
+        ask(&app, fewer).await.expect("changed");
+        ask(&app, doc! { "maxPoolConnections": Bson::Null }).await.expect("changed");
+        assert_eq!(apart(kept(&app).await), (Some(15.0), rest.clone()));
+
+        // A database of another type under the name : its number, and no connection string of the one before.
+        let other = doc! { "type": "MYSQL_DB", "connectionString": "mysql://shop:third@db:3306" };
+        ask(&app, other).await.expect("changed");
+        let mut wanted = rest;
+        wanted.insert("type", "MYSQL_DB");
+        wanted.insert("connectionStringSandbox", "");
+        assert_eq!(apart(kept(&app).await), (Some(20.0), wanted));
+        crate::testing::drop_database(&app).await;
+    }
+
+    #[tokio::test]
+    async fn an_instance_of_an_older_server_keeps_its_number_and_the_block_what_it_holds() {
+        let Some((app, _root)) = with_an_administrator("local_run_older").await else { return };
+        ask(&app, doc! {}).await.expect("made");
+        // Older servers do not write down the number they gave. The Database Installer keeps a password in the block.
+        let admin = find_one(&app, collection::USERS, doc! {}).await.expect("a read").expect("the administrator");
+        let older = doc! { "connectionString": "postgresql://shop:first@db:5432", "demoCustomerPassword": "demo" };
+        let write = |databases: &mut Document| drop(databases.insert("shop", older.clone()));
+        assert!(update_secret_databases(&app, &admin, write, false).await.is_ok());
+        set(&app, doc! { "maxPoolConnections": 100 }).await;
+
+        let moved = "postgresql://shop:second@db:5432";
+        ask(&app, doc! { "connectionString": moved }).await.expect("changed");
+        assert_eq!(apart(kept(&app).await).0, Some(100.0));
+        let values = in_the_secret(&app).await;
+        assert_eq!(values.get_str("connectionString").ok(), Some(moved));
+        assert_eq!(values.get_str("demoCustomerPassword").ok(), Some("demo"));
+        // From now on it is known.
+        ask(&app, doc! { "maxPoolConnections": 11 }).await.expect("changed");
+        assert_eq!(apart(kept(&app).await).0, Some(11.0));
+        crate::testing::drop_database(&app).await;
     }
 }

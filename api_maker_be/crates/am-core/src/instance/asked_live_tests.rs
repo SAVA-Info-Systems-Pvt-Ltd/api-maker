@@ -138,8 +138,7 @@ fn question(kind: K, asks: &Document) -> (Option<u8>, Document, Bson) {
     (None, Document::new(), Bson::Document(body))
 }
 
-async fn hidden_columns_can_not_be_guessed(site: &mut Site) {
-    let token = with_hidden_columns(site).await;
+async fn hidden_columns_can_not_be_guessed(site: &mut Site, token: &str) {
     let key = site.key();
     let before = (site.all("orders", "total").await, site.all("orders", "status").await);
     let refused = |said: &super::row_owner_live_tests::Said| {
@@ -166,7 +165,7 @@ async fn hidden_columns_can_not_be_guessed(site: &mut Site) {
             if !asks.contains_key("find") && !gives_rows {
                 continue;
             }
-            let said = asked(site, &token, kind, question(kind, asks)).await;
+            let said = asked(site, token, kind, question(kind, asks)).await;
             let shown = format!("{kind:?} {asks} : {} {} {}", said.status, said.data, said.message);
             site.check("a question on a hidden column", refused(&said), &shown);
             let is_named = named.map_or(!said.message.contains("status") && !said.message.contains("email"), |name| {
@@ -178,7 +177,7 @@ async fn hidden_columns_can_not_be_guessed(site: &mut Site) {
     // A row found by a hidden column, and the conditions of what is read with a row.
     let by_status = doc! { "primaryKey": "status" };
     for kind in [K::GetById, K::DeleteById] {
-        let open = std::mem::replace(&mut site.app_token, token.clone());
+        let open = std::mem::replace(&mut site.app_token, token.to_owned());
         let mut request = site.request("nobody", "orders", api(kind), (Some(1), Document::new(), Bson::Undefined));
         site.app_token = open;
         request.params.extend(by_status.clone());
@@ -194,7 +193,7 @@ async fn hidden_columns_can_not_be_guessed(site: &mut Site) {
         let mut deep = doc! { "s_key": "customer_id" };
         deep.extend(conditions);
         let said =
-            asked(site, &token, K::Query, (None, Document::new(), bson!({ "find": {}, "deep": [deep.clone()] }))).await;
+            asked(site, token, K::Query, (None, Document::new(), bson!({ "find": {}, "deep": [deep.clone()] }))).await;
         site.check(
             "a condition of deep",
             refused(&said),
@@ -215,7 +214,7 @@ async fn hidden_columns_can_not_be_guessed(site: &mut Site) {
         (of_customers, 3),
     ] {
         for kind in [K::Query, K::Count, K::GetAll] {
-            let said = asked(site, &token, kind, question(kind, &doc! { "find": find.clone() })).await;
+            let said = asked(site, token, kind, question(kind, &doc! { "find": find.clone() })).await;
             let count = match &said.data {
                 Bson::Array(rows) => rows.len().to_string(),
                 other => am_value::js::value::to_text(other),
@@ -232,10 +231,10 @@ async fn hidden_columns_can_not_be_guessed(site: &mut Site) {
 
     // Written : the columns which may be, by the conditions which may be asked.
     let body = |data: Bson| (None, Document::new(), bson!({ "find": one.clone(), "updateData": data }));
-    let said = asked(site, &token, K::UpdateMany, body(bson!({ "total": 77 }))).await;
+    let said = asked(site, token, K::UpdateMany, body(bson!({ "total": 77 }))).await;
     let held = site.held("orders", 1, "total").await;
     site.check("update many", held.as_deref() == Some("77"), &format!("{held:?} {} {}", said.status, said.message));
-    let said = asked(site, &token, K::UpdateMany, body(bson!({ "status": "x" }))).await;
+    let said = asked(site, token, K::UpdateMany, body(bson!({ "status": "x" }))).await;
     let held = site.held("orders", 1, "status").await;
     site.check(
         "update many of a closed column",
@@ -244,9 +243,9 @@ async fn hidden_columns_can_not_be_guessed(site: &mut Site) {
     );
 
     if site.is_mongo() {
-        in_documents(site, &token).await;
+        in_documents(site, token).await;
     }
-    let said = asked(site, &token, K::QueryDelete, (None, Document::new(), bson!({ "find": one }))).await;
+    let said = asked(site, token, K::QueryDelete, (None, Document::new(), bson!({ "find": one }))).await;
     let left = site.all("orders", "status").await.len();
     site.check("removal by a query", left == 2, &format!("{left} left : {} {}", said.status, said.message));
 }
@@ -775,13 +774,82 @@ async fn first_stages(site: &mut Site, token: &str) {
     );
 }
 
+/// What a write answers of the rows it saved, changed or removed has no column which the group hides, also when something else
+/// of the request went wrong.
+async fn no_write_answers_a_hidden_column(site: &mut Site, token: &str) {
+    let key = site.key();
+    let (first, second, customer) = (site.id(61), site.id(62), site.id(1));
+    let new = |id: &str| bson!({ key: id, "customer_id": &customer, "total": 5 });
+    let body = |body: Bson| (None, Document::new(), body);
+    let both = bson!({ key: { "$in": [&first, &second] } });
+    let changes = bson!({ "find": both, "updateData": { "total": 7 }, "returnData": true });
+    let removes = bson!({ "find": { key: &first }, "returnData": true });
+    for (kind, more) in [
+        (K::BulkInsert, body(bson!([new(&first), new(&second)]))),
+        (K::UpdateById, (Some(61), Document::new(), bson!({ "total": 6 }))),
+        (K::UpdateMany, body(changes)),
+        (K::QueryDelete, body(removes)),
+        (K::DeleteById, (Some(62), Document::new(), Bson::Undefined)),
+    ] {
+        let said = asked(site, token, kind, more).await;
+        let answer = am_value::json::to_string(&said.data);
+        let shows = |column: &str| answer.contains(&format!("\"{column}\""));
+        site.check(
+            "the answer of a write",
+            said.status < 300 && shows("customer_id") && !shows("total") && !shows("status"),
+            &format!("{kind:?} : {} {answer} {}", said.status, said.message),
+        );
+    }
+
+    // The tickets of an order, which the group may not save : the order is saved by then, and comes with the error.
+    let of = |name: &str| site.app.meta.database().collection::<Document>(name);
+    let target = if site.is_mongo() { "collection" } else { "table" };
+    let field = doc! {
+        "__type": if site.is_mongo() { "objectId" } else { "number" }, "isVirtualField": true, target: site.table("tickets"),
+        "s_columnVirtualLinker": key, "t_columnVirtualLinker": "user_id",
+    };
+    let orders = doc! { "user": site.account, "collectionName": site.table("orders") };
+    of(collection::SCHEMAS)
+        .update_one(orders, doc! { "$set": { "properties.tickets": field } })
+        .await
+        .expect("a field");
+    let mut group =
+        of(collection::GROUPS).find_one(doc! { "name": "some columns" }).await.expect("read").expect("the group");
+    let columns = group.get_document_mut("fields").and_then(|fields| fields.get_document_mut("db"));
+    let columns = columns.and_then(|databases| databases.get_document_mut(&site.database));
+    let columns = columns.and_then(|tables| tables.get_document_mut(site.table("orders")));
+    let id_of_ticket = format!("tickets.{key}");
+    let listed = [("tickets", true, true), (id_of_ticket.as_str(), true, true), ("tickets.title", true, true)];
+    columns.expect("the columns of the orders").extend(rules(&listed));
+    let id = group.get_object_id("_id").expect("an id");
+    of(collection::GROUPS).replace_one(doc! { "_id": id }, group).await.expect("the group");
+    site.app.meta.cache().invalidate_all();
+    let tickets = bson!([{ key: (site.id(70)), "title": "a ticket" }]);
+    let save = bson!({ key: &first, "customer_id": &customer, "total": 5, "tickets": tickets.clone() });
+    for (kind, more) in [
+        (K::BulkInsert, body(save)),
+        (K::UpdateById, (Some(61), Document::new(), bson!({ "total": 6, "tickets": tickets }))),
+    ] {
+        let said = asked(site, token, kind, more).await;
+        let answer = am_value::json::to_string(&said.data);
+        let shows = |column: &str| answer.contains(&format!("\"{column}\""));
+        site.check(
+            "the answer of a write which went wrong half way",
+            said.status == 403 && shows("customer_id") && !shows("total") && !shows("status"),
+            &format!("{kind:?} : {} {answer} {}", said.status, said.message),
+        );
+    }
+}
+
 macro_rules! on_each {
     ($($name:ident, $kind:literal, $variable:literal;)*) => {
         $(
             #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
             async fn $name() {
                 let Some(mut site) = Site::open(stringify!($name), $kind, $variable).await else { return };
-                hidden_columns_can_not_be_guessed(&mut site).await;
+                let token = with_hidden_columns(&mut site).await;
+                hidden_columns_can_not_be_guessed(&mut site, &token).await;
+                no_write_answers_a_hidden_column(&mut site, &token).await;
                 let wrong = std::mem::take(&mut site.wrong);
                 site.close().await;
                 assert!(wrong.is_empty(), "{} wrong :\n{}\n", wrong.len(), wrong.join("\n"));

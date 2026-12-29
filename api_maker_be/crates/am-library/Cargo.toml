@@ -39,6 +39,8 @@ libc = { workspace = true }
 bson = { workspace = true }
 # The servers of the tests serve the program am_tools on a thread of their process : nothing is to be built beside them.
 am-core = { workspace = true, features = ["tools-in-process"] }
+# The tokens of the tests.
+am-crypto = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

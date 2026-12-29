@@ -5,6 +5,7 @@
 // - Times (ISO 8601 or PostgreSQL text) : <time>. Dates without a time stay : they are data.
 // - JWTs : <jwt>. The token of a signed URL : token=<token>. The API's own address : <api>.
 // - Keys whose values are random by nature (refresh_token, etag, presence_ref…) : <volatile>.
+// - The ways a person signed in (`amr`) by their names : they come newest first, and two of the same second in any order.
 // - Object keys are sorted. Numbers (ids made by identity columns) stay : the suite resets them before each file.
 import { env } from './env'
 
@@ -73,7 +74,11 @@ export function normalize(value: unknown, known: ReadonlyMap<string, string> = n
     const walk = (v: unknown, key?: string): unknown => {
         if (key !== undefined && VOLATILE.has(key)) return v === null || v === undefined ? v : '<volatile>'
         if (typeof v === 'string') return text(v)
-        if (Array.isArray(v)) return v.map((item) => walk(item))
+        if (Array.isArray(v)) {
+            const method = (item: unknown): string => String((item as { method?: unknown } | null)?.method ?? '')
+            const items = key === 'amr' ? [...v].sort((a, b) => (method(a) < method(b) ? -1 : 1)) : v
+            return items.map((item) => walk(item))
+        }
         if (v instanceof Uint8Array) return `<${v.byteLength} bytes>`
         if (v && typeof v === 'object') {
             const out: Record<string, unknown> = {}

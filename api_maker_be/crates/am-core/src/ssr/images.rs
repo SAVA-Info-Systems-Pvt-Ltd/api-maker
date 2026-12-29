@@ -49,7 +49,7 @@ const KEPT_FOR: Duration = Duration::from_secs(15 * 60);
 const KEPT_BYTES: usize = 128 << 20;
 
 /// What the page asks for, beyond the options of `am_images`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// How an image is made smaller.
     pub options: Options,
@@ -131,6 +131,7 @@ pub fn settings_of(options: &Document) -> Settings {
         background: text("background").as_deref().and_then(color_of).unwrap_or(base.background),
         // The images of a website keep their proportions inside the box, as they always did.
         resize: am_images::Resize::Fit,
+        ..base.clone()
     };
     Settings {
         options,

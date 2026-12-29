@@ -145,7 +145,7 @@ async fn sync_token(app: &App, account: &Account, token: &str) {
 }
 
 /// A client as the server of the sockets hands one over : what it is, and what it is sent.
-struct Socket {
+pub(super) struct Socket {
     client: Option<Arc<Client>>,
     frames: Frames,
 }
@@ -165,7 +165,7 @@ impl Socket {
     }
 
     /// A client which is let in : it was told so.
-    async fn connected(app: &Arc<App>, query: &str) -> Self {
+    pub(super) async fn connected(app: &Arc<App>, query: &str) -> Self {
         let mut socket = Self::open(app, query).await;
         assert!(socket.client.is_some(), "refused : {:?}", sent(&mut socket.frames));
         assert_eq!(
@@ -181,7 +181,7 @@ impl Socket {
     }
 
     /// What it was sent so far.
-    fn told(&mut self) -> Vec<Frame> {
+    pub(super) fn told(&mut self) -> Vec<Frame> {
         sent(&mut self.frames)
     }
 
@@ -223,7 +223,7 @@ impl Socket {
     }
 
     /// Registers for events, and gives the answer : the valid ones and the errors of the others.
-    async fn registers(
+    pub(super) async fn registers(
         &mut self,
         app: &Arc<App>,
         events: Vec<Document>,
@@ -265,7 +265,7 @@ impl Socket {
         invalid.remove(0)
     }
 
-    async fn leaves(self, app: &Arc<App>) {
+    pub(super) async fn leaves(self, app: &Arc<App>) {
         if let Some(client) = &self.client {
             closed(app, client).await;
         }

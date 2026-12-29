@@ -159,6 +159,7 @@ pub async fn fill(app: &Arc<App>, request: &mut ApiRequest, kind: InstanceApi) -
         collection: context.collection_hooks.clone(),
         api: context.api_hooks.clone(),
         row_owner: context.row_owner.clone(),
+        own_rows: None,
     };
     let truthy = |name: &str| context.api_settings.get(name).is_some_and(is_truthy);
     // The answers of the API are kept for a while : also the ones of a call API Maker makes itself. Rows as they

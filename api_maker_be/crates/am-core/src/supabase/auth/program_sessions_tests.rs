@@ -1,5 +1,5 @@
 //! The sessions of a user whom a program signed in for (`[auth.oauth_server]`) : the program ends its own one, no other. The
-//! test needs a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`) : else it does nothing.
+//! test needs a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`).
 
 use bytes::Bytes;
 use serde_json::{Value, json};
@@ -34,7 +34,7 @@ fn claims_of(token: &str) -> Map<String, Value> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_program_ends_its_own_session_and_no_other_one() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");
     std::fs::create_dir_all(&own).unwrap();

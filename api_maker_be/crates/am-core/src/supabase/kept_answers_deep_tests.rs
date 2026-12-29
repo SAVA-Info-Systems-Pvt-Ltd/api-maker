@@ -1,6 +1,6 @@
 //! Kept answers which hold rows of other tables of PostgreSQL ([`crate::cache::MadeOf`]) : whichever API writes one of
 //! these, one of API Maker or one of the project, what is answered next is what the database holds by then. The tests need
-//! what the ones of `kept_answers_tests.rs` need : else they do nothing.
+//! what the ones of `kept_answers_tests.rs` need.
 
 use bson::{Bson, Document, bson, doc};
 

@@ -1,0 +1,93 @@
+# Every address of Supabase Storage (`/storage/v1`), and what API Maker does with it.
+#
+# From the sources of storage-api 1.112.34 (`src/http/routes`). `S3` : an operation of `/storage/v1/s3`. The addresses of its second server
+# (`routes/admin`) are for the platform which runs it, and are not here.
+#
+#   same       it does what it does on Supabase : the comparison (tools/supabase_compat) asks both and finds no difference
+#   different  it is done in another way, on purpose
+#   absent     API Maker has no such thing
+#   open       it is to be done
+
+GET /health | same
+GET /status | same
+GET /version | same
+GET /.well-known/jwks.json | same
+POST /bucket | same
+GET /bucket | same
+GET /bucket/{bucket} | same
+PUT /bucket/{bucket} | same
+DELETE /bucket/{bucket} | same
+POST /bucket/{bucket}/empty | same
+GET /bucket/{bucket}/lifecycle | different | No file goes by itself after some days : the answer is the one of a Supabase where this is off (FeatureNotEnabled).
+PUT /bucket/{bucket}/lifecycle | different | No file goes by itself after some days : the answer is the one of a Supabase where this is off (FeatureNotEnabled).
+DELETE /bucket/{bucket}/lifecycle | different | No file goes by itself after some days : the answer is the one of a Supabase where this is off (FeatureNotEnabled).
+POST /object/{bucket}/{name} | same
+PUT /object/{bucket}/{name} | same
+DELETE /object/{bucket}/{name} | same
+DELETE /object/{bucket} | same
+GET /object/{bucket}/{name} | same
+HEAD /object/{bucket}/{name} | same
+GET /object/authenticated/{bucket}/{name} | same
+HEAD /object/authenticated/{bucket}/{name} | same
+GET /object/public/{bucket}/{name} | same
+HEAD /object/public/{bucket}/{name} | same
+GET /object/info/{bucket}/{name} | same
+GET /object/info/authenticated/{bucket}/{name} | same
+GET /object/info/public/{bucket}/{name} | same
+POST /object/list/{bucket} | same
+POST /object/list-v2/{bucket} | same
+POST /object/move | same
+POST /object/copy | same
+POST /object/sign/{bucket}/{name} | same
+POST /object/sign/{bucket} | same
+GET /object/sign/{bucket}/{name} | same
+POST /object/upload/sign/{bucket}/{name} | same
+PUT /object/upload/sign/{bucket}/{name} | same
+GET /render/image/public/{bucket}/{name} | same
+GET /render/image/authenticated/{bucket}/{name} | same
+GET /render/image/sign/{bucket}/{name} | same
+DELETE /cdn | different | There is no CDN between the server and a browser : the answer is the one of a Supabase without one.
+DELETE /cdn/{bucket} | different | There is no CDN between the server and a browser : the answer is the one of a Supabase without one.
+DELETE /cdn/{bucket}/{name} | different | There is no CDN between the server and a browser : the answer is the one of a Supabase without one.
+OPTIONS /upload/resumable | same
+OPTIONS /upload/resumable/{id} | same
+POST /upload/resumable | same
+HEAD /upload/resumable/{id} | same
+PATCH /upload/resumable/{id} | same
+DELETE /upload/resumable/{id} | same
+PUT /upload/resumable/{id} | same
+POST /upload/resumable/{id} | same
+POST /upload/resumable/sign | same
+HEAD /upload/resumable/sign/{id} | same
+PATCH /upload/resumable/sign/{id} | same
+DELETE /upload/resumable/sign/{id} | same
+S3 ListBuckets | same
+S3 CreateBucket | same
+S3 HeadBucket | same
+S3 DeleteBucket | same
+S3 GetBucketLocation | same
+S3 GetBucketVersioning | same
+S3 PutBucketVersioning | different | No older version of a file is kept, and no file goes by itself after some days : the answer is the one of a Supabase where this is off (FeatureNotEnabled).
+S3 GetBucketLifecycleConfiguration | different | No older version of a file is kept, and no file goes by itself after some days : the answer is the one of a Supabase where this is off (FeatureNotEnabled).
+S3 PutBucketLifecycleConfiguration | different | No older version of a file is kept, and no file goes by itself after some days : the answer is the one of a Supabase where this is off (FeatureNotEnabled).
+S3 DeleteBucketLifecycle | different | No older version of a file is kept, and no file goes by itself after some days : the answer is the one of a Supabase where this is off (FeatureNotEnabled).
+S3 ListObjects | same
+S3 ListObjectsV2 | same
+S3 PutObject | same
+S3 PostObject | same
+S3 GetObject | same
+S3 HeadObject | same
+S3 GetObjectAttributes | same
+S3 GetObjectTagging | same
+S3 CopyObject | same
+S3 DeleteObject | same
+S3 DeleteObjects | same
+S3 CreateMultipartUpload | same
+S3 UploadPart | same
+S3 UploadPartCopy | same
+S3 CompleteMultipartUpload | same
+S3 AbortMultipartUpload | same
+S3 ListMultipartUploads | same
+S3 ListParts | same
+* /iceberg | absent | There are no analytics buckets (Iceberg).
+* /vector | absent | There are no vector buckets. pgvector in the database works.

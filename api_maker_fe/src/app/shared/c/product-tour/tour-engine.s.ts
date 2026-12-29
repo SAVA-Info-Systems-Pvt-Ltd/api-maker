@@ -191,9 +191,11 @@ export class TourEngineS implements OnDestroy {
         const person = {
             root: userType === EUserType.ROOT,
             pages: this.pages.map((page) => page.label),
+            container: !!this.authS.backendSettings?.selfUpdateRefusal,
         };
         // A dialog on screen holds the section it shows : the sections change only when the person does.
-        if (this.sections.length && person.root === this.person.root && person.pages.join() === this.person.pages.join()) return;
+        const same = person.root === this.person.root && person.container === this.person.container && person.pages.join() === this.person.pages.join();
+        if (this.sections.length && same) return;
         this.person = person;
         this.sections = sectionsFor(PANEL_SECTIONS, this.person, this.pageLabels);
         this.wayPages = this.boxesOf(person.root);

@@ -11,12 +11,15 @@ use std::sync::Arc;
 use bytes::Bytes;
 
 use am_supabase::ident::quote;
+use am_supabase::rest::body::{self, Kind, Payload};
 use am_supabase::rest::build::{self, Session, Shape, Write, WriteAsked, answer};
 use am_supabase::rest::error::{ApiError, DatabaseError};
 use am_supabase::rest::location::{content_location, location, renamed_warning};
+use am_supabase::rest::media::accepted;
 use am_supabase::rest::openapi;
-use am_supabase::rest::schema::{Returns, SchemaCache};
-use am_supabase::rest::{Act, Media, Query, Return, parse};
+use am_supabase::rest::parse::{self, Reading};
+use am_supabase::rest::schema::{Isolation, Returns, SchemaCache, Taken};
+use am_supabase::rest::{Accept, Act, Explain, Media, Query, Return, SelectItem};
 
 use super::kept_answers::{self, Watch};
 use super::keys::Caller;
@@ -28,25 +31,144 @@ const READ_ONLY: &str = "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY";
 /// The `BEGIN` of a write.
 const READ_WRITE: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
 
+/// The `BEGIN` of a request.
+const fn begin(isolation: Isolation, read_only: bool) -> &'static str {
+    match (isolation, read_only) {
+        (Isolation::ReadCommitted, true) => READ_ONLY,
+        (Isolation::ReadCommitted, false) => READ_WRITE,
+        (Isolation::RepeatableRead, true) => "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+        (Isolation::RepeatableRead, false) => "BEGIN ISOLATION LEVEL REPEATABLE READ",
+        (Isolation::Serializable, true) => "BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY",
+        (Isolation::Serializable, false) => "BEGIN ISOLATION LEVEL SERIALIZABLE",
+    }
+}
+
 /// `Vary` of every answer of PostgREST which is no error.
 const VARY: &str = "Accept, Prefer, Range";
 
+/// The token of a request as PostgREST takes it : what follows the word `Bearer`, in any case of its letters. An empty one is
+/// one too, which PostgREST refuses.
+fn bearer_of(asked: &Asked) -> Option<&str> {
+    let said = asked.header("authorization")?;
+    let (word, token) = said.split_once(char::is_whitespace).unwrap_or((said, ""));
+    word.eq_ignore_ascii_case("bearer").then(|| token.trim())
+}
+
 /// Answers a request of `/rest/v1`.
 pub async fn handle(context: &Context, asked: &Asked, now: i64) -> Reply {
-    let caller = match context.keys.caller(asked.header("apikey"), asked.header("authorization"), now) {
+    let cache = context.schema_cache();
+    // (The time each part of an answer takes is noted when somebody wants to read it.)
+    let mut reply = if cache.said_flag("server_timing_enabled") == Some(true) {
+        TIMES.scope(std::cell::RefCell::new(Times::default()), handled(context, asked, &cache, now)).await
+    } else {
+        handled(context, asked, &cache, now).await
+    };
+    // The header a request is followed by through the services of a project, as it came (`server_trace_header`).
+    if let Some(name) = cache.said("server_trace_header").map(str::to_ascii_lowercase) {
+        let value = asked.header(&name).unwrap_or_default().to_owned();
+        reply.headers.push((name, value));
+    }
+    reply
+}
+
+/// [`handle`], the settings of the database known.
+async fn handled(context: &Context, asked: &Asked, cache: &SchemaCache, now: i64) -> Reply {
+    let caller = match caller_of(context, asked, cache, now) {
         Ok(caller) => caller,
         // No key, or one which is not the project's : the gateway refuses it, PostgREST never sees it.
         Err(error) if error.code.is_empty() => return Reply::of_gateway(&error),
-        Err(refused) => return answered(context, Reply::of_error(&refused)),
+        Err(refused) => return answered(context, refusal(cache, &refused)),
     };
+    passed(Part::Jwt);
     let reply = match answer(context, asked, &caller).await {
         Ok(mut reply) => {
+            passed(Part::Response);
+            reply.headers.extend(TIMES.try_with(|times| ("server-timing".to_owned(), times.borrow().written())));
             reply.headers.push(("vary".to_owned(), VARY.to_owned()));
             reply
         }
-        Err(error) => Reply::of_error(&error),
+        Err(error) => refusal(cache, &error),
     };
     answered(context, reply)
+}
+
+/// The answer of an error : its details and its hint too, unless the database says that errors tell the least
+/// (`client_error_verbosity`).
+fn refusal(cache: &SchemaCache, error: &ApiError) -> Reply {
+    let mut reply = Reply::of_error(error);
+    if cache.said("client_error_verbosity") == Some("minimal") {
+        reply.body = Bytes::from(error.short_body().to_string());
+    }
+    reply
+}
+
+/// Who a request is from, as PostgREST takes it with what the database says of the tokens : where the role is among the
+/// claims (`jwt_role_claim_key`), whom a token is for (`jwt_aud`), who a visitor is (`db_anon_role`).
+fn caller_of(context: &Context, asked: &Asked, cache: &SchemaCache, now: i64) -> Result<Caller, ApiError> {
+    let bearer = bearer_of(asked);
+    if bearer == Some("") {
+        return Err(ApiError::jwt("Empty JWT is sent in Authorization header"));
+    }
+    let bearer = bearer.map(|token| format!("Bearer {token}"));
+    let mut caller = Caller::without_key(&context.project, asked)
+        .map_or_else(|| context.keys.caller(asked.header("apikey"), bearer.as_deref(), now), Ok)?;
+    if !cache.said_audience_has(&caller.claims) {
+        return Err(ApiError::jwt_claims("JWT not in audience"));
+    }
+    let said = match cache.said_role_path() {
+        Some(path) => path.role_of(&caller.claims),
+        None => match caller.claims.get("role") {
+            Some(serde_json::Value::String(_)) => return Ok(caller),
+            Some(other) => Some(other.to_string()),
+            None => None,
+        },
+    };
+    caller.role = said.unwrap_or_else(|| cache.said("db_anon_role").unwrap_or("anon").to_owned());
+    caller.claims.insert("role".to_owned(), serde_json::Value::String(caller.role.clone()));
+    Ok(caller)
+}
+
+/// A part of an answer whose time PostgREST tells (`Server-Timing`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Jwt,
+    Parse,
+    Plan,
+    Transaction,
+    Response,
+}
+
+/// The time each part of an answer took, in milliseconds.
+struct Times {
+    last: std::time::Instant,
+    parts: [f64; 5],
+}
+
+impl Default for Times {
+    fn default() -> Self {
+        Self { last: std::time::Instant::now(), parts: [0.0; 5] }
+    }
+}
+
+impl Times {
+    fn written(&self) -> String {
+        let named = ["jwt", "parse", "plan", "transaction", "response"].iter().zip(&self.parts);
+        named.map(|(name, time)| format!("{name};dur={time:.1}")).collect::<Vec<_>>().join(", ")
+    }
+}
+
+tokio::task_local! {
+    static TIMES: std::cell::RefCell<Times>;
+}
+
+/// A part of an answer is done : what passed since the one before is its time, when somebody wants to know.
+fn passed(part: Part) {
+    let _ = TIMES.try_with(|times| {
+        let mut times = times.borrow_mut();
+        let now = std::time::Instant::now();
+        times.parts[part as usize] += now.duration_since(times.last).as_secs_f64() * 1000.0;
+        times.last = now;
+    });
 }
 
 /// PostgREST's answer as it goes out : one of 503 says when to ask again (`Retry-After`, before its other headers),
@@ -60,6 +182,7 @@ fn answered(context: &Context, mut reply: Reply) -> Reply {
     } else if context.unavailable.load(Relaxed) != 0 {
         context.unavailable.store(0, Relaxed);
     }
+    super::say_the_charset(reply.status, &mut reply.headers);
     reply
 }
 
@@ -112,8 +235,8 @@ fn schema_of(context: &Context, asked: &Asked) -> Result<String, ApiError> {
 
 /// `Content-Type` and `Content-Profile` of an answer which has a body : the profile when the request named one, or
 /// when several schemas are exposed, as PostgREST says it.
-fn content_headers(media: Media, schema: &str, context: &Context, asked: &Asked) -> Vec<(String, String)> {
-    let mut headers = vec![("content-type".to_owned(), media.content_type().to_owned())];
+fn content_headers(kind: String, schema: &str, context: &Context, asked: &Asked) -> Vec<(String, String)> {
+    let mut headers = vec![("content-type".to_owned(), kind)];
     if profile_of(asked).is_some() || context.schemas().len() > 1 {
         headers.push(("content-profile".to_owned(), schema.to_owned()));
     }
@@ -217,21 +340,17 @@ async fn root(
     if !matches!(asked.method.as_str(), "GET" | "HEAD") {
         return Err(ApiError::new(405, "PGRST117", format!("Unsupported HTTP method: {}", asked.method)));
     }
-    let accept = asked.header("accept").map(str::trim).filter(|accept| !accept.is_empty()).unwrap_or("*/*");
-    let takes = |part: &str| {
-        let kind = part.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
-        matches!(kind.as_str(), "application/openapi+json" | "application/json" | "*/*")
+    let accepts = accepted(asked.header("accept"));
+    let takes = |accept: &Accept| match accept {
+        Accept::Any => true,
+        Accept::Named(name) => matches!(name.as_str(), "application/openapi+json" | "application/json"),
+        Accept::Own(_) | Accept::Plan(..) => false,
     };
-    if !accept.split(',').any(takes) {
-        let message = format!("None of these media types are available: {accept}");
-        return Err(ApiError::new(406, "PGRST107", message));
+    if !accepts.iter().any(takes) {
+        return Err(none_available(&accepts, cache));
     }
     let described = Described::of(cache);
-    let claims = caller.claims_text();
-    let headers_json = asked.headers_json();
-    let path = search_path(context, schema);
-    let limits = cache.settings_of(&caller.role);
-    let settings = build::settings(&session(asked, caller, &claims, &headers_json, &path, &limits, None));
+    let settings = settings_of(context, asked, caller, cache, schema, None, &[]);
     let allowed = Allowed::of(context, cache);
     let named = [Some(schema.to_owned())];
     let mut statements: Vec<(&str, &[Option<String>])> = vec![(settings.sql.as_str(), &settings.values)];
@@ -271,15 +390,45 @@ async fn root(
         .is_some_and(|said| matches!(said.trim(), "true" | "on" | "yes" | "1"));
     let document = openapi::document(cache, schema, &text(1), &text(3), &place, with_security)
         .map_err(|error| ApiError::new(500, "PGRST000", error))?;
-    let mut headers = content_headers(Media::Json, schema, context, asked);
+    let mut headers = content_headers(Media::Json.content_type(cache), schema, context, asked);
     headers[0].1 = "application/openapi+json; charset=utf-8".to_owned();
     let body = if asked.method == "HEAD" { Bytes::new() } else { Bytes::from(document.to_string()) };
     Ok(Reply { status: 200, headers, body })
 }
 
+/// Whether the role of a caller is one a request may run as : the statement which takes it would be refused under PostgREST, whose
+/// connection may become the roles of the API only. A role which is new is asked for once.
+async fn may_run(context: &Context, caller: &Caller) -> Result<(), ApiError> {
+    let (code, message) = match taken_of(context, &*loaded_cache(context).await?, &caller.role).await {
+        Taken::Allowed => return Ok(()),
+        Taken::Refused => ("42501", format!("permission denied to set role \"{}\"", caller.role)),
+        Taken::Unknown => ("22023", format!("role \"{}\" does not exist", caller.role)),
+    };
+    let refused = DatabaseError { code: code.to_owned(), message, detail: None, hint: None };
+    Err(refused.to_api(caller.authenticated()))
+}
+
+async fn taken_of(context: &Context, cache: &SchemaCache, role: &str) -> Taken {
+    let taken = cache.taken(role);
+    if taken != Taken::Allowed
+        && let Some(fresh) = context.refresh_if_stale().await
+    {
+        return fresh.taken(role);
+    }
+    taken
+}
+
+/// The same for Storage, whose own connection may become the same roles. While nobody can say, only the three of Supabase are taken.
+pub(super) async fn taken(context: &Context, role: &str) -> Taken {
+    match loaded_cache(context).await {
+        Ok(cache) => taken_of(context, &cache, role).await,
+        Err(_) if matches!(role, "anon" | "authenticated" | "service_role") => Taken::Allowed,
+        Err(_) => Taken::Refused,
+    }
+}
+
 async fn answer(context: &Context, asked: &Asked, caller: &Caller) -> Result<Reply, ApiError> {
     let mut target = target_of(&asked.path)?;
-    let schema = schema_of(context, asked)?;
     // The root as the database says it : nothing, a function of the project (`pgrst.db_root_spec`), or the document.
     let instead = if matches!(target, Target::Root) {
         let cache = loaded_cache(context).await?;
@@ -291,30 +440,33 @@ async fn answer(context: &Context, asked: &Asked, caller: &Caller) -> Result<Rep
     } else {
         None
     };
+    let schema = schema_of(context, asked)?;
     if let Some(function) = &instead {
         target = Target::Function(function);
     }
     if asked.method == "OPTIONS" {
         return options(context, asked, &target, &schema).await;
     }
+    may_run(context, caller).await?;
     if matches!(target, Target::Root) {
         return root(context, asked, caller, &*loaded_cache(context).await?, &schema).await;
     }
-    let media = Media::of_accept(asked.header("accept")).ok_or_else(|| {
-        ApiError::new(
-            406,
-            "PGRST107",
-            format!("None of these media types are available: {}", asked.header("accept").unwrap_or_default()),
-        )
-    })?;
-    if media == Media::GeoJson {
-        return Err(ApiError::not_implemented("application/geo+json answers"));
-    }
-    let prefer = parse::prefer(asked.headers_named("prefer"));
-    if prefer.strict && !prefer.unknown.is_empty() {
-        return Err(ApiError::unknown_preferences(&prefer.unknown));
-    }
+    let accepts = accepted(asked.header("accept"));
     let cache = loaded_cache(context).await?;
+    let mut prefer = parse::prefer(asked.headers_named("prefer"));
+    // (Where the database says that a request may not say how its transaction ends, what it says of it counts for nothing.)
+    let may_be_said = cache.said_ends().is_none_or(|ends| ends.may_be_said);
+    prefer.commit &= may_be_said;
+    prefer.rollback &= may_be_said;
+    let prefer = prefer;
+    if let Some(zone) = prefer.timezone.as_deref().filter(|zone| !cache.takes_zone(zone)) {
+        return Err(ApiError::long_time_zone(zone));
+    }
+    for unknown in &prefer.unknown {
+        super::unmet::note(|| {
+            format!("Prefer: {}", unknown.split_once('=').map_or(unknown.as_str(), |(name, _)| name))
+        });
+    }
     match target {
         Target::Root => root(context, asked, caller, &cache, &schema).await,
         Target::Table(name) => {
@@ -323,10 +475,10 @@ async fn answer(context: &Context, asked: &Asked, caller: &Caller) -> Result<Rep
                 Some(_) => cache,
                 None => context.refresh_if_stale().await.unwrap_or(cache),
             };
-            match table(context, asked, caller, &cache, &schema, &name, media, &prefer).await {
+            match table(context, asked, caller, &cache, &schema, &name, &accepts, &prefer).await {
                 // What the request names may be newer than what was read : read again, once.
                 Err(error) if may_be_newer(&error) => match context.refresh_if_stale().await {
-                    Some(fresh) => table(context, asked, caller, &fresh, &schema, &name, media, &prefer).await,
+                    Some(fresh) => table(context, asked, caller, &fresh, &schema, &name, &accepts, &prefer).await,
                     None => Err(error),
                 },
                 answered => answered,
@@ -339,15 +491,93 @@ async fn answer(context: &Context, asked: &Asked, caller: &Caller) -> Result<Rep
             } else {
                 context.refresh_if_stale().await.unwrap_or(cache)
             };
-            match function(context, asked, caller, &cache, &schema, &name, media, &prefer).await {
+            match function(context, asked, caller, &cache, &schema, &name, &accepts, &prefer).await {
                 Err(error) if may_be_newer(&error) => match context.refresh_if_stale().await {
-                    Some(fresh) => function(context, asked, caller, &fresh, &schema, &name, media, &prefer).await,
+                    Some(fresh) => function(context, asked, caller, &fresh, &schema, &name, &accepts, &prefer).await,
                     None => Err(error),
                 },
                 answered => answered,
             }
         }
     }
+}
+
+/// A preference which is not known, when the request says that each one has to be followed.
+fn strictly(prefer: &am_supabase::rest::Prefer) -> Result<(), ApiError> {
+    if prefer.strict && !prefer.unknown.is_empty() {
+        return Err(ApiError::unknown_preferences(&prefer.unknown));
+    }
+    Ok(())
+}
+
+/// The rows a request writes : its body as JSON, or what a CSV or a form holds.
+fn rows_of(asked: &Asked, columns: Option<&[String]>) -> Result<Payload, ApiError> {
+    let text = String::from_utf8_lossy(&asked.body).into_owned();
+    match Kind::of(asked.header("content-type")) {
+        Kind::Json => Payload::of_json(text, columns, false),
+        Kind::Csv => Payload::of_csv(&text),
+        Kind::Form => Ok(Payload::of_form(&text)),
+        // (JSON which does not say that it is JSON is read all the same.)
+        _ if serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok() => Payload::of_json(text, columns, false),
+        kind => Err(kind.refused()),
+    }
+}
+
+/// The arguments of a function in the body of a request : what the body is, its text, the names it gives. The ones of a form are the
+/// ones of a `GET` : each a text its type reads.
+fn arguments_of(asked: &Asked, query: &mut Query) -> Result<(Kind, Payload), ApiError> {
+    let text = String::from_utf8_lossy(&asked.body).into_owned();
+    let kind = Kind::of(asked.header("content-type"));
+    let value = |text: String| Payload { text, names: Vec::new() };
+    let columns = query.columns.as_deref();
+    let payload = match kind {
+        Kind::Json => Payload::of_json(text, columns, true)?,
+        Kind::Csv => Payload::of_csv(&text)?,
+        Kind::Form => {
+            query.arguments = body::fields_of_form(&text);
+            Payload { text, names: names_of(&query.arguments) }
+        }
+        Kind::Text | Kind::Xml => value(text),
+        Kind::Bytes => value(format!("\\x{}", hex::encode(&asked.body))),
+        Kind::Other(_) if text.is_empty() || serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok() => {
+            return Ok((Kind::Json, Payload::of_json(text, columns, true)?));
+        }
+        Kind::Other(_) => return Err(kind.refused()),
+    };
+    Ok((kind, payload))
+}
+
+/// The names of arguments, each once.
+fn names_of(arguments: &[(String, String)]) -> Vec<String> {
+    let mut names: Vec<String> = arguments.iter().map(|(name, _)| name.clone()).collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// What the answer of a table or a function is, of the types a request accepts ([`SchemaCache::negotiate`]), or `PGRST107`.
+fn negotiated(
+    cache: &SchemaCache,
+    allowed: &Allowed,
+    accepts: &[Accept],
+    of: (&str, &str),
+    query: &Query,
+) -> Result<(Media, Option<Explain>), ApiError> {
+    let whole = matches!(query.select.as_slice(), [] | [SelectItem::Star]);
+    cache.negotiate(accepts, of, whole, allowed.plans).ok_or_else(|| none_available(accepts, cache))
+}
+
+/// `PGRST107` : the answer can be none of the types a request accepts.
+fn none_available(accepts: &[Accept], cache: &SchemaCache) -> ApiError {
+    let kinds: Vec<String> = accepts.iter().map(|accept| accept.name(cache)).collect();
+    ApiError::new(406, "PGRST107", format!("None of these media types are available: {}", kinds.join(", ")))
+}
+
+/// The answer which is the plan of a statement.
+fn plan_of(cache: &SchemaCache, media: Media, explain: Explain, found: Found, asked: &Asked) -> Reply {
+    let headers = vec![("content-type".to_owned(), explain.content_type(&media.name(cache)))];
+    let body = if asked.method == "HEAD" { Bytes::new() } else { Bytes::from(found.body) };
+    Reply { status: 200, headers, body }
 }
 
 /// Whether a request was refused before it ran, for what the database did not hold (or not allow) when it was read : a
@@ -369,60 +599,70 @@ struct Allowed {
     /// PostgreSQL parses and plans each once, not at every request. Off behind a pooler of transactions, which hands
     /// each transaction to another session.
     prepared: bool,
+    /// The plan of a statement may be asked for (`db_plan_enabled`).
+    plans: bool,
 }
 
 impl Allowed {
     fn of(context: &Context, cache: &SchemaCache) -> Self {
-        let in_database = |name: &str| cache.postgrest_setting(name).map(str::trim).filter(|value| !value.is_empty());
-        let said = |value: &str| matches!(value.to_ascii_lowercase().as_str(), "true" | "on" | "yes" | "1");
+        let aggregates = || context.project.flag("api.aggregates").unwrap_or(false);
         Self {
-            max_rows: in_database("db_max_rows").and_then(|most| most.parse().ok()).or(context.project.max_rows),
-            aggregates: in_database("db_aggregates_enabled")
-                .map_or_else(|| context.project.flag("api.aggregates").unwrap_or(false), said),
-            pre_request: in_database("db_pre_request").map(|name| {
+            max_rows: cache.said_max_rows().unwrap_or(context.project.max_rows),
+            aggregates: cache.said_flag("db_aggregates_enabled").unwrap_or_else(aggregates),
+            pre_request: cache.said("db_pre_request").map(|name| {
                 let parts: Vec<String> = name.split('.').map(|part| quote(part.trim().trim_matches('"'))).collect();
                 format!("SELECT {}()", parts.join("."))
             }),
             prepared: context.keeps_prepared_by(cache),
+            plans: cache.said_flag("db_plan_enabled") == Some(true),
         }
     }
 }
 
-/// The settings of the transaction of a request.
-fn session<'a>(
-    asked: &'a Asked,
-    caller: &'a Caller,
-    claims: &'a str,
-    headers: &'a str,
-    search_path: &'a [String],
-    limits: &'a [(&'a str, &'a str)],
-    timezone: Option<&'a str>,
-) -> Session<'a> {
-    Session {
+/// The statement which sets up the transaction of a request. `of_function` : the settings of the function it calls.
+fn settings_of(
+    context: &Context,
+    asked: &Asked,
+    caller: &Caller,
+    cache: &SchemaCache,
+    schema: &str,
+    timezone: Option<&str>,
+    of_function: &[(&str, &str)],
+) -> build::Statement {
+    // (The path and the headers as PostgREST gets them : Supabase's gateway takes the name of the service off, says where the
+    // caller found it, and puts the token of a key into `Authorization`.)
+    let path = asked.path.strip_prefix("/rest/v1").unwrap_or(&asked.path);
+    let forwarded = asked.forwarded("/rest/v1/");
+    let authorization = context.keys.authorization_of(asked);
+    let own = asked.headers.iter().filter(|(name, _)| name != "cookie" && name != "authorization");
+    let headers = own
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .chain(forwarded.iter().map(|(name, value)| (*name, value.as_str())))
+        .chain(authorization.as_deref().map(|value| ("authorization", value)))
+        .collect();
+    build::settings(&Session {
         role: &caller.role,
-        claims,
+        claims: &caller.claims_text(),
         method: &asked.method,
-        path: &asked.path,
-        headers,
-        cookies: "{}",
-        search_path,
-        limits,
+        path: if path.is_empty() { "/" } else { path },
+        headers: &super::json_object(headers),
+        cookies: &asked.cookies_json(),
+        search_path: &search_path(context, cache, schema),
+        limits: &cache.settings_of(&caller.role),
         timezone,
-    }
+        of_function,
+    })
 }
 
-/// The search path of a request : its schema, then the extra ones.
-fn search_path(context: &Context, schema: &str) -> Vec<String> {
-    let mut path = vec![schema.to_owned()];
-    for extra in &context.project.extra_search_path {
-        if !path.contains(extra) {
-            path.push(extra.clone());
-        }
-    }
-    path
+/// The search path of a request : its schema, then the extra ones, as PostgREST writes it (a schema which is one of the extra ones too
+/// stands twice).
+fn search_path(context: &Context, cache: &SchemaCache, schema: &str) -> Vec<String> {
+    let more = cache.said_search_path().unwrap_or_else(|| context.project.extra_search_path.clone());
+    std::iter::once(schema.to_owned()).chain(more).collect()
 }
 
 /// What the statement of a request gave.
+#[derive(Default)]
 struct Found {
     total: Option<i64>,
     /// The rows the planner thinks the request finds, when it asks for that.
@@ -452,6 +692,13 @@ fn found_of(rows: &Rows) -> Found {
     }
 }
 
+/// The plan `EXPLAIN` gave : its lines.
+fn plan_in(rows: &Rows) -> Found {
+    let lines = rows.rows.iter().filter_map(|row| row.first().cloned().flatten());
+    let body = lines.fold(String::new(), |text, line| text + &line + "\n");
+    Found { body, ..Found::default() }
+}
+
 /// The transaction of a write which is left open.
 struct Open<'a> {
     transaction: Transaction,
@@ -477,6 +724,31 @@ impl Open<'_> {
     async fn rollback(self) {
         self.transaction.rollback().await;
     }
+
+    /// Ends the transaction as somebody asked for it who wants to see what it would do : what is checked at its end only
+    /// (a deferred constraint) is checked before it is undone, as PostgREST does it.
+    async fn undo(mut self) -> Result<(), Failed> {
+        self.transaction.run(&[("SET CONSTRAINTS ALL IMMEDIATE", &[])], false).await?;
+        self.transaction.rollback().await;
+        Ok(())
+    }
+}
+
+/// Whether what a request did is undone at its end : it says so, or the database does and the request does not say
+/// otherwise.
+fn is_undone(cache: &SchemaCache, prefer: &am_supabase::rest::Prefer) -> bool {
+    prefer.rollback || (!prefer.commit && cache.said_ends().is_some_and(|ends| ends.rolls_back))
+}
+
+/// The error of the end of a transaction.
+fn end_error(failed: Failed, caller: &Caller) -> ApiError {
+    match failed {
+        Failed::Statement(_, error) => {
+            DatabaseError { code: error.code, message: error.message, detail: error.detail, hint: error.hint }
+                .to_api(caller.authenticated())
+        }
+        Failed::Other(thrown) => connection_error(&thrown),
+    }
 }
 
 /// What the statement of a request is let do.
@@ -492,11 +764,14 @@ enum Access {
 /// Runs the statement of a request after its settings (and the function the project runs before every request) : a read in
 /// one round trip, committed ; a write left open, for the caller to commit or roll back. The statements are kept prepared
 /// unless the project says not to.
+#[expect(clippy::too_many_arguments, reason = "the parts of a request its statement runs with")]
 async fn run<'a>(
     context: &'a Context,
     settings: &build::Statement,
+    isolation: Isolation,
     allowed: &'a Allowed,
     statement: &'a build::Statement,
+    explain: Option<Explain>,
     access: Access,
     authenticated: bool,
 ) -> Result<(Found, Option<Open<'a>>), ApiError> {
@@ -511,16 +786,16 @@ async fn run<'a>(
     let pool = context.pool()?;
     // (A function of the project can leave a setting on its connection, which nobody else finds there.)
     knows_functions(&pool).await.map_err(|thrown| connection_error(&thrown))?;
-    let mut transaction = Transaction::open(pool, if read_only { READ_ONLY } else { READ_WRITE })
-        .await
-        .map_err(|thrown| connection_error(&thrown))?;
+    let mut transaction =
+        Transaction::open(pool, begin(isolation, read_only)).await.map_err(|thrown| connection_error(&thrown))?;
     transaction.prepare_statements(allowed.prepared);
     let mut statements: Vec<(&str, &[Option<String>])> = vec![(settings.sql.as_str(), &settings.values)];
     statements.extend(allowed.pre_request.as_deref().map(|sql| (sql, &[] as &[Option<String>])));
-    if let Some(plan) = &statement.count_plan {
+    if let Some(plan) = statement.count_plan.as_ref().filter(|_| explain.is_none()) {
         statements.push((plan.sql.as_str(), &plan.values));
     }
-    statements.push((statement.sql.as_str(), &statement.values));
+    let explained = explain.map(|explain| explain.sql() + &statement.sql);
+    statements.push((explained.as_deref().unwrap_or(&statement.sql), &statement.values));
     if let Some(watch) = &mut watch {
         watch.around(&mut statements);
     }
@@ -529,11 +804,10 @@ async fn run<'a>(
             if let Some(watch) = &mut watch {
                 watch.count(&mut rows);
             }
-            let mut found = rows
-                .last()
-                .map(found_of)
-                .ok_or_else(|| ApiError::new(500, "PGRST000", "The statement gave no answer"))?;
-            if statement.count_plan.is_some() {
+            let read = if explain.is_some() { plan_in } else { found_of };
+            let mut found =
+                rows.last().map(read).ok_or_else(|| ApiError::new(500, "PGRST000", "The statement gave no answer"))?;
+            if statement.count_plan.is_some() && explain.is_none() {
                 let plan = rows.len().checked_sub(2).and_then(|at| rows[at].rows.first()?.first()?.as_deref());
                 found.planned = plan.and_then(build::planned_rows);
             }
@@ -546,12 +820,17 @@ async fn run<'a>(
             Err(DatabaseError { code: error.code, message: error.message, detail: error.detail, hint: error.hint }
                 .to_api(authenticated))
         }
-        Err(Failed::Other(thrown)) => Err(connection_error(&thrown)),
+        Err(Failed::Other(thrown)) => Err(lost_error(&thrown)),
     }
 }
 
-/// `PGRST000` : the database was not reached, or the connection failed, as PostgREST 16.7 says it. The details are what
-/// the engine's connection said (PostgREST gives libpq's words).
+/// `PGRST001` : the connection was lost while a statement ran, as PostgREST says it.
+fn lost_error(thrown: &crate::error::Thrown) -> ApiError {
+    ApiError::new(503, "PGRST001", "Database client error. Retrying the connection.").details(super::said(thrown))
+}
+
+/// `PGRST000` : the database was not reached, as PostgREST says it. The details are what the engine's connection said (PostgREST
+/// gives libpq's words).
 fn connection_error(thrown: &crate::error::Thrown) -> ApiError {
     ApiError::new(503, "PGRST000", "Database connection error.").details(super::said(thrown))
 }
@@ -564,6 +843,11 @@ fn content_range(offset: u64, page: i64, total: Option<i64>) -> String {
     }
     let page = u64::try_from(page).unwrap_or(0);
     format!("{offset}-{}/{total}", offset + page - 1)
+}
+
+/// The `Range` header of a `GET`. (PostgREST looks at the one of no other method.)
+fn range_of(asked: &Asked) -> Option<&str> {
+    asked.header("range").filter(|_| asked.method == "GET")
 }
 
 /// The status of a read : 206 for a part of the rows when their total is known, 416 for a range past them.
@@ -580,39 +864,46 @@ fn read_status(offset: u64, page: i64, total: Option<i64>) -> u16 {
     }
 }
 
-/// `Range: 0-9` of a read : the rows of the root, as `offset` and `limit` say them.
-fn take_range(asked: &Asked, query: &mut Query) {
-    if let Some(range) = asked.header("range").filter(|_| matches!(asked.method.as_str(), "GET" | "HEAD"))
-        && let Some((from, to)) = range.trim().split_once('-')
-    {
-        let from = from.trim().parse::<u64>().unwrap_or(0);
-        let level = query.level_mut(&[]);
-        level.offset = Some(level.offset.unwrap_or(0).max(from));
-        if let Ok(to) = to.trim().parse::<u64>() {
-            level.limit = Some(level.limit.unwrap_or(u64::MAX).min(to.saturating_sub(from) + 1));
-        }
-    }
+/// Ends the transaction of a plan : a statement which `EXPLAIN` ran (`analyze`) wrote what it writes.
+/// `undone` : what it did is taken back. `wrote` : as in [`Open::commit`].
+async fn settled(open: Open<'_>, undone: bool, wrote: bool, caller: &Caller) -> Result<(), ApiError> {
+    let ended = if undone { open.undo().await } else { open.commit(wrote).await };
+    ended.map_err(|failed| end_error(failed, caller))
 }
 
 /// The body of a read : its rows, or `PGRST103` for a range past them (`416`, which PostgREST answers with the headers of
 /// rows, its media type too), nothing for `HEAD`.
-fn read_body(asked: &Asked, status: u16, offset: u64, found: &Found) -> Bytes {
+fn read_body(asked: &Asked, status: u16, offset: u64, found: &Found, bytes: bool) -> Bytes {
     if asked.method == "HEAD" {
         Bytes::new()
     } else if status == 416 {
         Bytes::from(ApiError::range_not_satisfiable(offset, found.total.unwrap_or(0)).body().to_string())
     } else {
-        Bytes::from(found.body.clone())
+        body_as(found, bytes)
     }
+}
+
+/// The body a statement gave. `bytes` : it is the text PostgreSQL writes bytes as (`\\x6869`).
+fn body_as(found: &Found, bytes: bool) -> Bytes {
+    let hex = found.body.strip_prefix("\\x").filter(|_| bytes);
+    hex.and_then(|hex| hex::decode(hex).ok()).map_or_else(|| Bytes::from(found.body.clone()), Bytes::from)
+}
+
+/// Whether the answers of a type are bytes.
+fn writes_bytes(cache: &SchemaCache, media: Media) -> bool {
+    matches!(media, Media::Custom(at) if cache.handler(at).is_some_and(|handler| handler.bytes))
 }
 
 /// `Location` of the one row an insert wrote with `return=headers-only` : its primary key. None for several rows, or
 /// none.
-fn located(name: &str, table: &am_supabase::rest::schema::Table, found: &Found) -> Option<String> {
+fn located(name: &str, found: &Found) -> Option<String> {
     let keys: Vec<Vec<Option<String>>> = serde_json::from_str(found.keys.as_deref()?).ok()?;
     let [key] = keys.as_slice() else { return None };
-    let pairs: Vec<(String, String)> =
-        table.primary_key.iter().cloned().zip(key.iter().map(|value| value.clone().unwrap_or_default())).collect();
+    let (pairs, _) = key.as_chunks::<2>();
+    let pairs: Vec<(String, String)> = pairs
+        .iter()
+        .map(|[name, value]| (name.clone().unwrap_or_default(), value.clone().unwrap_or_default()))
+        .collect();
     Some(location(name, &pairs))
 }
 
@@ -625,26 +916,38 @@ fn too_many(prefer: &am_supabase::rest::Prefer, page: i64) -> Option<ApiError> {
     })
 }
 
+/// The headers a function set with `response.headers` : a list of objects of one name and one text each.
+fn headers_said(text: &str) -> Option<Vec<(String, String)>> {
+    let list: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_str(text).ok()?;
+    let one = |object: serde_json::Map<String, serde_json::Value>| {
+        let is_one = object.len() == 1;
+        let (name, value) = object.into_iter().next().filter(|_| is_one)?;
+        Some((name.to_ascii_lowercase(), value.as_str()?.to_owned()))
+    };
+    list.into_iter().map(one).collect()
+}
+
 /// What a function set with `response.headers` and `response.status`, over the answer.
-fn with_function_settings(mut reply: Reply, found: &Found) -> Reply {
-    if let Some(headers) = &found.headers
-        && let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(headers)
-    {
-        for item in list {
-            if let serde_json::Value::Object(pairs) = item {
-                for (name, value) in pairs {
-                    if let Some(value) = value.as_str() {
-                        reply.headers.retain(|(found, _)| !found.eq_ignore_ascii_case(&name));
-                        reply.headers.push((name.to_ascii_lowercase(), value.to_owned()));
-                    }
-                }
-            }
-        }
+///
+/// # Errors
+///
+/// `PGRST112`, `PGRST111` for one which is none. (What the request did is done all the same.)
+fn with_function_settings(mut reply: Reply, found: &Found) -> Result<Reply, ApiError> {
+    if let Some(status) = &found.status {
+        // (Its digits, whatever follows them.)
+        let digits = status.find(|letter: char| !letter.is_ascii_digit()).unwrap_or(status.len());
+        let said = status[..digits].parse::<u16>().ok();
+        let wrong = || ApiError::new(500, "PGRST112", "response.status guc must be a valid status code");
+        reply.status = said.ok_or_else(wrong)?;
     }
-    if let Some(status) = found.status.as_deref().and_then(|status| status.parse::<u16>().ok()) {
-        reply.status = status;
+    if let Some(headers) = &found.headers {
+        const WRONG: &str =
+            "response.headers guc must be a JSON array composed of objects with a single key and a string value";
+        let said = headers_said(headers).ok_or_else(|| ApiError::new(500, "PGRST111", WRONG))?;
+        reply.headers.retain(|(name, _)| !said.iter().any(|(own, _)| name.eq_ignore_ascii_case(own)));
+        reply.headers.extend(said);
     }
-    reply
+    Ok(reply)
 }
 
 #[expect(clippy::too_many_arguments, reason = "the parts of a request a table answers it with")]
@@ -655,30 +958,37 @@ async fn table(
     cache: &SchemaCache,
     schema: &str,
     name: &str,
-    media: Media,
+    accepts: &[Accept],
     prefer: &am_supabase::rest::Prefer,
 ) -> Result<Reply, ApiError> {
+    let is_put = asked.method == "PUT";
+    let reading = Reading { range: range_of(asked), put: is_put, call: false };
+    let query: Query = parse::query_for(&asked.query, reading)?;
+    let writes = matches!(asked.method.as_str(), "POST" | "PATCH" | "PUT");
+    let payload = if writes { Some(rows_of(asked, query.columns.as_deref())?) } else { None };
+    strictly(prefer)?;
+    passed(Part::Parse);
     let table = cache.table_or_error(schema, name)?;
-    let pairs = parse::pairs(&asked.query);
-    let mut query: Query = parse::query_of(&pairs)?;
-    take_range(asked, &mut query);
-    let claims = caller.claims_text();
-    let headers_json = asked.headers_json();
-    let path = search_path(context, schema);
-    let limits = cache.settings_of(&caller.role);
-    let zone = prefer.timezone.as_deref();
-    let settings = build::settings(&session(asked, caller, &claims, &headers_json, &path, &limits, zone));
+    let settings = settings_of(context, asked, caller, cache, schema, prefer.timezone.as_deref(), &[]);
+    let isolation = cache.isolation_of(&caller.role, None);
     let allowed = Allowed::of(context, cache);
+    let (media, explain) = negotiated(cache, &allowed, accepts, (schema, name), &query)?;
     match asked.method.as_str() {
         "GET" | "HEAD" => {
             let shape =
                 Shape { media, count: prefer.count, max_rows: allowed.max_rows, aggregates: allowed.aggregates };
             let statement = build::read(cache, schema, table, &query, shape)?;
+            passed(Part::Plan);
+            let authenticated = caller.authenticated();
             let (mut found, _) =
-                run(context, &settings, &allowed, &statement, Access::Read, caller.authenticated()).await?;
+                run(context, &settings, isolation, &allowed, &statement, explain, Access::Read, authenticated).await?;
+            passed(Part::Transaction);
+            if let Some(explain) = explain {
+                return Ok(plan_of(cache, media, explain, found, asked));
+            }
             found.total = build::total(prefer.count, allowed.max_rows, found.total, found.planned);
-            let offset = query.level(&[]).and_then(|level| level.offset).unwrap_or(0);
-            if media == Media::Object && found.page != 1 {
+            let offset = u64::try_from(query.range.offset).unwrap_or(0);
+            if media.is_object() && found.page != 1 {
                 return Err(ApiError::singular(found.page));
             }
             let status = read_status(offset, found.page, found.total);
@@ -686,11 +996,11 @@ async fn table(
                 ("content-range".to_owned(), content_range(offset, found.page, found.total)),
                 ("content-location".to_owned(), content_location(name, &asked.query)),
             ];
-            headers.extend(content_headers(media, schema, context, asked));
+            headers.extend(content_headers(media.content_type(cache), schema, context, asked));
             headers.extend(applied_header(prefer, Act::Read));
             headers.extend(renamed_warning(&statement.renamed).map(|warning| ("warning".to_owned(), warning)));
-            let body = read_body(asked, status, offset, &found);
-            Ok(with_function_settings(Reply { status, headers, body }, &found))
+            let body = read_body(asked, status, offset, &found, writes_bytes(cache, media));
+            with_function_settings(Reply { status, headers, body }, &found)
         }
         "POST" | "PATCH" | "PUT" | "DELETE" => {
             let kind = match asked.method.as_str() {
@@ -699,64 +1009,32 @@ async fn table(
                 "PUT" => Write::Put,
                 _ => Write::Delete,
             };
-            let body_text = String::from_utf8_lossy(&asked.body).into_owned();
-            let body = if kind == Write::Delete {
-                None
-            } else {
-                let trimmed = body_text.trim();
-                if trimmed.is_empty() {
-                    if kind == Write::Update {
-                        Some(serde_json::Value::Object(serde_json::Map::new()))
-                    } else {
-                        return Err(ApiError::invalid_body("Empty or invalid json"));
-                    }
-                } else {
-                    Some(
-                        serde_json::from_str::<serde_json::Value>(trimmed)
-                            .map_err(|_| ApiError::invalid_body("Empty or invalid json"))?,
-                    )
-                }
-            };
-            let body_text = if body_text.trim().is_empty() { "{}".to_owned() } else { body_text };
-            let asked_write = WriteAsked {
-                kind,
-                body: body.as_ref(),
-                body_text: &body_text,
-                prefer,
-                media,
-                aggregates: allowed.aggregates,
-            };
+            let payload = payload.as_ref();
+            let asked_write = WriteAsked { kind, payload, prefer, media, aggregates: allowed.aggregates };
             let statement = build::write(cache, schema, table, &query, &asked_write)?;
+            passed(Part::Plan);
+            let authenticated = caller.authenticated();
             let (found, transaction) =
-                run(context, &settings, &allowed, &statement, Access::Write, caller.authenticated()).await?;
+                run(context, &settings, isolation, &allowed, &statement, explain, Access::Write, authenticated).await?;
             let Some(transaction) = transaction else {
                 return Err(ApiError::new(500, "PGRST000", "The write was not left open"));
             };
-            if media == Media::Object && found.page != 1 {
-                transaction.rollback().await;
-                return Err(ApiError::singular(found.page));
+            if let Some(explain) = explain {
+                settled(transaction, is_undone(cache, prefer), true, caller).await?;
+                return Ok(plan_of(cache, media, explain, found, asked));
             }
-            if let Some(refused) = too_many(prefer, found.page) {
+            // (A `PUT` whose body is not the row of its URL wrote nothing.)
+            let another = (is_put && found.page != 1).then(ApiError::put_other_key);
+            let several = (media.is_object() && found.page != 1).then(|| ApiError::singular(found.page));
+            if let Some(refused) = another.or(several).or_else(|| too_many(prefer, found.page)) {
                 transaction.rollback().await;
                 return Err(refused);
             }
             // (The rows of the answer can be fewer than the ones which were written : `other!inner(…)`.)
             let wrote = found.page > 0 || prefer.return_ == Some(Return::Representation);
-            if prefer.rollback {
-                transaction.rollback().await;
-            } else if let Err(failed) = transaction.commit(wrote).await {
-                return Err(match failed {
-                    Failed::Statement(_, error) => DatabaseError {
-                        code: error.code,
-                        message: error.message,
-                        detail: error.detail,
-                        hint: error.hint,
-                    }
-                    .to_api(caller.authenticated()),
-                    Failed::Other(thrown) => connection_error(&thrown),
-                });
-            }
-            let represented = matches!(prefer.return_, Some(Return::Representation)) || media == Media::Object;
+            settled(transaction, is_undone(cache, prefer), wrote, caller).await?;
+            passed(Part::Transaction);
+            let represented = matches!(prefer.return_, Some(Return::Representation));
             let status = match kind {
                 Write::Insert if found.inserted == Some(0) && found.page > 0 => 200,
                 Write::Insert => 201,
@@ -768,7 +1046,7 @@ async fn table(
             // As PostgREST 16.7 orders them : the place of the row, the range, the preferences, the type of the body.
             let mut headers = Vec::new();
             if kind == Write::Insert
-                && let Some(place) = located(name, table, &found)
+                && let Some(place) = located(name, &found)
             {
                 headers.push(("location".to_owned(), place));
             }
@@ -779,7 +1057,11 @@ async fn table(
                 Write::Update => Some(content_range(0, found.page, found.total)),
                 Write::Put => None,
             };
-            let typed = if represented { content_headers(media, schema, context, asked) } else { Vec::new() };
+            let typed = if represented {
+                content_headers(media.content_type(cache), schema, context, asked)
+            } else {
+                Vec::new()
+            };
             let act = match kind {
                 Write::Insert => Act::Insert,
                 Write::Update => Act::Update,
@@ -791,11 +1073,15 @@ async fn table(
                 headers.extend(applied_header(prefer, act));
             } else {
                 headers.extend(range.map(|range| ("content-range".to_owned(), range)));
-                headers.extend(applied_header(prefer, act));
+                // (Without a key there are no duplicates to resolve.)
+                let resolved = !table.primary_key.is_empty() || query.on_conflict.is_some();
+                let told =
+                    am_supabase::rest::Prefer { resolution: prefer.resolution.filter(|_| resolved), ..prefer.clone() };
+                headers.extend(applied_header(&told, act));
                 headers.extend(typed);
             }
-            let body = if represented { Bytes::from(found.body.clone()) } else { Bytes::new() };
-            Ok(with_function_settings(Reply { status, headers, body }, &found))
+            let body = if represented { body_as(&found, writes_bytes(cache, media)) } else { Bytes::new() };
+            with_function_settings(Reply { status, headers, body }, &found)
         }
         other => Err(ApiError::new(405, "PGRST117", format!("Unsupported HTTP method: {other}"))),
     }
@@ -809,67 +1095,78 @@ async fn function(
     cache: &SchemaCache,
     schema: &str,
     name: &str,
-    media: Media,
+    accepts: &[Accept],
     prefer: &am_supabase::rest::Prefer,
 ) -> Result<Reply, ApiError> {
-    let pairs = parse::pairs(&asked.query);
-    let (read_only, arguments_text, given, mut query) = match asked.method.as_str() {
+    let (sent, payload, query) = match asked.method.as_str() {
+        // The values which are no filters are the arguments : which function takes them all is looked for then.
         "GET" | "HEAD" => {
-            // The parameters which are no filter are the arguments ; which ones the function takes decides it. A value
-            // which is no filter is an argument whatever its name, as PostgREST reads it (`PGRST202` when no function
-            // takes it).
-            let known: Vec<&str> = cache
-                .functions_named(schema, name)
-                .flat_map(|function| function.arguments.iter().map(|argument| argument.name.as_str()))
-                .collect();
-            let candidates = parse::arguments_by_get(&pairs, &known);
-            let query = parse::query_for_function(&pairs, &candidates)?;
-            let mut given: Vec<String> = Vec::new();
-            for (argument, _) in &query.arguments {
-                if !given.contains(argument) {
-                    given.push(argument.clone());
-                }
-            }
-            (true, "{}".to_owned(), given, query)
+            let reading = Reading { range: range_of(asked), put: false, call: true };
+            let query = parse::query_for(&asked.query, reading)?;
+            (None, Payload { text: String::new(), names: names_of(&query.arguments) }, query)
         }
         "POST" => {
-            let text = String::from_utf8_lossy(&asked.body).into_owned();
-            let text = if text.trim().is_empty() { "{}".to_owned() } else { text };
-            let body: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|error| ApiError::invalid_body("Empty or invalid json").details(error.to_string()))?;
-            let given: Vec<String> = match &body {
-                serde_json::Value::Object(object) => object.keys().cloned().collect(),
-                _ => Vec::new(),
-            };
-            (false, text, given, parse::query_of(&pairs)?)
+            let mut query = parse::query(&asked.query)?;
+            let (kind, payload) = arguments_of(asked, &mut query)?;
+            // (A text which is JSON, and which no function of a text takes, is one which does not say that it is JSON.)
+            let is_taken = || build::function(cache, schema, name, &payload.names, &kind).is_ok();
+            match kind {
+                Kind::Text if payload.text.trim_start().starts_with('{') && !is_taken() => {
+                    match Payload::of_json(payload.text.clone(), query.columns.as_deref(), true) {
+                        Ok(read) => (Some(Kind::Json), read, query),
+                        Err(_) => (Some(kind), payload, query),
+                    }
+                }
+                kind => (Some(kind), payload, query),
+            }
         }
         other => return Err(ApiError::new(405, "PGRST101", format!("Cannot use the {other} method on RPC"))),
     };
-    take_range(asked, &mut query);
-    let found_function = if read_only {
-        build::function_by_get(cache, schema, name, &given)?
-    } else {
-        build::function(cache, schema, name, &given)?
+    strictly(prefer)?;
+    passed(Part::Parse);
+    let given = &payload.names;
+    let found_function = match &sent {
+        None => build::function_by_get(cache, schema, name, given)?,
+        Some(kind) => build::function(cache, schema, name, given, kind)?,
     };
     let allowed = Allowed::of(context, cache);
+    // (The rows of a table a function gives are the ones of the table, in the schema of the function.)
+    let of = match &found_function.returns {
+        Returns::Rows { relation, .. } => relation.1.as_str(),
+        _ => name,
+    };
+    let (media, explain) = negotiated(cache, &allowed, accepts, (schema, of), &query)?;
+    if prefer.most_affected().is_some() && !found_function.returns.is_set() {
+        const WHY: &str =
+            "Function must return SETOF or TABLE when max-affected preference is used with handling=strict";
+        return Err(ApiError::new(400, "PGRST128", WHY));
+    }
     let shape = Shape { media, count: prefer.count, max_rows: allowed.max_rows, aggregates: allowed.aggregates };
-    let statement = build::call(cache, schema, found_function, &arguments_text, &given, &query, shape)?;
-    let claims = caller.claims_text();
-    let headers_json = asked.headers_json();
-    let path = search_path(context, schema);
-    let limits = cache.settings_of(&caller.role);
+    let text = sent.as_ref().map(|_| payload.text.as_str());
+    let statement = build::call(cache, schema, found_function, text, given, &query, shape)?;
+    let of_function = cache.settings_of_call(found_function);
     let zone = prefer.timezone.as_deref();
-    let settings = build::settings(&session(asked, caller, &claims, &headers_json, &path, &limits, zone));
-    let access = if read_only {
+    let settings = settings_of(context, asked, caller, cache, schema, zone, &of_function);
+    let isolation = cache.isolation_of(&caller.role, Some(found_function));
+    let access = if sent.is_none() {
         Access::Read
-    } else if kept_answers::can_write(schema, name, &arguments_text) {
+    } else if kept_answers::can_write(schema, name, &payload.text) {
         Access::Write
     } else {
         Access::WritesNothing
     };
-    let (found, transaction) = run(context, &settings, &allowed, &statement, access, caller.authenticated()).await?;
+    let authenticated = caller.authenticated();
+    passed(Part::Plan);
+    let (found, transaction) =
+        run(context, &settings, isolation, &allowed, &statement, explain, access, authenticated).await?;
+    if let Some(explain) = explain {
+        if let Some(transaction) = transaction {
+            settled(transaction, is_undone(cache, prefer), true, caller).await?;
+        }
+        return Ok(plan_of(cache, media, explain, found, asked));
+    }
     let returns_set = found_function.returns.is_set();
-    if media == Media::Object && returns_set && found.page != 1 {
+    if media.is_object() && returns_set && found.page != 1 {
         if let Some(transaction) = transaction {
             transaction.rollback().await;
         }
@@ -882,31 +1179,20 @@ async fn function(
         return Err(refused);
     }
     if let Some(transaction) = transaction {
-        if prefer.rollback {
-            transaction.rollback().await;
-        } else if let Err(failed) = transaction.commit(true).await {
-            return Err(match failed {
-                Failed::Statement(_, error) => {
-                    DatabaseError { code: error.code, message: error.message, detail: error.detail, hint: error.hint }
-                        .to_api(caller.authenticated())
-                }
-                Failed::Other(thrown) => connection_error(&thrown),
-            });
-        }
+        settled(transaction, is_undone(cache, prefer), true, caller).await?;
     }
-    let offset = query.level(&[]).and_then(|level| level.offset).unwrap_or(0);
-    let media_of_answer =
-        if !returns_set && found_function.returns.is_rows() && media == Media::Json { Media::Json } else { media };
+    passed(Part::Transaction);
+    let offset = u64::try_from(query.range.offset).unwrap_or(0);
     // As PostgREST 16.7 orders them : the range, the preferences, the type of the body (none for a void function).
     let mut headers = vec![("content-range".to_owned(), content_range(offset, found.page, found.total))];
     headers.extend(applied_header(prefer, Act::Call));
     if matches!(found_function.returns, Returns::Void) {
-        return Ok(with_function_settings(Reply { status: 204, headers, body: Bytes::new() }, &found));
+        return with_function_settings(Reply { status: 204, headers, body: Bytes::new() }, &found);
     }
-    headers.extend(content_headers(media_of_answer, schema, context, asked));
+    headers.extend(content_headers(media.content_type(cache), schema, context, asked));
     let status = if returns_set { read_status(offset, found.page, found.total) } else { 200 };
-    let body = read_body(asked, status, offset, &found);
-    Ok(with_function_settings(Reply { status, headers, body }, &found))
+    let body = read_body(asked, status, offset, &found, writes_bytes(cache, media));
+    with_function_settings(Reply { status, headers, body }, &found)
 }
 
 #[cfg(test)]

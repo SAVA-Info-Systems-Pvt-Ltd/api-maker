@@ -155,6 +155,24 @@ class ReleaseTests(unittest.TestCase):
     def package(self, platform: str) -> str:
         return (self.out / "npm" / f"{PACKAGE}-{platform}-4.7.0.tgz").read_text()
 
+    def test_sources_the_comparison_with_supabase_did_not_pass_for_are_not_released(self):
+        # (Its projects say yes to the number ; nothing after the question is reached.)
+        projects = 'import os, sys\nopen(os.environ["AM_TEST_SEEN"] + "/projects", "a").write(" ".join(sys.argv[1:]) + "\\n")\nsys.exit(sys.argv[1] != "check")\n'
+        (self.tree / "scripts" / "release" / "projects.py").write_text(projects)
+        (self.tree / "scripts" / "test-all").mkdir(parents=True)
+        executable(self.tree / "scripts" / "test-all" / "supabase-passed.sh", '#!/bin/sh\necho "$1" >> "$AM_TEST_SEEN/compared"\nexit 1\n')
+        command = [argument for argument in self.command("--version=4.9.0") if argument != "--no-git"]
+        release = lambda *more: subprocess.run([*command, *more], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                               env=self.environment())
+        done = release()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("run the comparison with Supabase above", done.stderr)
+        self.assertEqual((self.seen / "projects").read_text(), "check 4.9.0\n", "nothing bumped or committed")
+        (self.seen / "compared").unlink()
+        done = release("--no-supabase-check")
+        self.assertIn("the release number is not written into every file", done.stderr)
+        self.assertFalse((self.seen / "compared").exists())
+
     ALL = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-x64"]
 
     def test_a_release_is_in_its_publish_folder_and_leaves_nothing_to_resume(self):

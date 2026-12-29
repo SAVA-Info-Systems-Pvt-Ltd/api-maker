@@ -1,0 +1,212 @@
+{
+ "realtime": {
+  "join with a token without a role": "A token which names no role is nobody's here (anon) : it may do nothing more than without a token.",
+  "join with a token without an end": "A token without `exp` is taken : the service that signs it decides how long it is good."
+ },
+ "client auth-js": {
+  "GoTrueClient signInWithOtp signInWithOtp() pkce flow fails with invalid sms provider": "Without a provider of SMS, Supabase's local stack refuses to sign in by phone. API Maker shows the code in its mail catcher instead."
+ },
+ "data_api": {
+  "query select=id,books(id)&books.limit=-1": "PostgREST breaks here (500, a fault of its own) ; the engine answers no rows, or what the database says of the number.",
+  "query select=id,books(id)&books.limit=0&books.offset=1&order=id": "Allowed : PostgREST breaks here (500, a fault of its own) ; the engine answers no rows, or what the database says of the number.",
+  "query select=id,books(id)&books.limit=x&books.offset=1&order=id": "Allowed : PostgREST breaks here (500, a fault of its own) ; the engine answers no rows, or what the database says of the number.",
+  "call many_books?min_pages=0&select=id&order=title": "Allowed : PostgREST forgets the column of the order when it is not selected, and the database refuses it ; the engine orders by it.",
+  "call table_of?n=3&select=i&order=sq.desc": "Allowed : PostgREST forgets the column of the order when it is not selected, and the database refuses it ; the engine orders by it.",
+  "query select=id,...books(book:id)&books.order=id.desc&books.limit=1&id=eq.1": "PostgREST takes the limit of a spread list before its order, so of any rows ; the engine takes the first ones of the order.",
+  "no such relation : /no_key?select=n,authors(id)": "Two names are as like the one which is not there : PostgREST names the one its own table of hashes gives first, the engine the first of the alphabet."
+ },
+ "data_api_settings": {
+  "jwt_secret=another-secret-of-at-least-32-characters-of-text : *": "Allowed : the keys of the project check its tokens, wherever they are used ; a secret for the Data API alone (pgrst.jwt_secret) is not followed."
+ },
+ "auth_providers": {
+  "twitter gives no token": "Auth sends the browser to an address which is not there (« / ») when Twitter gives no token to sign in with ; the engine says what went wrong.",
+  "carl accepts with another address : to its page": "The token of an invitation signs in who has it : it is not told to the provider.",
+  "carl accepts : to its page": "The token of an invitation signs in who has it : it is not told to the provider."
+ },
+ "auth_sso": {
+  "the metadata of the service": "The engine takes no artifact (a second way to hand over a response, by a call between the servers), so its metadata names none.",
+  "the metadata as a file": "The engine takes no artifact (a second way to hand over a response, by a call between the servers), so its metadata names none.",
+  "the metadata of its own scope": "The engine takes no artifact (a second way to hand over a response, by a call between the servers), so its metadata names none.",
+  "add text which is no metadata": "Auth breaks here (500) ; the engine says what is wrong with the metadata.",
+  "add XML which is no metadata": "Auth breaks here (500) ; the engine says what is wrong with the metadata.",
+  "change its format": "Auth forgets a format of names which is changed alone ; the engine keeps it.",
+  "go to one": "Supabase signs its requests with SHA-1. The engine signs with SHA-256 ; `[auth.saml] request_signature = \"rsa-sha1\"` is for a provider which is set to the other one.",
+  "go by a domain": "Supabase signs its requests with SHA-1. The engine signs with SHA-256 ; `[auth.saml] request_signature = \"rsa-sha1\"` is for a provider which is set to the other one.",
+  "go to one with a scope": "Supabase signs its requests with SHA-1. The engine signs with SHA-256 ; `[auth.saml] request_signature = \"rsa-sha1\"` is for a provider which is set to the other one.",
+  "go to a page which is not allowed": "Supabase signs its requests with SHA-1. The engine signs with SHA-256 ; `[auth.saml] request_signature = \"rsa-sha1\"` is for a provider which is set to the other one.",
+  "go by a domain in capital letters": "A domain is found whatever the size of its letters : somebody types it with their address.",
+  "encrypted, the other way": "An assertion encrypted with AES in GCM is read too.",
+  "encrypted, the other way : who is kept": "An assertion encrypted with AES in GCM is read too."
+ },
+ "auth": {
+  "dora without an address, a factor": "Allowed : Auth breaks here (500, « Error generating QR Code ») ; the engine names the account by its phone.",
+  "change by the server, address of another": "Auth breaks here (500) ; the engine says that the address is taken.",
+  "users, none on a page": "Allowed : Auth breaks here (500) ; the engine answers a page with nobody on it."
+ },
+ "auth_mails": {
+  "the mail of a code": "A subject is plain text here : Supabase writes its signs as entities of HTML (O&#39;Brien), which a mail program shows as they are.",
+  "the mail of an invitation": "A subject is plain text here : Supabase writes its signs as entities of HTML (O&#39;Brien), which a mail program shows as they are.",
+  "a code whose mail can not be written": "Allowed : the mail goes out with the words of Supabase's own template : a person can sign in while the template is mended.",
+  "the mail which can not be written*": "The same."
+ },
+ "auth_hooks": {
+  "claims without a user": "Allowed : a token is made with the claims the hook gave, as API Maker always did, and the log names what Supabase refuses it for."
+ },
+ "storage": {
+  "bucket, type ANALYTICS": "There are no buckets of analytics.",
+  "vectors": "There are no buckets of vectors.",
+  "upload, name with unicode": "Allowed : a name Supabase refuses : files keep the names people gave them.",
+  "upload, name with percent": "Allowed : a name Supabase refuses : files keep the names people gave them.",
+  "upload, name with hash": "Allowed : a name Supabase refuses : files keep the names people gave them.",
+  "upload, name with brackets": "Allowed : a name Supabase refuses : files keep the names people gave them.",
+  "upload, name with back slash": "Allowed : a name Supabase refuses : files keep the names people gave them.",
+  "upload, name with tilde": "Allowed : a name Supabase refuses : files keep the names people gave them.",
+  "upload, name with long": "Allowed : a name of more than 255 bytes is kept, as on supabase.com, whose files are in a bucket of S3 : a local Supabase has a folder.",
+  "upload, name with very long": "Allowed : a name of more than 255 bytes is kept, as on supabase.com, whose files are in a bucket of S3 : a local Supabase has a folder."
+ },
+ "storage_resumable": {
+  "options": "The largest file of the project (`[storage] file_size_limit`), as supabase.com says it : a local Supabase says the one of its whole server.",
+  "options of one": "The largest file of the project (`[storage] file_size_limit`), as supabase.com says it : a local Supabase says the one of its whole server.",
+  "options of one by a link": "The largest file of the project (`[storage] file_size_limit`), as supabase.com says it : a local Supabase says the one of its whole server."
+ },
+ "s3": {
+  "an odd name": "Allowed : file names with letters outside of ASCII are kept : they always were here.",
+  "a body which changed": "A body which is not the one its SHA-256 is of is refused, as Amazon S3 does : Supabase does not look.",
+  "the region eu-west-1": "Allowed : any region is taken : an app keeps the one of its project at supabase.com. A local Supabase knows `local`, `us-east-1` and `auto` alone.",
+  "remove one, of no type": "Allowed : the list of files to delete is read without a `Content-Type` too, as boto3 sends it.",
+  "a form which is cut": "Storage breaks here (500) ; the engine says that the form has no end."
+ },
+ "functions": {
+  "no name": "Every answer of API Maker may be read by a page of any origin, this one too.",
+  "answers headers-odd": "A function says itself which origins may read its answers, as at supabase.com : the gateway of a local Supabase writes `*` over it.",
+  "answers rejects": "Allowed : a promise nobody waits for which fails does not end the function : it is in the log, and the other requests go on.",
+  "its headers, more": "A proxy on the same machine is believed when it says where a visitor is : the gateway of a local Supabase takes it for the visitor.",
+  "its environment": "More names than a local Supabase has : `SB_REGION` and `DENO_DEPLOYMENT_ID` as at supabase.com, `SB_JWT_ISSUER`, and one key by its own name (`SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`).",
+  "its region and its name": "As at supabase.com. A local Supabase does not say them.",
+  "guarded : small letters": "Allowed : `bearer` is a scheme in any letters.",
+  "finds a file of the machine": "It may not be read either way : the name of the error is the one of Deno.",
+  "finds a program": "No program runs either way : the name of the error is the one of Deno.",
+  "finds a name of the environment": "A function may set a name of its own environment, for itself.",
+  "finds the web": "More of Deno is there (`Worker`, `BroadcastChannel`, `EventSource`…).",
+  "broken-words": "The words of supabase.com. Its CLI says « Worker failed to boot ».",
+  "a name in capitals": "What follows « Function not found » in the words of a local Supabase tells what to do with its command line.",
+  "none of that name": "What follows « Function not found » in the words of a local Supabase tells what to do with its command line.",
+  "no name, a slash": "What follows « Function not found » in the words of a local Supabase tells what to do with its command line.",
+  "what they share": "What follows « Function not found » in the words of a local Supabase tells what to do with its command line.",
+  "one which is switched off": "What follows « Function not found » in the words of a local Supabase tells what to do with its command line."
+ },
+ "gateway": {
+  "GET /rest/v1": "Allowed : the Data API is found without the slash at its end too.",
+  "GET /rest/v1, with a key": "Allowed : the Data API is found without the slash at its end too.",
+  "GET /rest": "An address of no service of Supabase is one of API Maker, which answers there itself.",
+  "GET /rest, with a key": "An address of no service of Supabase is one of API Maker, which answers there itself.",
+  "GET /rest/v2/shelves": "An address of no service of Supabase is one of API Maker, which answers there itself.",
+  "GET /rest/v2/shelves, with a key": "An address of no service of Supabase is one of API Maker, which answers there itself.",
+  "GET /REST/V1/shelves": "An address of no service of Supabase is one of API Maker, which answers there itself.",
+  "GET /REST/V1/shelves, with a key": "An address of no service of Supabase is one of API Maker, which answers there itself.",
+  "GET /rest/v1shelves": "An address of no service of Supabase is one of API Maker, which answers there itself.",
+  "GET /rest/v1shelves, with a key": "An address of no service of Supabase is one of API Maker, which answers there itself.",
+  "a slash which is escaped": "An address of no service of Supabase is one of API Maker, which answers there itself.",
+  "GET /.well-known/oauth-authorization-server": "API Maker's own sign-in for MCP answers there. The address Supabase documents, with `/auth/v1` after it, is there.",
+  "GET /.well-known/oauth-authorization-server, with a key": "API Maker's own sign-in for MCP answers there. The address Supabase documents, with `/auth/v1` after it, is there.",
+  "a slash after a table": "Allowed : a table is found with a slash at its end too.",
+  "a long address": "Allowed : an address may be longer : the gateway of a local Supabase takes 8 KB of one.",
+  "rest : a key of nobody": "A key which is none is refused, as at supabase.com. The gateway of a local Supabase looks at no key.",
+  "auth : a key of nobody": "A key which is none is refused, as at supabase.com. The gateway of a local Supabase looks at no key.",
+  "storage : a key of nobody": "A key which is none is refused, as at supabase.com. The gateway of a local Supabase looks at no key.",
+  "graphql : a key of nobody": "A key which is none is refused, as at supabase.com. The gateway of a local Supabase looks at no key.",
+  "storage : the key as a token": "Allowed : a key of the project in `Authorization` alone counts as the key.",
+  "storage : the secret key as a token": "Allowed : a key of the project in `Authorization` alone counts as the key.",
+  "storage : another scheme": "Allowed : what is no token there says nothing : the key in `apikey` counts.",
+  "storage : an empty token": "Allowed : what is no token there says nothing : the key in `apikey` counts.",
+  "storage, a token : a comma": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "storage, a token : another word": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "storage, a token : a password": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "storage, a token : the word alone": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "storage, a token : nothing": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "storage, a token : the key without its word": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "storage, a token : the key behind small letters": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "realtime, a token : a tab": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "realtime, a token : a comma": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "realtime, a token : no word": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "realtime, a token : another word": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "realtime, a token : a password": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "realtime, a token : the word alone": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "realtime, a token : nothing": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "realtime, a token : the key without its word": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "realtime, a token : the key behind small letters": "Allowed : the key in `apikey` counts where `Authorization` holds nothing a token can be read from, as in every release of API Maker.",
+  "rest, a token : the key behind small letters": "Allowed : `bearer` in small letters is read as `Bearer`, as in every release of API Maker.",
+  "functions, a token : the key behind small letters": "Allowed : `bearer` in small letters is read as `Bearer`, as in every release of API Maker.",
+  "graphql, a token : the key behind small letters": "`bearer` in small letters is read as `Bearer`, as in every release of API Maker.",
+  "functions, a token : small letters": "Allowed : `bearer` in small letters is read as `Bearer`, as in every release of API Maker.",
+  "auth, a token : two spaces": "A token behind several spaces is read, as in every release of API Maker.",
+  "auth, a token : the key behind small letters": "`bearer` in small letters is read as `Bearer`, as in every release of API Maker.",
+  "sign out, with a token of somebody who is gone": "Allowed : who signs out and is gone already is signed out, as in every release of API Maker.",
+  "GET /functions/v1/": "What follows « Function not found » in the words of a local Supabase tells what to do with its command line.",
+  "GET /functions/v1/, with a key": "What follows « Function not found » in the words of a local Supabase tells what to do with its command line.",
+  "OPTIONS of /functions/v1/nobody": "What follows « Function not found » in the words of a local Supabase tells what to do with its command line."
+ },
+ "cli": {
+  "the file of a migration with no statement": "An empty file is written again as an empty file, not as one `;`."
+ },
+ "storage_types": {
+  "no type, *": "Allowed : a request whose `Content-Type` is no type is answered as if it were one, and a file keeps what was said : every version of API Maker did so.",
+  "JSON of another type, *": "Allowed : JSON is read whatever type its request says : every version of API Maker did so."
+ },
+ "storage_forms": {
+  "a boundary in capitals": "Storage keeps the whole form as the file when its type has a capital letter ; here it is a form like any other.",
+  "metadata which are a list": "Allowed : the file is kept without them, as metadata which are a number are left out by Storage too.",
+  "metadata which are a text": "Allowed : the file is kept without them, as metadata which are a number are left out by Storage too."
+ },
+ "letters": {
+  "a function, latin letters": "Supabase's Edge Runtime empties a header which has a letter outside of ASCII, on its way in and out ; here a function gets and gives its letters.",
+  "a function, UTF-8": "Supabase's Edge Runtime empties a header which has a letter outside of ASCII, on its way in and out ; here a function gets and gives its letters.",
+  "a function, signs of money": "Supabase's Edge Runtime empties a header which has a letter outside of ASCII, on its way in and out ; here a function gets and gives its letters.",
+  "a function, a tab": "Supabase's Edge Runtime empties a header which has a letter outside of ASCII, on its way in and out ; here a function gets and gives its letters.",
+  "a function, odd bytes": "Supabase's Edge Runtime empties a header which has a letter outside of ASCII, on its way in and out ; here a function gets and gives its letters.",
+  "a function, none of them": "Supabase's Edge Runtime empties a header which has a letter outside of ASCII, on its way in and out ; here a function gets and gives its letters.",
+  "a function answers « Jürgen/x »": "Supabase's Edge Runtime empties a header which has a letter outside of ASCII, on its way in and out ; here a function gets and gives its letters.",
+  "the Data API, latin letters": "PostgREST breaks here (500) ; the engine reads such bytes letter by letter.",
+  "the Data API, odd bytes": "PostgREST breaks here (500) ; the engine reads such bytes letter by letter."
+ },
+ "storage_images": {
+  "p.webp for nobody, as it is": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "p.webp for nobody, width=32": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "p.webp for nobody, width=20&height=20": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "p.webp for nobody, width=32&format=origin": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "p.webp for a browser, width=32&format=origin": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "clear.webp for nobody, as it is": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "clear.webp for nobody, width=32": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "clear.webp for nobody, width=20&height=20": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "clear.webp for nobody, width=32&format=origin": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "clear.webp for a browser, width=32&format=origin": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "moving.webp for nobody, as it is": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "moving.webp for nobody, width=32": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "moving.webp for nobody, width=20&height=20": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "moving.webp for nobody, width=32&format=origin": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "moving.webp for a browser, width=32&format=origin": "imgproxy 4, which Supabase CLI 3.8 runs, gives a WebP to nobody who does not say that they take one ; the answers were recorded with imgproxy 3.8.",
+  "cut gravity=we&x_offset=0.5, width=16&height=48": "An offset below 1 is a part of the side, as Storage documents it and imgproxy 4 reads it ; the answers were recorded with imgproxy 3.8, which rounds it to 0.",
+  "asked with format=avif&width=32": "AVIF is not written here : a WebP is given for it.",
+  "running.svg, as it is, for a browser": "Links to scripts and what every event calls are taken out of an SVG, as imgproxy 4 does it ; the answers were recorded with imgproxy 3.8, which takes out scripts and `onload` alone.",
+  "running.svg, width=10, for a browser": "Links to scripts and what every event calls are taken out of an SVG, as imgproxy 4 does it ; the answers were recorded with imgproxy 3.8, which takes out scripts and `onload` alone.",
+  "running.svg, format=webp, for a browser": "An SVG is given as an SVG : nothing here draws one.",
+  "p.svg, format=webp, for a browser": "An SVG is given as an SVG : nothing here draws one.",
+  "p.heic, width=10": "Storage breaks at the file, which has a head and nothing else (500). The engine reads no such format, and says it.",
+  "p.tiff, width=10": "Storage breaks at the file, which has a head and nothing else (500). The engine reads no such format, and says it.",
+  "p.ico, width=10": "Storage breaks at the file, which has a head and nothing else (500). The engine reads no such format, and says it.",
+  "cut.png, as it is": "Storage breaks here (500) ; the engine says that the picture can not be read.",
+  "cut.png, width=10": "Storage breaks here (500) ; the engine says that the picture can not be read."
+ },
+ "data_api_relations": {
+  "actors name,actors(name)": "a table joined with itself through a third one (who follows whom) is found here, and asked which way when there are two. PostgREST knows no such join.",
+  "actors name,actors!follows(name)": "a table joined with itself through a third one (who follows whom) is found here, and asked which way when there are two. PostgREST knows no such join.",
+  "known_actors name,known_actors!follows(name)": "a table joined with itself through a third one (who follows whom) is found here, and asked which way when there are two. PostgREST knows no such join."
+ },
+ "database": {
+  "relations : realtime.messages_default": "The part of `realtime.messages` for the rows of a day which has none of its own yet.",
+  "columns : realtime.messages_default.*": "The part of `realtime.messages` for the rows of a day which has none of its own yet.",
+  "order : realtime.messages_default": "The part of `realtime.messages` for the rows of a day which has none of its own yet.",
+  "constraints : realtime.messages_default *": "The part of `realtime.messages` for the rows of a day which has none of its own yet.",
+  "indexes : realtime.messages_default*": "The part of `realtime.messages` for the rows of a day which has none of its own yet."
+ }
+}

@@ -1,6 +1,6 @@
 //! The mails of Auth kept by the catcher, and the page Mail and SMS : the newest first, one mail whole, some or all taken
 //! away.
-//! The live test needs a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`) : else it does nothing.
+//! The live test needs a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`).
 
 use bson::doc;
 use bytes::Bytes;
@@ -97,7 +97,7 @@ fn signup(email: &str) -> Asked {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_mails_of_auth_are_kept_by_the_catcher() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let (_folder, context) = project_with(&format!(
         "[project]\nname = \"mail\"\n\n[db]\nurl = \"{url}\"\n\n[auth]\nsite_url = \"http://localhost:3000\"\n\n\
          [auth.email]\nenable_confirmations = true\nmax_frequency = \"0s\"\n\n\

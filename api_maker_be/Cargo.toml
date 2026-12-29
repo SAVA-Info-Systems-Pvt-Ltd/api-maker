@@ -225,6 +225,9 @@ webpki-roots = "1"
 libc = "0.2"
 # The passwords of the users of a project's Auth (`/auth/v1`), hashed as GoTrue hashes them.
 bcrypt = { version = "0.19", default-features = false, features = ["std"] }
+memchr = "2"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+scrypt = { version = "0.12", default-features = false }
 # The certificate a project signs its SAML requests with, made from its key (`am-core` `supabase::auth::sso`).
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 # The certificate of a passkey's attestation (`am-core` `webauthn`), and of a SAML identity provider (`saml`).
@@ -354,6 +357,10 @@ h2 = { opt-level = 3 }
 # Tokens, answers which are compressed, the expressions of the accounts.
 ring = { opt-level = 3 }
 aes = { opt-level = 3 }
+argon2 = { opt-level = 3 }
+blake2 = { opt-level = 3 }
+scrypt = { opt-level = 3 }
+salsa20 = { opt-level = 3 }
 cbc = { opt-level = 3 }
 md-5 = { opt-level = 3 }
 sha1 = { opt-level = 3 }

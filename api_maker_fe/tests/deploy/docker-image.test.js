@@ -1,9 +1,9 @@
 /* eslint-disable */
 // Deploy API Maker (src/app/modules/utility/deploy-api-maker) on a server which runs in a container of an image (the
-// image of Docker Hub, savainfosystems/api-maker, which API Maker Launchpad runs too) : the version is the one of the
-// image, so the engine refuses an upload (`refusal_here` of self_update.rs of the server) and says so in the
-// settings of the backend (`selfUpdateRefusal`, `selfUpdateBy`, `dockerImage`). The page then shows how the version
-// changes instead of the two ways to deploy.
+// image of Docker Hub, savainfosystems/api-maker, which API Maker Launchpad and API Maker Cloud run too) : the version
+// is the one of the image, so the engine refuses an upload (`refusal_here` of self_update.rs of the server) and
+// says so in the settings of the backend (`selfUpdateRefusal`, `selfUpdateBy`, `dockerImage`). The page then shows how
+// the version changes instead of the two ways to deploy.
 //
 //   node --test tests/deploy/docker-image.test.js
 const test = require('node:test');
@@ -49,6 +49,7 @@ test('a server of a machine keeps both ways to deploy', () => {
     assert.equal(p.selfUpdateRefusal, '');
     assert.equal(p.dockerImage, '');
     assert.equal(p.updatedByLaunchpad, false);
+    assert.equal(p.updatedByCloud, false);
 });
 
 test('a container of the image of Docker Hub says how to pull the next one', () => {
@@ -56,6 +57,7 @@ test('a container of the image of Docker Hub says how to pull the next one', () 
     assert.ok(p.selfUpdateRefusal);
     assert.equal(p.dockerImage, 'savainfosystems/api-maker:4.6.0');
     assert.equal(p.updatedByLaunchpad, false);
+    assert.equal(p.updatedByCloud, false);
     assert.equal(p.dockerUpgradeCommand, 'docker compose pull && docker compose up -d');
     assert.match(p.dockerDocs, /^https:\/\/docs\.apimaker\.dev\/v4\/docs\/getting-started\/install-with-docker\.html/);
 });
@@ -63,6 +65,13 @@ test('a container of the image of Docker Hub says how to pull the next one', () 
 test('a container of API Maker Launchpad sends the person to Launchpad', () => {
     const p = page({ selfUpdateRefusal: 'This server runs in…', selfUpdateBy: 'launchpad', dockerImage: 'savainfosystems/api-maker:4.6.0' });
     assert.equal(p.updatedByLaunchpad, true);
+    assert.equal(p.updatedByCloud, false);
+});
+
+test('a container of API Maker Cloud sends nobody to Launchpad', () => {
+    const p = page({ selfUpdateRefusal: 'This server runs in…', selfUpdateBy: 'cloud', dockerImage: 'savainfosystems/api-maker:4.8.2' });
+    assert.equal(p.updatedByCloud, true);
+    assert.equal(p.updatedByLaunchpad, false);
 });
 
 test('the template shows the card of the image instead of the two ways to deploy', () => {

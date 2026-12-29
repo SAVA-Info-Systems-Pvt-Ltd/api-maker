@@ -36,6 +36,9 @@ fn on_fake(fake: &Fake, prefix: &str) -> Backend {
 fn a_place_never_climbs_out_of_its_folder() {
     assert_eq!(place("avatars", "u1/me.png", "v1").as_deref(), Some("avatars/u1/me.png/v1"));
     assert_eq!(place("avatars", "me.png", "").as_deref(), Some("avatars/me.png"), "a row of an old Supabase");
+    // Names Storage takes : the folder some clients make, two slashes in a row.
+    assert_eq!(place("avatars", "u1/", "v1").as_deref(), Some("avatars/u1//v1"));
+    assert_eq!(place("avatars", "a//b.png", "v").as_deref(), Some("avatars/a//b.png/v"));
     for (bucket, name, version) in [
         ("..", "a.png", "v"),
         ("avatars", "../a.png", "v"),
@@ -43,9 +46,11 @@ fn a_place_never_climbs_out_of_its_folder() {
         ("avatars", "a.png", ".."),
         ("avatars", "a.png", "v/../w"),
         ("a/b", "a.png", "v"),
-        ("avatars", "a//b.png", "v"),
         ("", "a.png", "v"),
         ("avatars", "", "v"),
+        ("avatars", "/", "v"),
+        ("avatars", "a\n.png", "v"),
+        ("avatars", "a/./b.png", "v"),
     ] {
         assert_eq!(place(bucket, name, version), None, "{bucket} {name} {version}");
     }
@@ -97,6 +102,24 @@ fn the_settings_say_where_the_bytes_go() {
     let described = made.describe().to_string();
     assert!(described.contains("\"kind\":\"s3\"") && described.contains("team-files"), "{described}");
     assert!(!described.contains("AKIAEXAMPLE") && !described.contains("secret"), "{described}");
+}
+
+#[tokio::test]
+async fn a_name_longer_than_a_file_system_takes_is_kept_too() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let backend = Backend::Folder(folder.path().to_path_buf());
+    let (long, other) = (format!("a/{}.txt", "é".repeat(200)), format!("a/{}.csv", "é".repeat(200)));
+    for name in [&long, &other] {
+        backend.write("b", name, "v1", name.as_bytes(), "text/plain").await.expect("written");
+    }
+    for name in [&long, &other] {
+        assert_eq!(backend.read("b", name, "v1").await.expect("read"), name.as_bytes(), "{name}");
+    }
+    let mut pieces = std::fs::read_dir(folder.path().join("b").join("a"))
+        .expect("a folder")
+        .map(|entry| entry.unwrap().file_name().len());
+    assert!(pieces.all(|length| length <= LONGEST));
+    assert_eq!(below(folder.path(), "b/a.txt/v1"), folder.path().join("b/a.txt/v1"), "any other name as it is");
 }
 
 #[tokio::test]

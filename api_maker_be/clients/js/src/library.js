@@ -6,6 +6,7 @@
 // Where the files are : AM_ENGINE_LIBRARY names the library (else the one next to AM_ENGINE_PATH, else the one of the
 // engine package of this machine), AM_ENGINE_ADDON the addon (else the one next to the library).
 import { existsSync } from 'node:fs'
+import { STATUS_CODES } from 'node:http'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -215,6 +216,9 @@ function abortedBy(signal) {
     return signal.reason ?? new DOMException('This operation was aborted', 'AbortError')
 }
 
+/** The header the engine says other words than the usual ones in, beside a status. */
+const STATUS_TEXT = 'x-am-status-text'
+
 /** The statuses of fetch whose answer has no body. */
 const NO_BODY = new Set([101, 103, 204, 205, 304])
 
@@ -405,7 +409,10 @@ function responseOf(engine, answer, url) {
     let body = null
     if (answer.stream !== null) body = bodyStream(engine, answer.stream)
     else if (!NO_BODY.has(answer.status) && answer.body.length > 0) body = answer.body
-    const response = new Response(body, { status: answer.status, headers: answer.headers })
+    // What a server says beside the status (`404 Not Found`) : postgrest-js hands it on as `statusText`.
+    const [, words = STATUS_CODES[answer.status] ?? ''] = answer.headers.find(([name]) => name === STATUS_TEXT) ?? []
+    const headers = answer.headers.filter(([name]) => name !== STATUS_TEXT)
+    const response = new Response(body, { status: answer.status, statusText: words, headers })
     Object.defineProperty(response, 'url', { value: url.href })
     return response
 }

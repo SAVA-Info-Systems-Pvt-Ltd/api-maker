@@ -1,5 +1,5 @@
 //! Passkeys and WebAuthn factors, made and used by an authenticator of the tests as supabase-js asks for them. The live
-//! test needs a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`) : else it does nothing.
+//! test needs a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`).
 
 use bytes::Bytes;
 use serde_json::{Value, json};
@@ -15,7 +15,8 @@ fn the_admin_paths_of_passkeys_are_read() {
     assert_eq!(admin_path(&format!("/users/{user}")), None);
     assert_eq!(admin_path(&format!("/users/{user}/factors")), None);
     assert_eq!(admin_path(&format!("/users/{user}/passkeysx")), None);
-    assert_eq!(user_handle(user).len(), 16);
+    // The handle is the text of the id, as Supabase Auth gives it ; the 16 bytes of one made before are known too.
+    assert_eq!(user_handle(user), user.as_bytes());
 }
 
 const ORIGIN: &str = "http://localhost:3000";
@@ -50,7 +51,7 @@ fn context_with(url: &str, more: &str) -> (tempfile::TempDir, Context) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn passkeys_are_registered_used_and_removed_and_webauthn_factors_raise_sessions() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let (_folder, context) = context_with(
         &url,
         "[auth.passkey]\nenabled = true\n\n[auth.webauthn]\nrp_id = \"localhost\"\nrp_display_name = \"TeamBoard\"\n\
@@ -110,7 +111,7 @@ async fn passkeys_are_registered_used_and_removed_and_webauthn_factors_raise_ses
     assert_eq!(verified.status, 200, "{}", String::from_utf8_lossy(&verified.body));
     let passkey = json_of(&verified);
     assert!(passkey["id"].is_string() && passkey["created_at"].is_string());
-    assert!(passkey.get("friendly_name").is_none(), "no name yet");
+    assert_eq!(passkey["friendly_name"], json!("Passkey"), "an authenticator whose model has no name in the list");
     let passkey_id = passkey["id"].as_str().unwrap().to_owned();
     // The same challenge is used once ; the same credential is registered once.
     let again = auth(asked(
@@ -137,7 +138,7 @@ async fn passkeys_are_registered_used_and_removed_and_webauthn_factors_raise_ses
         &json!({ "challenge_id": options["challenge_id"], "credential": twice }),
     ))
     .await;
-    assert_eq!((twice.status, json_of(&twice)["error_code"].clone()), (422, json!("passkey_already_exists")));
+    assert_eq!((twice.status, json_of(&twice)["error_code"].clone()), (422, json!("webauthn_credential_exists")));
 
     // 2. Anyone signs in with it : the passkey says who.
     let options = json_of(&auth(asked("POST", "/auth/v1/passkeys/authentication/options", "", &key, &json!({}))).await);
@@ -187,7 +188,7 @@ async fn passkeys_are_registered_used_and_removed_and_webauthn_factors_raise_ses
         &json!({ "challenge_id": options["challenge_id"], "credential": unknown }),
     ))
     .await;
-    assert_eq!(json_of(&unknown)["error_code"], json!("passkey_not_found"));
+    assert_eq!(json_of(&unknown)["error_code"], json!("webauthn_verification_failed"));
     // A challenge which waited too long.
     let options = json_of(&auth(asked("POST", "/auth/v1/passkeys/authentication/options", "", &key, &json!({}))).await);
     context
@@ -246,7 +247,7 @@ async fn passkeys_are_registered_used_and_removed_and_webauthn_factors_raise_ses
     .await;
     assert_eq!(removed.status, 204);
     let removed = auth(asked("DELETE", &format!("/auth/v1/passkeys/{passkey_id}"), "", &bearer, &Value::Null)).await;
-    assert_eq!(json_of(&removed)["error_code"], json!("passkey_not_found"));
+    assert_eq!((removed.status, &json_of(&removed)["msg"]), (404, &json!("Passkey not found")));
     let options = json_of(&auth(asked("POST", "/auth/v1/passkeys/authentication/options", "", &key, &json!({}))).await);
     let used = authenticator.assert("localhost", ORIGIN, options["options"]["challenge"].as_str().unwrap(), None);
     let gone = auth(asked(
@@ -257,7 +258,7 @@ async fn passkeys_are_registered_used_and_removed_and_webauthn_factors_raise_ses
         &json!({ "challenge_id": options["challenge_id"], "credential": used }),
     ))
     .await;
-    assert_eq!(json_of(&gone)["error_code"], json!("passkey_not_found"));
+    assert_eq!(json_of(&gone)["error_code"], json!("webauthn_verification_failed"));
 
     // 5. A WebAuthn factor : made by its first challenge, used by the next ones ; each raises the session.
     let factor = json_of(
@@ -317,7 +318,8 @@ async fn passkeys_are_registered_used_and_removed_and_webauthn_factors_raise_ses
         &json!({ "challenge_id": challenge["id"], "webauthn": { "type": "request", "credential_response": stranger } }),
     ))
     .await;
-    assert_eq!(json_of(&refused)["error_code"], json!("mfa_verification_failed"));
+    // (Supabase Auth has no word of its own for it.)
+    assert_eq!((refused.status, &json_of(&refused)["error_code"]), (500, &json!("unexpected_failure")));
     let signed = key_device.assert("localhost", ORIGIN, public["challenge"].as_str().unwrap(), None);
     let again = auth(asked(
         "POST",

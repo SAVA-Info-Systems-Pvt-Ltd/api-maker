@@ -214,6 +214,8 @@ fn images_of_supabase_postgres_are_sorted_by_their_version() {
     // The newest of the major version ; API Maker's own image when nothing local is of that version.
     assert_eq!(image_for_volume(None, 15, &images).as_deref(), Some("supabase/postgres:15.8.1.085"));
     assert_eq!(image_for_volume(None, 17, &[]).as_deref(), Some(SUPABASE_POSTGRES_IMAGE));
+    // (An older project keeps its version, also on a machine which has no such image yet.)
+    assert_eq!(image_for_volume(None, 15, &[]).as_deref(), Some(am_supabase::config::SUPABASE_POSTGRES_15_IMAGE));
     assert_eq!(image_for_volume(None, 14, &images), None);
 }
 
@@ -351,11 +353,15 @@ fn what_keeps_a_migration_from_starting_is_said_with_its_fix() {
     assert_eq!(codes(&plan_of(&facts, "--db=copy")), ["no-volume"]);
     facts.db_volume = Some("supabase_db_demo".to_owned());
 
-    // No image of PostgreSQL 15 here.
+    // No image of the PostgreSQL of the project here : the one of 15 is fetched, as the one of 17. Supabase makes none of 14 any more.
     let mut old = facts;
-    old.project = project("config.jsonc", &SUPABASE_CONFIG.replace("\"major_version\": 17", "\"major_version\": 15"));
+    let of_version =
+        |major: &str| SUPABASE_CONFIG.replace("\"major_version\": 17", &format!("\"major_version\": {major}"));
+    old.project = project("config.jsonc", &of_version("15"));
+    assert!(plan_of(&old, "").blockers.is_empty());
+    old.project = project("config.jsonc", &of_version("14"));
     assert_eq!(codes(&plan_of(&old, "")), ["db-image"]);
-    assert!(plan_of(&old, "--db-image=supabase/postgres:15.8.1.085").blockers.is_empty());
+    assert!(plan_of(&old, "--db-image=supabase/postgres:14.1.0.89").blockers.is_empty());
 }
 
 #[test]
@@ -725,7 +731,19 @@ fn programs_say_their_lines_and_their_failure() {
 const TEST_IMAGE: &str = "redis:7.0.9-alpine";
 
 fn docker_tests() -> bool {
-    std::env::var("AM_TEST_DOCKER").is_ok_and(|value| value == "1") && image_local(TEST_IMAGE)
+    runs_with(TEST_IMAGE)
+}
+
+/// Whether a test may use an image of this machine. One which may not fails, as it did not run
+/// (`scripts/test-all/run.sh cargo` has what it needs) ; `AM_TEST_WITHOUT_SUPABASE=1` leaves such tests out.
+fn runs_with(image: &str) -> bool {
+    let set = |name: &str| std::env::var(name).is_ok_and(|value| value == "1");
+    let there = set("AM_TEST_DOCKER") && image_local(image);
+    assert!(
+        there || set("AM_TEST_WITHOUT_SUPABASE"),
+        "AM_TEST_DOCKER=1 is not set, or the image {image} is not here : this test did not run"
+    );
+    there
 }
 
 /// A scratch volume with files, removed when dropped.
@@ -1040,13 +1058,12 @@ fn facts_read(app: &Path) -> Facts {
 
 /// The image of Supabase's PostgreSQL, when this machine has it : the tests of Vault need the real one.
 fn postgres_tests() -> bool {
-    std::env::var("AM_TEST_DOCKER").is_ok_and(|value| value == "1") && image_local(SUPABASE_POSTGRES_IMAGE)
+    runs_with(SUPABASE_POSTGRES_IMAGE)
 }
 
 #[test]
 fn the_secrets_of_vault_are_read_in_a_container_made_again_and_in_a_copy() {
     if !postgres_tests() {
-        eprintln!("AM_TEST_DOCKER=1 and {SUPABASE_POSTGRES_IMAGE} : skipped");
         return;
     }
     /// What the test makes, removed when it ends.

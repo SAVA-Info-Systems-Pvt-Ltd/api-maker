@@ -1,0 +1,2 @@
+// with a comment
+{ "imports": { "in-jsonc": "data:text/javascript,export default %22in-jsonc%22" } }

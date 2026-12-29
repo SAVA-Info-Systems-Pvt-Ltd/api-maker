@@ -12,7 +12,7 @@ export type Database = {
 "extra": NonNullable<Json>,
 "how_long": string | null,
 "id": number,
-"many": (unknown)[] | null,
+"many": (string)[] | null,
 "moods": (Database["callables"]['Enums']["mood"])[] | null,
 "one": string | null,
 "other": Database["callables_other"]['Enums']["hidden_mood"] | null,
@@ -57,7 +57,7 @@ isOneToOne: false
                   ]
                 },"posts": {
                   Row: {
-                    "base": (string)[] | null,"extra": NonNullable<Json>,"how_long": string | null,"id": number,"many": (unknown)[] | null,"moods": (Database["callables"]['Enums']["mood"])[] | null,"one": string | null,"other": Database["callables_other"]['Enums']["hidden_mood"] | null,"pairs": Database["callables"]['CompositeTypes']["pair"] | null,"slug": string | null,"title": string,"as_json": Json | null,"authors_of": {
+                    "base": (string)[] | null,"extra": NonNullable<Json>,"how_long": string | null,"id": number,"many": (string)[] | null,"moods": (Database["callables"]['Enums']["mood"])[] | null,"one": string | null,"other": Database["callables_other"]['Enums']["hidden_mood"] | null,"pairs": Database["callables"]['CompositeTypes']["pair"] | null,"slug": string | null,"title": string,"as_json": Json | null,"authors_of": {
               "id": number,
 "name": string,
 "post_id": number | null
@@ -69,10 +69,10 @@ isOneToOne: false
                   }
                   ComputedFields: "as_json" | "authors_of" | "excerpt" | "first_author"
                   Insert: {
-                    "base"?: (string)[] | null,"extra"?: NonNullable<Json>,"how_long"?: string | null,"id"?: never,"many"?: (unknown)[] | null,"moods"?: (Database["callables"]['Enums']["mood"])[] | null,"one"?: string | null,"other"?: Database["callables_other"]['Enums']["hidden_mood"] | null,"pairs"?: Database["callables"]['CompositeTypes']["pair"] | null,"slug"?: never,"title": string
+                    "base"?: (string)[] | null,"extra"?: NonNullable<Json>,"how_long"?: string | null,"id"?: never,"many"?: (string)[] | null,"moods"?: (Database["callables"]['Enums']["mood"])[] | null,"one"?: string | null,"other"?: Database["callables_other"]['Enums']["hidden_mood"] | null,"pairs"?: Database["callables"]['CompositeTypes']["pair"] | null,"slug"?: never,"title": string
                   }
                   Update: {
-                    "base"?: (string)[] | null,"extra"?: NonNullable<Json>,"how_long"?: string | null,"id"?: never,"many"?: (unknown)[] | null,"moods"?: (Database["callables"]['Enums']["mood"])[] | null,"one"?: string | null,"other"?: Database["callables_other"]['Enums']["hidden_mood"] | null,"pairs"?: Database["callables"]['CompositeTypes']["pair"] | null,"slug"?: never,"title"?: string
+                    "base"?: (string)[] | null,"extra"?: NonNullable<Json>,"how_long"?: string | null,"id"?: never,"many"?: (string)[] | null,"moods"?: (Database["callables"]['Enums']["mood"])[] | null,"one"?: string | null,"other"?: Database["callables_other"]['Enums']["hidden_mood"] | null,"pairs"?: Database["callables"]['CompositeTypes']["pair"] | null,"slug"?: never,"title"?: string
                   }
                   Relationships: [
                     
@@ -82,7 +82,7 @@ isOneToOne: false
           Views: {
             "v_insert": {
                   Row: {
-                    "id": number,"n": number | null,"title": string
+                    "id": number,"n": number,"title": string
                   }
                   ComputedFields: never
                   Insert: {
@@ -93,7 +93,7 @@ isOneToOne: false
                   ]
                 },"v_never": {
                   Row: {
-                    "n": number | null
+                    "n": number
                   }
                   ComputedFields: never
                   Relationships: [
@@ -115,7 +115,7 @@ isOneToOne: false
                   ]
                 },"v_rule": {
                   Row: {
-                    "n": number | null,"title": string
+                    "n": number,"title": string
                   }
                   ComputedFields: never
                   Insert: {
@@ -126,7 +126,7 @@ isOneToOne: false
                   ]
                 },"v_update": {
                   Row: {
-                    "id": number,"n": number | null,"title": string
+                    "id": number,"n": number,"title": string
                   }
                   ComputedFields: never
                   Update: {
@@ -212,7 +212,7 @@ isOneToOne: false
                            },
 "gives_table":
 { Args: Record<PropertyKey, never>; Returns: {
-              "a": string,"m": Database["callables"]['Enums']["mood"],"z": unknown
+              "a": string,"m": Database["callables"]['Enums']["mood"],"z": string
             }[]
                            },
 "gives_void":
@@ -222,7 +222,7 @@ isOneToOne: false
 { Args: { ""?: string,"a": number }; Returns: number
                            },
 "kinds":
-{ Args: { "i": string,"m": Database["callables"]['Enums']["mood"],"many": (unknown)[],"one": unknown,"p": Database["callables"]['CompositeTypes']["pair"],"r": Omit<Database["callables"]['Tables']["posts"]['Row'], Database["callables"]['Tables']["posts"]['ComputedFields']>,"rs": (Database["callables"]['Tables']["posts"]['Row'])[],"v": (string)[] }; Returns: unknown
+{ Args: { "i": string,"m": Database["callables"]['Enums']["mood"],"many": (string)[],"one": string,"p": Database["callables"]['CompositeTypes']["pair"],"r": Omit<Database["callables"]['Tables']["posts"]['Row'], Database["callables"]['Tables']["posts"]['ComputedFields']>,"rs": (Database["callables"]['Tables']["posts"]['Row'])[],"v": (string)[] }; Returns: string
                            },
 "maybe":
 { Args: Record<PropertyKey, never>; Returns: { error: true } & "Could not choose the best candidate function between: callables.maybe(), callables.maybe( => int8). Try renaming the parameters or the function itself in the database so function overloading can be resolved"
@@ -235,7 +235,7 @@ isOneToOne: false
 "extra": NonNullable<Json>,
 "how_long": string | null,
 "id": number,
-"many": (unknown)[] | null,
+"many": (string)[] | null,
 "moods": (Database["callables"]['Enums']["mood"])[] | null,
 "one": string | null,
 "other": Database["callables_other"]['Enums']["hidden_mood"] | null,
@@ -284,7 +284,7 @@ isOneToOne: false
           }
           CompositeTypes: {
             "pair": {
-                        "a": number | null,"b": unknown,"c": (string)[] | null,"d": Json | null
+                        "a": number | null,"b": string | null,"c": (string)[] | null,"d": Json | null
                       }
           }
         },"callables_other": {

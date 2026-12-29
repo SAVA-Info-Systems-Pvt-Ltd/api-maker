@@ -17,7 +17,7 @@
 //!
 //! A table without it costs nothing : what the settings say is read once, with the table ([`super::context`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use am_value::js::value::{get_in, is_nullish, is_truthy, to_text};
@@ -171,6 +171,33 @@ impl RowOwner {
         Ok((column, way))
     }
 
+    /// The person of a token.
+    fn person(&self, auth: &Document) -> Option<Bson> {
+        get_in(auth, &self.identity)
+            .filter(|me| !is_nullish(me) && !matches!(me, Bson::Document(_) | Bson::Array(_)))
+            .map(plain)
+            .filter(|me| me.as_str() != Some(""))
+    }
+
+    /// What these settings look at in the tokens of a caller, and nothing else of them : enough to say later whose rows the
+    /// caller reaches, by [`reach_of`].
+    ///
+    /// # Errors
+    ///
+    /// Tokens without a person (401), of a caller who does not reach every row.
+    pub(crate) fn looked_at(&self, auth: &Document) -> Outcome<Document> {
+        if !self.is_for_everybody(auth) && self.person(auth).is_none() {
+            return Err(no_person());
+        }
+        let mut looked_at = Document::new();
+        for field in std::iter::once(&self.identity).chain(self.everybody.iter().map(|rule| &rule.field)) {
+            if let Some(value) = get_in(auth, field) {
+                write(&mut looked_at, field, &plain(value))?;
+            }
+        }
+        Ok(looked_at)
+    }
+
     /// Whether the person of a token reaches every row.
     fn is_for_everybody(&self, auth: &Document) -> bool {
         self.everybody.iter().any(|rule| {
@@ -198,6 +225,52 @@ fn refused(message: impl Into<String>) -> Thrown {
     Thrown::Errors(vec![doc! { "code": status::FORBIDDEN, "message": message.into() }])
 }
 
+/// The owner the settings name.
+///
+/// # Errors
+///
+/// Settings which can not be read (500) : the APIs of the table answer nobody.
+pub(crate) fn read(declared: &Declared) -> Outcome<&RowOwner> {
+    declared.as_ref().map_err(|problem| {
+        let message =
+            format!("The settings of this table say whose its rows are in a way which can not be read : {problem}");
+        Thrown::Errors(vec![doc! { "code": status::INTERNAL_SERVER_ERROR, "message": message }])
+    })
+}
+
+fn no_person() -> Thrown {
+    Thrown::Errors(vec![doc! { "code": status::UNAUTHORIZED, "message": "A person token is required for this API." }])
+}
+
+/// Which rows of a table a caller reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// All of them.
+    Every,
+    /// The ones of this person, as a text.
+    Of(String),
+    /// None : its tokens name nobody.
+    None,
+}
+
+/// Which rows of a table a caller reaches, by what its tokens say, or by what was kept of them ([`RowOwner::looked_at`]).
+pub(crate) fn reach_of(owner: &RowOwner, auth: &Document) -> Reach {
+    if owner.is_for_everybody(auth) {
+        return Reach::Every;
+    }
+    owner.person(auth).map_or(Reach::None, |me| Reach::Of(to_text(&me)))
+}
+
+/// The person whose rows alone the request of a caller reaches : what it is answered is of nobody else. `None` for a table without
+/// an owner, for the calls of code and of API Maker itself, and for a person who reaches every row, as in [`scope`].
+pub(crate) fn person_of(am: &Common) -> Option<String> {
+    let owner = am.hooks.row_owner.as_deref()?.as_ref().ok()?;
+    match reach_of(owner, &am.auth) {
+        Reach::Of(me) if am.internals.serves_a_caller() => Some(me),
+        _ => None,
+    }
+}
+
 /// What one request is limited to.
 #[derive(Debug, Clone)]
 pub(super) struct Scope {
@@ -221,26 +294,11 @@ pub(super) async fn scope(app: &Arc<App>, am: &Common) -> Outcome<Option<Scope>>
     if !am.internals.serves_a_caller() {
         return Ok(None);
     }
-    let owner = match &*declared {
-        Ok(owner) => owner,
-        Err(problem) => {
-            let message =
-                format!("The settings of this table say whose its rows are in a way which can not be read : {problem}");
-            return Err(Thrown::Errors(vec![doc! { "code": status::INTERNAL_SERVER_ERROR, "message": message }]));
-        }
-    };
+    let owner = read(&declared)?;
     if owner.is_for_everybody(&am.auth) {
         return Ok(None);
     }
-    let me = get_in(&am.auth, &owner.identity)
-        .filter(|me| !is_nullish(me) && !matches!(me, Bson::Document(_) | Bson::Array(_)))
-        .map(plain)
-        .filter(|me| me.as_str() != Some(""))
-        .ok_or_else(|| {
-            Thrown::Errors(vec![
-                doc! { "code": status::UNAUTHORIZED, "message": "A person token is required for this API." },
-            ])
-        })?;
+    let me = owner.person(&am.auth).ok_or_else(no_person)?;
     let mut keys = vec![me.clone()];
     for step in &owner.way {
         keys = keys_of(app, am, step, &keys).await?;
@@ -256,38 +314,105 @@ pub(super) async fn scope(app: &Arc<App>, am: &Common) -> Outcome<Option<Scope>>
     Ok(Some(Scope { declared: Arc::clone(&declared), me, keys, find }))
 }
 
-/// The keys of the rows of a table on the way which are found by `values`. An answer which is kept goes by that table too.
-async fn keys_of(app: &Arc<App>, am: &Common, step: &Step, values: &[Bson]) -> Outcome<Vec<Bson>> {
-    let api_path = am.base_param("apiPath");
-    let instance = step.instance.as_deref().unwrap_or_else(|| am.base_param("instanceName"));
-    let database = step.database.as_deref().unwrap_or_else(|| am.base_param("dbEnvironment"));
-    let table = deep::Table { api_path, instance, database, collection: &step.table };
-    let of_table = context::schema(app, api_path, instance, database, &step.table).await?;
+/// Where a table is : the tables on the way are there too, unless the settings name another place.
+#[derive(Debug, Clone)]
+pub(crate) struct Place<'a> {
+    pub(crate) api_path: &'a str,
+    pub(crate) instance: &'a str,
+    pub(crate) database: &'a str,
+}
+
+/// The rows of a table on the way which `asked` picks, with the name of the column their key is in.
+async fn rows_of(
+    app: &Arc<App>,
+    place: &Place<'_>,
+    step: &Step,
+    internals: Internals,
+    asked: impl FnOnce(&str) -> Document + Send,
+) -> Outcome<(String, Vec<Bson>)> {
+    let instance = step.instance.as_deref().unwrap_or(place.instance);
+    let database = step.database.as_deref().unwrap_or(place.database);
+    let table = deep::Table { api_path: place.api_path, instance, database, collection: &step.table };
+    let of_table = context::schema(app, place.api_path, instance, database, &step.table).await?;
     let key = step
         .key
         .clone()
         .or_else(|| of_table.as_deref().and_then(schema::primary_key))
         .unwrap_or_else(|| "_id".to_owned());
-    let internals = Internals {
+    let asked = deep::Asked { headers: Document::new(), body: asked(&key), with_schema: of_table.is_some(), internals };
+    let rows = deep::query_table(app, &table, asked).await?;
+    Ok((key, rows))
+}
+
+/// A call API Maker makes itself, to read which rows belong to whom.
+fn by_itself() -> Internals {
+    Internals {
         is_internal_api_call: true,
         skip_hook_execution: true,
         skip_api_access_check: true,
-        sender: am.internals.sender,
         ..Internals::default()
+    }
+}
+
+/// The keys of the rows of a table on the way which are found by `values`. An answer which is kept goes by that table too.
+async fn keys_of(app: &Arc<App>, am: &Common, step: &Step, values: &[Bson]) -> Outcome<Vec<Bson>> {
+    let place = Place {
+        api_path: am.base_param("apiPath"),
+        instance: am.base_param("instanceName"),
+        database: am.base_param("dbEnvironment"),
     };
-    let asked = deep::Asked {
-        headers: Document::new(),
-        body: doc! { "find": { &step.by: { "$in": values } }, "select": &key },
-        with_schema: of_table.is_some(),
-        internals: crate::cache::rows_for(am, internals),
-    };
-    let rows = deep::query_table(app, &table, asked).await?;
+    let internals = crate::cache::rows_for(am, Internals { sender: am.internals.sender, ..by_itself() });
+    let asked = |key: &str| doc! { "find": { &step.by: { "$in": values } }, "select": key };
+    let (key, rows) = rows_of(app, &place, step, internals, asked).await?;
     let mut seen = HashSet::new();
     let keys = rows.iter().filter_map(|row| row.as_document()?.get(&key)).filter(|key| !is_nullish(key)).map(plain);
     Ok(keys.filter(|key| seen.insert(to_text(key))).collect())
 }
 
+/// The persons whose rows hang on rows of another table (`through`), by what these rows say of the row they hang on : the tables
+/// of the way are asked from the closest to the one persons own. Both as texts. A link to no row of a person leads to nobody.
+///
+/// # Errors
+///
+/// What reading the tables throws.
+pub(crate) async fn persons_by_link(
+    app: &Arc<App>,
+    place: &Place<'_>,
+    owner: &RowOwner,
+    links: &[Bson],
+) -> Outcome<HashMap<String, Vec<String>>> {
+    // Where each link leads so far.
+    let mut leads: HashMap<String, Vec<Bson>> =
+        links.iter().map(plain).map(|link| (to_text(&link), vec![link])).collect();
+    for step in owner.way.iter().rev() {
+        let mut seen = HashSet::new();
+        let values: Vec<Bson> = leads.values().flatten().filter(|value| seen.insert(to_text(value))).cloned().collect();
+        if values.is_empty() {
+            break;
+        }
+        let asked = |key: &str| doc! { "find": { key: { "$in": &values } }, "select": { key: 1, &step.by: 1 } };
+        let (key, rows) = rows_of(app, place, step, by_itself(), asked).await?;
+        let mut next: HashMap<String, Vec<Bson>> = HashMap::new();
+        for row in rows.iter().filter_map(Bson::as_document) {
+            if let (Some(at), Some(by)) = (value_at(row, &key), value_at(row, &step.by))
+                && !is_nullish(by)
+            {
+                next.entry(to_text(at)).or_default().push(plain(by));
+            }
+        }
+        for led in leads.values_mut() {
+            *led = led.iter().filter_map(|value| next.get(&to_text(value))).flatten().cloned().collect();
+        }
+    }
+    Ok(leads.into_iter().map(|(link, persons)| (link, persons.iter().map(to_text).collect())).collect())
+}
+
 impl Scope {
+    /// The condition the rows of the person meet.
+    pub(super) fn condition(&self) -> &Document {
+        &self.find
+    }
+
     /// The condition the rows of the person meet, for a pipeline of another table which reads them. A value of the person is a
     /// text : one which reads as an id stands for the id and for the text.
     pub(super) fn seen_rows(&self) -> Document {

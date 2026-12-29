@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Digest as _;
 
+use crate::surface::Missed;
 use classify::{Classified, Object, Outcome};
 
 /// An Edge Function, as the importer found it.
@@ -124,6 +125,10 @@ pub struct Report {
     pub objects: Vec<Classified>,
     /// The Edge Functions.
     pub functions: Vec<FunctionFound>,
+    /// How many settings which say something else than Supabase's defaults are followed.
+    pub settings_followed: usize,
+    /// The settings which are not followed as on Supabase, with why.
+    pub settings: Vec<Missed>,
     /// The files written.
     pub written: Vec<Written>,
     /// Who sends the mails and SMS of Auth, and its hooks : what works as it is, what to set before people use the app.
@@ -133,12 +138,18 @@ pub struct Report {
 }
 
 impl Report {
-    /// How many objects work as they did on Supabase, of how many.
+    /// How many objects, functions and settings work as they did on Supabase, of how many.
     #[must_use]
     pub fn score(&self) -> (usize, usize) {
         let objects = self.objects.iter().filter(|object| object.outcome != Outcome::NeedsLook).count();
         let functions = self.functions.iter().filter(|function| function.unsupported.is_empty()).count();
-        (objects + functions, self.objects.len() + self.functions.len())
+        let works = objects + functions + self.settings_followed;
+        (works, self.objects.len() + self.functions.len() + self.settings_followed + self.settings_missed())
+    }
+
+    /// How many settings are not followed.
+    fn settings_missed(&self) -> usize {
+        self.settings.iter().map(|missed| missed.settings.len()).sum()
     }
 
     /// The share that works, in percent (100 for an empty project).
@@ -158,6 +169,7 @@ impl Report {
             "migrations": self.migrations,
             "objects": self.objects,
             "functions": self.functions,
+            "settings": { "followed": self.settings_followed, "missed": self.settings },
             "written": self.written,
             "auth": self.auth,
             "notes": self.notes,
@@ -169,7 +181,7 @@ impl Report {
     pub fn markdown(&self) -> String {
         let (works, total) = self.score();
         let mut text = format!(
-            "# Import of the Supabase project {}\n\nCompatibility : **{} %** ({works} of {total} objects and functions work as they did on Supabase).\n\n\
+            "# Import of the Supabase project {}\n\nCompatibility : **{} %** ({works} of {total} objects, functions and settings work as they did on Supabase).\n\n\
              The engine answers Supabase's APIs on the database itself : the SQL of the migrations is applied as it is, \
              the policies are enforced by PostgreSQL (`[policies] mode = \"native\"`).\n",
             self.project,
@@ -192,11 +204,16 @@ impl Report {
             self.functions.len(),
             self.functions.iter().filter(|function| !function.unsupported.is_empty()).count()
         ));
+        text.push_str(&format!(
+            "| Settings which are not Supabase's defaults | {} | {} |\n",
+            self.settings_followed + self.settings_missed(),
+            self.settings_missed()
+        ));
         let looks: Vec<&Classified> =
             self.objects.iter().filter(|object| object.outcome == Outcome::NeedsLook).collect();
         let function_looks: Vec<&FunctionFound> =
             self.functions.iter().filter(|function| !function.unsupported.is_empty()).collect();
-        if !looks.is_empty() || !function_looks.is_empty() {
+        if !looks.is_empty() || !function_looks.is_empty() || !self.settings.is_empty() {
             text.push_str("\n## Needs a look\n\n");
             for object in looks {
                 text.push_str(&format!(
@@ -213,6 +230,9 @@ impl Report {
                     function.name,
                     function.unsupported.join(", ")
                 ));
+            }
+            for missed in &self.settings {
+                text.push_str(&format!("- {} : {}\n", names_of(missed), missed.said));
             }
         }
         if !self.auth.is_empty() {
@@ -264,6 +284,14 @@ impl Report {
         }
         text
     }
+}
+
+/// The names of settings, as the report and `doctor` say them.
+#[must_use]
+pub fn names_of(missed: &Missed) -> String {
+    let named: Vec<String> = missed.settings.iter().map(|name| format!("`{name}`")).collect();
+    let word = if named.len() == 1 { "The setting" } else { "The settings" };
+    format!("{word} {}", named.join(", "))
 }
 
 /// The name of a kind of object, for the summary.
@@ -454,6 +482,12 @@ mod tests {
                 packages: Vec::new(),
                 unsupported: Vec::new(),
             }],
+            settings_followed: 3,
+            settings: vec![Missed {
+                settings: vec!["auth.web3.solana.enabled".to_owned()],
+                state: crate::surface::State::Absent,
+                said: "Nobody signs in with a wallet (Web3).".to_owned(),
+            }],
             written: vec![Written {
                 path: "src/x.sql".to_owned(),
                 source: "1_a.sql".to_owned(),
@@ -462,12 +496,17 @@ mod tests {
             auth: vec!["Mails : your SMTP server sends them.".to_owned()],
             notes: vec!["the types were not written".to_owned()],
         };
-        // The role needs a look : 3 of 4 work.
-        assert_eq!(report.score(), (3, 4));
+        // The role needs a look, and a setting is not followed : 6 of 8 work.
+        assert_eq!(report.score(), (6, 8));
         assert_eq!(report.percent(), 75);
         let text = report.markdown();
-        assert!(text.contains("Compatibility : **75 %** (3 of 4"), "{text}");
+        assert!(text.contains("Compatibility : **75 %** (6 of 8 objects, functions and settings work"), "{text}");
         assert!(text.contains("## Needs a look\n\n- `1_a.sql:1` role `reporter`"), "{text}");
+        assert!(
+            text.contains("- The setting `auth.web3.solana.enabled` : Nobody signs in with a wallet (Web3).\n"),
+            "{text}"
+        );
+        assert!(text.contains("| Settings which are not Supabase's defaults | 4 | 1 |\n"), "{text}");
         assert!(text.contains("| `hello` | false | - |"));
         assert!(text.contains("kept yours"));
         assert!(text.contains("## Notes\n\n- the types were not written"));
@@ -475,5 +514,6 @@ mod tests {
         let json = report.json();
         assert_eq!(json["compatibility"]["percent"], 75);
         assert_eq!(json["objects"][2]["object"]["kind"], "policy");
+        assert_eq!(json["settings"]["missed"][0]["state"], "absent");
     }
 }

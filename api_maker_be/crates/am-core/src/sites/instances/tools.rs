@@ -204,14 +204,14 @@ pub(super) fn backend_settings(app: &App) -> Bson {
     // API Maker v4 : the page of its updates deploys its package of npm (one per machine).
     settings.insert("edition", "rust");
     settings.insert("releasePackage", crate::self_update::package_name(crate::self_update::this_arch()));
-    // A container of the image of Docker Hub (or of API Maker Launchpad) : its version is the one of the image, the
-    // page of the updates says why instead of offering one.
+    // A container of the image of Docker Hub (or of API Maker Launchpad, or API Maker Cloud) : its version is the one
+    // of the image, the page of the updates says why instead of offering one, and who changes it.
     if let Some(image) = crate::self_update::docker_image() {
         settings.insert("dockerImage", image);
     }
-    if let Some(refused) = crate::self_update::refusal_here() {
+    if let Some(refused) = crate::self_update::refusal_here(&app.settings) {
         settings.insert("selfUpdateRefusal", refused);
-        settings.insert("selfUpdateBy", if crate::self_update::run_by_launchpad() { "launchpad" } else { "docker" });
+        settings.insert("selfUpdateBy", crate::self_update::container_run_by(&app.settings).as_str());
     }
     // How this server was installed : the panel suggests API Maker Launchpad when Launchpad does not run it.
     settings.insert("installedBy", crate::self_update::installed_by(&app.settings).as_str());

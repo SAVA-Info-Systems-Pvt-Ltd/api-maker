@@ -84,6 +84,7 @@ export const P13: ITourSection = {
             }],
             videos: ['engine-webhooks'],
             docs: ['v4/docs/features/deploy-api-maker'],
+            selfUpdate: true,
         },
         {
             id: 'install-server',

@@ -17,6 +17,9 @@ use crate::code::hash_code;
 /// The prefix of the keys of the clients (`keyPrefixWSClients`).
 pub const CLIENTS: &str = "AM:important:ws:cli";
 
+/// What a registration for the event of an API of a table says of who its client is ([`crate::instance::heard::who`]) : what the
+/// client is told of an answer goes by it. Written by the server of the sockets, whatever the client sent.
+pub const WHO: &str = "who";
 /// The prefix of the keys of the shapes of their conditions (`keyPrefixWSCondition`).
 pub const CONDITIONS: &str = "AM:important:ws:con";
 

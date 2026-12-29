@@ -30,7 +30,7 @@ use super::mongo::encode_password;
 use super::mysql_places::{Databases, Goes, Going};
 use super::places::PlacesOf;
 use super::script;
-use super::sql::{SqlDriver, Write, error_as_it_is};
+use super::sql::{self, FoundBy, Insert, Inserted, Made, SqlDriver, Write, error_as_it_is};
 use super::{Engine, Family, Kind, Store, connection_string, max_connections};
 use crate::app::App;
 use crate::error::{Exception, Outcome, ResponseError, Thrown};
@@ -78,6 +78,8 @@ pub struct MySql {
     /// What the catalogs said of the columns of tables a statement writes lists and objects into
     /// ([`super::columns`]).
     columns: Remembered,
+    /// Whether a table has a trigger which runs before a row is inserted, as its catalog said.
+    triggers: Remembered<bool>,
 }
 
 impl MySql {
@@ -90,6 +92,7 @@ impl MySql {
             own_errors: true,
             pools: Pools::new(unused),
             columns: Remembered::default(),
+            triggers: Remembered::default(),
         }
     }
 
@@ -102,6 +105,7 @@ impl MySql {
             own_errors: false,
             pools: Pools::new(unused),
             columns: Remembered::default(),
+            triggers: Remembered::default(),
         }
     }
 
@@ -171,6 +175,18 @@ impl MySql {
 }
 
 impl MySql {
+    /// The column of the table of a request which its database counts, as its catalog says : asked for a table whose schema
+    /// marks none, when a row comes without its key. A catalog which can not be read leaves it unknown.
+    async fn counted_column(&self, app: &App, am: &AmData) -> Option<String> {
+        match self.columns_of(app, am).await {
+            Ok(held) => held.iter().find(|(_, holds)| **holds == Holds::Counted).map(|(name, _)| name.clone()),
+            Err(thrown) => {
+                tracing::debug!(?thrown, "the column a table counts could not be asked for");
+                None
+            }
+        }
+    }
+
     /// The vectors of the table of a request, which MariaDB sends as bytes : known from its catalog. MySQL says a
     /// vector is one itself, and a catalog which can not be read leaves the vectors bytes : a read never fails for
     /// them.
@@ -201,6 +217,10 @@ fn columns_of(found: &[Bson]) -> Columns {
     let mut held = Columns::new();
     for row in found {
         let name = catalog::text(row, "COLUMN_NAME");
+        if catalog::text(row, "EXTRA").to_ascii_lowercase().contains("auto_increment") {
+            held.insert(name.to_owned(), Holds::Counted);
+            continue;
+        }
         let data_type = catalog::text(row, "DATA_TYPE").to_ascii_lowercase();
         let holds = match data_type.as_str() {
             "vector" => Holds::Vector,
@@ -931,7 +951,7 @@ impl SqlDriver for MySql {
                         Some(Holds::Vector) => columns::vector_bytes(value),
                         Some(Holds::Shape(shape, srid)) => columns::shape_bytes(value, *shape, *srid),
                         Some(Holds::Bytes) => am_sql::postgres::buffer_of(value),
-                        Some(Holds::Json | Holds::Whole(_) | Holds::Moment) | None => None,
+                        Some(Holds::Json | Holds::Whole(_) | Holds::Counted | Holds::Moment) | None => None,
                     };
                     if let Some(made) = made {
                         *value = columns::bound(columns::bytes(made));
@@ -962,25 +982,205 @@ impl SqlDriver for MySql {
         Bson::Undefined
     }
 
-    fn ids_of_inserted(&self, written: &Written, _key: &str, sent: &dyn Fn(usize) -> Option<Bson>) -> Vec<Bson> {
-        let count = usize::try_from(written.affected).unwrap_or(usize::MAX);
-        let mut ids = Vec::new();
-        for index in 0..count {
-            if written.insert_id == 0 {
-                // No number was given by the database : the row came with its key.
-                ids.extend(sent(index));
-            } else {
-                #[expect(clippy::cast_precision_loss, reason = "an id a JavaScript number holds")]
-                ids.push(number_value((written.insert_id + index as u64) as f64));
+    /// The rows of one insert whose numbers the database counts stand behind the ones which bring theirs ([`counted_last`]).
+    fn insert_statement(&self, am: &AmData, rows: &Bson, of_insert_api: bool) -> Outcome<Insert> {
+        let schema = am.schema.as_deref().filter(|_| am.kind.schema);
+        let (Bson::Array(list), Some(order)) = (rows, schema.and_then(|schema| counted_last(schema, rows))) else {
+            return sql::insert_statement(self, am, rows, of_insert_api);
+        };
+        let ordered: Vec<Bson> = order.iter().filter_map(|at| list.get(*at)).cloned().collect();
+        let mut insert = sql::insert_statement(self, am, &Bson::Array(ordered), of_insert_api)?;
+        insert.plan = Some(Box::new(Order(order)));
+        Ok(insert)
+    }
+
+    fn insert_rows<'a>(
+        &'a self,
+        app: &'a App,
+        am: &'a mut AmData,
+        insert: &'a Insert,
+        rows: &'a Bson,
+    ) -> BoxFuture<'a, Outcome<Inserted>> {
+        Box::pin(async move {
+            let schema = am.schema.clone().filter(|_| am.kind.schema);
+            let key = schema.as_deref().map(schema::key_columns).unwrap_or_default();
+            let Some(schema) = schema.filter(|_| !key.is_empty()) else {
+                return sql::insert_rows(self, app, am, insert, rows).await;
+            };
+            let mut counted = schema::counted_column(&schema).map(str::to_owned);
+            let made = Made::of(rows, Some(&schema), &key).counting(Some(&key[0]));
+            if counted.is_none() && !made.has_every_key() {
+                // (Asked before anything is written : the row is there afterwards, whatever the catalog answers. TiDB makes a key
+                // of `AUTO_RANDOM` without saying so in its catalog : a number is told, and no other column is counted.)
+                let one = key.first().filter(|column| key.len() == 1 && made.is_number(column)).cloned();
+                counted = self.counted_column(app, am).await.or(one);
             }
-        }
-        ids
+            let made = Made::of(rows, Some(&schema), &key).counting(counted.as_deref());
+            let order = insert.plan.as_deref().and_then(|plan| plan.downcast_ref::<Order>());
+            let order: Vec<usize> = order.map_or_else(|| (0..made.len()).collect(), |Order(order)| order.clone());
+            let without = |at: &&usize| counted.as_deref().is_some_and(|column| made.sent(**at, column).is_none());
+            let asks_step = order.iter().filter(without).count() > 1;
+            let pool = self.pool(app, am).await?;
+            let sql = am_sql::mysql::format(&insert.statement.sql, &insert.statement.values, utc_to_local);
+            am.common.wrote = true;
+            let told = self::insert(&pool, &sql, self.kind.name == MARIADB.name, &key, asks_step).await?;
+            Ok(Inserted::Found(FoundBy::in_order(told.finds(made, &order))))
+        })
+    }
+
+    fn may_change_keys<'a>(&'a self, app: &'a App, am: &'a AmData) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            let (database, table) = (am.common.base_param("dbUser"), am.common.base_param("collection"));
+            let asked = async {
+                let key = columns::key_of(&connection_string(app, am).await?, database, table);
+                let ask = || async {
+                    let named = [Bson::String(database.to_owned()), Bson::String(table.to_owned())];
+                    let sql = am_sql::mysql::format(
+                        "select 1 from information_schema.TRIGGERS where EVENT_OBJECT_SCHEMA = ? \
+                         and EVENT_OBJECT_TABLE = ? and EVENT_MANIPULATION = 'INSERT' and ACTION_TIMING = 'BEFORE' limit 1;",
+                        &named,
+                        utc_to_local,
+                    );
+                    Ok(!rows(&self.pool(app, am).await?, &sql).await?.is_empty())
+                };
+                self.triggers.of(key, ask).await
+            };
+            // A catalog which can not be read : a trigger can be there.
+            asked.await.map_or(true, |has_one| *has_one)
+        })
     }
 
     fn changed_count(&self, written: &Written) -> u64 {
         // The rows whose values are others now, not the rows which matched.
         written.changed
     }
+}
+
+/// The order the rows of an insert are sent in, by their places in the request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Order(Vec<usize>);
+
+/// The order of the rows of an insert when some of them bring the number the database counts and others do not : these last. The
+/// server says the first number it counted only, and the next ones follow it as long as no row with a number of its own stands
+/// between them. (Its counter is behind the numbers which were brought by then : it counts none of them once more.)
+fn counted_last(schema: &Document, rows: &Bson) -> Option<Vec<usize>> {
+    let key = schema::key_columns(schema);
+    let counted = schema::counted_column(schema).or_else(|| key.first().map(String::as_str))?;
+    let made = Made::of(rows, Some(schema), &key).counting(Some(counted));
+    let (brings, lacks): (Vec<usize>, Vec<usize>) = (0..made.len()).partition(|at| made.sent(*at, counted).is_some());
+    (!brings.is_empty() && !lacks.is_empty()).then(|| [brings, lacks].concat())
+}
+
+/// What the server told of an insert.
+#[derive(Debug, Default)]
+struct Told {
+    /// The keys of its rows, from a server which gives them back (`INSERT … RETURNING` of MariaDB 10.5), in the order they were
+    /// sent.
+    keys: Option<Vec<Option<Document>>>,
+    /// The number it counted for the first row which came without one, else the one the last row came with. 0 without any.
+    insert_id: u64,
+    /// How far the numbers it counts are apart (`auto_increment_increment` : more than 1 on the servers of a cluster).
+    step: u64,
+}
+
+impl Told {
+    /// What finds each row, by its place in the request. `order` : the places of the rows in the order they were sent.
+    fn finds(self, made: Made<'_>, order: &[usize]) -> Vec<Option<Document>> {
+        let mut found = vec![None; made.len()];
+        if let Some(keys) = self.keys {
+            for (at, key) in order.iter().zip(keys) {
+                found[*at] = key;
+            }
+            return found;
+        }
+        let Some(counted) = made.counted.filter(|_| self.insert_id != 0) else {
+            // It counted nothing : every row has the values it came with.
+            let made = made.counting(None);
+            return (0..made.len()).map(|at| made.found_by(at, None)).collect();
+        };
+        let number = |number: u64| sql::whole(i128::from(number));
+        if let ([at], [column]) = (order, made.key)
+            && column == counted
+            && let Some(sent) = made.sent(*at, counted).map(am_value::js::value::to_number).filter(|sent| *sent > 0.0)
+        {
+            // One row which came with its number : the server says the one it has, also when a trigger gave it another.
+            let is_changed = number(self.insert_id) != number_value(sent);
+            return vec![if is_changed { Some(doc! { counted: number(self.insert_id) }) } else { made.key_sent(*at) }];
+        }
+        let (mut next, mut has_counted) = (Some(self.insert_id), false);
+        for at in order {
+            let own = if made.sent(*at, counted).is_some() {
+                // Behind a row with a number of its own nothing says what was counted.
+                next = next.filter(|_| !has_counted);
+                None
+            } else {
+                has_counted = true;
+                let own = next;
+                next = next.and_then(|own| own.checked_add(self.step));
+                own
+            };
+            found[*at] = made.found_by(*at, own.map(number));
+        }
+        found
+    }
+}
+
+/// Runs an insert, and asks what finds its rows : their keys, of a MariaDB which gives them back, else the numbers it counted.
+/// `asks_step` : it counted more than one.
+///
+/// # Errors
+///
+/// What the server answers to the insert, or what went wrong on the way to it.
+async fn insert(pool: &Pool, sql: &str, is_mariadb: bool, key: &[String], asks_step: bool) -> Outcome<Told> {
+    /// The first version whose `INSERT` has a `RETURNING`.
+    const RETURNS: (u16, u16, u16) = (10, 5, 0);
+    let run = async {
+        let mut connection = pool.get_conn().await?;
+        if is_mariadb && connection.server_version() >= RETURNS {
+            let columns: Vec<String> = key.iter().map(|column| format!("`{}`", column.replace('`', "``"))).collect();
+            let mut result = connection.query_iter(format!("{sql} RETURNING {}", columns.join(", "))).await?;
+            let rows: Vec<mysql_async::Row> = result.collect().await?;
+            result.drop_result().await?;
+            let keys = rows.into_iter().map(|row| key_of(key, row)).collect();
+            return Ok(Told { keys: Some(keys), ..Told::default() });
+        }
+        let result = connection.query_iter(sql).await?;
+        let insert_id = result.last_insert_id().unwrap_or(0);
+        result.drop_result().await?;
+        // (The rows are there by now. A server which does not know the setting counts one by one.)
+        let step = if asks_step && insert_id != 0 {
+            connection.query_first("SELECT @@auto_increment_increment").await.unwrap_or_default()
+        } else {
+            None
+        };
+        Ok::<_, mysql_async::Error>(Told { keys: None, insert_id, step: step.unwrap_or(1) })
+    };
+    run.await.map_err(|error| exception(&error, sql, &pool.known.address))
+}
+
+/// The key of a row as the server wrote it, as the condition which finds it. `None` when a part of it is `NULL`.
+fn key_of(key: &[String], row: mysql_async::Row) -> Option<Document> {
+    let columns = row.columns();
+    let values = row.unwrap().into_iter().zip(columns.iter());
+    let written = key.iter().zip(values).map(|(name, (value, column))| {
+        let Value::Bytes(value) = value else { return None };
+        let value = match column.column_type() {
+            ColumnType::MYSQL_TYPE_TINY
+            | ColumnType::MYSQL_TYPE_SHORT
+            | ColumnType::MYSQL_TYPE_INT24
+            | ColumnType::MYSQL_TYPE_LONG
+            | ColumnType::MYSQL_TYPE_LONGLONG
+            | ColumnType::MYSQL_TYPE_NEWDECIMAL => sql::number_of(String::from_utf8(value).ok()?),
+            ColumnType::MYSQL_TYPE_VAR_STRING | ColumnType::MYSQL_TYPE_STRING | ColumnType::MYSQL_TYPE_VARCHAR
+                if column.character_set() == BINARY_CHARSET =>
+            {
+                columns::bytes(value)
+            }
+            _ => Bson::String(String::from_utf8(value).ok()?),
+        };
+        Some((name.clone(), value))
+    });
+    written.collect()
 }
 
 /// The error of MySQL in the words API Maker has for it (`getErrorObjectMySQL`) : the message is what counts.
@@ -2291,6 +2491,79 @@ mod tests {
                 bson::doc! { "type": "String", "name": "stamp", "isDBTypeSupportedByAM": true, "originalDBType": "blob", "dbMaxLength": 65_535 },
             ]
         );
+    }
+
+    /// What the server says of an insert, and the order its rows were sent in.
+    fn found(rows: &Bson, schema: &Document, insert_id: u64, step: u64) -> Vec<Option<Document>> {
+        let key = schema::key_columns(schema);
+        let order = counted_last(schema, rows).unwrap_or_else(|| (0..Made::of(rows, None, &key).len()).collect());
+        Told { keys: None, insert_id, step }.finds(Made::of(rows, Some(schema), &key), &order)
+    }
+
+    /// The server says one number of an insert. It is the first one it counted, or the last one which came with a row : of a list
+    /// of rows with keys of their own, the numbers behind it are the ones of somebody else.
+    #[test]
+    fn the_rows_of_an_insert_are_found_by_their_own_numbers() {
+        use bson::bson;
+        let schema = sql::schema_with(&["id"], doc! { "words": "string" }, true);
+        let id = |id: i32| Some(doc! { "id": id });
+        // Counted : one behind the other, or a step apart on the servers of a cluster.
+        let rows = bson!([{ "words": "a" }, { "words": "b" }, { "id": 0, "words": "c" }]);
+        assert_eq!(found(&rows, &schema, 7, 1), [id(7), id(8), id(9)]);
+        assert_eq!(found(&rows, &schema, 7, 3), [id(7), id(10), id(13)]);
+        // The rows brought their keys : the server says the last one of them.
+        let rows = bson!([{ "id": 28 }, { "id": 29 }, { "id": 30 }]);
+        assert_eq!(counted_last(&schema, &rows), None);
+        assert_eq!(found(&rows, &schema, 30, 1), [id(28), id(29), id(30)]);
+        // Some did : these stand first, and the server says the first number it counted behind them.
+        let rows = bson!([{ "words": "a" }, { "id": 200 }, { "id": null }, { "id": 5 }]);
+        assert_eq!(counted_last(&schema, &rows), Some(vec![1, 3, 0, 2]));
+        assert_eq!(found(&rows, &schema, 201, 1), [id(201), id(200), id(202), id(5)]);
+        // Sent in their own order, what was counted behind a row with a number of its own is not known.
+        let key = schema::key_columns(&schema);
+        let told = Told { keys: None, insert_id: 7, step: 1 };
+        let own_order = told.finds(Made::of(&rows, Some(&schema), &key), &[0, 1, 2, 3]);
+        assert_eq!(own_order, [id(7), id(200), None, id(5)]);
+        // One row : with the number the server says, also when a trigger gave it another one than it came with.
+        let one = |row: Bson, insert_id: u64| found(&row, &schema, insert_id, 1);
+        assert_eq!(one(bson!({ "words": "a" }), 7), [id(7)]);
+        assert_eq!(one(bson!({ "id": 20 }), 20), [id(20)]);
+        assert_eq!(one(bson!({ "id": 20 }), 1020), [id(1020)]);
+        assert_eq!(one(bson!({ "id": -20 }), u64::MAX - 19), [id(-20)]);
+        // Nothing was counted : what the row came with, and nothing of a row which came with nothing.
+        assert_eq!(one(bson!({ "id": 0 }), 0), [id(0)]);
+        assert_eq!(one(bson!({ "words": "a" }), 0), [None]);
+        // A number JavaScript does not hold is its digits.
+        let large = Some(doc! { "id": "288230376151711747" });
+        assert_eq!(one(bson!({ "words": "a" }), 288_230_376_151_711_747), [large]);
+    }
+
+    /// The number of another column than the key is no key : the row with that key is somebody else's.
+    #[test]
+    fn the_number_of_another_column_is_no_key() {
+        use bson::bson;
+        let schema = sql::schema_with(&["id"], doc! { "seq": { "__type": "number" } }, true);
+        let rows = bson!([{ "id": 50 }, { "id": 51 }]);
+        assert_eq!(found(&rows, &schema, 5, 1), [Some(doc! { "id": 50 }), Some(doc! { "id": 51 })]);
+        // The database makes the key : the row is found by the number.
+        let rows = bson!([{ "words": "a" }, { "words": "b" }]);
+        assert_eq!(found(&rows, &schema, 5, 1), [Some(doc! { "seq": 5 }), Some(doc! { "seq": 6 })]);
+        // A key of two columns : a row which lacks one is not known by the other.
+        let schema = sql::schema_with(&["team_id", "user_id"], Document::new(), false);
+        let rows = bson!([{ "team_id": 5, "user_id": 1 }, { "team_id": 5 }]);
+        assert_eq!(found(&rows, &schema, 0, 1), [Some(doc! { "team_id": 5, "user_id": 1 }), None]);
+    }
+
+    #[test]
+    fn the_catalog_says_which_column_is_counted() {
+        let column = |name: &str, kind: &str, extra: &str| bson::bson!({ "COLUMN_NAME": name, "DATA_TYPE": kind, "EXTRA": extra });
+        let held = columns_of(&[
+            column("id", "varchar", "DEFAULT_GENERATED"),
+            column("seq", "bigint", "auto_increment"),
+            column("total", "int", ""),
+        ]);
+        assert_eq!(held.get("seq"), Some(&Holds::Counted));
+        assert_eq!(held.len(), 1);
     }
 
     /// A table which links two others : each column of its primary key also refers to a table. Whatever order the

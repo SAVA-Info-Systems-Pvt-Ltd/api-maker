@@ -62,6 +62,8 @@ pub enum Route {
     Webhooks,
     /// `import-report` : what the move from Supabase did.
     ImportReport,
+    /// `unmet-clear` : what the app asked for and nobody knows here, forgotten.
+    UnmetClear,
     /// `shadow` : the differences of shadow mode.
     Shadow,
     /// `shadow-clear` : the differences forgotten.
@@ -95,7 +97,7 @@ pub enum Route {
 }
 
 /// Every route with its name.
-const ROUTES: [(&str, Route); 29] = [
+const ROUTES: &[(&str, Route)] = &[
     ("overview", Route::Overview),
     ("secrets", Route::Secrets),
     ("mail", Route::Mail),
@@ -110,6 +112,7 @@ const ROUTES: [(&str, Route); 29] = [
     ("policies", Route::Policies),
     ("webhooks", Route::Webhooks),
     ("import-report", Route::ImportReport),
+    ("unmet-clear", Route::UnmetClear),
     ("shadow", Route::Shadow),
     ("shadow-clear", Route::ShadowClear),
     ("graphql", Route::Graphql),
@@ -169,6 +172,7 @@ impl Route {
             Self::ImportReport => "POST /api/sites/supabase/:apiPath/import-report",
             Self::Shadow => "POST /api/sites/supabase/:apiPath/shadow",
             Self::ShadowClear => "POST /api/sites/supabase/:apiPath/shadow-clear",
+            Self::UnmetClear => "POST /api/sites/supabase/:apiPath/unmet-clear",
             Self::Graphql => "POST /api/sites/supabase/:apiPath/graphql",
             Self::GraphqlOn => "POST /api/sites/supabase/:apiPath/graphql-on",
             Self::GraphqlRun => "POST /api/sites/supabase/:apiPath/graphql-run",
@@ -248,6 +252,10 @@ pub async fn handle(
         Route::Webhooks => Ok(answer(sections::webhooks_page(&context))),
         Route::ImportReport => Ok(answer(sections::import_report(&context))),
         Route::Shadow => Ok(answer(sections::shadow_page(app, &context))),
+        Route::UnmetClear => {
+            context.unmet.forget();
+            Ok(answer(sections::import_report(&context)))
+        }
         Route::ShadowClear => {
             super::shadow::clear(&context)
                 .map_err(|error| Thrown::error(500, format!("The differences could not be forgotten : {error}")))?;
@@ -355,7 +363,7 @@ mod tests {
         assert_eq!(Route::of_path("GET", "/api/sites/supabase/admin/overview"), None);
         assert_eq!(Route::of_path("POST", "/api/sites/supabase//overview"), None);
         assert_eq!(Route::of_path("POST", "/api/sites/supabase/admin/nothing"), None);
-        for (name, route) in ROUTES {
+        for (name, route) in ROUTES.iter().copied() {
             assert_eq!(route.name(), name);
             assert!(route.id().ends_with(name), "{}", route.id());
         }

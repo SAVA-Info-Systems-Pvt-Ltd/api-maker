@@ -179,7 +179,7 @@ impl Functions {
     /// # Errors
     ///
     /// Why it does not start, in the words of Deno.
-    pub async fn place(&self, context: &Context, name: &str, code: &Code) -> Result<Place, String> {
+    pub async fn place(&self, context: &Context, name: &str, code: &Code) -> Result<Place, NotUp> {
         let slot = Arc::clone(self.slots.lock().entry(name.to_owned()).or_default());
         let mut running = slot.running.lock().await;
         let mut said = None;
@@ -215,7 +215,7 @@ impl Functions {
                 Ok(at)
             }
             Err(why) => {
-                *slot.problem.lock() = Some(why.clone());
+                *slot.problem.lock() = Some(why.to_string());
                 Err(why)
             }
         }
@@ -357,7 +357,7 @@ impl Functions {
         }
     }
 
-    async fn start(&self, context: &Context, name: &str, code: &Code, said: &Said) -> Result<Running, String> {
+    async fn start(&self, context: &Context, name: &str, code: &Code, said: &Said) -> Result<Running, NotUp> {
         // Twice : a sandbox may be gone (somebody removed its container) before anybody noticed.
         for last in [false, true] {
             let home = self.homes.now(context, said).await?;
@@ -372,30 +372,49 @@ impl Functions {
                         self.homes.leave(said, house).await;
                     }
                     if last {
-                        return Err(why);
+                        return Err(NotUp::Broken(why));
                     }
                 }
                 Err(Broken::Function(why)) => return Err(why),
             }
         }
-        Err("its sandbox does not answer".to_owned())
+        Err(NotUp::Broken("its sandbox does not answer".to_owned()))
     }
 }
 
 /// How a process which did what it should ended, in the words of [`Process::ended`].
 const FINE: &str = "exit status: 0";
+/// How a function ends whose own code threw before it served anything (`THREW` of `boot.ts`).
+const THREW: &str = "exit status: 70";
+
+/// Why nobody answers for a function.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NotUp {
+    /// It can not be read, or there is no place for it, in words.
+    #[error("{0}")]
+    Broken(String),
+    /// Its own code threw before it served anything.
+    #[error("{0}")]
+    Threw(String),
+}
+
+impl From<String> for NotUp {
+    fn from(why: String) -> Self {
+        Self::Broken(why)
+    }
+}
 
 /// Why a function did not start.
 enum Broken {
     /// Its sandbox does not answer : another one may.
     NoHouse(String),
-    /// The function itself, or its Deno, in words.
-    Function(String),
+    /// The function itself, or its Deno.
+    Function(NotUp),
 }
 
 impl From<String> for Broken {
     fn from(why: String) -> Self {
-        Self::Function(why)
+        Self::Function(NotUp::Broken(why))
     }
 }
 
@@ -445,7 +464,7 @@ async fn started(
             let process = match Process::sent(house, &program, lines).await {
                 Ok(process) => process,
                 Err(NotStarted::NoHouse(why)) => return Err(Broken::NoHouse(why)),
-                Err(NotStarted::Refused(why)) => return Err(Broken::Function(why)),
+                Err(NotStarted::Refused(why)) => return Err(why.into()),
             };
             (process, version, elsewhere)
         }
@@ -468,15 +487,12 @@ async fn started(
             let how = tokio::time::timeout(GOODBYE, process.ended()).await.unwrap_or_default();
             process.kill().await;
             let said = plain(&errors.lock().join("\n"));
-            Err(Broken::Function(if said.is_empty() {
-                format!("it ended before it served anything : {how}")
-            } else {
-                said
-            }))
+            let said = if said.is_empty() { format!("it ended before it served anything : {how}") } else { said };
+            Err(Broken::Function(if how == THREW { NotUp::Threw(said) } else { NotUp::Broken(said) }))
         }
         Err(_) => {
             process.kill().await;
-            Err(Broken::Function(format!("it did not start within {} s", START_PATIENCE.as_secs())))
+            Err(format!("it did not start within {} s", START_PATIENCE.as_secs()).into())
         }
     }
 }

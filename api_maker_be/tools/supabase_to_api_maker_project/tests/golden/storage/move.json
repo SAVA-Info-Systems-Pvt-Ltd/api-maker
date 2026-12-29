@@ -1,5 +1,7 @@
 {
   "data": {
+    "Id": "<uuid:1>",
+    "Key": "attachments/<team:rocket>/docs/plan.txt",
     "message": "Successfully moved",
     "version": "<volatile>"
   },

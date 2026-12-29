@@ -16,6 +16,8 @@ pub const EXCLUSIVE: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
 pub const INCLUSIVE: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 /// The enveloped signature transform.
 pub const ENVELOPED: &str = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
+/// RSA with SHA-1.
+pub const RSA_SHA1: &str = "http://www.w3.org/2000/09/xmldsig#rsa-sha1";
 /// RSA with SHA-256.
 pub const RSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 /// SHA-256.
@@ -81,11 +83,13 @@ fn key_of(certificate: &[u8]) -> Option<(&'static str, Vec<u8>)> {
 /// Whether a certificate signed `signed` with a signature method.
 fn certificate_signed(certificate: &[u8], method: &str, signed: &[u8], signature: &[u8]) -> bool {
     use ring::signature::{
-        ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_2048_8192_SHA384,
-        RSA_PKCS1_2048_8192_SHA512, UnparsedPublicKey,
+        ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY,
+        RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_2048_8192_SHA384, RSA_PKCS1_2048_8192_SHA512, UnparsedPublicKey,
     };
     let Some((kind, bits)) = key_of(certificate) else { return false };
     let parameters: &dyn ring::signature::VerificationAlgorithm = match (kind, method) {
+        // (Asked for only where the project takes it.)
+        ("rsa", RSA_SHA1) => &RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY,
         ("rsa", RSA_SHA256) => &RSA_PKCS1_2048_8192_SHA256,
         ("rsa", "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384") => &RSA_PKCS1_2048_8192_SHA384,
         ("rsa", "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512") => &RSA_PKCS1_2048_8192_SHA512,
@@ -97,8 +101,9 @@ fn certificate_signed(certificate: &[u8], method: &str, signed: &[u8], signature
 }
 
 /// The digest of bytes by a digest method ; `None` for one which is not taken.
-fn digest(method: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+fn digest(method: &str, bytes: &[u8], takes_sha1: bool) -> Option<Vec<u8>> {
     match method {
+        "http://www.w3.org/2000/09/xmldsig#sha1" if takes_sha1 => Some(sha1::Sha1::digest(bytes).to_vec()),
         SHA256 => Some(sha2::Sha256::digest(bytes).to_vec()),
         "http://www.w3.org/2001/04/xmldsig-more#sha384" => Some(sha2::Sha384::digest(bytes).to_vec()),
         "http://www.w3.org/2001/04/xmlenc#sha512" => Some(sha2::Sha512::digest(bytes).to_vec()),
@@ -108,11 +113,17 @@ fn digest(method: &str, bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// Checks a signature (`ds:Signature`) over `signed`, which holds it : its one reference names `signed` by its id,
 /// the digest is the one of `signed` without the signature, and one of the certificates signed what it signs.
+/// `takes_sha1` : one made with SHA-1 is taken too.
 ///
 /// # Errors
 ///
 /// [`Refused`] says why.
-pub fn verify(signature: &Element, signed: &Element, certificates: &[Vec<u8>]) -> Result<(), Refused> {
+pub fn verify(
+    signature: &Element,
+    signed: &Element,
+    certificates: &[Vec<u8>],
+    takes_sha1: bool,
+) -> Result<(), Refused> {
     if !signed.elements().any(|child| std::ptr::eq(child, signature)) {
         return Err(refused("the signature is not inside what it signs"));
     }
@@ -125,6 +136,11 @@ pub fn verify(signature: &Element, signed: &Element, certificates: &[Vec<u8>]) -
         .child(DSIG, "SignatureMethod")
         .and_then(|method| method.attribute("Algorithm"))
         .ok_or_else(|| refused("no signature method"))?;
+    if signature_method == RSA_SHA1 && !takes_sha1 {
+        return Err(refused(
+            "it was made with SHA-1, which is not safe any more : set the provider to SHA-256, or `allow_sha1` on",
+        ));
+    }
     let references: Vec<&Element> = info.children_named(DSIG, "Reference").collect();
     let [reference] = references[..] else { return Err(refused("not one reference")) };
     let id = id_of(signed).ok_or_else(|| refused("what is signed has no id"))?;
@@ -150,7 +166,7 @@ pub fn verify(signature: &Element, signed: &Element, certificates: &[Vec<u8>]) -
         .and_then(|value| base64_of(&value.text()))
         .ok_or_else(|| refused("no digest"))?;
     let bytes = canonical(signed, &method, if enveloped { Some(signature) } else { None });
-    let computed = digest(digest_method, bytes.as_bytes())
+    let computed = digest(digest_method, bytes.as_bytes(), takes_sha1)
         .ok_or_else(|| refused(format!("the digest method {digest_method} is not taken")))?;
     if !am_crypto::hash::same_secret(&computed, &expected) {
         return Err(refused("the digest is not the one of the document"));

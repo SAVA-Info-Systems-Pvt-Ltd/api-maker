@@ -1,13 +1,13 @@
-//! What the scripts of a project (its migrations, its roles, its start scripts) and its functions leave on a connection of the
-//! pool goes before anybody else gets that : on a database of its own on a scratch server (`AM_TEST_POSTGRESQL`), else the tests
-//! do nothing. The pool has one connection, so everybody gets the same one.
+//! How the scripts of a project run (its migrations, its roles, its start scripts), and that what they and its functions leave on
+//! a connection of the pool goes before anybody else gets that : on a database of its own on a scratch server
+//! (`AM_TEST_POSTGRESQL`). The pool has one connection, so everybody gets the same one.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Asked, Context, importer};
+use super::{Asked, Context, importer, migrations};
 use crate::engine::postgres::{Pool, Pools, rows};
 
 struct Database {
@@ -20,7 +20,7 @@ struct Database {
 impl Database {
     /// `None` : there is no scratch server.
     async fn open(test: &str) -> Option<Self> {
-        let server = std::env::var("AM_TEST_POSTGRESQL").ok()?;
+        let server = crate::supabase::test_services::postgresql()?;
         let name = format!("am_left_{test}_{}", std::process::id());
         let admin = Pools::new(Duration::from_secs(600)).get(&server, "postgres", 1).expect("a connection string");
         for statement in [format!("DROP DATABASE IF EXISTS {name}"), format!("CREATE DATABASE {name}")] {
@@ -127,6 +127,102 @@ async fn a_migration_leaves_nothing_for_the_next_one() {
     assert_eq!(database.says(SETTINGS).await, at_first);
     let tables = "SELECT string_agg(schemaname || '.' || tablename, ' ' ORDER BY tablename) FROM pg_tables WHERE tablename IN ('one', 'two', 'three')";
     assert_eq!(database.says(tables).await, "public.one public.three public.two");
+    database.clear().await;
+}
+
+/// What Supabase's command line takes in a migration, each of them seen there (3.6, 29 Dec 2026).
+#[tokio::test]
+async fn a_statement_which_stands_in_no_transaction_runs_between_two() {
+    let Some(database) = Database::open("alone").await else { return };
+    let at_first = database.says(SETTINGS).await;
+    database.writes(&[
+        (
+            "supabase/migrations/20260101000000_index.sql",
+            "SET search_path = public;\nCREATE TABLE one (id int PRIMARY KEY, note text);\nCREATE INDEX CONCURRENTLY one_note ON one (note);\n\
+             INSERT INTO one VALUES (1, 'a;b');\nVACUUM one;\n-- the end",
+        ),
+        ("supabase/migrations/20260102000000_first.sql", "create index concurrently one_id on public.one (id);"),
+        (
+            "supabase/migrations/20260103000000_atomic.sql",
+            "create function public.next(a int) returns int language sql\nbegin atomic\n  select case when a > 1 then a + 1 else 2 end;\nend;\n\
+             create rule twice as on insert to public.one do also (select 1; select 2);",
+        ),
+        (
+            "supabase/migrations/20260104000000_own.sql",
+            "begin;\ninsert into public.one values (2, public.next(5)::text);\ncommit;\ninsert into public.one values (3, 'c');",
+        ),
+    ]);
+    let done = importer::migration_up(&database.context).await.expect("the migrations");
+    assert_eq!(done.len(), 4);
+    assert_eq!(database.says("SELECT string_agg(id || note, ' ' ORDER BY id) FROM public.one").await, "1a;b 26 3c");
+    let indexes = "SELECT string_agg(indexrelid::regclass::text, ' ' ORDER BY indexrelid::regclass::text) FROM pg_index WHERE indrelid = 'public.one'::regclass AND indisvalid";
+    assert_eq!(database.says(indexes).await, "one_id one_note one_pkey");
+    let history = "SELECT string_agg(version || ' ' || name || ' ' || cardinality(statements), ', ' ORDER BY version) FROM supabase_migrations.schema_migrations";
+    assert_eq!(
+        database.says(history).await,
+        "20260101000000 index 6, 20260102000000 first 1, 20260103000000 atomic 2, 20260104000000 own 4"
+    );
+    assert_eq!(database.says(SETTINGS).await, at_first, "the settings of the script are its own");
+
+    // One which fails : what stands before the index is committed, what comes after it is taken back, and the history knows nothing.
+    database.writes(&[(
+        "supabase/migrations/20260105000000_fails.sql",
+        "create table public.stays (id int);\ncreate index concurrently stays_id on public.stays (id);\ncreate table public.goes (id int);\nselect 1/0;",
+    )]);
+    let said = importer::migration_up(&database.context).await.expect_err("it fails");
+    assert_eq!(said, "statement 4 of 20260105000000_fails.sql : division by zero (22012)");
+    assert_eq!(
+        database
+            .says("SELECT to_regclass('public.stays') || ' ' || coalesce(to_regclass('public.goes')::text, '-')")
+            .await,
+        "stays -"
+    );
+    assert_eq!(database.says(history).await.matches("fails").count(), 0);
+    assert_eq!(database.says(SETTINGS).await, at_first);
+    database.clear().await;
+}
+
+#[tokio::test]
+async fn the_history_of_the_migrations_is_written_right() {
+    let Some(database) = Database::open("history").await else { return };
+    let context = &database.context;
+    assert_eq!(migrations::history(context).await, Ok(vec![]), "a database with no history");
+    let one = "-- the first\ncreate table public.one (id int);\ninsert into public.one values (1);\n";
+    database.writes(&[
+        ("supabase/migrations/20260101000000_one.sql", one),
+        ("supabase/migrations/20260102000000_two.sql", "create table public.two (id int);"),
+    ]);
+    // The history of an older command line : the versions alone.
+    database.context.sql_script("create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text not null primary key); insert into supabase_migrations.schema_migrations values ('20250101000000');").await.unwrap();
+    assert_eq!(
+        migrations::history(context).await.unwrap(),
+        [migrations::Applied { version: "20250101000000".to_owned(), name: None, statements: None }]
+    );
+    let compared =
+        migrations::compare(migrations::files(&context.folder), &migrations::applied(context).await.unwrap());
+    assert_eq!((compared.pending.len(), compared.earlier.len()), (2, 0));
+    assert_eq!(compared.without_file, ["20250101000000"]);
+    // The database has the first one already (somebody ran it by hand) : noted, not run.
+    let named = |versions: &[&str]| versions.iter().map(|version| (*version).to_owned()).collect::<Vec<_>>();
+    migrations::repair(context, &named(&["20250101000000"]), false).await.unwrap();
+    migrations::repair(context, &named(&["20260101000000"]), true).await.unwrap();
+    assert_eq!(database.says("SELECT coalesce(to_regclass('public.one')::text, '-')").await, "-", "nothing ran");
+    let history = migrations::history(context).await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(migrations::written_again(&history[0]), ("20260101000000_one.sql".to_owned(), one.to_owned()));
+    assert_eq!(importer::migration_up(context).await.unwrap(), ["20260102000000"]);
+    // What can not be right changes nothing.
+    for (versions, said) in [
+        (["2026-01"], "failed to parse 2026-01: invalid version number"),
+        (["20260109000000"], "supabase/migrations/20260109000000_*.sql : no such file"),
+    ] {
+        assert_eq!(migrations::repair(context, &named(&versions), true).await, Err(said.to_owned()));
+    }
+    // The whole history : out, then as the files are.
+    migrations::repair(context, &[], false).await.unwrap();
+    assert_eq!(migrations::applied(context).await.unwrap(), Vec::<String>::new());
+    migrations::repair(context, &[], true).await.unwrap();
+    assert_eq!(migrations::applied(context).await.unwrap(), ["20260101000000", "20260102000000"]);
     database.clear().await;
 }
 

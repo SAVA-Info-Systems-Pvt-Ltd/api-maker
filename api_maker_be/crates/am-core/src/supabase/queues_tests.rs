@@ -133,7 +133,7 @@ fn queue_name() -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_page_turns_queues_on_exposes_them_and_works_their_messages() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let (_folder, context) = project(&url);
     let before = state(&context).await.unwrap();
     assert!(before["available"].is_string(), "the image of Supabase has pgmq : {before}");
@@ -188,7 +188,7 @@ async fn the_page_turns_queues_on_exposes_them_and_works_their_messages() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn changes_at_once_wait_for_each_other() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let projects: Vec<(tempfile::TempDir, Context)> = (0..4).map(|_| project(&url)).collect();
     turn_on(&projects[0].1).await.unwrap();
     // Exposes, makes and drops of queues at the same moment, from four processes.
@@ -213,7 +213,7 @@ async fn changes_at_once_wait_for_each_other() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn supabase_js_reaches_the_queues_as_each_role_may() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let (_folder, context) = project(&url);
     turn_on(&context).await.unwrap();
     expose(&context).await.unwrap();

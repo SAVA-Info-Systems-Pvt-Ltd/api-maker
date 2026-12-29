@@ -132,7 +132,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_page_works_a_queue_from_the_panel() {
-        let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+        let Some(url) = crate::supabase::test_services::supabase_database() else { return };
         let folder = tempfile::tempdir().unwrap();
         let own = folder.path().join("api_maker");
         std::fs::create_dir_all(&own).unwrap();

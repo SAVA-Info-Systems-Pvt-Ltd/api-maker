@@ -1,5 +1,5 @@
 //! The functions of the project's own providers : each one written into a project, run by Deno, and what it asks of a
-//! stand-in of its provider when Auth sends a code. They need a Deno (`AM_DENO_PATH`) : else they do nothing.
+//! stand-in of its provider when Auth sends a code. They need a Deno (`AM_DENO_PATH`).
 
 use std::sync::Arc;
 
@@ -145,7 +145,7 @@ fn told(asked: &MockAsked) -> Value {
 #[tokio::test]
 async fn every_provider_is_asked_as_it_wants_it() {
     if functions::deno::find(std::path::Path::new("/nowhere")).await.is_ok_and(|found| found.program().is_none()) {
-        eprintln!("there is no Deno (AM_DENO_PATH) : the providers are not run");
+        crate::supabase::test_services::left_out("there is no Deno (AM_DENO_PATH)");
         return;
     }
     let refuses = Arc::new(Mutex::new(false));
@@ -272,7 +272,7 @@ async fn every_provider_is_asked_as_it_wants_it() {
 async fn an_smtp_server_is_spoken_to_as_it_wants_it() {
     use crate::testing::{MailOptions, MailServer};
     if functions::deno::find(std::path::Path::new("/nowhere")).await.is_ok_and(|found| found.program().is_none()) {
-        eprintln!("there is no Deno (AM_DENO_PATH) : the SMTP provider is not run");
+        crate::supabase::test_services::left_out("there is no Deno (AM_DENO_PATH)");
         return;
     }
     let server =

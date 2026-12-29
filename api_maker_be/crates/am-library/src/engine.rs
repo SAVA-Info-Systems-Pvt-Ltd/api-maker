@@ -620,6 +620,9 @@ impl Engine {
     }
 }
 
+/// The header the words beside a status come in, where they are not the usual ones ([`am_core::supabase::REASON`]).
+const WORDS: &str = "x-am-status-text";
+
 /// The time of now, in seconds : what the keys are checked against.
 fn chrono_now() -> i64 {
     std::time::SystemTime::now()
@@ -641,7 +644,13 @@ async fn fetch_on(state: Arc<AppState>, request: Request) -> Vec<u8> {
             remote: APP.ip(),
         };
         return match am_core::supabase::handle(&state.core, asked).await {
-            Some(Endpoint::Whole(reply)) => wire::answer(reply.status, &reply.headers, None, &reply.body),
+            Some(Endpoint::Whole(mut reply)) => {
+                // (A client reads headers alone : the words beside the status come as one it knows.)
+                for (name, _) in reply.headers.iter_mut().filter(|(name, _)| name == am_core::supabase::REASON) {
+                    WORDS.clone_into(name);
+                }
+                wire::answer(reply.status, &reply.headers, None, &reply.body)
+            }
             Some(Endpoint::Streamed { status, headers, body }) => {
                 let stream = pieces::keep(Source::endpoint(body), None);
                 wire::answer(status, &headers, Some(stream), b"")

@@ -11,9 +11,11 @@
 
 pub mod config;
 pub mod env_file;
+pub mod go_template;
 pub mod ident;
 pub mod import;
 pub mod rest;
+pub mod surface;
 
 /// The TOML of the settings, for what reads their tables.
 pub use toml;

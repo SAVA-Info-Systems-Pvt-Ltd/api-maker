@@ -111,7 +111,8 @@ async fn a_file_is_given_as_supabase_s_storage_gives_it() {
                 }
             };
             let reply = serve_file(&context, "open", name, &served, &asked, &extra).await;
-            let reply = reply.unwrap_or_else(|refused| refused.reply());
+            let mut reply = reply.unwrap_or_else(|refused| refused.reply());
+            super::super::say_the_charset(reply.status, &mut reply.headers);
             let what = format!("{} ({with_size}) : {}", case["name"], String::from_utf8_lossy(&reply.body));
             assert_eq!(json!(reply.status), case["status"], "{what}");
             let told =

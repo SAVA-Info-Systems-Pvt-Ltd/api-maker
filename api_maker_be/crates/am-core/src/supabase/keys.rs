@@ -16,7 +16,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use am_crypto::jws::{self, EcKey, Keys as JwsKeys, Refused};
+use am_crypto::jws::{self, EcKey, Keys as JwsKeys, Refused, SigningKey};
+
+use super::tokens::OwnKey;
 use am_supabase::rest::error::ApiError;
 use serde_json::{Map, Value, json};
 
@@ -43,9 +45,10 @@ pub struct ProjectKeys {
     /// The secret keys (`sb_secret_…`), the default first.
     pub secret: Vec<String>,
     /// The key user tokens are signed with.
-    pub signing: EcKey,
-    /// Other public keys tokens are checked with (a key which was rotated out).
-    pub verifying: Vec<(String, Vec<u8>)>,
+    pub signing: SigningKey,
+    /// Every key of the project a token may name by its id : the one which signs, then the others of `signing_keys_path` (a key
+    /// which was rotated out, one which is on standby).
+    own: Vec<(String, OwnKey)>,
     /// The issuers of `[auth.third_party]` and the keys they publish : their tokens are taken besides the project's own.
     pub third_party: Arc<super::third_party::ThirdPartyKeys>,
 }
@@ -60,6 +63,8 @@ pub enum KeyKind {
     Public,
     /// A secret key or the legacy `service_role` key.
     Secret,
+    /// None : a local project lets in who has no key ([`Caller::without_key`]).
+    None,
 }
 
 /// Who a request is from.
@@ -73,6 +78,9 @@ pub struct Caller {
     pub user_token: Option<String>,
     /// The kind of API key.
     pub key: KeyKind,
+    /// Whether Auth has a token to look at : one in `Authorization`, or the one Supabase's gateway makes of an opaque key
+    /// (`sb_…`). The legacy keys are JWTs, which the gateway passes on as they came : in `apikey` alone they are no token.
+    pub has_token: bool,
 }
 
 impl Caller {
@@ -110,16 +118,41 @@ fn object(value: Value) -> Map<String, Value> {
     }
 }
 
+/// A new signing key as a JWK with its private parts (`supabase gen signing-key`), of `ES256` or `RS256`.
+///
+/// # Errors
+///
+/// When the algorithm is another one, or the system gives no randomness.
+pub fn new_signing_key(algorithm: &str) -> Result<Value, String> {
+    jws::new_private_jwk(algorithm, &uuid::Uuid::new_v4().to_string()).map_err(|error| error.to_string())
+}
+
 /// The file `[auth] signing_keys_path` names : a path beside `api_maker/config.toml`, or beside the settings of
 /// `supabase/` (`supabase gen signing-key --append` writes `./signing_keys.json` there), else one of the folder the
 /// program runs in.
 /// In none of them, it is the one which is missing beside the settings of the project (`local` : those of Supabase).
-fn signing_keys_file(folder: &Path, path: &str, local: bool) -> PathBuf {
+#[must_use]
+pub fn signing_keys_file(folder: &Path, path: &str, local: bool) -> PathBuf {
     let path = path.trim_start_matches("./");
     let own = folder.join(path);
     let of_supabase = folder.parent().unwrap_or(folder).join("supabase").join(path);
     let missing = if local { of_supabase.clone() } else { own.clone() };
     [own, of_supabase, PathBuf::from(path)].into_iter().find(|file| file.is_file()).unwrap_or(missing)
+}
+
+impl Caller {
+    /// Who asks without a key, where nothing of the Internet comes : the gateway of a local Supabase passes such a request
+    /// on, and it is anybody's (`anon`). The one of supabase.com refuses it, and so does a project which is reached from
+    /// the Internet.
+    #[must_use]
+    pub fn without_key(project: &am_supabase::config::Project, asked: &super::Asked) -> Option<Self> {
+        let is_said = |name: &str| asked.header(name).is_some_and(|value| !value.trim().is_empty());
+        if is_said("apikey") || is_said("authorization") || !project.is_local() {
+            return None;
+        }
+        let claims = object(json!({ "role": "anon" }));
+        Some(Self { role: "anon".to_owned(), claims, user_token: None, key: KeyKind::None, has_token: false })
+    }
 }
 
 impl ProjectKeys {
@@ -144,6 +177,8 @@ impl ProjectKeys {
             Err(_) => Map::new(),
         };
         let mut changed = false;
+        let keys_before =
+            ["publishable_key", "secret_key"].map(|name| kept.get(name).and_then(Value::as_str).map(str::to_owned));
         let mut kept_text = |name: &str, make: &dyn Fn() -> String, changed: &mut bool| -> String {
             if let Some(found) = kept.get(name).and_then(Value::as_str) {
                 return found.to_owned();
@@ -180,34 +215,65 @@ impl ProjectKeys {
                 )
             }
         };
-        let anon_key = from_env("SUPABASE_ANON_KEY").unwrap_or_else(|| legacy("anon"));
-        let service_role_key = from_env("SUPABASE_SERVICE_ROLE_KEY").unwrap_or_else(|| legacy("service_role"));
-        let publishable = vec![from_env("SUPABASE_PUBLISHABLE_KEY").unwrap_or_else(|| {
-            if local {
-                LOCAL_PUBLISHABLE_KEY.to_owned()
-            } else {
-                kept_text("publishable_key", &|| format!("sb_publishable_{}", random_text(31)), &mut changed)
+        let given = |variable: &str, setting: &str| {
+            from_env(variable).or_else(|| project.text(&format!("auth.{setting}")).map(str::to_owned))
+        };
+        let anon_key = given("SUPABASE_ANON_KEY", "anon_key").unwrap_or_else(|| legacy("anon"));
+        let service_role_key =
+            given("SUPABASE_SERVICE_ROLE_KEY", "service_role_key").unwrap_or_else(|| legacy("service_role"));
+        // A key of the settings is the key. The one such a project had before API Maker read these settings goes on opening it : the
+        // kept one, or the one every local project has. That one opens everything when it is the secret one, so on the machine of a
+        // developer alone.
+        let mut key = |variable: &str, name: &str, everybody_s: &str, starts: &str, before: Option<String>| {
+            if let Some(key) = from_env(variable) {
+                return vec![key];
             }
-        })];
-        let secret = vec![from_env("SUPABASE_SECRET_KEY").unwrap_or_else(|| {
-            if local {
-                LOCAL_SECRET_KEY.to_owned()
-            } else {
-                kept_text("secret_key", &|| format!("sb_secret_{}", random_text(31)), &mut changed)
-            }
-        })];
+            let Some(key) = project.text(&format!("auth.{name}")) else {
+                return vec![if local {
+                    everybody_s.to_owned()
+                } else {
+                    kept_text(name, &|| format!("{starts}{}", random_text(31)), &mut changed)
+                }];
+            };
+            std::iter::once(key.to_owned()).chain(before.filter(|before| before != key)).collect()
+        };
+        let [publishable_before, secret_before] = keys_before;
+        let publishable = key(
+            "SUPABASE_PUBLISHABLE_KEY",
+            "publishable_key",
+            LOCAL_PUBLISHABLE_KEY,
+            "sb_publishable_",
+            if local { Some(LOCAL_PUBLISHABLE_KEY.to_owned()) } else { publishable_before },
+        );
+        let here = local && project.is_of_this_machine();
+        let secret = key(
+            "SUPABASE_SECRET_KEY",
+            "secret_key",
+            LOCAL_SECRET_KEY,
+            "sb_secret_",
+            if local { here.then(|| LOCAL_SECRET_KEY.to_owned()) } else { secret_before },
+        );
         // The signing key : a JWK file the settings name (Supabase's `signing_keys_path`), else the kept one.
+        let mut others = Vec::new();
         let signing = match project.text("auth.signing_keys_path") {
             Some(path) => {
                 let file = signing_keys_file(data.parent().unwrap_or(data), path, local);
                 let failed = |why: String| format!("[auth] signing_keys_path : {} : {why}", file.display());
                 let text = std::fs::read_to_string(&file).map_err(|error| failed(error.to_string()))?;
                 let keys: Value = serde_json::from_str(&text).map_err(|error| failed(error.to_string()))?;
-                let first = match &keys {
-                    Value::Array(list) => list.first().cloned().unwrap_or(Value::Null),
-                    other => other.clone(),
+                let mut keys = match keys {
+                    Value::Array(list) => list,
+                    other => vec![other],
                 };
-                EcKey::from_jwk(&first).map_err(|error| failed(error.to_string()))?
+                // The one which may sign ; the others are the ones tokens of before, or of after, are signed with.
+                let signs = |key: &Value| {
+                    let may = key.get("key_ops").and_then(Value::as_array);
+                    may.is_some_and(|may| may.iter().any(|one| one == "sign"))
+                };
+                let at = keys.iter().position(signs).unwrap_or(0);
+                let first = if keys.is_empty() { Value::Null } else { keys.remove(at) };
+                others = keys;
+                SigningKey::from_jwk(&first).map_err(|error| failed(error.to_string()))?
             }
             None => match (
                 kept.get("signing_kid").and_then(Value::as_str),
@@ -217,7 +283,7 @@ impl ProjectKeys {
                     use base64::Engine as _;
                     let bytes =
                         base64::engine::general_purpose::STANDARD.decode(pkcs8).map_err(|error| error.to_string())?;
-                    EcKey::from_pkcs8(kid, &bytes).map_err(|error| error.to_string())?
+                    SigningKey::Ec(EcKey::from_pkcs8(kid, &bytes).map_err(|error| error.to_string())?)
                 }
                 _ => {
                     use base64::Engine as _;
@@ -229,7 +295,7 @@ impl ProjectKeys {
                         Value::String(base64::engine::general_purpose::STANDARD.encode(key.pkcs8())),
                     );
                     changed = true;
-                    key
+                    SigningKey::Ec(key)
                 }
             },
         };
@@ -245,8 +311,11 @@ impl ProjectKeys {
             service_role_key,
             publishable,
             secret,
+            own: std::iter::once(&signing.public_jwk())
+                .chain(&others)
+                .map(|jwk| (jwk.get("kid").and_then(Value::as_str).unwrap_or_default().to_owned(), OwnKey::of(jwk)))
+                .collect(),
             signing,
-            verifying: Vec::new(),
             third_party,
         })
     }
@@ -254,7 +323,8 @@ impl ProjectKeys {
     /// The JWKS : the public halves of the signing keys.
     #[must_use]
     pub fn jwks(&self) -> Value {
-        json!({ "keys": [self.signing.public_jwk()] })
+        let public = self.own.iter().filter_map(|(_, key)| key.published());
+        json!({ "keys": public.collect::<Vec<Value>>() })
     }
 
     /// Checks a JWT : HS256 with the JWT secret, ES256 with the signing keys, and a token of an issuer of
@@ -280,12 +350,28 @@ impl ProjectKeys {
     ///
     /// Why it was refused.
     pub fn verify_own(&self, token: &str, now: i64) -> Result<Map<String, Value>, Refused> {
-        let signing = self.signing.public_bytes();
-        let mut public: Vec<(&str, &[u8])> = vec![(self.signing.kid.as_str(), signing.as_slice())];
-        for (kid, bytes) in &self.verifying {
-            public.push((kid.as_str(), bytes.as_slice()));
+        let points = self.own.iter().filter_map(|(kid, key)| Some((kid.as_str(), key.point()?)));
+        let keys = JwsKeys { secret: Some(self.jwt_secret.as_bytes()), public: points.collect() };
+        let checked = jws::verify(token, &keys, now);
+        // (A token of RSA, or of a secret which has an id.)
+        if matches!(checked, Err(Refused::Algorithm(_) | Refused::Signature)) && self.signed_by_another(token) {
+            let claims = jws::read_unchecked(token).map(|(_, claims)| claims).ok_or(Refused::Malformed)?;
+            let ends = claims.get("exp").and_then(Value::as_f64);
+            return if ends.is_some_and(|ends| now as f64 >= ends) { Err(Refused::Expired) } else { Ok(claims) };
         }
-        jws::verify(token, &JwsKeys { secret: Some(self.jwt_secret.as_bytes()), public }, now)
+        checked
+    }
+
+    /// Whether a token was signed with the key of the project it names, one which is no point of P-256.
+    fn signed_by_another(&self, token: &str) -> bool {
+        let Some((header, _)) = jws::read_unchecked(token) else { return false };
+        let text = |name: &str| header.get(name).and_then(Value::as_str).unwrap_or_default();
+        let (algorithm, kid) = (text("alg"), text("kid"));
+        let Some((signed, signature)) = token.rsplit_once('.') else { return false };
+        use base64::Engine as _;
+        let Ok(signature) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(signature) else { return false };
+        let named = self.own.iter().filter(|(id, key)| id == kid && key.point().is_none());
+        named.into_iter().any(|(_, key)| key.fits(algorithm) && key.verifies(algorithm, signed.as_bytes(), &signature))
     }
 
     /// The kind of an API key, and the claims it stands for : the legacy keys' own, the anon or service role key's for
@@ -311,23 +397,8 @@ impl ProjectKeys {
     }
 
     /// The keys of [`super::tokens`] : the secret, the project's own public keys, the keys of the issuers.
-    fn token_keys<'a>(
-        &'a self,
-        own: &'a [(String, Vec<u8>)],
-        outside: &'a [(String, Value)],
-    ) -> super::tokens::Keys<'a> {
-        super::tokens::Keys {
-            secret: self.jwt_secret.as_bytes(),
-            own: own.iter().map(|(kid, public)| (kid.as_str(), public.as_slice())).collect(),
-            outside,
-        }
-    }
-
-    /// The project's own public keys : the signing key, then the ones rotated out.
-    fn own_keys(&self) -> Vec<(String, Vec<u8>)> {
-        std::iter::once((self.signing.kid.clone(), self.signing.public_bytes()))
-            .chain(self.verifying.iter().cloned())
-            .collect()
+    fn token_keys<'a>(&'a self, outside: &'a [(String, Value)]) -> super::tokens::Keys<'a> {
+        super::tokens::Keys { secret: self.jwt_secret.as_bytes(), own: &self.own, outside }
     }
 
     /// Checks a user token as a service of Supabase does, with every key : the secret, the project's own, those of the
@@ -337,8 +408,7 @@ impl ProjectKeys {
         token: &str,
         check: impl FnOnce(&super::tokens::Keys<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        let own = self.own_keys();
-        let checked = self.third_party.with_keys(|outside| check(&self.token_keys(&own, outside)));
+        let checked = self.third_party.with_keys(|outside| check(&self.token_keys(outside)));
         if checked.is_err() {
             self.third_party.ask_again_for(token);
         }
@@ -365,9 +435,7 @@ impl ProjectKeys {
     /// what Auth says after `invalid JWT: unable to parse or verify signature, `.
     pub fn caller_own(&self, apikey: Option<&str>, authorization: Option<&str>, now: i64) -> Result<Caller, ApiError> {
         self.caller_checked(apikey, authorization, now, &|token, now| {
-            let own = self.own_keys();
-            super::tokens::gotrue(token, &self.token_keys(&own, &[]), now)
-                .map_err(|said| ApiError::new(403, "bad_jwt", said))
+            super::tokens::gotrue(token, &self.token_keys(&[]), now).map_err(|said| ApiError::new(403, "bad_jwt", said))
         })
     }
 
@@ -389,6 +457,40 @@ impl ProjectKeys {
         })
     }
 
+    /// [`Self::caller`] as Realtime takes it over HTTP.
+    ///
+    /// # Errors
+    ///
+    /// 401 when there is no key or a key which is not the project's ; for a token Realtime refuses, its code and its words.
+    pub fn caller_realtime(
+        &self,
+        apikey: Option<&str>,
+        authorization: Option<&str>,
+        now: i64,
+    ) -> Result<Caller, ApiError> {
+        self.caller_checked(apikey, authorization, now, &|token, now| {
+            self.realtime_claims(token, now).map_err(|(code, said)| ApiError::new(401, code, said))
+        })
+    }
+
+    /// The claims of a token of a channel, as Realtime checks it.
+    ///
+    /// # Errors
+    ///
+    /// Realtime's code and words for why it refuses it.
+    pub fn realtime_claims(&self, token: &str, now: i64) -> Result<Map<String, Value>, (&'static str, String)> {
+        self.checked_with_every_key(token, |keys| super::tokens::realtime(token, keys, now))
+    }
+
+    /// The claims of the token of a user who signs a request of the S3 protocol, as Storage checks it.
+    ///
+    /// # Errors
+    ///
+    /// Storage's words for why it refuses it.
+    pub fn storage_claims(&self, token: &str, now: i64) -> Result<Map<String, Value>, String> {
+        self.checked_with_every_key(token, |keys| super::tokens::storage(token, keys, now))
+    }
+
     /// The claims of the token of a request to a function with `verify_jwt`, as the Edge Runtime checks it.
     ///
     /// # Errors
@@ -396,6 +498,24 @@ impl ProjectKeys {
     /// Why the Edge Runtime refuses it.
     pub fn function_claims(&self, token: &str, now: i64) -> Result<Map<String, Value>, super::tokens::FunctionRefusal> {
         self.checked_with_every_key(token, |keys| super::tokens::edge_runtime(token, keys, now))
+    }
+
+    /// What Supabase's gateway hands a service as `Authorization` : what the request says there, else the JWT its opaque key
+    /// stands for, else its key as it came.
+    #[must_use]
+    pub fn authorization_of(&self, asked: &super::Asked) -> Option<String> {
+        if let Some(said) = asked.header("authorization").filter(|said| !said.starts_with("Bearer sb_")) {
+            return Some(said.to_owned());
+        }
+        let key = asked.header("apikey")?;
+        let is_one_of = |keys: &[String]| keys.iter().any(|own| own == key);
+        Some(if is_one_of(&self.secret) {
+            format!("Bearer {}", self.service_role_key)
+        } else if is_one_of(&self.publishable) {
+            format!("Bearer {}", self.anon_key)
+        } else {
+            key.to_owned()
+        })
     }
 
     /// Whether a text is an opaque key of the project (`sb_publishable_…`, `sb_secret_…`).
@@ -433,6 +553,7 @@ impl ProjectKeys {
                     claims,
                     user_token: Some(token.to_owned()),
                     key: kind,
+                    has_token: true,
                 }),
                 Err(refused) => Err(refused),
             },
@@ -441,6 +562,12 @@ impl ProjectKeys {
                 claims: key_claims,
                 user_token: None,
                 key: kind,
+                // (The gateway makes a token of the key in `apikey` when nothing else, or a key, stands in `Authorization`.)
+                has_token: match authorization {
+                    Some(_) if !bearer.is_some_and(|token| self.is_opaque_key(token)) => bearer.is_some(),
+                    Some(_) => apikey.is_some_and(|key| !key.trim().is_empty()),
+                    None => self.is_opaque_key(key),
+                },
             }),
         }
     }
@@ -496,7 +623,7 @@ mod tests {
         assert_eq!(keys.secret, [LOCAL_SECRET_KEY]);
         // The signing key is made once and kept.
         let again = ProjectKeys::load(&project, folder.path(), &no_env).expect("keys");
-        assert_eq!(again.signing.kid, keys.signing.kid);
+        assert_eq!(again.signing.kid(), keys.signing.kid());
         assert_eq!(again.jwks(), keys.jwks());
     }
 
@@ -522,6 +649,56 @@ mod tests {
         assert_eq!(from_env.jwt_secret, "from-the-environment-0123456789-0123456789");
     }
 
+    /// A key file with a key on standby, the one which signs (RSA, as `supabase gen signing-key --algorithm RS256` writes it), and a
+    /// secret which has an id : each checks the tokens which name it, the public ones are published.
+    #[test]
+    fn every_key_of_the_file_checks_tokens_and_the_one_which_may_signs_them() {
+        use base64::Engine as _;
+        let app = tempfile::tempdir().expect("a folder");
+        let (data, supabase) = (app.path().join("api_maker").join("data"), app.path().join("supabase"));
+        std::fs::create_dir_all(&data).and_then(|()| std::fs::create_dir_all(&supabase)).expect("the folders");
+        let standby = EcKey::generate("standby").expect("a key");
+        let mut signs: Value = serde_json::from_str(include_str!("testdata/rsa_signing_key.json")).expect("a JWK");
+        signs["kid"] = json!("signs");
+        let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("a secret of before");
+        let old = json!({ "kty": "oct", "kid": "old", "alg": "HS256", "k": secret, "key_ops": ["verify"] });
+        let file = json!([standby.public_jwk(), signs, old]).to_string();
+        std::fs::write(supabase.join("signing_keys.json"), file).expect("written");
+        let settings = "project_id = \"app\"\n[auth]\nsigning_keys_path = \"./signing_keys.json\"\n";
+        let keys = ProjectKeys::load(&of_supabase("config.toml", settings), &data, &no_env).expect("the keys");
+        assert_eq!(keys.signing.kid(), "signs");
+        let published = keys.jwks();
+        let ids: Vec<&str> =
+            published["keys"].as_array().expect("keys").iter().filter_map(|key| key["kid"].as_str()).collect();
+        assert_eq!(ids, ["signs", "standby"], "a secret is not told");
+        assert!(published["keys"][0].get("d").is_none() && published["keys"][0]["n"] == signs["n"]);
+        let claims = object(json!({ "sub": "u1", "role": "authenticated", "exp": 2_000 }));
+        let by_id = {
+            let header =
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","kid":"old","typ":"JWT"}"#);
+            let payload =
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Value::Object(claims.clone()).to_string());
+            let signed = jws::sign_hs256(&claims, b"a secret of before");
+            // (The signature is of the header with the id.)
+            use hmac::{KeyInit as _, Mac as _};
+            let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(b"a secret of before").expect("a key");
+            mac.update(format!("{header}.{payload}").as_bytes());
+            let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+            assert!(keys.verify_own(&signed, 1_000).is_err(), "without its id it is no key of the project");
+            format!("{header}.{payload}.{signature}")
+        };
+        for token in
+            [keys.signing.sign(&claims).expect("signed"), jws::sign_es256(&claims, &standby).expect("signed"), by_id]
+        {
+            assert_eq!(keys.verify_own(&token, 1_000).expect("taken")["sub"], "u1");
+            assert_eq!(keys.verify_own(&token, 3_000), Err(Refused::Expired));
+            let user = keys.caller_own(Some(LOCAL_PUBLISHABLE_KEY), Some(&format!("Bearer {token}")), 1_000);
+            assert_eq!(user.expect("a user").claims["sub"], "u1");
+            let forged = format!("{}x", &token[..token.len() - 1]);
+            assert!(keys.verify_own(&forged, 1_000).is_err());
+        }
+    }
+
     #[test]
     fn the_signing_key_is_read_beside_the_settings_which_name_it() {
         use base64::Engine as _;
@@ -545,9 +722,9 @@ mod tests {
         let missing = supabase.join("signing_keys.json").display().to_string();
         assert!(said.contains("signing_keys_path") && said.contains(&missing), "{said}");
         write(&supabase, "of-supabase");
-        assert_eq!(ProjectKeys::load(&project, &data, &no_env).expect("keys").signing.kid, "of-supabase");
+        assert_eq!(ProjectKeys::load(&project, &data, &no_env).expect("keys").signing.kid(), "of-supabase");
         write(&folder, "of-api-maker");
-        assert_eq!(ProjectKeys::load(&project, &data, &no_env).expect("keys").signing.kid, "of-api-maker");
+        assert_eq!(ProjectKeys::load(&project, &data, &no_env).expect("keys").signing.kid(), "of-api-maker");
     }
 
     #[test]
@@ -565,9 +742,10 @@ mod tests {
         let legacy =
             keys.caller(Some(&keys.anon_key.clone()), Some(&format!("Bearer {}", keys.anon_key)), now).expect("legacy");
         assert_eq!(legacy.role, "anon");
-        let token =
-            jws::sign_es256(&object(json!({ "sub": "u1", "role": "authenticated", "exp": now + 60 })), &keys.signing)
-                .expect("signed");
+        let token = keys
+            .signing
+            .sign(&object(json!({ "sub": "u1", "role": "authenticated", "exp": now + 60 })))
+            .expect("signed");
         let user = keys.caller(Some(LOCAL_PUBLISHABLE_KEY), Some(&format!("Bearer {token}")), now).expect("user");
         assert_eq!((user.role.as_str(), user.user_id()), ("authenticated", Some("u1")));
         assert!(user.authenticated());

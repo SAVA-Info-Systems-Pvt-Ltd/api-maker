@@ -12,22 +12,32 @@ export type Database = {
           }
           Functions: {
             "archive":
-{ Args: { "queue_name": string,"message_id": number }; Returns: boolean
+{ Args: { "message_id": number,"queue_name": string }; Returns: boolean
                            },
 "delete":
-{ Args: { "queue_name": string,"message_id": number }; Returns: boolean
+{ Args: { "message_id": number,"queue_name": string }; Returns: boolean
                            },
 "pop":
-{ Args: { "queue_name": string }; Returns: unknown
-                           },
+{ Args: { "queue_name": string }; Returns: unknown[]
+                          SetofOptions: {
+        from: "*"
+        to: "message_record"
+        isOneToOne: false
+        isSetofReturn: true
+      } },
 "read":
-{ Args: { "queue_name": string,"sleep_seconds": number,"n": number }; Returns: unknown
-                           },
+{ Args: { "n": number,"queue_name": string,"sleep_seconds": number }; Returns: unknown[]
+                          SetofOptions: {
+        from: "*"
+        to: "message_record"
+        isOneToOne: false
+        isSetofReturn: true
+      } },
 "send":
-{ Args: { "queue_name": string,"message": Json,"sleep_seconds"?: number }; Returns: number[]
+{ Args: { "message": Json,"queue_name": string,"sleep_seconds"?: number }; Returns: number[]
                            },
 "send_batch":
-{ Args: { "queue_name": string,"messages": (Json)[],"sleep_seconds"?: number }; Returns: number[]
+{ Args: { "messages": (Json)[],"queue_name": string,"sleep_seconds"?: number }; Returns: number[]
                            }
           }
           Enums: {
@@ -423,7 +433,7 @@ isOneToOne: false
           Views: {
             "team_stats": {
                   Row: {
-                    "done_count": number | null,"task_count": number | null,"team_id": string
+                    "done_count": number,"task_count": number,"team_id": string
                   }
                   ComputedFields: never
                   Relationships: [

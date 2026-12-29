@@ -1,0 +1,57 @@
+# Every address, message and option of Supabase Realtime (`/realtime/v1`), and what API Maker does with it.
+#
+# From the sources of Realtime 2.194.4 (`lib/realtime_web`).
+#
+#   same       it does what it does on Supabase : the comparison (tools/supabase_compat) asks both and finds no difference
+#   different  it is done in another way, on purpose
+#   absent     API Maker has no such thing
+#   open       it is to be done
+
+GET /websocket | same
+GET /websocket?vsn=1.0.0 | same
+GET /websocket?vsn=2.0.0 | same
+POST /api/broadcast | same
+POST /api/broadcast/{topic}/events/{event} | same
+GET /api/ping | same
+* /api/tenants | absent | The projects of Supabase's platform : one server of API Maker runs one project.
+message phx_join | same
+message phx_leave | same
+message heartbeat | same
+message access_token | same
+message broadcast | same
+message broadcast (binary) | same
+message presence track | same
+message presence untrack | same
+config private | same
+config broadcast.self | same
+config broadcast.ack | same
+config broadcast.replay | same
+config broadcast.replication_ready | same
+config presence.key | same
+config presence.enabled | same
+config postgres_changes | same
+config postgres_changes_options.wait | same
+config postgres_changes_options.timeout | same
+changes event * | same
+changes event INSERT | same
+changes event UPDATE | same
+changes event DELETE | same
+changes filter eq | same
+changes filter neq | same
+changes filter gt | same
+changes filter gte | same
+changes filter lt | same
+changes filter lte | same
+changes filter in | same
+changes filter like | same
+changes filter ilike | same
+changes filter match | same
+changes filter imatch | same
+changes filter is | same
+changes filter isdistinct | same
+changes filter not | same
+sql realtime.send | same
+sql realtime.send_binary | same
+sql realtime.broadcast_changes | same
+sql realtime.topic | same
+sql realtime.messages | same

@@ -146,7 +146,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_page_turns_pg_graphql_on_and_runs_a_query() {
-        let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+        let Some(url) = crate::supabase::test_services::supabase_database() else { return };
         let folder = tempfile::tempdir().unwrap();
         let own = folder.path().join("api_maker");
         std::fs::create_dir_all(&own).unwrap();

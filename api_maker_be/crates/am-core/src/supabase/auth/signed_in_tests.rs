@@ -1,6 +1,6 @@
 //! Who is signed in (`GET /user`), which an app asks before each of its pages : what is said of a token whose user, session or
 //! ids are not there, and the one statement which finds them, kept prepared on the connections. The tests need a database with
-//! Supabase's schemas (`AM_TEST_SUPABASE_DB`) : else they do nothing.
+//! Supabase's schemas (`AM_TEST_SUPABASE_DB`).
 
 use bytes::Bytes;
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ async fn somebody(context: &Context) -> (String, String) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_token_whose_user_or_session_is_not_there_is_refused_as_auth_refuses_it() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let (_app, context) = project(&url, "");
     let ((token, ann), (_, bob)) = (somebody(&context).await, somebody(&context).await);
     let who = async |token: &str| ask(&context, "GET", "/user", token, &Value::Null).await;
@@ -123,7 +123,7 @@ async fn a_token_whose_user_or_session_is_not_there_is_refused_as_auth_refuses_i
 /// (a pooler), or whose columns changed, is asked again and answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_statement_which_finds_who_is_signed_in_is_kept_prepared() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     for (api, kept) in [("", 1), ("prepared_statements = false", 0)] {
         let (_app, context) = project(&url, api);
         let (token, id) = somebody(&context).await;

@@ -8,10 +8,11 @@
 //! `[sms] sending` says it otherwise : `catcher` (kept, wherever the project runs, even when a hook is set) or `hook`.
 
 use am_supabase::config::Project;
+use am_supabase::go_template::Kind;
 use serde_json::{Map, Value, json};
 
 use super::hooks::{self, Name};
-use super::mail::{Mail, Written, random_id, render};
+use super::mail::{Mail, random_id, render};
 use super::{AuthError, Result, Settings};
 use crate::supabase::Context;
 
@@ -68,12 +69,49 @@ pub async fn send(
     phone: &str,
     code: &str,
 ) -> Result<Option<String>> {
-    let text = render(Written::Text, &settings.sms_template, &[("Code", code)], &Map::new());
+    send_as(context, settings, user, phone, code, (&settings.sms_template, None)).await
+}
+
+/// Sends the code of a second factor (`[auth.mfa.phone]`) : its own text, and the hook is told that it is one
+/// (`sms_type: "mfa"`).
+///
+/// # Errors
+///
+/// That it could not be sent. (What the hook said of it is in the log, as with GoTrue.)
+pub(super) async fn send_second_factor(
+    context: &Context,
+    settings: &Settings,
+    user: &Value,
+    phone: &str,
+    code: &str,
+) -> Result<()> {
+    let sent = send_as(context, settings, user, phone, code, (&settings.phone_factor.template, Some("mfa"))).await;
+    sent.map(|_| ()).map_err(|error| {
+        tracing::warn!(why = %error.message, "the code of a second factor was not sent");
+        let nobody = error.message == NOBODY;
+        AuthError::unexpected(if nobody { "Failed to get SMS provider" } else { "error invoking hook" })
+    })
+}
+
+/// What a code is answered when nothing sends it.
+const NOBODY: &str = "Unable to get SMS provider";
+
+async fn send_as(
+    context: &Context,
+    settings: &Settings,
+    user: &Value,
+    phone: &str,
+    code: &str,
+    (template, kind): (&str, Option<&str>),
+) -> Result<Option<String>> {
+    let mut values = Map::new();
+    values.insert("Code".to_owned(), json!(code));
+    let text = render(Kind::Text, template, "Your code is {{ .Code }}", &values);
     let hook = match Sending::of(&context.project) {
         Sending::Catcher => return Ok(Some(keep(context, phone, text))),
         Sending::Nowhere => {
             tracing::error!("an SMS of Auth went nowhere : {SET_A_HOOK}");
-            return Err(AuthError::unexpected("Unable to get SMS provider"));
+            return Err(AuthError::unexpected(NOBODY));
         }
         Sending::Hook => match settings.hooks.get(Name::SendSms) {
             Ok(Some(hook)) => hook,
@@ -88,14 +126,18 @@ pub async fn send(
             refused => {
                 let why = refused.err().unwrap_or("[auth.hook.send_sms] is not enabled.");
                 tracing::error!(why, "an SMS of Auth went nowhere");
-                return Err(AuthError::unexpected("Unable to get SMS provider"));
+                return Err(AuthError::unexpected(NOBODY));
             }
         },
     };
     let mut about = Map::new();
     about.insert("user".to_owned(), user.clone());
     // `text` is more than GoTrue tells : the text of the settings, ready to be sent.
-    about.insert("sms".to_owned(), json!({ "otp": code, "phone": phone, "text": text }));
+    let mut sms = json!({ "otp": code, "phone": phone, "text": text });
+    if let Some(kind) = kind {
+        sms["sms_type"] = json!(kind);
+    }
+    about.insert("sms".to_owned(), sms);
     hooks::call(context, settings, hook, about).await?;
     // On a developer's machine the catcher shows what went out, too.
     if settings.local {

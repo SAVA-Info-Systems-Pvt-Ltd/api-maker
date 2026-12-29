@@ -42,6 +42,9 @@ pub fn as_rpc(asked: &Asked) -> Asked {
 
 /// Answers a request of `/graphql/v1`.
 pub async fn handle(context: &Context, asked: &Asked, now: i64) -> Reply {
+    if asked.path.strip_prefix(PATH) == Some("/") {
+        return Reply::of_error(&super::ApiError::new(404, "PGRST125", "Invalid path specified in request URL"));
+    }
     super::rest::handle(context, &as_rpc(asked), now).await
 }
 
@@ -142,18 +145,23 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn graphql_reads_what_the_policies_let_the_caller_read() {
-        let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+        let Some(url) = crate::supabase::test_services::supabase_database() else { return };
         let folder = tempfile::tempdir().unwrap();
         let own = folder.path().join("api_maker");
         std::fs::create_dir_all(&own).unwrap();
         std::fs::write(own.join("config.toml"), format!("[db]\nurl = \"{url}\"\n")).unwrap();
         let context = Context::of_folder(&own, &|_| None).unwrap();
         let (anon, service) = (context.keys.anon_key.clone(), context.keys.service_role_key.clone());
-        // No key : the gateway's answer.
+        // No key : anybody's request on a developer's machine, and the refusal of the gateway where the project is reached from
+        // the Internet.
         let mut keyless = asked("POST", PATH, &[("content-type", "application/json")]);
         keyless.body = bytes::Bytes::from_static(br#"{"query":"{ __typename }"}"#);
         let reply = handle(&context, &keyless, chrono::Utc::now().timestamp()).await;
-        assert_eq!(reply.status, 401, "{}", String::from_utf8_lossy(&reply.body));
+        assert_eq!(reply.status, 200, "{}", String::from_utf8_lossy(&reply.body));
+        let settings = format!("[api]\nexternal_url = \"https://gq.example.com\"\n\n[db]\nurl = \"{url}\"\n");
+        std::fs::write(own.join("config.toml"), settings).unwrap();
+        let far = Context::of_folder(&own, &|_| None).unwrap();
+        assert_eq!(handle(&far, &keyless, chrono::Utc::now().timestamp()).await.status, 401);
 
         let table = format!("gq_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         context.turn_on_extension("pg_graphql").await.unwrap();

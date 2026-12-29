@@ -9,8 +9,8 @@ export interface IBackendSettings {
     dockerImage?: string;
     /** Why the server does not update itself from the panel : it runs in a container of an image, whose version is its own. */
     selfUpdateRefusal?: string;
-    /** Who changes the version then : API Maker Launchpad, or the person who runs the container (`docker`). */
-    selfUpdateBy?: 'launchpad' | 'docker';
+    /** Who changes the version then : API Maker Cloud, API Maker Launchpad, or the person who runs the container (`docker`). */
+    selfUpdateBy?: 'cloud' | 'launchpad' | 'docker';
     /**
      * How the server was installed : API Maker Cloud, API Maker Launchpad, the install script of the website, the Docker image run by
      * hand, the npm package, a folder of one's own, or a build of the sources. Missing on older servers.

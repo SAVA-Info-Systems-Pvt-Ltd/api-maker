@@ -1,6 +1,6 @@
 //! The gateway of the functions as Supabase's answers (recorded against Supabase CLI 3.6), where functions are found,
 //! what they read from their environment, and functions run by Deno : those tests need one (`AM_DENO_PATH`, or the
-//! engine's own already downloaded), else they do nothing. They download nothing.
+//! engine's own already downloaded). They download nothing.
 //!
 //! The functions which run do so three times ([`wherever_they_run`]) : as processes of this machine, in a sandbox which is
 //! one of this machine too, and in one of Docker, when `AM_TEST_SANDBOX_DOCKER` says that it is there (its image is built,
@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::app::App;
+use crate::supabase::test_services::left_out;
 
 /// A project with functions where Supabase keeps them, and one the importer wrote.
 fn project() -> (tempfile::TempDir, Context) {
@@ -209,6 +210,11 @@ fn verify_jwt_refuses_as_supabase() {
     assert!(refused(&[("apikey", &context.keys.secret[0])]).is_none());
     assert!(refused(&[("apikey", &context.keys.anon_key)]).is_none());
     assert!(refused(&[("authorization", &format!("Bearer {user}"))]).is_none());
+    // Any white space behind the word, a header which says nothing, and more than one token.
+    assert!(refused(&[("authorization", &format!("Bearer\t{user}"))]).is_none());
+    assert_eq!(code(refused(&[("authorization", "")])), Some((401, "UNAUTHORIZED_NO_AUTH_HEADER".to_owned())));
+    let twice = format!("Bearer {user}, Bearer {user}");
+    assert_eq!(code(refused(&[("authorization", &twice)])), Some((401, "UNAUTHORIZED_JWT".to_owned())));
 }
 
 #[test]
@@ -246,7 +252,7 @@ async fn a_function_finds_its_project_where_the_engine_listens() {
 fn a_function_is_told_where_the_caller_found_it() {
     let told = |headers: &[(&str, &str)]| {
         let headers: std::collections::BTreeMap<&str, String> =
-            forwarded(&asked("GET", "/functions/v1/mcp/a", headers)).into_iter().collect();
+            asked("GET", "/functions/v1/mcp/a", headers).forwarded("/functions/v1/").into_iter().collect();
         ["x-forwarded-proto", "x-forwarded-host", "x-forwarded-port"]
             .map(|name| headers.get(name).cloned().unwrap_or_default())
     };
@@ -261,7 +267,7 @@ fn a_function_is_told_where_the_caller_found_it() {
         told(&[("host", "127.0.0.1:38246"), ("x-forwarded-host", "crm.example.test"), ("x-forwarded-proto", "https"),]),
         ["", "", "443"]
     );
-    let all = forwarded(&asked("GET", "/functions/v1/mcp/a", &[]));
+    let all = asked("GET", "/functions/v1/mcp/a", &[]).forwarded("/functions/v1/");
     assert!(all.contains(&("x-forwarded-path", "/functions/v1/mcp/a".to_owned())));
     assert!(all.contains(&("x-forwarded-prefix", "/functions/v1/".to_owned())));
 }
@@ -285,6 +291,9 @@ fn a_function_reads_its_own_env_file_over_the_shared_values() {
     assert_eq!(of("pay", "SUPABASE_FUNCTION_SLUG").as_deref(), Some("pay"));
     assert_eq!(of("pay", "SB_JWT_ISSUER"), Some(format!("{}/auth/v1", project.context.project.external_url)));
     assert_eq!(of("hello", "FROM_CONFIG").as_deref(), Some("shared"));
+    // Where it runs, and which version of its code.
+    assert_eq!(of("pay", "SB_REGION").as_deref(), Some("local"));
+    assert!(of("pay", "DENO_DEPLOYMENT_ID").is_some_and(|version| version.contains("_pay_")));
     // A name of Supabase's stays the engine's, as the CLI skips it.
     assert_eq!(of("pay", "SUPABASE_URL"), of("hello", "SUPABASE_URL"));
     assert_ne!(of("pay", "SUPABASE_URL").as_deref(), Some("http://elsewhere"));
@@ -296,6 +305,22 @@ fn a_function_reads_its_own_env_file_over_the_shared_values() {
     std::fs::create_dir_all(&own).unwrap();
     std::fs::write(own.join(".env"), "STRIPE_KEY=sk_test_2\n").unwrap();
     assert_eq!(of("pay", "STRIPE_KEY").as_deref(), Some("sk_test_2"));
+}
+
+/// `[functions.<name>.env]` : variables of the project's environment one function reads.
+#[test]
+fn a_function_reads_what_the_settings_give_it_alone() {
+    let settings =
+        "[functions.pay.env]\nSTRIPE_KEY = \"env(PATH)\"\nPLAIN = \"as written\"\nNOT_SET = \"env(NOBODY_SET_THIS)\"\n";
+    let project = Functioning::made(settings, &[OWN_FILE]);
+    let of = |function: &str, variable: &str| {
+        let values = environment_for(&project.context, function);
+        values.iter().find(|(name, _)| name == variable).map(|(_, value)| value.clone())
+    };
+    assert_eq!(of("pay", "PLAIN").as_deref(), Some("as written"));
+    assert_ne!(of("pay", "STRIPE_KEY").as_deref(), Some("env(PATH)"), "a name of the environment is read there");
+    assert_eq!(of("pay", "NOT_SET"), None);
+    assert_eq!(of("hello", "PLAIN"), None, "another function does not read it");
 }
 
 async fn a_function_runs_with_its_own_variables(way: Way) {
@@ -310,11 +335,11 @@ async fn a_function_runs_with_its_own_variables(way: Way) {
     project.end().await;
 }
 
-/// Whether a Deno is there : a test of a whole call is skipped without it.
+/// Whether a Deno is there ([`crate::supabase::test_services`]).
 async fn has_deno() -> bool {
     let there = deno::find(Path::new("/nowhere")).await.is_ok_and(|found| found.program().is_some());
     if !there {
-        eprintln!("there is no Deno (AM_DENO_PATH) : the functions are not run");
+        left_out("there is no Deno (on the PATH, or where AM_DENO_PATH says)");
     }
     there
 }
@@ -337,8 +362,12 @@ impl Way {
             Self::Process => has_deno().await,
             Self::Sandbox => cfg!(unix) && has_deno().await,
             Self::Docker => {
-                std::env::var_os("AM_TEST_SANDBOX_DOCKER").is_some()
-                    && am_sandbox::docker::Docker::local().is_there().await
+                let there = std::env::var_os("AM_TEST_SANDBOX_DOCKER").is_some()
+                    && am_sandbox::docker::Docker::local().is_there().await;
+                if !there {
+                    left_out("AM_TEST_SANDBOX_DOCKER is not set, or Docker does not answer");
+                }
+                there
             }
         }
     }
@@ -746,11 +775,22 @@ async fn a_function_which_is_broken_says_why(way: Way) {
             ("broken/index.ts", "import { x } from './missing.ts'\nDeno.serve(() => new Response(x))\n"),
             (
                 "throws/index.ts",
-                "Deno.serve((req) => { if (req.url.includes('late')) { Promise.reject(new Error('nobody waits')); return new Response('went on') } throw new Error('boom') })\n",
+                "Deno.serve((req) => { if (req.url.includes('late')) { Promise.reject(new Error('nobody waits')); return new Response('went on') } if (req.url.includes('none')) return; throw new Error('boom') })\n",
             ),
             ("silent/index.ts", "console.log('I do nothing')\n"),
+            ("early/index.ts", "Promise.reject(new Error('an aside'))\nawait new Promise((next) => setTimeout(next, 50))\nthrow new Error('not today')\n"),
+            ("aside/index.ts", "Promise.reject(new Error('an aside'))\nawait new Promise((next) => setTimeout(next, 50))\nDeno.serve(() => new Response('here'))\n"),
         ],
     ).await;
+    // Code which throws before it serves says so at once, and what fails beside it does not end it.
+    let began = std::time::Instant::now();
+    assert_eq!(
+        project.ask("early").await,
+        (500, r#"{"code":"WORKER_ERROR","message":"Function exited due to an error (please check logs)"}"#.to_owned())
+    );
+    assert!(began.elapsed() < Duration::from_secs(60), "{:?}", began.elapsed());
+    assert!(project.wrote("early", "Error: not today").await);
+    assert_eq!(project.ask("aside").await, (200, "here".to_owned()));
     let (status, refused) = project.ask("broken").await;
     assert_eq!(
         (status, refused.as_str()),
@@ -770,10 +810,8 @@ async fn a_function_which_is_broken_says_why(way: Way) {
     assert_eq!(project.ask("broken").await, (200, "mended".to_owned()));
     assert_eq!(project.context.functions.state("broken"), (true, None));
     let (status, thrown) = project.ask("throws").await;
-    assert_eq!(
-        (status, thrown.as_str()),
-        (500, r#"{"code":"WORKER_ERROR","message":"Function exited due to an error (please check logs)"}"#)
-    );
+    assert_eq!((status, thrown.as_str()), (500, "Internal Server Error"));
+    assert_eq!(project.ask("throws?none").await, (502, "Bad Gateway".to_owned()));
     assert!(project.wrote("throws", "Error: boom").await);
     // A promise nobody waits for does not end the function.
     assert_eq!(project.ask("throws?late").await, (200, "went on".to_owned()));
@@ -839,7 +877,7 @@ async fn a_function_sees_its_own_secrets_and_files_alone(way: Way) {
     let seen: Value = serde_json::from_str(&seen).unwrap();
     let mut names: Vec<String> = environment(&project.context).into_iter().map(|(name, _)| name).collect();
     // What the runtime of Supabase says of itself.
-    names.extend(["SB_EXECUTION_ID", "SUPABASE_FUNCTION_SLUG"].map(str::to_owned));
+    names.extend(["SB_EXECUTION_ID", "SUPABASE_FUNCTION_SLUG", "SB_REGION", "DENO_DEPLOYMENT_ID"].map(str::to_owned));
     names.sort();
     let proxies = |name: &str| name.to_ascii_lowercase().ends_with("_proxy");
     let visible: Vec<&str> =
@@ -849,7 +887,8 @@ async fn a_function_sees_its_own_secrets_and_files_alone(way: Way) {
     } else {
         // The variables of its sandbox are there too (`PATH`), but the ones of API Maker and of Deno.
         assert!(names.iter().all(|name| visible.contains(&name.as_str())), "{visible:?}");
-        assert!(!visible.iter().any(|name| name.starts_with("AM_") || name.starts_with("DENO_")), "{visible:?}");
+        let is_of_deno = |name: &str| name.starts_with("DENO_") && name != "DENO_DEPLOYMENT_ID";
+        assert!(!visible.iter().any(|name| name.starts_with("AM_") || is_of_deno(name)), "{visible:?}");
         assert!(visible.contains(&"PATH"), "{visible:?}");
     }
     assert!(names.contains(&"MINE".to_owned()));
@@ -1142,39 +1181,49 @@ async fn a_function_without_an_end_to_its_memory_ends_alone(way: Way) {
 
 /// A server of this machine which answers each request with what `answer` makes of its first line, its headers and its body.
 async fn serving(answer: impl Fn(&str, &str) -> String + Send + Sync + 'static) -> u16 {
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let listening = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listening.local_addr().unwrap().port();
     let answer = Arc::new(answer);
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listening.accept().await {
-            let answer = Arc::clone(&answer);
-            tokio::spawn(async move {
-                let mut asked = Vec::new();
-                let mut piece = [0_u8; 4096];
-                let (head, body) = loop {
-                    let Ok(read) = stream.read(&mut piece).await else { return };
-                    asked.extend_from_slice(&piece[..read]);
-                    let text = String::from_utf8_lossy(&asked).into_owned();
-                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
-                        if read == 0 {
-                            return;
-                        }
-                        continue;
-                    };
-                    let length = head.to_ascii_lowercase().split_once("content-length: ").map(|(_, rest)| {
-                        rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<usize>().unwrap()
-                    });
-                    if body.len() >= length.unwrap_or(0) || read == 0 {
-                        break (head.to_owned(), body.to_owned());
-                    }
-                };
-                let _ = stream.write_all(answer(&head, &body).as_bytes()).await;
-                let _ = stream.shutdown().await;
-            });
-        }
-    });
+    // (`localhost` may be `::1` first, where another program could have the same port.)
+    let beside = tokio::net::TcpListener::bind(("::1", port)).await;
+    for listening in std::iter::once(listening).chain(beside.ok()) {
+        let answer = Arc::clone(&answer);
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listening.accept().await {
+                tokio::spawn(answers(stream, Arc::clone(&answer)));
+            }
+        });
+    }
     port
+}
+
+/// Answers the one request of a connection.
+async fn answers(
+    mut stream: tokio::net::TcpStream,
+    answer: Arc<impl Fn(&str, &str) -> String + Send + Sync + 'static>,
+) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut asked = Vec::new();
+    let mut piece = [0_u8; 4096];
+    let (head, body) = loop {
+        let Ok(read) = stream.read(&mut piece).await else { return };
+        asked.extend_from_slice(&piece[..read]);
+        let text = String::from_utf8_lossy(&asked).into_owned();
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            if read == 0 {
+                return;
+            }
+            continue;
+        };
+        let length = head.to_ascii_lowercase().split_once("content-length: ").map(|(_, rest)| {
+            rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<usize>().unwrap()
+        });
+        if body.len() >= length.unwrap_or(0) || read == 0 {
+            break (head.to_owned(), body.to_owned());
+        }
+    };
+    let _ = stream.write_all(answer(&head, &body).as_bytes()).await;
+    let _ = stream.shutdown().await;
 }
 
 fn answered(status: &str, kind: &str, body: &str) -> String {

@@ -1,5 +1,4 @@
-//! The pages which read what the project has, against a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`) :
-//! else the live test does nothing.
+//! The pages which read what the project has, against a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`).
 
 use bson::doc;
 use serde_json::json;
@@ -8,7 +7,7 @@ use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_page_reads_what_the_project_has() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let tag = uuid::Uuid::new_v4().simple().to_string()[..10].to_owned();
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");

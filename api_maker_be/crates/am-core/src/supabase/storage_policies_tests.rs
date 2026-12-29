@@ -1,7 +1,7 @@
 //! What the policies of `storage.objects` let somebody do, against what Supabase's Storage answered to the same requests
 //! (`testdata/storage/policies.jsonl`, recorded by `record.mjs` beside it) : policies to read, add, change and delete files in
 //! every combination, and every operation on a file under each. The test needs a database with Storage's schema
-//! (`AM_TEST_SUPABASE_DB`) : else it does nothing.
+//! (`AM_TEST_SUPABASE_DB`).
 
 use std::collections::BTreeMap;
 
@@ -57,7 +57,7 @@ fn kinds(answer: &Value, bucket: &str, person: &str) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_policies_let_do_what_they_let_do_on_supabase() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");
     std::fs::create_dir_all(&own).unwrap();
@@ -103,8 +103,10 @@ async fn the_policies_let_do_what_they_let_do_on_supabase() {
         };
         for case in cases {
             let left = names("''").await;
-            let all = json!({ "prefixes": left }).to_string();
-            assert_eq!(asks.ask("DELETE", "/object/{bucket}", &server, Vec::new(), &all).await.0, 200);
+            if left != json!([]) {
+                let all = json!({ "prefixes": left }).to_string();
+                assert_eq!(asks.ask("DELETE", "/object/{bucket}", &server, Vec::new(), &all).await.0, 200);
+            }
             for file in ["there.txt", "second.txt"] {
                 let path = format!("/object/{{bucket}}/{file}");
                 let kept = asks.ask("POST", &path, &server, header("content-type", "text/plain"), "old").await;

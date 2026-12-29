@@ -9,13 +9,14 @@
 //! master save) : each one gets the value which links it to that row, by the columns the schema names or, when it
 //! names none, by the ones `deep` reads them by.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use am_value::js::value::{is_truthy, to_text};
 use bson::{Bson, Document, doc};
 use futures_util::future::BoxFuture;
 
-use super::{context, deep, path, schema};
+use super::{context, deep, schema, sql};
 use crate::app::App;
 use crate::consts::{InstanceApi, InstanceApiKind, header, path as api_path, status};
 use crate::error::{Outcome, ResponseError, Thrown};
@@ -196,6 +197,9 @@ pub(super) fn save_or_update<'a>(
             .and_then(|key| row.as_document().and_then(|row| row.get(key)))
             .cloned()
             .unwrap_or(Bson::Undefined);
+        // The other columns of a key of several : the row is found, changed and taken back by all of them, or it would be the
+        // row of somebody else which has the same first one.
+        let others = other_columns(found.as_deref(), target.key.as_deref());
         let mut headers = saving.headers.clone();
         headers.insert(header::GET_ENCRYPTED_DATA, Bson::Undefined);
         // The row is looked for and saved as the caller of the request would do it with the APIs of its table : for an
@@ -211,7 +215,8 @@ pub(super) fn save_or_update<'a>(
             let mut asked = headers.clone();
             asked.insert(header::ENCRYPTED_PAYLOAD, Bson::Undefined);
             let url = target.url(&format!("/get-by-id/{}/{key}", id_text(&id)));
-            let request = request_of("GET", url, asked, params(Some(&id)), inside.clone());
+            let about = Internals { beside: values_of(&row, &others).map(Arc::new), ..inside.clone() };
+            let request = request_of("GET", url, asked, params(Some(&id)), about);
             let envelope = super::call(app, request, target.api(InstanceApiKind::GetById)).await?;
             if let Some(errors) = errors_of(&envelope) {
                 return Err(Thrown::Errors(errors));
@@ -240,9 +245,10 @@ pub(super) fn save_or_update<'a>(
         } else {
             ("POST", "/save-single-or-multiple".to_owned(), InstanceApiKind::BulkInsert)
         };
-        let internals = Internals { transactions: Some(Arc::clone(saving.transactions)), ..inside };
+        let beside = if update { values_of(&row, &others).map(Arc::new) } else { None };
+        let internals = Internals { transactions: Some(Arc::clone(saving.transactions)), beside, ..inside };
         let mut request = request_of(method, target.url(&tail), headers, params(Some(&id)), internals);
-        let (query, added) = query_for(saving.query, wanted, found.as_deref());
+        let (query, added) = query_for(saving.query, wanted, found.as_deref(), &others);
         request.query = Bson::Document(query);
         request.body = row;
         // The functions of the schema of that table run where the ones of this request do.
@@ -254,10 +260,11 @@ pub(super) fn save_or_update<'a>(
         // What was done is noted : it is taken back when the request fails further on.
         let key = target.key.clone().unwrap_or_default();
         let key_of = |row: &Bson| row.as_document().and_then(|row| row.get(&key)).cloned().unwrap_or(Bson::Undefined);
-        let done = |id: Bson, before: Option<Document>| Transaction {
+        let done = |id: Bson, now: &Bson, before: Option<Document>| Transaction {
             operation: if update { Operation::Update } else { Operation::Insert },
             params: target.params(Some(&id)),
             primary_key: key.clone(),
+            beside: values_of(now, &others).unwrap_or_default(),
             headers: saving.headers.clone(),
             before,
             virtual_row: None,
@@ -266,11 +273,11 @@ pub(super) fn save_or_update<'a>(
         let note = |data: &Bson, before: Option<Document>| match data {
             Bson::Array(rows) if !update => {
                 for row in rows {
-                    saving.transactions.push(done(key_of(row), None));
+                    saving.transactions.push(done(key_of(row), row, None));
                 }
             }
-            Bson::Document(_) => saving.transactions.push(done(key_of(data), before)),
-            _ if update => saving.transactions.push(done(id.clone(), before)),
+            Bson::Document(_) => saving.transactions.push(done(key_of(data), data, before)),
+            _ if update => saving.transactions.push(done(id.clone(), &Bson::Undefined, before)),
             _ => {}
         };
         if let Some(errors) = errors {
@@ -289,12 +296,34 @@ pub(super) fn save_or_update<'a>(
     })
 }
 
+/// The columns of the key of a table beside the one a row of it is found by. None for a key of one column, and for a row which
+/// is found by a column which is not of the key.
+fn other_columns(schema: Option<&Document>, by: Option<&str>) -> Vec<String> {
+    let key = schema.map(schema::key_columns).unwrap_or_default();
+    if !key.iter().any(|column| Some(column.as_str()) == by) {
+        return Vec::new();
+    }
+    key.into_iter().filter(|column| Some(column.as_str()) != by).collect()
+}
+
+/// The values a row has in these columns : `None` when it has none.
+fn values_of(row: &Bson, columns: &[String]) -> Option<Document> {
+    let row = row.as_document()?;
+    let value = |column: &String| Some((column.clone(), row.get(column).filter(|value| !is_blank(value))?.clone()));
+    Some(columns.iter().filter_map(value).collect::<Document>()).filter(|values| !values.is_empty())
+}
+
 /// The query of the call which saves a row (`req.query`, handed on). What the request selects shapes the rows it
 /// answers, not what is read back of the rows it saves on its way, which the rows below them are linked to. A row given
 /// for a column (`Wanted::Id`) is read whole. A row of the request itself is read with the columns its virtual fields
-/// name to link by (`s_columnVirtualLinker`) : the ones the selection gets for that are given back, to be taken out of
-/// the answer ([`without`]). (Its key comes with every selection.)
-fn query_for(asked: &Document, wanted: Wanted, schema: Option<&Document>) -> (Document, Vec<String>) {
+/// name to link by (`s_columnVirtualLinker`), and with the `others` of its key : the ones the selection gets for that are given
+/// back, to be taken out of the answer ([`without`]). (The first one of its key comes with every selection.)
+fn query_for(
+    asked: &Document,
+    wanted: Wanted,
+    schema: Option<&Document>,
+    others: &[String],
+) -> (Document, Vec<String>) {
     let mut query = asked.clone();
     let added = match wanted {
         Wanted::Id => {
@@ -302,7 +331,7 @@ fn query_for(asked: &Document, wanted: Wanted, schema: Option<&Document>) -> (Do
             Vec::new()
         }
         Wanted::Row => {
-            let mut needed = Vec::new();
+            let mut needed = others.to_vec();
             if let Some(properties) = schema.and_then(|schema| schema.get_document("properties").ok()) {
                 named_linkers(properties, &mut needed);
             }
@@ -448,7 +477,7 @@ async fn taken_back(
         None => internals,
     };
     // (What was written in the transaction a hook of the request opened is there in it only.)
-    let internals = am.of_its_sender(internals);
+    let internals = am.of_its_sender(Internals { beside: Some(Arc::new(done.beside.clone())), ..internals });
     let mut params = done.params.clone();
     // A row goes back to what it was, whatever its version is by now. (api_maker_be checks the version here when
     // the request did : the row it changed is then left changed, with "Revert operation failed.".)
@@ -480,6 +509,7 @@ pub(super) fn note_virtual(saving: &Saving<'_>, place: usize, field: String, pro
         operation: Operation::Insert,
         params: saving.am.common.base_params.clone(),
         primary_key: String::new(),
+        beside: Document::new(),
         headers: saving.headers.clone(),
         before: None,
         virtual_row: Some(VirtualRow { place, field, property, row, request_id }),
@@ -554,16 +584,17 @@ pub(super) async fn save_virtual(saving: Saving<'_>, parents: &[Option<Document>
 }
 
 /// The rows an insert saved, as the rows of their virtual fields are linked to them, in the order of the request :
-/// each row as it was written (`rows`, converted), with the key the database gave it (`keys`, in the order of the
-/// request), and over it what was read back of it (`saved` : a row, or a list in the order the database gives, found
-/// by its key `key`). The database fills what was not written (an id it counts, a default) ; what was written fills
-/// what a selection left out of the answer.
+/// each row as it was written (`rows`, converted), with what the database says it is found by (`found` : its key, or a number the
+/// database counted for it), and over it what was read back of it (`saved` : a row, or a list in the order the database gives).
+/// The database fills what was not written (an id it counts, a default) ; what was written fills what a selection left out of the
+/// answer. The `key` of a row which nothing finds is not known, whatever it came with : nothing is linked to the row of somebody
+/// else.
 #[must_use]
 pub(super) fn parents_of_inserted(
     rows: &Bson,
-    keys: &[Bson],
+    found: &[Option<Document>],
     saved: &Bson,
-    key: Option<&str>,
+    key: &[String],
 ) -> Vec<Option<Document>> {
     let written: Vec<&Bson> = match rows {
         Bson::Array(rows) => rows.iter().collect(),
@@ -574,28 +605,39 @@ pub(super) fn parents_of_inserted(
         Bson::Document(row) => vec![row],
         _ => Vec::new(),
     };
-    let known = |value: &&Bson| !matches!(value, Bson::Null | Bson::Undefined);
+    // The rows which were read, by the values of the columns they were found by.
+    let mut by_columns: Vec<(Vec<&String>, HashMap<String, &Document>)> = Vec::new();
     written
         .iter()
         .enumerate()
         .map(|(place, row)| {
             let mut parent = row.as_document().cloned().unwrap_or_default();
-            match key {
-                Some(key) => {
-                    let id = keys.get(place).filter(known).or_else(|| parent.get(key).filter(known)).cloned();
-                    if let Some(id) = id {
-                        let wanted = path::key_of(&id);
-                        parent.insert(key, id);
-                        let found =
-                            read.iter().find(|row| row.get(key).is_some_and(|value| path::key_of(value) == wanted));
-                        if let Some(found) = found {
-                            parent.extend((*found).clone());
-                        }
-                    }
+            let by = match found.get(place) {
+                Some(Some(by)) => by,
+                Some(None) => {
+                    key.iter().for_each(|column| drop(parent.remove(column)));
+                    return Some(parent);
                 }
-                // A table without a key : the one row read back is the one row written.
-                None if written.len() == 1 && read.len() == 1 => parent.extend(read[0].clone()),
-                None => {}
+                None => {
+                    // A table without a key : the one row read back is the one row written.
+                    if key.is_empty() && written.len() == 1 && read.len() == 1 {
+                        parent.extend(read[0].clone());
+                    }
+                    return Some(parent);
+                }
+            };
+            let columns: Vec<&String> = by.keys().collect();
+            let at = by_columns.iter().position(|(known, _)| *known == columns).unwrap_or_else(|| {
+                let key_of = |row: &Document| sql::text_of_key(row, columns.iter().copied());
+                let rows = read.iter().filter_map(|row| Some((key_of(row)?, *row))).collect();
+                by_columns.push((columns.clone(), rows));
+                by_columns.len() - 1
+            });
+            let wanted = sql::text_of_key(by, columns.iter().copied());
+            let there = wanted.and_then(|wanted| by_columns[at].1.get(&wanted).copied());
+            parent.extend(by.clone());
+            if let Some(there) = there {
+                parent.extend(there.clone());
             }
             Some(parent)
         })
@@ -898,32 +940,54 @@ mod tests {
         let asked = doc! { "select": { "name": 1 }, "deep": ["orders"] };
 
         // A row given for a column : read whole, its key goes into the column.
-        let (query, added) = query_for(&asked, Wanted::Id, Some(&schema));
+        let (query, added) = query_for(&asked, Wanted::Id, Some(&schema), &[]);
         assert_eq!((query, added), (doc! { "deep": ["orders"] }, Vec::new()));
 
         // A row of the request : the columns its fields name to link by are read too, and taken out of the answer. (Its
         // key comes with every selection.)
-        let (query, added) = query_for(&asked, Wanted::Row, Some(&schema));
+        let (query, added) = query_for(&asked, Wanted::Row, Some(&schema), &[]);
         assert_eq!(query, doc! { "select": { "name": 1, "code": 1, "zone": 1 }, "deep": ["orders"] });
         assert_eq!(added, ["code", "zone"]);
         let answered = bson!({ "id": 7, "name": "Pune", "code": "PN", "zone": "W" });
         assert_eq!(without(answered.clone(), &added), bson!({ "id": 7, "name": "Pune" }));
         // What is selected already is no more added, by itself or with what is below it.
         let asked = doc! { "select": { "name": 1, "code": 1, "zone.part": 1 } };
-        let (query, added) = query_for(&asked, Wanted::Row, Some(&schema));
+        let (query, added) = query_for(&asked, Wanted::Row, Some(&schema), &[]);
         assert_eq!((query, added), (asked, Vec::new()));
         // A selection which leaves columns out leaves them in.
         let asked = doc! { "select": { "code": 0, "pincode": 0 } };
-        let (query, added) = query_for(&asked, Wanted::Row, Some(&schema));
+        let (query, added) = query_for(&asked, Wanted::Row, Some(&schema), &[]);
         assert_eq!((query, added), (doc! { "select": { "pincode": 0 } }, vec!["code".to_owned()]));
         // No selection, or no column named to link by : as asked.
         let asked = doc! { "select": Bson::Undefined };
-        assert_eq!(query_for(&asked, Wanted::Row, Some(&schema)), (asked.clone(), Vec::new()));
+        assert_eq!(query_for(&asked, Wanted::Row, Some(&schema), &[]), (asked.clone(), Vec::new()));
         assert_eq!(without(answered.clone(), &[]), answered);
         let asked = doc! { "select": { "name": 1 } };
         let plain = doc! { "properties": { "id": { "__type": "number", "isPrimaryKey": true }, "name": "string" } };
-        assert_eq!(query_for(&asked, Wanted::Row, Some(&plain)), (asked.clone(), Vec::new()));
-        assert_eq!(query_for(&asked, Wanted::Row, None), (asked.clone(), Vec::new()));
+        assert_eq!(query_for(&asked, Wanted::Row, Some(&plain), &[]), (asked.clone(), Vec::new()));
+        assert_eq!(query_for(&asked, Wanted::Row, None, &[]), (asked.clone(), Vec::new()));
+        // The other columns of a key of several : the row is taken back by them when the request fails.
+        let (query, added) = query_for(&asked, Wanted::Row, Some(&plain), &["user_id".to_owned()]);
+        assert_eq!((query, added), (doc! { "select": { "name": 1, "user_id": 1 } }, vec!["user_id".to_owned()]));
+    }
+
+    #[test]
+    fn a_row_is_named_by_every_column_of_its_key() {
+        let marked = || doc! { "__type": "number", "isPrimaryKey": true };
+        let members =
+            doc! { "properties": { "team_id": marked(), "user_id": marked(), "role": "string", "code": "string" } };
+        let others = |by: &str| other_columns(Some(&members), Some(by));
+        assert_eq!(others("team_id"), ["user_id"]);
+        assert_eq!(others("user_id"), ["team_id"]);
+        // A row which is found by another column is found by that one, and a key of one column is the whole key.
+        assert!(others("code").is_empty());
+        let orders = doc! { "properties": { "id": marked(), "total": "number" } };
+        assert!(other_columns(Some(&orders), Some("id")).is_empty());
+        assert!(other_columns(None, Some("id")).is_empty() && other_columns(Some(&members), None).is_empty());
+        let row = bson!({ "team_id": 5, "user_id": 1, "role": "x" });
+        assert_eq!(values_of(&row, &others("team_id")), Some(doc! { "user_id": 1 }));
+        assert_eq!(values_of(&bson!({ "team_id": 5, "user_id": null }), &others("team_id")), None);
+        assert_eq!(values_of(&Bson::Null, &others("team_id")), None);
     }
 
     #[test]
@@ -932,13 +996,14 @@ mod tests {
         // Three rows written : the database gave them their ids in that order, and read them back in another one. A
         // column the selection left out of the answer is the one written ; one the database filled is the one read.
         let written = bson!([{ "name": "A", "code": "a" }, { "name": "B" }, { "name": "C", "id": 9 }]);
-        let keys = [Bson::Int64(7), Bson::Int64(8), Bson::Int64(9)];
+        let key = ["id".to_owned()];
+        let found = [7, 8, 9].map(|id| Some(doc! { "id": id }));
         let read = bson!([
             { "id": 9, "name": "C", "code": "c" },
             { "id": 7, "name": "A" },
             { "id": 8, "name": "B", "code": "b" },
         ]);
-        let parents = parents_of_inserted(&written, &keys, &read, Some("id"));
+        let parents = parents_of_inserted(&written, &found, &read, &key);
         assert_eq!(parents.len(), 3);
         let codes: Vec<Option<Bson>> = parents.iter().map(|parent| column(parent, "code")).collect();
         assert_eq!(codes, [Some(bson!("a")), Some(bson!("b")), Some(bson!("c"))]);
@@ -946,16 +1011,32 @@ mod tests {
         assert_eq!(ids, [Some(bson!(7)), Some(bson!(8)), Some(bson!(9))]);
 
         // An answer of how many rows were saved : what was written, with the key the database gave.
-        let parents = parents_of_inserted(&written, &keys, &Bson::Undefined, Some("id"));
-        assert_eq!(column(&parents[1], "id"), Some(Bson::Int64(8)));
+        let parents = parents_of_inserted(&written, &found, &Bson::Undefined, &key);
+        assert_eq!(column(&parents[1], "id"), Some(bson!(8)));
         assert_eq!(column(&parents[1], "name"), Some(bson!("B")));
-        // A key the request gave (MongoDB) : found by it, without keys of the database.
-        let written = bson!([{ "_id": "b2", "name": "B" }, { "_id": "a1", "name": "A" }]);
-        let read = bson!([{ "_id": "a1", "name": "A", "n": 1 }, { "_id": "b2", "name": "B", "n": 2 }]);
-        let parents = parents_of_inserted(&written, &[], &read, Some("_id"));
-        assert_eq!((column(&parents[0], "n"), column(&parents[1], "n")), (Some(bson!(2)), Some(bson!(1))));
+        // A row which nothing finds has no key, also when it came with one : the row with that key can be somebody else's.
+        let found = [None, Some(doc! { "id": 8 }), None];
+        let parents = parents_of_inserted(&written, &found, &read, &key);
+        let ids: Vec<Option<Bson>> = parents.iter().map(|parent| column(parent, "id")).collect();
+        assert_eq!(ids, [None, Some(bson!(8)), None]);
+        assert_eq!(column(&parents[2], "name"), Some(bson!("C")));
+        // A key of two columns : the row which has both.
+        let written = bson!([{ "team_id": 5, "words": "hers" }, { "team_id": 6, "words": "hers too" }]);
+        let found = [Some(doc! { "team_id": 5, "user_id": 1 }), Some(doc! { "team_id": 6, "user_id": 1 })];
+        let read = bson!([
+            { "team_id": 6, "user_id": 1, "n": 61 },
+            { "team_id": 5, "user_id": 2, "n": 52 },
+            { "team_id": 5, "user_id": 1, "n": 51 },
+        ]);
+        let parents = parents_of_inserted(&written, &found, &read, &["team_id".to_owned(), "user_id".to_owned()]);
+        assert_eq!((column(&parents[0], "n"), column(&parents[1], "n")), (Some(bson!(51)), Some(bson!(61))));
+        // One which is found by the number the database counted beside its key : its key is the one of the row which was read.
+        let read = bson!([{ "id": "b", "seq": 4 }, { "id": "a", "seq": 3 }]);
+        let found = [Some(doc! { "seq": 3 }), Some(doc! { "seq": 4 })];
+        let parents = parents_of_inserted(&bson!([{ "n": 1 }, { "n": 2 }]), &found, &read, &key);
+        assert_eq!((column(&parents[0], "id"), column(&parents[1], "id")), (Some(bson!("a")), Some(bson!("b"))));
         // One row of a table without a key : the one row read.
-        let parents = parents_of_inserted(&bson!({ "name": "A" }), &[], &bson!({ "name": "A", "n": 3 }), None);
+        let parents = parents_of_inserted(&bson!({ "name": "A" }), &[], &bson!({ "name": "A", "n": 3 }), &[]);
         assert_eq!(column(&parents[0], "n"), Some(bson!(3)));
     }
 

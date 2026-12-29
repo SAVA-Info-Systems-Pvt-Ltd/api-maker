@@ -1,6 +1,6 @@
 //! A new database of a project, as the settings of its Supabase project want it before and after its migrations
 //! (`[api] auto_expose_new_tables`, `[db.vault]`, `supabase/roles.sql`, `[db.seed]`) : on a PostgreSQL of Supabase's own
-//! image, in a container of the test's own. Needs `AM_TEST_DOCKER=1` and the image on the machine : else it does nothing.
+//! image, in a container of the test's own. Needs `AM_TEST_DOCKER=1` and the image on the machine ([`super::test_services`]).
 
 use std::process::Command;
 use std::time::Duration;
@@ -37,7 +37,9 @@ impl Database {
         if !std::env::var("AM_TEST_DOCKER").is_ok_and(|value| value == "1")
             || docker(&["image", "inspect", SUPABASE_POSTGRES_IMAGE]).is_err()
         {
-            eprintln!("AM_TEST_DOCKER=1 and {SUPABASE_POSTGRES_IMAGE} : skipped");
+            test_services::left_out(&format!(
+                "AM_TEST_DOCKER=1 is not set, or the image {SUPABASE_POSTGRES_IMAGE} is not here"
+            ));
             return None;
         }
         let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
@@ -256,4 +258,21 @@ async fn a_new_database_is_made_as_the_settings_of_the_supabase_project_say() {
             .unwrap()
             == hash("insert into public.opened values (3, 'three');")
     );
+
+    // SQL which signs tokens itself finds the secret of the project, as in a database the Supabase CLI made. A project whose SQL
+    // does not name it (all of the ones above) keeps it out of its database.
+    let setting = |name: &str| {
+        database
+            .psql("supabase_admin", &format!("select coalesce(current_setting('app.settings.{name}', true), '-')"))
+            .unwrap()
+    };
+    assert_eq!((setting("jwt_secret").as_str(), setting("jwt_exp").as_str()), ("-", "-"));
+    let signs = "create function public.signs() returns text language sql as $$ select current_setting('app.settings.jwt_secret') $$;";
+    let settings = "project_id = \"fresh\"\n\n[auth]\njwt_expiry = 900\n";
+    let signing = app(&database, settings, &[("supabase/migrations/20260101000001_signs.sql", signs)]);
+    let signing = context(&signing, &[]);
+    let told = |of: &Context| importer::token_settings(&of.folder, &of.project).unwrap();
+    assert_eq!(told(&again), None);
+    database.psql("supabase_admin", &told(&signing).unwrap()).unwrap();
+    assert_eq!((setting("jwt_secret"), setting("jwt_exp").as_str()), (signing.keys.jwt_secret, "900"));
 }

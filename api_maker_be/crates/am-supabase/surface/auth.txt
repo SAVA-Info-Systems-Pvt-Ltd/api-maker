@@ -1,0 +1,96 @@
+# Every address of Supabase Auth (`/auth/v1`), and what API Maker does with it.
+#
+# From the sources of GoTrue 2.200.0 (`internal/api/api.go`).
+#
+#   same       it does what it does on Supabase : the comparison (tools/supabase_compat) asks both and finds no difference
+#   different  it is done in another way, on purpose
+#   absent     API Maker has no such thing
+#   open       it is to be done
+
+GET /health | same
+GET /.well-known/jwks.json | same
+GET /.well-known/openid-configuration | same
+GET /.well-known/oauth-authorization-server | same
+GET /callback | same
+POST /callback | same
+GET /settings | same
+GET /authorize | same
+POST /invite | same
+POST /signup | same
+POST /recover | same
+POST /resend | same
+POST /magiclink | same
+POST /otp | same
+GET /verify | same
+POST /verify | same
+POST /logout | same
+GET /reauthenticate | same
+GET /user | same
+PUT /user | same
+GET /user/identities/authorize | same
+DELETE /user/identities/{identity_id} | same
+GET /user/oauth/grants | same
+DELETE /user/oauth/grants | same
+POST /factors | same
+GET /factors/recovery-codes | same
+POST /factors/recovery-codes | same
+POST /factors/recovery-codes/verify | same
+POST /factors/recovery-codes/regenerate | same
+DELETE /factors/recovery-codes | same
+POST /factors/{factor_id}/verify | same
+POST /factors/{factor_id}/challenge | same
+DELETE /factors/{factor_id} | same
+POST /passkeys/authentication/options | same
+POST /passkeys/authentication/verify | same
+POST /passkeys/registration/options | same
+POST /passkeys/registration/verify | same
+GET /passkeys | same
+PATCH /passkeys/{passkey_id} | same
+DELETE /passkeys/{passkey_id} | same
+POST /sso | same
+GET /sso/saml/metadata | same
+POST /sso/saml/acs | same
+GET /sso/{sso_provider_id}/saml/metadata | same
+POST /sso/{sso_provider_id}/saml/acs | same
+GET /admin/audit | same
+GET /admin/users | same
+POST /admin/users | same
+GET /admin/users/{user_id}/factors | same
+DELETE /admin/users/{user_id}/factors/{factor_id} | same
+PUT /admin/users/{user_id}/factors/{factor_id} | same
+GET /admin/users/{user_id}/passkeys | same
+DELETE /admin/users/{user_id}/passkeys/{passkey_id} | same
+GET /admin/users/{user_id} | same
+PUT /admin/users/{user_id} | same
+DELETE /admin/users/{user_id} | same
+POST /admin/generate_link | same
+GET /admin/sso/providers | same
+POST /admin/sso/providers | same
+GET /admin/sso/providers/{idp_id} | same
+PUT /admin/sso/providers/{idp_id} | same
+DELETE /admin/sso/providers/{idp_id} | same
+POST /admin/oauth/clients | same
+GET /admin/oauth/clients | same
+GET /admin/oauth/clients/{client_id} | same
+PUT /admin/oauth/clients/{client_id} | same
+DELETE /admin/oauth/clients/{client_id} | same
+POST /admin/oauth/clients/{client_id}/regenerate_secret | same
+GET /admin/custom-providers | same
+POST /admin/custom-providers | same
+GET /admin/custom-providers/{identifier} | same
+PUT /admin/custom-providers/{identifier} | same
+DELETE /admin/custom-providers/{identifier} | same
+POST /oauth/clients/register | same
+POST /oauth/token | same
+GET /oauth/userinfo | same
+GET /oauth/authorize | same
+GET /oauth/authorizations/{authorization_id} | same
+POST /oauth/authorizations/{authorization_id}/consent | same
+GET /scim/v2/ServiceProviderConfig | same
+GET /scim/v2/ResourceTypes | same
+GET /scim/v2/Schemas | same
+POST /token?grant_type=password | same
+POST /token?grant_type=refresh_token | same
+POST /token?grant_type=id_token | same
+POST /token?grant_type=pkce | same
+POST /token?grant_type=web3 | absent | Nobody signs in with a wallet (Web3).

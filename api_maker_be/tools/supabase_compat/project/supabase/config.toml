@@ -1,0 +1,347 @@
+# The project both sides of the comparison run : Supabase's own stack (`supabase.sh`) and the engine (`engine.sh`). Each gets
+# a copy with its own ports. What is on here is what the stories ask for.
+project_id = "am-compat"
+
+[api]
+enabled = true
+port = 21400
+schemas = ["public", "graphql_public", "probe"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 21401
+shadow_port = 21410
+major_version = 17
+
+[realtime]
+enabled = true
+
+[studio]
+enabled = false
+port = 21403
+
+[local_smtp]
+enabled = true
+port = 21402
+
+[analytics]
+enabled = false
+
+[storage]
+enabled = true
+file_size_limit = "50MiB"
+
+[storage.image_transformation]
+enabled = true
+
+[storage.s3_protocol]
+enabled = true
+
+[storage.buckets.from-settings]
+public = true
+file_size_limit = "1MiB"
+allowed_mime_types = ["image/png", "text/plain"]
+
+[edge_runtime]
+enabled = true
+policy = "per_worker"
+inspector_port = 21411
+
+[functions.open]
+verify_jwt = false
+
+[functions.guarded]
+verify_jwt = true
+
+[functions.maps-functions]
+verify_jwt = false
+[functions.maps-own]
+verify_jwt = false
+[functions.maps-own-jsonc]
+verify_jwt = false
+[functions.runtime]
+verify_jwt = false
+static_files = ["./functions/runtime/*.txt"]
+[functions.exported]
+verify_jwt = false
+[functions.broken-boot]
+verify_jwt = false
+[functions.broken-words]
+verify_jwt = false
+[functions.talks]
+verify_jwt = false
+[functions.later]
+verify_jwt = false
+[functions.node-server]
+verify_jwt = false
+[functions.moved-entry]
+verify_jwt = false
+entrypoint = "./functions/moved-entry/code/main.ts"
+[functions.packages]
+verify_jwt = false
+[functions.database]
+verify_jwt = false
+[functions.express]
+verify_jwt = false
+[functions.switched-off]
+enabled = false
+verify_jwt = false
+
+[edge_runtime.secrets]
+OF_THE_PROJECT = "of the project"
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://localhost:3000/**"]
+jwt_expiry = 3600
+enable_signup = true
+enable_anonymous_sign_ins = true
+enable_manual_linking = true
+minimum_password_length = 6
+signing_keys_path = "./signing_keys.json"
+
+[auth.rate_limit]
+email_sent = 100000
+sms_sent = 100000
+anonymous_users = 100000
+token_refresh = 100000
+sign_in_sign_ups = 100000
+token_verifications = 100000
+web3 = 100000
+
+[auth.passkey]
+enabled = true
+
+[auth.webauthn]
+rp_id = "localhost"
+rp_display_name = "Probe"
+rp_origins = ["http://localhost:3000"]
+
+[auth.hook.send_sms]
+enabled = true
+uri = "pg-functions://postgres/hooks/keep_sms"
+
+# (Off here : the story of the hooks switches them on.)
+[auth.hook.send_email]
+enabled = false
+uri = "pg-functions://postgres/hooks/keep_email"
+[auth.hook.before_user_created]
+enabled = false
+uri = "pg-functions://postgres/hooks/before_user"
+[auth.hook.custom_access_token]
+enabled = false
+uri = "pg-functions://postgres/hooks/claims"
+[auth.hook.password_verification_attempt]
+enabled = false
+uri = "pg-functions://postgres/hooks/password_attempt"
+[auth.hook.mfa_verification_attempt]
+enabled = false
+uri = "pg-functions://postgres/hooks/factor_attempt"
+
+[auth.email]
+enable_signup = true
+double_confirm_changes = true
+enable_confirmations = false
+max_frequency = "1s"
+
+# Three mails with a template of the project, one whose template is none (Supabase takes its own then), two with Supabase's own.
+[auth.email.template.magic_link]
+subject = "{{ with .Data.name }}{{ . }}, your{{ else }}Your{{ end }} code is {{ .Token }}"
+content_path = "./supabase/templates/magic_link.html"
+[auth.email.template.recovery]
+subject = "Reset the password of {{ .Email }}"
+content_path = "./supabase/templates/recovery.html"
+[auth.email.template.invite]
+subject = "You are invited{{ if .Data.by }} by {{ .Data.by }}{{ end }}"
+content_path = "./supabase/templates/invite.html"
+[auth.email.template.email_change]
+subject = "{{ greet .Email }}"
+content_path = "./supabase/templates/broken.html"
+
+# What changed in an account is told by mail.
+[auth.email.notification.password_changed]
+enabled = true
+subject = "The password of {{ .Email }} changed"
+content_path = "./supabase/templates/password_changed.html"
+[auth.email.notification.email_changed]
+enabled = true
+[auth.email.notification.phone_changed]
+enabled = true
+[auth.email.notification.identity_linked]
+enabled = true
+[auth.email.notification.identity_unlinked]
+enabled = true
+subject = "{{ .Provider }} is gone"
+content_path = "./supabase/templates/identity_unlinked.html"
+[auth.email.notification.mfa_factor_enrolled]
+enabled = true
+[auth.email.notification.mfa_factor_unenrolled]
+enabled = true
+
+[auth.sms]
+enable_signup = true
+enable_confirmations = false
+max_frequency = "1s"
+
+# (Without a provider there is no phone at all. The codes go to the function of the database above, never to it.)
+[auth.sms.twilio]
+enabled = true
+account_sid = "none"
+message_service_sid = "none"
+auth_token = "none"
+
+[auth.sms.test_otp]
+15550001111 = "123456"
+15550002222 = "654321"
+
+# Every provider the command line knows, played by kit/provider.mjs. (Google and Apple are always asked at their own address.)
+[auth.external.apple]
+enabled = true
+client_id = "apple-client,apple-app"
+secret = "apple-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.azure]
+enabled = true
+client_id = "azure-client,azure-app"
+secret = "azure-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+skip_nonce_check = true
+[auth.external.bitbucket]
+enabled = true
+client_id = "bitbucket-client,bitbucket-app"
+secret = "bitbucket-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.discord]
+enabled = true
+client_id = "discord-client,discord-app"
+secret = "discord-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.facebook]
+enabled = true
+client_id = "facebook-client,facebook-app"
+secret = "facebook-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.figma]
+enabled = true
+client_id = "figma-client,figma-app"
+secret = "figma-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.fly]
+enabled = true
+client_id = "fly-client,fly-app"
+secret = "fly-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.github]
+enabled = true
+client_id = "github-client,github-app"
+secret = "github-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.gitlab]
+enabled = true
+client_id = "gitlab-client,gitlab-app"
+secret = "gitlab-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.google]
+enabled = true
+client_id = "google-client,google-app"
+secret = "google-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.kakao]
+enabled = true
+client_id = "kakao-client,kakao-app"
+secret = "kakao-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.keycloak]
+enabled = true
+client_id = "keycloak-client,keycloak-app"
+secret = "keycloak-secret"
+url = "env(AM_COMPAT_REALM)"
+[auth.external.linkedin_oidc]
+enabled = true
+client_id = "linkedin_oidc-client,linkedin_oidc-app"
+secret = "linkedin_oidc-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.notion]
+enabled = true
+client_id = "notion-client,notion-app"
+secret = "notion-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.slack_oidc]
+enabled = true
+client_id = "slack_oidc-client,slack_oidc-app"
+secret = "slack_oidc-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.snapchat]
+enabled = true
+client_id = "snapchat-client,snapchat-app"
+secret = "snapchat-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+email_optional = true
+[auth.external.spotify]
+enabled = true
+client_id = "spotify-client,spotify-app"
+secret = "spotify-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.twitch]
+enabled = true
+client_id = "twitch-client,twitch-app"
+secret = "twitch-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.twitter]
+enabled = true
+client_id = "twitter-client,twitter-app"
+secret = "twitter-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.vercel_marketplace]
+enabled = true
+client_id = "vercel_marketplace-client,vercel_marketplace-app"
+secret = "vercel_marketplace-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.workos]
+enabled = true
+client_id = "workos-client,workos-app"
+secret = "workos-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.x]
+enabled = true
+client_id = "x-client,x-app"
+secret = "x-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+[auth.external.zoom]
+enabled = true
+client_id = "zoom-client,zoom-app"
+secret = "zoom-secret"
+url = "env(AM_COMPAT_PROVIDER)"
+
+[auth.mfa]
+max_enrolled_factors = 10
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+[auth.mfa.phone]
+enroll_enabled = true
+verify_enabled = true
+max_frequency = "1s"
+
+[auth.mfa.web_authn]
+enroll_enabled = true
+verify_enabled = true
+
+[auth.mfa.recovery_codes]
+enroll_enabled = true
+verify_enabled = true
+
+# (Supabase's command line has no such settings : supabase.sh gives them to its Auth, out of project/auth.env.)
+[auth.saml]
+enabled = true
+private_key = "MIIEowIBAAKCAQEAxGnJTLNRcDMe1xL6oI/AF7UgYvEEH7Ad3A6z4TYlw7oEeRbStJCiONqAA6UNAY08Y5Teq/tiVA0On9Xocow7Fv0JAsKNfN+rbclHmc5Fi0Unk/5P3zaEd2ItSJ/4HSr81avNeboNZsWO92YXhv3GUQb7Hwc8bVw8vTCYkRXefmJoesn0eXFt25yNY2MVsGmUXRcAn1LdcE5mcKwuaavayRHkSITasdTizVDqv+mdiG83ugeO23TMCQH1ufne4T3fwVj8ab0Hcl02uMM3uWXxmHaKPBR3zN8arB/DPLmUX/jRM0qo6I3KMIh1VNzf9zYPDEUTa53U7KJacQwNYmcoxwIDAQABAoIBABEAWoEt+RZ+CPqIn917w/QUD23GZgXQ1VeB2vaGHNu7LihFyPmslquBgljjwGNKKe2Gv9rhg3/kshzfbmOn7soidKq3/iOj1W9x36WZHMedi1D8pPDx2Pff2C1JUjftdig6sFUL5/K67BFPKtSFAqsV2xvdoPs9uNuO1CNO4iJMqb30aCEx9Xs9BqYCkNHZsVuPAM/gyxFhCRRSCYfZMFyXBVHg8LanxbmPkjuS63Bszy469Rs46mwgTFQRWq/vffHJkV8K9U67dV67YWpiG9xIYpGb9uLMrhU5EtSgqYRhe0ykWV0r9AAFDGkkD7OE8xEIzJgSpsVL2VAlWSVCmcUCgYEA9KG+l4wAebs2JXBqk+6YTr1YPlBDkSbAB8HJ/3mXsQ5PdbxM3cVGSzVOUlWphtaMX6A4w5D9oVSiV7CgBvcu/vqdDrnG4+VUdgWD1CckCF5hafKZV4RzLuYHSjFtEbjmcXyFAnl6cmiv+Fnew80hJRmwDgKvVcA4FoYGO0s2Zz0CgYEAzYppKAqJb0zhVo0Gn9aZGgEsg7zR3fc5X9U2xhbsazv+mSMwJY6Sh/rPhy1nfeSiunr9qKHp7yg6YbzE45jCt0qp00KiEscKel49Kd00lHexXwtegg/d0fr6UVxPcdNhHtpTYyutt0GeoWt1cuz1GF6MQMu2PM79ETPhkA6NcFMCgYB6Z1QOUCcMwffd09oAGypqe6NjypWEU3dSakzAX/7ewOJRbt6nOMZra0i9Oc+RgFjMoEbG1A2UY9y3M9FequABBTUA4UP7VAxm4WuNA+irp03mzVSczdE0bjTHkuOYMoRb1IpZKp9yD5+9DHrCTil/ftLwr7c7mOp3mqgTkxatoQKBgQDJ3jy1NNQSWiGejdeJuIyZu7lqkVJVfG//LTskhnMgRsYgxSyOVl6X6r9T9kYEoT8pg44Jxywo1Qux3mJJXkkvF8d/U5w2cQJbeJ79tOHlR0EPJe1mNAsaJjMfIVhtZLuoP6lSZx2wNGSGCTJK82ssyf9ZzDlps6lc8eWBRKmpPQKBgECgGHWKHj4a/NWdkqwtKcin1egvGY5o/Poiwjj58XRt0fXXT7W03Mb074j4ueU6/Fo3mJUemE8OgZXhI3m0WCU+h0ScUnGJKbUVsqLoEhichqwoqpZzb0MrieAA2hMs9M6ZMurdZ6oDCLvP6CgiH6ynoA+fnr3meE57J/pkr0gv"
+allow_encrypted_assertions = true
+
+[auth.oauth_server]
+enabled = true
+authorization_url_path = "/oauth/consent"
+allow_dynamic_registration = true

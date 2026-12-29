@@ -1,0 +1,22 @@
+{
+ "services": {
+  "gotrue": "v2.200.0",
+  "rest": "v16.8",
+  "storage": "v1.112.34",
+  "realtime": "v2.194.4",
+  "edge-runtime": "v1.77.8",
+  "postgres": "17.12.0.012"
+ },
+ "steps": {
+  "packages from everywhere": "{\"status\":200,\"body\":\"{\\\"hono\\\":true,\\\"base64\\\":\\\"YT8+\\\",\\\"path\\\":\\\"b\\\",\\\"id\\\":\\\"aaaaa\\\"}\",\"type\":\"application/json\",\"by\":null}",
+  "a route with a name": "{\"status\":200,\"body\":\"item 7 9\",\"type\":\"text/plain;charset=UTF-8\",\"by\":null}",
+  "no route": "{\"status\":404,\"body\":\"nobody here\",\"type\":\"text/plain; charset=UTF-8\",\"by\":null}",
+  "what is sent is checked": "{\"status\":201,\"body\":\"{\\\"name\\\":\\\"Ann\\\",\\\"age\\\":7}\",\"type\":\"application/json\",\"by\":null}",
+  "and refused": "{\"status\":422,\"body\":\"[[\\\"name\\\",\\\"too_small\\\"],[\\\"age\\\",\\\"invalid_type\\\"]]\",\"type\":\"application/json\",\"by\":null}",
+  "Express": "{\"status\":200,\"body\":\"Hello Ann\",\"type\":\"text/html; charset=utf-8\",\"by\":\"express\"}",
+  "Express, sent JSON": "{\"status\":201,\"body\":\"{\\\"got\\\":{\\\"a\\\":[1]}}\",\"type\":\"application/json; charset=utf-8\",\"by\":null}",
+  "Express, no route": "{\"status\":404,\"body\":\"<!DOCTYPE html>\\n<html lang=\\\"en\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>Error</title>\\n</head>\\n<body>\\n<pre>Cannot GET /express/nothing</pre>\\n</body>\\n</html>\\n\",\"type\":\"text/html; charset=utf-8\",\"by\":null}",
+  "the database, by its own protocol and by supabase-js": "{\"status\":200,\"body\":\"{\\\"count\\\":2,\\\"error\\\":null,\\\"user\\\":\\\"ann-<run>@example.com\\\"}\",\"type\":\"application/json\",\"by\":null}",
+  "and for nobody": "{\"status\":200,\"body\":\"{\\\"count\\\":2,\\\"error\\\":null,\\\"user\\\":null}\",\"type\":\"application/json\",\"by\":null}"
+ }
+}

@@ -263,3 +263,63 @@ fn what_can_not_be_limited_is_refused() {
     scope.on_body("SCHEMA_POST_QUERY_DELETE", &mut body).expect("left as it is");
     assert_eq!(body, doc! { "find": {} });
 }
+
+#[test]
+fn a_registration_keeps_what_the_settings_look_at_in_a_token() {
+    let owner = read(&doc! {
+        "column": "customer_id", "identity": "authAMDB._id",
+        "everybody": [{ "field": "authAMDB.role", "values": ["SUPPORT"] }, { "field": "authAMDB.groups", "values": ["all"] }],
+    });
+    let id = bson::oid::ObjectId::new();
+    let diya = doc! {
+        "authAMUser": { "username": "app" },
+        "authAMDB": { "_id": id, "email": "diya@example.com", "role": "CUSTOMER", "groups": ["a", "b"] },
+    };
+    let kept = owner.looked_at(&diya).expect("a person");
+    assert_eq!(
+        kept,
+        doc! { "authAMDB": { "_id": id.to_hex(), "role": "CUSTOMER", "groups": ["a", "b"] } },
+        "and nothing else of the token"
+    );
+    // It says whose rows the person reaches as the token does.
+    for auth in [&diya, &kept] {
+        assert_eq!(reach_of(&owner, auth), Reach::Of(id.to_hex()));
+    }
+    let support = doc! { "authAMDB": { "_id": 3, "role": "SUPPORT" } };
+    assert_eq!(reach_of(&owner, &owner.looked_at(&support).expect("a person")), Reach::Every);
+    // Settings which changed since : they ask for something which was not kept.
+    let other = read(&doc! { "column": "customer_id", "identity": "authAMDB.email" });
+    assert_eq!(reach_of(&other, &kept), Reach::None);
+    let stricter = read(&doc! { "column": "customer_id", "identity": "authAMDB._id" });
+    assert_eq!(reach_of(&stricter, &owner.looked_at(&support).expect("a person")), Reach::Of("3".to_owned()));
+
+    // Nobody : as the APIs of the table answer.
+    for auth in [doc! {}, doc! { "authAMUser": { "username": "app" } }, doc! { "authAMDB": { "_id": "" } }] {
+        assert_eq!(reach_of(&owner, &auth), Reach::None, "{auth}");
+        assert_eq!(status_of(&owner.looked_at(&auth).map(drop)), Some(401), "{auth}");
+    }
+    assert!(super::read(&Ok(owner)).is_ok());
+    assert_eq!(status_of(&super::read(&Err("no column".to_owned())).map(|_| ())), Some(500));
+}
+
+#[test]
+fn a_call_is_limited_to_the_rows_of_its_person() {
+    let owner = read(&doc! {
+        "column": "customer_id", "identity": "authAMDB._id", "everybody": { "field": "authAMDB.role", "values": ["SUPPORT"] },
+    });
+    let call = |declared: Option<Declared>, auth: Document, internals: Internals| {
+        let mut am = Common::of_account(Arc::new(doc! {}));
+        am.hooks.row_owner = declared.map(Arc::new);
+        am.auth = auth;
+        am.internals = internals;
+        person_of(&am)
+    };
+    let diya = || doc! { "authAMDB": { "_id": 1 } };
+    let own = || Some(Ok(owner.clone()));
+    assert_eq!(call(own(), diya(), Internals::default()).as_deref(), Some("1"));
+    assert_eq!(call(own(), doc! { "authAMDB": { "_id": 3, "role": "SUPPORT" } }, Internals::default()), None);
+    let by_code = Internals { is_api_request_from_user: Some(false), ..Internals::default() };
+    assert_eq!(call(own(), diya(), by_code), None);
+    assert_eq!(call(None, diya(), Internals::default()), None);
+    assert_eq!(call(Some(Err("no column".to_owned())), diya(), Internals::default()), None);
+}

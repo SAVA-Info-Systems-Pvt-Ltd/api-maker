@@ -30,6 +30,8 @@ pub struct Transaction {
     pub params: Document,
     /// The column the row is found by.
     pub primary_key: String,
+    /// The other columns of its key, when it has more than one : the row is found by them too.
+    pub beside: Document,
     /// The headers of the request the call was made for.
     pub headers: Document,
     /// The row as it was before it was changed, without its key.
@@ -183,6 +185,7 @@ mod tests {
             operation: Operation::Insert,
             params: doc! { "id": id },
             primary_key: "id".to_owned(),
+            beside: Document::new(),
             headers: Document::new(),
             before: None,
             virtual_row: noted_by.map(|request_id| VirtualRow {

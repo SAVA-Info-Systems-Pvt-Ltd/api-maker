@@ -1,6 +1,6 @@
 # Import of the Supabase project teamboard
 
-Compatibility : **100 %** (178 of 178 objects and functions work as they did on Supabase).
+Compatibility : **99 %** (230 of 232 objects, functions and settings work as they did on Supabase).
 
 The engine answers Supabase's APIs on the database itself : the SQL of the migrations is applied as it is, the policies are enforced by PostgreSQL (`[policies] mode = "native"`).
 
@@ -28,6 +28,12 @@ The engine answers Supabase's APIs on the database itself : the SQL of the migra
 | Types | 2 | 0 |
 | Views | 2 | 0 |
 | Edge Functions | 6 | 0 |
+| Settings which are not Supabase's defaults | 54 | 2 |
+
+## Needs a look
+
+- The setting `auth.rate_limit.email_sent` : The mails of an hour are not counted : your mail provider does it. [auth.email] max_frequency is followed.
+- The setting `auth.rate_limit.sms_sent` : The SMS of an hour are not counted : your SMS provider does it. [auth.sms] max_frequency is followed.
 
 ## Mails, SMS and the hooks of Auth
 
@@ -38,7 +44,7 @@ The engine answers Supabase's APIs on the database itself : the SQL of the migra
 
 ## Edge Functions
 
-Served at `/functions/v1/<name>` from `edge_functions/<name>/`, run by Deno as they are. They are not custom APIs : the panel shows them in its Supabase section.
+Served at `/functions/v1/<name>` from `edge_functions/<name>/`, run by Deno as they are : each a process of its own in a sandbox of the project, with the permissions a function has on Supabase (Sandbox Settings > Edge Functions of the panel changes them). They are not custom APIs : the panel shows them in its Supabase section.
 
 | Function | verify_jwt | Packages |
 |---|---|---|
@@ -315,7 +321,7 @@ end $$) |
 | `migrations/20260101000700_test_support.sql` | supabase/migrations/20260101000700_test_support.sql | unchanged |
 | `migrations/20260101000800_graphql_and_queues.sql` | supabase/migrations/20260101000800_graphql_and_queues.sql | unchanged |
 | `migrations/20260101000900_aggregates_and_own_sms.sql` | supabase/migrations/20260101000900_aggregates_and_own_sms.sql | unchanged |
-| `migrations/20260101001000_settings_of_the_project.sql` | supabase/migrations/20260101001000_settings_of_the_project.sql | written |
+| `migrations/20260101001000_settings_of_the_project.sql` | supabase/migrations/20260101001000_settings_of_the_project.sql | unchanged |
 | `src/instances/supabase/supabase.yaml` | supabase/config.jsonc | unchanged |
 | `src/auth_providers/supabase/supabase.yaml` | supabase/config.jsonc | unchanged |
 | `src/auth_providers/supabase/supabase.ts` | supabase/config.jsonc | unchanged |

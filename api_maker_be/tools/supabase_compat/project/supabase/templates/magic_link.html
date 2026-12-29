@@ -1,0 +1,32 @@
+{{- /* What a template of a mail may say, all of it. */ -}}
+{{ define "button" }}<a class="button" href="{{ . }}">Sign in</a>{{ end -}}
+<html>
+<head>
+<style>
+  .button { color: {{ .Data.color }}; }
+</style>
+<script type="application/ld+json">{ "@type": "EmailMessage", "url": "{{ .ConfirmationURL }}", "name": {{ .Data.name }}, "count": {{ .Data.count }} }</script>
+</head>
+<body style="background: {{ .Data.color }}" title="{{ .Data.name }}">
+<h1>{{ with .Data.name }}Hello {{ . }}{{ else }}Hello{{ end }}</h1>
+{{ if eq .Data.language "de" }}<p>Dein Code</p>{{ else if eq .Data.language "fr" "it" }}<p>Votre code</p>{{ else }}<p>Your code</p>{{ end }}
+<p>{{ .Token }} {{ len .Token }} {{ len .TokenHash }}</p>
+{{ if .RedirectTo }}{{ template "button" .RedirectTo }}{{ end }}
+{{ template "button" .ConfirmationURL }}
+<a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next={{ .RedirectTo }}">Own page</a>
+<a href="{{ .Data.site }}">{{ .Data.site }}</a> <a href={{ .Data.site }}>bare</a> <a href='{{ .Data.bad }}'>bad</a>
+<ul>
+{{- range $at, $item := .Data.items }}
+  <li>{{ $at }} : {{ $item.name }} {{ if gt $item.count 1.0 }}× {{ $item.count }}{{ end }}{{ if not $item.free }} paid{{ end }}</li>
+{{- else }}
+  <li>nothing</li>
+{{- end }}
+</ul>
+{{ range $key, $value := .Data.address }}{{ $key }}={{ $value }};{{ end }}
+{{ $total := 0 }}{{ range .Data.items }}{{ if .free }}{{ continue }}{{ end }}{{ $total = .count }}{{ end }}<p>{{ $total }}</p>
+<p>{{ or .Data.nobody "nobody" }} {{ and .Data.name .Data.color }} {{ .Data.nobody }} {{ .Data.address.city }}</p>
+<p>{{ printf "%s-%05.1f-%v" .Data.color .Data.price true }} {{ print 1 2 "x" }} {{ if .Data.items }}{{ index .Data.items 0 }}{{ end }} {{ slice .Token 0 0 }}{{ if .Data.broken }}{{ index .Data.nothing 0 }}{{ end }}</p>
+<p>{{ .Email | urlquery }} {{ .Data.name | html }} {{ "quoted \"text\"" }} {{ `raw` }} {{ 'a' }} {{ 0x1F }}</p>
+<p data-email="{{ .Email }}" data-href="{{ .Data.site }}">{{ .Data.price }} {{ .Data.yes }} {{ .Data.items }}</p>
+</body>
+</html>

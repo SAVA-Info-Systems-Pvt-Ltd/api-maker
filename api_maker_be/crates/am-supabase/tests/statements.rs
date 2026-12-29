@@ -1,6 +1,7 @@
 //! The statements of the requests the conformance suite sends, built from the sample's catalog. Each one is checked
 //! for its shape here ; `AM_SUPABASE_PRINT=<file>` writes them, values inlined, for a run against the sample's database.
 
+use am_supabase::rest::body::{Kind, Payload};
 use am_supabase::rest::build::{self, Shape, Write, WriteAsked};
 use am_supabase::rest::parse;
 use am_supabase::rest::schema::SchemaCache;
@@ -158,7 +159,8 @@ fn writes_and_calls_are_built() {
     let cache = cache();
     let labels = cache.table("public", "labels").expect("labels");
     let prefer = parse::prefer(["return=representation"]);
-    let body = serde_json::json!({ "name": "design", "color": "#ff00ff" });
+    let of = |body: serde_json::Value| Payload::of_json(body.to_string(), None, false).expect("read");
+    let body = of(serde_json::json!({ "name": "design", "color": "#ff00ff" }));
     let query = parse::query("select=*").expect("read");
     let statement = build::write(
         &cache,
@@ -167,15 +169,14 @@ fn writes_and_calls_are_built() {
         &query,
         &WriteAsked {
             kind: Write::Insert,
-            body: Some(&body),
-            body_text: &body.to_string(),
+            payload: Some(&body),
             prefer: &prefer,
             media: Media::Object,
             aggregates: false,
         },
     )
     .expect("built");
-    assert!(statement.sql.contains("INSERT INTO \"public\".\"labels\"(\"name\", \"color\")"), "{}", statement.sql);
+    assert!(statement.sql.contains("INSERT INTO \"public\".\"labels\"(\"color\", \"name\")"), "{}", statement.sql);
     assert!(statement.sql.contains("RETURNING \"public\".\"labels\".*"), "{}", statement.sql);
     // Without rows to read back, the insert returns nothing of them : the SELECT policies do not apply.
     let minimal = parse::prefer(std::iter::empty::<&str>());
@@ -186,8 +187,7 @@ fn writes_and_calls_are_built() {
         &parse::query("").expect("read"),
         &WriteAsked {
             kind: Write::Insert,
-            body: Some(&body),
-            body_text: &body.to_string(),
+            payload: Some(&body),
             prefer: &minimal,
             media: Media::Json,
             aggregates: false,
@@ -196,7 +196,7 @@ fn writes_and_calls_are_built() {
     .expect("built");
     assert!(statement.sql.contains("RETURNING 1 )"), "{}", statement.sql);
     // A column the table does not have.
-    let unknown = serde_json::json!({ "name": "x", "color": "#000000", "nope": 1 });
+    let unknown = of(serde_json::json!({ "name": "x", "color": "#000000", "nope": 1 }));
     let refused = build::write(
         &cache,
         "public",
@@ -204,8 +204,7 @@ fn writes_and_calls_are_built() {
         &parse::query("").expect("read"),
         &WriteAsked {
             kind: Write::Insert,
-            body: Some(&unknown),
-            body_text: &unknown.to_string(),
+            payload: Some(&unknown),
             prefer: &minimal,
             media: Media::Json,
             aggregates: false,
@@ -214,9 +213,9 @@ fn writes_and_calls_are_built() {
     .expect_err("refused");
     assert_eq!(refused.body()["message"], "Could not find the 'nope' column of 'labels' in the schema cache");
 
-    let add = build::function(&cache, "public", "add_numbers", &["a".to_owned()]).expect("found");
+    let add = build::function(&cache, "public", "add_numbers", &["a".to_owned()], &Kind::Json).expect("found");
     assert_eq!(add.name, "add_numbers");
-    let missing = build::function(&cache, "public", "add_numbers", &["x".to_owned()]).expect_err("none");
+    let missing = build::function(&cache, "public", "add_numbers", &["x".to_owned()], &Kind::Json).expect_err("none");
     assert_eq!(missing.body()["message"], "Could not find the function public.add_numbers(x) in the schema cache");
     assert_eq!(
         missing.body()["details"],
@@ -227,7 +226,7 @@ fn writes_and_calls_are_built() {
         &cache,
         "public",
         add,
-        "{\"a\":2}",
+        Some("{\"a\":2}"),
         &["a".to_owned()],
         &parse::query("").expect("read"),
         Shape { media: Media::Json, count: None, max_rows: Some(1000), aggregates: false },
@@ -241,7 +240,7 @@ fn writes_and_calls_are_built() {
 fn a_function_which_is_not_there_is_said_as_postgrest_says_it() {
     let cache = cache();
     // POST /rpc/no_such_fn with `{}`.
-    let missing = build::function(&cache, "public", "no_such_fn", &[]).expect_err("none");
+    let missing = build::function(&cache, "public", "no_such_fn", &[], &Kind::Json).expect_err("none");
     assert_eq!(
         missing.body()["message"],
         "Could not find the function public.no_such_fn without parameters in the schema cache"
@@ -293,7 +292,10 @@ fn a_function_which_is_not_there_is_said_as_postgrest_says_it() {
     }));
     let with_json = SchemaCache::from_catalog(&catalog.to_string(), &["public".to_owned()]).expect("read");
     let given = ["a".to_owned()];
-    assert_eq!(build::function(&with_json, "public", "take_json", &given).expect("found").name, "take_json");
+    assert_eq!(
+        build::function(&with_json, "public", "take_json", &given, &Kind::Json).expect("found").name,
+        "take_json"
+    );
     let refused = build::function_by_get(&with_json, "public", "take_json", &given).expect_err("none");
     assert_eq!(refused.status, 404);
 }

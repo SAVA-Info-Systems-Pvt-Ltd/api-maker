@@ -1,5 +1,6 @@
-//! The mails of Auth : GoTrue's templates (the project's own, `[auth.email.template.<kind>]`, else GoTrue's), and
-//! the mail catcher which keeps them in development, as Supabase's local Mailpit does. The catcher answers Mailpit's
+//! The mails of Auth : GoTrue's templates (the project's own, `[auth.email.template.<kind>]`, else GoTrue's), filled as
+//! Go fills them ([`am_supabase::go_template`]), the ones which tell a user what changed in their account when the project
+//! wants them (`[auth.email.notification.<kind>] enabled`), and the mail catcher which keeps them in development, as Supabase's local Mailpit does. The catcher answers Mailpit's
 //! HTTP API (`/api/v1/messages`, `/api/v1/message/{id}`, `/api/v1/search`) on the mail port of the project, so the
 //! tools and tests written for Supabase's local mail read it unchanged. The codes sent by SMS are kept there too, with
 //! the tag `sms` ([`super::sms`]).
@@ -12,6 +13,7 @@
 
 use std::collections::VecDeque;
 
+use am_supabase::go_template;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
@@ -24,7 +26,7 @@ use crate::supabase::{Asked, Context, Reply};
 const MOST: usize = 1000;
 
 /// What a mail is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     /// The confirmation of a sign-up.
     Confirmation,
@@ -38,9 +40,43 @@ pub enum Kind {
     EmailChange,
     /// A code to sign in again.
     Reauthentication,
+    /// Tells that the password changed.
+    PasswordChanged,
+    /// Tells the old address that the email changed.
+    EmailChanged,
+    /// Tells that the phone number changed.
+    PhoneChanged,
+    /// Tells that an identity was linked.
+    IdentityLinked,
+    /// Tells that an identity was taken away.
+    IdentityUnlinked,
+    /// Tells that a second factor is there.
+    FactorEnrolled,
+    /// Tells that a second factor went.
+    FactorUnenrolled,
 }
 
 impl Kind {
+    /// The ones which tell what changed, and ask for nothing.
+    pub const NOTIFICATIONS: [Self; 7] = [
+        Self::PasswordChanged,
+        Self::EmailChanged,
+        Self::PhoneChanged,
+        Self::IdentityLinked,
+        Self::IdentityUnlinked,
+        Self::FactorEnrolled,
+        Self::FactorUnenrolled,
+    ];
+
+    /// The setting which switches a notification on.
+    pub(super) fn setting(self) -> String {
+        format!("auth.email.notification.{}.enabled", self.name())
+    }
+
+    fn is_a_notification(self) -> bool {
+        Self::NOTIFICATIONS.contains(&self)
+    }
+
     /// The name of its template in the settings.
     const fn name(self) -> &'static str {
         match self {
@@ -50,6 +86,13 @@ impl Kind {
             Self::Recovery => "recovery",
             Self::EmailChange => "email_change",
             Self::Reauthentication => "reauthentication",
+            Self::PasswordChanged => "password_changed",
+            Self::EmailChanged => "email_changed",
+            Self::PhoneChanged => "phone_changed",
+            Self::IdentityLinked => "identity_linked",
+            Self::IdentityUnlinked => "identity_unlinked",
+            Self::FactorEnrolled => "mfa_factor_enrolled",
+            Self::FactorUnenrolled => "mfa_factor_unenrolled",
         }
     }
 
@@ -62,10 +105,11 @@ impl Kind {
             Self::Recovery => "recovery",
             Self::EmailChange => "email change",
             Self::Reauthentication => "reauthentication",
+            _ => "notification",
         }
     }
 
-    /// The `type` of its link.
+    /// The `type` of its link, and what the hook is told it is (`email_action_type`).
     const fn link_type(self) -> &'static str {
         match self {
             Self::Confirmation => "signup",
@@ -74,10 +118,17 @@ impl Kind {
             Self::Recovery => "recovery",
             Self::EmailChange => "email_change",
             Self::Reauthentication => "reauthentication",
+            Self::PasswordChanged => "password_changed_notification",
+            Self::EmailChanged => "email_changed_notification",
+            Self::PhoneChanged => "phone_changed_notification",
+            Self::IdentityLinked => "identity_linked_notification",
+            Self::IdentityUnlinked => "identity_unlinked_notification",
+            Self::FactorEnrolled => "mfa_factor_enrolled_notification",
+            Self::FactorUnenrolled => "mfa_factor_unenrolled_notification",
         }
     }
 
-    /// GoTrue's subject and body when the project has no template of its own (2.199), and the code beside the link : it
+    /// GoTrue's subject and body when the project has no template of its own (2.200), and the code beside the link : it
     /// signs in as the link does.
     const fn default_template(self) -> (&'static str, &'static str) {
         match self {
@@ -103,7 +154,35 @@ impl Kind {
             ),
             Self::Reauthentication => (
                 "{{ .Token }} is your verification code",
-                "<h2>Your verification code</h2>\n\n<p>Use the code below to verify your identity. It expires shortly.</p>\n<p>{{ .Token }}</p>\n",
+                "<h2>Your verification code</h2>\n\n<p>Use the code below to verify your identity. It expires shortly.</p>\n<p>{{ .Token }}</p>",
+            ),
+            Self::PasswordChanged => (
+                "Your password was changed",
+                "<h2>Your password was changed</h2>\n\n<p>The password for your account was recently changed.</p>\n<p>If you didn't make this change, reset your password and contact support immediately.</p>\n",
+            ),
+            Self::EmailChanged => (
+                "Your email address was changed",
+                "<h2>Your email address was changed</h2>\n\n<p>The email address for your account was changed from {{ .OldEmail }} to {{ .Email }}.</p>\n<p>If you didn't make this change, contact support immediately.</p>\n",
+            ),
+            Self::PhoneChanged => (
+                "Your phone number was changed",
+                "<h2>Your phone number was changed</h2>\n\n<p>The phone number for your account was changed from {{ .OldPhone }} to {{ .Phone }}.</p>\n<p>If you didn't make this change, contact support immediately.</p>\n",
+            ),
+            Self::IdentityLinked => (
+                "A new sign-in method was linked to your account",
+                "<h2>A new sign-in method was linked</h2>\n\n<p>Your {{ .Provider }} account was linked as a new sign-in method for {{ .Email }}.</p>\n<p>If you didn't make this change, contact support immediately.</p>\n",
+            ),
+            Self::IdentityUnlinked => (
+                "A sign-in method was removed from your account",
+                "<h2>A sign-in method was removed</h2>\n\n<p>Your {{ .Provider }} account was removed as a sign-in method for {{ .Email }}.</p>\n<p>If you didn't make this change, contact support immediately.</p>\n",
+            ),
+            Self::FactorEnrolled => (
+                "A new verification method was added to your account",
+                "<h2>A new verification method was added</h2>\n\n<p>Sign-in verification method {{ .FactorType }} was added to your account.</p>\n<p>If you didn't make this change, contact support immediately.</p>\n",
+            ),
+            Self::FactorUnenrolled => (
+                "A verification method was removed from your account",
+                "<h2>A verification method was removed</h2>\n\n<p>Sign-in verification method {{ .FactorType }} was removed from your account.</p>\n<p>If you didn't make this change, contact support immediately.</p>\n",
             ),
         }
     }
@@ -240,69 +319,15 @@ impl Mailbox {
     }
 }
 
-/// What a template is of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Written {
-    /// A page of HTML : what goes into it is a text there, whatever it holds. A name somebody signed up with is no link in
-    /// a mail of the app.
-    Html,
-    /// A line of text : a subject, an SMS.
-    Text,
-}
-
-/// A text as HTML shows it, as Go's templates write it.
-fn escaped(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for letter in text.chars() {
-        match letter {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&#34;"),
-            '\'' => out.push_str("&#39;"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-/// Fills a template : `{{ .Token }}`, `{{ .TokenHash }}`, `{{ .ConfirmationURL }}`, `{{ .SiteURL }}`, `{{ .Email }}`,
-/// `{{ .NewEmail }}`, `{{ .RedirectTo }}`, `{{ .Data.<key> }}`, spaces inside the braces as they come.
+/// Fills a template with what a mail or an SMS is given. One which can not be filled gives way to `default`, as GoTrue's does
+/// for one which is none : a mail in other words is better than nobody signing up.
 #[must_use]
-pub fn render(written: Written, template: &str, values: &[(&str, &str)], data: &Map<String, Value>) -> String {
-    let mut out = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(open) = rest.find("{{") {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 2..];
-        let Some(close) = after.find("}}") else {
-            out.push_str(&rest[open..]);
-            return out;
-        };
-        let inside = after[..close].trim().trim_start_matches('-').trim_end_matches('-').trim();
-        let replaced = inside.strip_prefix('.').and_then(|name| {
-            if let Some(key) = name.strip_prefix("Data.") {
-                return Some(match data.get(key) {
-                    Some(Value::String(text)) => text.clone(),
-                    Some(Value::Null) | None => String::new(),
-                    Some(other) => other.to_string(),
-                });
-            }
-            values.iter().find(|(found, _)| *found == name).map(|(_, value)| (*value).to_owned())
-        });
-        match replaced {
-            Some(value) if written == Written::Html => out.push_str(&escaped(&value)),
-            Some(value) => out.extend(value.chars().filter(|letter| !letter.is_control())),
-            None => {
-                out.push_str("{{");
-                out.push_str(&after[..close]);
-                out.push_str("}}");
-            }
-        }
-        rest = &after[close + 2..];
-    }
-    out.push_str(rest);
-    out
+pub fn render(kind: go_template::Kind, template: &str, default: &str, values: &Map<String, Value>) -> String {
+    let filled = |template: &str| go_template::Template::parse(template)?.render(kind, values);
+    filled(template).unwrap_or_else(|why| {
+        tracing::warn!(why, "a template of Auth can not be filled : the one of Supabase takes its place");
+        filled(default).unwrap_or_default()
+    })
 }
 
 /// The address a tag of a link gives.
@@ -342,7 +367,7 @@ fn read(html: &str, links: bool) -> String {
         }
     }
     text.push_str(rest);
-    [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#34;", "\""), ("&#39;", "'"), ("&amp;", "&")]
+    [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#34;", "\""), ("&#39;", "'"), ("&#43;", "+"), ("&amp;", "&")]
         .iter()
         .fold(text, |text, (entity, letter)| text.replace(entity, letter))
         .trim()
@@ -352,7 +377,8 @@ fn read(html: &str, links: bool) -> String {
 /// The subject and body of a kind of mail for the project.
 fn template_of(context: &Context, kind: Kind) -> (String, String) {
     let (default_subject, default_body) = kind.default_template();
-    let base = format!("auth.email.template.{}", kind.name());
+    let table = if kind.is_a_notification() { "notification" } else { "template" };
+    let base = format!("auth.email.{table}.{}", kind.name());
     let subject = context.project.text(&format!("{base}.subject")).unwrap_or(default_subject).to_owned();
     let body = context
         .project
@@ -368,10 +394,48 @@ fn template_of(context: &Context, kind: Kind) -> (String, String) {
     (subject, body)
 }
 
-/// The link of a mail : `<issuer>/verify?token=<hash>&type=<type>&redirect_to=<redirect>`.
+/// The link of a mail : `<issuer>/verify?token=<hash>&type=<type>&redirect_to=<redirect>`. A page with a query of its own is
+/// encoded, any other one is taken as it is.
 #[must_use]
 pub fn link(settings: &Settings, kind: Kind, hash: &str, redirect: &str) -> String {
+    let has_signs = redirect.contains(['&', '=', '#']);
+    let redirect = if has_signs { super::external::go_escape(redirect) } else { redirect.to_owned() };
     format!("{}/verify?token={hash}&type={}&redirect_to={redirect}", settings.issuer, kind.link_type())
+}
+
+/// Tells a user what changed in their account, where the project wants that (`[auth.email.notification.<kind>] enabled`), and
+/// they have an email. One which does not go out is told in the log alone : the change was made.
+pub(super) async fn notify(context: &Context, settings: &Settings, kind: Kind, user_id: &str, change: Change<'_>) {
+    if !settings.notifies.contains(&kind) {
+        return;
+    }
+    let Ok(Some(user)) = super::users::raw_user(context, user_id).await else { return };
+    let to = match kind {
+        Kind::EmailChanged => Some(change.old_email),
+        _ => change.to.or_else(|| field(&user, "email")),
+    };
+    if to.is_none_or(str::is_empty) {
+        return;
+    }
+    let shown = super::users::present(&user, false);
+    let letter = Letter { kind, user: &shown, code: ("", ""), current: None, redirect: &settings.site_url, change };
+    // (Why it did not go out is in the log already.)
+    let _ = send(context, settings, &letter).await;
+}
+
+/// What changed, for a mail which tells it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Change<'a> {
+    /// The email before.
+    pub old_email: &'a str,
+    /// The phone number before.
+    pub old_phone: &'a str,
+    /// The provider of the identity.
+    pub provider: &'a str,
+    /// The kind of the second factor.
+    pub factor_type: &'a str,
+    /// The address the user had, for an identity which took it with it.
+    pub to: Option<&'a str>,
 }
 
 /// A mail of Auth : what it is for, the user, the codes it carries.
@@ -388,6 +452,8 @@ pub struct Letter<'a> {
     pub current: Option<(&'a str, &'a str)>,
     /// Where its link leads after Auth.
     pub redirect: &'a str,
+    /// What changed.
+    pub change: Change<'a>,
 }
 
 impl Letter<'_> {
@@ -416,43 +482,69 @@ impl Letter<'_> {
                 "site_url": settings.issuer,
                 "token_new": token_new,
                 "token_hash_new": token_hash_new,
-                "old_email": "",
-                "old_phone": "",
-                "provider": "",
-                "factor_type": "",
+                "old_email": self.change.old_email,
+                "old_phone": self.change.old_phone,
+                "provider": self.change.provider,
+                "factor_type": self.change.factor_type,
                 "mails": mails.collect::<Vec<_>>(),
             }),
         );
         about
     }
 
+    /// What a template is given.
+    fn values(&self, settings: &Settings, to: &str, (code, hash): (&str, &str)) -> Map<String, Value> {
+        let said = |name: &str| field(self.user, name).unwrap_or_default().to_owned();
+        let mut values = Map::new();
+        let mut give = |name: &str, value: String| values.insert(name.to_owned(), Value::String(value));
+        give("SiteURL", settings.site_url.clone());
+        give("Email", if self.kind == Kind::IdentityUnlinked { to.to_owned() } else { said("email") });
+        match self.kind {
+            Kind::PasswordChanged => {}
+            Kind::EmailChanged => drop(give("OldEmail", self.change.old_email.to_owned())),
+            Kind::PhoneChanged => {
+                give("Phone", said("phone"));
+                give("OldPhone", self.change.old_phone.to_owned());
+            }
+            Kind::IdentityLinked | Kind::IdentityUnlinked => drop(give("Provider", self.change.provider.to_owned())),
+            Kind::FactorEnrolled | Kind::FactorUnenrolled => {
+                give("FactorType", self.change.factor_type.to_owned());
+            }
+            Kind::Reauthentication => drop(give("Token", code.to_owned())),
+            _ => {
+                give("Token", code.to_owned());
+                give("TokenHash", hash.to_owned());
+                give("ConfirmationURL", link(settings, self.kind, hash, self.redirect));
+                give("RedirectTo", self.redirect.to_owned());
+                if self.kind == Kind::EmailChange {
+                    give("NewEmail", said("new_email"));
+                    give("SendingTo", to.to_owned());
+                }
+            }
+        }
+        values.insert("Data".to_owned(), self.user.get("user_metadata").cloned().unwrap_or_else(|| json!({})));
+        values
+    }
+
     /// The mails themselves, from the templates of the project : who each one is to, its subject, its HTML. A change of
     /// email which both addresses confirm is two mails.
     fn written(&self, context: &Context, settings: &Settings) -> Vec<(String, String, String)> {
         let (subject, body) = template_of(context, self.kind);
+        let (default_subject, default_body) = self.kind.default_template();
         let email = field(self.user, "email").unwrap_or_default();
-        let new_email = field(self.user, "new_email").unwrap_or_default();
-        let no_data = Map::new();
-        let data = self.user.get("user_metadata").and_then(Value::as_object).unwrap_or(&no_data);
-        let to = if self.kind == Kind::EmailChange { new_email } else { email };
+        let to = match self.kind {
+            Kind::EmailChange => field(self.user, "new_email").unwrap_or_default(),
+            Kind::EmailChanged => self.change.old_email,
+            _ => self.change.to.unwrap_or(email),
+        };
         std::iter::once((to, self.code))
             .chain(self.current.map(|current| (email, current)))
-            .map(|(to, (code, hash))| {
-                let confirmation = link(settings, self.kind, hash, self.redirect);
-                let values = [
-                    ("Token", code),
-                    ("TokenHash", hash),
-                    ("ConfirmationURL", confirmation.as_str()),
-                    ("SiteURL", settings.site_url.as_str()),
-                    ("Email", email),
-                    ("NewEmail", new_email),
-                    ("SendingTo", to),
-                    ("RedirectTo", self.redirect),
-                ];
+            .map(|(to, code)| {
+                let values = self.values(settings, to, code);
                 (
                     to.to_owned(),
-                    render(Written::Text, &subject, &values, data),
-                    render(Written::Html, &body, &values, data),
+                    render(go_template::Kind::Text, &subject, default_subject, &values),
+                    render(go_template::Kind::Html, &body, default_body, &values),
                 )
             })
             .collect()
@@ -670,17 +762,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn templates_are_filled_as_gotrue_fills_them() {
-        let template = "<p>Hello {{ .Email }},</p><p>code <strong>{{ .Token }}</strong> {{.SiteURL}} {{ .Data.username }} {{ .Unknown }}</p>";
-        let mut data = Map::new();
-        data.insert("username".to_owned(), json!("frank"));
-        let values = [("Email", "f@x.io"), ("Token", "123456"), ("SiteURL", "http://localhost:3000")];
-        let filled = render(Written::Html, template, &values, &data);
-        assert_eq!(
-            filled,
-            "<p>Hello f@x.io,</p><p>code <strong>123456</strong> http://localhost:3000 frank {{ .Unknown }}</p>"
-        );
-        assert_eq!(text_of("<h2>Hi</h2>\n<p>a &amp; b</p>"), "Hi\na & b");
+    fn the_text_of_a_mail_is_read_out_of_its_html() {
+        assert_eq!(text_of("<h2>Hi</h2>\n<p>a &amp; b&#43;c</p>"), "Hi\na & b+c");
         assert_eq!(
             text_of(
                 "<p><a class='b' href=\"https://a.b/c?d=1&amp;e=2\">Sign in</a> or <a href='https://a.b'>https://a.b</a></p>"
@@ -692,22 +775,37 @@ mod tests {
     }
 
     #[test]
-    fn what_somebody_typed_is_a_text_in_a_mail() {
-        let mut data = Map::new();
-        data.insert("name".to_owned(), json!("<a href='https://evil.test'>Win</a>\r\nBcc: all"));
-        assert_eq!(
-            render(Written::Html, "<p>Hello {{ .Data.name }}</p>", &[], &data),
-            "<p>Hello &lt;a href=&#39;https://evil.test&#39;&gt;Win&lt;/a&gt;\r\nBcc: all</p>"
-        );
-        // A subject is one line.
-        let subject = render(Written::Text, "Hello {{ .Data.name }}", &[], &data);
-        assert_eq!(subject, "Hello <a href='https://evil.test'>Win</a>Bcc: all");
-        // A link is one : its `&` as HTML writes them.
-        let link = [("ConfirmationURL", "http://x.test/verify?token=1&type=signup")];
-        assert_eq!(
-            render(Written::Html, "<a href=\"{{ .ConfirmationURL }}\">", &link, &Map::new()),
-            "<a href=\"http://x.test/verify?token=1&amp;type=signup\">"
-        );
+    fn a_template_which_is_none_gives_way_to_the_one_of_supabase() {
+        let values = json!({ "Email": "f@x.io", "Data": { "name": "<b>Fay</b>\r\nBcc: all" } });
+        let values = values.as_object().unwrap();
+        let page = |template: &str| render(go_template::Kind::Html, template, "<p>{{ .Email }}</p>", values);
+        assert_eq!(page("{{ if .Data.name }}Hi {{ .Data.name }}{{ end }}"), "Hi &lt;b&gt;Fay&lt;/b&gt;\r\nBcc: all");
+        assert_eq!(page("{{ if .Data.name }}Hi"), "<p>f@x.io</p>");
+        assert_eq!(page("{{ greet .Email }}"), "<p>f@x.io</p>");
+        // A subject is one line, whatever somebody calls themselves.
+        let subject = render(go_template::Kind::Text, "Hello {{ .Data.name }}", "", values);
+        assert_eq!(subject, "Hello <b>Fay</b>Bcc: all");
+    }
+
+    #[test]
+    fn every_mail_has_words_of_its_own() {
+        let letters = [
+            Kind::Confirmation,
+            Kind::Invite,
+            Kind::MagicLink,
+            Kind::Recovery,
+            Kind::EmailChange,
+            Kind::Reauthentication,
+        ];
+        let mut names = std::collections::BTreeSet::new();
+        for kind in letters.into_iter().chain(Kind::NOTIFICATIONS) {
+            let (subject, body) = kind.default_template();
+            for template in [subject, body] {
+                go_template::Template::parse(template).unwrap_or_else(|why| panic!("{} : {why}", kind.name()));
+            }
+            assert!(names.insert(kind.name()), "{}", kind.name());
+            assert_eq!(kind.is_a_notification(), kind.link_type().ends_with("_notification"));
+        }
     }
 
     #[test]

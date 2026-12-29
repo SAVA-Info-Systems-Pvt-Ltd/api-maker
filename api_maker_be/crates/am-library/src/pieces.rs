@@ -143,10 +143,14 @@ pub fn socket(
 ) -> (mpsc::UnboundedSender<Command>, Source) {
     let (commands, mut heard) = mpsc::unbounded_channel::<Command>();
     tokio::spawn(async move {
-        while let Some(command) = heard.recv().await {
-            match command {
-                Command::Text(text) => socket.text(&text).await,
-                Command::Binary(bytes) => socket.binary(&bytes).await,
+        loop {
+            tokio::select! {
+                command = heard.recv() => match command {
+                    Some(Command::Text(text)) => socket.text(&text).await,
+                    Some(Command::Binary(bytes)) => socket.binary(&bytes).await,
+                    None => break,
+                },
+                () = realtime::until(socket.due()) => socket.on_time().await,
             }
         }
         socket.closed().await;

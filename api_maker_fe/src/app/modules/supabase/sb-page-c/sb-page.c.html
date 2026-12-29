@@ -302,11 +302,40 @@
             <!-- Import report -->
             <ng-container *ngSwitchCase="'import-report'">
                 <div class="dlg-note dlg-note--warn" *ngIf="!data.found"><i class="fas fa-file-import fa-fw"></i><span>No report yet. Run <span class="kit-mono">{{ data.command }}</span> in your app.</span></div>
+                <div class="card kit-card-wrap" *ngIf="data.settings?.length">
+                    <div class="card-header kit-card-header"><span><i class="fas fa-sliders-h text-warning fa-fw"></i> Settings which do something else here <span class="dlg-seg__count">{{ data.settings.length }}</span></span></div>
+                    <p-table [value]="data.settings" styleClass="p-datatable-striped g-table g-table--fixed" data-test="sb-import-settings">
+                        <ng-template pTemplate="body" let-item>
+                            <tr class="g-row--still">
+                                <td class="g-cell sb-col-md"><div class="g-mono" *ngFor="let name of item.settings">{{ name }}</div><div class="g-sub">{{ item.file }}</div></td>
+                                <td class="g-cell sb-col-sm"><span class="sb-chip g-chip--warn">{{ stateText(item.state) }}</span></td>
+                                <td class="g-cell">{{ item.said }}</td>
+                            </tr>
+                        </ng-template>
+                    </p-table>
+                </div>
+                <div class="card kit-card-wrap" *ngIf="data.unmet?.length">
+                    <div class="card-header kit-card-header">
+                        <span><i class="fas fa-question-circle text-warning fa-fw"></i> Your app asked for this, and the engine does not know it <span class="dlg-seg__count">{{ data.unmet.length }}</span></span>
+                        <button type="button" class="btn btn-sm btn-outline-warning" (click)="clearUnmet()" data-test="sb-unmet-clear"><i class="fas fa-eraser fa-fw"></i> Forget all</button>
+                    </div>
+                    <p-table [value]="data.unmet" styleClass="p-datatable-striped g-table g-table--fixed" [paginator]="data.unmet.length > 50" [rows]="50" data-test="sb-unmet">
+                        <ng-template pTemplate="header"><tr><th class="sb-col-md">Service</th><th>Asked for</th><th class="sb-col-sm">Times</th><th class="sb-col-md">Last</th></tr></ng-template>
+                        <ng-template pTemplate="body" let-item>
+                            <tr class="g-row--still">
+                                <td class="g-cell"><span class="g-name">{{ item.service }}</span></td>
+                                <td class="g-cell"><span class="g-mono">{{ item.what }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ item.times }}</span></td>
+                                <td class="g-cell"><span class="g-meta">{{ whenText(item.last) }}</span></td>
+                            </tr>
+                        </ng-template>
+                    </p-table>
+                </div>
                 <ng-container *ngIf="data.found">
                     <div class="kit-intro">
                         <div class="kit-intro__text">
                             <div class="kit-intro__title" data-test="sb-import-percent">{{ data.report.compatibility?.percent }} % works as on Supabase</div>
-                            <div>{{ data.report.compatibility?.works }} of {{ data.report.compatibility?.total }} objects and functions. {{ needsLook.length === 1 ? '1 needs a look.' : needsLook.length ? needsLook.length + ' need a look.' : 'Nothing needs a look.' }}</div>
+                            <div>{{ data.report.compatibility?.works }} of {{ data.report.compatibility?.total }} objects, functions and settings. {{ looks === 1 ? '1 needs a look.' : looks ? looks + ' need a look.' : 'Nothing needs a look.' }}</div>
                         </div>
                     </div>
                     <div class="card kit-card-wrap" *ngIf="needsLook.length">

@@ -1,6 +1,6 @@
 //! The mails and SMS of Auth without a provider : a developer's machine keeps every one, a project of the Internet says
 //! what is missing ; a hook whose secret is not here ; the test messages of the page Mail and SMS. The tests need a
-//! database with Supabase's schemas (`AM_TEST_SUPABASE_DB`) : else they do nothing.
+//! database with Supabase's schemas (`AM_TEST_SUPABASE_DB`).
 
 use bson::doc;
 use bytes::Bytes;
@@ -107,7 +107,7 @@ fn code_of(text: &str) -> String {
 
 #[tokio::test]
 async fn a_developer_signs_in_by_mail_and_phone_without_a_provider() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let project = Project::new(&url, "", &[]);
     let (email, phone) = (project.email(), project.phone());
 
@@ -141,7 +141,7 @@ async fn a_developer_signs_in_by_mail_and_phone_without_a_provider() {
 /// `redirectTo`), and the settings say which addresses are allowed.
 #[tokio::test]
 async fn a_link_goes_back_to_the_address_the_app_asked_for() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let settings = "[auth]\nsite_url = \"http://localhost:3000\"\n\
                     additional_redirect_urls = [\"https://app.example.com/welcome\"]\n";
     let project = Project::new(&url, settings, &[]);
@@ -206,7 +206,7 @@ async fn a_link_goes_back_to_the_address_the_app_asked_for() {
 
 #[tokio::test]
 async fn a_project_of_the_internet_says_what_is_missing() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let public = "[api]\nexternal_url = \"https://api.example.com\"\n";
     let project = Project::new(&url, public, &[]);
     let (email, phone) = (project.email(), project.phone());
@@ -242,7 +242,7 @@ async fn a_project_of_the_internet_says_what_is_missing() {
 
 #[tokio::test]
 async fn a_hook_whose_secret_is_not_here_is_not_left_out_in_silence() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let hooks = "[auth.hook.send_email]\nenabled = true\nuri = \"https://hooks.example.com/mail\"\nsecrets = \"env(MAIL_HOOK)\"\n\n\
                  [auth.hook.send_sms]\nenabled = true\nuri = \"https://hooks.example.com/sms\"\nsecrets = \"env(SMS_HOOK)\"\n";
     // On a developer's machine : kept by the catcher, the page says why.
@@ -266,7 +266,7 @@ async fn a_hook_whose_secret_is_not_here_is_not_left_out_in_silence() {
 
 #[tokio::test]
 async fn a_hook_which_decides_and_can_not_be_called_refuses() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let hooks = "[auth.hook.before_user_created]\nenabled = true\nuri = \"https://hooks.example.com/who\"\nsecrets = \"env(HOOK)\"\n";
     let project = Project::new(&url, hooks, &[]);
     let (status, refused) = project.post("/otp", json!({ "email": project.email() })).await;

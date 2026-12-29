@@ -221,10 +221,17 @@ function end(reason: string): never {
     return exit(0)
 }
 
+/** How the function ends whose own code threw before it served anything (`worker.rs`). */
+const THREW = 70
+/** Whether the module of the function was read to its end. */
+let isLoaded = false
+
 // An error nobody waits for does not take the other requests down.
 globalThis.addEventListener('unhandledrejection', (event) => {
     event.preventDefault()
     failed('a promise nobody waited for failed :', event.reason)
+    // (The module of the function is such a promise too : one which threw serves nothing, ever. Asked for again it says the same.)
+    if (!isLoaded) import(Deno.mainModule).then(() => {}, (error) => error === event.reason && exit(THREW))
 })
 globalThis.addEventListener('error', (event) => {
     event.preventDefault()
@@ -262,11 +269,12 @@ async function answer(request: Request, info: Deno.ServeHandlerInfo): Promise<Re
     const remoteAddr: Deno.NetAddr = { transport: 'tcp', hostname, port: 0 }
     try {
         const answered = await handler!(cleaned(request), { remoteAddr, completed } as Deno.ServeHandlerInfo)
-        if (!(answered instanceof Response)) throw new TypeError(`${asked.name} answered something which is no Response`)
-        return answered
+        if (answered instanceof Response) return answered
+        failed('it answered something which is no Response :', answered)
+        return new Response('Bad Gateway', { status: 502 })
     } catch (error) {
         failed('its answer failed :', error)
-        return json(500, { code: 'WORKER_ERROR', message: 'Function exited due to an error (please check logs)' })
+        return new Response('Internal Server Error', { status: 500 })
     }
 }
 
@@ -275,7 +283,8 @@ function serves(found: Handler) {
     const first = !handler
     handler = found
     if (!first) return
-    serve({ hostname: '127.0.0.1', port: 0, onListen: ({ port }) => console.log(`${asked.token} ${port}`) }, answer)
+    // (Long answers are packed for who takes them so, as Supabase's runtime does it.)
+    serve({ hostname: '127.0.0.1', port: 0, automaticCompression: true, onListen: ({ port }) => console.log(`${asked.token} ${port}`) }, answer)
     last = Date.now()
     if (asked.idle) {
         Deno.unrefTimer(setInterval(() => busy === 0 && Date.now() - last > asked.idle && end('early_drop'), Math.min(asked.idle, 5_000)))
@@ -371,6 +380,7 @@ Server.prototype.listen = function (this: InstanceType<typeof Server>, ...given:
 
 /** The module of the function is there : what it serves with, when it called none of the above. */
 export function loaded(module: Record<string, unknown>) {
+    isLoaded = true
     const given = module.default as { fetch?: Handler } | Handler | undefined
     const found = typeof given === 'function' ? given : given?.fetch?.bind(given)
     if (found && !handler) serves(found as Handler)

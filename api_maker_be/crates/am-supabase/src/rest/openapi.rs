@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use super::schema::{Cardinality, SchemaCache};
 
 /// The version of PostgREST the document says, and the one of its documentation.
-const VERSION: (&str, &str) = ("16.7", "v16");
+const VERSION: (&str, &str) = ("16.8", "v16");
 
 /// The statement which reads the tables of a schema the role of the transaction may use, as PostgREST shows their columns :
 /// one JSON text, `$1` the schema. The types are written in full, so it runs with an empty `search_path`.

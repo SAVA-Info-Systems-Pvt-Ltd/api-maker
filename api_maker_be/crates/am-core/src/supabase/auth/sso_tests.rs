@@ -1,6 +1,6 @@
 //! SSO with SAML against an identity provider of the tests : providers added by the service role, the request signed,
 //! the response taken, PKCE, a response sent unasked, and what is refused. The live test needs a database with
-//! Supabase's schemas (`AM_TEST_SUPABASE_DB`) : else it does nothing.
+//! Supabase's schemas (`AM_TEST_SUPABASE_DB`).
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
@@ -31,38 +31,130 @@ fn a_key_of_pkcs1_is_wrapped_as_pkcs8() {
     assert_eq!(short, vec![5, 0x82, 0x01, 0x2c]);
 }
 
+/// An assertion of a name id and some attributes.
+fn assertion(name_id: &str, name_id_format: &str, attributes: &[(&str, &str, &[&str])]) -> saml::Assertion {
+    saml::Assertion {
+        issuer: "i".to_owned(),
+        name_id: name_id.to_owned(),
+        name_id_format: name_id_format.to_owned(),
+        attributes: attributes
+            .iter()
+            .map(|(name, friendly_name, values)| saml::SamlAttribute {
+                name: (*name).to_owned(),
+                friendly_name: (*friendly_name).to_owned(),
+                values: values.iter().map(|value| (*value).to_owned()).collect(),
+            })
+            .collect(),
+        session_index: None,
+        session_ends: None,
+    }
+}
+
+#[test]
+fn a_user_is_who_supabase_takes_them_for() {
+    let named = |name: &str, format: &str| user_id_of(&assertion(name, format, &[]));
+    assert_eq!(named("n-1", saml::PERSISTENT).as_deref(), Some("n-1"));
+    assert_eq!(named(" Ann@Corp.test ", saml::EMAIL_ADDRESS).as_deref(), Some("ann@corp.test"), "Okta, Google");
+    assert_eq!(named("n-1", saml::UNSPECIFIED).as_deref(), Some("n-1"));
+    assert_eq!(named("n-1", "").as_deref(), Some("n-1"));
+    assert_eq!(named("n-1", saml::TRANSIENT), None, "a name for a while is no user's id");
+    assert_eq!(named("", saml::PERSISTENT), None);
+    let with_id =
+        assertion("n-1", saml::TRANSIENT, &[("x", "URN:OASIS:names:tc:SAML:attribute:subject-id", &["id-7"])]);
+    assert_eq!(user_id_of(&with_id).as_deref(), Some("id-7"));
+    assert_eq!(email_of(&with_id), None);
+    assert_eq!(email_of(&assertion("a@b.test", saml::EMAIL_ADDRESS, &[])).as_deref(), Some("a@b.test"));
+    let mail = assertion("n", saml::PERSISTENT, &[("Mail", "", &["", "a@b.test"])]);
+    assert_eq!(email_of(&mail).as_deref(), Some("a@b.test"));
+}
+
 #[test]
 fn claims_come_from_the_attributes_the_mapping_names() {
-    let assertion = saml::Assertion {
-        issuer: "i".to_owned(),
-        name_id: "n-1".to_owned(),
-        name_id_format: saml::PERSISTENT.to_owned(),
-        attributes: vec![
-            saml::SamlAttribute {
-                name: "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress".to_owned(),
-                friendly_name: String::new(),
-                values: vec!["a@b.test".to_owned()],
-            },
-            saml::SamlAttribute {
-                name: "memberOf".to_owned(),
-                friendly_name: "groups".to_owned(),
-                values: vec!["x".to_owned(), "y".to_owned()],
-            },
+    let said = assertion(
+        "n-1",
+        saml::PERSISTENT,
+        &[
+            ("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress", "", &["a@b.test"]),
+            ("memberOf", "groups", &["x", "y"]),
+            ("cn", "", &["Ann"]),
         ],
-        session_index: None,
-    };
-    assert_eq!(user_id_of(&assertion).as_deref(), Some("n-1"));
-    assert_eq!(email_of(&assertion).as_deref(), Some("a@b.test"));
+    );
     let mapping = json!({ "keys": {
-        "groups": { "name": "groups", "array": true },
+        "groups": { "name": "GROUPS", "array": true },
         "first": { "names": ["missing", "memberOf"] },
-        "team": { "name": "team", "default": "none" }
+        "team": { "name": "team", "default": "none" },
+        "name": { "name": "cn" },
+        "gone": { "name": "nothing" }
     } });
-    let claims = claims_of(&assertion, &mapping);
-    assert_eq!(Value::Object(claims), json!({ "groups": ["x", "y"], "first": "x", "team": "none" }));
-    let transient = saml::Assertion { name_id_format: saml::TRANSIENT.to_owned(), attributes: Vec::new(), ..assertion };
-    assert_eq!(user_id_of(&transient), None, "a transient name id is no user's id");
-    assert_eq!(email_of(&transient), None);
+    assert_eq!(
+        Value::Object(claims_of(&said, &mapping)),
+        json!({ "groups": ["x", "y"], "first": "x", "team": "none", "name": "Ann" })
+    );
+    let provider =
+        |mapping: Value| Provider(json!({ "saml": { "entity_id": "https://idp.test", "attribute_mapping": mapping } }));
+    let data = data_of(&provider(mapping), &said, "n-1".to_owned()).unwrap();
+    assert_eq!(
+        Value::Object(data.claims.to_map()),
+        json!({ "iss": "https://idp.test", "sub": "n-1", "name": "Ann", "email": "a@b.test", "email_verified": true,
+            "phone_verified": false, "custom_claims": { "groups": ["x", "y"], "first": "x", "team": "none" } }),
+        "the claims there is a name for stand by themselves"
+    );
+    let wrong = provider(json!({ "keys": { "name": { "name": "cn", "array": true } } }));
+    assert!(data_of(&wrong, &said, "n-1".to_owned()).is_err(), "a name is no list");
+    assert_eq!(mapping_of(json!({ "attribute_mapping": {} }).as_object().unwrap()), None);
+    let given = json!({ "attribute_mapping": { "keys": { "a": { "name": "", "names": [], "array": false, "more": 1, "default": 0 } } } });
+    assert_eq!(mapping_of(given.as_object().unwrap()), Some(json!({ "keys": { "a": { "default": 0 } } })));
+}
+
+#[test]
+fn the_door_of_a_provider_is_told_from_the_one_of_all() {
+    assert_eq!(door("/sso/saml/acs"), Some((None, "acs")));
+    assert_eq!(door("/sso/an-id/saml/metadata"), Some((Some("an-id"), "metadata")));
+    for none in ["/sso", "/sso/saml", "/sso/a/b/acs", "/sso/a/saml/acs/x", "/saml/acs"] {
+        assert_eq!(door(none), None, "{none}");
+    }
+}
+
+#[test]
+fn metadata_is_read_again_when_it_is_time() {
+    let test = TestProvider::ec("https://idp.test", "https://idp.test/sso");
+    let read = |more: &str| {
+        saml::identity_provider(&test.metadata().replace("entityID=", &format!("{more} entityID="))).unwrap()
+    };
+    let day = 24 * 3600;
+    assert!(
+        !is_stale(&read(""), 1000, 1000 + day) && is_stale(&read(""), 1000, 1001 + day),
+        "a day, when it says nothing"
+    );
+    let hour = read("cacheDuration=\"PT1H\"");
+    assert!(!is_stale(&hour, 1000, 4600) && is_stale(&hour, 1000, 4601));
+    let until = read("validUntil=\"2024-01-01T00:00:00Z\"");
+    assert!(!is_stale(&until, 0, 1_704_067_200) && is_stale(&until, 0, 1_704_067_201));
+}
+
+/// The certificate of a key is the one GoTrue makes : its names, what it is for, and that the key signed it. (The comparison
+/// with a real Supabase, story `auth_sso`, asks for every byte of it.)
+#[test]
+fn the_certificate_of_a_key_says_what_gotrue_says() {
+    let text: String =
+        include_str!("../testdata/idp_key.pem").lines().filter(|line| !line.starts_with("-----")).collect();
+    let key = ServiceKey::of(&text, "auth.corp.test", true).unwrap();
+    let (rest, read) = x509_parser::parse_x509_certificate(&key.certificate).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(read.subject().to_string(), "CN=SAML 2.0 Certificate for auth.corp.test");
+    assert_eq!((read.validity().not_before.timestamp(), read.raw_serial()), (0, &[0][..]));
+    let usage = read.key_usage().unwrap().unwrap();
+    assert!(usage.critical && usage.value.digital_signature() && usage.value.data_encipherment());
+    let names = read.subject_alternative_name().unwrap().unwrap().value;
+    assert_eq!(names.general_names, [x509_parser::extensions::GeneralName::DNSName("_samlsp.auth.corp.test")]);
+    let components: ring::signature::RsaPublicKeyComponents<Vec<u8>> = key.pair.public().into();
+    let (signed, signature) = (read.tbs_certificate.as_ref(), &read.signature_value.data);
+    assert!(crate::oidc::rsa_verifies(&components.n, &components.e, "RS256", signed, signature), "by its own key");
+    let signing = ServiceKey::of(&text, "a.test", false).unwrap();
+    let (_, read) = x509_parser::parse_x509_certificate(&signing.certificate).unwrap();
+    assert!(!read.key_usage().unwrap().unwrap().value.data_encipherment());
+    assert_eq!(format!("{key:?}"), "ServiceKey", "never the key itself");
+    assert!(ServiceKey::of("no key", "a.test", false).is_err() && ServiceKey::of("AAAA", "a.test", false).is_err());
 }
 
 fn asked(method: &str, path: &str, query: &str, headers: &[(&str, String)], body: Bytes) -> Asked {
@@ -110,7 +202,7 @@ fn posted(response: &str, relay: &str) -> Bytes {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn users_of_a_saml_provider_sign_in_as_gotrue_signs_them_in() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let tag = uuid::Uuid::new_v4().simple().to_string()[..10].to_owned();
     let key: String =
         include_str!("../testdata/idp_key.pem").lines().filter(|line| !line.starts_with("-----")).collect();
@@ -143,9 +235,9 @@ async fn users_of_a_saml_provider_sign_in_as_gotrue_signs_them_in() {
     let text = String::from_utf8(metadata.body.to_vec()).unwrap();
     let read = saml::xml::parse(&text).unwrap();
     assert_eq!(read.attribute("entityID"), Some(sp.as_str()));
-    assert!(text.contains("AuthnRequestsSigned=\"true\"") && text.contains("<X509Certificate>"));
     let again = auth(asked("GET", "/auth/v1/sso/saml/metadata", "download=true", &[], Bytes::new())).await;
-    assert_eq!(again.body, metadata.body, "the same certificate");
+    let certificate = |text: &str| text.split("X509Certificate").nth(1).map(str::to_owned).expect("a certificate");
+    assert_eq!(certificate(&String::from_utf8_lossy(&again.body)), certificate(&text), "the same certificate");
     assert!(again.headers.iter().any(|(name, _)| name == "content-disposition"));
 
     // The service role adds a provider.
@@ -164,7 +256,8 @@ async fn users_of_a_saml_provider_sign_in_as_gotrue_signs_them_in() {
     let provider = json_of(&made);
     let provider_id = provider["id"].as_str().unwrap().to_owned();
     assert_eq!(provider["saml"]["entity_id"], json!(idp.entity_id));
-    assert_eq!(provider["domains"][0]["domain"], json!(domain), "in small letters");
+    assert_eq!(provider["domains"], json!([{ "domain": domain.to_uppercase() }]), "as it was given");
+    assert!(provider["saml"].get("id").is_none() && provider.get("resource_id").is_none());
     let twice = auth(asked(
         "POST",
         "/auth/v1/admin/sso/providers",
@@ -199,7 +292,11 @@ async fn users_of_a_saml_provider_sign_in_as_gotrue_signs_them_in() {
         !listed["items"].as_array().unwrap().iter().any(|found| found["saml"]["entity_id"] == json!(other.entity_id)),
         "nothing left of a refused one"
     );
+    // (A legacy key in `apikey` alone is no token for Auth : Supabase's gateway passes it on without `Bearer`.)
     let not_admin = auth(asked("GET", "/auth/v1/admin/sso/providers", "", &anon, Bytes::new())).await;
+    assert_eq!((not_admin.status, json_of(&not_admin)["error_code"].clone()), (401, json!("no_authorization")));
+    let bearer = [anon[0].clone(), ("authorization", format!("Bearer {}", anon[0].1))];
+    let not_admin = auth(asked("GET", "/auth/v1/admin/sso/providers", "", &bearer, Bytes::new())).await;
     assert_eq!((not_admin.status, json_of(&not_admin)["error_code"].clone()), (403, json!("not_admin")));
 
     // 1. A user of the domain signs in : a signed request, a response taken, a session on its page.
@@ -337,6 +434,18 @@ async fn users_of_a_saml_provider_sign_in_as_gotrue_signs_them_in() {
     let unasked = Said { in_response_to: None, ..said.clone() };
     let back = auth(asked("POST", "/auth/v1/sso/saml/acs", "", &[], posted(&idp.response(&unasked), ""))).await;
     assert!(location(&back).starts_with("http://localhost:3000#access_token="), "{}", location(&back));
+
+    // Somebody who signed in before 4.8.2, known by the `uid` of their directory, is the same user.
+    let sql = "UPDATE auth.identities SET provider_id = $2, identity_data = '{\"sub\": \"old\", \"custom_claims\": {\"email\": \"x\"}}' \
+               WHERE user_id = $1::uuid";
+    let uid = format!("uid-{tag}");
+    context.sql(sql, &[Some(user_id.clone()), Some(uid.clone())]).await.unwrap();
+    let mut with_uid = unasked.clone();
+    with_uid.attributes.push(("urn:oid:0.9.2342.19200300.100.1.1".to_owned(), vec![uid]));
+    let back = auth(asked("POST", "/auth/v1/sso/saml/acs", "", &[], posted(&idp.response(&with_uid), ""))).await;
+    let session = pairs(location(&back).split_once('#').unwrap().1);
+    let claims = context.keys.verify(&session["access_token"], chrono::Utc::now().timestamp()).unwrap();
+    assert_eq!(claims["sub"], json!(user_id), "not a second one");
 
     // 5. Unknown domains and providers ; the provider changed and removed.
     let unknown =

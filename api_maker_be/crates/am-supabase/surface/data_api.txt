@@ -1,0 +1,215 @@
+# Everything the Data API of Supabase reads (`/rest/v1`), and what API Maker does with it.
+#
+# From the sources of PostgREST 16.8.
+#
+#   same       it does what it does on Supabase : the comparison (tools/supabase_compat) asks both and finds no difference
+#   different  it is done in another way, on purpose
+#   absent     API Maker has no such thing
+#   open       it is to be done
+
+# the addresses
+GET /{table} | same
+HEAD /{table} | same
+POST /{table} | same
+PATCH /{table} | same
+PUT /{table} | same
+DELETE /{table} | same
+OPTIONS /{table} | same
+GET /rpc/{function} | same
+HEAD /rpc/{function} | same
+POST /rpc/{function} | same
+OPTIONS /rpc/{function} | same
+GET / | same
+HEAD / | same
+OPTIONS / | same
+# the parameters of an address
+select | same
+order | same
+limit | same
+offset | same
+columns | same
+on_conflict | same
+and | same
+or | same
+not.and | same
+not.or | same
+# the filters, each with and without `not.`
+eq | same
+neq | same
+gt | same
+gte | same
+lt | same
+lte | same
+like | same
+ilike | same
+match | same
+imatch | same
+is | same
+isdistinct | same
+in | same
+cs | same
+cd | same
+ov | same
+sl | same
+sr | same
+nxl | same
+nxr | same
+adj | same
+fts | same
+plfts | same
+phfts | same
+wfts | same
+eq(any) | same
+eq(all) | same
+gt(any) | same
+gt(all) | same
+gte(any) | same
+gte(all) | same
+lt(any) | same
+lt(all) | same
+lte(any) | same
+lte(all) | same
+like(any) | same
+like(all) | same
+ilike(any) | same
+ilike(all) | same
+match(any) | same
+match(all) | same
+imatch(any) | same
+imatch(all) | same
+is.null | same
+is.not_null | same
+is.true | same
+is.false | same
+is.unknown | same
+# the words of select
+select a column | same
+select * | same
+select alias:column | same
+select column::type | same
+select column->json | same
+select column->>text | same
+select relation(…) | same
+select alias:relation(…) | same
+select relation!hint(…) | same
+select relation!inner(…) | same
+select relation!left(…) | same
+select ...spread(…) | same
+select count() | same
+select sum() | same
+select avg() | same
+select min() | same
+select max() | same
+select computed column | same
+select computed relation | same
+order asc | same
+order desc | same
+order nullsfirst | same
+order nullslast | same
+order relation(column) | same
+order json path | same
+# the preferences
+Prefer: resolution=merge-duplicates | same
+Prefer: resolution=ignore-duplicates | same
+Prefer: return=representation | same
+Prefer: return=minimal | same
+Prefer: return=headers-only | same
+Prefer: count=exact | same
+Prefer: count=planned | same
+Prefer: count=estimated | same
+Prefer: tx=commit | same
+Prefer: tx=rollback | same
+Prefer: missing=default | same
+Prefer: missing=null | same
+Prefer: handling=strict | same
+Prefer: handling=lenient | same
+Prefer: timezone | same
+Prefer: max-affected | same
+# the media types of an answer
+Accept: application/json | same
+Accept: */* | same
+Accept: text/csv | same
+Accept: application/vnd.pgrst.object+json | same
+Accept: application/vnd.pgrst.object+json;nulls=stripped | same
+Accept: application/vnd.pgrst.array+json;nulls=stripped | same
+Accept: application/openapi+json | same
+Accept: application/geo+json | same
+Accept: application/vnd.pgrst.plan | same
+Accept: a type of a function (domain) | same
+Accept: a type of an aggregate | same
+# the media types of a body
+Content-Type: application/json | same
+Content-Type: text/csv | same
+Content-Type: application/x-www-form-urlencoded | same
+Content-Type: text/plain | same
+Content-Type: text/xml | same
+Content-Type: application/octet-stream | same
+# the other headers
+Range | same
+Range-Unit | same
+Accept-Profile | same
+Content-Profile | same
+Authorization | same
+apikey | same
+# what a statement reads of its request
+request.jwt.claims | same
+request.headers | same
+request.method | same
+request.path | same
+request.cookies | same
+response.headers | same
+response.status | same
+role settings | same
+# the settings of the database (`ALTER ROLE authenticator SET pgrst.…`)
+pgrst.db_schemas | same
+pgrst.db_extra_search_path | same
+pgrst.db_max_rows | same
+pgrst.db_aggregates_enabled | same
+pgrst.db_pre_request | same
+pgrst.db_root_spec | same
+pgrst.db_plan_enabled | same
+pgrst.db_tx_end | same
+pgrst.openapi_mode | same
+pgrst.server_timing_enabled | same
+pgrst.jwt_role_claim_key | same
+# the codes of its errors
+PGRST000 | same
+PGRST001 | same
+PGRST002 | same | Held by the engine's own tests : a database which can not be read when the engine starts can not be asked of a side which is up.
+PGRST003 | absent | A request waits until a connection is free, however long it takes : none is refused because all of them are taken.
+PGRST100 | same
+PGRST101 | same
+PGRST102 | same
+PGRST103 | same
+PGRST105 | same
+PGRST106 | same
+PGRST107 | same
+PGRST108 | same
+PGRST111 | same
+PGRST112 | same
+PGRST114 | same
+PGRST115 | same
+PGRST116 | same
+PGRST117 | same
+PGRST118 | same
+PGRST120 | absent | PostgREST 16 has the code, and says it nowhere.
+PGRST121 | same
+PGRST122 | same
+PGRST123 | same
+PGRST124 | same
+PGRST125 | same
+PGRST126 | same
+PGRST127 | same
+PGRST128 | same
+PGRST129 | same | Held by the engine's own tests : it is said of a PostgreSQL without the correction of CVE-2026-14669, and Supabase's image has it.
+PGRST200 | same
+PGRST201 | same
+PGRST202 | same
+PGRST203 | same
+PGRST204 | same
+PGRST205 | same
+PGRST300 | absent | A project always has a secret which signs its tokens.
+PGRST301 | same
+PGRST302 | absent | Whoever comes without a token is `anon`, as in every project of Supabase.
+PGRST303 | same
+PGRSTX00 | same

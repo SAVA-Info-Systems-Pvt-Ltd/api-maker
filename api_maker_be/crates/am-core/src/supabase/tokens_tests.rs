@@ -29,6 +29,9 @@ fn words(text: &str) -> Said {
     Words(text.to_owned())
 }
 
+/// The key of the project, by its id.
+type Own = [(String, OwnKey); 1];
+
 /// The keys of the cases : the secret, a key of the project (`project`), and the directory's key (`directory-1`).
 struct Bench {
     project: am_crypto::jws::EcKey,
@@ -49,8 +52,8 @@ impl Bench {
         }
     }
 
-    fn keys(&self) -> (Vec<u8>, Vec<(String, Value)>) {
-        (self.project.public_bytes(), self.outside.clone())
+    fn keys(&self) -> (Own, Vec<(String, Value)>) {
+        (own(&self.project), self.outside.clone())
     }
 
     fn es256(&self, key: &am_crypto::jws::EcKey, header: &Value, claims: &Value) -> String {
@@ -69,6 +72,11 @@ impl Bench {
             .expect("signed");
         format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
     }
+}
+
+/// A key as the one of the project, whose id is `project`.
+fn own(key: &am_crypto::jws::EcKey) -> [(String, OwnKey); 1] {
+    [("project".to_owned(), OwnKey::of(&key.public_jwk()))]
 }
 
 fn b64(text: &str) -> String {
@@ -504,8 +512,8 @@ fn cases(bench: &Bench) -> Vec<Case> {
 fn every_service_answers_each_token_as_supabase_does() {
     let bench = Bench::new();
     let (public, outside) = bench.keys();
-    let keys = Keys { secret: SECRET, own: vec![("project", public.as_slice())], outside: &outside };
-    let auth_keys = Keys { secret: SECRET, own: vec![("project", public.as_slice())], outside: &[] };
+    let keys = Keys { secret: SECRET, own: &public, outside: &outside };
+    let auth_keys = Keys { secret: SECRET, own: &public, outside: &[] };
     let mut wrong = Vec::new();
     for case in cases(&bench) {
         let rest = postgrest(&case.token, &keys, NOW)
@@ -548,6 +556,19 @@ fn every_service_answers_each_token_as_supabase_does() {
         }
     }
     assert!(wrong.is_empty(), "{} answer(s) differ :\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Storage skips white space in a signature, and the Edge Runtime reads the header of a token of five parts.
+#[test]
+fn a_token_with_something_behind_it_is_refused_by_its_signature() {
+    let secret = b"sample-secret-not-real-0123456789-0123456789";
+    let keys = Keys { secret, own: &[], outside: &[] };
+    let claims = json!({ "role": "authenticated", "sub": "x", "exp": NOW + 100 });
+    let token = am_crypto::jws::sign_hs256(claims.as_object().unwrap(), secret);
+    assert!(storage(&token, &keys, NOW).is_ok());
+    assert_eq!(storage(&format!("{token} x"), &keys, NOW), Err("signature verification failed".to_owned()));
+    assert_eq!(edge_runtime(&format!("{token}, Bearer {token}"), &keys, NOW), Err(FunctionRefusal::Symmetric));
+    assert_eq!(edge_runtime(&format!("{token}.x"), &keys, NOW), Err(FunctionRefusal::Format));
 }
 
 #[test]
@@ -665,7 +686,7 @@ fn a_signature_is_checked_once_and_a_wrong_one_every_time() {
 fn a_known_signature_makes_no_token_valid_for_longer() {
     let bench = Bench::new();
     let (public, outside) = bench.keys();
-    let keys = Keys { secret: SECRET, own: vec![("project", &public)], outside: &outside };
+    let keys = Keys { secret: SECRET, own: &public, outside: &outside };
     let header = json!({ "alg": "ES256", "typ": "JWT", "kid": "project" });
     let token =
         bench.es256(&bench.project, &header, &json!({ "sub": "ann", "role": "authenticated", "exp": NOW + 60 }));
@@ -682,7 +703,7 @@ fn a_known_signature_makes_no_token_valid_for_longer() {
         Err("token signature is invalid: crypto/ecdsa: verification error".to_owned())
     );
     // The same id, another key : what is known of the first one says nothing of it.
-    let stranger = bench.stranger.public_bytes();
-    let rotated = Keys { secret: SECRET, own: vec![("project", &stranger)], outside: &outside };
+    let stranger = own(&bench.stranger);
+    let rotated = Keys { secret: SECRET, own: &stranger, outside: &outside };
     assert!(gotrue(&token, &rotated, NOW).is_err());
 }

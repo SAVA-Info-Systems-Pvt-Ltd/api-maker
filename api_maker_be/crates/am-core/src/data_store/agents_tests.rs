@@ -911,7 +911,7 @@ async fn the_agent_of_a_project_leaves_what_only_the_project_knows_to_its_server
 /// Supabase's roles (`AM_TEST_SUPABASE_DB`).
 #[tokio::test]
 async fn the_code_of_a_project_reads_as_the_caller_of_its_request() {
-    let Ok(database) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(database) = crate::supabase::test_services::supabase_database() else { return };
     let (_folder, accounts, context) = project_of_shop("agent_caller", &database).await;
     let agent = accounts.agent();
     let person = "11111111-1111-4111-8111-111111111111";

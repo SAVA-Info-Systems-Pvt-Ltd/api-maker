@@ -114,8 +114,8 @@ const connected = () => newAccount({
 /** The engines and the drawings of a test : stopped and destroyed after it, so a test which fails leaves no poll running. */
 const leftOver = { engines: [], fixtures: [] };
 
-/** The tour on a page : everything real, but what is outside the tour. */
-async function setUp(backend, url = '/dashboard/welcome') {
+/** The tour on a page : everything real, but what is outside the tour. `settings` : what the settings of the backend say besides. */
+async function setUp(backend, url = '/dashboard/welcome', settings = {}) {
     const { core, testing } = await angular();
     const ids = await modules(...PRIME);
     const { Subject, BehaviorSubject } = ids.rxjs;
@@ -169,7 +169,8 @@ async function setUp(backend, url = '/dashboard/welcome') {
 
     const events = { localClients: new BehaviorSubject([]) };
     const calls = { listening: false, called: new Subject() };
-    const engine = new engineFile.TourEngineS(tourS, backend.api, router, auth, { backendSettings: { extensions: true } }, calls, events);
+    const authS = { backendSettings: { extensions: true, ...settings } };
+    const engine = new engineFile.TourEngineS(tourS, backend.api, router, auth, authS, calls, events);
     testing.TestBed.resetTestingModule();
     testing.TestBed.configureTestingModule({
         providers: [
@@ -188,7 +189,7 @@ async function setUp(backend, url = '/dashboard/welcome') {
         await settle(fixture);
         return fixture;
     };
-    return { engine, router, calls, draw, TourDialogC: dialog.TourDialogC, TourAskC: ask.TourAskC, TourCoachC: coach.TourCoachC, TourExplainC: explain.TourExplainC, TourFinishC: finish.TourFinishC };
+    return { engine, router, calls, authS, draw, TourDialogC: dialog.TourDialogC, TourAskC: ask.TourAskC, TourCoachC: coach.TourCoachC, TourExplainC: explain.TourExplainC, TourFinishC: finish.TourFinishC };
 }
 
 test.before(async () => {
@@ -423,6 +424,19 @@ test('the tour suggests from what the account holds', async () => {
     const fixture = await tour.draw(tour.TourDialogC);
     assert.match(words(byTest(fixture, 'tour-suggested')), /You have 4 custom APIs and no test case yet\./);
     fixture.destroy();
+});
+
+test('in a container the tour asks for no engine webhook : the page offers none there', async () => {
+    const stepsOf = (tour) => tour.engine.sections.flatMap((section) => section.steps.map((step) => step.id));
+    const selfUpdateRefusal = 'This server runs in a Docker container…';
+    const onMachine = stepsOf(await setUp(server()));
+    const inContainer = stepsOf(await setUp(server(), '/dashboard/welcome', { selfUpdateRefusal }));
+    assert.deepEqual(onMachine.filter((id) => !inContainer.includes(id)), ['engine-webhooks']);
+    // The settings of the server can arrive after the tour loaded.
+    const late = await setUp(server());
+    late.authS.backendSettings.selfUpdateRefusal = selfUpdateRefusal;
+    await late.engine.refresh();
+    assert.deepEqual(stepsOf(late), inContainer);
 });
 
 test('the page the person came from has its help', async () => {

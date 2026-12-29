@@ -164,17 +164,14 @@ async fn the_endpoints_take_a_token_of_another_service_and_auth_does_not() {
     // An API key is one of the project's, never a token of another service.
     assert!(context.keys.api_key(&token, now).is_none());
     // The project's own tokens are taken as before.
-    let own = am_crypto::jws::sign_es256(
-        &object(json!({ "sub": "u", "role": "authenticated", "exp": now + 60 })),
-        &context.keys.signing,
-    )
-    .expect("signed");
+    let own = context.keys.signing.sign(&object(json!({ "sub": "u", "role": "authenticated", "exp": now + 60 })));
+    let own = own.expect("signed");
     assert!(context.keys.verify(&own, now).is_ok() && context.keys.verify_own(&own, now).is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_data_api_answers_a_token_of_another_service_with_the_rows_of_its_user() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let pair = rsa_pair();
     let published: Published = Arc::new(parking_lot::Mutex::new(vec![rsa_jwk(&pair, "r1")]));
     let (_base, realm, _seen) = issuer(published).await;

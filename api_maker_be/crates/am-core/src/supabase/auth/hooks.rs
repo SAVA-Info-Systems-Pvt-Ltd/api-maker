@@ -265,12 +265,27 @@ async fn in_database(context: &Context, hook: &Hook, schema: &str, name: &str, b
     };
     let limit = format!("SELECT set_config('statement_timeout', '{FUNCTION_PATIENCE}', true)");
     let sql = format!("SELECT {}($1::jsonb)::text", am_supabase::ident::qualified(schema, name));
-    let rows = context.sql_steps(&[(&limit, &[]), (&sql, &[Some(body)])]).await.map_err(|error| failed(&error))?;
-    // A function which gives nothing (`void`, `null`) agrees.
-    match rows.rows.first().and_then(|row| row.first().cloned().flatten()).filter(|text| !text.is_empty()) {
+    let (body, limit) = ([Some(body)], limit.as_str());
+    let steps: [(&str, &[Option<String>]); 2] = [(limit, &[]), (&sql, &body)];
+    // Supabase calls these three in the transaction of the request : what one wrote goes with the request it refused.
+    let rows = match hook.name {
+        Name::SendEmail | Name::SendSms | Name::CustomAccessToken => context.sql_steps_if(&steps, agrees).await,
+        _ => context.sql_steps(&steps).await,
+    };
+    match answer_of(&rows.map_err(|error| failed(&error))?) {
         None => Ok(json!({})),
         Some(text) => serde_json::from_str(&text).map_err(|error| failed(&error)),
     }
+}
+
+/// The answer of a function. One which gives nothing (`void`, `null`) agrees.
+fn answer_of(rows: &crate::engine::postgres::Rows) -> Option<String> {
+    rows.rows.first().and_then(|row| row.first().cloned().flatten()).filter(|text| !text.is_empty())
+}
+
+/// Whether the answer of a function refuses nothing.
+fn agrees(rows: &crate::engine::postgres::Rows) -> bool {
+    answer_of(rows).is_none_or(|text| serde_json::from_str(&text).is_ok_and(|answer| refusal(&answer).is_none()))
 }
 
 /// What an answer of a URL says.
@@ -445,10 +460,54 @@ pub async fn claims(
     match decided(context, settings, Name::CustomAccessToken, about).await? {
         None => Ok(claims),
         Some(answer) => match answer.get("claims") {
-            Some(Value::Object(changed)) => Ok(changed.clone()),
+            Some(Value::Object(changed)) => {
+                let wrong = wrong_claims(changed);
+                if !wrong.is_empty() {
+                    tracing::warn!(
+                        wrong = wrong.join(", "),
+                        "the custom_access_token hook gave claims Supabase refuses a token with"
+                    );
+                }
+                // (A map of Go again : its names come in order.)
+                let mut changed = changed.clone();
+                changed.sort_keys();
+                changed.values_mut().for_each(Value::sort_all_objects);
+                Ok(changed)
+            }
             _ => Err(AuthError { unnamed: true, ..AuthError::unexpected("output claims field is missing") }),
         },
     }
+}
+
+/// What Supabase finds wrong with the claims of a hook, in its words : there it is the end of the sign-in. Here the token is made
+/// all the same, as it always was : a project whose hook leaves out what it never reads (`phone`) goes on, and its log says so.
+fn wrong_claims(claims: &Map<String, Value>) -> Vec<String> {
+    const NEEDED: [&str; 10] =
+        ["aud", "exp", "iat", "sub", "email", "phone", "role", "aal", "session_id", "is_anonymous"];
+    let kind_of = |value: &Value| match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(number) if number.as_f64().is_some_and(|number| number.fract() == 0.0) => "integer",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    let missing =
+        NEEDED.iter().filter(|name| !claims.contains_key(**name)).map(|name| format!("(root): {name} is required"));
+    let of_kind = claims.iter().filter_map(|(name, value)| {
+        let expected = match name.as_str() {
+            "aud" if value.is_array() => "array",
+            "exp" | "iat" | "nbf" => "integer",
+            "app_metadata" | "user_metadata" => "object",
+            "amr" => "array",
+            "aud" | "jti" | "iss" | "sub" | "email" | "phone" | "role" | "aal" | "session_id" | "client_id" => "string",
+            _ => return None,
+        };
+        let given = kind_of(value);
+        (given != expected).then(|| format!("{name}: Invalid type. Expected: {expected}, given: {given}"))
+    });
+    missing.chain(of_kind).collect()
 }
 
 /// `before_user_created` : somebody is about to become a user. `user` is what is known of them.

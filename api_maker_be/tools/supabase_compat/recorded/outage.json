@@ -1,0 +1,41 @@
+{
+ "services": {
+  "gotrue": "v2.200.0",
+  "rest": "v16.8",
+  "storage": "v1.112.34",
+  "realtime": "v2.194.4",
+  "edge-runtime": "v1.77.8",
+  "postgres": "17.12.0.012"
+ },
+ "steps": {
+  "a statement, somebody ends its session": "{\"status\":503,\"body\":{\"code\":\"PGRST001\",\"message\":\"Database client error. Retrying the connection.\"},\"retry-after\":\"1\"}",
+  "a statement, the database is killed": "{\"status\":503,\"body\":{\"code\":\"PGRST001\",\"message\":\"Database client error. Retrying the connection.\"},\"retry-after\":\"1\"}",
+  "rows, the database away": "{\"status\":503,\"body\":{\"code\":\"PGRST000\"},\"content-type\":\"application/json; charset=utf-8\",\"retry-after\":\"32\"}",
+  "the head of rows, the database away": "{\"status\":503,\"body\":\"\",\"content-type\":\"application/json; charset=utf-8\",\"retry-after\":\"32\"}",
+  "rows of a user, the database away": "{\"status\":503,\"body\":{\"code\":\"PGRST000\"},\"content-type\":\"application/json; charset=utf-8\",\"retry-after\":\"32\"}",
+  "a write, the database away": "{\"status\":503,\"body\":{\"code\":\"PGRST000\"},\"content-type\":\"application/json; charset=utf-8\",\"retry-after\":\"32\"}",
+  "a function, the database away": "{\"status\":503,\"body\":{\"code\":\"PGRST000\"},\"content-type\":\"application/json; charset=utf-8\",\"retry-after\":\"32\"}",
+  "a table which is not there, the database away": "{\"status\":404,\"body\":{\"code\":\"PGRST205\"},\"content-type\":\"application/json; charset=utf-8\"}",
+  "a request which is wrong, the database away": "{\"status\":400,\"body\":{\"code\":\"PGRST100\"},\"content-type\":\"application/json; charset=utf-8\"}",
+  "the document, the database away": "{\"status\":503,\"body\":{\"code\":\"PGRST000\"},\"content-type\":\"application/json; charset=utf-8\",\"retry-after\":\"1\"}",
+  "GraphQL, the database away": "{\"status\":503,\"body\":{\"code\":\"PGRST000\"},\"content-type\":\"application/json; charset=utf-8\",\"retry-after\":\"2\"}",
+  "the state of Auth, the database away": "{\"status\":200,\"body\":{\"code\":null},\"content-type\":\"application/json\"}",
+  "its settings, the database away": "{\"status\":200,\"body\":{\"code\":null},\"content-type\":\"application/json\"}",
+  "a user, the database away": "{\"status\":500,\"body\":{\"code\":500},\"content-type\":\"application/json\"}",
+  "a sign-in, the database away": "{\"status\":500,\"body\":{\"code\":500},\"content-type\":\"application/json\"}",
+  "a sign-up, the database away": "{\"status\":500,\"body\":{\"code\":500},\"content-type\":\"application/json\"}",
+  "a refresh, the database away": "{\"status\":500,\"body\":{\"code\":500},\"content-type\":\"application/json\"}",
+  "the users, the database away": "{\"status\":500,\"body\":{\"code\":500},\"content-type\":\"application/json\"}",
+  "a sign-up which is wrong, the database away": "{\"status\":400,\"body\":{\"code\":400},\"content-type\":\"application/json\"}",
+  "buckets, the database away": "{\"status\":500,\"body\":{\"code\":\"InternalError\",\"statusCode\":\"500\"},\"content-type\":\"application/json; charset=utf-8\"}",
+  "a file, the database away": "{\"status\":500,\"body\":{\"code\":\"InternalError\",\"statusCode\":\"500\"},\"content-type\":\"application/json; charset=utf-8\"}",
+  "a public file, the database away": "{\"status\":500,\"body\":{\"code\":\"InternalError\",\"statusCode\":\"500\"},\"content-type\":\"application/json; charset=utf-8\"}",
+  "a list, the database away": "{\"status\":500,\"body\":{\"code\":\"InternalError\",\"statusCode\":\"500\"},\"content-type\":\"application/json; charset=utf-8\"}",
+  "an upload, the database away": "{\"status\":500,\"body\":{\"code\":\"InternalError\",\"statusCode\":\"500\"},\"content-type\":\"application/json; charset=utf-8\"}",
+  "the state of Storage, the database away": "{\"status\":200,\"body\":{\"code\":null},\"content-type\":\"application/json; charset=utf-8\"}",
+  "they answer again": "[true,true,true,true]",
+  "rows, after it": "{\"status\":200,\"body\":[{\"id\":1},{\"id\":2},{\"id\":3},{\"id\":4}]}",
+  "a file, after it": "{\"status\":200,\"body\":\"one\"}",
+  "a sign-in, after it": "{\"status\":200,\"body\":\"out-<run>@example.com\"}"
+ }
+}

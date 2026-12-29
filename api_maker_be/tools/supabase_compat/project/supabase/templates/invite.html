@@ -1,0 +1,2 @@
+{{ block "greeting" . }}<h2>{{ .Email }} was invited by {{ .Data.by }}</h2>{{ end }}
+{{- with $url := .ConfirmationURL }}<a href="{{ $url }}">Accept</a>{{ end }} {{ .NewEmail }}{{ .Nothing }}

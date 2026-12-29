@@ -22,6 +22,16 @@ pub fn apply(headers: &mut HeaderMap) {
     headers.insert(ACCESS_CONTROL_EXPOSE_HEADERS, ANY);
 }
 
+/// Adds the ones an answer does not have : an Edge Function says itself which origins it takes (one alone, when a browser is to
+/// send its cookies), as on Supabase.
+pub fn complete(headers: &mut HeaderMap) {
+    for (name, value) in [(ACCESS_CONTROL_ALLOW_ORIGIN, ANY), (ACCESS_CONTROL_EXPOSE_HEADERS, ANY)] {
+        if !headers.contains_key(&name) {
+            headers.insert(name, value);
+        }
+    }
+}
+
 /// The answer to an `OPTIONS` request.
 #[must_use]
 pub fn preflight(request_headers: &HeaderMap) -> Response<Body> {
@@ -50,6 +60,15 @@ mod tests {
         assert_eq!(headers[ACCESS_CONTROL_ALLOW_ORIGIN], "*");
         assert_eq!(headers[ACCESS_CONTROL_EXPOSE_HEADERS], "*");
         assert_eq!(headers.len(), 2);
+    }
+
+    #[test]
+    fn a_function_keeps_the_origin_it_names() {
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("https://app.example.com"));
+        complete(&mut headers);
+        assert_eq!(headers[ACCESS_CONTROL_ALLOW_ORIGIN], "https://app.example.com");
+        assert_eq!(headers[ACCESS_CONTROL_EXPOSE_HEADERS], "*");
     }
 
     #[test]

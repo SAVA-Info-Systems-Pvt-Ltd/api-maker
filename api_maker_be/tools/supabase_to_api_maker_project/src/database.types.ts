@@ -390,7 +390,7 @@ isOneToOne: false
           Views: {
             "team_stats": {
                   Row: {
-                    "done_count": number | null,"task_count": number | null,"team_id": string
+                    "done_count": number,"task_count": number,"team_id": string
                   }
                   ComputedFields: never
                   Relationships: [

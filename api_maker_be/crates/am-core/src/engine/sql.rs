@@ -6,7 +6,7 @@
 //! what most SQL databases do : a driver overrides the ones its database does in its own way.
 
 use am_sql::{Built, Dialect, Options};
-use am_value::js::value::is_truthy;
+use am_value::js::value::{is_nullish, is_truthy};
 use bson::{Bson, Document, doc};
 use futures_util::future::BoxFuture;
 
@@ -64,8 +64,139 @@ impl std::fmt::Debug for Insert {
 pub enum Inserted {
     /// The answer : rows the statement gave back, or what the driver says about it.
     Answer(Bson),
-    /// The values of the primary key of the rows which were inserted : the rows are read by them.
-    Ids(Vec<Bson>),
+    /// What finds the rows which were inserted.
+    Found(FoundBy),
+}
+
+/// What finds each row an insert made, as the condition a query takes : the values of every column of its key, or the number
+/// the database counted for another column of it. A row which nothing finds for certain has none : one number too far is the
+/// row of somebody else.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct FoundBy {
+    /// One for each row.
+    pub rows: Vec<Option<Document>>,
+    /// They are in the order of the rows of the request : the rows which belong to a row can be linked to it by them.
+    pub in_order: bool,
+}
+
+impl FoundBy {
+    /// The ones of the rows of a request, in their order.
+    #[must_use]
+    pub fn in_order(rows: Vec<Option<Document>>) -> Self {
+        Self { rows, in_order: true }
+    }
+}
+
+/// The rows of an insert, and what the schema of their table says of finding them again.
+#[derive(Debug, Clone, Copy)]
+pub struct Made<'a> {
+    rows: &'a Bson,
+    schema: Option<&'a Document>,
+    /// The columns of the key ([`schema::key_columns`]).
+    pub key: &'a [String],
+    /// The column the database counts, when it is known.
+    pub counted: Option<&'a str>,
+}
+
+impl<'a> Made<'a> {
+    /// The rows of a request, for a table with this schema, whose key has these columns.
+    #[must_use]
+    pub fn of(rows: &'a Bson, schema: Option<&'a Document>, key: &'a [String]) -> Self {
+        Self { rows, schema, key, counted: schema.and_then(schema::counted_column) }
+    }
+
+    /// The same rows, for a table whose database counts this column.
+    #[must_use]
+    pub fn counting(self, counted: Option<&'a str>) -> Self {
+        Self { counted, ..self }
+    }
+
+    /// Whether the schema says that a column holds numbers.
+    #[must_use]
+    pub fn is_number(&self, column: &str) -> bool {
+        let property = self.schema.and_then(|schema| schema.get_document("properties").ok()?.get(column));
+        match property {
+            Some(Bson::Document(property)) => property.get_str("__type").is_ok_and(|kind| kind == "number"),
+            Some(Bson::String(kind)) => kind == "number",
+            _ => false,
+        }
+    }
+
+    /// How many rows there are.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self.rows {
+            Bson::Array(rows) => rows.len(),
+            _ => 1,
+        }
+    }
+
+    /// Whether there is no row.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The value the row at a place came with for a column. `null` is none, and neither is `0` for the column the database
+    /// counts : it counts one then.
+    #[must_use]
+    pub fn sent(&self, at: usize, column: &str) -> Option<&'a Bson> {
+        let row = match self.rows {
+            Bson::Array(rows) => rows.get(at)?,
+            row => row,
+        };
+        let value = row.as_document()?.get(column).filter(|value| !is_nullish(value))?;
+        let is_zero = || am_value::js::value::to_number(value) == 0.0;
+        (self.counted != Some(column) || !is_zero()).then_some(value)
+    }
+
+    /// The key the row at a place came with : `None` when it lacks one of its columns.
+    #[must_use]
+    pub fn key_sent(&self, at: usize) -> Option<Document> {
+        self.key.iter().map(|column| Some((column.clone(), self.sent(at, column)?.clone()))).collect()
+    }
+
+    /// Whether every row came with its key.
+    #[must_use]
+    pub fn has_every_key(&self) -> bool {
+        (0..self.len()).all(|at| self.key.iter().all(|column| self.sent(at, column).is_some()))
+    }
+
+    /// What finds the row at a place : the key it came with, whose counted column is `number` when it came without one. A key
+    /// nothing else says is not known : the row is found by the number the database counted for another of its columns then.
+    #[must_use]
+    pub fn found_by(&self, at: usize, number: Option<Bson>) -> Option<Document> {
+        let counted = self.counted.filter(|column| self.sent(at, column).is_none()).zip(number);
+        let value = |column: &String| match &counted {
+            Some((of, number)) if column == of => Some(number.clone()),
+            _ => self.sent(at, column).cloned(),
+        };
+        let key: Option<Document> =
+            self.key.iter().map(|column| Some((column.clone(), value(column)?))).collect::<Option<_>>();
+        key.filter(|key| !key.is_empty()).or_else(|| counted.map(|(column, number)| doc! { column: number }))
+    }
+}
+
+/// A whole number a row is found by, exactly : a number as far as JavaScript holds it, and its digits beyond. (Rounded, it is the
+/// number of another row.)
+#[must_use]
+pub fn whole(number: i128) -> Bson {
+    const HELD: u128 = 1 << 53;
+    if number.unsigned_abs() <= HELD {
+        #[expect(clippy::cast_precision_loss, reason = "a number JavaScript holds")]
+        return am_value::json5::number_value(number as f64);
+    }
+    Bson::String(number.to_string())
+}
+
+/// The digits a database writes a number as, as the value a row is found by ([`whole`]). For a column of numbers only : a column
+/// of texts is compared with a number as numbers, and `05` is `5` then.
+#[must_use]
+pub fn number_of(digits: String) -> Bson {
+    match digits.parse::<i128>() {
+        Ok(number) => whole(number),
+        Err(_) => Bson::String(digits),
+    }
 }
 
 /// Rows written as a JSON list of this form.
@@ -225,11 +356,16 @@ pub trait SqlDriver: std::fmt::Debug + Send + Sync {
         self.answer_of_write(kind, written)
     }
 
-    /// The values of the primary key of the rows an insert made. `sent` gives the value the row at an index
-    /// came with.
-    fn ids_of_inserted(&self, written: &Written, _key: &str, sent: &dyn Fn(usize) -> Option<Bson>) -> Vec<Bson> {
-        let count = usize::try_from(written.affected).unwrap_or(usize::MAX);
-        (0..count).filter_map(sent).collect()
+    /// What finds the rows an insert made ([`FoundBy`]). A database which tells nothing of them has the keys they came with.
+    fn found_by(&self, _written: &Written, made: &Made<'_>) -> FoundBy {
+        FoundBy::in_order((0..made.len()).map(|at| made.key_sent(at)).collect())
+    }
+
+    /// Whether a trigger of the table of a request can give a new row another key than the one it came with, where the statement
+    /// which inserts does not tell it : the row with the key it came with is the one of somebody else then. What the catalog of
+    /// the database says is kept for a while.
+    fn may_change_keys<'a>(&'a self, _app: &'a App, _am: &'a AmData) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
     }
 
     /// How many rows an update of many rows changed.
@@ -405,23 +541,112 @@ pub async fn insert_rows<D: SqlDriver + ?Sized>(
         return Ok(Inserted::Answer(driver.answer_of_write(kind, written)));
     }
     // Without a primary key nothing says which rows were inserted : the rows the driver gave are the answer.
-    let Some(key) = am.schema.as_deref().and_then(schema::primary_key) else {
+    let schema = am.schema.as_deref();
+    let key = schema.map(schema::key_columns).unwrap_or_default();
+    if key.is_empty() {
         return Ok(Inserted::Answer(driver.answer_of_keyless_insert(kind, written)));
-    };
-    // The value a row of the request has for the primary key.
-    let sent = |index: usize| -> Option<Bson> {
-        let row = match rows {
-            Bson::Array(rows) => rows.get(index).filter(|row| is_truthy(row))?,
-            row => row,
-        };
-        Some(row.as_document().and_then(|row| row.get(&key)).cloned().unwrap_or(Bson::Undefined))
-    };
-    Ok(Inserted::Ids(driver.ids_of_inserted(&written, &key, &sent)))
+    }
+    let made = Made::of(rows, schema, &key);
+    Ok(Inserted::Found(driver.found_by(&written, &made)))
+}
+
+/// A request for the table `inventory.orders` of a MySQL instance, with this schema, for the tests of the statements of the drivers.
+#[cfg(test)]
+pub(super) fn request_with(schema: Document) -> AmData {
+    let mut common = crate::request::Common::of_account(std::sync::Arc::new(Document::new()));
+    common.base_params =
+        doc! { "apiPath": "shop", "dbUser": "inventory", "database": "inventory", "collection": "orders" };
+    AmData {
+        common,
+        kind: crate::consts::InstanceApi { kind: crate::consts::InstanceApiKind::BulkInsert, schema: true },
+        schema: Some(std::sync::Arc::new(schema)),
+        instance: std::sync::Arc::new(doc! { "name": "mysql_8", "type": "MYSQL_DB" }),
+        engine: std::sync::Arc::new(crate::engine::mysql::MySql::for_mysql(std::time::Duration::from_secs(600))),
+        deep_errors: Vec::new(),
+        to_caller: false,
+        to_code: false,
+        rendered: None,
+        fills: crate::instance::fills::Fills::default(),
+    }
+}
+
+/// The schema of a table whose key has these columns, all of which hold numbers. The one called `seq`, or the only column of the
+/// key, is counted by the database when `is_counted`.
+#[cfg(test)]
+pub(super) fn schema_with(key: &[&str], more: Document, is_counted: bool) -> Document {
+    let mut properties = Document::new();
+    for column in key {
+        let mut property = doc! { "__type": "number", "isPrimaryKey": true };
+        if is_counted && key.len() == 1 && !more.contains_key("seq") {
+            property.insert("isAutoIncrementByDB", true);
+        }
+        properties.insert(*column, property);
+    }
+    properties.extend(more);
+    if is_counted && let Ok(seq) = properties.get_document_mut("seq") {
+        seq.insert("isAutoIncrementByDB", true);
+    }
+    doc! { "properties": properties, "calculated": { "primaryKey": key.first().copied().unwrap_or_default() } }
 }
 
 #[cfg(test)]
 mod tests {
+    use bson::bson;
+
     use super::*;
+
+    /// A new row is found by every column of its key : by the ones it came with, and by the number the database counted. What
+    /// nothing says for certain finds no row.
+    #[test]
+    fn what_finds_a_new_row() {
+        let key = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<String>>();
+        let number = |number: i32| Some(Bson::Int32(number));
+        // The key is counted.
+        let (schema, id) = (schema_with(&["id"], doc! { "words": "string" }, true), key(&["id"]));
+        let rows = bson!([{ "id": 7, "words": "a" }, { "words": "b" }, { "id": null }, { "id": 0 }, { "id": "0" }]);
+        let made = Made::of(&rows, Some(&schema), &id);
+        assert_eq!((made.len(), made.counted, made.has_every_key()), (5, Some("id"), false));
+        assert_eq!(made.key_sent(0), Some(doc! { "id": 7 }));
+        // (`0` asks for the next number.)
+        assert!((1..5).all(|at| made.key_sent(at).is_none() && made.found_by(at, None).is_none()));
+        assert_eq!(made.found_by(0, number(9)), Some(doc! { "id": 7 }), "the key it came with, whatever was counted");
+        assert_eq!(made.found_by(3, number(9)), Some(doc! { "id": 9 }));
+        assert_eq!(made.counting(None).key_sent(3), Some(doc! { "id": 0 }), "a key nobody counts can be 0");
+        // Another column is counted : its number is no key.
+        let schema = schema_with(&["id"], doc! { "seq": { "__type": "number" } }, true);
+        let rows = bson!([{ "id": 50 }, { "words": "the database makes the id" }]);
+        let made = Made::of(&rows, Some(&schema), &id);
+        assert_eq!(made.counted, Some("seq"));
+        assert_eq!(made.found_by(0, number(5)), Some(doc! { "id": 50 }));
+        assert_eq!(made.found_by(1, number(5)), Some(doc! { "seq": 5 }));
+        assert_eq!(made.found_by(1, None), None);
+        // A key of two columns : one of them alone is the one of other rows.
+        let (schema, both) =
+            (schema_with(&["team_id", "user_id"], Document::new(), false), key(&["team_id", "user_id"]));
+        let rows = bson!([{ "team_id": 5, "user_id": 1 }, { "team_id": 5 }]);
+        let made = Made::of(&rows, Some(&schema), &both);
+        assert_eq!(made.found_by(0, None), Some(doc! { "team_id": 5, "user_id": 1 }));
+        assert_eq!((made.found_by(1, None), made.found_by(1, number(3))), (None, None));
+        // One row, and what is no row.
+        let one = bson!({ "team_id": 5, "user_id": 1 });
+        assert!(Made::of(&one, Some(&schema), &both).has_every_key());
+        let none = Bson::Array(Vec::new());
+        assert!(Made::of(&none, Some(&schema), &both).is_empty());
+        assert!(Made::of(&bson!(["x"]), Some(&schema), &both).key_sent(0).is_none());
+    }
+
+    /// A row is found by the very number the database gave it : rounded to one of JavaScript, it is the one of another row.
+    #[test]
+    fn a_large_number_finds_its_own_row() {
+        assert_eq!(whole(7), Bson::Int32(7));
+        assert_eq!(whole(-7), Bson::Int32(-7));
+        assert_eq!(whole(9_007_199_254_740_992), Bson::Double(9_007_199_254_740_992.0));
+        assert_eq!(whole(9_007_199_254_740_993), Bson::from("9007199254740993"));
+        assert_eq!(whole(-9_007_199_254_740_993), Bson::from("-9007199254740993"));
+        assert_eq!(number_of("12".to_owned()), Bson::Int32(12));
+        assert_eq!(number_of("288230376151711747".to_owned()), Bson::from("288230376151711747"));
+        assert_eq!(number_of("12.50".to_owned()), Bson::from("12.50"));
+    }
 
     /// The switches which let the queries of an account carry SQL of their own are gone : an account keeps the one the
     /// Node.js backend has (`blockInlineSqlInFind`, which nothing here reads any more), and none of the others.

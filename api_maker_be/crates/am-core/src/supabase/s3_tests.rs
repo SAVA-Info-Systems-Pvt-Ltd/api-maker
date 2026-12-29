@@ -1,10 +1,13 @@
-//! The S3 protocol of Storage. The signature is checked against the example AWS publishes ; the live test signs its
-//! requests with API Maker's own client of S3 (`crate::s3::sign`), and needs a database with Storage's schema
-//! (`AM_TEST_SUPABASE_DB`) : else it does nothing.
+//! The S3 protocol of Storage. The live tests sign their requests with API Maker's own client of S3 (`crate::s3::sign`), and need a
+//! database with Storage's schema (`AM_TEST_SUPABASE_DB`). The answers themselves are compared with the ones
+//! of Supabase by `tools/supabase_compat` (`stories/s3.mjs`).
 
 use std::sync::Arc;
 
+use bytes::Bytes;
+
 use super::*;
+use crate::s3::sign;
 
 fn asked(method: &str, path: &str, query: &str, headers: Vec<(String, String)>, body: Vec<u8>) -> Asked {
     Asked {
@@ -17,70 +20,78 @@ fn asked(method: &str, path: &str, query: &str, headers: Vec<(String, String)>, 
     }
 }
 
-/// The example of « Signature Calculations for the Authorization Header » of S3 (GET Object, with a range).
 #[test]
-fn a_signature_is_checked_as_aws_computes_it() {
-    let headers = vec![
-        ("host".to_owned(), "examplebucket.s3.amazonaws.com".to_owned()),
-        ("range".to_owned(), "bytes=0-9".to_owned()),
-        ("x-amz-content-sha256".to_owned(), sign::EMPTY_SHA256.to_owned()),
-        ("x-amz-date".to_owned(), "20130524T000000Z".to_owned()),
-        (
-            "authorization".to_owned(),
-            "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,SignedHeaders=host;range;x-amz-content-sha256;x-amz-date,Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41".to_owned(),
-        ),
-    ];
-    let request = asked("GET", "/test.txt", "", headers, Vec::new());
-    let signed = signed_of(&request, &[]).expect("signed");
-    assert_eq!(signed.access_key, "AKIAIOSFODNN7EXAMPLE");
-    assert_eq!((signed.day.as_str(), signed.region.as_str(), signed.service.as_str()), ("20130524", "us-east-1", "s3"));
-    assert_eq!(signed.signed_headers, ["host", "range", "x-amz-content-sha256", "x-amz-date"]);
-    let expected =
-        expected_signature(&request, &[], &signed, "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", sign::EMPTY_SHA256)
-            .expect("computed");
-    assert_eq!(expected, "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41");
-    // A missing signed header is said.
-    let mut without = request;
-    without.headers.retain(|(name, _)| name != "range");
-    assert!(expected_signature(&without, &[], &signed, "x", sign::EMPTY_SHA256).is_err());
+fn a_path_is_a_bucket_and_a_file() {
+    for (path, bucket, key) in [
+        ("/docs/a/b%20c.txt", "docs", "a/b c.txt"),
+        ("/docs", "docs", ""),
+        ("/docs/", "docs", ""),
+        ("/docs/folder/", "docs", "folder/"),
+        ("/a%20b%2Fc", "a b/c", ""),
+        ("", "", ""),
+    ] {
+        assert_eq!(bucket_and_key(path), (bucket.to_owned(), key.to_owned()), "{path}");
+    }
 }
 
 #[test]
-fn paths_and_queries_are_read_as_they_were_signed() {
-    assert_eq!(canonical_path("/storage/v1/s3/b/a%20b/c+d.txt"), "/storage/v1/s3/b/a%20b/c%2Bd.txt");
-    assert_eq!(canonical_path("/b/caf%C3%A9"), "/b/caf%C3%A9");
+fn the_source_of_a_copy_is_read_as_clients_write_it() {
+    let source = |text: &str| {
+        let headers = vec![("x-amz-copy-source".to_owned(), text.to_owned())];
+        source_of(&asked("PUT", "/", "", headers, Vec::new())).map_err(|error| error.code)
+    };
+    let is = |bucket: &str, key: &str| Ok((bucket.to_owned(), key.to_owned()));
+    assert_eq!(source("/b/a%20b.txt"), is("b", "a b.txt"));
+    assert_eq!(source("b/f/a+b.txt"), is("b", "f/a+b.txt"));
+    assert_eq!(source("b%2Ff%2Fa.txt"), is("b", "f/a.txt"));
+    assert_eq!(source("b/50%.txt"), is("b", "50%.txt"));
+    assert_eq!(source("b/a.txt?versionId=x"), Err("NotSupported".to_owned()));
+}
+
+#[test]
+fn the_range_of_a_head_is_read_as_s3_reads_it() {
+    for (range, size, is) in [
+        ("bytes=0-1", 8, Some((0, 1))),
+        ("bytes=2-", 8, Some((2, 7))),
+        ("bytes=-3", 8, Some((5, 7))),
+        ("bytes=-30", 8, Some((0, 7))),
+        ("bytes=0-99", 8, Some((0, 7))),
+        ("bytes=5-1", 8, None),
+        ("bytes=x", 8, None),
+        ("bytes=0-0,2-2", 8, None),
+        ("bytes=-5", 0, None),
+        ("items=0-1", 8, None),
+    ] {
+        assert_eq!(range_of_a_head(range, size), Ok(is), "{range}");
+    }
+    assert_eq!(range_of_a_head("bytes=8-", 8).unwrap_err().status, "416");
+}
+
+#[test]
+fn what_an_app_says_of_a_file_are_headers() {
+    let row =
+        json!({ "user_metadata": { "By": "Ann", "by": "Ben", "ü": "x", "name": "Jürgen", "n": 1, "line": "a\nb" } });
+    let headers = said_by_the_app(&row);
     assert_eq!(
-        pairs_of("list-type=2&prefix=a%2Fb&delimiter=%2F&uploads"),
-        [
-            ("list-type".to_owned(), "2".to_owned()),
-            ("prefix".to_owned(), "a/b".to_owned()),
-            ("delimiter".to_owned(), "/".to_owned()),
-            ("uploads".to_owned(), String::new()),
-        ]
+        headers,
+        [("x-amz-meta-by".to_owned(), "Ann,Ben".to_owned()), ("x-amz-missing-meta".to_owned(), "4".to_owned())]
     );
-    assert_eq!(bucket_and_key("/docs/a/b%20c.txt"), ("docs".to_owned(), "a/b c.txt".to_owned()));
-    assert_eq!(bucket_and_key("/docs"), ("docs".to_owned(), String::new()));
+    assert!(said_by_the_app(&json!({ "user_metadata": null })).is_empty());
 }
 
 #[test]
-fn a_body_sent_in_pieces_is_read_whole() {
-    let body = b"5;chunk-signature=abc\r\nhello\r\n6;chunk-signature=def\r\n world\r\n0;chunk-signature=0\r\nx-amz-checksum-crc32:AAAA\r\n\r\n";
-    let headers = vec![
-        ("content-encoding".to_owned(), "aws-chunked".to_owned()),
-        ("x-amz-decoded-content-length".to_owned(), "11".to_owned()),
-    ];
-    assert_eq!(body_of(&asked("PUT", "/b/k", "", headers.clone(), body.to_vec())).unwrap(), b"hello world");
-    // Without chunk signatures (`STREAMING-UNSIGNED-PAYLOAD-TRAILER`).
-    let plain = b"b\r\nhello world\r\n0\r\n\r\n";
-    let streaming = vec![("x-amz-content-sha256".to_owned(), "STREAMING-UNSIGNED-PAYLOAD-TRAILER".to_owned())];
-    assert_eq!(body_of(&asked("PUT", "/b/k", "", streaming, plain.to_vec())).unwrap(), b"hello world");
-    // A length which is not the one said, a broken piece.
-    let mut wrong = headers.clone();
-    wrong[1].1 = "12".to_owned();
-    assert!(body_of(&asked("PUT", "/b/k", "", wrong, body.to_vec())).is_err());
-    assert!(body_of(&asked("PUT", "/b/k", "", headers, b"zz\r\nx".to_vec())).is_err());
-    // A plain body is the body.
-    assert_eq!(body_of(&asked("PUT", "/b/k", "", Vec::new(), b"as it is".to_vec())).unwrap(), b"as it is");
+fn a_date_of_expires_is_read_however_it_is_written() {
+    let date = Some("Wed, 21 Oct 2026 07:28:00 GMT".to_owned());
+    for text in [
+        "Wed, 21 Oct 2026 07:28:00 GMT",
+        "21 Oct 2026 07:28:00 +0000",
+        "2026-10-21T07:28:00Z",
+        "2026-10-21T09:28:00.5+02:00",
+    ] {
+        assert_eq!(expires_of(Some(text)), date, "{text}");
+    }
+    assert_eq!(expires_of(Some("2026-10-21")).as_deref(), Some("Wed, 21 Oct 2026 00:00:00 GMT"));
+    assert_eq!((expires_of(Some("tomorrow")), expires_of(Some("")), expires_of(None)), (None, None, None));
 }
 
 /// A request signed as AWS's SDKs sign one, with the project's access keys (or a session).
@@ -102,7 +113,7 @@ impl Client {
         let pairs: Vec<(String, String)> =
             query.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
         let full = format!("/storage/v1/s3{path}");
-        let encoded = canonical_path(&full);
+        let encoded = sign::uri_encode(&full, true);
         let extra: Vec<(String, String)> =
             headers.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
         let payload = sign::sha256_hex(body);
@@ -137,7 +148,7 @@ fn header<'a>(reply: &'a Reply, name: &str) -> Option<&'a str> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_operation_of_s3_works_on_the_files_of_storage() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");
     std::fs::create_dir_all(&own).unwrap();
@@ -234,6 +245,7 @@ async fn every_operation_of_s3_works_on_the_files_of_storage() {
         )
         .await;
     let id = crate::s3::xml::text(&text(&started), "UploadId").expect("an upload");
+    let mut etags = Vec::new();
     for (number, part) in [("1", "part one, "), ("2", "part two")] {
         let sent = client
             .send(
@@ -245,11 +257,28 @@ async fn every_operation_of_s3_works_on_the_files_of_storage() {
             )
             .await;
         assert_eq!(sent.status, 200, "{}", text(&sent));
+        etags.push(header(&sent, "etag").unwrap_or_default().to_owned());
     }
     let parts = client.send("GET", &format!("/{bucket}/big.bin"), &[("uploadId", &id)], &[], b"").await;
     assert_eq!(crate::s3::xml::texts(&text(&parts), "PartNumber"), ["1", "2"]);
-    let complete = "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>x</ETag></Part><Part><PartNumber>2</PartNumber><ETag>y</ETag></Part></CompleteMultipartUpload>";
-    let done = client.send("POST", &format!("/{bucket}/big.bin"), &[("uploadId", &id)], &[], complete.as_bytes()).await;
+    // The upload and its parts are rows of Storage, which its own dashboards read.
+    let kept = "SELECT (SELECT in_progress_size FROM storage.s3_multipart_uploads WHERE id = $1::text)::text, \
+                (SELECT count(*) FROM storage.s3_multipart_uploads_parts WHERE upload_id = $1::text)::text";
+    let rows = context.sql(kept, &[Some(id.clone())]).await.unwrap();
+    assert_eq!(rows.rows[0], [Some("18".to_owned()), Some("2".to_owned())]);
+    let complete = |first: &str| {
+        format!(
+            "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>{first}</ETag></Part><Part><PartNumber>2</PartNumber><ETag>{}</ETag></Part></CompleteMultipartUpload>",
+            etags[1]
+        )
+    };
+    let wrong =
+        client.send("POST", &format!("/{bucket}/big.bin"), &[("uploadId", &id)], &[], complete("x").as_bytes()).await;
+    assert!(text(&wrong).contains("<Code>InvalidChecksum</Code>"), "{}", text(&wrong));
+    let done = client
+        .send("POST", &format!("/{bucket}/big.bin"), &[("uploadId", &id)], &[], complete(&etags[0]).as_bytes())
+        .await;
+    assert_eq!(context.sql(kept, &[Some(id.clone())]).await.unwrap().rows[0], [None, Some("0".to_owned())]);
     assert!(text(&done).contains("<CompleteMultipartUploadResult"), "{}", text(&done));
     assert_eq!(&client.send("GET", &format!("/{bucket}/big.bin"), &[], &[], b"").await.body[..], b"part one, part two");
     let aborted = client.send("POST", &format!("/{bucket}/gone.bin"), &[("uploads", "")], &[], b"").await;
@@ -265,7 +294,7 @@ async fn every_operation_of_s3_works_on_the_files_of_storage() {
 
     // A link which signs itself.
     let millis = chrono::Utc::now().timestamp_millis();
-    let link_path = canonical_path(&format!("/storage/v1/s3/{bucket}/top.txt"));
+    let link_path = format!("/storage/v1/s3/{bucket}/top.txt");
     let query = sign::presigned_query(
         &client.keys,
         REGION,
@@ -293,7 +322,7 @@ async fn every_operation_of_s3_works_on_the_files_of_storage() {
         context: Arc::clone(&context),
         host: client.host.clone(),
     };
-    assert!(text(&stranger.send("GET", "", &[], &[], b"").await).contains("<Code>InvalidAccessKeyId</Code>"));
+    assert!(text(&stranger.send("GET", "", &[], &[], b"").await).contains("<Message>Invalid Access Key</Message>"));
     let unsigned =
         handle(&context, &asked("GET", "/storage/v1/s3", "", Vec::new(), Vec::new()), chrono::Utc::now().timestamp())
             .await;
@@ -314,7 +343,14 @@ async fn every_operation_of_s3_works_on_the_files_of_storage() {
         host: client.host.clone(),
     };
     let seen = session.send("GET", &format!("/{bucket}"), &[("list-type", "2")], &[], b"").await;
-    assert_eq!(seen.status, 404, "the bucket is not the user's to see : {}", text(&seen));
+    assert!(seen.status == 200 && !text(&seen).contains("<Key>"), "no file is the user's to see : {}", text(&seen));
+    for (method, path, status) in
+        [("GET", "top.txt", 404), ("HEAD", "top.txt", 404), ("PUT", "mine.txt", 403), ("POST", "mine.txt", 403)]
+    {
+        let query: &[(&str, &str)] = if method == "POST" { &[("uploads", "")] } else { &[] };
+        let reply = session.send(method, &format!("/{bucket}/{path}"), query, &[], b"").await;
+        assert_eq!(reply.status, status, "{method} {path} : {}", text(&reply));
+    }
 
     // Delete many, then the bucket.
     let delete = "<Delete><Object><Key>docs/a.txt</Key></Object><Object><Key>docs/b.txt</Key></Object><Object><Key>never.txt</Key></Object></Delete>";

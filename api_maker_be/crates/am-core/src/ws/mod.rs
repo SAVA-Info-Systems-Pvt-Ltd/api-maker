@@ -368,13 +368,22 @@ static WRITERS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> = std::sync::La
 /// The clients as Redis and this process keep them.
 struct Kept<'a> {
     app: &'a Arc<App>,
+    /// The answer of an API of a table, whose clients are told what their own call would have been answered of it.
+    answer: Option<crate::instance::heard::Answer<'a>>,
     /// The batches given to other tasks, waited for when the telling ends ([`notify::Store::written`]).
     writing: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
 impl<'a> Kept<'a> {
     fn of(app: &'a Arc<App>) -> Self {
-        Self { app, writing: Mutex::default() }
+        Self { app, answer: None, writing: Mutex::default() }
+    }
+
+    /// The clients of the event of an API which answered `by` this call.
+    fn of_call(app: &'a Arc<App>, event: &'a keys::Event, by: &'a By) -> Self {
+        let answer = (event.kind == "INSTANCES")
+            .then(|| crate::instance::heard::Answer::of(app, event, &by.api_path, by.person.as_deref()));
+        Self { answer, ..Self::of(app) }
     }
 }
 
@@ -393,6 +402,15 @@ impl notify::Store for Kept<'_> {
 
     fn clients<'a>(&'a self, prefixes: &'a [String]) -> BoxFuture<'a, Vec<Vec<(String, String)>>> {
         Box::pin(registry::clients(self.app, prefixes))
+    }
+
+    fn heard<'a>(&'a self, registered: &'a Document, rows: &'a [Bson]) -> BoxFuture<'a, crate::instance::heard::Heard> {
+        Box::pin(async move {
+            match &self.answer {
+                Some(answer) => answer.heard_by(registered, rows).await,
+                None => crate::instance::heard::Heard::All,
+            }
+        })
     }
 
     fn publish<'a>(&'a self, messages: Vec<(String, String)>) -> BoxFuture<'a, ()> {
@@ -434,14 +452,24 @@ impl notify::Store for Kept<'_> {
 pub struct Tell {
     user: String,
     event: keys::Event,
+    by: By,
     /// The room it has to be told, once it waited for it ([`Tell::admitted`]) : held until its clients are told.
     room: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+/// Whose call it was, for what its clients are told of the answer of an API of a table ([`crate::instance::heard`]).
+#[derive(Debug, Clone, Default)]
+struct By {
+    /// The path of the account.
+    api_path: String,
+    /// The person whose rows alone the call reached.
+    person: Option<String>,
 }
 
 impl Clone for Tell {
     /// The same clients, told for another answer : the room of this one is its own.
     fn clone(&self) -> Self {
-        Self { user: self.user.clone(), event: self.event.clone(), room: None }
+        Self { user: self.user.clone(), event: self.event.clone(), by: self.by.clone(), room: None }
     }
 }
 
@@ -454,7 +482,11 @@ impl Tell {
         }
         let event = am.code.ws_event.clone()?;
         let user = am.user.get("_id").map(am_value::js::value::to_text)?;
-        Some(Box::new(Self { user, event, room: None }))
+        let by = By {
+            api_path: am.user.get_str("apiPath").unwrap_or_default().to_owned(),
+            person: crate::instance::row_owner::person_of(am),
+        };
+        Some(Box::new(Self { user, event, by, room: None }))
     }
 
     /// Waits for room to tell them, before the answer is sent : while the answers before this one are still being
@@ -467,8 +499,8 @@ impl Tell {
 
     /// Tells them, behind the answer.
     pub fn start(self, app: &Arc<App>, answer: Told) {
-        let Self { user, event, room } = self;
-        tell(app, user, event, answer, room);
+        let Self { user, event, by, room } = self;
+        tell(app, user, event, by, answer, room);
     }
 }
 
@@ -483,6 +515,7 @@ fn tell(
     app: &Arc<App>,
     user: String,
     event: keys::Event,
+    by: By,
     answer: Told,
     room: Option<tokio::sync::OwnedSemaphorePermit>,
 ) {
@@ -495,7 +528,7 @@ fn tell(
         };
         // The semaphore is never closed : a turn always comes.
         let _turn = TELLING.acquire().await;
-        let clients = notify::trigger(&Kept::of(&app), &user, &event, answered).await;
+        let clients = notify::trigger(&Kept::of_call(&app, &event, &by), &user, &event, answered).await;
         app.ws_flow.told(&flow_key(&user, &event), clients);
         drop(room);
     };
@@ -721,7 +754,7 @@ mod tests {
             ..keys::Event::default()
         };
         assert_eq!(tell_now(&app, "608ea15e890e0c4d20101a4d", &event, &doc! { "data": { "a": 1 } }).await, 0);
-        let tell = Tell { user: "608ea15e890e0c4d20101a4d".to_owned(), event, room: None };
+        let tell = Tell { user: "608ea15e890e0c4d20101a4d".to_owned(), event, by: By::default(), room: None };
         tell.clone().start(&app, Told::Envelope(doc! { "data": [1, 2] }));
         tell.start(&app, Told::Kept(r#"{"data":[1,2]}"#.to_owned()));
         app.background.wait_for_all().await;
@@ -736,7 +769,7 @@ mod tests {
         let key = flow_key("608ea15e890e0c4d20101a4d", &event);
         assert_eq!(key, "AM:important:ws:con:608ea15e890e0c4d20101a4d:custom-ws-event:orders");
         assert_eq!(app.ws_flow.weight(&key), None);
-        let mut tell = Tell { user: "608ea15e890e0c4d20101a4d".to_owned(), event, room: None };
+        let mut tell = Tell { user: "608ea15e890e0c4d20101a4d".to_owned(), event, by: By::default(), room: None };
         tell.admitted(&app).await;
         assert!(tell.room.is_none());
         assert_eq!(app.ws_flow.room(), app.ws_flow.most as usize);
@@ -830,7 +863,7 @@ mod tests {
         // next answer takes room for as many.
         let many = 3 * (app.ws_flow.most / MOST_TELLS) as usize;
         app.ws_flow.told(&flow_key(user, &event), many);
-        let mut tell = Tell { user: user.to_owned(), event: event.clone(), room: None };
+        let mut tell = Tell { user: user.to_owned(), event: event.clone(), by: By::default(), room: None };
         tell.admitted(&app).await;
         tell.admitted(&app).await;
         assert_eq!(app.ws_flow.room(), most - many, "room is taken once");
@@ -839,7 +872,7 @@ mod tests {
         drop(tell);
         assert_eq!(app.ws_flow.room(), most);
         // Told, it gives the room back, and the event is counted with the clients it has now : none.
-        let mut tell = Tell { user: user.to_owned(), event: event.clone(), room: None };
+        let mut tell = Tell { user: user.to_owned(), event: event.clone(), by: By::default(), room: None };
         tell.admitted(&app).await;
         assert_eq!(app.ws_flow.room(), most - many);
         tell.start(&app, Told::Envelope(doc! { "data": { "a": 1 } }));

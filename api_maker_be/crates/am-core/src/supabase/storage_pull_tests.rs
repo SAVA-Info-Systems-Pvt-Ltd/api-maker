@@ -183,7 +183,7 @@ async fn run(context: &Context, options: &PullOptions) -> PullReport {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_files_of_supabase_come_under_the_versions_of_their_rows() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let (_folder, context) = project(&url, "");
     let (bucket, answers) = rows_of_supabase(&context).await;
     let source = supabase(answers).await;
@@ -231,7 +231,7 @@ async fn the_files_of_supabase_come_under_the_versions_of_their_rows() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_files_of_supabase_come_into_a_bucket_of_s3() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let fake = Fake::start("project-files").await;
     let keys = crate::s3::fake::keys();
     let settings = format!(

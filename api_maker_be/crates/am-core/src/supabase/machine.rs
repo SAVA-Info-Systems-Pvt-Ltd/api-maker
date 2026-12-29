@@ -37,6 +37,17 @@ pub fn context_of(folder: &Path) -> Result<Context, String> {
     Context::of_folder(&folder, &|name| environment.get(name).cloned())
 }
 
+/// The settings of the project of a folder, without its keys and its database.
+///
+/// # Errors
+///
+/// When they can not be read.
+pub fn project_of(folder: &Path) -> Result<Project, String> {
+    let environment = environment_of(folder);
+    let (own, supabase) = read_settings(folder)?;
+    Project::read(own.as_deref(), supabase.as_ref(), &|name| environment.get(name).cloned())
+}
+
 /// A runtime for what reaches the database, on the thread which asks.
 fn runtime() -> Result<tokio::runtime::Runtime, String> {
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| error.to_string())
@@ -52,8 +63,7 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 pub fn engine_defaults(folder: &Path, say: &mut dyn FnMut(&str)) -> Result<Vec<(String, String)>, String> {
     let folder = absolute(folder)?;
     let environment = environment_of(&folder);
-    let (own, supabase) = read_settings(&folder)?;
-    let project = Project::read(own.as_deref(), supabase.as_ref(), &|name| environment.get(name).cloned())?;
+    let project = project_of(&folder)?;
     let redis = match (&project.redis_url, &project.redis_docker) {
         (Some(url), _) => cli::redis_setting(url).ok_or_else(|| format!("[redis] url is no redis:// URL : {url}"))?,
         (None, Some(docker)) => {
@@ -73,7 +83,7 @@ pub fn engine_defaults(folder: &Path, say: &mut dyn FnMut(&str)) -> Result<Vec<(
         && let Some(docker) = &project.db_docker
         && ensure_database_container_said(&folder, &project, docker, say)?
     {
-        prepare_fresh_database_said(&folder, true, say)?;
+        prepare_fresh_database_said(&folder, &Fresh::default(), say)?;
     }
     let secrets = cli::engine_secrets(&folder).map_err(|error| format!("{}/data : {error}", folder.display()))?;
     Ok(cli::engine_settings(&folder, &project, &redis, &secrets))
@@ -275,6 +285,12 @@ pub fn ensure_database_container_said(
     };
     let baseline = baseline_for(version.parse().map_err(|_| format!("{name} : its version is {version}"))?);
     say(&format!("Applying the Supabase baseline to {name}…"));
+    let settings = super::importer::token_settings(folder, project)?;
+    if settings.is_some() {
+        say(
+            "The SQL of the project reads app.settings.jwt_secret or app.settings.jwt_exp : both are set on the database.",
+        );
+    }
     let mut psql = std::process::Command::new("docker")
         .args(["exec", "-i", &name, "psql", "-h", "127.0.0.1", "-U", "supabase_admin", "-d", "postgres"])
         .args(["-v", "ON_ERROR_STOP=1", "-q"])
@@ -284,7 +300,8 @@ pub fn ensure_database_container_said(
         .spawn()
         .map_err(|error| format!("docker exec {name} psql : {error}"))?;
     if let Some(mut input) = psql.stdin.take() {
-        input.write_all(baseline.as_bytes()).map_err(|error| error.to_string())?;
+        let whole = format!("{baseline}\n{}\n", settings.unwrap_or_default());
+        input.write_all(whole.as_bytes()).map_err(|error| error.to_string())?;
     }
     let done = psql.wait_with_output().map_err(|error| error.to_string())?;
     if !done.status.success() {
@@ -296,23 +313,44 @@ pub fn ensure_database_container_said(
     Ok(true)
 }
 
+/// What a fresh database gets : everything, unless `supabase db reset` was asked for less.
+#[derive(Debug, Clone, Default)]
+pub struct Fresh {
+    /// Its migrations up to this version only (`--version`).
+    pub last: Option<String>,
+    /// No seed (`--no-seed`).
+    pub without_seed: bool,
+    /// These files in the place of `[db.seed] sql_paths` (`--sql-paths`).
+    pub seeds: Vec<String>,
+}
+
 /// A fresh database : what the settings set before the migrations ([`super::importer::prepare`]), the migrations of the
-/// project, then its seed (`seeded`), as `supabase start` does the first time. What is done is said to `say`.
+/// project, then its seed, as `supabase start` does the first time. What is done is said to `say`.
 ///
 /// # Errors
 ///
 /// When a step fails : what failed.
-pub fn prepare_fresh_database_said(folder: &Path, seeded: bool, say: &mut dyn FnMut(&str)) -> Result<(), String> {
-    let context = context_of(folder)?;
+pub fn prepare_fresh_database_said(folder: &Path, fresh: &Fresh, say: &mut dyn FnMut(&str)) -> Result<(), String> {
+    let mut context = context_of(folder)?;
+    if !fresh.seeds.is_empty() {
+        context.project.seed_enabled = true;
+        context.project.seed_paths.clone_from(&fresh.seeds);
+    }
     let rt = runtime()?;
     for line in rt.block_on(super::importer::prepare(&context))? {
         say(&line);
     }
-    let applied = rt.block_on(super::importer::migration_up(&context))?;
+    // (`[db.migrations] enabled = false` leaves them to a person, as for `supabase start`.)
+    let are_applied = context.project.flag("db.migrations.enabled") != Some(false);
+    let applied = if are_applied {
+        rt.block_on(super::importer::migration_up_to(&context, fresh.last.as_deref()))?
+    } else {
+        Vec::new()
+    };
     for version in &applied {
         say(&format!("Applied migration {version}"));
     }
-    if !seeded {
+    if fresh.without_seed {
         return Ok(());
     }
     let seeded = rt.block_on(super::importer::seed(&context))?;

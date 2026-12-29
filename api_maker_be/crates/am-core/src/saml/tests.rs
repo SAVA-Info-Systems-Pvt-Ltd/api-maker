@@ -28,7 +28,7 @@ fn said(now: i64) -> Said {
 }
 
 fn expected<'a>(provider: &'a IdentityProvider, now: i64) -> Expected<'a> {
-    Expected { entity_id: SP, acs: ACS, provider, request_id: Some("id-request-1"), now }
+    Expected { entity_id: SP, acs: ACS, provider, request_id: Some("id-request-1"), keys: &[], takes_sha1: false, now }
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn the_request_goes_deflated_and_signed() {
     assert!(request.contains(PERSISTENT));
     xml::parse(&request).unwrap();
     let key = crate::oidc::tests::rsa_pair();
-    let url = redirect_url("https://idp.test/sso?tenant=t", &request, "relay-1", Some(&key)).unwrap();
+    let url = redirect_url("https://idp.test/sso?tenant=t", &request, "relay-1", Some(Signer::Sha256(&key))).unwrap();
     assert!(url.starts_with("https://idp.test/sso?tenant=t&SAMLRequest="));
     let query = url.split_once("tenant=t&").unwrap().1;
     let pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
@@ -81,8 +81,24 @@ fn the_request_goes_deflated_and_signed() {
     ));
     let unsigned = redirect_url("https://idp.test/sso", &request, "", None).unwrap();
     assert!(!unsigned.contains("Signature") && !unsigned.contains("RelayState"));
-    let metadata = service_provider_metadata(SP, ACS, None, 1_700_000_000);
-    assert!(metadata.contains("AuthnRequestsSigned=\"false\""));
+    let service = ServiceProvider {
+        entity_id: SP,
+        acs: ACS,
+        slo: "https://project.test/slo",
+        certificate: None,
+        next: None,
+        decrypts: true,
+        valid_until: (1_700_000_000, 1_600_000_000),
+    };
+    let metadata = service_provider_metadata(&service);
+    assert!(!metadata.contains("KeyDescriptor") && !metadata.contains("cacheDuration"));
+    assert!(metadata.contains("validUntil=\"2023-11-14T22:13:20Z\"") && metadata.contains("2020-09-13T12:26:40Z"));
+    xml::parse(&metadata).unwrap();
+    let both = ServiceProvider { certificate: Some(b"one"), next: Some(b"two"), ..service };
+    let metadata = service_provider_metadata(&both);
+    assert_eq!(metadata.matches("use=\"signing\"").count(), 2, "the key which comes next is known before it is used");
+    assert_eq!(metadata.matches("use=\"encryption\"").count(), 2);
+    assert!(metadata.contains("cacheDuration=\"PT1H\""));
     xml::parse(&metadata).unwrap();
 }
 
@@ -97,7 +113,7 @@ fn a_signed_assertion_or_response_is_taken() {
         let assertion = read_response(&test.response(&said(now)), &expected(&provider, now)).unwrap();
         assert_eq!(assertion.name_id, "ann@corp.test");
         assert_eq!(assertion.name_id_format, EMAIL_ADDRESS);
-        assert_eq!(assertion.values("groups"), Some(&["admins".to_owned(), "people".to_owned()][..]));
+        assert_eq!(assertion.values("GROUPS").collect::<Vec<_>>(), ["admins", "people"], "whatever the letters");
         assert!(assertion.session_index.is_some());
         let mut both = said(now);
         both.sign_response = true;
@@ -149,7 +165,7 @@ fn what_an_attacker_changes_is_refused() {
         refused(&test.response_xml(&Said { in_response_to: Some("id-other".to_owned()), ..said(now) }))
             .contains("another request")
     );
-    assert!(refused(&test.response_xml(&said(now - 3600))).contains("now"));
+    assert!(refused(&test.response_xml(&said(now - 3600))).contains("too long ago"));
     assert!(
         refused(&test.response_xml(&Said { issuer: Some("https://evil.test".to_owned()), ..said(now) }))
             .contains("issuer")
@@ -160,9 +176,12 @@ fn what_an_attacker_changes_is_refused() {
     );
     let failed = good.replace("status:Success", "status:Requester");
     assert!(refused(&failed).contains("Requester"));
-    // A response the provider sent unasked answers no request.
+    // One which was sent unasked may name a request : the provider forgot its state on the way.
     let unasked = Expected { request_id: None, ..expected(&provider, now) };
-    assert!(read_response(&STANDARD.encode(&good), &unasked).unwrap_err().0.contains("did not make"));
+    assert!(read_response(&STANDARD.encode(&good), &unasked).is_ok());
+    // It arrives within a minute and a half, whoever has it.
+    let late = Expected { now: now + 91, ..expected(&provider, now) };
+    assert!(read_response(&STANDARD.encode(&good), &late).unwrap_err().0.contains("too long ago"));
     // A DTD is never read.
     assert!(
         refused(&format!("<!DOCTYPE x [<!ENTITY e SYSTEM \"file:///etc/passwd\">]>{good}")).contains("document type")
@@ -180,4 +199,46 @@ fn a_comment_does_not_cut_the_name_signed() {
     let commented = good.replace(">admin@corp.test.evil.test<", ">admin@corp.test<!---->.evil.test<");
     let assertion = read_response(&STANDARD.encode(commented), &expected(&provider, now)).unwrap();
     assert_eq!(assertion.name_id, "admin@corp.test.evil.test");
+}
+
+#[test]
+fn an_encrypted_assertion_is_opened_with_the_key_of_the_service() {
+    use am_crypto::saml_key::SamlKey;
+    let now = chrono::Utc::now().timestamp();
+    let test = TestProvider::rsa("https://idp.test/metadata", "https://idp.test/sso");
+    let provider = identity_provider(&test.metadata()).unwrap();
+    let good = test.response_xml(&said(now));
+    let (start, end) = (good.find("<saml:Assertion").unwrap(), good.find("</saml:Assertion>").unwrap() + 17);
+    let encrypted = |service: &[u8]| {
+        let sealed = testing::encrypted(&good[start..end], service);
+        STANDARD.encode(format!("{}{sealed}{}", &good[..start], &good[end..]))
+    };
+    let (key, public) = testing::service_key();
+    let other: String =
+        include_str!("../supabase/testdata/idp_key.pem").lines().filter(|line| !line.starts_with("-----")).collect();
+    let other = SamlKey::from_der(&STANDARD.decode(other).unwrap()).unwrap();
+    let key = SamlKey::from_der(&key).unwrap();
+    let with = |keys: &[&SamlKey]| {
+        read_response(&encrypted(&public), &Expected { keys, ..expected(&provider, now) }).map(|read| read.name_id)
+    };
+    assert_eq!(with(&[&key]), Ok("ann@corp.test".to_owned()));
+    assert_eq!(
+        with(&[&other, &key]),
+        Ok("ann@corp.test".to_owned()),
+        "the key before, while a new one takes its place"
+    );
+    assert!(with(&[&other]).unwrap_err().0.contains("another key"));
+    assert!(with(&[]).unwrap_err().0.contains("allow_encrypted_assertions"));
+}
+
+#[test]
+fn a_duration_is_read_as_xml_writes_it() {
+    let of = |text: &str| duration_of(text);
+    assert_eq!(of("PT1H"), Some(3600));
+    assert_eq!(of("P1DT2H3M4.5S"), Some(86400 + 7384));
+    assert_eq!(of("P1M"), Some(30 * 86400));
+    assert_eq!(of("PT1M"), Some(60));
+    for none in ["", "P", "1H", "P1H", "PT1", "PTxS"] {
+        assert_eq!(of(none), None, "{none}");
+    }
 }

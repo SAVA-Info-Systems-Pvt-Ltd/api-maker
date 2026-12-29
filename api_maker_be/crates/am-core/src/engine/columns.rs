@@ -41,6 +41,8 @@ pub enum Holds {
     Bytes,
     /// Whole numbers of so many bits (PostgreSQL : what a condition compares them with has to know, [`fit_values`]).
     Whole(u8),
+    /// Numbers the database counts (`AUTO_INCREMENT` of MySQL and MariaDB) : the rows an insert made are found by them.
+    Counted,
     /// A date with a time (what a condition compares it with has to know, [`fit_values`]).
     Moment,
 }
@@ -93,22 +95,28 @@ pub const KEPT: Duration = Duration::from_secs(30);
 /// The most tables kept : beyond them everything is asked again.
 const MOST_TABLES: usize = 4096;
 
-/// What the catalogs said of the columns of tables, for a while ([`KEPT`]), by table.
-#[derive(Debug, Default)]
-pub struct Remembered {
-    tables: Mutex<HashMap<String, (Instant, Arc<Columns>)>>,
+/// What the catalogs said of tables (of their columns, or another thing), for a while ([`KEPT`]), by table.
+#[derive(Debug)]
+pub struct Remembered<T = Columns> {
+    tables: Mutex<HashMap<String, (Instant, Arc<T>)>>,
 }
 
-impl Remembered {
-    /// The columns of the table `key` names, as they were asked of its catalog less than [`KEPT`] ago, or asked
+impl<T> Default for Remembered<T> {
+    fn default() -> Self {
+        Self { tables: Mutex::default() }
+    }
+}
+
+impl<T> Remembered<T> {
+    /// What is known of the table `key` names, as it was asked of its catalog less than [`KEPT`] ago, or asked
     /// now (`ask`).
     ///
     /// # Errors
     ///
     /// What the catalog answers.
-    pub async fn of<F>(&self, key: String, ask: impl FnOnce() -> F) -> Outcome<Arc<Columns>>
+    pub async fn of<F>(&self, key: String, ask: impl FnOnce() -> F) -> Outcome<Arc<T>>
     where
-        F: Future<Output = Outcome<Columns>>,
+        F: Future<Output = Outcome<T>>,
     {
         if let Some(known) = self.known(&key) {
             return Ok(known);
@@ -122,11 +130,11 @@ impl Remembered {
         Ok(found)
     }
 
-    /// The columns of a table as they were asked less than [`KEPT`] ago, without asking.
+    /// What is known of a table as it was asked less than [`KEPT`] ago, without asking.
     #[must_use]
-    pub fn known(&self, key: &str) -> Option<Arc<Columns>> {
+    pub fn known(&self, key: &str) -> Option<Arc<T>> {
         let tables = self.tables.lock();
-        tables.get(key).filter(|(asked, _)| asked.elapsed() < KEPT).map(|(_, columns)| Arc::clone(columns))
+        tables.get(key).filter(|(asked, _)| asked.elapsed() < KEPT).map(|(_, known)| Arc::clone(known))
     }
 
     /// Forgets every table : after a script changed tables, they are asked again.
@@ -728,7 +736,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_a_catalog_said_is_kept_for_a_while() {
-        let remembered = Remembered::default();
+        let remembered: Remembered = Remembered::default();
         let asked = std::sync::atomic::AtomicUsize::new(0);
         let ask = || async {
             asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

@@ -11,9 +11,12 @@
 //!   which are greys, a palette when there are 256 colours or fewer) and, when asked, a palette of 256 colours made
 //!   with NeuQuant, which loses some.
 //!
+//! - **GIF**, and animations as GIF or WebP, when [`Options::for_browsers`] asks for them : what Supabase's Storage makes of
+//!   an image.
+//!
 //! What a camera writes into a file (EXIF and its GPS position, XMP, IPTC) is not written again : its orientation is
 //! applied to the pixels instead. The colour profile (ICC) of a JPEG is kept unless asked otherwise. An animation is
-//! refused ([`Error::Animated`]) rather than flattened to its first frame.
+//! refused ([`Error::Animated`]) rather than flattened to its first frame, unless it may stay one.
 //!
 //! Everything here is synchronous and takes the processor : a server calls it on a thread of its own.
 //!
@@ -22,6 +25,8 @@
 //! asks for it. The options, the facts and the errors travel between the two as JSON, the bytes of an image as they
 //! are.
 
+#[cfg(feature = "codec")]
+mod animated;
 mod format;
 #[cfg(feature = "codec")]
 mod pixels;
@@ -51,6 +56,8 @@ pub use format::Format;
 pub const MOST_SIDE: u32 = 16_383;
 /// The most memory the decoder of one image may take (`image` counts the pixels it makes).
 const MOST_MEMORY: u64 = 512 << 20;
+/// The most frames of an animation which are kept.
+pub const MOST_FRAMES: usize = 60;
 
 /// The format the result is written in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -104,8 +111,34 @@ pub enum Resize {
     Fill,
 }
 
+/// Which part is kept of an image which is cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Gravity {
+    /// The middle.
+    #[default]
+    Center,
+    /// The top, its middle.
+    North,
+    /// The bottom, its middle.
+    South,
+    /// The right, its middle.
+    East,
+    /// The left, its middle.
+    West,
+    /// The top right.
+    NorthEast,
+    /// The top left.
+    NorthWest,
+    /// The bottom right.
+    SouthEast,
+    /// The bottom left.
+    SouthWest,
+    /// What is around a point : [`Options::offset`] says it, as parts of the width and of the height.
+    Point,
+}
+
 /// How an image is made smaller.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Options {
     /// The widest the result may be, in pixels ; `None` (or 0) for no limit.
     pub max_width: Option<u32>,
@@ -132,6 +165,18 @@ pub struct Options {
     /// How the image is made to the box of `max_width` × `max_height`.
     #[serde(default)]
     pub resize: Resize,
+    /// Which part is kept of an image which is cut ([`Resize::Cover`]).
+    #[serde(default)]
+    pub gravity: Gravity,
+    /// How far from there it is cut, to the right and down (from the right and from the bottom : to the left and up) :
+    /// pixels, or a part of the side below 1.
+    #[serde(default)]
+    pub offset: (f64, f64),
+    /// The result is for a browser, whatever the image is : an animation stays one (its first [`MOST_FRAMES`] frames), a GIF is
+    /// written as a GIF, and a format which browsers may not know becomes a JPEG, a PNG where it has an alpha channel, a GIF where it
+    /// moves.
+    #[serde(default)]
+    pub for_browsers: bool,
 }
 
 impl Default for Options {
@@ -149,6 +194,9 @@ impl Default for Options {
             reduce_colors: false,
             background: [255, 255, 255],
             resize: Resize::Fit,
+            gravity: Gravity::Center,
+            offset: (0.0, 0.0),
+            for_browsers: false,
         }
     }
 }
@@ -222,6 +270,21 @@ pub enum Error {
     Encode(String),
 }
 
+impl Error {
+    /// Whether the image is larger than the ones which are read here.
+    #[must_use]
+    pub fn is_too_large(&self) -> bool {
+        match self {
+            Self::TooLarge { .. } => true,
+            Self::Decode(said) => said.ends_with(PAST_THE_LIMITS),
+            _ => false,
+        }
+    }
+}
+
+/// How the words of an image end which is past the limits.
+const PAST_THE_LIMITS: &str = " pixels a side at most)";
+
 /// The limits every image is read with.
 fn limits() -> Limits {
     let mut limits = Limits::default();
@@ -241,7 +304,7 @@ fn decoder_of(bytes: &[u8], format: Format) -> Result<impl ImageDecoder + '_, Er
 
 fn decode_error(error: &image::ImageError) -> Error {
     match error {
-        image::ImageError::Limits(_) => Error::Decode(format!("{error} ({MOST_SIDE} pixels a side at most)")),
+        image::ImageError::Limits(_) => Error::Decode(format!("{error} ({MOST_SIDE}{PAST_THE_LIMITS}")),
         _ => Error::Decode(error.to_string()),
     }
 }
@@ -289,35 +352,68 @@ pub fn fit(width: u32, height: u32, max_width: Option<u32>, max_height: Option<u
     (side(width_f).min(width), side(height_f).min(height))
 }
 
-/// What [`Resize::Cover`] and [`Resize::Fill`] make of an image of `width` × `height` for the box : the size it is
-/// scaled to, then the part kept (its size and where it starts), centred. Never larger than the image on a side ; a
-/// side of the box which is not given follows the proportions.
+/// What [`Options::resize`] makes of an image of `width` × `height` for the box : the size it is scaled to, then the part kept (its
+/// size and where it starts). Never larger than the image on a side ; a side of the box which is not given follows the
+/// proportions. The rules are imgproxy's, which makes the images of Supabase's Storage : an image which is smaller than its box
+/// keeps the proportions which were asked for.
 #[must_use]
-pub fn cut(width: u32, height: u32, max_width: Option<u32>, max_height: Option<u32>, resize: Resize) -> Cut {
+pub fn cut(width: u32, height: u32, options: &Options) -> Cut {
     let given = |side: Option<u32>| side.filter(|side| *side > 0);
-    let (width_f, height_f) = (f64::from(width.max(1)), f64::from(height.max(1)));
-    let (Some(box_width), Some(box_height)) = (given(max_width), given(max_height)) else {
-        // One side : the proportions decide the other one, as for `contain`.
-        let (fit_width, fit_height) = fit(width, height, max_width, max_height);
-        return Cut { scaled: (fit_width, fit_height), kept: (fit_width, fit_height), at: (0, 0) };
-    };
-    match resize {
-        Resize::Fit => {
-            let (fit_width, fit_height) = fit(width, height, Some(box_width), Some(box_height));
-            Cut { scaled: (fit_width, fit_height), kept: (fit_width, fit_height), at: (0, 0) }
-        }
-        Resize::Fill => {
-            let scaled = (box_width.min(width), box_height.min(height));
-            Cut { scaled, kept: scaled, at: (0, 0) }
-        }
-        Resize::Cover => {
-            let scale = (f64::from(box_width) / width_f).max(f64::from(box_height) / height_f).min(1.0);
-            let scaled = (side_of(width_f * scale).min(width), side_of(height_f * scale).min(height));
-            let kept = (box_width.min(scaled.0), box_height.min(scaled.1));
-            let at = ((scaled.0 - kept.0) / 2, (scaled.1 - kept.1) / 2);
-            Cut { scaled, kept, at }
-        }
+    let (box_width, box_height) = (given(options.max_width), given(options.max_height));
+    let (width, height) = (width.max(1), height.max(1));
+    if !options.for_browsers && (options.resize == Resize::Fit || box_width.is_none() || box_height.is_none()) {
+        let scaled = fit(width, height, box_width, box_height);
+        return Cut { scaled, kept: scaled, at: (0, 0) };
     }
+    // How many times smaller each side becomes.
+    let times = |length: u32, side: Option<u32>| side.map(|side| f64::from(length) / f64::from(side));
+    let (mut across, mut down) = match (times(width, box_width), times(height, box_height)) {
+        (None, None) => (1.0, 1.0),
+        (Some(one), None) | (None, Some(one)) => (one, one),
+        (Some(across), Some(down)) => match options.resize {
+            Resize::Fit => (across.max(down), across.max(down)),
+            Resize::Cover => (across.min(down), across.min(down)),
+            Resize::Fill => (across, down),
+        },
+    };
+    let least = across.min(down);
+    if least < 1.0 {
+        across /= least;
+        down /= least;
+    }
+    let side = |length: u32, times: f64| {
+        let length_f = f64::from(length);
+        side_of(length_f * (1.0 / times.min(length_f))).min(length)
+    };
+    let scaled = (side(width, across), side(height, down));
+    let kept = (box_width.unwrap_or(scaled.0).min(scaled.0), box_height.unwrap_or(scaled.1).min(scaled.1));
+    Cut { scaled, kept, at: place_of(scaled, kept, options.gravity, options.offset) }
+}
+
+/// Where the part of `kept` starts in an image of `size`.
+fn place_of(size: (u32, u32), kept: (u32, u32), gravity: Gravity, (right, down): (f64, f64)) -> (u32, u32) {
+    use Gravity::{East, North, NorthEast, NorthWest, Point, South, SouthEast, SouthWest, West};
+    let along = |length: u32, kept: u32, offset: f64, from_the_start: bool, from_the_end: bool| {
+        let (length, kept) = (f64::from(length), f64::from(kept));
+        let place = if gravity == Point {
+            (length * offset).round_ties_even() - (kept / 2.0).floor()
+        } else {
+            let offset = if offset.abs() < 1.0 { length * offset } else { offset }.round_ties_even();
+            if from_the_start {
+                offset
+            } else if from_the_end {
+                length - kept - offset
+            } else {
+                ((length - kept + 1.0) / 2.0).round_ties_even() + offset
+            }
+        };
+        whole_side(place.clamp(0.0, length - kept))
+    };
+    let (left, right_side) =
+        (matches!(gravity, West | NorthWest | SouthWest), matches!(gravity, East | NorthEast | SouthEast));
+    let (top, bottom) =
+        (matches!(gravity, North | NorthEast | NorthWest), matches!(gravity, South | SouthEast | SouthWest));
+    (along(size.0, kept.0, right, left, right_side), along(size.1, kept.1, down, top, bottom))
 }
 
 /// What [`cut`] makes of an image.
@@ -337,12 +433,29 @@ pub(crate) fn side_of(value: f64) -> u32 {
     (value.round() as u32).max(1)
 }
 
+/// A place along a side, computed as a float, as `u32`.
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a whole number from 0 to the side")]
+fn whole_side(value: f64) -> u32 {
+    value as u32
+}
+
+/// The format an image is written in for a browser, when no other one is asked for.
+#[cfg(feature = "codec")]
+fn of_browsers(format: Format, animated: bool, has_alpha: bool) -> Format {
+    match format {
+        Format::Jpeg | Format::Png | Format::Gif => format,
+        _ if animated => Format::Gif,
+        _ if has_alpha => Format::Png,
+        _ => Format::Jpeg,
+    }
+}
+
 /// Makes an image smaller : read, turned as its EXIF says, made to fit the box, written as [`Options::target`]
 /// says. The caller compares the sizes : a result which is not smaller than the file is no gain.
 ///
 /// # Errors
 ///
-/// A format which is not read or not written here, an animation, an image which is too large or broken, an
+/// A format which is not read or not written here, an animation which may not stay one, an image which is too large or broken, an
 /// encoder which failed.
 #[cfg(feature = "codec")]
 pub fn compress(bytes: &[u8], options: &Options) -> Result<Compressed, Error> {
@@ -350,21 +463,31 @@ pub fn compress(bytes: &[u8], options: &Options) -> Result<Compressed, Error> {
     if !format.is_read() {
         return Err(Error::Unsupported(format));
     }
-    let target = match options.target {
-        Target::Keep if format.is_written() => format,
-        Target::Keep => return Err(Error::NotWritten(format)),
-        Target::Jpeg => Format::Jpeg,
-        Target::Webp => Format::Webp,
-        Target::Png => Format::Png,
-    };
-    if format::is_animated(bytes, format) {
-        return Err(Error::Animated);
+    let animated = format::is_animated(bytes, format);
+    if animated && !options.for_browsers {
+        return Err(match options.target {
+            Target::Keep if !format.is_written() => Error::NotWritten(format),
+            _ => Error::Animated,
+        });
     }
     let lossless_before = format::is_lossless(bytes, format);
 
     let mut decoder = decoder_of(bytes, format)?;
     let (stored_width, stored_height) = decoder.dimensions();
     let has_alpha = decoder.color_type().has_alpha();
+    let target = match options.target {
+        Target::Keep if options.for_browsers => of_browsers(format, animated, has_alpha),
+        Target::Keep if format.is_written() => format,
+        Target::Keep => return Err(Error::NotWritten(format)),
+        Target::Jpeg => Format::Jpeg,
+        Target::Webp => Format::Webp,
+        Target::Png => Format::Png,
+    };
+    let before =
+        Info { format, width: stored_width, height: stored_height, has_alpha, animated, lossless: lossless_before };
+    if animated && matches!(format, Format::Gif | Format::Webp) && matches!(target, Format::Gif | Format::Webp) {
+        return animated::compress(bytes, before, target, options);
+    }
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let icc = decoder.icc_profile().ok().flatten().filter(|profile| !profile.is_empty());
     let metadata_removed = decoder.exif_metadata().ok().flatten().is_some_and(|exif| !exif.is_empty())
@@ -375,7 +498,7 @@ pub fn compress(bytes: &[u8], options: &Options) -> Result<Compressed, Error> {
     image.apply_orientation(orientation);
 
     let (width, height) = (image.width(), image.height());
-    let shape = cut(width, height, options.max_width, options.max_height, options.resize);
+    let shape = cut(width, height, options);
     let resized = shape.scaled != (width, height) || shape.kept != shape.scaled;
     if shape.scaled != (width, height) {
         image = pixels::resize(image, shape.scaled.0, shape.scaled.1);
@@ -388,6 +511,7 @@ pub fn compress(bytes: &[u8], options: &Options) -> Result<Compressed, Error> {
     let (bytes_out, lossless) = match target {
         Format::Jpeg => (to_jpeg::encode(&image, options, quality, icc.as_deref())?, false),
         Format::Webp => to_webp::encode(&image, options, quality, lossless_before)?,
+        Format::Gif => (animated::to_gif(std::iter::once(Ok((image.to_rgba8(), 0))), None)?, false),
         _ => to_png::encode(&image, options.reduce_colors)?,
     };
     Ok(Compressed {
@@ -395,14 +519,7 @@ pub fn compress(bytes: &[u8], options: &Options) -> Result<Compressed, Error> {
         format: target,
         width: image.width(),
         height: image.height(),
-        before: Info {
-            format,
-            width: stored_width,
-            height: stored_height,
-            has_alpha,
-            animated: false,
-            lossless: lossless_before,
-        },
+        before,
         lossless,
         turned,
         resized,

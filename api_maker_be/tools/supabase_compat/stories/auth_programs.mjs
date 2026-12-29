@@ -1,0 +1,83 @@
+// Programs which sign people in through the project (`[auth.oauth_server]`) : how one is registered, how a person lets it in, and what
+// it may do with its tokens.
+import { createHash } from 'node:crypto'
+import { Auth, PASSWORD as PW } from '../kit/people.mjs'
+
+const NOBODY = '11111111-1111-4111-8111-111111111111', VERIFIER = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk', CHALLENGE = createHash('sha256').update(VERIFIER).digest('base64url')
+const APP = 'https://app.example/callback', FORM = { 'content-type': 'application/x-www-form-urlencoded' }
+const form = (values) => new URLSearchParams(Object.entries(values).filter(([, value]) => value !== undefined)).toString()
+
+export default async function programs(side) {
+  const auth = new Auth(side), ask = auth.ask.bind(auth), mail = (name) => auth.mail(name), people = auth.people, S = 'service', name = (one) => `${one} ${side.run}`
+  const each = async (about, method, path, cases, as) => { for (const [what, body] of cases) await ask(`${about}, ${what}`, method, path, body, as) }
+  await auth.signUp('ann', { data: { full_name: 'Ann B.', avatar_url: 'https://pic.example/a.png' } }); await auth.signUp('bob')
+
+  // ───────────── what it says of itself
+  await ask('its metadata', 'GET', '/.well-known/oauth-authorization-server'); await ask('its metadata of OpenID', 'GET', '/.well-known/openid-configuration')
+
+  // ───────────── programs
+  const A = '/admin/oauth/clients', R = '/oauth/clients/register', whole = { client_name: name('App'), redirect_uris: [APP] }
+  const cases = [
+    ['no body', undefined], ['bad json', '{'], ['nothing', {}], ['no address', { client_name: 'x', redirect_uris: [] }], ['too many addresses', { ...whole, redirect_uris: Array.from({ length: 11 }, (_, at) => `${APP}/${at}`) }], ['an empty address', { ...whole, redirect_uris: [''] }], ['no scheme', { ...whole, redirect_uris: ['app.example/x'] }], ['a script', { ...whole, redirect_uris: ['javascript://x/%0aalert(1)'] }],
+    ['http', { ...whole, redirect_uris: ['http://app.example/x'] }], ['a fragment', { ...whole, redirect_uris: [`${APP}#x`] }], ['odd grants', { ...whole, grant_types: ['password'] }], ['a long name', { ...whole, client_name: 'n'.repeat(1025) }], ['an odd page', { ...whole, client_uri: 'nope' }], ['an odd logo', { ...whole, logo_uri: 'nope' }], ['an odd kind', { ...whole, client_type: 'x' }], ['an odd way', { ...whole, token_endpoint_auth_method: 'x' }],
+    ['a public one with a secret', { ...whole, client_type: 'public', token_endpoint_auth_method: 'client_secret_post' }], ['a secret one without', { ...whole, client_type: 'confidential', token_endpoint_auth_method: 'none' }], ['addresses as a text', { ...whole, redirect_uris: APP }], ['a number as a name', { ...whole, client_name: 5 }],
+  ]
+  await each('register', 'POST', A, cases, S); for (const at of [0, 2, 8, 15]) await ask(`registers itself, ${cases[at][0]}`, 'POST', R, cases[at][1])
+  const basic = await ask('a program with a secret', 'POST', A, { ...whole, client_uri: 'https://app.example', logo_uri: 'https://app.example/logo.png' }, S), post = await ask('one which posts its secret', 'POST', A, { ...whole, client_name: name('Post'), token_endpoint_auth_method: 'client_secret_post' }, S)
+  const open = await ask('a public program', 'POST', A, { ...whole, client_name: name('Open'), client_type: 'public', redirect_uris: ['myapp://callback', 'http://localhost:7000/x?a=1'] }, S), own = await ask('one which registers itself', 'POST', R, { ...whole, client_name: name('Own'), token_endpoint_auth_method: 'none' }), codes = await ask('one of codes alone', 'POST', A, { ...whole, client_name: name('Codes'), grant_types: ['authorization_code'] }, S)
+  await ask('register as a user', 'POST', A, whole, 'ann'); await ask('register as nobody', 'POST', A, whole)
+  const mine = (list) => (list.clients ?? []).filter((one) => one.client_name?.endsWith(side.run)); side.note('the programs', mine(await ask(null, 'GET', `${A}?per_page=1000`, undefined, S)).map((one) => one.client_name.split(' ')[0]).sort()); await ask('a page of them', 'GET', `${A}?page=1&per_page=1`, undefined, S).then(() => {}).catch(() => {})
+  await ask('one of them', 'GET', `${A}/${basic.client_id}`, undefined, S); await ask('one of nobody', 'GET', `${A}/${NOBODY}`, undefined, S); await ask('one of no id', 'GET', `${A}/x`, undefined, S)
+  await each('change', 'PUT', `${A}/${basic.client_id}`, [['nothing', {}], ['no body', undefined], ['its name', { client_name: name('Shop') }], ['its addresses', { redirect_uris: [APP, 'https://app.example/other'] }], ['no addresses', { redirect_uris: [] }], ['its grants', { grant_types: ['authorization_code', 'refresh_token'] }], ['no grants', { grant_types: [] }], ['its page away', { client_uri: '' }], ['an odd logo', { logo_uri: 'x' }], ['its way', { token_endpoint_auth_method: 'client_secret_basic' }], ['a way of a public one', { token_endpoint_auth_method: 'none' }]], S)
+  const secret = await ask('a new secret', 'POST', `${A}/${post.client_id}/regenerate_secret`, undefined, S); side.note('the secret is another one', secret.client_secret !== post.client_secret); await ask('a new secret of a public one', 'POST', `${A}/${open.client_id}/regenerate_secret`, undefined, S); await ask('a new secret of nobody', 'POST', `${A}/${NOBODY}/regenerate_secret`, undefined, S)
+
+  // ───────────── a program sends somebody
+  const asks = (over = {}) => `/oauth/authorize?${form({ client_id: basic.client_id, redirect_uri: APP, response_type: 'code', scope: 'openid email profile', state: 'st 1', code_challenge: CHALLENGE, code_challenge_method: 'S256', nonce: 'n1', ...over })}`
+  for (const [what, over] of [['nothing', { client_id: undefined }], ['no address', { redirect_uri: undefined }], ['no id', { client_id: 'x' }], ['nobody', { client_id: NOBODY }], ['another address', { redirect_uri: 'https://evil.example' }], ['a token', { response_type: 'token' }], ['an odd scope', { scope: 'openid admin' }], ['no PKCE', { code_challenge: undefined }], ['no way of PKCE', { code_challenge_method: undefined }], ['an odd way of PKCE', { code_challenge_method: 'x' }], ['a short challenge', { code_challenge: 'x' }], ['an odd resource', { resource: 'x' }], ['a resource with a query', { resource: 'https://api.example?a=1' }], ['a resource with a fragment', { resource: 'https://api.example#x' }], ['no scope', { scope: undefined }], ['no state', { state: undefined }], ['no kind', { response_type: undefined }]]) await ask(`authorize, ${what}`, 'GET', asks(over))
+  await ask('authorize, a registered address with a query', 'GET', asks({ client_id: open.client_id, redirect_uri: 'http://localhost:7000/x?a=1', response_type: 'token' }))
+  /** A request of a program : its id. */
+  const request = async (over) => { await ask(null, 'GET', asks(over)); return new URL(auth.location).searchParams.get('authorization_id') }
+  const at = (id, what = '') => `/oauth/authorizations/${id}${what}`
+
+  await ask('nowhere', 'GET', '/oauth/nope'); await ask('authorize, posted', 'POST', '/oauth/authorize', {}); await ask('a token, read', 'GET', '/oauth/token'); await ask('a registration, read', 'GET', R)
+
+  // ───────────── a person lets it in
+  const first = await request()
+  await ask('who asks, nobody signed in', 'GET', at(first)); await ask('who asks', 'GET', at(first), undefined, 'ann'); await ask('who asks, another person', 'GET', at(first), undefined, 'bob'); await ask('who asks, nobody', 'GET', at('nope'), undefined, 'ann')
+  await each('consent', 'POST', at(first, '/consent'), [['no body', undefined], ['odd', { action: 'x' }]], 'ann'); await ask('consent of another person', 'POST', at(first, '/consent'), { action: 'approve' }, 'bob'); await ask('consent, nobody signed in', 'POST', at(first, '/consent'), { action: 'approve' })
+  await ask('consent from another page', 'POST', at(first, '/consent'), { action: 'approve' }, 'ann', { origin: 'https://evil.example' })
+  const yes = await ask('she approves', 'POST', at(first, '/consent'), { action: 'approve' }, 'ann'), code = new URL(yes.redirect_url ?? 'http://x').searchParams.get('code'); await ask('she approves again', 'POST', at(first, '/consent'), { action: 'approve' }, 'ann'); await ask('who asked, once it is done', 'GET', at(first), undefined, 'ann')
+  { const no = await request({ scope: 'phone' }); await ask(null, 'GET', at(no), undefined, 'ann'); await ask('she denies', 'POST', at(no, '/consent'), { action: 'deny' }, 'ann') }
+  { const old = await request(); await side.sql(`update auth.oauth_authorizations set created_at = now() - interval '1 hour', expires_at = now() - interval '1 second' where authorization_id = '${old}'`); await ask('a request which is over', 'GET', at(old), undefined, 'ann') }
+
+  // ───────────── tokens
+  const secretly = (id, word) => ({ ...FORM, authorization: `Basic ${Buffer.from(`${id}:${word}`).toString('base64')}` })
+  const token = (step, values, headers = secretly(basic.client_id, basic.client_secret)) => ask(step, 'POST', '/oauth/token', form(values), 'anon', headers), grant = { grant_type: 'authorization_code', code, redirect_uri: APP, code_verifier: VERIFIER }
+  await token('token, no program', grant, FORM); await token('token, a wrong secret', grant, secretly(basic.client_id, 'x')); await token('token, nobody', grant, secretly(NOBODY, 'x')); await token('token, no id', grant, secretly('x', 'x')); await token('token, the secret in the body', { ...grant, client_id: basic.client_id, client_secret: basic.client_secret }, FORM); await token('token, both ways', { ...grant, client_id: basic.client_id, client_secret: basic.client_secret })
+  await token('token, no grant', {}); await token('token, odd grant', { grant_type: 'password' }); await token('token, no code', { ...grant, code: undefined }); await token('token, a code of nobody', { ...grant, code: 'x' }); await token('token, another address', { ...grant, redirect_uri: 'https://app.example/other' }); await token('token, no address', { ...grant, redirect_uri: undefined }); await token('token, another verifier', { ...grant, code_verifier: 'x'.repeat(43) }); await token('token, no verifier', { ...grant, code_verifier: undefined }); await token('token, another resource', { ...grant, resource: 'https://api.example' })
+  await token('token, of another program', { ...grant, client_id: open.client_id }, FORM)
+  const given = await token('token', grant); await token('token, the code again', grant); people.app = given
+  await ask('token, as JSON', 'POST', '/oauth/token', { grant_type: 'authorization_code', code: 'x' }, 'anon', { ...secretly(basic.client_id, basic.client_secret), 'content-type': 'application/json' })
+  side.note('its ID token', given.id_token ? JSON.parse(Buffer.from(given.id_token.split('.')[1], 'base64url').toString()).nonce : null)
+
+  // ───────────── what the program may do
+  await ask('userinfo', 'GET', '/oauth/userinfo', undefined, 'app'); await ask('userinfo, posted', 'POST', '/oauth/userinfo', undefined, 'app'); await ask('userinfo of a person', 'GET', '/oauth/userinfo', undefined, 'ann'); await ask('userinfo of nobody', 'GET', '/oauth/userinfo')
+  await ask('its user', 'GET', '/user', undefined, 'app'); await ask('it changes the user', 'PUT', '/user', { data: { a: 1 } }, 'app'); await ask('it adds a factor', 'POST', '/factors', { factor_type: 'totp', friendly_name: 'x' }, 'app'); await ask('it lets another program in', 'GET', at(first), undefined, 'app'); await ask('it looks at the grants', 'GET', '/user/oauth/grants', undefined, 'app'); await ask('it links an identity', 'GET', '/user/identities/authorize?provider=github', undefined, 'app'); await ask('it asks for a nonce', 'GET', '/reauthenticate', undefined, 'app')
+  await ask('its token at the token of people', 'POST', '/token?grant_type=refresh_token', { refresh_token: given.refresh_token })
+  await token('refresh, no token', { grant_type: 'refresh_token' }); await token('refresh, odd token', { grant_type: 'refresh_token', refresh_token: 'x' }); await token('refresh by another program', { grant_type: 'refresh_token', refresh_token: given.refresh_token, client_id: open.client_id }, FORM); await token('refresh of a person', { grant_type: 'refresh_token', refresh_token: people.ann.refresh_token })
+  const next = await token('refresh', { grant_type: 'refresh_token', refresh_token: given.refresh_token }); await token('refresh again', { grant_type: 'refresh_token', refresh_token: given.refresh_token }); if (next.access_token) people.app = next
+
+  // ───────────── the ways of the others
+  { const id = await request({ client_id: post.client_id, scope: 'email' }); await ask(null, 'GET', at(id), undefined, 'bob'); const done = await ask('bob approves', 'POST', at(id, '/consent'), { action: 'approve' }, 'bob'), his = new URL(done.redirect_url).searchParams.get('code'); await token('posted, the old secret', { ...grant, code: his, client_id: post.client_id, client_secret: post.client_secret }, FORM); await token('posted, by the other way', { ...grant, code: his }, secretly(post.client_id, secret.client_secret)); await token('posted', { ...grant, code: his, client_id: post.client_id, client_secret: secret.client_secret }, FORM) }
+  { const id = await request({ client_id: open.client_id, redirect_uri: 'myapp://callback', scope: 'openid', code_challenge: VERIFIER, code_challenge_method: 'plain' }); await ask('a public program asks', 'GET', at(id), undefined, 'bob'); const done = await ask('bob lets it in', 'POST', at(id, '/consent'), { action: 'approve' }, 'bob'), his = new URL(done.redirect_url).searchParams.get('code'); await token('public, with a secret', { ...grant, code: his, redirect_uri: 'myapp://callback', client_id: open.client_id, client_secret: 'x' }, FORM); await token('public', { ...grant, code: his, redirect_uri: 'myapp://callback', client_id: open.client_id }, FORM) }
+  { const id = await request({ client_id: codes.client_id, resource: 'https://api.example' }); await ask(null, 'GET', at(id), undefined, 'bob'); const done = await ask(null, 'POST', at(id, '/consent'), { action: 'approve' }, 'bob'), his = new URL(done.redirect_url).searchParams.get('code'), way = secretly(codes.client_id, codes.client_secret); await token('codes alone, another resource', { ...grant, code: his, resource: 'https://x.example' }, way); const got = await token('codes alone, its resource', { ...grant, code: his, resource: 'https://api.example' }, way); await token('codes alone, refresh', { grant_type: 'refresh_token', refresh_token: got.refresh_token ?? 'x' }, way) }
+  { const id = await request({ client_id: post.client_id, scope: 'openid' }); await ask(null, 'GET', at(id), undefined, 'bob'); const done = await ask(null, 'POST', at(id, '/consent'), { action: 'approve' }, 'bob'), his = new URL(done.redirect_url ?? 'http://x').searchParams.get('code'); await side.sql(`update auth.oauth_authorizations set created_at = now() - interval '1 hour', expires_at = now() - interval '1 second', approved_at = now() - interval '1 hour' where authorization_id = '${id}'`); await token('a code which is over', { ...grant, code: his, client_id: post.client_id, client_secret: secret.client_secret }, FORM) }
+
+  // ───────────── who was let in before is not asked again
+  { const id = await request(); await ask('she is asked for the same', 'GET', at(id), undefined, 'ann'); const more = await request({ scope: 'openid phone' }); await ask('she is asked for more', 'GET', at(more), undefined, 'ann') }
+  await ask('whom she let in', 'GET', '/user/oauth/grants', undefined, 'ann'); await ask('whom bob let in', 'GET', '/user/oauth/grants', undefined, 'bob').then(() => {})
+  await ask('take it back, no program', 'DELETE', '/user/oauth/grants', undefined, 'ann'); await ask('take it back, no id', 'DELETE', '/user/oauth/grants?client_id=x', undefined, 'ann'); await ask('take it back, never let in', 'DELETE', `/user/oauth/grants?client_id=${own.client_id}`, undefined, 'ann'); await ask('take it back', 'DELETE', `/user/oauth/grants?client_id=${basic.client_id}`, undefined, 'ann'); await ask('take it back again', 'DELETE', `/user/oauth/grants?client_id=${basic.client_id}`, undefined, 'ann')
+  await ask('its token then', 'GET', '/oauth/userinfo', undefined, 'app'); await token('refresh then', { grant_type: 'refresh_token', refresh_token: people.app?.refresh_token ?? 'x' })
+  await ask('a program goes', 'DELETE', `${A}/${basic.client_id}`, undefined, S); await ask('it goes again', 'DELETE', `${A}/${basic.client_id}`, undefined, S); await ask('it asks then', 'GET', asks()); await token('its token then too', grant)
+  await auth.log('the log')
+}

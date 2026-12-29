@@ -1,7 +1,7 @@
 //! What the answers of the admin panel tell a browser not to do with them.
 //!
-//! The APIs of the accounts are answered as their callers and the code of the accounts make them : nothing is added
-//! there but the headers of [`crate::cors`]. The admin panel is a page people are signed in to, and its answers say
+//! The APIs of the accounts, and the Supabase-compatible endpoints of a project, are answered as their callers and the code
+//! behind them make them : nothing is added there but the headers of [`crate::cors`]. The admin panel is a page people are signed in to, and its answers say
 //! what a browser may do with them :
 //!
 //! - `X-Content-Type-Options: nosniff` : an answer is what its `Content-Type` says, never what its bytes look like
@@ -30,11 +30,13 @@ const FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto")
 
 /// Whether a path of the port of the APIs is one the admin panel asks : its routes (`/api/sites/...`), its encrypted
 /// channel, the API of API Maker Launchpad, and what is no API at all (the page of the process, the public files).
-/// The APIs of the accounts (`/api/gen`, `/api/schema`, `/api/custom-api`, `/api/system-api`) are not.
+/// The APIs of the accounts (`/api/gen`, `/api/schema`, `/api/custom-api`, `/api/system-api`) and the endpoints of a project
+/// (`/rest/v1`, `/functions/v1`…) are not.
 #[must_use]
 pub fn is_of_the_panel(path: &str) -> bool {
     const OF_THE_PANEL: [&str; 3] = ["/api/sites/", "/api/secure/", "/api/local-run/"];
-    OF_THE_PANEL.iter().any(|prefix| path.starts_with(prefix)) || !path.starts_with("/api/")
+    OF_THE_PANEL.iter().any(|prefix| path.starts_with(prefix))
+        || (!path.starts_with("/api/") && !am_core::supabase::is_endpoint(path))
 }
 
 /// Adds the headers of an answer of the routes of the admin panel ([`is_of_the_panel`]) to `out`. `over_tls` :

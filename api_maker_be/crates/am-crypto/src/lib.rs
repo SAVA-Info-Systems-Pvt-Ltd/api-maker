@@ -9,7 +9,8 @@
 //! - [`hash`] : HMAC-SHA256,
 //! - [`jwt`] : JSON Web Tokens as the `jsonwebtoken` package signs and verifies them,
 //! - [`jws`] : tokens as Supabase signs and checks them (HS256 with a project's JWT secret, ES256 with its signing key),
-//! - [`env`] : values of the settings kept encrypted with RSA (`EncDecEnvUtils`).
+//! - [`env`] : values of the settings kept encrypted with RSA (`EncDecEnvUtils`),
+//! - [`saml_key`] : what SAML reads and signs with a key of RSA.
 //!
 //! None of those encryption formats authenticates its ciphertext. They exist for compatibility with stored data.
 //! [`v2`] is what takes their place where nothing but this backend reads a value : the same secrets of the
@@ -28,5 +29,6 @@ pub mod hash;
 pub mod jws;
 pub mod jwt;
 pub mod passphrase;
+pub mod saml_key;
 pub mod sealed;
 pub mod v2;

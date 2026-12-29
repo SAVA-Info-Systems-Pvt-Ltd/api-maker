@@ -3,6 +3,10 @@
 
 use serde_json::{Value, json};
 
+/// The words beside the status of an answer (`402 no payment`), among its headers when they are not the usual ones. No name of a
+/// header begins with `:`, so it can not be taken for one.
+pub const REASON: &str = ":reason";
+
 /// An error of `/rest/v1` : its status and its body.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApiError {
@@ -57,10 +61,11 @@ impl ApiError {
     }
 
     /// `PGRST100` : the query string can not be read. `what` names the part (`filter`, `select`, `order`), `text` is the
-    /// part as it was written.
+    /// part as it was written, `place` the line and the column in it.
     #[must_use]
-    pub fn parse(what: &str, text: &str, column: usize, details: impl Into<String>) -> Self {
-        Self::new(400, "PGRST100", format!("\"failed to parse {what} ({text})\" (line 1, column {column})"))
+    pub fn parse(what: &str, text: &str, place: (usize, usize), details: impl Into<String>) -> Self {
+        let (line, column) = place;
+        Self::new(400, "PGRST100", format!("\"failed to parse {what} ({text})\" (line {line}, column {column})"))
             .details(details.into())
     }
 
@@ -75,6 +80,12 @@ impl ApiError {
     pub fn invalid_schema(schemas: &[String], asked: &str) -> Self {
         Self::new(406, "PGRST106", format!("Invalid schema: {asked}"))
             .hint(format!("Only the following schemas are exposed: {}", schemas.join(", ")))
+    }
+
+    /// `PGRST103` : a range which can not be (`416`).
+    #[must_use]
+    pub fn invalid_range(why: &str) -> Self {
+        Self::new(416, "PGRST103", "Requested range not satisfiable").details(why)
     }
 
     /// `PGRST103` : a range past the rows, which a count found (`416`). PostgREST answers it with the headers of rows.
@@ -124,6 +135,21 @@ impl ApiError {
             .hint(format!("Verify that '{name}' is included in the 'select' query parameter."))
     }
 
+    /// `PGRST108` where a table is named by its name although it has an alias, and older names are not taken
+    /// (`url_use_legacy_target_names = false`).
+    #[must_use]
+    pub fn named_behind_an_alias(name: &str, alias: &str) -> Self {
+        Self::new(400, "PGRST108", format!("'{name}' is not an embedded resource in this request"))
+            .details("Target names are not allowed in filters if they have an alias")
+            .hint(format!("Change '{name}' to '{alias}' in filters, orders or limits."))
+    }
+
+    /// The body of the answer which says the least (`client_error_verbosity = minimal`).
+    #[must_use]
+    pub fn short_body(&self) -> Value {
+        json!({ "code": self.code, "message": self.message })
+    }
+
     /// `PGRST118` : an order by a column of an embedded table which may have several rows.
     #[must_use]
     pub fn order_not_to_one(origin: &str, name: &str) -> Self {
@@ -166,6 +192,13 @@ impl ApiError {
     pub fn unknown_preferences(listed: &[String]) -> Self {
         Self::new(400, "PGRST122", "Invalid preferences given with handling=strict")
             .details(format!("Invalid preferences: {}", listed.join(", ")))
+    }
+
+    /// `PGRST129` : a time zone the database may not be given ([`super::schema::SchemaCache::takes_zone`]).
+    #[must_use]
+    pub fn long_time_zone(zone: &str) -> Self {
+        Self::new(400, "PGRST129", format!("Invalid timezone value given in 'Prefer: timezone={zone}'"))
+            .details("'Prefer: timezone' header value is not allowed to exceed 24 characters")
     }
 
     /// `PGRST301` : a JWT which can not be used.
@@ -232,13 +265,16 @@ impl DatabaseError {
         if let Some(status) = self.code.strip_prefix("PT").and_then(|status| status.parse::<u16>().ok())
             && (100..600).contains(&status)
         {
+            // (Its message stands beside the status too, in the place of the usual words.)
+            let mut headers = challenge_of(status);
+            headers.push((REASON.to_owned(), self.message.clone()));
             return ApiError {
                 status,
                 code: self.code.clone(),
                 message: self.message.clone(),
                 details: Box::new(self.detail.clone().map_or(Value::Null, Value::String)),
                 hint: Box::new(self.hint.clone().map_or(Value::Null, Value::String)),
-                headers: challenge_of(status),
+                headers,
             };
         }
         let status = status_of(&self.code, &self.message, authenticated);
@@ -279,12 +315,18 @@ impl DatabaseError {
         else {
             return Err(bad_detail());
         };
+        let words = match answer.get("status_text") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(words)) => Some((REASON.to_owned(), words.clone())),
+            Some(_) => return Err(bad_detail()),
+        };
         let mut error = ApiError::new(status, code, message);
         error.details = Box::new(body.get("details").cloned().unwrap_or(Value::Null));
         error.hint = Box::new(body.get("hint").cloned().unwrap_or(Value::Null));
         error.headers = headers
             .iter()
             .filter_map(|(name, value)| value.as_str().map(|value| (name.to_ascii_lowercase(), value.to_owned())))
+            .chain(words)
             .collect();
         Ok(error)
     }
@@ -309,6 +351,9 @@ pub fn status_of(code: &str, message: &str, authenticated: bool) -> u16 {
         "53400" => 500,
         "57P01" => 503,
         "P0001" => 400,
+        // A role of a token which is not there.
+        "22023" if message.starts_with("role") && message.ends_with("does not exist") => 401,
+        "42883" if message.starts_with("function xmlagg(") => 406,
         "42883" => 404,
         "42P01" => 404,
         "42P17" => 500,
@@ -370,7 +415,8 @@ mod tests {
         assert_eq!(database("42501", "", None).to_api(false).status, 401);
         assert_eq!(database("42501", "", None).to_api(true).status, 403);
         // `RAISE … USING ERRCODE = 'PT402'`.
-        assert_eq!(database("PT402", "pay first", None).to_api(true).status, 402);
+        let raised = database("PT402", "pay first", None).to_api(true);
+        assert_eq!((raised.status, raised.headers), (402, vec![(REASON.to_owned(), "pay first".to_owned())]));
     }
 
     /// Recorded on PostgREST 16.7 (16 Dec 2026).
@@ -383,6 +429,10 @@ mod tests {
         );
         assert_eq!(full.status, 402);
         assert_eq!(full.headers, [("x-powered-by".to_owned(), "Nerd Rage".to_owned())]);
+        let words = |detail: &str| raise(r#"{"code":"1","message":"m"}"#, Some(detail));
+        let named = words(r#"{"status":402,"headers":{},"status_text":"Pay first"}"#);
+        assert_eq!((named.status, named.headers), (402, vec![(REASON.to_owned(), "Pay first".to_owned())]));
+        assert_eq!(words(r#"{"status":402,"headers":{},"status_text":4}"#).code, "PGRST121");
         assert_eq!(
             full.body(),
             json!({ "code": "123", "details": "Quota exceeded", "hint": "Upgrade your plan", "message": "Payment Required" })
@@ -446,7 +496,7 @@ mod tests {
         assert_eq!(challenge(&database("42501", rls, None).to_api(false)), ["Bearer"]);
         assert!(database("42501", rls, None).to_api(true).headers.is_empty(), "a 403 is not challenged");
         assert_eq!(challenge(&database("PT401", "need login", None).to_api(true)), ["Bearer"]);
-        assert!(database("PT403", "go away", None).to_api(false).headers.is_empty());
+        assert!(challenge(&database("PT403", "go away", None).to_api(false)).is_empty());
         assert!(database("23505", "duplicate key value", None).to_api(false).headers.is_empty());
         let raised =
             database("PGRST", r#"{"code":"abc","message":"Who are you"}"#, Some(r#"{"status":401,"headers":{}}"#))
@@ -471,7 +521,7 @@ mod tests {
             "Could not find the 'nope' column of 'labels' in the schema cache"
         );
         assert_eq!(
-            ApiError::parse("filter", "nope.1", 1, "unexpected \"p\" expecting \"not\" or operator (eq, gt, ...)")
+            ApiError::parse("filter", "nope.1", (1, 1), "unexpected \"p\" expecting \"not\" or operator (eq, gt, ...)")
                 .body(),
             json!({ "code": "PGRST100", "details": "unexpected \"p\" expecting \"not\" or operator (eq, gt, ...)", "hint": null, "message": "\"failed to parse filter (nope.1)\" (line 1, column 1)" })
         );

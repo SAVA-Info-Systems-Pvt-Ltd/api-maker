@@ -1,14 +1,20 @@
 //! The query string of a request to `/rest/v1`, read as PostgREST reads it.
 //!
 //! `select=id,project:projects(name)&status=eq.todo&order=id.asc&projects.order=name.desc&or=(a.eq.1,b.gt.2)` : the
-//! `select` is a tree ([`select`]), every other parameter is a filter of a level (`projects.status=eq.done` is one of
-//! the embedded `projects`), a logic tree (`or`, `and`, `not.or`), an order, a range, or a parameter of PostgREST
-//! (`columns`, `on_conflict`). What is none of them is an argument of a function called by `GET`.
+//! `select` is a tree, every other parameter is a filter of a table (`projects.status=eq.done` is one of the embedded
+//! `projects`), a logic tree (`or`, `and`, `not.or`), an order, a range, or a parameter of PostgREST (`columns`,
+//! `on_conflict`). In a call of a function by `GET`, a value which is no filter is an argument of the function.
+//!
+//! The grammar below is PostgREST's own (`QueryParams.hs`), rule by rule, on the same few parts its parser is made of
+//! ([`super::reader`]) : what it takes is taken, and what it refuses is refused with its words.
+
+use std::collections::BTreeMap;
 
 use super::error::ApiError;
+use super::reader::{Read, Reader, either, read};
 use super::{
-    Aggregate, Condition, Count, Embed, Field, Join, JsonStep, Logic, Nulls, Operator, OrderTerm, Prefer, Quantifier,
-    Query, Resolution, Return, SelectItem, TextSearch, Value,
+    Aggregate, Condition, Count, Embed, Field, Join, JsonKey, JsonStep, Logic, Nulls, Operator, OrderTerm, Path,
+    Prefer, Quantifier, Query, Range, Resolution, Return, SelectItem, TextSearch, Value,
 };
 
 /// A part of a query string as it was written : `+` is a space, `%xx` the byte it names.
@@ -31,445 +37,176 @@ pub fn pairs(raw_query: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The words of a level's own parameters.
-const OWN: [&str; 5] = ["order", "limit", "offset", "or", "and"];
+/// What a query string is read for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reading<'a> {
+    /// The `Range` header of a `GET`. (PostgREST looks at the one of no other method, not even of `HEAD`.)
+    pub range: Option<&'a str>,
+    /// The request is a `PUT`, which has no range of rows.
+    pub put: bool,
+    /// The request calls a function by `GET` or `HEAD` : a value which is no filter is an argument.
+    pub call: bool,
+}
+
+/// Reads the query string of a read of a table.
+///
+/// # Errors
+///
+/// As [`query_for`].
+pub fn query(raw_query: &str) -> Result<Query, ApiError> {
+    query_for(raw_query, Reading::default())
+}
 
 /// Reads the query string of a request.
 ///
 /// # Errors
 ///
-/// `PGRST100` for a part which can not be read, with what PostgREST says of it.
-pub fn query(raw_query: &str) -> Result<Query, ApiError> {
-    query_of(&pairs(raw_query))
-}
-
-/// [`query`] from the decoded parameters.
-///
-/// # Errors
-///
-/// As [`query`].
-pub fn query_of(pairs: &[(String, String)]) -> Result<Query, ApiError> {
-    query_for_function(pairs, &[])
-}
-
-/// [`query_of`] for a call of a function by `GET` : a parameter named as one of its `arguments` is an argument, every
-/// other one is read as for a table (a filter of its rows).
-///
-/// # Errors
-///
-/// As [`query`].
-pub fn query_for_function(pairs: &[(String, String)], arguments: &[&str]) -> Result<Query, ApiError> {
+/// `PGRST100` for a part which can not be read, `PGRST103` for a range which can not be, `PGRST114` for the range of a `PUT`.
+pub fn query_for(raw_query: &str, reading: Reading<'_>) -> Result<Query, ApiError> {
+    // (As PostgREST's library takes them apart : `;` parts them too, and one without `=` says nothing.)
+    let parameters: Vec<(String, Option<String>)> = raw_query
+        .split(['&', ';'])
+        .map(|part| match part.split_once('=') {
+            Some((name, value)) => (decode(name), Some(decode(value))),
+            None => (decode(part), None),
+        })
+        .collect();
+    let named =
+        |wanted: &str| parameters.iter().find(|(name, _)| name == wanted).and_then(|(_, value)| value.as_deref());
+    let said = || parameters.iter().filter_map(|(name, value)| Some((name.as_str(), value.as_deref()?)));
+    let ends_in = |name: &str, words: &[&str]| words.contains(&name.rsplit('.').next().unwrap_or_default());
+    let ending_in = |words: &'static [&'static str]| said().filter(move |(name, _)| ends_in(name, words));
     let mut query = Query::default();
-    for (name, value) in pairs {
-        match name.as_str() {
-            "select" => query.select = select(value)?,
-            "columns" => query.columns = Some(columns(value)),
-            "on_conflict" => query.on_conflict = Some(columns(value)),
-            _ if arguments.contains(&name.as_str()) => query.arguments.push((name.clone(), value.clone())),
-            _ => read_parameter(&mut query, name, value)?,
+    // The parts are read in the order PostgREST reads them : of several which can not be read, the first one is said.
+    for (name, value) in ending_in(&["order"]) {
+        let (path, _) = tree_path(name)?;
+        query.orders.push((path, read("order", value, value, Reader::order)?));
+    }
+    for (name, value) in ending_in(&["and", "or"]) {
+        let (path, word) = read("logic path", name, name, Reader::logic_path)?;
+        query.logic.push((path, read("logic tree", &format!("{word}{value}"), value, Reader::logic_tree)?));
+    }
+    if let Some(value) = named("columns") {
+        let mut columns = read("columns parameter", value, value, Reader::columns)?;
+        columns.sort_unstable();
+        columns.dedup();
+        query.columns = Some(columns);
+    }
+    query.select = select(named("select").unwrap_or("*"))?;
+    let is_filter = |name: &str| {
+        !ends_in(name, &["order", "limit", "offset", "and", "or"])
+            && !matches!(name, "select" | "columns" | "on_conflict")
+    };
+    for (name, value) in said().filter(|(name, _)| is_filter(name)) {
+        let (path, field) = tree_path(name)?;
+        let test = read("filter", value, value, |it| {
+            let test = |it: &mut Reader<'_>| it.test(Reader::whole_value).map(Some);
+            if reading.call { it.or(test, |_| Ok(None)) } else { it.hand(test) }
+        })?;
+        match test {
+            Some(test) => query.filters.push((path, test.on(field))),
+            None => query.arguments.push((field.name, value.to_owned())),
         }
     }
+    if let Some(value) = named("on_conflict") {
+        query.on_conflict = Some(read("on_conflict parameter", value, value, Reader::columns)?);
+    }
+    let limits: BTreeMap<String, Bounds> = ending_in(&["limit"])
+        .map(|(name, value)| {
+            let bounds = number(value).map_or(Bounds::ALL, |limit| Bounds { from: 0, to: Some(limit - 1) });
+            (name.to_owned(), bounds)
+        })
+        .collect();
+    let mut ranges = limits.clone();
+    for (name, value) in ending_in(&["offset"]) {
+        let limit = format!("{}limit", &name[..name.len() - "offset".len()]);
+        let from = number(value).unwrap_or(0);
+        // (A limit which is no number leaves no rows beside an offset.)
+        let to = limits.get(&limit).map(|bounds| from + bounds.rows().unwrap_or(0) - 1);
+        ranges.insert(limit, Bounds { from, to });
+    }
+    query.range = own_range(ranges.remove("limit").unwrap_or(Bounds::ALL), reading)?;
+    query.ranges = ranges.into_iter().map(|(name, bounds)| (name, bounds.range())).collect();
     Ok(query)
 }
 
-/// The names of the parameters of a query string which are none of PostgREST's own : the arguments a function called by
-/// `GET` may have.
-#[must_use]
-pub fn plain_parameters(pairs: &[(String, String)]) -> Vec<&str> {
-    pairs
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .filter(|name| {
-            !matches!(*name, "select" | "columns" | "on_conflict" | "order" | "limit" | "offset" | "or" | "and")
-        })
-        .filter(|name| !name.contains('.'))
-        .collect()
+/// Rows from one to another one, both counted from 0. None at its end : all from the first one on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Bounds {
+    from: i128,
+    to: Option<i128>,
 }
 
-/// The parameters of a call of a function by `GET` which are its arguments, as PostgREST reads them : a plain parameter
-/// ([`plain_parameters`]) named as an argument of one of the functions of that name (`known`), or whose value is no
-/// filter (`eq.1`, `not.in.(1,2)`). PostgREST then looks for a function which takes them all : `PGRST202` when none
-/// does, where reading such a value as a filter would answer `PGRST100`.
-#[must_use]
-pub fn arguments_by_get<'a>(pairs: &'a [(String, String)], known: &[&str]) -> Vec<&'a str> {
-    let plain = plain_parameters(pairs);
-    let mut arguments: Vec<&'a str> = Vec::new();
-    for (name, value) in pairs {
-        let name = name.as_str();
-        if plain.contains(&name) && (known.contains(&name) || !is_filter(value)) && !arguments.contains(&name) {
-            arguments.push(name);
-        }
-    }
-    arguments
-}
+impl Bounds {
+    const ALL: Self = Self { from: 0, to: None };
 
-/// The operators of a filter : the words [`condition`] knows.
-const OPERATORS: [&str; 25] = [
-    "eq",
-    "neq",
-    "gt",
-    "gte",
-    "lt",
-    "lte",
-    "like",
-    "ilike",
-    "match",
-    "imatch",
-    "in",
-    "is",
-    "isdistinct",
-    "cs",
-    "cd",
-    "ov",
-    "sl",
-    "sr",
-    "nxr",
-    "nxl",
-    "adj",
-    "fts",
-    "plfts",
-    "phfts",
-    "wfts",
-];
+    fn is_empty(self) -> bool {
+        self.to.is_some_and(|to| to < self.from)
+    }
 
-/// Whether a value starts as a filter does : `[not.]operator[(modifier)].`. PostgREST's parser commits to a filter after
-/// `not.`, or after an operator and its dot ; in a call by `GET` any other value is an argument (its `NoOpExpr`).
-fn is_filter(value: &str) -> bool {
-    if value.starts_with("not.") {
-        return true;
+    /// `limit=0` alone is no range which can not be : it asks for no rows.
+    fn is_limit_zero(self) -> bool {
+        self.to == Some(-1)
     }
-    let word_end = value.find(|c: char| !c.is_ascii_lowercase()).unwrap_or(value.len());
-    if !OPERATORS.contains(&&value[..word_end]) {
-        return false;
+
+    /// How many rows it has, when it has an end.
+    fn rows(self) -> Option<i128> {
+        self.to.map(|to| 1 + to - self.from)
     }
-    let after = &value[word_end..];
-    match after.strip_prefix('(') {
-        Some(open) => open.find(')').is_some_and(|close| open[close + 1..].starts_with('.')),
-        None => after.starts_with('.'),
+
+    fn range(self) -> Range {
+        Range { offset: self.from, limit: self.rows() }
     }
 }
 
-/// A parameter which is a filter, a logic tree, an order or a range of a level.
-fn read_parameter(query: &mut Query, name: &str, value: &str) -> Result<(), ApiError> {
-    let segments = split_outside_quotes(name, '.');
-    let last = segments.last().map(String::as_str).unwrap_or_default();
-    // `not.or=(…)`, `projects.not.and=(…)`.
-    if segments.len() >= 2 && (last == "or" || last == "and") && segments[segments.len() - 2] == "not" {
-        let path = segments[..segments.len() - 2].to_vec();
-        let tree = logic_tree(last == "or", true, value, value, "not.".len() + last.len())?;
-        query.level_mut(&path).filters.push(tree);
-        return Ok(());
+/// A number as PostgREST reads one : spaces around it, a minus before it, and digits.
+fn number(text: &str) -> Option<i128> {
+    let digits = text.trim();
+    let of_digits = digits.strip_prefix('-').unwrap_or(digits);
+    if of_digits.is_empty() || !of_digits.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
     }
-    if OWN.contains(&last) {
-        let path = segments[..segments.len() - 1].to_vec();
-        match last {
-            "order" => query.level_mut(&path).order = order(value)?,
-            // A range which is no number is no range, as PostgREST reads it.
-            "limit" => query.level_mut(&path).limit = value.trim().parse().ok(),
-            "offset" => query.level_mut(&path).offset = value.trim().parse().ok(),
-            _ => {
-                let tree = logic_tree(last == "or", false, value, value, last.len())?;
-                query.level_mut(&path).filters.push(tree);
-            }
-        }
-        return Ok(());
-    }
-    let (path, field) = tree_path(name)?;
-    let condition = condition(field, value, value)?;
-    query.level_mut(&path).filters.push(Logic::Condition(condition));
-    Ok(())
+    // (One of more digits than anybody counts rows with is the greatest one.)
+    let most = i128::from(u64::MAX) * 1_000;
+    Some(digits.parse().unwrap_or(if digits.starts_with('-') { -most } else { most }).clamp(-most, most))
 }
 
-/// `"x"` for the character at `at`, or `end of input`.
-fn unexpected(text: &str, at: usize) -> String {
-    text[at.min(text.len())..].chars().next().map_or_else(|| "end of input".to_owned(), |found| format!("\"{found}\""))
-}
-
-/// `columns=` and `on_conflict=` : names, maybe between double quotes.
-fn columns(text: &str) -> Vec<String> {
-    split_outside_quotes(text, ',')
-        .into_iter()
-        .map(|name| unquote(name.trim()))
-        .filter(|name| !name.is_empty())
-        .collect()
-}
-
-/// A name without the double quotes around it.
-fn unquote(name: &str) -> String {
-    if name.len() >= 2 && name.starts_with('"') && name.ends_with('"') {
-        name[1..name.len() - 1].replace("\\\"", "\"")
+/// The rows of the table of the request : what `limit` and `offset` say, and the `Range` header of a `GET`.
+fn own_range(own: Bounds, reading: Reading<'_>) -> Result<Range, ApiError> {
+    let digits = |text: &str| text.bytes().all(|digit| digit.is_ascii_digit());
+    let header = reading
+        .range
+        .and_then(|range| range.split_once('-'))
+        .filter(|(from, to)| !from.is_empty() && digits(from) && digits(to))
+        .map_or(Bounds::ALL, |(from, to)| Bounds { from: number(from).unwrap_or(0), to: number(to) });
+    let both = if own.is_limit_zero() {
+        Bounds { from: 0, to: Some(-1) }
     } else {
-        name.to_owned()
-    }
-}
-
-/// Splits on `separator` where it is not between double quotes nor inside parentheses.
-fn split_outside_quotes(text: &str, separator: char) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut depth = 0_usize;
-    let mut escaped = false;
-    for character in text.chars() {
-        if escaped {
-            current.push(character);
-            escaped = false;
-            continue;
-        }
-        match character {
-            '\\' if quoted => {
-                escaped = true;
-                current.push(character);
-            }
-            '"' => {
-                quoted = !quoted;
-                current.push(character);
-            }
-            '(' if !quoted => {
-                depth += 1;
-                current.push(character);
-            }
-            ')' if !quoted => {
-                depth = depth.saturating_sub(1);
-                current.push(character);
-            }
-            found if found == separator && !quoted && depth == 0 => parts.push(std::mem::take(&mut current)),
-            other => current.push(other),
-        }
-    }
-    parts.push(current);
-    parts
-}
-
-/// A column with its path into JSON : `metadata->points`, `metadata->>label`, `"odd name"`.
-///
-/// # Errors
-///
-/// `PGRST100` when it is no name.
-pub fn field(text: &str) -> Result<Field, ApiError> {
-    let mut reader = Reader::new(text);
-    let read = reader.field().and_then(|field| if reader.done() { Ok(field) } else { Err(reader.fault(NAME)) });
-    read.map_err(|fault| fault.of("field", text))
-}
-
-/// The column a filter is of, after the embedded tables on the way to it : `amount`, `projects.clients.name`,
-/// `metadata->>label`. What follows it is left out, as PostgREST leaves it out : the libraries which write two filters
-/// of a column as a list (`last_seen[0]=gte.…&last_seen[1]=lte.…`, react-admin's) count on it.
-fn tree_path(text: &str) -> Result<(Vec<String>, Field), ApiError> {
-    let mut reader = Reader::new(text);
-    let mut path = Vec::new();
-    loop {
-        let field = reader.field().map_err(|fault| fault.of("tree path", text))?;
-        if !field.json_path.is_empty() || !reader.eat('.') {
-            return Ok((path, field));
-        }
-        path.push(field.name);
-    }
-}
-
-/// A condition : `[not.]operator[(modifier)].value`. `written` is the whole value, for the message of an error.
-fn condition(field: Field, value: &str, written: &str) -> Result<Condition, ApiError> {
-    let (negated, rest) = match value.strip_prefix("not.") {
-        Some(rest) => (true, rest),
-        None => (false, value),
+        let to = match (header.to, own.to) {
+            (Some(one), Some(other)) => Some(one.min(other)),
+            (one, other) => one.or(other),
+        };
+        Bounds { from: header.from.max(own.from), to }
     };
-    let word_end = rest.find(|c: char| !c.is_ascii_lowercase()).unwrap_or(rest.len());
-    let word = &rest[..word_end];
-    let mut after = &rest[word_end..];
-    let mut modifier: Option<String> = None;
-    if let Some(open) = after.strip_prefix('(') {
-        let Some(close) = open.find(')') else { return Err(operator_error(written)) };
-        modifier = Some(open[..close].to_owned());
-        after = &open[close + 1..];
+    let is_empty = header.is_empty() || own.is_empty() || both.is_empty();
+    if is_empty && !own.is_limit_zero() {
+        return Err(ApiError::invalid_range(if header.is_empty() {
+            "The lower boundary must be lower than or equal to the upper boundary in the Range header."
+        } else {
+            "Limit should be greater than or equal to zero."
+        }));
     }
-    let Some(operand) = after.strip_prefix('.') else { return Err(operator_error(written)) };
-    let quantifier = match modifier.as_deref() {
-        Some("any") => Some(Quantifier::Any),
-        Some("all") => Some(Quantifier::All),
-        _ => None,
-    };
-    let operator = match word {
-        "eq" => Operator::Eq,
-        "neq" => Operator::Neq,
-        "gt" => Operator::Gt,
-        "gte" => Operator::Gte,
-        "lt" => Operator::Lt,
-        "lte" => Operator::Lte,
-        "like" => Operator::Like,
-        "ilike" => Operator::Ilike,
-        "match" => Operator::Match,
-        "imatch" => Operator::Imatch,
-        "in" => Operator::In,
-        "is" => Operator::Is,
-        "isdistinct" => Operator::IsDistinct,
-        "cs" => Operator::Cs,
-        "cd" => Operator::Cd,
-        "ov" => Operator::Ov,
-        "sl" => Operator::Sl,
-        "sr" => Operator::Sr,
-        "nxr" => Operator::Nxr,
-        "nxl" => Operator::Nxl,
-        "adj" => Operator::Adj,
-        "fts" => Operator::Fts(TextSearch::Plain, modifier),
-        "plfts" => Operator::Fts(TextSearch::PlainTo, modifier),
-        "phfts" => Operator::Fts(TextSearch::Phrase, modifier),
-        "wfts" => Operator::Fts(TextSearch::Websearch, modifier),
-        _ => return Err(operator_error(written)),
-    };
-    // A quantifier is for the operators which compare one value : `eq(any)`, `like(all)`.
-    if quantifier.is_some()
-        && !matches!(
-            operator,
-            Operator::Eq
-                | Operator::Neq
-                | Operator::Gt
-                | Operator::Gte
-                | Operator::Lt
-                | Operator::Lte
-                | Operator::Like
-                | Operator::Ilike
-                | Operator::Match
-                | Operator::Imatch
-        )
-    {
-        return Err(operator_error(written));
+    if reading.put && both != Bounds::ALL {
+        return Err(ApiError::put_range());
     }
-    let value = match operator {
-        Operator::In => Value::List(in_list(operand, written)?),
-        Operator::Is => {
-            let lowered = operand.to_ascii_lowercase();
-            if !matches!(lowered.as_str(), "null" | "not_null" | "true" | "false" | "unknown") {
-                return Err(ApiError::parse(
-                    "filter",
-                    written,
-                    1,
-                    format!(
-                        "unexpected {} expecting null or trilean value (unknown, true, false)",
-                        unexpected(operand, 0)
-                    ),
-                ));
-            }
-            Value::One(lowered)
-        }
-        _ => Value::One(operand.to_owned()),
-    };
-    Ok(Condition { negated, field, operator, quantifier, value })
+    Ok(both.range())
 }
 
-/// The error PostgREST gives a filter whose operator it does not know : its parser tries `not` first, so what is
-/// unexpected is the first character which is not `not`.
-fn operator_error(written: &str) -> ApiError {
-    let at = written.bytes().zip("not".bytes()).take_while(|(found, wanted)| found == wanted).count();
-    ApiError::parse(
-        "filter",
-        written,
-        1,
-        format!("unexpected {} expecting \"not\" or operator (eq, gt, ...)", unexpected(written, at)),
-    )
-}
-
-/// The items of `in.(a,"b,c",d)`.
-fn in_list(operand: &str, written: &str) -> Result<Vec<String>, ApiError> {
-    let Some(inside) = operand.strip_prefix('(').and_then(|rest| rest.strip_suffix(')')) else {
-        return Err(ApiError::parse(
-            "filter",
-            written,
-            1,
-            format!("unexpected {} expecting \"(\"", unexpected(operand, 0)),
-        ));
-    };
-    if inside.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(split_outside_quotes(inside, ',').into_iter().map(|item| unquote_value(&item)).collect())
-}
-
-/// A value which may stand between double quotes (inside `in.(…)` and the logic trees).
-fn unquote_value(item: &str) -> String {
-    if item.len() >= 2 && item.starts_with('"') && item.ends_with('"') {
-        let inside = &item[1..item.len() - 1];
-        let mut out = String::with_capacity(inside.len());
-        let mut characters = inside.chars();
-        while let Some(character) = characters.next() {
-            if character == '\\' {
-                if let Some(next) = characters.next() {
-                    out.push(next);
-                }
-            } else {
-                out.push(character);
-            }
-        }
-        out
-    } else {
-        item.to_owned()
-    }
-}
-
-/// `or=(a.eq.1,and(b.gt.2,c.lt.3))` : a tree of conditions. `name` is the parameter, for the message of an error.
-///
-/// `whole` is the value of the parameter, for the message of an error, and `before` how many characters PostgREST read
-/// before this tree : it reads the parameter's own word and its value as one text (`and(id.eq.1)`).
-fn logic_tree(or: bool, negated: bool, value: &str, whole: &str, before: usize) -> Result<Logic, ApiError> {
-    let Some(inside) = value.strip_prefix('(').and_then(|rest| rest.strip_suffix(')')) else {
-        return Err(ApiError::parse(
-            "logic tree",
-            whole,
-            before + 1,
-            format!("unexpected {} expecting \"(\"", unexpected(value, 0)),
-        ));
-    };
-    let mut items = Vec::new();
-    let mut before = before + 1;
-    for item in split_outside_quotes(inside, ',') {
-        items.push(logic_item(&item, whole, before)?);
-        before += item.chars().count() + 1;
-    }
-    Ok(Logic::Tree { or, negated, items })
-}
-
-/// One item of a logic tree : a tree of its own, or `field.op.value`.
-fn logic_item(item: &str, whole: &str, before: usize) -> Result<Logic, ApiError> {
-    for (prefix, or, negated) in
-        [("not.or(", true, true), ("not.and(", false, true), ("or(", true, false), ("and(", false, false)]
-    {
-        if let Some(rest) = item.strip_prefix(prefix) {
-            let opened = format!("({rest}");
-            return logic_tree(or, negated, &opened, whole, before + prefix.len() - 1);
-        }
-    }
-    let mut reader = Reader::new(item);
-    let refused = |fault: Fault| ApiError::parse("logic tree", whole, before + fault.at + 1, fault.details);
-    let field = reader.field().map_err(|fault| refused(if fault.at == 0 { no_item(item) } else { fault }))?;
-    if !reader.eat('.') {
-        return Err(refused(reader.fault("letter, digit, \"-\", \"->>\", \"->\" or delimiter (.)")));
-    }
-    let rest = reader.rest();
-    let mut condition = condition(field, rest, rest)?;
-    if let Value::One(value) = &mut condition.value {
-        *value = unquote_value(value);
-    }
-    Ok(Logic::Condition(condition))
-}
-
-/// What PostgREST says of an item of a logic tree which starts with no name.
-fn no_item(item: &str) -> Fault {
-    Reader::new(item).fault(&format!("{NAME}, negation operator (not) or logic operator (and, or)"))
-}
-
-/// `order=col.desc.nullslast,projects(name)` : the terms of an order, by a column or by one of an embedded table.
-///
-/// # Errors
-///
-/// `PGRST100` for a term which can not be read.
-pub fn order(text: &str) -> Result<Vec<OrderTerm>, ApiError> {
-    let mut reader = Reader::new(text);
-    let mut terms = Vec::new();
-    loop {
-        terms.push(reader.order_term().map_err(|fault| fault.of("order", text))?);
-        if !reader.eat(',') {
-            return Ok(terms);
-        }
-    }
+/// The way to the embedded table a parameter is of, and the column of it which it names : `amount`, `projects.clients.name`,
+/// `metadata->>label`. What follows it is left out, as PostgREST leaves it out : the libraries which write two filters of a
+/// column as a list (`last_seen[0]=gte.…&last_seen[1]=lte.…`, react-admin's) count on it.
+pub(super) fn tree_path(text: &str) -> Result<(Path, Field), ApiError> {
+    read("tree path", text, text, Reader::tree_path)
 }
 
 /// `select=id,amount.sum(),project:projects(name),...spread(a)` : the tree of a `select`. What follows its last item is
@@ -479,314 +216,538 @@ pub fn order(text: &str) -> Result<Vec<OrderTerm>, ApiError> {
 ///
 /// `PGRST100` for an item which can not be read.
 pub fn select(text: &str) -> Result<Vec<SelectItem>, ApiError> {
-    let items = Reader::new(text).items().map_err(|fault| fault.of("select parameter", text))?;
+    let items = read("select parameter", text, text, Reader::items)?;
     Ok(if items.is_empty() { vec![SelectItem::Star] } else { items })
 }
 
-/// What may start a name.
-const NAME: &str = "field name (* or [a..z0..9_$])";
-/// What may start an item of a `select`.
-const ITEM: &str = "\"...\", field name (* or [a..z0..9_$]), \"*\" or \"count()\"";
-/// What may follow a column of a `select`.
-const AFTER_COLUMN: &str = "letter, digit, \"-\", \"->>\", \"->\", \"::\", \".\", \")\", \",\" or end of input";
-
-/// Where a part could not be read, and what PostgREST says of it.
-#[derive(Debug, PartialEq, Eq)]
-struct Fault {
-    /// The characters before it.
-    at: usize,
-    details: String,
+/// What a filter asks of its column.
+struct Test {
+    negated: bool,
+    operator: Operator,
+    quantifier: Option<Quantifier>,
+    value: Value,
 }
 
-impl Fault {
-    /// The error of a part (`select parameter`, `order`), whose whole text is `text`.
-    fn of(self, what: &str, text: &str) -> ApiError {
-        ApiError::parse(what, text, self.at + 1, self.details)
+impl Test {
+    fn on(self, field: Field) -> Condition {
+        let Self { negated, operator, quantifier, value } = self;
+        Condition { negated, field, operator, quantifier, value }
     }
 }
 
-/// A reader of a piece of the grammar.
-struct Reader<'a> {
-    text: &'a str,
-    at: usize,
-}
+/// An operator by its name.
+type Named = (&'static str, fn() -> Operator);
 
-impl<'a> Reader<'a> {
-    fn new(text: &'a str) -> Self {
-        Self { text, at: 0 }
+/// The operators which take one value.
+const SIMPLE: [Named; 9] = [
+    ("neq", || Operator::Neq),
+    ("cs", || Operator::Cs),
+    ("cd", || Operator::Cd),
+    ("ov", || Operator::Ov),
+    ("sl", || Operator::Sl),
+    ("sr", || Operator::Sr),
+    ("nxr", || Operator::Nxr),
+    ("nxl", || Operator::Nxl),
+    ("adj", || Operator::Adj),
+];
+/// The ones which may stand for any or all of a list (`eq(any)`).
+const OF_MANY: [Named; 9] = [
+    ("eq", || Operator::Eq),
+    ("gte", || Operator::Gte),
+    ("gt", || Operator::Gt),
+    ("lte", || Operator::Lte),
+    ("lt", || Operator::Lt),
+    ("like", || Operator::Like),
+    ("ilike", || Operator::Ilike),
+    ("match", || Operator::Match),
+    ("imatch", || Operator::Imatch),
+];
+/// The full-text searches.
+const SEARCHES: [(&str, TextSearch); 4] = [
+    ("fts", TextSearch::Plain),
+    ("plfts", TextSearch::PlainTo),
+    ("phfts", TextSearch::Phrase),
+    ("wfts", TextSearch::Websearch),
+];
+
+/// The grammar. Each function names the rule of PostgREST it is.
+impl Reader<'_> {
+    /// `pIdentifier` : letters, digits, `_`, `$` and spaces ; the ones around it are left out.
+    fn identifier(&mut self) -> Read<String> {
+        let read = self.run(true, &["letter", "digit"], |found| {
+            found.is_alphabetic() || found.is_ascii_digit() || matches!(found, '_' | '$' | ' ')
+        })?;
+        Ok(read.trim().to_owned())
     }
 
-    fn rest(&self) -> &'a str {
-        &self.text[self.at..]
+    /// `sepByDash` : a `-` may stand between two parts of a name, unless it starts an arrow.
+    fn by_dashes(&mut self, part: fn(&mut Self) -> Read<String>) -> Read<String> {
+        let mut parts = self.some(part, |it| {
+            it.attempt(|it| {
+                it.one('-')?;
+                it.not_before(Some('>'), |found| found == '>')
+            })
+        })?;
+        Ok(if parts.len() == 1 { parts.remove(0) } else { parts.join("-") })
     }
 
-    fn done(&self) -> bool {
-        self.at >= self.text.len()
-    }
-
-    fn peek(&self) -> Option<char> {
-        self.rest().chars().next()
-    }
-
-    fn eat(&mut self, wanted: char) -> bool {
-        if self.peek() == Some(wanted) {
-            self.at += wanted.len_utf8();
-            true
-        } else {
-            false
-        }
-    }
-
-    fn eat_text(&mut self, wanted: &str) -> bool {
-        if self.rest().starts_with(wanted) {
-            self.at += wanted.len();
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Spaces, which may stand around every item.
-    fn spaces(&mut self) {
-        self.at += self.rest().len() - self.rest().trim_start().len();
-    }
-
-    /// What is at the reader is none of `expected`.
-    fn fault(&self, expected: &str) -> Fault {
-        Fault {
-            at: self.text[..self.at].chars().count(),
-            details: format!("unexpected {} expecting {expected}", unexpected(self.text, self.at)),
-        }
-    }
-
-    /// A letter, a digit, `_`, `$` or a space : what a name is made of.
-    const fn is_of_name(character: char) -> bool {
-        matches!(character, '_' | '$' | ' ')
-    }
-
-    /// A name : between double quotes, or letters, digits, `_`, `$`, spaces inside it, and a `-` which no `>` follows.
-    fn name(&mut self) -> Option<String> {
-        if self.peek() == Some('"') {
-            let mut name = String::new();
-            let mut characters = self.rest().char_indices().skip(1);
-            while let Some((at, character)) = characters.next() {
-                match character {
-                    '\\' => {
-                        if let Some((_, next)) = characters.next() {
-                            name.push(next);
-                        }
-                    }
-                    '"' => {
-                        self.at += at + 1;
-                        return Some(name);
-                    }
-                    other => name.push(other),
-                }
-            }
-            return None;
-        }
-        let rest = self.rest();
-        let mut end = 0;
-        let bytes = rest.as_bytes();
-        for (at, character) in rest.char_indices() {
-            let allowed = character.is_alphanumeric()
-                || Self::is_of_name(character)
-                || (character == '-' && bytes.get(at + 1) != Some(&b'>'));
-            if !allowed {
-                break;
-            }
-            end = at + character.len_utf8();
-        }
-        let name = rest[..end].trim();
-        if name.is_empty() {
-            return None;
-        }
-        self.at += end;
-        Some(name.to_owned())
-    }
-
-    /// A column with its path into JSON.
-    fn field(&mut self) -> Result<Field, Fault> {
-        let Some(name) = self.name() else { return Err(self.fault(NAME)) };
-        let mut json_path = Vec::new();
+    /// `pQuotedValue` : `"a name, with anything"`, `\` before a character which is meant as it is.
+    fn quoted(&mut self) -> Read<String> {
+        self.one('"')?;
+        let mut read = String::new();
         loop {
-            let double = if self.eat_text("->>") {
-                true
-            } else if self.eat_text("->") {
-                false
-            } else {
+            read.push_str(self.run(false, &[], |found| !matches!(found, '\\' | '"'))?);
+            if self.maybe(|it| it.one('\\'))?.is_none() {
                 break;
-            };
-            let Some(key) = self.name() else { return Err(self.fault(NAME)) };
-            json_path.push(if double { JsonStep::DoubleArrow(key) } else { JsonStep::Arrow(key) });
+            }
+            read.push(self.any_of(&[], |_| true)?);
         }
+        self.one('"')?;
+        Ok(read)
+    }
+
+    /// `pFieldName`.
+    fn name(&mut self) -> Read<String> {
+        self.named("field name (* or [a..z0..9_$])", |it| it.or(Self::quoted, |it| it.by_dashes(Self::identifier)))
+    }
+
+    /// `pDelimiter`.
+    fn point(&mut self) -> Read<()> {
+        self.named("delimiter (.)", |it| it.one('.'))
+    }
+
+    /// `pField` without the spaces around it : a column with its path into JSON.
+    fn field(&mut self) -> Read<Field> {
+        let name = self.name()?;
+        let json_path = self.each(Self::json_step)?;
         Ok(Field { name, json_path })
     }
 
-    /// A type after `::`, when one follows : words of letters, digits and `_`.
-    fn cast(&mut self) -> Result<Option<String>, Fault> {
-        if !self.eat_text("::") {
-            return Ok(None);
-        }
-        let start = self.at;
-        match self.name() {
-            Some(cast) if cast.chars().all(|found| found.is_ascii_alphanumeric() || matches!(found, '_' | ' ')) => {
-                Ok(Some(cast))
-            }
-            _ => {
-                self.at = start;
-                Err(self.fault("letter or digit"))
-            }
-        }
+    /// `pJsonOperation` : `->key`, `->>key`, `->0`.
+    fn json_step(&mut self) -> Read<JsonStep> {
+        let as_text = self.one_of(&[("->>", true), ("->", false)])?;
+        let key = self.or(|it| it.attempt(Self::json_place), |it| it.attempt(Self::json_name).map(JsonKey::Name))?;
+        Ok(if as_text { JsonStep::DoubleArrow(key) } else { JsonStep::Arrow(key) })
     }
 
-    /// The items of a `select`, up to its end or a `)` : none when what is there starts no item.
-    fn items(&mut self) -> Result<Vec<SelectItem>, Fault> {
-        let mut items = Vec::new();
-        let starts = self.rest().trim_start();
-        let first = starts.chars().next();
-        if !starts.starts_with("...") && !first.is_some_and(|found| found.is_alphanumeric() || "*\"_$-".contains(found))
-        {
-            return Ok(items);
-        }
-        loop {
-            items.push(self.item()?);
-            self.spaces();
-            if !self.eat(',') {
-                return Ok(items);
-            }
-        }
+    /// `pJIdx` : digits up to what may follow a path (a `)` is none of it : there they are a name).
+    fn json_place(&mut self) -> Read<JsonKey> {
+        let minus = self.maybe(|it| it.one('-'))?.is_some();
+        let digits = self.run(true, &["digit"], |found| found.is_ascii_digit())?;
+        let place = format!("{}{digits}", if minus { "-" } else { "" });
+        either!(
+            self,
+            |it| it.stands_before("->"),
+            |it| it.stands_before("::"),
+            |it| it.stands_before("."),
+            |it| it.stands_before(","),
+            |it| it.attempt(Self::end),
+        )?;
+        Ok(JsonKey::Place(place))
     }
 
-    /// One item of a `select`.
-    fn item(&mut self) -> Result<SelectItem, Fault> {
-        self.spaces();
-        if self.eat_text("...") {
-            let Some(name) = self.name() else { return Err(self.fault(NAME)) };
-            return Ok(SelectItem::Embed(Embed { spread: true, ..self.embed(name, None)? }));
-        }
-        if self.eat('*') {
-            return Ok(SelectItem::Star);
-        }
-        let start = self.at;
-        let Some(first) = self.name() else { return Err(self.fault(ITEM)) };
-        // `alias:thing` : a single `:` (a cast is `::`).
-        let alias = if self.peek() == Some(':') && !self.rest().starts_with("::") {
-            self.at += 1;
-            Some(first)
-        } else {
-            self.at = start;
-            None
+    /// `pJsonKeyName`.
+    fn json_name(&mut self) -> Read<String> {
+        self.named("any non reserved character different from: .,>()", |it| {
+            it.or(Self::quoted, |it| {
+                it.by_dashes(|it| {
+                    let read = it.run(true, &[], |found| !matches!(found, '(' | '-' | ':' | '.' | ',' | '>' | ')'))?;
+                    Ok(read.trim().to_owned())
+                })
+            })
+        })
+    }
+
+    /// `try (void $ lookAhead (string …))`.
+    fn stands_before(&mut self, word: &str) -> Read<()> {
+        self.attempt(|it| it.ahead(|it| it.word(word)))
+    }
+
+    /// `pTreePath`, and the path into the JSON of the column.
+    fn tree_path(&mut self) -> Read<(Path, Field)> {
+        let mut path = self.some(Self::name, Self::point)?;
+        let json_path = self.each(Self::json_step)?;
+        let name = path.pop().unwrap_or_default();
+        Ok((path, Field { name, json_path }))
+    }
+
+    /// `pLogicPath` : the way to the embedded table, and the word of the tree (`or`, `not.and`).
+    fn logic_path(&mut self) -> Read<(Path, String)> {
+        let mut path = self.some(Self::name, Self::point)?;
+        let is_negated = path.iter().any(|name| name == "not");
+        let word = path.pop().unwrap_or_default();
+        path.retain(|name| name != "not");
+        Ok((path, if is_negated { format!("not.{word}") } else { word }))
+    }
+
+    /// `pColumns`.
+    fn columns(&mut self) -> Read<Vec<String>> {
+        self.some(Self::name, |it| it.spaced(|it| it.one(',')))
+    }
+
+    /// `optionMaybe (try (pFieldName <* aliasSeparator))` : `alias:` (a cast is `::`).
+    fn alias(&mut self) -> Read<Option<String>> {
+        self.maybe(|it| {
+            it.attempt(|it| {
+                let alias = it.name()?;
+                it.one(':')?;
+                it.not_before(Some(':'), |found| found == ':')?;
+                Ok(alias)
+            })
+        })
+    }
+
+    /// `optionMaybe (string "::" *> pIdentifier)`.
+    fn cast(&mut self) -> Read<Option<String>> {
+        self.maybe(|it| {
+            it.word("::")?;
+            it.identifier()
+        })
+    }
+
+    /// `pFieldForest` : the items of a `select`.
+    fn items(&mut self) -> Read<Vec<SelectItem>> {
+        let items = self.maybe(|it| it.some(Self::item, |it| it.spaced(|it| it.one(','))))?;
+        Ok(items.unwrap_or_default())
+    }
+
+    /// `pFieldTree` : an embedded table, or a column.
+    fn item(&mut self) -> Read<SelectItem> {
+        let embedded = |it: &mut Self, start: fn(&mut Self) -> Read<Embed>| {
+            let embed = it.attempt(start)?;
+            it.one('(')?;
+            let select = it.items()?;
+            it.one(')')?;
+            Ok(SelectItem::Embed(Embed { select, ..embed }))
         };
-        if self.rest().trim_start().starts_with("count()") {
-            self.spaces();
-            self.at += "count()".len();
-            let answer_cast = self.cast()?;
-            self.ends("\"::\", \")\", \",\" or end of input")?;
-            return Ok(SelectItem::Aggregate {
-                function: Aggregate::Count,
-                field: None,
-                cast: None,
-                answer_cast,
-                alias,
-            });
-        }
-        let field = self.field()?;
-        // A name with parentheses is an embedded table, whatever the name : `sum()` is one too.
-        if field.json_path.is_empty() && matches!(self.peek(), Some('(' | '!')) {
-            return Ok(SelectItem::Embed(self.embed(field.name, alias)?));
-        }
-        let cast = self.cast()?;
-        if !self.eat('.') {
-            self.ends(if cast.is_some() {
-                "letter, digit, \".\", \")\", \",\" or end of input"
-            } else {
-                AFTER_COLUMN
+        either!(self, |it| embedded(it, Self::spread), |it| embedded(it, Self::relation), Self::column)
+    }
+
+    /// `pRelationSelect` : `project:projects!hint!inner` before its `(`.
+    fn relation(&mut self) -> Read<Embed> {
+        self.spaced(|it| {
+            let alias = it.alias()?;
+            let name = it.name()?;
+            if name == "count" {
+                return Self::nothing();
+            }
+            let (hint, join) = it.embed_parameters()?;
+            it.stands_before("(")?;
+            Ok(Embed { name, alias, hint, join, spread: false, select: Vec::new() })
+        })
+    }
+
+    /// `pSpreadRelationSelect` : `...projects`.
+    fn spread(&mut self) -> Read<Embed> {
+        self.spaced(|it| {
+            it.word("...")?;
+            let name = it.name()?;
+            let (hint, join) = it.embed_parameters()?;
+            it.stands_before("(")?;
+            Ok(Embed { name, alias: None, hint, join, spread: true, select: Vec::new() })
+        })
+    }
+
+    /// `pEmbedParams` : two at most, a hint and a kind of join in any order. Of two hints the first one counts, of two joins
+    /// too.
+    fn embed_parameters(&mut self) -> Read<(Option<String>, Option<Join>)> {
+        let mut read = (None, None);
+        for _ in 0..2 {
+            let parameter = self.maybe(|it| {
+                it.one('!')?;
+                either!(
+                    it,
+                    |it| it.one_of(&[("left", Join::Left), ("inner", Join::Inner)]).map(|join| (None, Some(join))),
+                    |it| it.attempt(Self::name).map(|hint| (Some(hint), None)),
+                )
             })?;
-            return Ok(SelectItem::Column { field, alias, cast });
-        }
-        let Some(function) = Aggregate::ALL.into_iter().find(|function| self.eat_text(function.name())) else {
-            return Err(self.fault("\"sum\", \"avg\", \"count\", \"max\" or \"min\""));
-        };
-        if !self.eat_text("()") {
-            // What stands after the `(` is what is unexpected, at the place of the parentheses.
-            let fault = self.fault("\"()\"");
-            let inside = self.at + usize::from(self.peek() == Some('('));
-            return Err(Fault {
-                details: format!("unexpected {} expecting \"()\"", unexpected(self.text, inside)),
-                ..fault
-            });
-        }
-        let answer_cast = self.cast()?;
-        self.ends("\"::\", \")\", \",\" or end of input")?;
-        Ok(SelectItem::Aggregate { function, field: Some(field), cast, answer_cast, alias })
-    }
-
-    /// An item ends here : `,`, `)` or the end.
-    fn ends(&self, expected: &str) -> Result<(), Fault> {
-        match self.peek() {
-            None | Some(',' | ')') => Ok(()),
-            Some(found) => Err(self.fault_of(found, expected)),
-        }
-    }
-
-    /// A character stands where a piece has to end : PostgREST names it between single quotes there.
-    fn fault_of(&self, found: char, expected: &str) -> Fault {
-        Fault { details: format!("unexpected '{found}' expecting {expected}"), ..self.fault(expected) }
-    }
-
-    /// `!hint!inner(items)`, after the name of an embedded table.
-    fn embed(&mut self, name: String, alias: Option<String>) -> Result<Embed, Fault> {
-        let mut hint = None;
-        let mut join = None;
-        while self.eat('!') {
-            let Some(word) = self.name() else { return Err(self.fault(NAME)) };
-            match word.as_str() {
-                "inner" => join = Some(Join::Inner),
-                "left" => join = Some(Join::Left),
-                _ => hint = Some(word),
+            if let Some((hint, join)) = parameter {
+                read = (read.0.or(hint), read.1.or(join));
             }
         }
-        if !self.eat('(') {
-            return Err(self.fault("letter, digit, \"-\", \"!\" or \"(\""));
-        }
-        let select = self.items()?;
-        self.spaces();
-        if !self.eat(')') {
-            return Err(self.fault(AFTER_COLUMN));
-        }
-        Ok(Embed { name, alias, hint, join, spread: false, select })
+        Ok(read)
     }
 
-    /// One term of an order : `col.desc.nullslast`, `projects(name).desc`.
-    fn order_term(&mut self) -> Result<OrderTerm, Fault> {
-        const DIRECTIONS: [(&str, bool); 2] = [(".asc", false), (".desc", true)];
-        const NULLS: [(&str, Nulls); 2] = [(".nullsfirst", Nulls::First), (".nullslast", Nulls::Last)];
-        self.spaces();
-        let first = self.field()?;
-        let (relation, field) = if first.json_path.is_empty() && self.eat('(') {
-            let field = self.field()?;
-            if !self.eat(')') {
-                return Err(self.fault("letter, digit, \"-\", \"->>\", \"->\" or \")\""));
-            }
-            (Some(first.name), field)
-        } else {
-            (None, first)
+    /// `pFieldSelect` : `*`, `count()`, or a column with its cast and its aggregate.
+    fn column(&mut self) -> Read<SelectItem> {
+        self.spaced(|it| {
+            either!(
+                it,
+                |it| it.attempt(|it| {
+                    it.word("*")?;
+                    it.item_end()?;
+                    Ok(SelectItem::Star)
+                }),
+                |it| it.attempt(|it| {
+                    let alias = it.alias()?;
+                    it.word("count()")?;
+                    let answer_cast = it.cast()?;
+                    it.item_end()?;
+                    Ok(SelectItem::Aggregate {
+                        function: Aggregate::Count,
+                        field: None,
+                        cast: None,
+                        answer_cast,
+                        alias,
+                    })
+                }),
+                |it| {
+                    let alias = it.alias()?;
+                    let field = it.spaced(Self::field)?;
+                    let cast = it.cast()?;
+                    let function = it.maybe(|it| {
+                        it.attempt(|it| {
+                            it.one('.')?;
+                            let function = it.aggregate()?;
+                            it.word("()")?;
+                            Ok(function)
+                        })
+                    })?;
+                    let answer_cast = it.cast()?;
+                    it.item_end()?;
+                    Ok(match function {
+                        Some(function) => {
+                            SelectItem::Aggregate { function, field: Some(field), cast, answer_cast, alias }
+                        }
+                        // (A second cast of a column is read and says nothing.)
+                        None => SelectItem::Column { field, alias, cast },
+                    })
+                },
+            )
+        })
+    }
+
+    /// `pAggregation`. (Only the last two are tried as a whole : both start with an `m`.)
+    fn aggregate(&mut self) -> Read<Aggregate> {
+        either!(
+            self,
+            |it| it.word("sum").map(|()| Aggregate::Sum),
+            |it| it.word("avg").map(|()| Aggregate::Avg),
+            |it| it.word("count").map(|()| Aggregate::Count),
+            |it| it.one_of(&[("max", Aggregate::Max), ("min", Aggregate::Min)]),
+        )
+    }
+
+    /// `pEnd` of `pFieldSelect` : an item ends before a `)`, a `,` or the end.
+    fn item_end(&mut self) -> Read<()> {
+        either!(self, |it| it.stands_before(")"), |it| it.stands_before(","), |it| it.attempt(Self::end))
+    }
+
+    /// `pOrder`.
+    fn order(&mut self) -> Read<Vec<OrderTerm>> {
+        self.some(
+            |it| it.spaced(|it| it.or(|it| it.attempt(|it| it.order_term(true)), |it| it.order_term(false))),
+            |it| it.one(','),
+        )
+    }
+
+    /// `pOrderTerm`, or `pOrderRelationTerm` (`projects(name).desc`).
+    fn order_term(&mut self, of_relation: bool) -> Read<OrderTerm> {
+        let relation = if of_relation { Some(self.name()?) } else { None };
+        if of_relation {
+            self.one('(')?;
+        }
+        let field = self.spaced(Self::field)?;
+        if of_relation {
+            self.one(')')?;
+        }
+        let pointed = |it: &mut Self, word: &str| {
+            it.attempt(|it| {
+                it.point()?;
+                it.word(word)
+            })
         };
-        let descending = DIRECTIONS.into_iter().find(|(word, _)| self.eat_text(word)).map(|(_, descending)| descending);
-        let nulls = NULLS.into_iter().find(|(word, _)| self.eat_text(word)).map(|(_, nulls)| nulls);
-        self.spaces();
-        if self.done() || self.peek() == Some(',') {
-            return Ok(OrderTerm { relation, field, descending, nulls });
-        }
-        if nulls.is_none() && self.eat('.') {
-            return Err(self.fault(if descending.is_some() {
-                "\"nullsfirst\" or \"nullslast\""
-            } else {
-                "\"asc\", \"desc\", \"nullsfirst\" or \"nullslast\""
-            }));
-        }
-        Err(self.fault_of(self.peek().unwrap_or(' '), "\",\" or end of input"))
+        let descending =
+            self.maybe(|it| it.or(|it| pointed(it, "asc").map(|()| false), |it| pointed(it, "desc").map(|()| true)))?;
+        let end = |it: &mut Self| it.or(|it| it.stands_before(","), |it| it.attempt(Self::end));
+        let nulls = self.or(
+            |it| {
+                let nulls = it.maybe(|it| {
+                    it.or(
+                        |it| pointed(it, "nullsfirst").map(|()| Nulls::First),
+                        |it| pointed(it, "nullslast").map(|()| Nulls::Last),
+                    )
+                })?;
+                end(it)?;
+                Ok(nulls)
+            },
+            |it| end(it).map(|()| None),
+        )?;
+        Ok(OrderTerm { relation, field, descending, nulls })
+    }
+
+    /// `pOpExpr` : `[not.]operator[(modifier)].value`. `value` reads one value.
+    fn test(&mut self, value: fn(&mut Self) -> Read<String>) -> Read<Test> {
+        let negated = self.or(
+            |it| {
+                it.attempt(|it| {
+                    it.word("not")?;
+                    it.point()?;
+                    Ok(true)
+                })
+            },
+            |_| Ok(false),
+        )?;
+        let one = |operator, quantifier, value| Test { negated, operator, quantifier, value: Value::One(value) };
+        let start = |it: &mut Self, word: &str| {
+            it.attempt(|it| {
+                it.word(word)?;
+                it.point()
+            })
+        };
+        self.named("operator (eq, gt, ...)", |it| {
+            either!(
+                it,
+                |it| {
+                    start(it, "in")?;
+                    let value = Value::List(it.list()?);
+                    Ok(Test { negated, operator: Operator::In, quantifier: None, value })
+                },
+                |it| {
+                    start(it, "is")?;
+                    Ok(one(Operator::Is, None, it.state()?.to_owned()))
+                },
+                |it| {
+                    start(it, "isdistinct")?;
+                    Ok(one(Operator::IsDistinct, None, value(it)?))
+                },
+                |it| it.attempt(|it| {
+                    let search = it.one_of(&SEARCHES)?;
+                    let configuration = it.maybe(|it| {
+                        it.attempt(|it| {
+                            it.one('(')?;
+                            let configuration = it.identifier()?;
+                            it.one(')')?;
+                            Ok(configuration)
+                        })
+                    })?;
+                    it.point()?;
+                    Ok(one(Operator::Fts(search, configuration), None, value(it)?))
+                }),
+                |it| it.attempt(|it| {
+                    let operator = it.named("unknown single value operator", |it| it.one_of(&SIMPLE))?;
+                    it.point()?;
+                    Ok(one(operator(), None, value(it)?))
+                }),
+                |it| it.attempt(|it| {
+                    let operator = it.named("unknown single value operator", |it| it.one_of(&OF_MANY))?;
+                    let quantifier = it.maybe(|it| {
+                        it.attempt(|it| {
+                            it.one('(')?;
+                            let quantifier = it.or(
+                                |it| it.attempt(|it| it.word("any").map(|()| Quantifier::Any)),
+                                |it| it.word("all").map(|()| Quantifier::All),
+                            )?;
+                            it.one(')')?;
+                            Ok(quantifier)
+                        })
+                    })?;
+                    it.point()?;
+                    Ok(one(operator(), quantifier, value(it)?))
+                }),
+            )
+        })
+    }
+
+    /// `pIsVal`, in any case of its letters.
+    fn state(&mut self) -> Read<&'static str> {
+        let word = |it: &mut Self, word: &'static str| {
+            it.attempt(|it| {
+                for letter in word.chars() {
+                    it.or(|it| it.one(letter), |it| it.one(letter.to_ascii_uppercase()))?;
+                }
+                Ok(word)
+            })
+        };
+        self.named("isVal: (null, not_null, true, false, unknown)", |it| {
+            either!(
+                it,
+                |it| word(it, "null"),
+                |it| word(it, "not_null"),
+                |it| word(it, "true"),
+                |it| word(it, "false"),
+                |it| word(it, "unknown"),
+            )
+        })
+    }
+
+    /// `pSingleVal` : all of the rest.
+    fn whole_value(&mut self) -> Read<String> {
+        self.run(false, &[], |_| true).map(str::to_owned)
+    }
+
+    /// `pListVal` : `(a,"b,c",d)`.
+    fn list(&mut self) -> Read<Vec<String>> {
+        self.spaced(|it| it.one('('))?;
+        let items = self.or(
+            |it| it.ahead(|it| it.one(')')).map(|()| Vec::new()),
+            |it| it.some(|it| it.or(Self::quoted_item, Self::plain_item), |it| it.one(',')),
+        )?;
+        self.spaced(|it| it.one(')'))?;
+        Ok(items)
+    }
+
+    /// `try (pQuotedValue <* notFollowedBy (noneOf ",)"))` : a value between quotes, up to the `,` or the `)` after it.
+    fn quoted_item(&mut self) -> Read<String> {
+        self.attempt(|it| {
+            let value = it.quoted()?;
+            it.not_before(None, |found| !matches!(found, ',' | ')'))?;
+            Ok(value)
+        })
+    }
+
+    /// `many (noneOf ",)")`.
+    fn plain_item(&mut self) -> Read<String> {
+        self.run(false, &[], |found| !matches!(found, ',' | ')')).map(str::to_owned)
+    }
+
+    /// `pLogicSingleVal` : the braces of a list hold its commas.
+    fn logic_value(&mut self) -> Read<String> {
+        either!(
+            self,
+            Self::quoted_item,
+            |it| it.attempt(|it| {
+                it.word("{")?;
+                let inside = it.run(false, &[], |found| !matches!(found, '{' | '}'))?;
+                it.word("}")?;
+                Ok(format!("{{{inside}}}"))
+            }),
+            Self::plain_item,
+        )
+    }
+
+    /// `pLogicTree` : a condition, or `[not.]and(…)`, `[not.]or(…)`.
+    fn logic_tree(&mut self) -> Read<Logic> {
+        self.or(
+            |it| {
+                it.attempt(|it| {
+                    let field = it.spaced(Self::field)?;
+                    it.point()?;
+                    Ok(Logic::Condition(it.test(Self::logic_value)?.on(field)))
+                })
+            },
+            |it| {
+                let negated = it.named("negation operator (not)", |it| {
+                    it.or(
+                        |it| {
+                            it.attempt(|it| {
+                                it.word("not")?;
+                                it.point()?;
+                                Ok(true)
+                            })
+                        },
+                        |_| Ok(false),
+                    )
+                })?;
+                let or = it.named("logic operator (and, or)", |it| {
+                    it.or(|it| it.attempt(|it| it.word("and").map(|()| false)), |it| it.word("or").map(|()| true))
+                })?;
+                it.spaced(|it| it.one('('))?;
+                let items = it.some(Self::logic_tree, |it| it.spaced(|it| it.one(',')))?;
+                it.spaced(|it| it.one(')'))?;
+                Ok(Logic::Tree { or, negated, items })
+            },
+        )
     }
 }
 
@@ -882,6 +843,27 @@ mod tests {
         SelectItem::Column { field: Field::named(name), alias: None, cast: None }
     }
 
+    fn arrow(name: &str) -> JsonStep {
+        JsonStep::Arrow(JsonKey::Name(name.to_owned()))
+    }
+
+    fn as_text(name: &str) -> JsonStep {
+        JsonStep::DoubleArrow(JsonKey::Name(name.to_owned()))
+    }
+
+    fn order(text: &str) -> Result<Vec<OrderTerm>, ApiError> {
+        query(&format!("order={text}")).map(|mut query| query.orders.remove(0).1)
+    }
+
+    /// The conditions on the table of the request itself.
+    fn own(query: &Query) -> Vec<&Condition> {
+        query.own_filters().collect()
+    }
+
+    fn path(name: &str) -> Path {
+        name.split('.').filter(|step| !step.is_empty()).map(str::to_owned).collect()
+    }
+
     #[test]
     fn query_strings_are_decoded_as_postgrest_decodes_them() {
         assert_eq!(decode("a+b%20c%2Cd"), "a b c,d");
@@ -918,7 +900,7 @@ mod tests {
         assert_eq!(
             read[3],
             SelectItem::Column {
-                field: Field { name: "metadata".to_owned(), json_path: vec![JsonStep::Arrow("points".to_owned())] },
+                field: Field { name: "metadata".to_owned(), json_path: vec![arrow("points")] },
                 alias: Some("points".to_owned()),
                 cast: None
             }
@@ -926,10 +908,7 @@ mod tests {
         assert_eq!(
             read[4],
             SelectItem::Column {
-                field: Field {
-                    name: "metadata".to_owned(),
-                    json_path: vec![JsonStep::DoubleArrow("label".to_owned())]
-                },
+                field: Field { name: "metadata".to_owned(), json_path: vec![as_text("label")] },
                 alias: Some("label".to_owned()),
                 cast: None
             }
@@ -1031,10 +1010,7 @@ mod tests {
             select("total:meta->>score::int.sum()::text").expect("read"),
             [SelectItem::Aggregate {
                 function: Aggregate::Sum,
-                field: Some(Field {
-                    name: "meta".to_owned(),
-                    json_path: vec![JsonStep::DoubleArrow("score".to_owned())]
-                }),
+                field: Some(Field { name: "meta".to_owned(), json_path: vec![as_text("score")] }),
                 cast: Some("int".to_owned()),
                 answer_cast: Some("text".to_owned()),
                 alias: Some("total".to_owned()),
@@ -1091,6 +1067,7 @@ mod tests {
         // A cast is words : nothing else of it reaches the statement.
         assert!(select("id::text[]").is_err());
         assert!(select("id::\"text); drop table x; --\"").is_err());
+        assert!(select("id::text;drop").is_err());
         // What follows the last item is left out, as is a select which starts with none.
         assert_eq!(select("id)").expect("read"), [column("id")]);
         assert_eq!(select("*.count()").expect("read"), [SelectItem::Star]);
@@ -1100,52 +1077,38 @@ mod tests {
     #[test]
     fn filters_of_the_suite_are_read() {
         let read = query("select=id,title&priority=gte.2&priority=lt.5&status=neq.done&order=id.asc").expect("read");
-        let root = read.level(&[]).expect("the root");
-        assert_eq!(root.filters.len(), 3);
-        let Logic::Condition(first) = &root.filters[0] else { panic!("a condition") };
-        assert_eq!(first.operator, Operator::Gte);
-        assert_eq!(first.value, Value::One("2".to_owned()));
-        assert_eq!(
-            root.order,
-            [OrderTerm { relation: None, field: Field::named("id"), descending: Some(false), nulls: None }]
-        );
+        assert_eq!(own(&read).len(), 3);
+        assert_eq!(own(&read)[0].operator, Operator::Gte);
+        assert_eq!(own(&read)[0].value, Value::One("2".to_owned()));
+        let by_id = OrderTerm { relation: None, field: Field::named("id"), descending: Some(false), nulls: None };
+        assert_eq!(read.orders, [(Path::new(), vec![by_id])]);
 
         let read = query("title=like(any).%7B%25pad%25,%25mirror%25%7D").expect("read");
-        let Logic::Condition(like) = &read.level(&[]).expect("root").filters[0] else { panic!("a condition") };
-        assert_eq!(like.quantifier, Some(Quantifier::Any));
-        assert_eq!(like.value, Value::One("{%pad%,%mirror%}".to_owned()));
+        assert_eq!(own(&read)[0].quantifier, Some(Quantifier::Any));
+        assert_eq!(own(&read)[0].value, Value::One("{%pad%,%mirror%}".to_owned()));
 
         let read = query("status=in.(todo,doing)&assignee_id=is.null&tags=not.cs.%7Burgent%7D").expect("read");
-        let filters = &read.level(&[]).expect("root").filters;
-        let Logic::Condition(listed) = &filters[0] else { panic!("a condition") };
+        let [listed, null, not] = own(&read)[..] else { panic!("three conditions") };
         assert_eq!(listed.value, Value::List(vec!["todo".to_owned(), "doing".to_owned()]));
-        let Logic::Condition(null) = &filters[1] else { panic!("a condition") };
         assert_eq!((null.operator.clone(), null.value.clone()), (Operator::Is, Value::One("null".to_owned())));
-        let Logic::Condition(not) = &filters[2] else { panic!("a condition") };
         assert!(not.negated);
         assert_eq!(not.operator, Operator::Cs);
 
         let read = query("search=wfts(english).launch%20pad&metadata->>label=eq.hot").expect("read");
-        let filters = &read.level(&[]).expect("root").filters;
-        let Logic::Condition(search) = &filters[0] else { panic!("a condition") };
+        let [search, json] = own(&read)[..] else { panic!("two conditions") };
         assert_eq!(search.operator, Operator::Fts(TextSearch::Websearch, Some("english".to_owned())));
         assert_eq!(search.value, Value::One("launch pad".to_owned()));
-        let Logic::Condition(json) = &filters[1] else { panic!("a condition") };
-        assert_eq!(json.field.json_path, [JsonStep::DoubleArrow("label".to_owned())]);
+        assert_eq!(json.field.json_path, [as_text("label")]);
 
         let read = query("projects.name=eq.Telescope&tasks.order=title.desc&tasks.limit=1").expect("read");
-        assert_eq!(read.level(&["projects".to_owned()]).expect("projects").filters.len(), 1);
-        let tasks = read.level(&["tasks".to_owned()]).expect("tasks");
-        assert_eq!(tasks.limit, Some(1));
-        assert_eq!(tasks.order[0].descending, Some(true));
+        assert_eq!((read.filters.len(), &read.filters[0].0), (1, &path("projects")));
+        assert_eq!((&read.orders[0].0, read.orders[0].1[0].descending), (&path("tasks"), Some(true)));
+        assert_eq!(read.ranges, [("tasks.limit".to_owned(), Range { offset: 0, limit: Some(1) })]);
     }
 
     #[test]
     fn a_filter_is_of_the_column_its_name_starts_with() {
-        let filters = |text: &str| {
-            let query = query(text).expect(text);
-            query.level(&[]).map(|level| level.filters.clone()).unwrap_or_default()
-        };
+        let filters = |text: &str| query(text).expect(text).filters;
         assert_eq!(filters("seen[0]=gte.1&seen[1]=lte.2"), filters("seen=gte.1&seen=lte.2"));
         assert_eq!(filters("seen%5B%5D=eq.1"), filters("seen=eq.1"));
         let error = query("[0]=eq.1").expect_err("no name");
@@ -1157,22 +1120,24 @@ mod tests {
     #[test]
     fn logic_trees_nest() {
         let read = query("or=(and(status.eq.todo,priority.gte.3),title.ilike.*mirror*)").expect("read");
-        let Logic::Tree { or, negated, items } = &read.level(&[]).expect("root").filters[0] else { panic!("a tree") };
-        assert!(*or && !*negated);
-        assert_eq!(items.len(), 2);
-        let Logic::Tree { or: inner_or, items: inner, .. } = &items[0] else { panic!("a tree") };
-        assert!(!*inner_or);
+        let (_, Logic::Tree { or: true, negated: false, items }) = &read.logic[0] else { panic!("a tree : {read:?}") };
+        let [Logic::Tree { or: false, items: inner, .. }, Logic::Condition(like)] = &items[..] else {
+            panic!("a tree and a condition : {items:?}")
+        };
         assert_eq!(inner.len(), 2);
-        let Logic::Condition(like) = &items[1] else { panic!("a condition") };
         assert_eq!(like.value, Value::One("*mirror*".to_owned()));
 
-        let read = query("not.or=(a.eq.%22x,y%22,b.in.(1,2))").expect("read");
-        let Logic::Tree { negated, items, .. } = &read.level(&[]).expect("root").filters[0] else { panic!("a tree") };
-        assert!(*negated);
-        let Logic::Condition(quoted) = &items[0] else { panic!("a condition") };
+        let read = query("not.or=(a.eq.%22x,y%22,b.in.(1,2),c.eq(any).{1,2})").expect("read");
+        let (_, Logic::Tree { negated: true, items, .. }) = &read.logic[0] else { panic!("a tree : {read:?}") };
+        let [Logic::Condition(quoted), Logic::Condition(listed), Logic::Condition(braces)] = &items[..] else {
+            panic!("three conditions : {items:?}")
+        };
         assert_eq!(quoted.value, Value::One("x,y".to_owned()));
-        let Logic::Condition(listed) = &items[1] else { panic!("a condition") };
         assert_eq!(listed.value, Value::List(vec!["1".to_owned(), "2".to_owned()]));
+        assert_eq!(braces.value, Value::One("{1,2}".to_owned()), "its commas are its own");
+        let read = query("a.not.b.and=(id.eq.1)").expect("read");
+        let (of, Logic::Tree { negated, .. }) = &read.logic[0] else { panic!("a tree : {read:?}") };
+        assert_eq!((of, *negated), (&path("a.b"), true));
     }
 
     #[test]
@@ -1185,43 +1150,72 @@ mod tests {
     }
 
     #[test]
-    fn the_arguments_of_a_function_are_its_own_names() {
-        let asked = pairs("a=40&b=2&select=title&title=eq.x&order=title");
-        assert_eq!(plain_parameters(&asked), ["a", "b", "title"]);
-        let read = query_for_function(&asked, &["a", "b"]).expect("read");
-        assert_eq!(read.arguments, [("a".to_owned(), "40".to_owned()), ("b".to_owned(), "2".to_owned())]);
-        assert_eq!(read.select, [column("title")]);
-        assert_eq!(read.level(&[]).expect("root").filters.len(), 1);
+    fn a_value_which_is_no_filter_is_an_argument_of_a_call_by_get() {
+        let called = |text: &str| query_for(text, Reading { call: true, ..Reading::default() });
+        let read = called("a=40&b=2&select=title&title=eq.x&order=title&c.d=5").expect("read");
+        let given: Vec<(&str, &str)> =
+            read.arguments.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        assert_eq!(given, [("a", "40"), ("b", "2"), ("d", "5")]);
+        assert_eq!((read.select, read.filters.len(), read.orders.len()), (vec![column("title")], 1, 1));
         // For a table, a parameter without an operator is a filter which can not be read.
         assert_eq!(query("status=todo").map_err(|error| error.code), Err("PGRST100".to_owned()));
+        for value in ["1", "{ __typename }", "eq", "nope.1", "EQ.1", "nothing", "fts(english)", "x.y", "", "eq1", "is"]
+        {
+            let read = called(&format!("a={value}")).expect(value);
+            assert_eq!((read.arguments.len(), read.filters.len()), (1, 0), "{value}");
+        }
+        for value in ["eq.1", "not.eq.1", "in.(1,2)", "is.null", "fts(english).cat", "eq(any).{1,2}", "adj.[1,2)"] {
+            let read = called(&format!("a={value}")).expect(value);
+            assert_eq!((read.arguments.len(), read.filters.len()), (0, 1), "{value}");
+        }
+        // What starts as a filter and goes on as none is refused.
+        for value in ["not.x", "in.1", "is.x"] {
+            assert_eq!(
+                called(&format!("a={value}")).map_err(|error| error.code),
+                Err("PGRST100".to_owned()),
+                "{value}"
+            );
+        }
     }
 
+    /// Recorded on PostgREST 16.8 (29 Dec 2026).
     #[test]
-    fn a_value_which_is_no_filter_is_an_argument_of_a_call_by_get() {
-        // `/graphql/v1` asked by GET : PostgREST looks for a function `graphql(query)`, it reads no filter.
-        let asked = pairs("query=%7B%20__typename%20%7D");
-        assert_eq!(arguments_by_get(&asked, &[]), ["query"]);
-        let read = query_for_function(&asked, &arguments_by_get(&asked, &[])).expect("read");
-        assert_eq!(read.arguments, [("query".to_owned(), "{ __typename }".to_owned())]);
+    fn ranges_are_read_as_postgrest_reads_them() {
+        let read = |text: &str, reading: Reading<'_>| {
+            query_for(text, reading).map(|query| (query.range.offset, query.range.limit)).map_err(|error| error.code)
+        };
+        let plain = |text: &str| read(text, Reading::default());
+        let header = |range: &str, text: &str| read(text, Reading { range: Some(range), ..Reading::default() });
+        let refused = Err("PGRST103".to_owned());
+        assert_eq!(plain(""), Ok((0, None)));
+        assert_eq!(plain("limit=2&offset=1"), Ok((1, Some(2))));
+        assert_eq!(plain("limit=1&limit=2"), Ok((0, Some(2))));
+        assert_eq!(plain("limit=x"), Ok((0, None)));
+        assert_eq!(plain("limit=0"), Ok((0, Some(0))));
+        assert_eq!(plain("offset=-1"), Ok((0, None)));
+        assert_eq!(plain("limit=-1"), refused);
+        assert_eq!(header("0-1", ""), Ok((0, Some(2))));
+        assert_eq!(header("1-", "limit=1"), refused);
+        assert_eq!(header("0-", "limit=1"), Ok((0, Some(1))));
+        assert_eq!(header("2-1", ""), refused);
+        for other in ["items=0-1", "bytes=0-0", "-2", "x", "0-1,3-4", ""] {
+            assert_eq!(header(other, ""), Ok((0, None)), "{other}");
+        }
+        assert_eq!(read("limit=1", Reading { put: true, ..Reading::default() }), Err("PGRST114".to_owned()));
+        assert_eq!(read("", Reading { put: true, ..Reading::default() }), Ok((0, None)));
+    }
 
-        let asked = pairs(
-            "a=40&extra=1&title=eq.x&state=not.is.null&id=in.(1,2)&body=fts(english).cat&word=eq&flag=EQ.1&select=title&\
-             order=title&limit=2&projects.name=eq.y&a=41",
-        );
-        // `a` is a name the function takes ; `extra`, `word` and `flag` hold no filter.
-        assert_eq!(arguments_by_get(&asked, &["a", "b"]), ["a", "extra", "word", "flag"]);
-        // A name the function takes stays an argument, whatever its value.
-        assert_eq!(arguments_by_get(&pairs("a=eq.1&b=lt.2"), &["a"]), ["a"]);
-        assert!(
-            ["eq.1", "not.eq.1", "not.x", "in.(1,2)", "is.null", "fts(english).cat", "eq(any).{1,2}", "adj.[1,2)"]
-                .iter()
-                .all(|value| is_filter(value))
-        );
-        assert!(
-            !["1", "{ __typename }", "eq", "nope.1", "EQ.1", "nothing", "fts(english)", "x.y", ""]
-                .iter()
-                .any(|value| is_filter(value))
-        );
+    /// The first one of `select`, `columns` and `on_conflict` counts, of the orders of one table too ; one without a value says
+    /// nothing, and `;` parts the parameters as `&` does.
+    #[test]
+    fn a_parameter_which_is_there_twice() {
+        assert_eq!(query("select=id&select=name").expect("read").select, [column("id")]);
+        assert_eq!(query("select&select=name").expect("read").select, [SelectItem::Star]);
+        assert_eq!(query("id&flag").expect("read"), query("").expect("read"));
+        assert_eq!(query("select=id;order=id").expect("read"), query("select=id&order=id").expect("read"));
+        assert_eq!(query("columns=b,a,b").expect("read").columns, Some(vec!["a".to_owned(), "b".to_owned()]));
+        assert_eq!(query("on_conflict=b,a").expect("read").on_conflict, Some(vec!["b".to_owned(), "a".to_owned()]));
+        assert!(query("columns=").is_err());
     }
 
     #[test]
@@ -1235,7 +1229,7 @@ mod tests {
         assert_eq!(terms[0].relation.as_deref(), Some("projects"));
         assert_eq!((terms[0].descending, terms[0].nulls), (Some(true), Some(Nulls::Last)));
         assert_eq!(terms[1].relation.as_deref(), Some("project"));
-        assert_eq!(terms[1].field.json_path, [JsonStep::DoubleArrow("tier".to_owned())]);
+        assert_eq!(terms[1].field.json_path, [as_text("tier")]);
         assert_eq!((terms[2].relation.clone(), terms[2].field.name.as_str()), (None, "id"));
     }
 
@@ -1259,19 +1253,19 @@ mod tests {
             assert_eq!(error.message, format!("\"failed to parse order ({text})\" (line 1, column {at})"));
             assert_eq!(*error.details, serde_json::json!(details), "{text}");
         }
-        // A range which is no number is no range.
-        let read = query("limit=x&offset=2").expect("read");
-        let root = read.level(&[]).expect("the root");
-        assert_eq!((root.limit, root.offset), (None, Some(2)));
     }
 
     #[test]
     fn a_path_into_json_is_named_by_its_last_key() {
-        let named = |text: &str| field(text).expect("read").json_name().map(str::to_owned);
+        let named = |text: &str| {
+            let SelectItem::Column { field, .. } = select(text).expect("read").remove(0) else { panic!("a column") };
+            field.json_name().map(str::to_owned)
+        };
         assert_eq!(named("meta->points").as_deref(), Some("points"));
         assert_eq!(named("meta->>label").as_deref(), Some("label"));
         assert_eq!(named("meta->tags->0").as_deref(), Some("tags"));
         assert_eq!(named("meta->0").as_deref(), Some("meta"));
+        assert_eq!(named("meta->\"0\"").as_deref(), Some("0"), "a name between quotes is no place");
         assert_eq!(named("meta"), None);
     }
 
@@ -1370,7 +1364,7 @@ mod tests {
     #[test]
     fn columns_and_conflicts_lose_their_quotes() {
         let read = query("columns=%22name%22,%22color%22&on_conflict=name").expect("read");
-        assert_eq!(read.columns, Some(vec!["name".to_owned(), "color".to_owned()]));
+        assert_eq!(read.columns, Some(vec!["color".to_owned(), "name".to_owned()]), "in the order of their names");
         assert_eq!(read.on_conflict, Some(vec!["name".to_owned()]));
     }
 }

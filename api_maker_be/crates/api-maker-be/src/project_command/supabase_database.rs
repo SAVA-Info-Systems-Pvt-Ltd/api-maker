@@ -5,7 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use am_core::supabase::{cli, storage};
+use am_core::supabase::machine::Fresh;
+use am_core::supabase::{cli, migrations, storage};
 
 use super::{
     Failure, Options, absolute, checked_name, context_of, ensure_database_container_said, out,
@@ -27,15 +28,61 @@ fn docker(args: &[&str]) -> Result<String, String> {
     Err(format!("docker {} : {}", args.join(" "), String::from_utf8_lossy(&done.stderr).trim()))
 }
 
-/// `supabase db reset [--no-seed]` : the database made again from the migrations and the seed. What it held is gone, the
-/// files of Storage and the cached answers with it. Only a database this folder runs in Docker, whose volume nothing else
-/// uses : any other one stays as it is.
+/// `supabase db reset [--no-seed] [--version=<version> | --last=<n>] [--sql-paths=<file> …]` : the database made again from the
+/// migrations and the seed. What it held is gone, the files of Storage and the cached answers with it. Only a database this folder runs
+/// in Docker, whose volume nothing else uses : any other one stays as it is.
 pub(super) fn reset(options: &Options) -> Result<(), Failure> {
-    if let Some(other) = ["linked", "db-url", "version", "last"].iter().find(|name| options.get(name).is_some()) {
+    if let Some(other) = ["linked", "db-url"].iter().find(|name| options.get(name).is_some()) {
         return Err(Failure::Usage(format!(
-            "`db reset --{other}` is not done by API Maker : it makes the database of this folder again, with every migration."
+            "`db reset --{other}` is not done by API Maker : it makes the database of this folder again, and no other one."
         )));
     }
+    let files = migrations::files(&absolute(&options.folder())?);
+    let last = match (options.get("version"), options.get("last")) {
+        (Some(_), Some(_)) => return Err(Failure::Usage("--version and --last : one of the two".to_owned())),
+        (Some(version), None) => {
+            if files.iter().all(|file| file.version != version) {
+                return Err(Failure::Usage(format!("supabase/migrations/{version}_*.sql : no such file")));
+            }
+            Some(version.to_owned())
+        }
+        (None, Some(count)) => {
+            let count: usize = count.parse().map_err(|_| format!("--last is a number, not {count}"))?;
+            // (Before the first one of all : none of them.)
+            let last = files.len().checked_sub(count + 1).map_or("-", |at| files[at].version.as_str());
+            (count > 0).then(|| last.to_owned())
+        }
+        (None, None) => None,
+    };
+    make_again(options, &Fresh { last, without_seed: options.flag("no-seed"), seeds: options.all("sql-paths") })
+}
+
+/// `supabase migration down [--last=1]` : the database made again, up to the migration before the last ones it ran.
+pub(super) fn down(options: &Options) -> Result<(), Failure> {
+    let count = options.get("last").unwrap_or("1");
+    let count: usize = count.parse().map_err(|_| format!("--last is a number, not {count}"))?;
+    if count == 0 {
+        return Err(Failure::Usage("--last must be greater than 0".to_owned()));
+    }
+    if options.get("db-url").is_some() {
+        return Err(Failure::Usage(
+            "`migration down` makes the database of this folder again, and no other one (--db-url names one)."
+                .to_owned(),
+        ));
+    }
+    let applied = runtime()?.block_on(migrations::applied(&context_of(&options.folder())?))?;
+    let Some(last) = applied.len().checked_sub(count + 1).map(|at| applied[at].clone()) else {
+        return Err(Failure::Usage(format!(
+            "--last must be smaller than total applied migrations: {}\n`supabase db reset` makes the database again with all of them.",
+            applied.len()
+        )));
+    };
+    out(&format!("Resetting database to version: {last}\n"));
+    make_again(options, &Fresh { last: Some(last), ..Fresh::default() })
+}
+
+/// Makes the database of the project again, with what `fresh` says.
+fn make_again(options: &Options, fresh: &Fresh) -> Result<(), Failure> {
     let folder = absolute(&options.folder())?;
     let project = context_of(&folder)?.project;
     let Some(settings) = project.db_docker.as_ref().filter(|_| project.db_url.is_none()) else {
@@ -76,7 +123,7 @@ pub(super) fn reset(options: &Options) -> Result<(), Failure> {
     if !ensure_database_container_said(&folder, &project, settings, &mut say)? {
         return Err(Failure::Usage(format!("{container} did not start with an empty database")));
     }
-    prepare_fresh_database_said(&folder, !options.flag("no-seed"), &mut say)?;
+    prepare_fresh_database_said(&folder, fresh, &mut say)?;
     if ran {
         say_running(&start(options)?, options);
     }
@@ -139,6 +186,9 @@ pub(super) fn test(options: &Options, named: &[&str]) -> Result<(), Failure> {
     run.extend([PG_PROVE, "pg_prove", "--ext", ".pg", "--ext", ".sql", "-r"].map(str::to_owned));
     if options.flag("debug") {
         run.push("--verbose".to_owned());
+    }
+    if let Some(jobs) = options.get("jobs") {
+        run.extend(["--jobs".to_owned(), jobs.to_owned()]);
     }
     run.extend(tests.iter().map(|path| rooted(&inside(path))));
 

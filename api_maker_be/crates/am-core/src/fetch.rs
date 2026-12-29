@@ -458,16 +458,83 @@ async fn opened(asked: &Asked) -> Result<Opened, Error> {
 ///
 /// [`Error::NotPublic`] for a host with an address which is not public, else what [`once`] fails with.
 pub async fn once_public(asked: Asked, timeout: Duration, most: usize) -> Result<Answered, Error> {
-    tokio::time::timeout(timeout, async move {
-        if !asked.url.starts_with("https://") {
-            return Err(not_a_url(&asked.url));
+    tokio::time::timeout(timeout, async move { requested_public(&asked, most).await })
+        .await
+        .map_err(|_| Error::TimedOut(timeout.as_millis()))?
+}
+
+async fn requested_public(asked: &Asked, most: usize) -> Result<Answered, Error> {
+    if !asked.url.starts_with("https://") {
+        return Err(not_a_url(&asked.url));
+    }
+    let Opened { status, status_text, headers, body } = opened_with(asked, "gzip, deflate", true).await?;
+    let body = whole(body, &headers, most).await?;
+    Ok(Answered { status, status_text, headers, body })
+}
+
+/// Reads an address as [`once_public`] does, and follows up to 10 redirects, each to a public address too.
+///
+/// # Errors
+///
+/// What [`once_public`] fails with, [`Error::TooManyRedirects`].
+pub async fn request_public(mut asked: Asked, timeout: Duration, most: usize) -> Result<Answered, Error> {
+    let budget = async move {
+        for _ in 0..=10 {
+            let answered = requested_public(&asked, most).await?;
+            let location = answered.headers.iter().find(|(name, _)| name == "location");
+            match location {
+                Some((_, location)) if (300..400).contains(&answered.status) => {
+                    asked.url = resolve_location(&asked.url, location);
+                }
+                _ => return Ok(answered),
+            }
         }
-        let Opened { status, status_text, headers, body } = opened_with(&asked, "gzip, deflate", true).await?;
-        let body = whole(body, &headers, most).await?;
-        Ok(Answered { status, status_text, headers, body })
-    })
-    .await
-    .map_err(|_| Error::TimedOut(timeout.as_millis()))?
+        Err(Error::TooManyRedirects)
+    };
+    tokio::time::timeout(timeout, budget).await.map_err(|_| Error::TimedOut(timeout.as_millis()))?
+}
+
+/// Whether an address of the internet is a public one : not this computer, not a private network, not a link, not
+/// one of the ranges nobody routes. What an address somebody gave may be read from.
+#[must_use]
+pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || a == 0
+                // 100.64.0.0/10 : the shared space of carriers.
+                || (a == 100 && (64..=127).contains(&b))
+                // 192.0.0.0/24 : protocol assignments.
+                || (a == 192 && b == 0 && c == 0)
+                // 198.18.0.0/15 : benchmarks.
+                || (a == 198 && (b == 18 || b == 19))
+                // 240.0.0.0/4 : reserved.
+                || a >= 240)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // fc00::/7 : unique local.
+                || (first & 0xfe00) == 0xfc00
+                // fe80::/10 : link local.
+                || (first & 0xffc0) == 0xfe80
+                // 2001:db8::/32 : documentation.
+                || (first == 0x2001 && v6.segments()[1] == 0x0db8))
+        }
+    }
 }
 
 /// The public addresses of a host, or the refusal of one which has another : a host is asked once.
@@ -478,6 +545,9 @@ async fn public_addresses(host: &str, port: u16) -> Result<Vec<std::net::SocketA
     };
     if addresses.is_empty() {
         return Err(Error::HostNotFound(host.to_owned()));
+    }
+    if addresses.iter().any(|address| !is_public_ip(address.ip())) {
+        return Err(Error::NotPublic(host.to_owned()));
     }
     Ok(addresses)
 }

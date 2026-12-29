@@ -117,6 +117,8 @@ export interface ITourStep {
     docs?: string[];
     /** Labels of the page registry and items of the top bar. */
     covers?: string[];
+    /** Only where the engine installs its versions itself : a server in a container gets them with its image. */
+    selfUpdate?: boolean;
     /** A card of its own in the coach. */
     card?: 'clean-start' | 'curl' | 'tour-data';
     /** The form on a server Launchpad started. */
@@ -345,6 +347,8 @@ export interface ITourPerson {
     root: boolean;
     /** Labels of the pages this person sees. */
     pages: string[];
+    /** The server runs in a container of an image : no page installs a version there. */
+    container?: boolean;
 }
 
 /** A control of a page guide. */

@@ -9,18 +9,21 @@
         </span>
     </div>
 
-    <!-- A container of an image (Docker Hub, or API Maker Launchpad) : the version is the one of the image. The page
-         says how to change it ; the engine refuses an upload there anyway. -->
+    <!-- A container of an image (Docker Hub, API Maker Launchpad or API Maker Cloud) : the version is the one of the
+         image. The page says how it changes ; the engine refuses an upload there anyway. -->
     <div *ngIf="selfUpdateRefusal" class="deploy-methods" data-test="deploy-docker">
         <div class="deploy-card deploy-docker">
             <div class="deploy-card-head">
                 <span class="deploy-card-badge"><i class="fab fa-docker"></i></span>
                 <div>
-                    <div class="deploy-card-title">{{ updatedByLaunchpad ? 'API Maker Launchpad runs this engine' : 'This engine runs in Docker' }}</div>
+                    <div class="deploy-card-title">{{ updatedByCloud ? 'API Maker Cloud runs this engine' : updatedByLaunchpad ? 'API Maker Launchpad runs this engine' : 'This engine runs in Docker' }}</div>
                     <div class="deploy-card-sub" *ngIf="dockerImage">Image <code>{{ dockerImage }}</code></div>
                 </div>
             </div>
-            <div class="deploy-card-body">
+            <div *ngIf="updatedByCloud" class="deploy-card-body">
+                <p class="deploy-docker-text">API Maker Cloud brings new versions to this server. There is nothing for you to do.</p>
+            </div>
+            <div *ngIf="!updatedByCloud" class="deploy-card-body">
                 <ng-container *ngIf="updatedByLaunchpad; else dockerSteps">
                     <p class="deploy-docker-text">The version is the version of the image. Choose another version in API Maker Launchpad. Launchpad pulls its image and starts it.</p>
                 </ng-container>
@@ -255,7 +258,7 @@
         </div>
     </div>
 
-    <!-- A pipeline upgrades or downgrades the engine with one call. -->
-    <app-engine-hooks></app-engine-hooks>
+    <!-- A pipeline upgrades or downgrades the engine with one call. Not in a container : the engine refuses every such call. -->
+    <app-engine-hooks *ngIf="!selfUpdateRefusal"></app-engine-hooks>
 
 </div>

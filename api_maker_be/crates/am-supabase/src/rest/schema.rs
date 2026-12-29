@@ -38,6 +38,7 @@ bases AS (
   WHERE r.kind IN ('v', 'm') AND d.refobjid NOT IN (SELECT oid FROM rels)
 )
 SELECT json_build_object(
+  'version', current_setting('server_version_num')::int,
   'existing', (SELECT coalesce(json_agg(n.nspname), '[]') FROM pg_namespace n WHERE n.nspname IN (SELECT name FROM schemas)),
   'tables', (SELECT coalesce(json_agg(json_build_object(
       'oid', r.oid::int8, 'schema', r.schema, 'name', r.name, 'kind', r.kind, 'rls', r.rls, 'comment', r.comment,
@@ -46,6 +47,7 @@ SELECT json_build_object(
       'table', a.attrelid::int8, 'name', a.attname, 'position', a.attnum,
       'data_type', format_type(a.atttypid, a.atttypmod), 'type', a.atttypid::int8,
       'not_null', a.attnotnull OR (t.typtype = 'd' AND t.typnotnull), 'default', pg_get_expr(d.adbin, d.adrelid),
+      'type_default', CASE WHEN t.typtype = 'd' THEN pg_get_expr(t.typdefaultbin, 0) END,
       'writable', r.kind NOT IN ('v', 'f') OR pg_column_is_updatable(a.attrelid::regclass, a.attnum, false)
         OR EXISTS (SELECT 1 FROM pg_trigger tg WHERE tg.tgrelid = a.attrelid AND tg.tgtype & 64 <> 0 AND tg.tgtype & 20 <> 0
                    AND NOT tg.tgisinternal)
@@ -79,7 +81,7 @@ SELECT json_build_object(
       'arg_modes', coalesce(to_json(p.proargmodes::text[]), '[]'::json),
       'arg_types', (SELECT coalesce(json_agg(t::int8 ORDER BY o), '[]') FROM unnest(coalesce(p.proallargtypes, p.proargtypes::oid[])) WITH ORDINALITY u(t, o)),
       'input_count', p.pronargs, 'default_count', p.pronargdefaults,
-      'variadic', p.provariadic <> 0,
+      'variadic', p.provariadic <> 0, 'settings', coalesce(to_json(p.proconfig), '[]'::json),
       'returns', p.prorettype::int8, 'returns_set', p.proretset,
       'volatility', p.provolatile::text, 'rows', p.prorows, 'comment', obj_description(p.oid, 'pg_proc')) ORDER BY n.nspname, p.proname, p.oid), '[]')
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -88,6 +90,10 @@ SELECT json_build_object(
       'oid', t.oid::int8, 'schema', tn.nspname, 'name', t.typname, 'kind', t.typtype::text, 'category', t.typcategory::text,
       'element', CASE WHEN t.typcategory = 'A' THEN t.typelem::int8 END, 'relation', nullif(t.typrelid, 0)::int8,
       'base', nullif(t.typbasetype, 0)::int8, 'formatted', format_type(t.oid, NULL),
+      'made_of', CASE WHEN t.typtype = 'd' THEN (
+        WITH RECURSIVE under(oid, next) AS (SELECT t.oid, t.typbasetype
+          UNION ALL SELECT b.oid, b.typbasetype FROM under JOIN pg_type b ON b.oid = under.next)
+        SELECT format_type(under.oid, NULL) FROM under WHERE under.next = 0) END,
       'relation_kind', (SELECT c.relkind::text FROM pg_class c WHERE c.oid = t.typrelid),
       'labels', CASE WHEN t.typtype = 'e' THEN (SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid) END,
       'attributes', CASE WHEN t.typtype = 'c' THEN (SELECT json_agg(json_build_object('name', a.attname, 'type', a.atttypid::int8) ORDER BY a.attnum)
@@ -107,6 +113,29 @@ SELECT json_build_object(
              OR t4.oid IN (SELECT p.prorettype FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname IN (SELECT name FROM schemas)))
         AND t4.typtype = 'c' AND a.attnum > 0)
   ),
+  'handlers', (SELECT coalesce(json_agg(h ORDER BY h.schema, h.name, h.of_schema, h.of_name, h.media), '[]') FROM (
+    WITH media AS (SELECT t.oid, t.typname AS name, n.nspname AS schema, b.typname = 'bytea' AS bytes
+      FROM pg_type t JOIN pg_type b ON b.oid = t.typbasetype JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE t.typname ~* '^[A-Za-z0-9.-]+/[A-Za-z0-9.\+-]+$' OR t.typname = '*/*')
+    SELECT pn.nspname AS schema, p.proname AS name, an.nspname AS of_schema, a.typname AS of_name, m.name AS media, m.bytes
+      FROM media m JOIN pg_proc p ON p.prorettype = m.oid JOIN pg_aggregate g ON g.aggfnoid = p.oid
+      JOIN pg_namespace pn ON pn.oid = p.pronamespace JOIN pg_type a ON a.oid = p.proargtypes[0]
+      JOIN pg_namespace an ON an.oid = a.typnamespace
+      WHERE pn.nspname IN (SELECT name FROM schemas) AND p.pronargs = 1
+        AND (a.typname = 'anyelement' OR EXISTS (SELECT 1 FROM pg_class c WHERE c.reltype = a.oid AND c.relkind IN ('v', 'r', 'm', 'f', 'p')))
+    UNION SELECT m.schema, m.name, pn.nspname, p.proname, m.name, m.bytes
+      FROM media m JOIN pg_proc p ON p.prorettype = m.oid JOIN pg_namespace pn ON pn.oid = p.pronamespace
+      WHERE pn.nspname IN (SELECT name FROM schemas) AND NOT p.proretset AND p.prokind = 'f') h),
+  'representations', (SELECT coalesce(json_agg(json_build_object(
+      'domain', CASE WHEN s.typtype = 'd' THEN s.oid ELSE d.oid END::int8,
+      'use', CASE WHEN s.typtype = 'd' THEN 'to_' || d.typname ELSE 'from_' || s.typname END,
+      'function', quote_ident(pn.nspname) || '.' || quote_ident(p.proname)) ORDER BY c.oid), '[]')
+    FROM pg_cast c JOIN pg_type s ON s.oid = c.castsource JOIN pg_type d ON d.oid = c.casttarget
+    JOIN pg_proc p ON p.oid = c.castfunc JOIN pg_namespace pn ON pn.oid = p.pronamespace
+    WHERE c.castcontext = 'i' AND c.castmethod = 'f' AND has_function_privilege(c.castfunc, 'execute')
+      AND ((s.typtype = 'd' AND d.oid = 'json'::regtype) OR (d.typtype = 'd' AND s.oid IN ('json'::regtype, 'text'::regtype)))),
+  'roles', (SELECT json_object_agg(r.rolname, pg_has_role(a.oid, r.oid, 'MEMBER')) FROM pg_roles r, pg_roles a
+    WHERE a.rolname = 'authenticator'),
   'settings', (SELECT coalesce(json_agg(json_build_object(
       'role', r.rolname, 'name', split_part(c.setting, '=', 1), 'value', substr(c.setting, strpos(c.setting, '=') + 1),
       'user', EXISTS (SELECT 1 FROM pg_settings ps WHERE ps.name = split_part(c.setting, '=', 1) AND ps.context = 'user'))
@@ -168,19 +197,17 @@ pub struct Column {
     pub writable: bool,
     /// Its default, as an expression.
     pub default: Option<String>,
+    /// The default of its type, when that is a domain which has one.
+    pub type_default: Option<String>,
     /// Whether and how it is generated.
     pub generated: Generated,
     /// Its comment.
     pub comment: Option<String>,
-    /// For a column of a view : the column of a table or a view of the exposed schemas it shows unchanged (`gen types`
-    /// reads its nullability).
+    /// For a column of a view : the column of a table or a view of the exposed schemas it shows unchanged.
     pub origin: Option<(i64, String)>,
     /// For a column of a view : the column it shows unchanged followed through the views of the exposed schemas, to a
     /// relation of any schema, as PostgREST follows it for the keys and the relationships of views.
     pub base: Option<(i64, String)>,
-    /// For a column of a view : whether it is never null, as the column it shows unchanged, at the end of the views in
-    /// between, when no outer join on the way may leave it without a row (`gen types` says so ; PostgreSQL does not).
-    pub shows_not_null: bool,
 }
 
 /// A table, a view, a materialized view or a foreign table of an exposed schema.
@@ -232,11 +259,11 @@ impl Table {
                 not_null: column.not_null,
                 writable: true,
                 default: None,
+                type_default: None,
                 generated: Generated::No,
                 comment: None,
                 origin: None,
                 base: None,
-                shows_not_null: false,
             })
             .collect();
         Self {
@@ -475,6 +502,11 @@ pub struct Function {
     pub one_row: bool,
     /// Its comment.
     pub comment: Option<String>,
+    /// The settings it runs with (`set statement_timeout = '60s'`).
+    pub settings: Vec<(String, String)>,
+    /// Whether a request may call it : every argument has a name, or there is one of a type which is a whole body (`json`, `jsonb`,
+    /// `text`, `xml`, `bytea`). PostgREST knows no other function.
+    pub callable: bool,
 }
 
 impl Function {
@@ -506,6 +538,8 @@ pub struct Type {
     pub relation_kind: Option<char>,
     /// The type a domain is made of.
     pub base: Option<i64>,
+    /// For a domain : the type at the end of the domains it is made of, as `format_type` writes it.
+    pub made_of: Option<String>,
     /// As `format_type` writes it.
     pub formatted: String,
     /// The labels of an enum.
@@ -533,6 +567,39 @@ pub struct SchemaCache {
     pub types: BTreeMap<i64, Type>,
     /// The settings of the roles of the database.
     pub settings: Vec<RoleSetting>,
+    /// The functions and aggregates which write a media type of the project's own.
+    pub handlers: Vec<super::media::Handler>,
+    /// The domains whose values are written and read by functions of their own, by their ids.
+    pub representations: BTreeMap<i64, Representation>,
+    /// The roles of the server, and whether the one PostgREST connects as may become them. Empty where the database has no such
+    /// role.
+    pub roles: BTreeMap<String, bool>,
+    /// The version of the server (`server_version_num`), 0 when it is not known.
+    pub version: i32,
+}
+
+/// What a role of a token is to the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// A request may run as it.
+    Allowed,
+    /// It is there, and no request may become it : `postgres`, the owner of the tables.
+    Refused,
+    /// There is none.
+    Unknown,
+}
+
+/// How the values of a domain are written in an answer and read from a request, when the database says it with casts of its own
+/// (`create cast (color as json) with function … as implicit` : PostgREST's data representations). Each function by its
+/// name, ready for a statement.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Representation {
+    /// Makes the JSON of an answer.
+    pub to_json: Option<String>,
+    /// Makes a value of the JSON of a body.
+    pub from_json: Option<String>,
+    /// Makes a value of the text of a filter.
+    pub from_text: Option<String>,
 }
 
 /// A setting of a role (`ALTER ROLE anon SET statement_timeout = '3s'`).
@@ -548,6 +615,18 @@ pub struct RoleSetting {
     pub user: bool,
 }
 
+/// How much of what others do meanwhile a transaction sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Isolation {
+    /// What is committed before each of its statements : the default.
+    #[default]
+    ReadCommitted,
+    /// What was committed before its first one.
+    RepeatableRead,
+    /// As if it ran alone.
+    Serializable,
+}
+
 /// The role PostgREST connects as : its settings are the ones of PostgREST (`pgrst.…`), and of every connection of it.
 pub const AUTHENTICATOR: &str = "authenticator";
 /// The settings of the connection of PostgREST every request runs under, whatever its role.
@@ -556,6 +635,9 @@ const LIMITS: [&str; 2] = ["statement_timeout", "lock_timeout"];
 /// The catalog as [`CATALOG`] gives it.
 #[derive(Debug, Deserialize)]
 struct Catalog {
+    /// `server_version_num`.
+    #[serde(default)]
+    version: i32,
     /// The schemas which were asked for and are there.
     #[serde(default)]
     existing: Option<Vec<String>>,
@@ -570,6 +652,21 @@ struct Catalog {
     types: Vec<CatalogType>,
     #[serde(default)]
     settings: Vec<RoleSetting>,
+    #[serde(default)]
+    handlers: Vec<CatalogHandler>,
+    #[serde(default)]
+    representations: Vec<CatalogRepresentation>,
+    #[serde(default)]
+    roles: Option<BTreeMap<String, bool>>,
+}
+
+/// A function which writes or reads the values of a domain : `use` says which way.
+#[derive(Debug, Deserialize)]
+struct CatalogRepresentation {
+    domain: i64,
+    #[serde(rename = "use")]
+    way: String,
+    function: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -599,6 +696,8 @@ struct CatalogColumn {
     #[serde(default = "yes")]
     writable: bool,
     default: Option<String>,
+    #[serde(default)]
+    type_default: Option<String>,
     identity: String,
     generated: String,
     comment: Option<String>,
@@ -652,6 +751,32 @@ struct CatalogFunction {
     #[serde(default)]
     rows: f64,
     comment: Option<String>,
+    #[serde(default)]
+    settings: Vec<String>,
+}
+
+/// A function or an aggregate which gives a domain named like a media type.
+#[derive(Debug, Deserialize)]
+struct CatalogHandler {
+    schema: String,
+    name: String,
+    of_schema: String,
+    of_name: String,
+    media: String,
+    bytes: bool,
+}
+
+impl CatalogHandler {
+    fn read(self) -> super::media::Handler {
+        super::media::Handler {
+            function: (self.schema, self.name),
+            of: (self.of_name != "anyelement").then_some((self.of_schema, self.of_name)),
+            media: self.media.to_ascii_lowercase(),
+            // (A function of `*/*` says the type itself, by `response.headers`.)
+            answers: if self.media == "*/*" { "application/octet-stream".to_owned() } else { self.media },
+            bytes: self.bytes,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -665,6 +790,8 @@ struct CatalogType {
     relation: Option<i64>,
     relation_kind: Option<String>,
     base: Option<i64>,
+    #[serde(default)]
+    made_of: Option<String>,
     formatted: String,
     labels: Option<Vec<String>>,
     attributes: Option<Vec<CatalogAttribute>>,
@@ -682,6 +809,15 @@ fn first_char(text: &str) -> char {
 }
 
 impl SchemaCache {
+    /// Whether the server may be given a time zone of this name. A PostgreSQL without the correction of CVE-2026-14669 may not be
+    /// given one of more than 24 bytes, which PostgREST refuses for it.
+    #[must_use]
+    pub fn takes_zone(&self, zone: &str) -> bool {
+        const CORRECTED: [(i32, i32); 5] =
+            [(180_000, 180_006), (170_000, 170_011), (160_000, 160_015), (150_000, 150_019), (140_000, 140_024)];
+        zone.len() <= 24 || !CORRECTED.iter().any(|(first, corrected)| (*first..*corrected).contains(&self.version))
+    }
+
     /// The cache from the answer of [`CATALOG`], for the exposed `schemas` (in their order).
     ///
     /// # Errors
@@ -725,6 +861,7 @@ impl SchemaCache {
                 not_null: column.not_null,
                 writable: column.writable,
                 default: column.default,
+                type_default: column.type_default,
                 generated: match (column.identity.as_str(), column.generated.as_str()) {
                     ("a", _) => Generated::IdentityAlways,
                     ("d", _) => Generated::IdentityByDefault,
@@ -734,7 +871,6 @@ impl SchemaCache {
                 comment: column.comment,
                 origin: None,
                 base: None,
-                shows_not_null: false,
             });
         }
         // The relations of the schemas which are not exposed that the views read : their columns, their keys below. They
@@ -751,26 +887,22 @@ impl SchemaCache {
             table.columns.iter().find(|column| column.position == position)
         };
         let name_at = |oid: i64, position: i64| column_at(oid, position).map(|column| column.name.clone());
-        // The view, the name in it, what it shows directly and at the end, whether that is never null.
-        type Origin<'a> = (usize, &'a str, [Option<(i64, String)>; 2], bool);
+        // The view, the name in it, what it shows directly and at the end.
+        type Origin<'a> = (usize, &'a str, [Option<(i64, String)>; 2]);
         let mut origins: Vec<Origin<'_>> = Vec::new();
         for (view, entries) in &direct {
             let Some(at) = at_of.get(view) else { continue };
             for shown in entries {
                 let origin = at_of.get(&shown.table).and_then(|_| name_at(shown.table, shown.column));
                 let followed = base_of(&direct, &name_at, shown);
-                let base = followed.and_then(|(oid, position, _)| name_at(oid, position).map(|name| (oid, name)));
-                let never_null = followed.is_some_and(|(oid, position, may_miss)| {
-                    !may_miss && column_at(oid, position).is_some_and(|column| column.not_null)
-                });
-                origins.push((*at, &shown.name, [origin.map(|name| (shown.table, name)), base], never_null));
+                let base = followed.and_then(|(oid, position)| name_at(oid, position).map(|name| (oid, name)));
+                origins.push((*at, &shown.name, [origin.map(|name| (shown.table, name)), base]));
             }
         }
-        for (at, name, [origin, base], never_null) in origins {
+        for (at, name, [origin, base]) in origins {
             if let Some(column) = tables[at].columns.iter_mut().find(|column| column.name == name) {
                 column.origin = origin;
                 column.base = base;
-                column.shows_not_null = never_null;
             }
         }
         let mut foreign_keys: Vec<ForeignKey> = Vec::new();
@@ -853,6 +985,7 @@ impl SchemaCache {
                         relation: found.relation,
                         relation_kind: found.relation_kind.as_deref().map(first_char),
                         base: found.base,
+                        made_of: found.made_of,
                         formatted: found.formatted,
                         labels: found.labels.unwrap_or_default(),
                         attributes: found
@@ -946,7 +1079,16 @@ impl SchemaCache {
                     _ => Returns::Scalar { type_oid: function.returns, set: function.returns_set },
                 };
                 let _ = function.variadic;
+                // (PostgreSQL keeps no names at all where no argument has one.)
+                let is_body = |argument: &Argument| {
+                    let known = types.get(&argument.type_oid).map(|found| found.name.as_str());
+                    matches!(known, Some("json" | "jsonb" | "text" | "xml" | "bytea"))
+                };
+                let callable = !function.arg_names.is_empty()
+                    || arguments.is_empty()
+                    || matches!(arguments.as_slice(), [only] if is_body(only));
                 Function {
+                    callable,
                     oid: function.oid,
                     schema: function.schema,
                     name: function.name,
@@ -955,12 +1097,27 @@ impl SchemaCache {
                     volatility: first_char(&function.volatility),
                     one_row: function.rows <= 1.0,
                     comment: function.comment,
+                    settings: function
+                        .settings
+                        .iter()
+                        .filter_map(|setting| setting.split_once('='))
+                        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                        .collect(),
                 }
             })
             .collect();
         let missing = catalog.existing.map_or_else(Vec::new, |existing| {
             schemas.iter().filter(|schema| !existing.contains(schema)).cloned().collect()
         });
+        let mut representations: BTreeMap<i64, Representation> = BTreeMap::new();
+        for found in catalog.representations {
+            let of = representations.entry(found.domain).or_default();
+            match found.way.as_str() {
+                "to_json" => of.to_json = Some(found.function),
+                "from_json" => of.from_json = Some(found.function),
+                _ => of.from_text = Some(found.function),
+            }
+        }
         let mut cache = Self {
             schemas: schemas.to_vec(),
             missing,
@@ -970,6 +1127,10 @@ impl SchemaCache {
             functions,
             types,
             settings: catalog.settings,
+            handlers: catalog.handlers.into_iter().map(CatalogHandler::read).collect(),
+            representations,
+            roles: catalog.roles.unwrap_or_default(),
+            version: catalog.version,
         };
         cache.relationships = relationships_of(&cache, &foreign_keys, &hidden);
         Ok(cache)
@@ -984,6 +1145,19 @@ impl SchemaCache {
             .rev()
             .find(|setting| setting.role == AUTHENTICATOR && setting.name.strip_prefix("pgrst.") == Some(name))
             .map(|setting| setting.value.as_str())
+    }
+
+    /// What a role is which a token names. PostgREST connects as `authenticator`, which may become the roles it is a member of :
+    /// `anon`, `authenticated`, `service_role`, and the ones a project grants it. The connection of the engine may become others
+    /// too, so it asks here.
+    #[must_use]
+    pub fn taken(&self, role: &str) -> Taken {
+        match self.roles.get(role) {
+            _ if self.roles.is_empty() => Taken::Allowed,
+            Some(true) => Taken::Allowed,
+            Some(false) => Taken::Refused,
+            None => Taken::Unknown,
+        }
     }
 
     /// The settings a request runs under as a role, besides the role itself : the time limits of PostgREST's own
@@ -1009,6 +1183,32 @@ impl SchemaCache {
             }
         }
         found
+    }
+
+    /// The settings of a function which count for the whole transaction of its call, over the ones of the role : a function made
+    /// with `set statement_timeout = '60s'` may run that long. PostgREST lifts these three, or the ones the database names
+    /// (`pgrst.db_hoisted_tx_settings`).
+    #[must_use]
+    pub fn settings_of_call<'a>(&self, function: &'a Function) -> Vec<(&'a str, &'a str)> {
+        const LIFTED: &str = "statement_timeout, plan_filter.statement_cost_limit, default_transaction_isolation";
+        let lifted = self.postgrest_setting("db_hoisted_tx_settings").unwrap_or(LIFTED);
+        let is_lifted = |name: &str| lifted.split(',').any(|one| one.trim() == name);
+        let settings = function.settings.iter().filter(|(name, _)| is_lifted(name));
+        settings.map(|(name, value)| (name.as_str(), value.as_str())).collect()
+    }
+
+    /// The isolation level a request of a role runs with, or the call of a function : the one the function was made with, else
+    /// the one of the role (`default_transaction_isolation`).
+    #[must_use]
+    pub fn isolation_of(&self, role: &str, function: Option<&Function>) -> Isolation {
+        const NAME: &str = "default_transaction_isolation";
+        let of_function = function.and_then(|function| function.settings.iter().find(|(name, _)| name == NAME));
+        let of_role = || self.settings.iter().rev().find(|setting| setting.role == role && setting.name == NAME);
+        match of_function.map(|(_, value)| value).or_else(|| of_role().map(|setting| &setting.value)) {
+            Some(level) if level == "repeatable read" => Isolation::RepeatableRead,
+            Some(level) if level == "serializable" => Isolation::Serializable,
+            _ => Isolation::ReadCommitted,
+        }
     }
 
     /// The rows a function returns of a composite type which is no table of an exposed schema, as a relation : the
@@ -1037,11 +1237,11 @@ impl SchemaCache {
                 not_null: false,
                 writable: true,
                 default: None,
+                type_default: None,
                 generated: Generated::No,
                 comment: None,
                 origin: None,
                 base: None,
-                shows_not_null: false,
             })
             .collect();
         Table {
@@ -1101,7 +1301,13 @@ impl SchemaCache {
             found = self.named(schema, origin, target, hint, false);
         }
         match found.as_slice() {
-            [] => Err(ApiError::no_relationship(origin, target, schema, hint)),
+            [] => {
+                let refused = ApiError::no_relationship(origin, target, schema, hint);
+                Err(match self.nearest_relation(schema, origin, target) {
+                    Some(said) => refused.hint(said),
+                    None => refused,
+                })
+            }
             [only] => Ok(only),
             several => {
                 let details: Vec<Value> = several.iter().map(|relationship| relationship.described()).collect();
@@ -1121,6 +1327,31 @@ impl SchemaCache {
                 )))
             }
         }
+    }
+
+    /// « Perhaps you meant … » for two tables which are not related : a table which is related to others is near the first name,
+    /// or one of its related ones near the second.
+    fn nearest_relation(&self, schema: &str, origin: &str, target: &str) -> Option<String> {
+        let related = || self.relationships.iter().chain(&self.computed).filter(|found| found.table.0 == schema);
+        let once = |names: &mut dyn Iterator<Item = &String>| {
+            let mut all: Vec<String> = Vec::new();
+            names.for_each(|name| {
+                if !all.contains(name) {
+                    all.push(name.clone());
+                }
+            });
+            all
+        };
+        let children = once(&mut related().filter(|found| found.table.1 == origin).map(|found| &found.foreign_table.1));
+        let (name, instead) = if children.is_empty() {
+            let parents = once(&mut related().map(|found| &found.table.1));
+            (super::hints::nearest(&parents, origin, super::hints::LEAST)?, origin)
+        } else {
+            let near = super::hints::near(&children, target, super::hints::LEAST);
+            // (One which is there under its very name has another fault.)
+            (near.into_iter().find(|(score, _)| *score < 1.0)?.1, target)
+        };
+        Some(format!("Perhaps you meant '{name}' instead of '{instead}'."))
     }
 
     /// The relationships from `origin` a name and a hint may mean. `strict` : the ones PostgREST knows.
@@ -1198,16 +1429,54 @@ impl SchemaCache {
         self.functions.iter().filter(move |function| function.schema == schema && function.name == name)
     }
 
+    /// The functions of a name a request may call, in the order PostgREST has them : the ones of fewer arguments first, then by
+    /// their comments, then by their arguments.
+    #[must_use]
+    pub fn callable(&self, schema: &str, name: &str) -> Vec<&Function> {
+        let mut found: Vec<&Function> =
+            self.functions_named(schema, name).filter(|function| function.callable).collect();
+        if found.len() > 1 {
+            found.sort_by_cached_key(|function| {
+                let arguments: Vec<_> = function
+                    .arguments
+                    .iter()
+                    .map(|one| (one.name.clone(), self.formatted(one.type_oid), !one.has_default, one.variadic))
+                    .collect();
+                (function.arguments.len(), function.comment.clone(), arguments)
+            });
+        }
+        found
+    }
+
     /// A type by its id.
     #[must_use]
     pub fn type_of(&self, oid: i64) -> Option<&Type> {
         self.types.get(&oid)
     }
 
-    /// The text PostgreSQL writes a type as, for a column definition of `json_to_record`.
+    /// The text PostgreSQL writes a type as.
     #[must_use]
     pub fn formatted(&self, oid: i64) -> String {
         self.types.get(&oid).map_or_else(|| "text".to_owned(), |found| found.formatted.clone())
+    }
+
+    /// The type a value for an argument is given as. A type which takes one letter or one bit when no length is said is given as
+    /// the one which takes any number of them, as PostgREST does.
+    #[must_use]
+    pub fn argument_type(&self, oid: i64) -> String {
+        match self.formatted(oid).as_str() {
+            "bit" => "bit varying".to_owned(),
+            "bit[]" => "bit varying[]".to_owned(),
+            "character" => "character varying".to_owned(),
+            "character[]" => "character varying[]".to_owned(),
+            other => other.to_owned(),
+        }
+    }
+
+    /// The functions which write and read the values of a column, when its type has some of its own.
+    #[must_use]
+    pub fn representation(&self, column: &Column) -> Option<&Representation> {
+        self.representations.get(&column.type_oid)
     }
 }
 
@@ -1346,15 +1615,14 @@ fn base_of(
     direct: &BTreeMap<i64, Vec<Shown>>,
     name_at: &impl Fn(i64, i64) -> Option<String>,
     shown: &Shown,
-) -> Option<(i64, i64, bool)> {
-    let (mut oid, mut position, mut may_miss) = (shown.table, shown.column, shown.may_miss);
+) -> Option<(i64, i64)> {
+    let (mut oid, mut position) = (shown.table, shown.column);
     // A view can not read itself : the bound only guards against a catalog which would say so.
     for _ in 0..64 {
-        let Some(entries) = direct.get(&oid) else { return Some((oid, position, may_miss)) };
+        let Some(entries) = direct.get(&oid) else { return Some((oid, position)) };
         let name = name_at(oid, position)?;
         let shown = entries.iter().find(|shown| shown.name == name)?;
         (oid, position) = (shown.table, shown.column);
-        may_miss |= shown.may_miss;
     }
     None
 }
@@ -1454,6 +1722,33 @@ pub(crate) mod tests {
             cache.relationships.iter().all(|found| !found.table.1.is_empty() && !found.foreign_table.1.is_empty()),
             "a hidden table is a side of no relationship, its views are"
         );
+    }
+
+    /// The versions with the correction of CVE-2026-14669, as PostgREST 16.8 knows them.
+    #[test]
+    fn a_server_without_its_correction_is_given_no_long_time_zone() {
+        let (longest, longer) = ("x".repeat(24), "x".repeat(25));
+        for (version, takes) in [
+            (0, true),
+            (130_020, true),
+            (140_000, false),
+            (140_023, false),
+            (140_024, true),
+            (150_018, false),
+            (150_019, true),
+            (160_014, false),
+            (170_010, false),
+            (170_011, true),
+            (180_005, false),
+            (180_006, true),
+            (190_000, true),
+        ] {
+            let cache = SchemaCache { version, ..SchemaCache::default() };
+            assert!(cache.takes_zone(&longest), "{version}");
+            assert_eq!(cache.takes_zone(&longer), takes, "{version}");
+        }
+        let error = crate::rest::error::ApiError::long_time_zone("America/Argentina/ComodRivadavia");
+        assert_eq!((error.status, error.code.as_str()), (400, "PGRST129"));
     }
 
     /// The catalog of a database whose only exposed schema is `pgmq_public`, as Supabase Queues make it : its

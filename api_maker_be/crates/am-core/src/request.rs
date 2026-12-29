@@ -207,6 +207,9 @@ pub struct Internals {
     /// call as well (`SET app.tenant`). `None` for a request which arrived, and for what API Maker does by itself
     /// ([`Common::sender`] says it for those too).
     pub sender: Option<Sender>,
+    /// The other columns of the key of the row this call is about, where its id is the value of one of them (`PRIMARY KEY (team_id,
+    /// user_id)`) : several rows have that value, and the call reads, changes or removes no other one than the row it means.
+    pub beside: Option<Arc<Document>>,
     /// The code which makes this call runs on the machine of the server (`runOnNativeProcess`) : the files it names are in
     /// the folder of the uploads of the server, not in the one of its account.
     pub on_the_machine: bool,

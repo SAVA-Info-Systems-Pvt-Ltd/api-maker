@@ -54,7 +54,7 @@ pub(crate) struct Site {
     pub(super) instance: Arc<Document>,
     pub(super) whole: Arc<Document>,
     removes: Vec<String>,
-    pub(super) app_token: String,
+    pub(crate) app_token: String,
     tokens: HashMap<&'static str, String>,
     /// What went wrong.
     pub(super) wrong: Vec<String>,
@@ -95,12 +95,12 @@ impl Site {
         self.kind == "MONGO_DB"
     }
 
-    pub(super) fn key(&self) -> &'static str {
+    pub(crate) fn key(&self) -> &'static str {
         if self.is_mongo() { "_id" } else { "id" }
     }
 
     /// The id of a row, as a text.
-    pub(super) fn id(&self, number: u8) -> String {
+    pub(crate) fn id(&self, number: u8) -> String {
         if self.is_mongo() { format!("65a0000000000000000000{number:02x}") } else { number.to_string() }
     }
 
@@ -123,8 +123,20 @@ impl Site {
         ran.unwrap_or_else(|thrown| panic!("{} : {statement} : {thrown:?}", self.kind));
     }
 
-    /// What a statement gives, or how the database refuses it.
+    /// The rows a statement gives.
+    pub(super) async fn told(&self, statement: &str) -> Vec<Document> {
+        let told = self.answered(&self.instance, statement).await;
+        let told = told.unwrap_or_else(|thrown| panic!("{} : {statement} : {thrown:?}", self.kind));
+        told.as_array().into_iter().flatten().filter_map(Bson::as_document).cloned().collect()
+    }
+
+    /// Runs a statement, or says how the database refuses it.
     pub(super) async fn ran(&self, instance: &Arc<Document>, statement: &str) -> Outcome<()> {
+        self.answered(instance, statement).await.map(drop)
+    }
+
+    /// What a statement gives, or how the database refuses it.
+    async fn answered(&self, instance: &Arc<Document>, statement: &str) -> Outcome<Bson> {
         let user = self
             .app
             .find_one(collection::USERS, doc! { "_id": self.account })
@@ -134,10 +146,10 @@ impl Site {
         let database = if Arc::ptr_eq(instance, &self.whole) { "" } else { self.database.as_str() };
         let reached = crate::sites::instances::reach(&self.app, &user, Arc::clone(instance), &self.database, "").await;
         let (am, engine) = reached.expect("the database of the test");
-        engine.run_plain(&self.app, &am, database, &Bson::String(statement.to_owned())).await.map(|_| ())
+        engine.run_plain(&self.app, &am, database, &Bson::String(statement.to_owned())).await
     }
 
-    pub(super) async fn store(&self, collection: &str, documents: Vec<Document>) {
+    pub(crate) async fn store(&self, collection: &str, documents: Vec<Document>) {
         self.app.meta.database().collection::<Document>(collection).insert_many(documents).await.expect("stored");
         self.app.meta.cache().invalidate(collection);
     }
@@ -365,7 +377,12 @@ impl Site {
         }
     }
 
-    pub(super) fn request(
+    /// The token of a person, as the login gave it.
+    pub(crate) fn token_of(&self, person: &str) -> &str {
+        self.tokens.get(person).map_or("", String::as_str)
+    }
+
+    pub(crate) fn request(
         &self,
         person: &str,
         table: &str,
@@ -424,7 +441,7 @@ impl Site {
     }
 
     /// The ids of the rows of an answer, as the numbers they are made of.
-    pub(super) fn ids(&self, data: &Bson) -> Vec<u8> {
+    pub(crate) fn ids(&self, data: &Bson) -> Vec<u8> {
         let of = |row: &Bson| {
             let id = to_text(row.as_document()?.get(self.key())?);
             (0..=60).find(|number| self.id(*number) == id)

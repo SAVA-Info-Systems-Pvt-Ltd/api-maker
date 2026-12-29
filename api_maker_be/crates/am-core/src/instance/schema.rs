@@ -60,6 +60,33 @@ pub fn primary_key(schema: &Document) -> Option<String> {
     ["_id", "id"].into_iter().find(|name| properties.get(*name).is_some_and(is_truthy)).map(str::to_owned)
 }
 
+/// The columns of the key of a table : [`primary_key`], and the others which are marked as one with it (`PRIMARY KEY (team_id,
+/// user_id)`). One of them alone is the value of several rows : a row is found by all of them. Empty for a table without a key.
+#[must_use]
+pub fn key_columns(schema: &Document) -> Vec<String> {
+    let Some(first) = primary_key(schema) else { return Vec::new() };
+    let mut columns = vec![first];
+    let properties = schema.get_document("properties").ok().into_iter().flatten();
+    for (name, property) in properties {
+        let is_marked =
+            property.as_document().is_some_and(|property| property.get("isPrimaryKey").is_some_and(is_truthy));
+        if is_marked && *name != columns[0] {
+            columns.push(name.clone());
+        }
+    }
+    columns
+}
+
+/// The column of a table its database counts (`AUTO_INCREMENT`, `IDENTITY`), as its schema says it.
+#[must_use]
+pub fn counted_column(schema: &Document) -> Option<&str> {
+    let mut properties = schema.get_document("properties").ok()?.iter();
+    let is_counted = |property: &Bson| {
+        property.as_document().is_some_and(|property| property.get("isAutoIncrementByDB").is_some_and(is_truthy))
+    };
+    properties.find(|(_, property)| is_counted(property)).map(|(name, _)| name.as_str())
+}
+
 /// Every path of a schema a query can select (`ProjectionFromSchema`). With `parents`, an object or a list
 /// with something below it is itself in the result, also as `path.$**`.
 #[must_use]
@@ -715,6 +742,40 @@ mod tests {
         );
         assert_eq!(primary_key(&doc! { "properties": { "a": "string", "id": "number" } }).as_deref(), Some("id"));
         assert_eq!(primary_key(&doc! { "properties": { "a": "string" } }), None);
+    }
+
+    #[test]
+    fn a_key_can_have_several_columns() {
+        let marked = |more: &str| {
+            let mut property = doc! { "__type": "number", "isPrimaryKey": true };
+            if !more.is_empty() {
+                property.insert(more, true);
+            }
+            property
+        };
+        assert_eq!(key_columns(&customers()), ["_id"]);
+        assert!(key_columns(&doc! { "properties": { "a": "string" } }).is_empty());
+        let mut members = doc! {
+            "properties": { "note": "string", "team_id": marked(""), "at": "date", "user_id": marked(""), "address": { "city": "string" } },
+            "calculated": { "primaryKey": "team_id" },
+        };
+        assert_eq!(key_columns(&members), ["team_id", "user_id"]);
+        // The one a schema was saved with is the first one, wherever it stands.
+        members.insert("calculated", doc! { "primaryKey": "user_id" });
+        assert_eq!(key_columns(&members), ["user_id", "team_id"]);
+        // A column which is only called as a key is one alone.
+        let named = doc! { "properties": { "id": "number", "code": "string" }, "calculated": { "primaryKey": "id" } };
+        assert_eq!(key_columns(&named), ["id"]);
+    }
+
+    #[test]
+    fn the_schema_says_which_column_its_database_counts() {
+        assert_eq!(counted_column(&customers()), None);
+        let numbered = doc! { "properties": {
+            "id": { "__type": "string", "isPrimaryKey": true, "isAutoIncrementByDB": false },
+            "seq": { "__type": "number", "isAutoIncrementByDB": true },
+        } };
+        assert_eq!(counted_column(&numbered), Some("seq"));
     }
 
     #[test]

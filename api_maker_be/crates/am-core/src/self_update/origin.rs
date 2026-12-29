@@ -96,6 +96,19 @@ fn installed_by_of(signs: Signs) -> InstalledBy {
     }
 }
 
+/// Who runs the container a server is in, from what it shows : who changes its version. [`InstalledBy::Docker`] is
+/// whoever made the container. The record of Launchpad alone does not count : it stays in the folder when a person goes
+/// on without Launchpad.
+fn container_run_by_of(signs: Signs) -> InstalledBy {
+    if signs.cloud_record {
+        InstalledBy::Cloud
+    } else if signs.launchpad_started {
+        InstalledBy::Launchpad
+    } else {
+        InstalledBy::Docker
+    }
+}
+
 /// What the files and the environment of a server show : its program, its folder (`--appRoot`), its `.env` file, and
 /// the value of a variable of its environment.
 fn signs_of(
@@ -126,13 +139,25 @@ fn signs_of(
     }
 }
 
-/// Who installed this server : what its program, its folders and its environment (the `.env` file with the environment
-/// of the process on top) show.
-#[must_use]
-pub fn installed_by(settings: &am_settings::Settings) -> InstalledBy {
+/// What this server shows : its program, its folders and its environment (the `.env` file with the environment of the
+/// process on top).
+fn signs_here(settings: &am_settings::Settings) -> Signs {
     let program = std::env::current_exe().ok().map(|program| std::fs::canonicalize(&program).unwrap_or(program));
     let env = |name: &str| settings.env.get(name).cloned().or_else(|| std::env::var(name).ok());
-    installed_by_of(signs_of(program.as_deref(), &settings.app_root, settings.env_path.as_deref(), &env))
+    signs_of(program.as_deref(), &settings.app_root, settings.env_path.as_deref(), &env)
+}
+
+/// Who installed this server.
+#[must_use]
+pub fn installed_by(settings: &am_settings::Settings) -> InstalledBy {
+    installed_by_of(signs_here(settings))
+}
+
+/// Who runs the container of this server, and so changes its version : API Maker Cloud (its record : it gives its
+/// servers the token of Launchpad too), API Maker Launchpad, or whoever made the container ([`InstalledBy::Docker`]).
+#[must_use]
+pub fn container_run_by(settings: &am_settings::Settings) -> InstalledBy {
+    container_run_by_of(signs_here(settings))
 }
 
 #[cfg(test)]
@@ -244,6 +269,27 @@ mod tests {
             ),
             InstalledBy::Launchpad
         );
+    }
+
+    #[test]
+    fn a_container_is_run_by_api_maker_cloud_by_launchpad_or_by_a_person() {
+        let root = tempfile::tempdir().expect("a folder");
+        let app = root.path().join("var/lib/api-maker");
+        std::fs::create_dir_all(&app).expect("made");
+        let program = program_at(root.path(), "opt/api-maker");
+        let run_by = |variable: &str, value: &str| {
+            let env = |name: &str| (name == variable).then(|| value.to_owned());
+            container_run_by_of(signs_of(Some(&program), &app, None, &env)).as_str()
+        };
+        assert_eq!(run_by("AM_LOCAL_RUN_TOKEN", "a-token-of-launchpad"), "launchpad");
+        assert_eq!(run_by("AM_LOCAL_RUN", "true"), "launchpad");
+        assert_eq!(run_by("AM_LOCAL_RUN_TOKEN", " "), "docker", "an empty token");
+        // The record of Launchpad stays in the folder of a person who goes on without it.
+        std::fs::write(app.join(".amcr-install.json"), b"{}").expect("written");
+        assert_eq!(run_by("AM_DOCKER_IMAGE", crate::product::DOCKER_REPOSITORY), "docker");
+        // API Maker Cloud gives its servers the token of Launchpad too.
+        std::fs::write(app.join(".amc-install.json"), b"{}").expect("written");
+        assert_eq!(run_by("AM_LOCAL_RUN_TOKEN", "a-token-of-launchpad"), "cloud");
     }
 
     #[test]

@@ -16,6 +16,7 @@ export type TSbRoute =
     | 'policies'
     | 'webhooks'
     | 'import-report'
+    | 'unmet-clear'
     | 'shadow'
     | 'shadow-clear'
     | 'graphql'

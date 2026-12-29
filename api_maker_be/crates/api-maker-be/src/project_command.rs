@@ -6,8 +6,14 @@
 //! `.run/engine.log`). A running engine describes itself in `.run/engine.json` ; `attach` finds it (it answers on its
 //! port), or starts one and waits for it. Exit codes : 0 done, 1 a check failed, 2 the command could not be done.
 
+mod query_output;
 mod supabase_database;
+mod supabase_functions;
+mod supabase_handed;
+mod supabase_keys;
 mod supabase_migrate;
+mod supabase_migrations;
+mod supabase_storage;
 
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
@@ -42,8 +48,13 @@ API Maker's own verbs :
   hook list                      The hooks of Auth which are on, and why one can not be called.
 
 Supabase verbs (put `npx api-maker` in front of a Supabase command) :
-  supabase status [-o pretty|env|json]       With the names `supabase status` prints.
+  supabase status [-o pretty|env|json|toml|yaml] [--override-name api.url=MY_URL]
+                                              With the names `supabase status` prints. Ends with 1 when no engine runs.
   supabase gen types typescript [--schema=public,…]   The Database type, as `supabase gen types typescript`.
+  supabase gen bearer-jwt --role <role> [--sub <id>] [--exp <time>] [--valid-for 30m] [--payload <json>]
+                                              A token to try the API with, signed with the project's signing key.
+  supabase gen signing-key [--algorithm ES256|RS256] [--append]
+                                              A new signing key : into the file signing_keys_path of [auth] names, else printed.
   supabase start | stop                       As start and stop.
   supabase init                               init, then api_maker/ written from ../supabase/ (import --convert-only).
   supabase import [--plan [-o json]] [--db=copy|fresh|url] [--start] …
@@ -67,14 +78,32 @@ Supabase verbs (put `npx api-maker` in front of a Supabase command) :
                                               the code at its commit (what was committed since kept on a branch),
                                               api_maker/ moved into the restore point, Supabase's database put back
                                               from its archive (--database). --delete=<id> deletes a restore point.
-  supabase migration new <name> | list | up   Migrations of migrations/ and ../supabase/migrations (up : apply the new ones).
-  supabase db reset [--no-seed]               The database made again from the migrations and the seed : what it held is
+  supabase migration new <name>               A new file of ../supabase/migrations, empty or with what the standard input holds.
+  supabase migration list | up                The migrations of migrations/ and ../supabase/migrations beside the ones the
+                                              database ran ; up : applies the new ones.
+  supabase migration down [--last=1]          The database made again without the last migrations it ran (as db reset).
+  supabase migration repair [<version> …] --status=applied|reverted
+                                              Writes the history right, and runs nothing.
+  supabase migration fetch                    The files of the migrations, from the history of the database.
+  supabase db push [--dry-run] [--include-all] [--include-seed] [--include-roles] [--skip-vault]
+                                              Applies the new migrations, as Supabase's own command does on a project.
+  supabase db query [\"<sql>\"] [--file=<file>] [--read-only] [-o table|json|csv]
+                                              Runs a statement.
+  supabase db start                           The database of the project alone.
+  supabase db reset [--no-seed] [--version=<version> | --last=<n>] [--sql-paths=<file> …]
+                                              The database made again from the migrations and the seed : what it held is
                                               gone, the files of Storage too. Only the one API Maker runs in Docker for
                                               this folder.
+  (--db-url=<url> names another database, for migration list | up | repair | fetch, db push, db query and gen types.)
   supabase test db [<file or folder> …] [--db-url=<url>]
                                               The pgTAP tests of ../supabase/tests, run by pg_prove in Docker.
   supabase test new <name>                    Writes ../supabase/tests/<name>_test.sql.
-  supabase functions new <name> | list | serve
+  supabase functions new <name> [--auth=none|apikey|user] | list | serve
+  supabase functions deploy [<name> …] [--no-verify-jwt] [--prune]
+                                              The engine serves what ../supabase/functions holds now (its copy in
+                                              edge_functions/).
+  supabase functions download [<name>]        That copy back into ../supabase/functions.
+  supabase functions delete <name>            The engine serves it no longer ; ../supabase/functions stays.
   supabase secrets set NAME=VALUE … [--env-file=<file>]   Secrets of the Edge Functions, in edge_functions/.env
                                               (yours only, never committed) : read within seconds.
   supabase secrets list [-o json]             Their names and SHA-256 digests, never a value.
@@ -83,13 +112,21 @@ Supabase verbs (put `npx api-maker` in front of a Supabase command) :
                                               The bytes of Storage's files, from the Supabase project : the database
                                               came with their rows only. Kept under the versions of the rows. The key :
                                               --key, else SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY.
+  supabase storage ls | cp | mv | rm [-r] ss:///bucket/folder/file …
+                                              The files of Storage (cp : from this machine, or to it).
+  supabase seed buckets                       The buckets of [storage.buckets], with their files.
+  supabase logs                               The end of the engine's log, as logs.
+  supabase db diff | dump | lint | pull | advisors | schema …, migration squash, inspect …, issues, gen types --lang=…,
+  config validate | convert
+                                              Done by Supabase's own command line (node_modules/.bin/supabase, or the
+                                              one of the machine), told where the database of this project is.
   supabase doctor                             What ../supabase uses, and how each finding is fixed.
 
 --dir : the api_maker folder ; by default ./api_maker (or the current folder when it holds config.toml).
 ";
 
-/// The options which take no value : `--plan supabase` is never the value `supabase` of `--plan`.
-const FLAGS: [&str; 21] = [
+/// The options which take no value : `--plan supabase` is never the value `supabase` of `--plan`. (`remote` may have one after `=`.)
+const FLAGS: [&str; 42] = [
     "json",
     "force",
     "dry-run",
@@ -111,6 +148,90 @@ const FLAGS: [&str; 21] = [
     "yes",
     "convert-only",
     "no-seed",
+    "all",
+    "append",
+    "experimental",
+    "ignore-health-check",
+    "include-all",
+    "include-roles",
+    "include-seed",
+    "inspect",
+    "inspect-main",
+    "interactive",
+    "legacy-bundle",
+    "no-backup",
+    "no-verify-jwt",
+    "prune",
+    "read-only",
+    "recursive",
+    "remote",
+    "skip-vault",
+    "use-api",
+    "use-docker",
+    "use-orioledb",
+];
+
+/// The options of one letter.
+const SHORT: [(char, &str); 9] = [
+    ('f', "file"),
+    ('i', "interactive"),
+    ('j', "jobs"),
+    ('o', "output"),
+    ('p', "password"),
+    ('r', "recursive"),
+    ('s', "schema"),
+    ('t', "template"),
+    ('x', "exclude"),
+];
+
+/// The options any command of Supabase takes, which change nothing here.
+const OF_EVERY_COMMAND: [&str; 16] = [
+    "agent",
+    "create-ticket",
+    "debug",
+    "dir",
+    "dns-resolver",
+    "experimental",
+    "json",
+    "local",
+    "log-level",
+    "network-id",
+    "output",
+    "output-format",
+    "profile",
+    "workdir",
+    "yes",
+    "stack",
+];
+
+/// The options each command of Supabase follows, by its first words. Another one is said, never passed over in silence.
+const FOLLOWED: &[(&str, &[&str])] = &[
+    ("db push", &["db-url", "dry-run", "include-all", "include-roles", "include-seed", "skip-vault"]),
+    ("db query", &["db-url", "file", "read-only"]),
+    ("db reset", &["db-url", "last", "linked", "no-seed", "sql-paths", "version"]),
+    ("db start", &["from-backup"]),
+    // (Nothing is bundled here, and one file goes after the other.)
+    ("functions deploy", &["jobs", "legacy-bundle", "no-verify-jwt", "prune", "use-api", "use-docker"]),
+    ("functions download", &["legacy-bundle", "use-api", "use-docker"]),
+    ("functions new", &["auth"]),
+    ("gen bearer-jwt", &["exp", "payload", "role", "sub", "valid-for"]),
+    ("gen signing-key", &["algorithm", "append"]),
+    ("gen types", &["db-url", "lang", "query-timeout", "schema"]),
+    ("logs", &["lines"]),
+    ("migration down", &["db-url", "last"]),
+    ("migration fetch", &["db-url"]),
+    ("migration list", &["db-url"]),
+    ("migration repair", &["db-url", "status"]),
+    ("migration up", &["db-url", "include-all"]),
+    ("secrets set", &["env-file"]),
+    ("status", &["override-name"]),
+    ("storage cp", &["cache-control", "content-type", "jobs", "recursive"]),
+    ("storage ls", &["recursive"]),
+    ("storage mv", &["recursive"]),
+    ("storage pull", &["bucket", "dry-run", "force", "from", "key", "parallel"]),
+    ("storage rm", &["recursive"]),
+    ("test db", &["db-url", "jobs", "linked"]),
+    ("test new", &["template"]),
 ];
 
 /// How long `start` waits for the engine to answer.
@@ -126,6 +247,9 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
     }
     let options = Options::parse(args);
     let verbs: Vec<&str> = options.verbs.iter().map(String::as_str).collect();
+    for said in options.passed_over() {
+        err(&format!("Warning: {said}\n"));
+    }
     let done = match verbs.as_slice() {
         [] | ["help"] | ["supabase", "help"] | ["supabase"] => {
             out(HELP);
@@ -143,7 +267,9 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
         ["hook" | "hooks", "new", name] => hook_new(&options, name),
         ["hook" | "hooks"] | ["hook" | "hooks", "list"] => hooks_list(&options),
         ["supabase", "status"] => status(&options, true),
-        ["supabase", "gen", "types", "typescript" | "ts"] | ["supabase", "gen", "types"] => gen_types(&options),
+        ["supabase", "gen", "types", language @ ..] if is_typescript(&options, language) => gen_types(&options),
+        ["supabase", "gen", "signing-key"] => supabase_keys::signing_key(&options),
+        ["supabase", "gen", "bearer-jwt"] => supabase_keys::bearer_token(&options),
         ["supabase", "init"] => init(&options, true).and_then(|()| convert(&options)),
         // `import` and `migrate` are one verb : the whole move. Only the converter : `--convert-only` (or `--dry-run`).
         ["supabase", "import" | "migrate"] if options.flag("convert-only") || options.flag("dry-run") => {
@@ -151,18 +277,39 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
         }
         ["supabase", "import" | "migrate"] => supabase_migrate::migrate(&options),
         ["supabase", "restore"] => supabase_migrate::restore(&options),
-        ["supabase", "migration", "up"] => migration_up(&options),
-        ["supabase", "migration", "new", name] => migration_new(&options, name),
-        ["supabase", "migration", "list"] => migration_list(&options),
+        ["supabase", "migration" | "migrations", "up"] => supabase_migrations::up(&options),
+        ["supabase", "migration" | "migrations", "new", name] => supabase_migrations::new(&options, name),
+        ["supabase", "migration" | "migrations", "list"] => supabase_migrations::list(&options),
+        ["supabase", "migration" | "migrations", "down"] => supabase_database::down(&options),
+        ["supabase", "migration" | "migrations", "repair", versions @ ..] => {
+            supabase_migrations::repair(&options, versions)
+        }
+        ["supabase", "migration" | "migrations", "fetch"] => supabase_migrations::fetch(&options),
+        ["supabase", "db", "push"] => supabase_migrations::push(&options),
+        ["supabase", "db", "query"] => supabase_migrations::query(&options, None),
+        ["supabase", "db", "query", sql] => supabase_migrations::query(&options, Some(sql)),
+        ["supabase", "db", "start"] => supabase_migrations::start_database(&options),
         ["supabase", "db", "reset"] => supabase_database::reset(&options),
         ["supabase", "test", "db", paths @ ..] => supabase_database::test(&options, paths),
         ["supabase", "test", "new", name] => supabase_database::new_test(&options, name),
-        ["supabase", "functions", "new", name] => function_new(&options, name),
-        ["supabase", "functions", "list"] => functions_list(&options),
+        ["supabase", "functions", "new", name] => supabase_functions::new(&options, name),
+        ["supabase", "functions", "list"] => supabase_functions::list(&options),
+        ["supabase", "functions", "deploy", names @ ..] => supabase_functions::deploy(&options, names),
+        ["supabase", "functions", "delete", name] => supabase_functions::delete(&options, name),
+        ["supabase", "functions", "download"] => supabase_functions::download(&options, None),
+        ["supabase", "functions", "download", name] => supabase_functions::download(&options, Some(name)),
         ["supabase", "secrets", "set", given @ ..] => secrets_set(&options, given),
         ["supabase", "secrets", "list"] => secrets_list(&options),
         ["supabase", "secrets", "unset", names @ ..] => secrets_unset(&options, names),
         ["supabase", "storage", "pull"] => storage_pull(&options),
+        ["supabase", "storage", "ls"] => supabase_storage::list(&options, None),
+        ["supabase", "storage", "ls", path] => supabase_storage::list(&options, Some(path)),
+        ["supabase", "storage", "cp", from, to] => supabase_storage::copy(&options, from, to),
+        ["supabase", "storage", "mv", from, to] => supabase_storage::move_to(&options, from, to),
+        ["supabase", "storage", "rm", files @ ..] => supabase_storage::remove(&options, files),
+        ["supabase", "seed", "buckets"] => supabase_storage::seed_buckets(&options),
+        ["supabase", "logs"] => logs(&options),
+        ["supabase", verbs @ ..] if supabase_handed::is_handed(verbs) => supabase_handed::hand_on(&options, args),
         ["supabase", ..] => Err(Failure::Usage(format!(
             "`supabase {}` is not done by API Maker. The nearest : `npx api-maker supabase --help` lists what is.",
             options.verbs[1..].join(" ")
@@ -182,6 +329,7 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
             err(&format!("{said}\n"));
             ExitCode::from(2)
         }
+        Err(Failure::Ended(code)) => ExitCode::from(code),
     }
 }
 
@@ -200,10 +348,41 @@ fn err(text: &str) {
     let _ = std::io::stderr().write_all(text.as_bytes());
 }
 
-/// Why a verb failed : a check which found problems (1), or the verb could not be done (2).
+/// Asks before something which can not be taken back. `--yes` says yes ; where nobody sits at a terminal, `by_default` is the answer, as
+/// for the Supabase CLI.
+fn confirmed(options: &Options, question: &str, by_default: bool) -> bool {
+    use std::io::IsTerminal as _;
+    if options.flag("yes") || std::env::var("SUPABASE_YES").is_ok_and(|said| said == "1" || said == "true") {
+        return true;
+    }
+    if !std::io::stdin().is_terminal() {
+        return by_default;
+    }
+    err(&format!("{question} [{}] ", if by_default { "Y/n" } else { "y/N" }));
+    let mut answer = String::new();
+    let _ = std::io::stdin().read_line(&mut answer);
+    match answer.trim().to_lowercase().as_str() {
+        "" => by_default,
+        said => matches!(said, "y" | "yes"),
+    }
+}
+
+/// Why a verb failed : a check which found problems (1), the verb could not be done (2), or another program did it and ended with this
+/// code (it said why).
 enum Failure {
     Check(String),
     Usage(String),
+    Ended(u8),
+}
+
+impl Failure {
+    /// What it says.
+    fn said(self) -> String {
+        match self {
+            Self::Check(said) | Self::Usage(said) => said,
+            Self::Ended(code) => format!("it ended with {code}"),
+        }
+    }
 }
 
 impl From<String> for Failure {
@@ -226,6 +405,10 @@ impl Options {
         while let Some(argument) = given.next() {
             if let Some(option) = argument.strip_prefix("--") {
                 match option.split_once('=') {
+                    // (`--remote=<url>` is what version 3 of the Supabase CLI calls `--db-url`.)
+                    Some(("remote", url)) if url.contains("://") => {
+                        options.named.push(("db-url".to_owned(), url.to_owned()));
+                    }
                     Some((name, value)) => options.named.push((name.to_owned(), value.to_owned())),
                     // `--schema public,reporting` : a value follows, unless the option is a flag.
                     None if !FLAGS.contains(&option) && given.peek().is_some_and(|next| !next.starts_with('-')) => {
@@ -234,14 +417,19 @@ impl Options {
                     }
                     None => options.named.push((option.to_owned(), "true".to_owned())),
                 }
-            } else if let Some(short) = argument.strip_prefix('-').filter(|short| short.len() == 1) {
-                let name = match short {
-                    "o" => "output",
-                    "s" => "schema",
-                    other => other,
+            } else if let Some(letter) = argument.strip_prefix('-').and_then(|short| short.chars().next()) {
+                // `-o json`, `-o=json`, `-ojson` ; `-r` takes no value.
+                let name = SHORT.iter().find(|(short, _)| *short == letter);
+                let name = name.map_or_else(|| letter.to_string(), |(_, name)| (*name).to_owned());
+                let rest = argument.get(1 + letter.len_utf8()..).unwrap_or_default();
+                let value = if FLAGS.contains(&name.as_str()) {
+                    "true".to_owned()
+                } else if rest.is_empty() {
+                    given.next().cloned().unwrap_or_default()
+                } else {
+                    rest.strip_prefix('=').unwrap_or(rest).to_owned()
                 };
-                let value = given.next().cloned().unwrap_or_default();
-                options.named.push((name.to_owned(), value));
+                options.named.push((name, value));
             } else {
                 options.verbs.push(argument.clone());
             }
@@ -264,6 +452,49 @@ impl Options {
 
     fn flag(&self, name: &str) -> bool {
         self.get(name).is_some_and(|value| value != "false")
+    }
+
+    /// `-o json`, `--output-format json` (version 3 of the Supabase CLI), `--json`.
+    fn wants_json(&self) -> bool {
+        self.flag("json") || self.get("output") == Some("json") || self.get("output-format") == Some("json")
+    }
+
+    /// The options of a Supabase command which are not followed, each with a word on it : never passed over in silence.
+    fn passed_over(&self) -> Vec<String> {
+        let words = match self.verbs.as_slice() {
+            [first, words @ ..] if first == "supabase" => words.join(" "),
+            _ => return Vec::new(),
+        };
+        let verbs: Vec<&str> = self.verbs.iter().skip(1).map(String::as_str).collect();
+        // (`import`, `migrate` and `restore` are API Maker's own ; what is handed on is told everything.)
+        let own = ["import", "migrate", "restore", "init", "doctor"].iter().any(|verb| verbs.first() == Some(verb));
+        if own || verbs.is_empty() || (supabase_handed::is_handed(&verbs) && !words.starts_with("gen types")) {
+            return Vec::new();
+        }
+        let words = words.replacen("migrations ", "migration ", 1);
+        let followed = FOLLOWED.iter().find(|(verbs, _)| words.starts_with(verbs)).map_or(&[][..], |(_, names)| names);
+        let mut said: Vec<String> = Vec::new();
+        for (name, _) in &self.named {
+            if OF_EVERY_COMMAND.contains(&name.as_str()) || followed.contains(&name.as_str()) {
+                continue;
+            }
+            let why = match (name.as_str(), words.as_str()) {
+                ("exclude" | "ignore-health-check", _) => "the services of Supabase are one program here",
+                ("no-backup", "stop") => "the database is kept : `npx api-maker supabase db reset` makes it again",
+                ("all" | "project-id", "stop") => "the engine of this folder is stopped",
+                (
+                    "env-file" | "import-map" | "inspect" | "inspect-mode" | "inspect-main" | "no-verify-jwt",
+                    "functions serve",
+                ) => "edge_functions/.env, and [functions.<name>] of config.toml, say it",
+                ("remote" | "linked" | "project-ref" | "password", _) => {
+                    "it names a project of supabase.com : the project of this folder is meant (--db-url=<url> names a database)"
+                }
+                _ => "API Maker has no such option",
+            };
+            said.push(format!("--{name} is not followed by `supabase {words}` : {why}."));
+        }
+        said.dedup();
+        said
     }
 
     /// The api_maker folder : `--dir`, else `./api_maker`, else the current folder when it holds `config.toml`.
@@ -290,6 +521,21 @@ fn absolute(folder: &Path) -> Result<PathBuf, String> {
 /// The context of the project of a folder : its settings, its keys, its database.
 fn context_of(folder: &Path) -> Result<Context, String> {
     machine::context_of(folder)
+}
+
+/// The project of the folder on its own database, or on the one `--db-url` names.
+fn of_database(options: &Options) -> Result<Context, Failure> {
+    let mut context = context_of(&options.folder())?;
+    if let Some(url) = options.get("db-url") {
+        url.clone_into(&mut context.db_url);
+    }
+    Ok(context)
+}
+
+/// Whether `gen types` is asked for TypeScript : another language is Supabase's own command line's to write.
+fn is_typescript(options: &Options, language: &[&str]) -> bool {
+    let of_the_option = options.get("lang").is_none_or(|lang| lang == "typescript");
+    of_the_option && matches!(language, [] | ["typescript" | "ts"])
 }
 
 /// A runtime for what reaches the database.
@@ -574,10 +820,20 @@ fn status(options: &Options, supabase_names: bool) -> Result<(), Failure> {
     let folder = options.folder();
     let context = context_of(&folder)?;
     let described = running(&context.folder);
-    let values = cli::status_values(&context, described.as_ref(), supabase_names);
-    let output = options.get("output").unwrap_or(if options.flag("json") { "json" } else { "pretty" });
+    let mut values = cli::status_values(&context, described.as_ref(), supabase_names);
+    cli::rename_status(&mut values, &options.all("override-name"))?;
+    let output = if options.wants_json() { "json" } else { options.get("output").unwrap_or("pretty") };
     out(&cli::format_status(&values, output));
-    if output == "pretty" && described.is_none() {
+    if described.is_some() {
+        return Ok(());
+    }
+    // A script asks with it whether it has to start (`supabase status || supabase start`).
+    if supabase_names {
+        return Err(Failure::Check(
+            "No engine runs for this folder : `npx api-maker supabase start` runs it.".to_owned(),
+        ));
+    }
+    if output == "pretty" {
         out("\nNo engine runs for this folder : `api-maker dev` (or `api-maker project start`) runs it.\n");
     }
     Ok(())
@@ -605,11 +861,7 @@ fn logs(options: &Options) -> Result<(), Failure> {
 }
 
 fn gen_types(options: &Options) -> Result<(), Failure> {
-    let folder = options.folder();
-    let mut context = context_of(&folder)?;
-    if let Some(url) = options.get("db-url") {
-        url.clone_into(&mut context.db_url);
-    }
+    let context = of_database(options)?;
     let mut schemas = options.all("schema");
     if schemas.is_empty() {
         schemas.clone_from(&context.project.schemas);
@@ -656,20 +908,7 @@ fn convert(options: &Options) -> Result<(), Failure> {
     Ok(())
 }
 
-fn migration_up(options: &Options) -> Result<(), Failure> {
-    let context = context_of(&options.folder())?;
-    let applied = runtime()?.block_on(am_core::supabase::importer::migration_up(&context))?;
-    if applied.is_empty() {
-        out("Local database is up to date.\n");
-    } else {
-        for version in applied {
-            out(&format!("Applied migration {version}\n"));
-        }
-    }
-    Ok(())
-}
-
-// ───────────────────────────────────────────── migrations and functions of ../supabase
+// ───────────────────────────────────────────── what the commands of ../supabase share
 
 /// The `supabase/` folder beside the api_maker folder.
 fn supabase_folder(options: &Options) -> Result<PathBuf, String> {
@@ -690,74 +929,6 @@ fn checked_name(name: &str) -> Result<&str, String> {
     } else {
         Err(format!("`{name}` : a name is letters, digits, - and _"))
     }
-}
-
-fn migration_new(options: &Options, name: &str) -> Result<(), Failure> {
-    let name = checked_name(name)?;
-    let folder = supabase_folder(options)?.join("migrations");
-    std::fs::create_dir_all(&folder).map_err(|error| format!("{} : {error}", folder.display()))?;
-    let path = folder.join(format!("{}_{name}.sql", chrono::Utc::now().format("%Y%m%d%H%M%S")));
-    std::fs::write(&path, "").map_err(|error| format!("{} : {error}", path.display()))?;
-    out(&format!("Created new migration at {}\n", path.display()));
-    Ok(())
-}
-
-fn migration_list(options: &Options) -> Result<(), Failure> {
-    let folder = options.folder();
-    let local: Vec<String> =
-        am_core::supabase::importer::migration_files(&am_core::files::canonical(&folder).unwrap_or(folder))
-            .iter()
-            .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
-            .collect();
-    let context = context_of(&options.folder())?;
-    let applied: Vec<String> = runtime()?
-        .block_on(context.sql("SELECT coalesce(json_agg(version ORDER BY version), '[]')::text FROM supabase_migrations.schema_migrations", &[]))
-        .ok()
-        .and_then(|rows| rows.rows.first().and_then(|row| row.first().cloned().flatten()))
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
-    out(&format!("  {:<16} | {:<16} | Name\n", "Local", "Remote"));
-    for file in &local {
-        let version = file.split('_').next().unwrap_or_default();
-        let remote = if applied.iter().any(|found| found == version) { version } else { "" };
-        out(&format!(
-            "  {version:<16} | {remote:<16} | {}\n",
-            file.trim_end_matches(".sql").split_once('_').map_or("", |(_, name)| name)
-        ));
-    }
-    for version in applied.iter().filter(|version| !local.iter().any(|file| file.starts_with(version.as_str()))) {
-        out(&format!("  {:<16} | {version:<16} |\n", ""));
-    }
-    Ok(())
-}
-
-fn function_new(options: &Options, name: &str) -> Result<(), Failure> {
-    let name = checked_name(name)?;
-    let folder = supabase_folder(options)?.join("functions").join(name);
-    if folder.exists() {
-        return Err(Failure::Usage(format!("{} exists already", folder.display())));
-    }
-    std::fs::create_dir_all(&folder).map_err(|error| format!("{} : {error}", folder.display()))?;
-    let text = format!(
-        "// {name} : an Edge Function, served by API Maker at /functions/v1/{name}.\n\
-Deno.serve(async (req) => {{\n    const {{ name }} = await req.json().catch(() => ({{ name: 'world' }}))\n    return Response.json({{ message: `Hello ${{name}}!` }})\n}})\n"
-    );
-    std::fs::write(folder.join("index.ts"), text).map_err(|error| error.to_string())?;
-    out(&format!("Created new Function at {}\n", folder.display()));
-    Ok(())
-}
-
-fn functions_list(options: &Options) -> Result<(), Failure> {
-    let context = context_of(&options.folder())?;
-    for function in am_core::supabase::functions::listed(&context).as_array().into_iter().flatten() {
-        out(&format!(
-            "{:<24} verify_jwt={:<5} {}\n",
-            function["name"].as_str().unwrap_or_default(),
-            function["verify_jwt"].as_bool().unwrap_or(true),
-            function["file"].as_str().unwrap_or_default()
-        ));
-    }
-    Ok(())
 }
 
 // ───────────────────────────────────────────── the hooks of Auth
@@ -1174,7 +1345,28 @@ fn doctor(options: &Options, supabase: bool) -> Result<(), Failure> {
             out(&format!("❌ {}\n   fix : {}\n", finding.checked, finding.fix));
         }
     }
+    said_differently(&folder);
     if problems > 0 { Err(Failure::Check(format!("{problems} problem(s) found"))) } else { Ok(()) }
+}
+
+/// What of Supabase this project does not get as it is : its settings which are not followed, and what its app asked for and the
+/// engine does not know. (Told, and no problem of the machine.)
+fn said_differently(folder: &Path) {
+    for (file, missed) in am_core::supabase::missed_settings(folder) {
+        out(&format!("⚠️  {file} : {} : {}\n", am_supabase::import::names_of(&missed), missed.said));
+    }
+    let unmet = am_core::supabase::unmet::read(folder);
+    if unmet.is_empty() {
+        return;
+    }
+    out("⚠️  The app asked for this, and the engine does not know it :\n");
+    for seen in unmet.iter().take(20) {
+        let times = if seen.times == 1 { "once".to_owned() } else { format!("{} times", seen.times) };
+        out(&format!("   {} : {}, {times}\n", seen.service, seen.what));
+    }
+    if unmet.len() > 20 {
+        out(&format!("   and {} more, in {}\n", unmet.len() - 20, folder.join(".run").join("unmet.json").display()));
+    }
 }
 
 /// Whether the secrets of Vault can be read : how many there are, or why not. `None` : the database has no Vault, or an
@@ -1326,6 +1518,61 @@ mod tests {
         assert_eq!(options.all("schema"), ["public", "reporting"]);
         let options = parsed("attach --json");
         assert!(options.flag("json"));
+        // `-r` takes no value, `-ojson` holds its own ; what version 3 calls `--remote=<url>` is `--db-url`.
+        let options = parsed("supabase storage cp -r docs ss:///files/docs -j 4 --content-type text/plain");
+        assert_eq!(options.verbs, ["supabase", "storage", "cp", "docs", "ss:///files/docs"]);
+        assert!(options.flag("recursive") && options.get("jobs") == Some("4"));
+        assert!(parsed("supabase status -ojson").wants_json() && parsed("supabase status -o=json").wants_json());
+        assert!(parsed("supabase migration list --output-format json").wants_json());
+        let options = parsed("supabase db push --remote=postgresql://u:p@h:5432/d --dry-run");
+        assert_eq!(options.get("db-url"), Some("postgresql://u:p@h:5432/d"));
+        let options = parsed("supabase db push --remote --include-all");
+        assert!(options.get("db-url").is_none() && options.flag("remote") && options.flag("include-all"));
+    }
+
+    #[test]
+    fn an_option_which_is_not_followed_is_said() {
+        for followed in [
+            "supabase db push --include-all --dry-run --debug",
+            "supabase migration up --local",
+            "supabase migrations list -o json",
+            "supabase functions deploy hello --no-verify-jwt --use-api",
+            "supabase db diff --use-migra -f name",
+            "supabase import --db=fresh --start",
+            "supabase gen types --lang=go --swift-access-control=public",
+            "start --exclude studio",
+            "status -o env",
+        ] {
+            let said = parsed(followed).passed_over();
+            let expected = usize::from(followed.contains("swift"));
+            assert_eq!(said.len(), expected, "{followed} : {said:?}");
+        }
+        for (line, said) in [
+            (
+                "supabase start -x studio,imgproxy",
+                "--exclude is not followed by `supabase start` : the services of Supabase",
+            ),
+            ("supabase stop --no-backup", "--no-backup is not followed by `supabase stop` : the database is kept"),
+            (
+                "supabase db push --linked",
+                "--linked is not followed by `supabase db push` : it names a project of supabase.com",
+            ),
+            ("supabase functions deploy --project-ref abc", "--project-ref is not followed"),
+            ("supabase functions serve --env-file .env.local", "--env-file is not followed"),
+            (
+                "supabase migration new x --what",
+                "--what is not followed by `supabase migration new x` : API Maker has no such option",
+            ),
+        ] {
+            let found = parsed(line).passed_over();
+            assert!(found.len() == 1 && found[0].starts_with(said), "{line} : {found:?}");
+        }
+        // Each option of the table which takes no value is one the parser knows as such.
+        for name in
+            ["include-all", "include-roles", "include-seed", "skip-vault", "read-only", "append", "prune", "recursive"]
+        {
+            assert!(FLAGS.contains(&name) && FOLLOWED.iter().any(|(_, names)| names.contains(&name)), "{name}");
+        }
     }
 
     #[test]
@@ -1381,7 +1628,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("config.toml"), "[db]\nurl = \"postgresql://nobody@127.0.0.1:1/none\"\n").unwrap();
         let said = |line: &str| match storage_pull(&parsed(&format!("{line} --dir={}", folder.display()))) {
-            Err(Failure::Usage(said) | Failure::Check(said)) => said,
+            Err(failure) => failure.said(),
             Ok(()) => String::new(),
         };
         assert!(said("supabase storage pull").starts_with("--from is the address of the Supabase project"));
@@ -1440,9 +1687,12 @@ mod tests {
             }
         };
         assert!(refused("supabase").contains("nothing was changed"));
-        for option in ["linked", "version", "last", "db-url"] {
+        for option in ["linked", "db-url"] {
             assert!(refused(&format!("--{option}=1")).contains(&format!("--{option}")));
         }
+        assert!(refused("--version=20260101000000").contains("no such file"), "before anything is asked");
+        assert!(refused("--last=one").contains("--last is a number"));
+        assert!(refused("--last=1").contains("nothing was changed"));
     }
 
     #[test]
@@ -1486,13 +1736,13 @@ mod tests {
             let folder = app.path().join("api_maker");
             match init(&parsed(&format!("supabase init --dir={}", folder.display())), true) {
                 Ok(()) => Ok(std::fs::read_to_string(folder.join("config.toml")).unwrap()),
-                Err(Failure::Usage(said) | Failure::Check(said)) => Err(said),
+                Err(failure) => Err(failure.said()),
             }
         };
         let today = "{\n  // made by supabase init\n  \"project_id\": \"demo\",\n  \"api\": { \"port\": 54399 },\n  \"local_smtp\": { \"port\": 54398, },\n}\n";
         let config = wrote(&[("config.jsonc", today)]).unwrap();
         assert!(config.contains("name = \"demo\"") && config.contains("[api]\nport = 54399\n"), "{config}");
-        assert!(config.ends_with("port = 54398\n"), "{config}");
+        assert!(config.contains("\nport = 54398\n"), "{config}");
         assert!(config.contains("# The settings of supabase/ (config.jsonc or config.toml) are the defaults"));
         let older = "project_id = \"demo\"\n[api]\nport = 54399\n[inbucket]\nport = 54398\n";
         assert_eq!(wrote(&[("config.toml", older)]), Ok(config.clone()), "the same file");
@@ -1548,7 +1798,7 @@ mod tests {
         assert!(init(&options, true).is_ok());
         assert_eq!(std::fs::read_to_string(folder.join("config.toml")).unwrap(), "kept");
         // Migrations and functions of ../supabase.
-        assert!(migration_new(&options, "add_things").is_ok());
+        assert!(supabase_migrations::write_new(&options, "add_things", "select 1;\n").is_ok());
         let made: Vec<String> = std::fs::read_dir(app.path().join("supabase").join("migrations"))
             .unwrap()
             .filter_map(Result::ok)
@@ -1558,8 +1808,112 @@ mod tests {
             made[0].ends_with("_add_things.sql") && made[0].len() == "20260101000000_add_things.sql".len(),
             "{made:?}"
         );
-        assert!(function_new(&options, "greet").is_ok());
+        let text = std::fs::read_to_string(app.path().join("supabase").join("migrations").join(&made[0])).unwrap();
+        assert_eq!(text, "select 1;\n", "what another command wrote into it");
+        assert!(supabase_migrations::write_new(&options, "with words", "").is_ok(), "as Supabase takes it");
+        for refused in ["../x", "a/b", " "] {
+            assert!(supabase_migrations::write_new(&options, refused, "").is_err(), "{refused}");
+        }
+        assert!(supabase_functions::new(&options, "greet").is_ok());
         assert!(app.path().join("supabase/functions/greet/index.ts").is_file());
-        assert!(function_new(&options, "greet").is_err());
+        assert!(supabase_functions::new(&options, "greet").is_err());
+    }
+
+    #[test]
+    fn functions_are_deployed_deleted_and_brought_back() {
+        let app = tempfile::tempdir().unwrap();
+        let supabase = app.path().join("supabase");
+        std::fs::create_dir_all(supabase.join("functions/_shared")).unwrap();
+        std::fs::write(supabase.join("config.toml"), "project_id = \"demo\"\n[api]\nport = 54321\n").unwrap();
+        std::fs::write(supabase.join("functions/_shared/cors.ts"), "export const cors = 1\n").unwrap();
+        let folder = app.path().join("api_maker");
+        let options = parsed(&format!("supabase init --dir={}", folder.display()));
+        assert!(init(&options, true).is_ok());
+        for name in ["one", "two"] {
+            assert!(supabase_functions::new(&options, name).is_ok());
+        }
+        std::fs::write(supabase.join("functions/one/more.ts"), "export const more = 1\n").unwrap();
+        let copy = |path: &str| std::fs::read_to_string(folder.join("edge_functions").join(path)).ok();
+        let config = || std::fs::read_to_string(folder.join("config.toml")).unwrap();
+        // One of them, with what all of them share.
+        assert!(supabase_functions::deploy(&options, &["one"]).is_ok());
+        assert!(copy("one/index.ts").is_some() && copy("one/more.ts").is_some() && copy("_shared/cors.ts").is_some());
+        assert!(copy("two/index.ts").is_none());
+        assert!(supabase_functions::deploy(&options, &["none"]).is_err(), "no such function");
+        // All of them, after a change : the new text is there, and a file which went is gone.
+        std::fs::write(supabase.join("functions/one/index.ts"), "// changed\n").unwrap();
+        std::fs::remove_file(supabase.join("functions/one/more.ts")).unwrap();
+        let open = parsed(&format!("supabase functions deploy --no-verify-jwt --dir={}", folder.display()));
+        assert!(supabase_functions::deploy(&open, &[]).is_ok());
+        assert_eq!(copy("one/index.ts").as_deref(), Some("// changed\n"));
+        assert!(copy("one/more.ts").is_none() && copy("two/index.ts").is_some());
+        assert!(config().contains("[functions.one]\nverify_jwt = false"), "{}", config());
+        // A copy somebody changed in the panel is not written over in silence ; `download` takes it home.
+        std::fs::write(folder.join("edge_functions/two/index.ts"), "// of the panel\n").unwrap();
+        match supabase_functions::deploy(&options, &[]) {
+            Err(failure) => assert!(failure.said().contains("edge_functions/two/index.ts")),
+            Ok(()) => panic!("it is said"),
+        }
+        let yes = parsed(&format!("supabase functions download --yes --dir={}", folder.display()));
+        assert!(supabase_functions::download(&yes, Some("two")).is_ok());
+        assert_eq!(std::fs::read_to_string(supabase.join("functions/two/index.ts")).unwrap(), "// of the panel\n");
+        assert!(supabase_functions::deploy(&options, &[]).is_ok(), "the same in both");
+        assert!(supabase_functions::download(&yes, Some("none")).is_err());
+        // Deleted : its copy goes, its source stays, and nothing serves it until it is deployed again.
+        let served = || am_core::supabase::functions::names(&context_of(&folder).unwrap());
+        assert_eq!(served(), ["one", "two"]);
+        assert!(supabase_functions::delete(&options, "two").is_ok());
+        assert_eq!(served(), ["one"]);
+        assert!(copy("two/index.ts").is_none() && supabase.join("functions/two/index.ts").is_file());
+        assert!(supabase_functions::delete(&options, "none").is_err());
+        assert!(supabase_functions::deploy(&options, &["two"]).is_ok());
+        assert_eq!(served(), ["one", "two"]);
+        assert!(!config().contains("enabled = false"), "{}", config());
+        // `--prune` : the ones the source does not have go, once somebody says so.
+        std::fs::remove_dir_all(supabase.join("functions/two")).unwrap();
+        assert!(supabase_functions::deploy(&parsed(&format!("x --prune --dir={}", folder.display())), &[]).is_ok());
+        assert!(copy("two/index.ts").is_some(), "nobody said yes");
+        assert!(
+            supabase_functions::deploy(&parsed(&format!("x --prune --yes --dir={}", folder.display())), &[]).is_ok()
+        );
+        assert_eq!(served(), ["one"]);
+        // A function anybody may call.
+        let none = parsed(&format!("supabase functions new --auth none --dir={}", folder.display()));
+        assert!(supabase_functions::new(&none, "open").is_ok());
+        assert!(config().contains("[functions.open]\nverify_jwt = false"));
+    }
+
+    #[test]
+    fn a_signing_key_is_written_where_the_settings_name_it() {
+        let app = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(app.path().join("supabase")).unwrap();
+        let settings = "project_id = \"demo\"\n[auth]\nsigning_keys_path = \"./signing_keys.json\"\n";
+        std::fs::write(app.path().join("supabase/config.toml"), settings).unwrap();
+        let folder = app.path().join("api_maker");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("config.toml"), "").unwrap();
+        let of = |more: &str| parsed(&format!("supabase gen signing-key {more} --dir={}", folder.display()));
+        let file = app.path().join("supabase/signing_keys.json");
+        let keys = || serde_json::from_str::<Vec<Value>>(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        // (The file is not there yet : the settings name it, and nothing else of the project can be read.)
+        assert!(supabase_keys::signing_key(&of("")).is_ok());
+        assert!(supabase_keys::signing_key(&of("--append --algorithm RS256")).is_ok());
+        let algorithms =
+            |keys: &[Value]| keys.iter().map(|key| key["alg"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(algorithms(&keys()), ["ES256", "RS256"]);
+        let first = keys()[0].clone();
+        assert!(supabase_keys::signing_key(&of("")).is_err(), "keys are not thrown away in silence");
+        assert_eq!(keys()[0], first);
+        assert!(supabase_keys::signing_key(&of("--yes")).is_ok());
+        assert!(keys().len() == 1 && keys()[0] != first);
+        assert!(supabase_keys::signing_key(&of("--algorithm HS256")).is_err());
+        // A token of it, which the project takes.
+        let token = |more: &str| {
+            supabase_keys::bearer_token(&parsed(&format!("supabase gen bearer-jwt {more} --dir={}", folder.display())))
+        };
+        assert!(token("--role authenticated --sub 7a1f3c52-5bd0-4c9b-9a3e-0b6f0c0a4d11").is_ok());
+        for refused in ["", "--role a --valid-for 5", "--role a --exp tomorrow", "--role a --payload x"] {
+            assert!(token(refused).is_err(), "{refused}");
+        }
     }
 }

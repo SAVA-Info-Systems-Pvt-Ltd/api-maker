@@ -1,0 +1,38 @@
+// The database Supabase gives a project : its roles, and every object of the schemas its services keep there, with its owner, its rights
+// and its words. An app's own SQL leans on all of it (`auth.uid()`, `storage.objects`, `realtime.send`, `grant … to authenticated`).
+
+// The schemas a project has from the start. (`_realtime`, `_analytics`, `_supavisor`, `supabase_realtime_messages_publication` : what
+// Supabase's own programs keep for themselves.)
+const SCHEMAS = ['auth', 'storage', 'realtime', 'extensions', 'graphql', 'graphql_public', 'vault', 'supabase_functions', 'pgbouncer', 'cron', 'net', 'pgmq', 'public']
+const OURS = `n.nspname in (${SCHEMAS.map((name) => `'${name}'`)})`
+// What an extension brings is told by the extension, what the project's migrations and the stories made by nobody.
+const own = (table, id) => `not exists (select from pg_depend d where d.classid = '${table}'::regclass and d.objid = ${id} and d.deptype = 'e')`
+const rights = (column, kind, owner) => `(select json_agg(said order by said) from (select distinct format('%s %s%s by %s', coalesce(nullif(a.grantee, 0)::regrole::text, 'public'), a.privilege_type, case when a.is_grantable then ' and may give it' else '' end, a.grantor::regrole) as said from aclexplode(coalesce(${column}, acldefault(${kind}, ${owner}))) a) r)`
+
+const TOLD = {
+  roles: `select r.rolname as name, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication, rolbypassrls, rolconnlimit, rolconfig from pg_roles r where r.rolname !~ '^pg_' and r.rolname !~ '^(cli|story|own)_'`,
+  members: `select format('%s in %s', m.member::regrole, m.roleid::regrole) as name, json_agg(json_build_object('by', m.grantor::regrole, 'admin', admin_option, 'inherit', inherit_option, 'set', set_option) order by m.grantor::regrole::text) as how from pg_auth_members m where m.member::regrole::text !~ '^(cli|story|own)_' and m.roleid::regrole::text !~ '^(cli|story|own)_' group by 1`,
+  settings: `select format('%s %s', coalesce(nullif(setrole, 0)::regrole::text, 'all'), case when setdatabase = 0 then 'everywhere' else 'here' end) as name, setconfig from pg_db_role_setting`,
+  parameters: `select p.parname as name, ${rights('p.paracl', `'p'`, '10')} as rights from pg_parameter_acl p`,
+  schemas: `select n.nspname as name, n.nspowner::regrole as owner, ${rights('n.nspacl', `'n'`, 'n.nspowner')} as rights from pg_namespace n where ${OURS}`,
+  given: `select format('%s in %s, %s', d.defaclrole::regrole, coalesce(nullif(d.defaclnamespace, 0)::regnamespace::text, 'every schema'), d.defaclobjtype) as name, ${rights('d.defaclacl', `'r'`, 'd.defaclrole')} as rights from pg_default_acl d`,
+  extensions: `select e.extname as name, e.extnamespace::regnamespace as schema, e.extversion as version, e.extowner::regrole as owner from pg_extension e`,
+  events: `select e.evtname as name, e.evtowner::regrole as owner, e.evtevent as event, e.evtfoid::regproc as runs, e.evtenabled as enabled, e.evttags as tags from pg_event_trigger e`,
+  publications: `select p.pubname as name, p.pubowner::regrole as owner, p.puballtables, p.pubinsert, p.pubupdate, p.pubdelete, p.pubtruncate from pg_publication p where p.pubname <> 'supabase_realtime_messages_publication'`,
+  types: `select t.oid::regtype as name, t.typowner::regrole as owner, t.typtype as kind, (select json_agg(e.enumlabel order by e.enumsortorder) from pg_enum e where e.enumtypid = t.oid) as words from pg_type t join pg_namespace n on n.oid = t.typnamespace where ${OURS} and n.nspname <> 'public' and t.typtype in ('e', 'd', 'c', 'r') and (t.typrelid = 0 or exists (select from pg_class c where c.oid = t.typrelid and c.relkind = 'c')) and ${own('pg_type', 't.oid')}`,
+  relations: `select format('%s.%s', n.nspname, c.relname) as name, c.relkind as kind, c.relowner::regrole as owner, c.relrowsecurity as policies, c.relforcerowsecurity as forced, c.relispartition as part, c.reloptions as options, ${rights('c.relacl', `(case when c.relkind = 'S' then 's' else 'r' end)::"char"`, 'c.relowner')} as rights, case when c.relkind in ('v', 'm') then pg_get_viewdef(c.oid) end as asks, obj_description(c.oid, 'pg_class') as comment from pg_class c join pg_namespace n on n.oid = c.relnamespace where ${OURS} and n.nspname <> 'public' and c.relkind in ('r', 'v', 'm', 'p', 'S', 'f') and c.relname !~ '^messages_\\d{4}_\\d\\d_\\d\\d' and ${own('pg_class', 'c.oid')}`,
+  columns: `select format('%s.%s.%s', n.nspname, c.relname, a.attname) as name, format_type(a.atttypid, a.atttypmod) as type, a.attnotnull as needed, a.attidentity as counted, a.attgenerated as made, pg_get_expr(d.adbin, d.adrelid) as "default", a.attacl::text as rights, col_description(c.oid, a.attnum) as comment from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum where ${OURS} and n.nspname <> 'public' and a.attnum > 0 and not a.attisdropped and c.relkind in ('r', 'v', 'm', 'p', 'f') and c.relname !~ '^messages_\\d{4}_\\d\\d_\\d\\d' and ${own('pg_class', 'c.oid')}`,
+  order: `select format('%s.%s', n.nspname, c.relname) as name, json_agg(a.attname order by a.attnum) as columns from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace where ${OURS} and n.nspname <> 'public' and a.attnum > 0 and not a.attisdropped and c.relkind in ('r', 'v', 'p') and c.relname !~ '^messages_\\d{4}_\\d\\d_\\d\\d' and ${own('pg_class', 'c.oid')} group by 1`,
+  constraints: `select format('%s.%s %s', n.nspname, c.relname, k.conname) as name, pg_get_constraintdef(k.oid) as says, k.convalidated as valid from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace where ${OURS} and n.nspname <> 'public' and c.relname !~ '^messages_\\d{4}_\\d\\d_\\d\\d' and ${own('pg_class', 'c.oid')}`,
+  indexes: `select format('%s.%s', n.nspname, i.relname) as name, pg_get_indexdef(i.oid) as says, x.indisvalid as valid from pg_index x join pg_class i on i.oid = x.indexrelid join pg_class c on c.oid = x.indrelid join pg_namespace n on n.oid = c.relnamespace where ${OURS} and n.nspname <> 'public' and c.relname !~ '^messages_\\d{4}_\\d\\d_\\d\\d' and ${own('pg_class', 'c.oid')}`,
+  triggers: `select format('%s.%s %s', n.nspname, c.relname, t.tgname) as name, pg_get_triggerdef(t.oid) as says, t.tgenabled as enabled from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace where ${OURS} and n.nspname <> 'public' and not t.tgisinternal and c.relname !~ '^messages_\\d{4}_\\d\\d_\\d\\d'`,
+  functions: `select format('%s.%s(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) as name, p.proowner::regrole as owner, pg_get_function_arguments(p.oid) as asks, pg_get_function_result(p.oid) as gives, l.lanname as language, p.prokind as kind, p.provolatile as changes, p.prosecdef as "as its owner", p.proisstrict as strict, p.proparallel as parallel, p.proconfig as settings, ${rights('p.proacl', `'f'`, 'p.proowner')} as rights, regexp_replace(p.prosrc, '\\s+', ' ', 'g') as does from pg_proc p join pg_namespace n on n.oid = p.pronamespace join pg_language l on l.oid = p.prolang where ${OURS} and n.nspname <> 'public' and ${own('pg_proc', 'p.oid')}`
+}
+
+export default async function (side) {
+  for (const [what, sql] of Object.entries(TOLD)) {
+    const rows = JSON.parse((await side.sql(`select coalesce(json_agg(row_to_json(t) order by t.name::text), '[]') from (${sql}) t`)) || '[]')
+    // (Each object is a step of its own : one which is there alone is seen at once.)
+    for (const { name, ...said } of rows) side.note(`${what} : ${name}`, said)
+  }
+}

@@ -27,7 +27,7 @@ use super::read::{
 };
 use super::to_row::{self, Conversion, Counted, Counter, Mode};
 use super::to_schema::{Table, to_boolean};
-use super::{Api, Failure, deep, now_millis, read, schema, sql};
+use super::{Api, Failure, deep, flat, now_millis, read, schema, sql};
 use crate::app::App;
 use crate::aqp;
 use crate::cache;
@@ -81,9 +81,9 @@ pub async fn insert(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData) -
         let started = now_millis();
         let mut counted = Vec::new();
         let nested = Nested { query: &asked, transactions: &transactions, saved: saved_before.as_ref() };
-        let mut keys = Vec::new();
+        let mut found = Vec::new();
         let saved =
-            saved_rows(app, &request.headers, am, &mut query, &mut body, &mut counted, nested, with_rows, &mut keys)
+            saved_rows(app, &request.headers, am, &mut query, &mut body, &mut counted, nested, with_rows, &mut found)
                 .await;
         hooks::note_rows(&mut am.common, &body);
         am.common.db_query_execution_time_ms = now_millis() - started;
@@ -99,14 +99,15 @@ pub async fn insert(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData) -
         // A row of a master save is noted for the rows which belong to it.
         let primary_key = am.schema.as_deref().and_then(schema::primary_key);
         if let (Bson::Document(_), Some(rows)) = (&saved, &saved_before) {
-            rows.set(nested::saved_key(am), saved.clone(), primary_key.clone());
+            rows.set(nested::saved_key(am), saved.clone(), primary_key);
         }
         // The rows of virtual fields are saved now that the rows they came with are, each linked to its own. What goes
         // wrong with them is answered with the rows which were saved.
         let parents = if transactions.has_virtual(&am.common.request_id) {
             // An answer of how many rows were saved holds none of them.
             let read = if with_rows { &saved } else { &Bson::Undefined };
-            nested::parents_of_inserted(&body, &keys, read, primary_key.as_deref())
+            let key = am.schema.as_deref().map(schema::key_columns).unwrap_or_default();
+            nested::parents_of_inserted(&body, &found, read, &key)
         } else {
             Vec::new()
         };
@@ -122,12 +123,7 @@ pub async fn insert(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData) -
         am.common.wrote |= transactions.wrote();
         match virtual_rows {
             Ok(()) => Ok(saved),
-            Err(thrown) => Err(Box::new(Failure {
-                thrown,
-                data: Slot::Value(saved),
-                warnings: Slot::Absent,
-                total_count: Slot::Absent,
-            })),
+            Err(thrown) => Err(with_what_was_written(am, thrown, saved)),
         }
     }
     .await;
@@ -146,6 +142,12 @@ pub async fn insert(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData) -
     let mut envelope = finish(app, request, am, saved, Slot::Absent)?;
     envelope.insert("statusCode", status::CREATED);
     Ok(envelope)
+}
+
+/// What goes wrong once rows were written is answered with them, as the groups of the API user let it read them.
+fn with_what_was_written(am: &AmData, thrown: Thrown, mut rows: Bson) -> Box<Failure> {
+    let data = columns::check(am, Sending::User, &mut rows).map_or(Slot::Absent, |()| Slot::Value(rows));
+    Box::new(Failure { thrown, data, warnings: Slot::Absent, total_count: Slot::Absent })
 }
 
 /// Whether a request asks for the rows its rows refer to (`deep`). A call made inside the process never gets
@@ -409,6 +411,8 @@ pub async fn update_many(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmDa
     let (count, rows) = changed?;
     let mut answer = count_only(UPDATED_ROWS_COUNT, count);
     if let (Bson::Document(answer), Some(rows)) = (&mut answer, rows) {
+        let mut rows = Bson::Array(rows);
+        self::columns::check(am, Sending::User, &mut rows)?;
         answer.insert("updatedRows", rows);
     }
     hooks::after_on_body(app, request, &mut am.common, &mut body, &mut answer, &mut Slot::Absent).await?;
@@ -549,21 +553,22 @@ async fn changed_rows(
 
 /// What finds again the rows an update of many rows changed.
 enum Keys {
-    /// The values of the key of the rows (`_id` for MongoDB, the primary key of the schema of an SQL table).
-    Of(String, Vec<Bson>),
-    /// A table of SQL without a schema : API Maker does not know its key. Its rows are the ones `find` matches after
-    /// the update.
+    /// The key of each row (`_id` for MongoDB, every column of the key for an SQL table).
+    Of(Vec<Option<Document>>),
+    /// Nothing says it for certain : a table of SQL without a schema, whose key API Maker does not know, and keys which are
+    /// larger numbers than JavaScript holds. The rows are the ones `find` matches after the update.
     Unknown,
 }
 
 /// The keys of the rows a `find` of an update of many rows matches, before the update ([`Keys`]).
 async fn keys_of_rows(app: &Arc<App>, am: &mut AmData, find: &Bson) -> Outcome<Keys> {
-    let key = match am.schema.as_deref().and_then(schema::primary_key) {
+    let key = match am.schema.as_deref().map(schema::key_columns).filter(|key| !key.is_empty()) {
         Some(key) => key,
-        None if am.is_documents() => text::MONGO_ID.to_owned(),
+        None if am.is_documents() => vec![text::MONGO_ID.to_owned()],
         None => return Ok(Keys::Unknown),
     };
-    let mut asked = doc! { "find": find.clone(), "select": { key.as_str(): 1 } };
+    let selected: Document = key.iter().map(|column| (column.clone(), Bson::Int32(1))).collect();
+    let mut asked = doc! { "find": find.clone(), "select": selected };
     let rows = if am.is_documents() {
         let collection = collection_of(app, am).await?;
         find_rows(app, am, &collection, &mut asked, crate::consts::MAX_ROWS_RETURN).await?
@@ -573,21 +578,46 @@ async fn keys_of_rows(app: &Arc<App>, am: &mut AmData, find: &Bson) -> Outcome<K
     } else {
         Vec::new()
     };
-    let values = rows
-        .iter()
-        .filter_map(|row| row.as_document().and_then(|row| row.get(&key).or_else(|| get_in(row, &key))).cloned())
-        .collect();
-    Ok(Keys::Of(key, values))
+    let keys: Option<Vec<Option<Document>>> = rows.iter().map(|row| key_of_row(&key, row).map(Some)).collect();
+    Ok(keys.map_or(Keys::Unknown, Keys::Of))
+}
+
+/// The key of a row which was read, by every column of it. `None` when the row lacks one, or when one is a number which can be
+/// the rounded one of another row.
+fn key_of_row(key: &[String], row: &Bson) -> Option<Document> {
+    let row = row.as_document()?;
+    let value = |column: &String| {
+        let value = row.get(column).or_else(|| get_in(row, column)).filter(|value| !is_nullish(value))?;
+        // (MongoDB tells a large one as it is.)
+        let is_exact = |number: f64| number.abs() <= 9_007_199_254_740_992.0 || matches!(value, Bson::Int64(_));
+        am_value::js::value::as_number(value).is_none_or(is_exact).then(|| (column.clone(), value.clone()))
+    };
+    key.iter().map(value).collect()
 }
 
 /// The rows an update of many rows changed, as they are now : the rows with the keys read before the update, or the
-/// rows `find` matches now when the key of the table is not known.
+/// rows `find` matches now when nothing else says which they are. All of them are the person's, whose rows the request may
+/// reach only.
 async fn rows_of_keys(app: &Arc<App>, am: &mut AmData, keys: Keys, find: &Bson) -> Outcome<Vec<Bson>> {
-    let mut asked = match keys {
-        Keys::Of(_, values) if values.is_empty() => return Ok(Vec::new()),
-        Keys::Of(key, values) => doc! { "find": { key: { "$in": values } } },
-        Keys::Unknown => doc! { "find": find.clone() },
+    let own = read::own_rows(am);
+    let keys = match keys {
+        Keys::Of(keys) if keys.is_empty() => return Ok(Vec::new()),
+        Keys::Of(keys) => keys,
+        Keys::Unknown => return rows_of_find(app, am, find.clone()).await,
     };
+    let Some(of_keys) = sql::any_of(&keys.iter().flatten().collect::<Vec<_>>()) else { return Ok(Vec::new()) };
+    let of_keys = flat::both(of_keys, own.as_ref());
+    let rows = rows_of_find(app, am, Bson::Document(of_keys.clone())).await?;
+    if rows.len() <= keys.len() {
+        return Ok(rows);
+    }
+    // The schema calls a column the key which several rows have the value of : the ones which `find` still matches.
+    rows_of_find(app, am, Bson::Document(flat::both(of_keys, find.as_document()))).await
+}
+
+/// The rows a condition matches, whole.
+async fn rows_of_find(app: &Arc<App>, am: &mut AmData, find: Bson) -> Outcome<Vec<Bson>> {
+    let mut asked = doc! { "find": find };
     if am.is_documents() {
         let collection = collection_of(app, am).await?;
         return find_rows(app, am, &collection, &mut asked, crate::consts::MAX_ROWS_RETURN).await;
@@ -1099,6 +1129,7 @@ async fn change_by_id(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData,
     let transactions = am.common.internals.transactions.clone().unwrap_or_default();
     let saved_before = am.common.internals.saved.clone();
     let asked = query.clone();
+    read::beside_the_id(am, &mut query);
     let lock = table_lock(app, am).await;
     let updated = async {
         let nested = Nested { query: &asked, transactions: &transactions, saved: saved_before.as_ref() };
@@ -1129,12 +1160,7 @@ async fn change_by_id(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmData,
         am.common.wrote |= transactions.wrote();
         match virtual_rows {
             Ok(()) => Ok(updated),
-            Err(thrown) => Err(Box::new(Failure {
-                thrown,
-                data: Slot::Value(updated),
-                warnings: Slot::Absent,
-                total_count: Slot::Absent,
-            })),
+            Err(thrown) => Err(with_what_was_written(am, thrown, updated)),
         }
     }
     .await;
@@ -1184,7 +1210,16 @@ async fn updated_row(
     asked.insert("params", am.common.base_params.clone());
     asked.insert("body", body.clone());
     validation::validate("CrudGenPutAndReplaceApi", &Bson::Document(asked), true).map_err(Thrown::validation)?;
-    version_is_the_one_read(app, am, primary_key.as_deref(), &id, &body).await?;
+    version_is_the_one_read(app, am, primary_key.as_deref(), &id, query, &body).await?;
+    // A row may keep the unique values it has. The ones of a row the caller may not reach are taken, as for a row which is
+    // not there : the answer would tell which row has them otherwise.
+    let is_there = match am.schema.as_deref() {
+        Some(schema) if is_limited(query) && to_row::has_unique(schema) => {
+            let key = primary_key.clone().or_else(|| schema::primary_key(schema)).unwrap_or_else(|| "_id".to_owned());
+            is_truthy(&column_of_row(app, am, primary_key.as_deref(), &id, query, &key).await?)
+        }
+        _ => true,
+    };
 
     let is_mongo = am.is_documents();
     // From here on, whatever is thrown is answered as a list of errors.
@@ -1203,7 +1238,8 @@ async fn updated_row(
         Some(schema) => {
             // A row which replaces another one is a whole row, like a new one.
             let mode = if replace { Mode::Save } else { Mode::Update };
-            let rows = Rows { schema: &schema, mode, existing: Some(&id), nested: Some(nested), only_checked: false };
+            let existing = is_there.then_some(&id);
+            let rows = Rows { schema: &schema, mode, existing, nested: Some(nested), only_checked: false };
             let converted = converted_rows(app, &request.headers, am, rows, &mut body, &mut counted).await;
             if matches!(converted, Err(Thrown::NotDone(_))) {
                 give_back(app, &counted).await;
@@ -1254,28 +1290,21 @@ async fn updated_row(
 ///
 /// A call from the code of an account skips the check unless it asks for it (`skipConcurrencyControl: false`) :
 /// the parameter comes with the call.
+///
+/// The version of a row the caller may not reach is told nobody ([`column_of_row`]) : for the caller there is no such row.
 async fn version_is_the_one_read(
     app: &Arc<App>,
     am: &AmData,
     primary_key: Option<&str>,
     id: &Bson,
+    query: &Document,
     body: &Bson,
 ) -> Outcome<()> {
     if am.common.base_params.get("skipConcurrencyControl").is_some_and(is_truthy) {
         return Ok(());
     }
     let Some(column) = am.schema.as_deref().and_then(to_row::version_column).map(str::to_owned) else { return Ok(()) };
-    let row = if am.is_documents() {
-        let collection = collection_of(app, am).await?;
-        let mut filter = Document::new();
-        filter.insert(primary_key.unwrap_or("_id"), id.clone());
-        mongo::as_the_driver_sends(&mut filter);
-        collection.find_one(filter).await.map_err(mongo::exception)?.map_or(Bson::Null, Bson::Document)
-    } else {
-        let mut select = Document::new();
-        select.insert(column.clone(), 1);
-        sql::find_one(app, am, primary_key, id.clone(), &mut Document::new(), Some(select)).await?
-    };
+    let row = column_of_row(app, am, primary_key, id, query, &column).await?;
     let of = |row: &Bson| row.as_document().and_then(|row| row.get(&column)).cloned().unwrap_or(Bson::Undefined);
     let (kept, sent) = (of(&row), of(body));
     if is_truthy(&kept) && !am_value::js::value::strict_equals(&kept, &sent) {
@@ -1286,6 +1315,32 @@ async fn version_is_the_one_read(
         ]));
     }
     Ok(())
+}
+
+/// Whether a request which reaches one row by its id is limited to some rows beside it : by a hook, or to the rows of the
+/// person who calls (`find` of the query).
+fn is_limited(query: &Document) -> bool {
+    matches!(query.get("find"), Some(Bson::Document(find)) if !find.is_empty())
+}
+
+/// The row an update by id is about, with one column of it, before anything is changed. Nothing for a row the caller may not
+/// reach ([`is_limited`]).
+async fn column_of_row(
+    app: &Arc<App>,
+    am: &AmData,
+    primary_key: Option<&str>,
+    id: &Bson,
+    query: &Document,
+    column: &str,
+) -> Outcome<Bson> {
+    let select = doc! { column: 1 };
+    if !am.is_documents() {
+        return sql::find_one(app, am, primary_key, id.clone(), &mut query.clone(), Some(select)).await;
+    }
+    let mut filter = read::filter_by_id(am, primary_key.unwrap_or("_id"), id.clone(), query.get("find"), false);
+    mongo::as_the_driver_sends(&mut filter);
+    let row = collection_of(app, am).await?.find_one(filter).projection(select).await.map_err(mongo::exception)?;
+    Ok(row.map_or(Bson::Null, Bson::Document))
 }
 
 /// Changes a document of MongoDB (`MongodbOps.put`) : the columns are set, unless the body says itself what
@@ -1407,6 +1462,9 @@ fn shared_nested_values(columns: &mut Document, converted: &Bson) {
 /// Changes a row of an SQL database (`put` of the SQL kinds) : the row is read first when the answer is the
 /// row as it was, changed, and read again. A row which is not there is inserted when the request asks for it
 /// (`handleUpsertInUpdateQuery`).
+///
+/// A request which is limited to some rows (`find` of the query : the owner of the rows, a hook) answers for the others
+/// what it answers for a row which is not there : what it reads is asked for with the same conditions as what it changes.
 #[expect(clippy::too_many_arguments, reason = "what an update by id is made of")]
 async fn changed_row(
     app: &Arc<App>,
@@ -1439,6 +1497,20 @@ async fn changed_row(
     let select = sql_selection(app, am, query, false).await.map_err(as_raw)?;
     let (statement, key) =
         sql::update_statement(app, am, primary_key, &id, columns, query.get("find")).await.map_err(as_raw)?;
+    let of_schema = am.schema.as_deref().map(schema::key_columns).unwrap_or_default();
+    let limited = is_limited(query);
+    // The update can change what the row is found by : it is read by its key then, which is read before when the id of the
+    // request is not all of it.
+    let own = match of_schema.as_slice() {
+        _ if !limited => None,
+        [] => None,
+        [column] if *column == key => Some(doc! { column: id.clone() }),
+        several => {
+            let selected: Document = several.iter().map(|column| (column.clone(), Bson::Int32(1))).collect();
+            let there = sql::find_one(app, am, primary_key, id.clone(), query, Some(selected)).await;
+            key_of_row(several, &there.map_err(of_a_statement)?)
+        }
+    };
     let mut existing = if before || upsert {
         sql::find_one(app, am, primary_key, id.clone(), query, select.clone()).await.map_err(of_a_statement)?
     } else {
@@ -1448,7 +1520,7 @@ async fn changed_row(
         // The row is not there : it is inserted, as a new row with the id of the request.
         existing = Bson::Null;
         let mut row = columns.clone();
-        row.insert(key.clone(), id);
+        row.insert(key.clone(), id.clone());
         let mut row = Bson::Document(row);
         if let Some(schema) = am.schema.clone() {
             let mut counted = Vec::new();
@@ -1459,18 +1531,23 @@ async fn changed_row(
             }
             converted.map_err(as_raw)?;
         }
+        // A new row need not be one the hooks ask for : it is read by the key it comes with then. (Not when a row the caller may
+        // not reach has that key : a trigger of the table can give the new one another.)
+        let mut new = if limited { key_of_row(&of_schema, &row) } else { None };
+        if new.is_some() {
+            let there = sql::rows_found_by(app, am, std::slice::from_ref(&new), None, None).await;
+            new = new.filter(|_| there.is_ok_and(|there| there.is_empty()));
+        }
         let insert = sql::insert_statement(app, am, &row, false).await.map_err(as_raw)?;
         let inserted = sql::insert_rows(app, am, &insert, &row).await.map_err(of_a_statement)?;
         let saved = match inserted {
             // A generated API, and a table without a primary key, answer what the driver gave : nothing, where
             // the statement gives no rows.
             sql::Inserted::Answer(answer) => answer,
-            // The row is read by the primary key of its table, with the id as the request wrote it.
-            sql::Inserted::Ids(_) => {
-                let schema_key = am.schema.as_deref().and_then(schema::primary_key).unwrap_or_default();
-                let sent = request.param("id").map_or(Bson::Undefined, |id| Bson::String(id.to_owned()));
-                let rows = sql::rows_with(app, am, &schema_key, sent, select.clone()).await.map_err(of_a_statement)?;
-                rows.into_iter().next().unwrap_or(Bson::Undefined)
+            // The row is read by what the request asks for, which is there now.
+            sql::Inserted::Found(_) => {
+                let row = row_written(app, am, (primary_key, &id), query, select.clone(), new).await;
+                row.map_err(of_a_statement)?
             }
         };
         // Without anything to answer for the insert, the update goes on as for a row which was there.
@@ -1484,8 +1561,8 @@ async fn changed_row(
     // statement. It is read, as after an update, for the rows which belong to it.
     let unchanged =
         columns.is_empty() && am.kind.schema && (change.with_children || am.common.internals.saved.is_some());
-    let answer = if unchanged {
-        Bson::Undefined
+    let (answer, changed) = if unchanged {
+        (Bson::Undefined, false)
     } else {
         // An upsert which inserted the row noted nothing it saved : the columns are noted when they are updated.
         am.common.rows.update(columns.keys());
@@ -1498,10 +1575,38 @@ async fn changed_row(
         // A generated API answers what the driver gave.
         return Ok(answer);
     }
+    if limited {
+        let own = own.filter(|_| changed);
+        return row_written(app, am, (primary_key, &id), query, select, own).await.map_err(of_a_statement);
+    }
     // The row is read again by the id as the request wrote it.
     let sent = request.param("id").map_or(Bson::Undefined, |id| Bson::String(id.to_owned()));
     let rows = sql::rows_with(app, am, &key, sent, select).await.map_err(of_a_statement)?;
     Ok(rows.into_iter().next().unwrap_or(Bson::Undefined))
+}
+
+/// The row a request wrote in an SQL database, as it is now : by the id the request names, and by what the request is limited
+/// to beside it (`find` of the query). By the id alone, a row the caller may not reach would be the answer of an update
+/// which changed nothing.
+///
+/// What was written can be a row the request no longer asks for : the update of an order which is `new` makes it `paid`, and a
+/// new row need not be one a hook asks for. It is read by its key then (`own`), which is given only when it is known to be the
+/// one of the row the request wrote. When several rows have that key, nothing says which of them it is.
+async fn row_written(
+    app: &App,
+    am: &AmData,
+    (primary_key, id): (Option<&str>, &Bson),
+    query: &mut Document,
+    select: Option<Document>,
+    own: Option<Document>,
+) -> Outcome<Bson> {
+    let row = sql::find_one(app, am, primary_key, id.clone(), query, select.clone()).await?;
+    if is_truthy(&row) || own.is_none() {
+        return Ok(if is_truthy(&row) { row } else { Bson::Undefined });
+    }
+    let within = read::own_rows(am);
+    let mut rows = sql::rows_found_by(app, am, &[own], within.as_ref(), select).await?;
+    Ok(if rows.len() == 1 { rows.remove(0) } else { Bson::Undefined })
 }
 
 /// Converts, checks and inserts the rows of a request, and reads them back. Without `with_rows` (`returnData=false`)
@@ -1517,7 +1622,7 @@ async fn saved_rows(
     counted: &mut Vec<(String, f64)>,
     nested: Nested<'_>,
     with_rows: bool,
-    keys: &mut Vec<Bson>,
+    found: &mut Vec<Option<Document>>,
 ) -> Outcome<Bson> {
     let is_mongo = am.is_documents();
     let many = matches!(body, Bson::Array(_));
@@ -1553,7 +1658,7 @@ async fn saved_rows(
     }
 
     if is_mongo {
-        return inserted_documents(app, am, query, body, with_rows, keys).await.map_err(|thrown| match thrown {
+        return inserted_documents(app, am, query, body, with_rows, found).await.map_err(|thrown| match thrown {
             Thrown::Exception(exception) => Thrown::Errors(vec![mongo_error(&exception)]),
             other => other,
         });
@@ -1576,10 +1681,21 @@ async fn saved_rows(
         other => as_raw(other),
     };
     let insert = sql::insert_statement(app, am, body, true).await.map_err(as_raw)?;
+    // Somebody whose requests can be limited to some rows is told of no other one.
+    let hooks = &am.common.hooks;
+    let reaches_some = am.common.internals.serves_a_caller() && (hooks.own_rows.is_some() || hooks.any());
+    let taken = if reaches_some { sql::keys_taken(app, am, body).await.map_err(as_raw)? } else { HashSet::new() };
+    let known = |mut by: sql::FoundBy| {
+        let is_taken = |key: &Document| sql::text_of_key(key, key.keys()).is_some_and(|key| taken.contains(&key));
+        by.rows.iter_mut().filter(|key| key.as_ref().is_some_and(is_taken)).for_each(|key| *key = None);
+        by
+    };
+    // The rows of virtual fields are linked to their rows by the order of these.
+    let in_order = |by: &sql::FoundBy| if by.in_order { by.rows.clone() } else { Vec::new() };
     if !with_rows {
         // An insert which worked saved every row it was given : what fails is thrown.
-        if let sql::Inserted::Ids(ids) = sql::insert_rows(app, am, &insert, body).await.map_err(as_raw)? {
-            *keys = ids;
+        if let sql::Inserted::Found(by) = sql::insert_rows(app, am, &insert, body).await.map_err(as_raw)? {
+            *found = in_order(&known(by));
         }
         return Ok(count_only(SAVED_ROWS_COUNT, rows_given(body)));
     }
@@ -1591,14 +1707,62 @@ async fn saved_rows(
     }
     Ok(match sql::insert_rows(app, am, &insert, body).await.map_err(as_raw)? {
         sql::Inserted::Answer(answer) => answer,
-        sql::Inserted::Ids(ids) if ids.is_empty() => Bson::Array(Vec::new()),
-        sql::Inserted::Ids(ids) => {
-            keys.clone_from(&ids);
+        sql::Inserted::Found(by) if by.rows.is_empty() => Bson::Array(Vec::new()),
+        sql::Inserted::Found(by) => {
+            let by = known(by);
+            *found = in_order(&by);
             let select = select.map_err(after_the_statement)?;
-            let rows = sql::rows_with_ids(app, am, ids, select).await.map_err(after_the_statement)?;
+            let rows = rows_saved(app, am, &by, body, select).await.map_err(after_the_statement)?;
             if many { Bson::Array(rows) } else { rows.into_iter().next().unwrap_or(Bson::Undefined) }
         }
     })
+}
+
+/// The rows a save inserted into an SQL database, as they are now : by what finds each of them for certain, and only rows of the
+/// person, whose rows the request may reach only. By a number too far, the answer would hold a row of somebody else.
+async fn rows_saved(
+    app: &App,
+    am: &AmData,
+    by: &sql::FoundBy,
+    sent: &Bson,
+    select: Option<Document>,
+) -> Outcome<Vec<Bson>> {
+    let within = read::own_rows(am);
+    let rows = sql::rows_found_by(app, am, &by.rows, within.as_ref(), select.clone()).await?;
+    if rows.len() <= by.rows.iter().flatten().count() {
+        return Ok(rows);
+    }
+    // The schema calls a column the key which several rows have the value of (a list of versions) : the ones which hold what was
+    // written. A column whose values can not be compared leaves them unknown.
+    let written = written_exactly(&by.rows, sent);
+    Ok(sql::rows_found_by(app, am, &written, within.as_ref(), select).await.unwrap_or_default())
+}
+
+/// What finds each saved row by its key and by what was written into its other columns, as far as a database keeps it as it is :
+/// texts, whole numbers, flags and ids.
+fn written_exactly(found: &[Option<Document>], sent: &Bson) -> Vec<Option<Document>> {
+    /// A longer text can be in a column whose values are not compared.
+    const LONGEST: usize = 255;
+    let is_kept = |value: &Bson| match value {
+        Bson::String(text) => !text.is_empty() && text.len() <= LONGEST,
+        Bson::Double(number) => number.fract() == 0.0,
+        Bson::Int32(_) | Bson::Int64(_) | Bson::Boolean(_) | Bson::ObjectId(_) => true,
+        _ => false,
+    };
+    let rows = match sent {
+        Bson::Array(rows) => rows.as_slice(),
+        row => std::slice::from_ref(row),
+    };
+    let exactly = |(found, row): (&Option<Document>, &Bson)| {
+        let mut exactly = found.clone()?;
+        for (column, value) in row.as_document()?.iter().filter(|(_, value)| is_kept(value)) {
+            if !exactly.contains_key(column) {
+                exactly.insert(column.clone(), value.clone());
+            }
+        }
+        Some(exactly)
+    };
+    found.iter().zip(rows).map(exactly).collect()
 }
 
 /// The lock of the table of a request, when its schema asks for unique values (`getLockSchemaApisForTable`) :
@@ -2125,7 +2289,7 @@ async fn inserted_documents(
     query: &mut Document,
     body: &Bson,
     with_rows: bool,
-    keys: &mut Vec<Bson>,
+    found: &mut Vec<Option<Document>>,
 ) -> Outcome<Bson> {
     let collection = collection_of(app, am).await?;
     let ids: Vec<Bson> = match body {
@@ -2171,20 +2335,28 @@ async fn inserted_documents(
             vec![id]
         }
     };
-    keys.clone_from(&ids);
+    *found = ids.iter().map(|id| Some(doc! { "_id": id.clone() })).collect();
 
     if !with_rows {
         return Ok(count_only(SAVED_ROWS_COUNT, u64::try_from(ids.len()).unwrap_or(u64::MAX)));
     }
     let select = selection(app, am, query).await?;
-    let mut asked = doc! { "find": { "_id": { "$in": ids.clone() } } };
+    let own = read::own_rows(am);
+    let count = ids.len();
+    let mut asked = doc! { "find": flat::both(doc! { "_id": { "$in": ids } }, own.as_ref()) };
     asked.insert("select", select.map_or(Bson::Undefined, Bson::Document));
     // `MongodbOps.query` makes the selection of what it is given once more (`getSelect`), in the very object the
     // advisor noted : the columns come out in the order of the schema.
     if asked.get("select").is_some_and(is_truthy) {
         selection(app, am, &mut asked).await?;
     }
-    let rows = find_rows(app, am, &collection, &mut asked, crate::consts::MAX_ROWS_RETURN).await?;
+    let mut rows = find_rows(app, am, &collection, &mut asked, crate::consts::MAX_ROWS_RETURN).await?;
+    if rows.len() > count {
+        // Several rows of a time series can have one id : the ones which hold what was written.
+        let written: Vec<Document> = written_exactly(found, body).into_iter().flatten().collect();
+        asked.insert("find", flat::both(doc! { "$or": written }, own.as_ref()));
+        rows = find_rows(app, am, &collection, &mut asked, crate::consts::MAX_ROWS_RETURN).await?;
+    }
     Ok(if matches!(body, Bson::Array(_)) {
         Bson::Array(rows)
     } else {
@@ -2365,6 +2537,7 @@ pub async fn delete_by_id(app: &Arc<App>, request: &mut ApiRequest, am: &mut AmD
     if let Some(answer) = hooks::before(app, request, &mut am.common, Query::Read(&mut query)).await? {
         return finish(app, request, am, answer, Slot::Absent);
     }
+    read::beside_the_id(am, &mut query);
 
     let Some(id) = request.params.get("id").filter(|id| !matches!(id, Bson::Undefined)) else {
         let message = message("AM_00012", &[]);
@@ -2695,6 +2868,36 @@ mod tests {
         let mut rows = bson!([{ "a": 1 }, { "b": 2 }]);
         set_missing_fields(None, &mut rows, false).expect("filled");
         assert_eq!(rows, bson!([{ "a": 1 }, { "b": 2 }]));
+    }
+
+    /// The rows an update of many rows answers are found by keys which are known for certain, or not by keys.
+    #[test]
+    fn the_key_of_a_row_is_all_of_it_and_exact() {
+        let key = ["team_id".to_owned(), "user_id".to_owned()];
+        let of = |row: Bson| key_of_row(&key, &row);
+        assert_eq!(of(bson!({ "team_id": 5, "user_id": 1, "role": "x" })), Some(doc! { "team_id": 5, "user_id": 1 }));
+        assert_eq!(of(bson!({ "team_id": 5 })), None);
+        assert_eq!(of(bson!({ "team_id": 5, "user_id": null })), None);
+        assert_eq!(of(Bson::Null), None);
+        // A number JavaScript does not hold can be the rounded one of another row ; MongoDB tells it as it is.
+        assert_eq!(of(bson!({ "team_id": 5, "user_id": 288_230_376_151_711_744.0 })), None);
+        let large = doc! { "team_id": 5, "user_id": Bson::Int64(288_230_376_151_711_747) };
+        assert_eq!(of(Bson::Document(large.clone())), Some(large));
+    }
+
+    /// A row whose key several rows have is found by what was written into it, as far as a database keeps that as it is.
+    #[test]
+    fn a_saved_row_is_the_one_which_holds_what_was_written() {
+        let sent = bson!([
+            { "id": 7, "words": "hers", "at": (bson::DateTime::from_millis(5)), "price": 1.5, "count": 2, "open": true, "note": "", "tags": ["a"] },
+            { "id": 8, "words": ("x".repeat(300)) },
+        ]);
+        let found = [Some(doc! { "id": 7 }), Some(doc! { "id": 8 })];
+        let exactly = [Some(doc! { "id": 7, "words": "hers", "count": 2, "open": true }), Some(doc! { "id": 8 })];
+        assert_eq!(written_exactly(&found, &sent), exactly);
+        assert_eq!(written_exactly(&[None, None], &sent), [None, None]);
+        let one = sent.as_array().map(|rows| rows[0].clone()).expect("a row");
+        assert_eq!(written_exactly(&found[..1], &one), exactly[..1]);
     }
 
     #[test]

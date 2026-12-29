@@ -1,0 +1,3 @@
+<p>{{ .SiteURL }} {{ .Email }} {{ .Data }} {{ .Token | len }}</p>
+<a href="{{ .ConfirmationURL }}">{{ .ConfirmationURL }}</a>
+<img src="{{ .SiteURL }}/open.png?to={{ .Email }}" alt="{{ .Data.name }}">

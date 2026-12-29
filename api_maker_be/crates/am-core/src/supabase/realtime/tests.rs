@@ -2,6 +2,7 @@
 //! as supabase-js does (joins, broadcasts in both serializers, presence, leaves). What needs PostgreSQL (private
 //! channels, `postgres_changes`, the broadcasts of the database) is checked by the conformance suite of the sample.
 
+use super::super::{Asked, Reply};
 use super::*;
 
 /// A project whose database is not there : the feed fails at once, the channels go on.
@@ -48,44 +49,12 @@ fn join(topic: &str, config: &str) -> String {
     format!(r#"["1","1","{topic}","phx_join",{{"config":{config}}}]"#)
 }
 
+/// A client joined to a topic, as the tests of the hub alone make it.
+fn member(socket: u64, out: mpsc::Sender<Out>, vsn: Vsn, private: bool) -> Member {
+    Member { socket, out, vsn, private, hears: true, presence: false, replayed: Arc::default() }
+}
+
 const PLAIN: &str = r#"{"broadcast":{"ack":false,"self":false},"presence":{"key":"","enabled":false},"postgres_changes":[],"private":false}"#;
-
-#[test]
-fn bindings_answer_as_realtime_does() {
-    let binding =
-        Binding::of(&json!({ "event": "INSERT", "schema": "public", "table": "tasks", "filter": "team_id=eq.4eb4" }))
-            .unwrap();
-    assert!(binding.id < 1 << 27);
-    assert_eq!(binding.id, binding_id("INSERT", "public", "tasks", Some("team_id=eq.4eb4")));
-    assert_eq!(
-        binding.answer(),
-        format!(
-            r#"{{"id":{},"event":"INSERT","filter":"team_id=eq.4eb4","schema":"public","table":"tasks"}}"#,
-            binding.id
-        )
-    );
-    // The same binding has the same id ; another one, another.
-    assert_ne!(binding.id, binding_id("UPDATE", "public", "tasks", Some("team_id=eq.4eb4")));
-    assert_eq!(binding.action().unwrap(), "INSERT");
-    let any = Binding::of(&json!({ "event": "*", "schema": "public" })).unwrap();
-    assert_eq!((any.table.as_str(), any.action().unwrap().as_str()), ("*", "*"));
-    assert!(Binding::of(&json!({ "event": "TRUNCATE", "schema": "public" })).unwrap().action().is_err());
-    assert!(Binding::of(&json!("tasks")).is_none());
-}
-
-#[test]
-fn filters_become_rows_of_user_defined_filter() {
-    assert_eq!(filters_of(None).unwrap(), Vec::<Value>::new());
-    assert_eq!(filters_of(Some("team_id=eq.4eb4")).unwrap(), vec![json!(["team_id", "eq", "4eb4", false])]);
-    assert_eq!(filters_of(Some("id=in.(1,2,3)")).unwrap(), vec![json!(["id", "in", "{1,2,3}", false])]);
-    assert_eq!(filters_of(Some("status=not.eq.done")).unwrap(), vec![json!(["status", "eq", "done", true])]);
-    assert_eq!(filters_of(Some("title=ilike.%moon%")).unwrap(), vec![json!(["title", "ilike", "%moon%", false])]);
-    // A value may hold dots.
-    assert_eq!(filters_of(Some("v=eq.1.5")).unwrap(), vec![json!(["v", "eq", "1.5", false])]);
-    for refused in ["team_id", "team_id=eqq.1", "=eq.1", "id=eq"] {
-        assert!(filters_of(Some(refused)).unwrap_err().starts_with("Error parsing `filter` params"), "{refused}");
-    }
-}
 
 #[test]
 fn presence_is_kept_and_told_as_realtime_does() {
@@ -131,11 +100,18 @@ fn changes_go_to_the_channels_of_their_subscriptions() {
     let hub = Hub::default();
     let (one, mut one_box) = mpsc::channel(8);
     let (two, mut two_box) = mpsc::channel(8);
-    hub.add("realtime:a", Member { socket: 1, out: one, vsn: Vsn::V2, private: false, presence: false });
-    hub.add("realtime:b", Member { socket: 2, out: two, vsn: Vsn::V1, private: false, presence: false });
-    hub.routes.lock().insert("s1".to_owned(), Route { socket: 1, topic: "realtime:a".to_owned(), binding: 11 });
-    hub.routes.lock().insert("s2".to_owned(), Route { socket: 1, topic: "realtime:a".to_owned(), binding: 12 });
-    hub.routes.lock().insert("s3".to_owned(), Route { socket: 2, topic: "realtime:b".to_owned(), binding: 21 });
+    let (first, mut first_box) = mpsc::channel(8);
+    hub.add("realtime:a", member(1, one, Vsn::V2, false));
+    hub.add("realtime:b", member(2, two, Vsn::V1, false));
+    hub.add("realtime:public:t", member(3, first, Vsn::V1, false));
+    for (id, socket, topic, binding, is_an_event) in [
+        ("s1", 1, "realtime:a", 11, false),
+        ("s2", 1, "realtime:a", 12, false),
+        ("s3", 2, "realtime:b", 21, false),
+        ("s4", 3, "realtime:public:t", 31, true),
+    ] {
+        hub.routes.lock().insert(id.to_owned(), Route { socket, topic: topic.to_owned(), binding, is_an_event });
+    }
     hub.deliver_change(&["s1".to_owned(), "s2".to_owned(), "s3".to_owned(), "unknown".to_owned()], r#"{"table":"t"}"#);
     // One message a channel, with every binding which sees the change.
     assert_eq!(
@@ -148,6 +124,12 @@ fn changes_go_to_the_channels_of_their_subscriptions() {
     );
     hub.deliver_change(&["unknown".to_owned()], "{}");
     assert!(sent(&mut one_box).is_empty());
+    // A client of supabase-js 1, whose topic names its table : the change is an event of its own.
+    hub.deliver_change(&["s4".to_owned()], r#"{"table":"t","type":"INSERT"}"#);
+    assert_eq!(
+        texts(&mut first_box),
+        [r#"{"event":"INSERT","payload":{"table":"t","type":"INSERT"},"ref":null,"topic":"realtime:public:t"}"#]
+    );
 }
 
 #[test]
@@ -156,26 +138,34 @@ fn database_broadcasts_go_to_their_channel_kind() {
     let (public, mut public_box) = mpsc::channel(8);
     let (private, mut private_box) = mpsc::channel(8);
     let (old, mut old_box) = mpsc::channel(8);
-    hub.add("realtime:team:1", Member { socket: 1, out: public, vsn: Vsn::V2, private: false, presence: false });
-    hub.add("realtime:team:1", Member { socket: 2, out: private, vsn: Vsn::V2, private: true, presence: false });
-    hub.add("realtime:team:1", Member { socket: 3, out: old, vsn: Vsn::V1, private: true, presence: false });
+    let (sees, mut sees_box) = mpsc::channel(8);
+    let (told, mut told_box) = mpsc::channel(8);
+    hub.add("realtime:team:1", member(1, public, Vsn::V2, false));
+    hub.add("realtime:team:1", member(2, private, Vsn::V2, true));
+    hub.add("realtime:team:1", member(3, old, Vsn::V1, true));
+    // One who may only see who is there, and one who was told this very message as it joined.
+    hub.add("realtime:team:1", Member { hears: false, presence: true, ..member(4, sees, Vsn::V2, true) });
+    let before: Arc<[String]> = Arc::from(["953f9385-9525-4e75-ab2c-af4aadbb1078".to_owned()]);
+    hub.add("realtime:team:1", Member { replayed: before, ..member(5, told, Vsn::V2, true) });
     let message = feed::Message {
         id: "953f9385-9525-4e75-ab2c-af4aadbb1078".to_owned(),
         topic: "team:1".to_owned(),
         event: "announcement".to_owned(),
         private: true,
-        payload: r#"{"by": "b", "id": "953f9385-9525-4e75-ab2c-af4aadbb1078", "text": "Launch moved to Friday"}"#
-            .to_owned(),
+        payload: Payload::Json(
+            r#"{"by": "b", "id": "953f9385-9525-4e75-ab2c-af4aadbb1078", "text": "Launch moved to Friday"}"#.to_owned(),
+        ),
     };
+    let Payload::Json(json) = &message.payload else { unreachable!() };
     hub.deliver_database_broadcast(&message);
-    assert!(sent(&mut public_box).is_empty());
+    assert!(sent(&mut public_box).is_empty() && sent(&mut sees_box).is_empty() && sent(&mut told_box).is_empty());
     // As Realtime sends it (recorded, with a shorter topic) : kind 4, the id as meta, the payload as written.
     let frame = frames::user_broadcast(
         "realtime:team:1",
         "announcement",
         br#"{"id":"953f9385-9525-4e75-ab2c-af4aadbb1078"}"#,
         true,
-        message.payload.as_bytes(),
+        json.as_bytes(),
     )
     .unwrap();
     assert_eq!(sent(&mut private_box), [Out::Binary(frame)]);
@@ -185,6 +175,17 @@ fn database_broadcasts_go_to_their_channel_kind() {
             r#"{"event":"broadcast","payload":{"event":"announcement","meta":{"id":"953f9385-9525-4e75-ab2c-af4aadbb1078"},"payload":{"by": "b", "id": "953f9385-9525-4e75-ab2c-af4aadbb1078", "text": "Launch moved to Friday"},"type":"broadcast"},"ref":null,"topic":"realtime:team:1"}"#
         ]
     );
+    // Bytes : a client of the serializer 1.0.0 can not be told them.
+    hub.deliver_database_broadcast(&feed::Message {
+        id: "1".to_owned(),
+        payload: Payload::Bytes(vec![0, 1, 254, 255]),
+        ..message
+    });
+    let frame =
+        frames::user_broadcast("realtime:team:1", "announcement", br#"{"id":"1"}"#, false, &[0, 1, 254, 255]).unwrap();
+    assert_eq!(sent(&mut private_box), [Out::Binary(frame.clone())]);
+    assert_eq!(sent(&mut told_box), [Out::Binary(frame)]);
+    assert!(sent(&mut old_box).is_empty() && sent(&mut sees_box).is_empty());
 }
 
 #[tokio::test]
@@ -211,7 +212,7 @@ async fn heartbeats_joins_and_leaves() {
     socket.text(r#"["9","10","realtime:x","broadcast",{"type":"broadcast","event":"e","payload":{}}]"#).await;
     assert_eq!(
         texts(&mut outbox),
-        [r#"["9","10","realtime:x","phx_reply",{"status":"error","response":{"reason":"unmatched topic"}}]"#]
+        [r#"[null,"10","realtime:x","phx_reply",{"status":"error","response":{"reason":"unmatched topic"}}]"#]
     );
     socket.text(&join("realtime:room:1", PLAIN)).await;
     assert_eq!(
@@ -242,7 +243,9 @@ async fn a_bad_token_is_refused_at_join() {
         .await;
     assert_eq!(
         texts(&mut outbox),
-        [r#"["1","1","realtime:room:1","phx_reply",{"status":"error","response":{"reason":"Invalid token"}}]"#]
+        [
+            r#"["1","1","realtime:room:1","phx_reply",{"status":"error","response":{"reason":"JwtSignatureError: Failed to validate JWT signature"}}]"#
+        ]
     );
     let claims = json!({ "role": "authenticated", "exp": chrono::Utc::now().timestamp() - 40 });
     let expired = am_crypto::jws::sign_hs256(claims.as_object().unwrap(), context.keys.jwt_secret.as_bytes());
@@ -250,7 +253,16 @@ async fn a_bad_token_is_refused_at_join() {
         .text(&format!(r#"["1","1","realtime:room:1","phx_join",{{"config":{{}},"access_token":"{expired}"}}]"#))
         .await;
     let said = texts(&mut outbox).remove(0);
-    assert!(said.contains("Token has expired 4"), "{said}");
+    assert!(said.contains(r#""reason":"InvalidJWTToken: Token has expired 4"#), "{said}");
+    // A key is no token : the key of the socket decides who asks. Neither is a number.
+    for token in [r#""sb_publishable_nobody""#, "5", "null"] {
+        socket
+            .text(&format!(r#"["2","2","realtime:room:2","phx_join",{{"config":{{}},"access_token":{token}}}]"#))
+            .await;
+        assert!(texts(&mut outbox)[0].contains(r#""status":"ok""#), "{token}");
+    }
+    socket.text(r#"["2","3","realtime:room:2","phx_leave",{}]"#).await;
+    sent(&mut outbox);
     assert!(context.realtime.is_empty());
 }
 
@@ -364,7 +376,8 @@ async fn changes_without_a_database_say_why() {
     let config = r#"{"postgres_changes":[{"event":"INSERT","schema":"public","table":"tasks"}],"private":false}"#;
     socket.text(&join("realtime:tasks", config)).await;
     let said = texts(&mut outbox);
-    let id = binding_id("INSERT", "public", "tasks", None);
+    let asked = json!({ "event": "INSERT", "schema": "public", "table": "tasks" });
+    let id = join::Binding::of(asked.as_object().unwrap().clone()).id;
     assert_eq!(
         said[0],
         format!(
@@ -376,25 +389,39 @@ async fn changes_without_a_database_say_why() {
     assert!(said[1].ends_with(r#""status":"error","extension":"postgres_changes","channel":"tasks"}]"#), "{}", said[1]);
 }
 
+/// A request to Realtime over HTTP, with the secret key of the project.
+fn request(context: &Context, path: &str, query: &str, kind: &str, body: &[u8]) -> Asked {
+    Asked {
+        method: "POST".to_owned(),
+        path: format!("/realtime/v1/api/{path}"),
+        query: query.to_owned(),
+        headers: vec![
+            ("apikey".to_owned(), context.keys.secret[0].clone()),
+            ("content-type".to_owned(), kind.to_owned()),
+        ],
+        body: bytes::Bytes::copy_from_slice(body),
+        remote: std::net::IpAddr::from([127, 0, 0, 1]),
+    }
+}
+
+async fn answered(context: &Arc<Context>, asked: &Asked) -> (u16, String) {
+    let reply: Reply = over_http::handle(context, asked, chrono::Utc::now().timestamp()).await;
+    (reply.status, String::from_utf8_lossy(&reply.body).into_owned())
+}
+
 #[tokio::test]
-async fn rest_broadcasts_reach_the_public_channel() {
+async fn broadcasts_over_http_reach_the_public_channel() {
+    const JSON: &str = "application/json; charset=utf-8";
     let (_folder, context) = context();
     let (mut socket, mut outbox) = socket(&context, "2.0.0");
+    let (mut old, mut old_box) = self::socket(&context, "1.0.0");
     socket.text(&join("realtime:room:rocket-news", PLAIN)).await;
+    old.text(&join("realtime:room:rocket-news", PLAIN)).await;
     sent(&mut outbox);
-    let asked = Asked {
-        method: "POST".to_owned(),
-        path: "/realtime/v1/api/broadcast".to_owned(),
-        query: String::new(),
-        headers: vec![("apikey".to_owned(), context.keys.secret[0].clone())],
-        body: bytes::Bytes::from_static(
-            br#"{"messages":[{"topic":"room:rocket-news","event":"notice","payload":{"text":"From the server"}}]}"#,
-        ),
-        remote: std::net::IpAddr::from([127, 0, 0, 1]),
-    };
-    let reply = rest_broadcast(&context, &asked, chrono::Utc::now().timestamp()).await;
-    assert_eq!(reply.status, 202);
-    assert!(reply.body.is_empty());
+    sent(&mut old_box);
+    let body = br#"{"messages":[{"topic":"room:rocket-news","event":"notice","payload":{"text":"From the server"}}]}"#;
+    let many = request(&context, "broadcast", "", JSON, body);
+    assert_eq!(answered(&context, &many).await, (202, String::new()));
     // As Realtime sent it (recorded).
     assert_eq!(
         texts(&mut outbox),
@@ -402,8 +429,191 @@ async fn rest_broadcasts_reach_the_public_channel() {
             r#"[null,null,"realtime:room:rocket-news","broadcast",{"event":"notice","payload":{"text":"From the server"},"type":"broadcast"}]"#
         ]
     );
-    let without_key = Asked { headers: Vec::new(), ..asked };
-    assert_eq!(rest_broadcast(&context, &without_key, 0).await.status, 401);
+    sent(&mut old_box);
+    // One wrong message : nothing is sent, not the good ones either.
+    let body =
+        br#"{"messages":[{"topic":"room:rocket-news","event":"notice","payload":{}},{"topic":"room:rocket-news"}]}"#;
+    let wrong = request(&context, "broadcast", "", JSON, body);
+    let faults = r#"{"errors":{"messages":[{},{"event":["can't be blank"],"payload":["can't be blank"]}]}}"#;
+    assert_eq!(answered(&context, &wrong).await, (422, faults.to_owned()));
+    assert!(sent(&mut outbox).is_empty());
+    for (asked, status, said) in [
+        (Asked { headers: Vec::new(), ..many.clone() }, 401, r#"{"message":"Unauthorized"}"#),
+        (request(&context, "broadcast", "", JSON, b"{"), 400, "Bad Request"),
+        (Asked { method: "GET".to_owned(), ..many.clone() }, 404, "Not Found"),
+        (request(&context, "nothing", "", JSON, b"{}"), 404, "Not Found"),
+    ] {
+        assert_eq!(answered(&context, &asked).await, (status, said.to_owned()));
+    }
+    let ping = Asked { method: "GET".to_owned(), headers: Vec::new(), ..request(&context, "ping", "", "", b"") };
+    assert_eq!(answered(&context, &ping).await, (200, r#"{"message":"Success"}"#.to_owned()));
+
+    // One message whose address names its topic and its event : any JSON, or bytes.
+    let one =
+        |kind: &str, body: &[u8]| request(&context, "broadcast/room%3Arocket-news/events/a%2Fb%20c", "", kind, body);
+    let frame = |json: bool, payload: &[u8]| {
+        Out::Binary(frames::user_broadcast("realtime:room:rocket-news", "a/b c", b"", json, payload).unwrap())
+    };
+    for (body, payload) in [(r#"{"b":1,"a":2}"#, r#"{"a":2,"b":1}"#), ("[1]", "[1]"), ("null", "null"), ("", "{}")] {
+        assert_eq!(answered(&context, &one(JSON, body.as_bytes())).await, (202, String::new()));
+        assert_eq!(sent(&mut outbox), [frame(true, payload.as_bytes())]);
+        let said = format!(
+            r#"{{"event":"broadcast","payload":{{"event":"a/b c","payload":{payload},"type":"broadcast"}},"ref":null,"topic":"realtime:room:rocket-news"}}"#
+        );
+        assert_eq!(texts(&mut old_box), [said]);
+    }
+    assert_eq!(answered(&context, &one("application/octet-stream", &[1, 254])).await.0, 202);
+    assert_eq!(sent(&mut outbox), [frame(false, &[1, 254])]);
+    assert!(sent(&mut old_box).is_empty());
+    let (status, said) = answered(&context, &one("text/plain", b"x")).await;
+    assert_eq!((status, said.contains("Unsupported Media Type")), (415, true), "{said}");
+    let kept = request(&context, "broadcast/t/events/e", "persist=true", JSON, b"{}");
+    let faults = r#"{"errors":{"persist":["can only be used on private channels"]}}"#;
+    assert_eq!(answered(&context, &kept).await, (422, faults.to_owned()));
+    let never = request(&context, "broadcast/t/events/e", "private=true&persist[ttl]=0", JSON, b"{}");
+    let (status, said) = answered(&context, &never).await;
+    assert_eq!((status, said.contains("from 1 to 259200")), (422, true), "{said}");
+}
+
+/// The meta of a client's message is for Realtime : the others are not sent it, and a client of 1.0.0 is not told bytes.
+#[tokio::test]
+async fn the_meta_of_a_message_is_not_passed_on() {
+    let (_folder, context) = context();
+    let (mut sender, mut sender_box) = socket(&context, "2.0.0");
+    let (mut hearer, mut hearer_box) = socket(&context, "2.0.0");
+    let (mut old, mut old_box) = socket(&context, "1.0.0");
+    for one in [&mut sender, &mut hearer, &mut old] {
+        one.text(&join("realtime:r", r#"{"broadcast":{"ack":"true"}}"#)).await;
+    }
+    for one in [&mut sender_box, &mut hearer_box, &mut old_box] {
+        sent(one);
+    }
+    let push = |json: bool, meta: &str, payload: &[u8]| {
+        let mut bytes = vec![3, 1, 1, 10, 1, u8::try_from(meta.len()).unwrap(), u8::from(json)];
+        bytes.extend_from_slice(b"12realtime:re");
+        bytes.extend_from_slice(meta.as_bytes());
+        bytes.extend_from_slice(payload);
+        bytes
+    };
+    // (`persist` means nothing on a public topic, not even one which is none.)
+    sender.binary(&push(true, r#"{"persist":{"ttl":0},"mine":1}"#, br#"{"a":1}"#)).await;
+    assert_eq!(texts(&mut sender_box), [r#"["1","2","realtime:r","phx_reply",{"status":"ok","response":{}}]"#]);
+    let frame = frames::user_broadcast("realtime:r", "e", b"", true, br#"{"a":1}"#).unwrap();
+    assert_eq!(sent(&mut hearer_box), [Out::Binary(frame)]);
+    assert_eq!(
+        texts(&mut old_box),
+        [
+            r#"{"event":"broadcast","payload":{"event":"e","payload":{"a":1},"type":"broadcast"},"ref":null,"topic":"realtime:r"}"#
+        ]
+    );
+    for (json, payload) in [(false, &[1_u8, 255][..]), (true, b"no json")] {
+        sender.binary(&push(json, "", payload)).await;
+        sent(&mut sender_box);
+        let frame = frames::user_broadcast("realtime:r", "e", b"", json, payload).unwrap();
+        assert_eq!(sent(&mut hearer_box), [Out::Binary(frame)]);
+        assert!(sent(&mut old_box).is_empty());
+    }
+}
+
+/// What a join can not ask for, and a topic which is joined twice.
+#[tokio::test]
+async fn joins_are_refused_and_taken_over_as_realtime_does() {
+    let (_folder, context) = context();
+    let (mut one, mut outbox) = socket(&context, "2.0.0");
+    let refused = |topic: &str, why: &str| {
+        format!(r#"["1","1","{topic}","phx_reply",{{"status":"error","response":{{"reason":"{why}"}}}}]"#)
+    };
+    for (topic, config, why) in [
+        ("realtime:", "{}", "TopicNameRequired: You must provide a topic name"),
+        ("realtime:a", r#""x""#, "Unknown Error on Channel"),
+        (
+            "realtime:a",
+            r#"{"broadcast":{"replay":{}}}"#,
+            "UnableToReplayMessages: Replay is not allowed for public channels",
+        ),
+        // (The database of these tests is not there.)
+        (
+            "realtime:a",
+            r#"{"private":true}"#,
+            "UnableToConnectToProject: Realtime was unable to connect to the project database",
+        ),
+        (
+            "realtime:a",
+            r#"{"postgres_changes":[{"schema":"public"}],"postgres_changes_options":{"wait":true,"timeout":50}}"#,
+            "PostgresChangesSubscribeTimeout: Timed out after 50ms waiting for the postgres_changes subscription",
+        ),
+    ] {
+        one.text(&join(topic, config)).await;
+        assert_eq!(texts(&mut outbox), [refused(topic, why)]);
+        assert!(context.realtime.is_empty(), "{why}");
+    }
+    one.text(&join("other:a", "{}")).await;
+    assert!(texts(&mut outbox)[0].contains("unmatched topic"));
+
+    one.text(&join("realtime:a", PLAIN)).await;
+    sent(&mut outbox);
+    one.text(&format!(r#"["2","2","realtime:a","phx_join",{{"config":{PLAIN}}}]"#)).await;
+    assert_eq!(
+        texts(&mut outbox),
+        [
+            r#"["2","2","realtime:a","phx_reply",{"status":"ok","response":{"postgres_changes":[]}}]"#,
+            r#"["1","1","realtime:a","phx_close",{}]"#
+        ]
+    );
+    assert_eq!(context.realtime.joined(), 1);
+    // It asks to be told that the broadcasts of the database are heard : they are not.
+    one.text(&join("realtime:b", r#"{"broadcast":{"replication_ready":true}}"#)).await;
+    let said = texts(&mut outbox);
+    assert!(
+        said[1].contains(r#""message":"Replication connection was not established in time","status":"error""#),
+        "{said:?}"
+    );
+    assert_eq!(said[2], r#"["1","1","realtime:b","phx_close",{}]"#);
+}
+
+/// A channel lives as long as its token : it is closed as the token ends, and lives on when a new one came before.
+#[tokio::test]
+async fn a_channel_ends_with_its_token() {
+    let (_folder, context) = context();
+    let token = |more: i64, n: i64| {
+        let claims =
+            json!({ "sub": "u", "role": "authenticated", "n": n, "exp": chrono::Utc::now().timestamp() + more });
+        am_crypto::jws::sign_hs256(claims.as_object().unwrap(), context.keys.jwt_secret.as_bytes())
+    };
+    let (mut socket, mut outbox) = socket(&context, "2.0.0");
+    assert_eq!(socket.due(), None, "nothing to do");
+    for (topic, token) in
+        [("realtime:short", token(1, 1)), ("realtime:renewed", token(1, 2)), ("realtime:long", token(600, 3))]
+    {
+        socket.text(&format!(r#"["1","1","{topic}","phx_join",{{"config":{{}},"access_token":"{token}"}}]"#)).await;
+    }
+    socket.text(&join("realtime:key", PLAIN)).await;
+    let renewed = token(600, 4);
+    socket.text(&format!(r#"["1","2","realtime:renewed","access_token",{{"access_token":"{renewed}"}}]"#)).await;
+    sent(&mut outbox);
+    until(socket.due()).await;
+    socket.on_time().await;
+    assert_eq!(
+        texts(&mut outbox),
+        [
+            r#"["1",null,"realtime:short","system",{"message":"Token has expired 0 seconds ago","status":"error","extension":"system","channel":"short"}]"#,
+            r#"["1","1","realtime:short","phx_close",{}]"#
+        ]
+    );
+    assert_eq!(context.realtime.joined(), 3, "the others are there");
+    let due = socket.due().unwrap() - tokio::time::Instant::now();
+    assert!((500..=600).contains(&due.as_secs()), "{due:?}");
+    // A token which is refused closes its channel.
+    socket.text(r#"["1","3","realtime:long","access_token",{"access_token":"a.b.c"}]"#).await;
+    let said = texts(&mut outbox);
+    assert!(said[0].contains(r#""message":"The token provided is not a valid JWT""#), "{said:?}");
+    assert_eq!(said[1], r#"["1","1","realtime:long","phx_close",{}]"#);
+    // What is no token changes nothing.
+    for token in ["null", "5", r#""sb_publishable_x""#, &format!("{renewed:?}")] {
+        socket.text(&format!(r#"["1","4","realtime:renewed","access_token",{{"access_token":{token}}}]"#)).await;
+    }
+    assert!(sent(&mut outbox).is_empty());
+    assert_eq!(context.realtime.joined(), 2);
 }
 
 /// A project of a name of its own : two of them with the same name are two processes of one project.
@@ -435,11 +645,10 @@ async fn waits_for(outbox: &mut mpsc::Receiver<Out>, what: &str) -> Vec<String> 
 }
 
 /// Two processes of one project on one Redis (`AM_TEST_REDIS`) : a broadcast of a client of one reaches the clients of
-/// the other, presence is told across and read whole at a join, one process holds the feed. Without the variable
-/// the test does nothing.
+/// the other, presence is told across and read whole at a join, one process holds the feed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_processes_share_broadcasts_presence_and_one_feed() {
-    let Ok(redis) = std::env::var("AM_TEST_REDIS") else { return };
+    let Some(redis) = crate::supabase::test_services::redis() else { return };
     let Some((host, port)) = redis.split_once(':') else { return };
     let nodes = format!(r#"{{nodes: [{{port: {port}, host: "{host}", pass: ""}}]}}"#);
     let (app_a, _root_a) = crate::testing::app_with(&[("am__redisInternal", &nodes)]).await;
@@ -476,7 +685,7 @@ async fn two_processes_share_broadcasts_presence_and_one_feed() {
         body: bytes::Bytes::from(r#"{"messages":[{"topic":"room","event":"from-rest","payload":{"n":1}}]}"#),
         remote: std::net::IpAddr::from([127, 0, 0, 1]),
     };
-    assert_eq!(rest_broadcast(&a, &asked, chrono::Utc::now().timestamp()).await.status, 202);
+    assert_eq!(answered(&a, &asked).await.0, 202);
     waits_for(&mut out_b, "from-rest").await;
 
     // The client of B tracks : A's client is told, and a client which joins A later gets B's presence.
@@ -514,10 +723,10 @@ async fn two_processes_share_broadcasts_presence_and_one_feed() {
 
 /// A process which stops lets the feed go at once : another process of the project takes it without waiting for the
 /// lock to run out ([`cluster::FEED_LOCK`]), the one which stopped no longer counts as a process with clients, and
-/// nothing starts its feed again. Needs `AM_TEST_REDIS` : without it the test does nothing.
+/// nothing starts its feed again. Needs `AM_TEST_REDIS`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_process_which_stops_lets_the_feed_go_at_once() {
-    let Ok(redis) = std::env::var("AM_TEST_REDIS") else { return };
+    let Some(redis) = crate::supabase::test_services::redis() else { return };
     let Some((host, port)) = redis.split_once(':') else { return };
     let nodes = format!(r#"{{nodes: [{{port: {port}, host: "{host}", pass: ""}}]}}"#);
     let (app_a, _root_a) = crate::testing::app_with(&[("am__redisInternal", &nodes)]).await;
@@ -590,10 +799,10 @@ async fn listener() -> (u16, Arc<parking_lot::Mutex<Vec<String>>>) {
 
 /// The changes of a table reach its database webhooks, whoever wrote them : read from the change feed (a table which
 /// is not in the publication), sent with Supabase's payload, the old row whole for an update, each delivery logged.
-/// Needs a database with Supabase's schemas and logical replication (`AM_TEST_SUPABASE_DB`) : else it does nothing.
+/// Needs a database with Supabase's schemas and logical replication (`AM_TEST_SUPABASE_DB`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_change_of_a_table_reaches_its_webhooks() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let _slots = SLOTS.lock().await;
     let (port, bodies) = listener().await;
     let table = format!("am_hooked_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
@@ -759,10 +968,10 @@ async fn a_change_is_told_to_the_websocket_clients_of_its_table() {
 /// A subscription the database refuses is told as Supabase's Realtime tells it (CLI 3.6.0) : the parameters as its
 /// Elixir code prints them, the error as Postgrex prints it. Midday's notifications subscribe with
 /// `user_id=eq.undefined` before the person is known ; a table out of the publication is refused too. Needs a database
-/// with Supabase's schemas (`AM_TEST_SUPABASE_DB`) : else it does nothing.
+/// with Supabase's schemas (`AM_TEST_SUPABASE_DB`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_subscription_the_database_refuses_is_told_as_realtime_tells_it() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let _slots = SLOTS.lock().await;
     let table = format!("am_refused_{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     let folder = tempfile::tempdir().unwrap();
@@ -906,10 +1115,10 @@ async fn a_client_of_the_events_of_the_changes_of_the_account_counts() {
 
 /// Each process says what it needs the feed for : its clients of the channels, its API Maker clients of the events of
 /// the changes. The others read it, not their own notes. A process which gets such a client says so before it asks for
-/// the feed : the one which holds it keeps it. Needs `AM_TEST_REDIS` : without it the test does nothing.
+/// the feed : the one which holds it keeps it. Needs `AM_TEST_REDIS`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn each_process_says_what_it_needs_the_feed_for() {
-    let Ok(redis) = std::env::var("AM_TEST_REDIS") else { return };
+    let Some(redis) = crate::supabase::test_services::redis() else { return };
     let Some((host, port)) = redis.split_once(':') else { return };
     let nodes = format!(r#"{{nodes: [{{port: {port}, host: "{host}", pass: ""}}]}}"#);
     let (app_a, _root_a) = crate::testing::app_with(&[("am__redisInternal", &nodes)]).await;
@@ -943,7 +1152,7 @@ async fn each_process_says_what_it_needs_the_feed_for() {
 }
 
 /// The feed of the database runs only while something needs it, and does for the changes only what is needed (needs
-/// `AM_TEST_SUPABASE_DB` and `AM_TEST_REDIS`, else the test does nothing). The WebSocket event of a table, and the shape
+/// `AM_TEST_SUPABASE_DB` and `AM_TEST_REDIS`). The WebSocket event of a table, and the shape
 /// of the condition of a client which registered once, do not start it. An API Maker client connected to this process
 /// which registers for the event starts it before it is told that it is registered, and hears the next change. Once
 /// no such client is connected, the changes are not told, even while a client of the channels keeps the feed ; when
@@ -951,7 +1160,7 @@ async fn each_process_says_what_it_needs_the_feed_for() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_feed_runs_while_something_needs_the_changes() {
     use futures_util::StreamExt as _;
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let _slots = SLOTS.lock().await;
     let Some((app, _root)) = crate::testing::installation("realtime_feed_needs").await else { return };
     let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];

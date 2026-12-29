@@ -1,6 +1,6 @@
 //! Users of other providers : the whole OAuth flow against providers served by the test (a GitHub Enterprise and a
 //! realm of Keycloak at its own address), sign-in with an ID token, identities linked and unlinked. The live test needs
-//! a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`) : else it does nothing.
+//! a database with Supabase's schemas (`AM_TEST_SUPABASE_DB`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -46,94 +46,82 @@ fn a_failed_callback_says_why_in_the_query_and_the_fragment() {
     let taken = |status| failure_location("http://x.test/", &AuthError::new(status, "email_exists", "x"));
     assert!(taken(422).contains("error=access_denied") && taken(400).contains("error=invalid_request"));
     assert!(failure_location("http://x.test/", &AuthError::unexpected("x")).contains("error=server_error"));
-    assert!(is_azure("https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0"));
-    assert!(!is_azure("https://login.microsoftonline.com.evil.test/t/v2.0"));
 }
 
-#[test]
-fn the_state_of_a_flow_is_signed_and_lives_five_minutes() {
+/// A project whose settings switch providers on, without a database.
+fn project_with(providers: &str) -> (tempfile::TempDir, Context) {
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");
     std::fs::create_dir_all(&own).unwrap();
-    std::fs::write(
-        own.join("config.toml"),
-        "[project]\nname = \"s\"\n\n[db]\nurl = \"postgresql://u:p@127.0.0.1:1/p\"\n",
-    )
-    .unwrap();
+    let config = "[project]\nname = \"p\"\n\n[db]\nurl = \"postgresql://u:p@127.0.0.1:1/p\"\n";
+    std::fs::write(own.join("config.toml"), format!("{config}{providers}")).unwrap();
     let context = Context::of_folder(&own, &|_| None).unwrap();
-    let settings = Settings::of(&context);
-    let state = State {
-        provider: "github".to_owned(),
-        referrer: "http://localhost:3000/a".to_owned(),
-        flow_state_id: String::new(),
-        linking_target_id: Some("u1".to_owned()),
-    };
-    let token = sign_state(&context, &settings, &state, 1000);
-    assert_eq!(read_state(&context, &token, 1100), Some(state));
-    assert_eq!(read_state(&context, &token, 1300), None, "five minutes");
-    assert_eq!(read_state(&context, &format!("{token}x"), 1100), None);
-    let foreign = am_crypto::jws::sign_hs256(
-        &serde_json::from_value(json!({ "provider": "github", "exp": 2000 })).unwrap(),
-        b"another secret of at least thirty two characters",
-    );
-    assert_eq!(read_state(&context, &foreign, 1100), None);
+    (folder, context)
 }
 
-/// The way to each of the four providers of Midday's sign-in page, as GoTrue 2.199 sends it (recorded on Supabase by
-/// the Midday project of `api_maker_internal_work`) : what the client asked is passed on, but not to Apple, whose own
-/// address takes nothing else ; Google's address is the one of its discovery document.
+/// The way to each of the four providers of Midday's sign-in page, as GoTrue sends it (recorded on Supabase by the Midday
+/// project of `api_maker_internal_work`) : what the client asked is passed on, but not to Apple, whose own address takes
+/// nothing else ; Google's address is the one of its discovery document. The page of X asks for PKCE.
 #[tokio::test]
 async fn each_provider_is_sent_what_gotrue_sends_it() {
-    let folder = tempfile::tempdir().unwrap();
-    let own = folder.path().join("api_maker");
-    std::fs::create_dir_all(&own).unwrap();
-    let mut config = String::from("[project]\nname = \"p\"\n\n[db]\nurl = \"postgresql://u:p@127.0.0.1:1/p\"\n");
-    for name in ["google", "apple", "azure", "github"] {
-        config.push_str(&format!(
-            "\n[auth.external.{name}]\nenabled = true\nclient_id = \"{name}-id\"\nsecret = \"{name}-secret\"\n"
-        ));
-    }
-    std::fs::write(own.join("config.toml"), config).unwrap();
-    let context = Context::of_folder(&own, &|_| None).unwrap();
-    let settings = Settings::of(&context);
-    let way = |query: &str| {
-        let asked = Asked {
-            method: "GET".to_owned(),
-            path: "/auth/v1/authorize".to_owned(),
-            query: format!("{query}&redirect_to=http%3A%2F%2Flocalhost%3A3000%2Fcb&skip_http_redirect=true"),
-            headers: Vec::new(),
-            body: Bytes::new(),
-            remote: std::net::IpAddr::from([127, 0, 0, 1]),
-        };
-        let context = &context;
-        let settings = &settings;
-        async move {
-            let reply = authorize(context, settings, &asked, None, 1000).await.unwrap();
-            let url = json_of(&reply)["url"].as_str().unwrap().to_owned();
-            let (base, query) = url.split_once('?').unwrap();
-            let mut values = pairs_of(query);
-            values.remove("state");
-            (base.to_owned(), values)
-        }
+    let table = |name: &str| {
+        format!(
+            "\n[auth.external.{name}]\nenabled = true\nclient_id = \"{name}-id, {name}-app\"\nsecret = \"{name}-secret\"\n"
+        )
     };
-    let (base, google) = way("provider=google&prompt=select_account").await;
+    let (_folder, context) = project_with(&["google", "apple", "azure", "github", "x", "workos"].map(table).concat());
+    let settings = Settings::of(&context);
+    let way = async |query: &str, verifier: Option<&str>| {
+        let query =
+            pairs_of(&format!("{query}&redirect_to=http%3A%2F%2Flocalhost%3A3000%2Fcb&invite_token=secret&State=mine"));
+        let name = query["provider"].clone();
+        let chosen = Chosen::of(&context, &settings, &name, query.get("scopes").map(String::as_str)).await.unwrap();
+        let page = page_of(&chosen, &chosen.callback(&settings), &name, &query, "s", verifier);
+        let (base, query) = page.split_once('?').map(|(base, query)| (base.to_owned(), pairs_of(query))).unwrap();
+        assert_eq!(query["client_id"], format!("{}-id", name.to_lowercase()), "the first of its clients");
+        assert_eq!(query["state"], "s");
+        assert!(!query.contains_key("State"), "the server's to write, whatever the letters");
+        assert!(!query.contains_key("invite_token"), "no business of the provider");
+        (base, query)
+    };
+    let (base, google) = way("provider=google&prompt=select_account&nonce=n&scope=mine", None).await;
     assert_eq!(base, "https://accounts.google.com/o/oauth2/v2/auth");
     assert_eq!(google.get("prompt").map(String::as_str), Some("select_account"));
+    assert_eq!(google.get("nonce").map(String::as_str), Some("n"));
+    assert_eq!(google.get("scope").map(String::as_str), Some("mine"), "what the client says wins");
     assert_eq!(google.get("redirect_to").map(String::as_str), Some("http://localhost:3000/cb"));
-    let (base, apple) = way("provider=apple&prompt=select_account").await;
+    let (base, apple) = way("provider=apple&prompt=select_account&scopes=more", None).await;
     assert_eq!(base, "https://appleid.apple.com/auth/authorize");
     assert_eq!(
         apple.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["client_id", "redirect_uri", "response_mode", "response_type", "scope"],
+        ["client_id", "redirect_uri", "response_mode", "response_type", "scope", "state"],
         "Apple's address takes nothing of the client"
     );
     assert_eq!(apple.get("response_mode").map(String::as_str), Some("form_post"));
-    let (base, azure) = way("provider=azure&scopes=email+profile+openid").await;
+    assert_eq!(apple.get("scope").map(String::as_str), Some("email name"));
+    let (base, azure) = way("provider=azure&scopes=email+profile+openid", None).await;
     assert_eq!(base, "https://login.microsoftonline.com/common/oauth2/v2.0/authorize");
-    assert_eq!(azure.get("redirect_to").map(String::as_str), Some("http://localhost:3000/cb"));
-    let (base, github) = way("provider=github").await;
+    assert_eq!(azure.get("scope").map(String::as_str), Some("openid email profile openid"));
+    let (base, github) = way("provider=GitHub", None).await;
     assert_eq!(base, "https://github.com/login/oauth/authorize");
     assert_eq!(github.get("scope").map(String::as_str), Some("user:email"));
+    let (_, workos) = way("provider=workos&workos_provider=GoogleOAuth", None).await;
+    assert_eq!(workos.get("provider").map(String::as_str), Some("GoogleOAuth"));
+    // (The example of RFC 7636.)
+    let (base, x) = way("provider=x&code_challenge=mine", Some("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")).await;
+    assert_eq!(base, "https://x.com/i/oauth2/authorize");
+    assert_eq!(x.get("code_challenge").map(String::as_str), Some("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"));
+    assert_eq!(x.get("code_challenge_method").map(String::as_str), Some("S256"));
+}
+
+#[tokio::test]
+async fn a_provider_which_is_none_says_why() {
+    let (_folder, context) = project_with("\n[auth.external.github]\nenabled = true\nclient_id = \"a\"\n");
+    let settings = Settings::of(&context);
+    let why = async |name: &str| Chosen::of(&context, &settings, name, None).await.err().unwrap_or_default();
+    assert_eq!(why("github").await, "missing OAuth secret");
+    assert_eq!(why("google").await, "provider is not enabled");
+    assert_eq!(why("nobody").await, "Provider nobody could not be found");
 }
 
 /// The providers of the test : a GitHub Enterprise and a realm of Keycloak, what they say of their users set by
@@ -175,7 +163,8 @@ async fn providers() -> Providers {
                 let issuer = named.lock().clone();
                 mock_json(
                     200,
-                    &json!({ "issuer": issuer, "jwks_uri": format!("{issuer}/protocol/openid-connect/certs") }),
+                    &json!({ "issuer": issuer, "jwks_uri": format!("{issuer}/protocol/openid-connect/certs"),
+                        "id_token_signing_alg_values_supported": ["ES256"] }),
                 )
             }
             ("GET", "/realms/t/protocol/openid-connect/certs") => mock_json(200, &json!({ "keys": [public.clone()] })),
@@ -232,7 +221,7 @@ async fn sql_text(context: &Context, sql: &str, values: &[Option<String>]) -> Op
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn users_of_other_providers_sign_in_link_and_unlink_as_gotrue_does_it() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let providers = providers().await;
     let base = providers.base.clone();
     let folder = tempfile::tempdir().unwrap();
@@ -301,7 +290,8 @@ async fn users_of_other_providers_sign_in_link_and_unlink_as_gotrue_does_it() {
     let user_id = claims["sub"].as_str().unwrap().to_owned();
     let exchanged =
         providers.seen.lock().iter().find(|asked| asked.path == "/login/oauth/access_token").cloned().unwrap();
-    assert_eq!(exchanged.value("client_secret").as_deref(), Some("gh-secret"));
+    // (`gh-client:gh-secret`.)
+    assert_eq!(exchanged.header("authorization"), Some("Basic Z2gtY2xpZW50OmdoLXNlY3JldA=="));
     assert_eq!(exchanged.value("redirect_uri"), Some(callback_url.clone()));
     let identity = sql_text(
         &context,
@@ -322,6 +312,11 @@ async fn users_of_other_providers_sign_in_link_and_unlink_as_gotrue_does_it() {
     )
     .await;
     assert_eq!(confirmed.as_deref(), Some("true"), "GitHub verified the email");
+
+    // A state is good once.
+    let again = format!("code=good&state={}", state_of(&sent));
+    let again = auth(asked("GET", "/auth/v1/callback", &again, &[], b"")).await;
+    assert!(location(&again).contains("error_code=bad_oauth_state"), "{}", location(&again));
 
     // 2. The same identity again : the same user, its metadata updated.
     providers.github_user.lock()["name"] = json!("Octo Renamed");
@@ -565,7 +560,7 @@ async fn users_of_other_providers_sign_in_link_and_unlink_as_gotrue_does_it() {
     assert_eq!(json_of(&forged)["error_description"], json!("Bad ID token"));
     let no_nonce =
         auth(grant(json!({ "provider": "keycloak", "id_token": token(good.clone(), &providers.key) }))).await;
-    assert_eq!(json_of(&no_nonce)["error"], json!("invalid nonce"));
+    assert_eq!(json_of(&no_nonce)["error"], json!("invalid request"));
     let off = auth(grant(json!({ "provider": "google", "id_token": "x.y.z" }))).await;
     assert_eq!((off.status, json_of(&off)["error_code"].clone()), (400, json!("provider_disabled")));
     let empty = auth(grant(json!({ "provider": "keycloak" }))).await;

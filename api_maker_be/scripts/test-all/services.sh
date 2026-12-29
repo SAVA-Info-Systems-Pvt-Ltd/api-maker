@@ -9,9 +9,10 @@ set -uo pipefail
 source "$(dirname "$0")/env.sh"
 
 MONGO=am_test_all_mongo REDIS=am_test_all_redis MYSQL=am_test_all_mysql MARIA=am_test_all_maria PG=am_test_all_pg
+SUPABASE=am_test_all_supabase
 # (One which asks who signs in : what a login may not do says the database.)
 MONGO_LOGINS=am_test_all_mongo_logins
-ALL="$MONGO $MONGO_LOGINS $REDIS $MYSQL $MARIA $PG"
+ALL="$MONGO $MONGO_LOGINS $REDIS $MYSQL $MARIA $PG $SUPABASE"
 
 running() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = "true" ]; }
 
@@ -42,6 +43,13 @@ wait_for() {
     return 1
 }
 
+# The schemas of Auth, Storage and Realtime as their services make them : what a project of API Maker with a new database starts with.
+schemas_of_supabase() {
+    local psql=(docker exec -i -e PGOPTIONS=-cclient_min_messages=warning "$SUPABASE" psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -qAt)
+    [ -n "$("${psql[@]}" -c "select to_regclass('storage.s3_multipart_uploads')")" ] && return 0
+    "${psql[@]}" <"$BE/crates/am-core/src/supabase/machine/supabase_baseline.sql" >/dev/null && echo 'the schemas of Supabase are there'
+}
+
 up() {
     local failed=0
     start "$MONGO" -p 127.0.0.1:27197:27197 mongo:8.0 --replSet rs0 --port 27197 --bind_ip_all
@@ -51,6 +59,9 @@ up() {
     start "$MYSQL" -e MYSQL_ROOT_PASSWORD=scratch -p 127.0.0.1:33417:3306 mysql:9.4
     start "$MARIA" -e MARIADB_ROOT_PASSWORD=scratch -p 127.0.0.1:33418:3306 mariadb:12.1
     start "$PG" -e POSTGRES_PASSWORD=scratch -p 127.0.0.1:54417:5432 pgvector/pgvector:pg17
+    # The image a project which came from Supabase runs on (am_supabase::config).
+    start "$SUPABASE" -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:54419:5432 \
+        "$(sed -n 's/^pub const SUPABASE_POSTGRES_IMAGE: &str = "\(.*\)";$/\1/p' "$BE/crates/am-supabase/src/config.rs")"
 
     wait_for MongoDB 60 docker exec "$MONGO" mongosh --quiet --port 27197 --eval 'db.runCommand({ ping: 1 })' || failed=1
     docker exec "$MONGO" mongosh --quiet --port 27197 --eval \
@@ -63,6 +74,10 @@ up() {
     wait_for MySQL 120 docker exec "$MYSQL" mysql -uroot -pscratch -e 'select 1' || failed=1
     wait_for MariaDB 120 docker exec "$MARIA" mariadb -uroot -pscratch -e 'select 1' || failed=1
     wait_for PostgreSQL 60 docker exec "$PG" pg_isready -U postgres || failed=1
+    # (Its last script makes this trigger : what runs before it is no database yet.)
+    wait_for 'the PostgreSQL of Supabase' 120 sh -c \
+        "docker exec $SUPABASE psql -h 127.0.0.1 -U supabase_admin -d postgres -Atc \"select 1 from pg_event_trigger where evtname = 'pgrst_drop_watch'\" | grep -q 1" || failed=1
+    schemas_of_supabase || failed=1
     return "$failed"
 }
 

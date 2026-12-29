@@ -6,15 +6,23 @@
 //! and ranges, byte for byte. They run as the role of the caller ([`build::settings`]), so the policies of the tables
 //! decide which rows a caller sees and writes, as they decide them under PostgREST.
 
+pub mod body;
 pub mod build;
 pub mod error;
+pub mod hints;
 pub mod location;
+pub mod media;
+mod never_null;
 pub mod openapi;
 pub mod parse;
 mod plan;
+mod reader;
 mod rule;
+pub mod said;
 pub mod schema;
 pub mod types_ts;
+
+pub use media::{Accept, Explain, Media};
 
 /// A name with what follows it to reach into a JSON column : `metadata->points`, `metadata->>label`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +48,8 @@ impl Field {
             return None;
         }
         let named = self.json_path.iter().rev().find_map(|step| match step {
-            JsonStep::Arrow(key) | JsonStep::DoubleArrow(key) => key.parse::<i64>().is_err().then_some(key.as_str()),
+            JsonStep::Arrow(JsonKey::Name(key)) | JsonStep::DoubleArrow(JsonKey::Name(key)) => Some(key.as_str()),
+            _ => None,
         });
         Some(named.unwrap_or(&self.name))
     }
@@ -50,9 +59,18 @@ impl Field {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JsonStep {
     /// `->key` : the value, as JSON.
-    Arrow(String),
+    Arrow(JsonKey),
     /// `->>key` : the value, as text.
-    DoubleArrow(String),
+    DoubleArrow(JsonKey),
+}
+
+/// What a step into a JSON value goes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JsonKey {
+    /// The value of a name (`->label`, `->"0"`).
+    Name(String),
+    /// The item at a place of a list (`->0`, `->-1` : the last one), as it was written.
+    Place(String),
 }
 
 /// What a `select` asks for.
@@ -298,52 +316,48 @@ pub struct OrderTerm {
     pub nulls: Option<Nulls>,
 }
 
-/// What a request asks of the rows of one level : the root, or an embedded table (its path from the root).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Level {
-    /// The conditions on its rows, joined by `and`.
-    pub filters: Vec<Logic>,
-    /// Its order.
-    pub order: Vec<OrderTerm>,
-    /// `limit`.
-    pub limit: Option<u64>,
-    /// `offset`.
-    pub offset: Option<u64>,
+/// The rows of a level which are asked for, among the ones its filters leave : from one on, so many.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Range {
+    /// How many are left out before the first one.
+    pub offset: i128,
+    /// The most rows ; none said : all of them. (One of an embedded table may be below 0, which the database refuses.)
+    pub limit: Option<i128>,
 }
 
-/// What the query of a request to `/rest/v1` asks : the `select`, and for each level (the root is the empty path) its
-/// filters, order and range. What is not a parameter of PostgREST is kept for a call of a function by `GET`.
+/// The place of an embedded table in a `select` : the names on the way to it. Empty : the table of the request.
+pub type Path = Vec<String>;
+
+/// What the query string of a request to `/rest/v1` asks, each part in the order it came : a filter, an order or a range of an
+/// embedded table has the path to it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Query {
     /// The `select`. Empty : `*`.
     pub select: Vec<SelectItem>,
-    /// The filters, order and range of each level, by the path of the embedded table (`[]` is the root,
-    /// `["projects"]` the embedded `projects`).
-    pub levels: Vec<(Vec<String>, Level)>,
-    /// `columns=` : the columns of the body of a write.
+    /// The conditions (`status=eq.todo`, `projects.name=eq.x`).
+    pub filters: Vec<(Path, Condition)>,
+    /// The trees of conditions (`or=(…)`, `projects.not.and=(…)`).
+    pub logic: Vec<(Path, Logic)>,
+    /// The orders. Of several for one table, the first one counts.
+    pub orders: Vec<(Path, Vec<OrderTerm>)>,
+    /// The rows of the table of the request (`limit`, `offset` and the `Range` header).
+    pub range: Range,
+    /// The rows of the embedded tables, by the name of their parameter (`projects.limit`, which `projects.offset` is said
+    /// by too).
+    pub ranges: Vec<(String, Range)>,
+    /// `columns=` : the columns of the body of a write, in the order of their names.
     pub columns: Option<Vec<String>>,
     /// `on_conflict=` : the columns an upsert is matched on.
     pub on_conflict: Option<Vec<String>>,
-    /// The parameters which are no filter (`name=value` without an operator) : the arguments of a function called by
-    /// `GET`, in the order they came.
+    /// The parameters whose values are no filters : the arguments of a function which is called by `GET`, in the order they
+    /// came.
     pub arguments: Vec<(String, String)>,
 }
 
 impl Query {
-    /// The level of a path, made when it is missing.
-    pub fn level_mut(&mut self, path: &[String]) -> &mut Level {
-        if let Some(at) = self.levels.iter().position(|(found, _)| found == path) {
-            return &mut self.levels[at].1;
-        }
-        self.levels.push((path.to_vec(), Level::default()));
-        let last = self.levels.len() - 1;
-        &mut self.levels[last].1
-    }
-
-    /// The level of a path, when the request says something of it.
-    #[must_use]
-    pub fn level(&self, path: &[String]) -> Option<&Level> {
-        self.levels.iter().find(|(found, _)| found == path).map(|(_, level)| level)
+    /// The conditions on the table of the request itself.
+    pub fn own_filters(&self) -> impl Iterator<Item = &Condition> {
+        self.filters.iter().filter(|(path, _)| path.is_empty()).map(|(_, condition)| condition)
     }
 }
 
@@ -509,50 +523,6 @@ impl Resolution {
         match self {
             Self::MergeDuplicates => "merge-duplicates",
             Self::IgnoreDuplicates => "ignore-duplicates",
-        }
-    }
-}
-
-/// What an answer is asked to be : `Accept`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Media {
-    /// `application/json` : a list of rows.
-    #[default]
-    Json,
-    /// `application/vnd.pgrst.object+json` : one row, an error when there is not exactly one.
-    Object,
-    /// `text/csv`.
-    Csv,
-    /// `application/geo+json` : not done yet.
-    GeoJson,
-}
-
-impl Media {
-    /// The media of an `Accept` header : the first one this server makes, `None` when it makes none of them.
-    #[must_use]
-    pub fn of_accept(accept: Option<&str>) -> Option<Self> {
-        let Some(accept) = accept.map(str::trim).filter(|accept| !accept.is_empty()) else { return Some(Self::Json) };
-        for part in accept.split(',') {
-            let kind = part.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
-            match kind.as_str() {
-                "application/json" | "*/*" | "application/*" => return Some(Self::Json),
-                "application/vnd.pgrst.object+json" | "application/vnd.pgrst.object" => return Some(Self::Object),
-                "text/csv" => return Some(Self::Csv),
-                "application/geo+json" => return Some(Self::GeoJson),
-                _ => {}
-            }
-        }
-        None
-    }
-
-    /// The `Content-Type` of an answer of this media.
-    #[must_use]
-    pub const fn content_type(self) -> &'static str {
-        match self {
-            Self::Json => "application/json; charset=utf-8",
-            Self::Object => "application/vnd.pgrst.object+json; charset=utf-8",
-            Self::Csv => "text/csv; charset=utf-8",
-            Self::GeoJson => "application/geo+json; charset=utf-8",
         }
     }
 }

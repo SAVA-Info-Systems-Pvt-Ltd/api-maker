@@ -1,5 +1,4 @@
-//! Resumable uploads (TUS 1.0.0). The live test needs a database with Storage's schema (`AM_TEST_SUPABASE_DB`) : else
-//! it does nothing.
+//! Resumable uploads (TUS 1.0.0). The live test needs a database with Storage's schema (`AM_TEST_SUPABASE_DB`).
 
 use std::sync::Arc;
 
@@ -16,36 +15,42 @@ fn the_metadata_of_an_upload_is_read() {
         encode("a/b c.txt"),
         encode("text/plain")
     );
-    let read = metadata_of(&text);
+    let read = metadata_of(&text).unwrap();
     assert_eq!(read[0], ("bucketName".to_owned(), "docs".to_owned()));
     assert_eq!(read[1], ("objectName".to_owned(), "a/b c.txt".to_owned()));
     assert_eq!(read[2], ("contentType".to_owned(), "text/plain".to_owned()));
     assert_eq!(read[3], ("empty".to_owned(), String::new()));
-    assert!(metadata_of("bad !!!notbase64").is_empty());
+    for wrong in ["bad !!!notbase64", "", "a YQ==,a Yg==", "a YQ== more", ",a YQ=="] {
+        assert_eq!(metadata_of(wrong), None, "{wrong}");
+    }
+}
+
+/// A project whose database nobody asks.
+fn project(folder: &std::path::Path) -> Context {
+    let own = folder.join("api_maker");
+    std::fs::create_dir_all(&own).unwrap();
+    let settings = "[project]\nname = \"t\"\n\n[db]\nurl = \"postgresql://u:p@127.0.0.1:1/p\"\n";
+    std::fs::write(own.join("config.toml"), settings).unwrap();
+    Context::of_folder(&own, &|_| None).unwrap()
 }
 
 #[test]
 fn a_client_is_told_what_this_server_takes() {
-    let reply = capabilities();
+    let folder = tempfile::tempdir().unwrap();
+    let reply = capabilities(&project(folder.path()));
     assert_eq!(reply.status, 204);
     let header = |name: &str| reply.headers.iter().find(|(found, _)| found == name).map(|(_, value)| value.clone());
     assert_eq!(header("tus-resumable").as_deref(), Some("1.0.0"));
     assert_eq!(header("tus-version").as_deref(), Some("1.0.0"));
-    assert!(header("tus-extension").is_some_and(|extensions| extensions.contains("creation-with-upload")));
+    assert!(header("tus-extension").is_some_and(|extensions| extensions.contains("creation-defer-length")));
+    assert_eq!(header("tus-max-size").as_deref(), Some("52428800"));
     assert!(header("access-control-expose-headers").is_some_and(|exposed| exposed.contains("Upload-Offset")));
 }
 
 #[test]
 fn an_id_is_one_of_this_server() {
     let folder = tempfile::tempdir().unwrap();
-    let own = folder.path().join("api_maker");
-    std::fs::create_dir_all(&own).unwrap();
-    std::fs::write(
-        own.join("config.toml"),
-        "[project]\nname = \"t\"\n\n[db]\nurl = \"postgresql://u:p@127.0.0.1:1/p\"\n",
-    )
-    .unwrap();
-    let context = Context::of_folder(&own, &|_| None).unwrap();
+    let context = project(folder.path());
     assert!(folder_of(&context, "0123abcd").is_some());
     for wrong in ["", "../x", "a/b", "a.b", &"x".repeat(65)] {
         assert!(folder_of(&context, wrong).is_none(), "{wrong}");
@@ -76,7 +81,7 @@ fn asked(context: &Context, key: &str, method: &str, path: &str, headers: &[(&st
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_file_is_uploaded_in_pieces_as_tus_sends_it() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");
     std::fs::create_dir_all(&own).unwrap();
@@ -93,7 +98,9 @@ async fn a_file_is_uploaded_in_pieces_as_tus_sends_it() {
             "POST",
             "/storage/v1/bucket",
             &[("content-type", "application/json".to_owned())],
-            json!({ "id": bucket, "file_size_limit": 64, "allowed_mime_types": ["text/*"] }).to_string().as_bytes(),
+            json!({ "id": bucket, "name": bucket, "file_size_limit": 64, "allowed_mime_types": ["text/*"] })
+                .to_string()
+                .as_bytes(),
         ),
         now,
     )
@@ -144,7 +151,7 @@ async fn a_file_is_uploaded_in_pieces_as_tus_sends_it() {
     let reply = storage(piece("0", b"hello ")).await;
     assert_eq!((reply.status, header(&reply, "upload-offset")), (204, Some("6")));
     let reply = storage(piece("0", b"again")).await;
-    assert_eq!((reply.status, header(&reply, "upload-offset")), (409, Some("6")), "the offset is where the upload is");
+    assert_eq!((reply.status, &reply.body[..]), (409, &b"Upload-Offset conflict\n"[..]));
     let reply = storage(asked(&context, &service, "HEAD", &path, &[], b"")).await;
     assert_eq!(
         (reply.status, header(&reply, "upload-offset"), header(&reply, "upload-length")),
@@ -152,13 +159,17 @@ async fn a_file_is_uploaded_in_pieces_as_tus_sends_it() {
     );
     let reply = storage(piece("6", b"world")).await;
     assert_eq!((reply.status, header(&reply, "upload-offset")), (204, Some("11")));
-    // The file is there, as an upload of Storage makes it ; the upload is forgotten.
+    assert_eq!(header(&reply, "tus-complete"), Some("1"));
+    assert!(header(&reply, "supabase-object-id").is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()));
+    // The file is there, as an upload of Storage makes it ; the upload says that it is whole.
     let file =
         storage(asked(&context, &service, "GET", &format!("/storage/v1/object/{bucket}/notes/hello.txt"), &[], b""))
             .await;
     assert_eq!((file.status, &file.body[..]), (200, &b"hello world"[..]));
     assert_eq!(header(&file, "cache-control"), Some("max-age=60"));
-    assert_eq!(storage(asked(&context, &service, "HEAD", &path, &[], b"")).await.status, 404);
+    let reply = storage(asked(&context, &service, "HEAD", &path, &[], b"")).await;
+    assert_eq!((reply.status, header(&reply, "upload-offset")), (200, Some("11")));
+    assert!(header(&reply, "supabase-object-version-id").is_some());
 
     // The bytes with the creation : one request.
     let whole = asked(
@@ -217,7 +228,7 @@ async fn a_file_is_uploaded_in_pieces_as_tus_sends_it() {
         (403, "new row violates row-level security policy".to_owned())
     );
 
-    // An upload is its maker's own ; it can be forgotten.
+    // Bytes are added, and an upload forgotten, by whom the policies let write the file.
     let started = storage(asked(
         &context,
         &service,
@@ -231,14 +242,19 @@ async fn a_file_is_uploaded_in_pieces_as_tus_sends_it() {
         .and_then(|location| location.split_once("/storage/v1"))
         .map(|(_, path)| format!("/storage/v1{path}"))
         .unwrap();
-    assert_eq!(storage(asked(&context, &anon, "HEAD", &path, &[], b"")).await.status, 404);
+    let bytes = [("upload-offset", "0".to_owned()), ("content-type", "application/offset+octet-stream".to_owned())];
+    assert_eq!(storage(asked(&context, &anon, "PATCH", &path, &bytes, b"abcd")).await.status, 403);
+    assert_eq!(storage(asked(&context, &anon, "DELETE", &path, &[], b"")).await.status, 403);
     assert_eq!(storage(asked(&context, &service, "DELETE", &path, &[], b"")).await.status, 204);
     assert_eq!(storage(asked(&context, &service, "HEAD", &path, &[], b"")).await.status, 404);
     // A client of another version of TUS, and the capabilities without a key.
     let mut old = asked(&context, &service, "HEAD", &path, &[], b"");
     old.headers.retain(|(name, _)| name != "tus-resumable");
     old.headers.push(("tus-resumable".to_owned(), "0.2.2".to_owned()));
-    assert_eq!(storage(old).await.status, 412);
+    assert_eq!(storage(old).await.status, 400);
+    let mut none = asked(&context, &service, "HEAD", &path, &[], b"");
+    none.headers.retain(|(name, _)| name != "tus-resumable");
+    assert_eq!(storage(none).await.status, 412);
     let mut options = asked(&context, "", "OPTIONS", "/storage/v1/upload/resumable", &[], b"");
     options.headers.clear();
     assert_eq!(storage(options).await.status, 204);
@@ -248,7 +264,7 @@ async fn a_file_is_uploaded_in_pieces_as_tus_sends_it() {
 /// replaced, by a plain upload or by one in pieces, and Storage says that a policy refused it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_file_is_replaced_by_whom_a_policy_lets_update_it() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("api_maker");
     std::fs::create_dir_all(&own).unwrap();
@@ -264,7 +280,7 @@ async fn a_file_is_replaced_by_whom_a_policy_lets_update_it() {
         }
     };
     let json = ("content-type", "application/json".to_owned());
-    let made = json!({ "id": bucket }).to_string();
+    let made = json!({ "id": bucket, "name": bucket }).to_string();
     let made = storage(asked(&context, &service, "POST", "/storage/v1/bucket", &[json], made.as_bytes())).await;
     assert_eq!(made.0, 200, "{}", made.1);
     let policy = |name: &str, rule: &str| format!("CREATE POLICY {bucket}_{name} ON storage.objects {rule};");

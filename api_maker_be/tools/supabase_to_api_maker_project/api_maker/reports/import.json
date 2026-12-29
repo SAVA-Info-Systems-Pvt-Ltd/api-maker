@@ -1,9 +1,9 @@
 {
   "project": "teamboard",
   "compatibility": {
-    "percent": 100,
-    "works": 178,
-    "total": 178
+    "percent": 99,
+    "works": 230,
+    "total": 232
   },
   "migrations": [
     "supabase/migrations/20260101000000_types_and_tables.sql",
@@ -2219,6 +2219,25 @@
       "unsupported": []
     }
   ],
+  "settings": {
+    "followed": 52,
+    "missed": [
+      {
+        "settings": [
+          "auth.rate_limit.email_sent"
+        ],
+        "state": "different",
+        "said": "The mails of an hour are not counted : your mail provider does it. [auth.email] max_frequency is followed."
+      },
+      {
+        "settings": [
+          "auth.rate_limit.sms_sent"
+        ],
+        "state": "different",
+        "said": "The SMS of an hour are not counted : your SMS provider does it. [auth.sms] max_frequency is followed."
+      }
+    ]
+  },
   "written": [
     {
       "path": "migrations/20260101000000_types_and_tables.sql",
@@ -2273,7 +2292,7 @@
     {
       "path": "migrations/20260101001000_settings_of_the_project.sql",
       "source": "supabase/migrations/20260101001000_settings_of_the_project.sql",
-      "done": "written"
+      "done": "same"
     },
     {
       "path": "src/instances/supabase/supabase.yaml",

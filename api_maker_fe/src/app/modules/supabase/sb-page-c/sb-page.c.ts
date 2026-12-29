@@ -142,6 +142,33 @@ export class SbPageC implements OnInit, OnDestroy {
         return (this.data?.report?.objects || []).filter((object: any) => object.outcome === 'needs_look');
     }
 
+    /** How many things a person should look at : objects of the report, and settings. */
+    get looks(): number {
+        return this.needsLook.length + (this.data?.settings?.length || 0);
+    }
+
+    /** What is done with a setting which is not followed as on Supabase. */
+    stateText(state: string): string {
+        if (state === 'absent') return 'Not there';
+        return state === 'unknown' ? 'Not known' : 'Another way';
+    }
+
+    clearUnmet() {
+        this.confirmationService.confirm({
+            header: 'Forget all of it ?',
+            message: 'The list starts again from nothing. What your app asks for again comes back.',
+            icon: 'fas fa-eraser text-warning',
+            accept: async () => {
+                try {
+                    const answer = await this.supabaseS.call<any>('unmet-clear');
+                    this.data = answer?.data;
+                } catch (error: any) {
+                    this.notificationS.showError(error?.error?.message || 'The list could not be forgotten.');
+                }
+            },
+        });
+    }
+
     // ---- Edge Functions ----
 
     /** The lines the functions wrote, the last ones first. */

@@ -188,6 +188,27 @@ test('the pages of storage, the import report and shadow mode say what the proje
     assert.match(words(drawn.at('sb-import-auth')), /^Mails, SMS and the hooks of Auth Mails : run npx api-maker hook new send-email --provider=resend\.$/);
     current.fixture.destroy();
     current = null;
+    // The settings which do something else here, and what the app asked for in vain : told with a report and without one.
+    const settings = [
+        { file: 'supabase/config.toml', settings: ['auth.web3.solana.enabled'], state: 'absent', said: 'Nobody signs in with a wallet (Web3).' },
+        { file: 'supabase/config.toml', settings: ['auth.colour', 'auth.taste'], state: 'unknown', said: 'API Maker does not know this setting.' },
+    ];
+    const unmet = [{ service: 'Storage', what: 'the field "colour" (POST /object/list/{…})', times: 3, first: 1798460000000, last: 1798460000000 }];
+    drawn = await draw(parts.SbPageC, { 'import-report': { ...report, settings } }, { page: 'import-report' });
+    assert.match(words(drawn.at('sb-page')), /48 of 50 objects, functions and settings\. 3 need a look\./);
+    current.fixture.destroy();
+    current = null;
+    const none = { found: false, command: 'npx api-maker supabase import' };
+    drawn = await draw(parts.SbPageC, { 'import-report': { ...none, settings, unmet }, 'unmet-clear': { ...none, settings, unmet: [] } }, { page: 'import-report' });
+    const told = [...drawn.at('sb-import-settings').querySelectorAll('tbody tr')].map(words);
+    assert.equal(told[0], 'auth.web3.solana.enabled supabase/config.toml Not there Nobody signs in with a wallet (Web3).');
+    assert.match(told[1], /^auth\.colour auth\.taste supabase\/config\.toml Not known/);
+    assert.match(words(drawn.at('sb-unmet').querySelector('tbody tr')), /^Storage the field "colour" \(POST \/object\/list\/\{…\}\) 3 /);
+    drawn.at('sb-unmet-clear').click();
+    await settle(drawn.fixture);
+    assert.equal(drawn.at('sb-unmet'), null, 'the list is empty again');
+    current.fixture.destroy();
+    current = null;
     const shadow = { entries: [{ at: '2026-12-15T10:00:00Z', method: 'GET', path: '/rest/v1/tasks', query: 'select=*', status: { supabase: 200, engine: 200 }, difference: '$[0].title' }], total: 1, endpoint: 'x' };
     drawn = await draw(parts.SbPageC, { shadow, 'shadow-clear': { entries: [], total: 0, endpoint: 'x' } }, { page: 'shadow' });
     assert.match(words(drawn.at('sb-shadow').querySelector('tbody tr')), /GET \/rest\/v1\/tasks\?select=\* 200 \/ 200 \$\[0\]\.title/);

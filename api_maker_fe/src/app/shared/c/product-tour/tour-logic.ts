@@ -211,8 +211,12 @@ export function opensInstead(step: ITourStep, pick: ITourPick | undefined | null
     return !!step.instead?.ownRows && holdsOwnRows(pick, facts, made);
 }
 
-/** Whether a person sees a step : it covers no page, or one of its pages is one this person sees. */
+/**
+ * Whether a person sees a step : it covers no page, or one of its pages is one this person sees. A step which installs a
+ * version is not for a server in a container.
+ */
 export function stepShows(step: ITourStep, person: ITourPerson, pageLabels: string[]): boolean {
+    if (step.selfUpdate && person.container) return false;
     const pages = (step.covers || []).filter((item) => pageLabels.includes(item));
     return !pages.length || pages.some((label) => person.pages.includes(label));
 }

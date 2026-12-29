@@ -472,6 +472,9 @@ impl SubImage for RgbaImage {
 
 #[test]
 fn the_resize_modes_of_supabase_cut_as_they_say() {
+    let cut = |width, height, max_width, max_height, resize| {
+        super::cut(width, height, &Options { max_width, max_height, resize, ..Options::default() })
+    };
     // contain : inside the box, the proportions kept.
     let contain = cut(1000, 500, Some(200), Some(200), Resize::Fit);
     assert_eq!((contain.scaled, contain.kept, contain.at), ((200, 100), (200, 100), (0, 0)));
@@ -486,12 +489,164 @@ fn the_resize_modes_of_supabase_cut_as_they_say() {
     // Never larger than the image : a small one fills what it can.
     let small = cut(100, 50, Some(400), Some(400), Resize::Cover);
     assert_eq!((small.scaled, small.kept), ((100, 50), (100, 50)));
-    assert_eq!(cut(100, 50, Some(400), Some(400), Resize::Fill).scaled, (100, 50));
     // One side : the other follows the proportions, whatever the mode.
     for resize in [Resize::Fit, Resize::Cover, Resize::Fill] {
         assert_eq!(cut(1000, 500, Some(100), None, resize).kept, (100, 50), "{resize:?}");
         assert_eq!(cut(1000, 500, None, Some(100), resize).kept, (200, 100), "{resize:?}");
         assert_eq!(cut(1000, 500, None, None, resize).kept, (1000, 500), "{resize:?}");
+    }
+}
+
+/// The sizes imgproxy makes of an image of 64 × 48 pixels, asked of Supabase's Storage.
+#[test]
+fn an_image_for_a_browser_has_the_size_imgproxy_gives_it() {
+    use Resize::{Cover, Fill, Fit};
+    for (box_of, resize, made) in [
+        ((32, 0), Cover, (32, 24)),
+        ((0, 24), Fill, (32, 24)),
+        ((32, 32), Cover, (32, 32)),
+        ((32, 32), Fit, (32, 24)),
+        ((32, 32), Fill, (32, 32)),
+        ((200, 0), Fit, (64, 48)),
+        ((200, 100), Cover, (64, 48)),
+        // The proportions which were asked for, as large as the image allows.
+        ((200, 100), Fill, (64, 32)),
+        ((1, 0), Fit, (1, 1)),
+        ((20, 48), Cover, (20, 48)),
+        ((20, 48), Fit, (20, 15)),
+        ((2000, 4), Cover, (64, 4)),
+        ((2000, 4), Fill, (64, 1)),
+        ((2000, 10), Fit, (13, 10)),
+        ((33, 17), Cover, (33, 17)),
+        ((33, 17), Fit, (23, 17)),
+        ((0, 0), Cover, (64, 48)),
+    ] {
+        let options = Options {
+            max_width: Some(box_of.0),
+            max_height: Some(box_of.1),
+            resize,
+            for_browsers: true,
+            ..Options::default()
+        };
+        assert_eq!(cut(64, 48, &options).kept, made, "{box_of:?} {resize:?}");
+    }
+}
+
+#[test]
+fn an_image_is_cut_where_it_is_said() {
+    let at = |gravity, offset| {
+        let (wide, high) = (Some(50), Some(100));
+        let options =
+            Options { max_width: wide, max_height: high, resize: Resize::Cover, gravity, offset, ..Options::default() };
+        let across = cut(200, 100, &options);
+        let down = cut(100, 200, &Options { max_width: high, max_height: wide, ..options });
+        assert_eq!((across.kept, down.kept), ((50, 100), (100, 50)));
+        assert_eq!((across.at.1, down.at.0), (0, 0));
+        (across.at.0, down.at.1)
+    };
+    for (gravity, offset, place) in [
+        (Gravity::Center, (0.0, 0.0), (76, 76)),
+        (Gravity::Center, (-10.0, 10.0), (66, 86)),
+        (Gravity::North, (0.0, 0.0), (76, 0)),
+        (Gravity::South, (0.0, 0.0), (76, 150)),
+        (Gravity::East, (0.0, 0.0), (150, 76)),
+        (Gravity::West, (0.0, 0.0), (0, 76)),
+        (Gravity::NorthEast, (0.0, 0.0), (150, 0)),
+        (Gravity::SouthWest, (5.0, 7.0), (5, 143)),
+        // From the right and from the bottom, to the left and up.
+        (Gravity::SouthEast, (8.0, 4.0), (142, 146)),
+        // Below 1 : a part of the side.
+        (Gravity::NorthWest, (0.5, 0.25), (100, 50)),
+        // Never past the image.
+        (Gravity::NorthWest, (900.0, -900.0), (150, 0)),
+        (Gravity::Point, (0.0, 1.0), (0, 150)),
+        (Gravity::Point, (0.5, 0.25), (75, 25)),
+    ] {
+        assert_eq!(at(gravity, offset), place, "{gravity:?} {offset:?}");
+    }
+}
+
+/// An animation of three frames of one colour each, red, green and blue, shown for 100, 200 and 700 thousandths of a second.
+fn moving() -> Vec<u8> {
+    let frames = [([255, 0, 0, 255], 100), ([0, 255, 0, 255], 200), ([0, 0, 255, 255], 700)];
+    let frames =
+        frames.map(|(color, thousandths)| Ok((RgbaImage::from_pixel(64, 48, image::Rgba(color)), thousandths)));
+    animated::to_gif(frames.into_iter(), Some(image::metadata::LoopCount::Infinite)).unwrap()
+}
+
+/// The frames of an animation : the colour of each one in its middle, and how long it is shown.
+fn seen(bytes: &[u8]) -> Vec<([u8; 3], u32)> {
+    use image::AnimationDecoder as _;
+    let read = std::io::Cursor::new(bytes);
+    let frames = match Format::of(bytes) {
+        Format::Gif => image::codecs::gif::GifDecoder::new(read).unwrap().into_frames(),
+        _ => image::codecs::webp::WebPDecoder::new(read).unwrap().into_frames(),
+    };
+    frames
+        .map(|frame| {
+            let frame = frame.unwrap();
+            let (thousandths, of) = frame.delay().numer_denom_ms();
+            let image = frame.into_buffer();
+            // (A lossy WebP is near the colour, not on it.)
+            let [red, green, blue, _] = image.get_pixel(image.width() / 2, image.height() / 2).0;
+            ([red, green, blue].map(|part| if part > 127 { 255 } else { 0 }), thousandths / of)
+        })
+        .collect()
+}
+
+#[test]
+fn an_animation_stays_one_for_a_browser() {
+    let gif = moving();
+    assert_eq!(compress(&gif, &Options { target: Target::Webp, ..Options::default() }), Err(Error::Animated));
+    assert_eq!(compress(&gif, &Options::default()), Err(Error::NotWritten(Format::Gif)));
+    let shown = [([255, 0, 0], 100), ([0, 255, 0], 200), ([0, 0, 255], 700)];
+    assert_eq!(seen(&gif), shown);
+    let options = Options {
+        max_width: Some(20),
+        max_height: Some(20),
+        resize: Resize::Cover,
+        for_browsers: true,
+        ..Options::default()
+    };
+    let made = compress(&gif, &options).unwrap();
+    assert_eq!((made.format, made.width, made.height, made.before.animated), (Format::Gif, 20, 20, true));
+    let facts = info(&made.bytes).unwrap();
+    assert_eq!((facts.width, facts.height, facts.animated), (20, 20, true));
+    assert_eq!(seen(&made.bytes), shown);
+    let webp = compress(&gif, &Options { target: Target::Webp, ..options }).unwrap();
+    let facts = info(&webp.bytes).unwrap();
+    assert_eq!((facts.format, facts.width, facts.height, facts.animated), (Format::Webp, 20, 20, true));
+    assert_eq!(seen(&webp.bytes), shown);
+    // A WebP which moves, for a browser which does not take one.
+    let back = compress(&webp.bytes, &options).unwrap();
+    assert_eq!(back.format, Format::Gif);
+    assert_eq!(seen(&back.bytes), shown);
+    // The first frame of it where the format asked for does not move.
+    let still = compress(&gif, &Options { target: Target::Png, ..options }).unwrap();
+    assert_eq!((still.format, info(&still.bytes).unwrap().animated), (Format::Png, false));
+}
+
+#[test]
+fn an_image_for_a_browser_is_written_in_a_format_browsers_know() {
+    let options = Options { for_browsers: true, ..Options::default() };
+    let photo = DynamicImage::ImageRgb8(photo(40, 30));
+    let write = |image: &DynamicImage, format| {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut bytes, format).unwrap();
+        bytes.into_inner()
+    };
+    let clear = DynamicImage::ImageRgba8(photo.to_rgba8());
+    for (image, format, made) in [
+        (&photo, image::ImageFormat::Jpeg, Format::Jpeg),
+        (&photo, image::ImageFormat::Png, Format::Png),
+        (&photo, image::ImageFormat::Gif, Format::Gif),
+        (&photo, image::ImageFormat::Bmp, Format::Jpeg),
+        (&photo, image::ImageFormat::WebP, Format::Jpeg),
+        (&clear, image::ImageFormat::WebP, Format::Png),
+    ] {
+        let compressed = compress(&write(image, format), &options).unwrap();
+        assert_eq!((compressed.format, compressed.width, compressed.height), (made, 40, 30), "{format:?}");
+        assert_eq!(Format::of(&compressed.bytes), made, "{format:?}");
     }
 }
 
@@ -520,4 +675,6 @@ fn an_image_is_cut_to_the_box_of_cover() {
         serde_json::from_str(&serde_json::to_string(&Options::default()).unwrap().replace(",\"resize\":\"Fit\"", ""))
             .unwrap();
     assert_eq!(old.resize, Resize::Fit);
+    let older = r#"{"max_width":5,"max_height":null,"quality":80,"target":"Keep","webp":"Auto","effort":4,"progressive":true,"chroma":"Quarter","keep_icc":true,"reduce_colors":false,"background":[255,255,255]}"#;
+    assert_eq!(serde_json::from_str::<Options>(older).unwrap(), Options { max_width: Some(5), ..Options::default() });
 }

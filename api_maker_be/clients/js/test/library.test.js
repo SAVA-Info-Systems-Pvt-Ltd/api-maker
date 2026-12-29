@@ -182,6 +182,7 @@ test('supabase-js, Realtime and g reach the engine of the folder in this process
         const text = `from the test ${process.pid} ${Date.now()}`
         const inserted = await supabase.from('notes').insert({ text }).select()
         assert.equal(inserted.status, 201, JSON.stringify(inserted.error))
+        assert.equal(inserted.statusText, 'Created')
         assert.equal(inserted.data[0].text, text)
         const id = inserted.data[0].id
         const counted = await supabase.from('notes').select('id', { count: 'exact', head: true })
@@ -194,6 +195,7 @@ test('supabase-js, Realtime and g reach the engine of the folder in this process
         assert.equal(read.data.text, `${text} (changed)`)
         const refused = await createClient('http://127.0.0.1:54321', 'not-a-key', { apiMaker: { project: folder_ } }).from('notes').select()
         assert.equal(refused.status, 401)
+        assert.equal(refused.statusText, 'Unauthorized')
 
         // Storage : a bucket, a file up and down.
         const bucket = `am-library-${process.pid}`

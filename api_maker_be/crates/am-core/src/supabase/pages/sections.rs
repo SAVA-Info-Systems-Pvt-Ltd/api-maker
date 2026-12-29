@@ -68,7 +68,7 @@ pub async fn auth_page(context: &Context, body: &Document) -> Result<Value, Thro
             "providers": providers,
             "manualLinking": settings.manual_linking,
             "passkeys": settings.passkeys,
-            "saml": settings.saml,
+            "saml": settings.saml.enabled,
             "totp": settings.totp_enroll,
             "webauthn": settings.webauthn_enroll,
             "siteUrl": settings.site_url,
@@ -313,14 +313,27 @@ pub fn webhooks_page(context: &Context) -> Value {
     })
 }
 
-/// The page Import report : what the move from Supabase found and did (`reports/import.json`).
+/// The page Import report : what the move from Supabase found and did (`reports/import.json`), the settings which are not
+/// followed as on Supabase as they are now, and what the app asked for and nobody knows here.
 #[must_use]
 pub fn import_report(context: &Context) -> Value {
     let path = context.folder.join("reports").join("import.json");
+    let settings: Vec<Value> = crate::supabase::missed_settings(&context.folder)
+        .into_iter()
+        .map(|(file, missed)| json!({ "file": file, "settings": missed.settings, "state": missed.state, "said": missed.said }))
+        .collect();
+    let mut page = json!({ "settings": settings, "unmet": context.unmet.all() });
     match std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
-        Some(report) => json!({ "found": true, "report": report }),
-        None => json!({ "found": false, "command": "npx api-maker supabase import" }),
+        Some(report) => {
+            page["found"] = json!(true);
+            page["report"] = report;
+        }
+        None => {
+            page["found"] = json!(false);
+            page["command"] = json!("npx api-maker supabase import");
+        }
     }
+    page
 }
 
 /// The page Shadow mode : the differences the clients saw, the newest first.

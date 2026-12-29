@@ -1,7 +1,7 @@
 //! `/rest/v1` against what PostgREST answered : 295 requests (aggregates, grouping, spreads, orders by embedded tables,
 //! computed relationships, functions of every kind, paths into arrays and rows, writes, errors) asked of PostgREST 16.7 on the schema of `testdata/postgrest/shop.sql`, and
 //! asked here of the engine, their headers too (`testdata/postgrest/headers.jsonl`). The test needs a database with
-//! Supabase's roles (`AM_TEST_SUPABASE_DB`) : else it does nothing.
+//! Supabase's roles (`AM_TEST_SUPABASE_DB`).
 
 use std::collections::BTreeMap;
 
@@ -60,11 +60,6 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("rpc filter order", "the rows of a function are filtered and ordered by columns the select leaves out"),
     ("rpc embed", "the same"),
 ];
-/// The hint PostgREST finds among the names it knows (`Perhaps you meant …`) is not searched for.
-const WITHOUT_HINT: &[&str] = &["spread star agg", "self name", "agg precedence rel"];
-/// PostgREST names the rows of a function after its return type in a filter, and `pgrst_call` in a select ; the engine
-/// names them the same in both.
-const NAMED_ONCE: &[&str] = &["rpc columns unknown filter"];
 /// Rows without an order, in any order.
 const ANY_ORDER: &[&str] = &["spread agg with column", "spread agg nested", "root agg with to-one embed no order"];
 
@@ -95,6 +90,9 @@ fn parsed(text: &str, any_order: bool) -> Value {
     value
 }
 
+/// More lines of `[api]` : the project is reached from the Internet, where who has no key is refused.
+const ON_THE_INTERNET: &str = "external_url = \"https://shop.example.com\"";
+
 /// A project on the database of the tests, `shop` the first of its schemas, `[api]` with more lines.
 fn project(url: &str, api: &str) -> (tempfile::TempDir, Context) {
     let app = tempfile::tempdir().unwrap();
@@ -110,7 +108,7 @@ fn project(url: &str, api: &str) -> (tempfile::TempDir, Context) {
 
 #[tokio::test]
 async fn requests_are_answered_as_postgrest_answered_them() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let (_app, context) = project(&url, "aggregates = true");
     context.sql_script(SCHEMA).await.expect("the schema");
     let now = chrono::Utc::now().timestamp();
@@ -129,13 +127,7 @@ async fn requests_are_answered_as_postgrest_answered_them() {
         }
         counted += 1;
         let any_order = ANY_ORDER.contains(&name);
-        let mut wanted = parsed(&request.answer, any_order);
-        if WITHOUT_HINT.contains(&name) {
-            wanted["hint"] = Value::Null;
-        }
-        if NAMED_ONCE.contains(&name) {
-            wanted["message"] = Value::String("column pgrst_call.nothere does not exist".to_owned());
-        }
+        let wanted = parsed(&request.answer, any_order);
         let same = reply.status == request.status
             && header("content-range") == request.range
             && header("content-type") == request.media
@@ -211,7 +203,7 @@ async fn requests_are_answered_as_postgrest_answered_them() {
 /// read of the schema cache prepares them again.
 #[tokio::test]
 async fn the_statements_of_the_requests_are_kept_prepared_unless_the_project_says_not_to() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let schema = format!("prepared_{}", std::process::id());
     let now = chrono::Utc::now().timestamp();
     for (api, kept) in [("", 1), ("prepared_statements = false", 0)] {
@@ -259,7 +251,7 @@ async fn the_statements_of_the_requests_are_kept_prepared_unless_the_project_say
 
 #[tokio::test]
 async fn a_change_of_the_database_is_seen_at_once() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let schema = format!("notices_{}", std::process::id());
     let (_app, context) = project(&url, "");
     let context = std::sync::Arc::new(context);
@@ -360,7 +352,7 @@ fn header<'a>(reply: &'a Reply, name: &str) -> Option<&'a str> {
 
 #[tokio::test]
 async fn refused_tokens_are_answered_with_postgrest_s_headers() {
-    let (_app, context) = project(NOBODY, "");
+    let (_app, context) = project(NOBODY, ON_THE_INTERNET);
     let now = chrono::Utc::now().timestamp();
     let key = context.keys.publishable[0].clone();
     let secret = context.keys.jwt_secret.as_bytes();
@@ -516,10 +508,33 @@ async fn refused_tokens_are_answered_with_postgrest_s_headers() {
     }
 }
 
+/// The gateway of a local Supabase asks nobody for a key : a request without one is anybody's.
+#[tokio::test]
+async fn a_local_project_answers_who_has_no_key_as_anon() {
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
+    let (_app, context) = project(&url, "");
+    let now = chrono::Utc::now().timestamp();
+    let key = context.keys.publishable[0].clone();
+    let sql = "CREATE SCHEMA IF NOT EXISTS keyless ; CREATE OR REPLACE FUNCTION public.keyless_who() RETURNS text \
+               LANGUAGE sql STABLE AS $$ SELECT current_user || ' ' || current_setting('request.jwt.claims') $$";
+    context.sql_script(sql).await.expect("the function");
+    context.reload_schema_cache().await.expect("read");
+    let who = || request("GET", "/rest/v1/rpc/keyless_who", &key, None, &[("accept-profile", "public")], "");
+    let reply =
+        handle(&context, &Asked { headers: vec![("accept-profile".to_owned(), "public".to_owned())], ..who() }, now)
+            .await;
+    let said = String::from_utf8_lossy(&reply.body).into_owned();
+    assert_eq!((reply.status, said.as_str()), (200, r#""anon {\"role\":\"anon\"}""#));
+    // A key which is wrong is refused there too.
+    let wrong = Asked { headers: vec![("apikey".to_owned(), "nope".to_owned())], ..who() };
+    assert_eq!(handle(&context, &wrong, now).await.status, 401);
+    context.sql_script("DROP FUNCTION public.keyless_who() ; DROP SCHEMA keyless").await.expect("it goes");
+}
+
 #[tokio::test]
 async fn a_503_says_when_to_ask_again_as_postgrest_says_it() {
     // The database does not answer : every request PostgREST answers is a 503.
-    let (_app, context) = project(NOBODY, "");
+    let (_app, context) = project(NOBODY, ON_THE_INTERNET);
     let now = chrono::Utc::now().timestamp();
     let key = context.keys.publishable[0].clone();
     let read = || request("GET", "/rest/v1/notes", &key, None, &[], "");
@@ -568,7 +583,7 @@ async fn a_503_says_when_to_ask_again_as_postgrest_says_it() {
 
 #[tokio::test]
 async fn errors_are_answered_with_postgrest_s_headers() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let schema = format!("headers_{}", std::process::id());
     let app = tempfile::tempdir().unwrap();
     let folder = app.path().join("api_maker");
@@ -754,13 +769,19 @@ async fn errors_are_answered_with_postgrest_s_headers() {
             "PT401 raise",
             request("POST", "/rest/v1/rpc/raise_pt401", &key, None, &[], ""),
             401,
-            owned(&[JSON, ("proxy-status", &proxy("PT401")), ("www-authenticate", "Bearer")]),
+            // (`:reason` : the words beside the status, which are the message here.)
+            owned(&[
+                JSON,
+                ("proxy-status", &proxy("PT401")),
+                ("www-authenticate", "Bearer"),
+                (":reason", "need login"),
+            ]),
         ),
         (
             "PT403 raise",
             request("POST", "/rest/v1/rpc/raise_pt403", &key, None, &[], ""),
             403,
-            owned(&[JSON, ("proxy-status", &proxy("PT403"))]),
+            owned(&[JSON, ("proxy-status", &proxy("PT403")), (":reason", "go away")]),
         ),
         (
             "PGRST raise of 402",
@@ -791,7 +812,7 @@ async fn errors_are_answered_with_postgrest_s_headers() {
             "PT503 raise",
             request("POST", "/rest/v1/rpc/raise_pt503", &key, None, &[], ""),
             503,
-            owned(&[("retry-after", "2"), JSON, ("proxy-status", &proxy("PT503"))]),
+            owned(&[("retry-after", "2"), JSON, ("proxy-status", &proxy("PT503")), (":reason", "later")]),
         ),
         (
             "PGRST raise of 503 with its Retry-After",
@@ -864,7 +885,7 @@ type Case = (&'static str, bool, Asked, u16, Headers, Option<Value>);
 /// commit-allow-override`, which the engine follows.
 #[tokio::test]
 async fn answers_carry_postgrest_s_headers() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let schema = format!("answers_{}", std::process::id());
     // Every project of the test takes the same key.
     const KEY: &str = "sb_publishable_answers_of_the_test";
@@ -1613,7 +1634,7 @@ async fn answers_carry_postgrest_s_headers() {
 /// schemas which are not exposed, and views as junctions.
 #[tokio::test]
 async fn views_are_taken_as_postgrest_takes_them() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let schema = format!("views_{}", std::process::id());
     let (hidden, hidden2) = (format!("{schema}_hidden"), format!("{schema}_hidden2"));
     let app = tempfile::tempdir().unwrap();
@@ -1876,7 +1897,7 @@ async fn the_root_describes_the_tables_and_functions_the_caller_may_use() {
         answered: Vec<(String, String)>,
         body: Value,
     }
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let app = tempfile::tempdir().unwrap();
     let folder = app.path().join("api_maker");
     std::fs::create_dir_all(&folder).unwrap();
@@ -2016,7 +2037,7 @@ async fn differ(url: &str, schema: &str, tables: &str, recorded: &str) -> Vec<St
 /// answered the same.
 #[tokio::test]
 async fn totals_are_counted_or_planned_as_postgrest_says_them() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let (tables, recorded) =
         (include_str!("testdata/postgrest/counted.sql"), include_str!("testdata/postgrest/counted.jsonl"));
     let wrong = differ(&url, "counted", tables, recorded).await;
@@ -2027,7 +2048,7 @@ async fn totals_are_counted_or_planned_as_postgrest_says_them() {
 /// the last one of a variadic function. Asked of PostgREST 14.18 and 16.7 (27 Dec 2026), which answered the same.
 #[tokio::test]
 async fn a_function_takes_the_arguments_of_a_get_as_postgrest_gives_them() {
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let (tables, recorded) =
         (include_str!("testdata/postgrest/given.sql"), include_str!("testdata/postgrest/given.jsonl"));
     let wrong = differ(&url, "given", tables, recorded).await;
@@ -2047,7 +2068,7 @@ async fn embedded_tables_are_found_as_postgrest_finds_them() {
         status: u16,
         answer: String,
     }
-    let Ok(url) = std::env::var("AM_TEST_SUPABASE_DB") else { return };
+    let Some(url) = crate::supabase::test_services::supabase_database() else { return };
     let app = tempfile::tempdir().unwrap();
     let folder = app.path().join("api_maker");
     std::fs::create_dir_all(&folder).unwrap();
@@ -2072,11 +2093,7 @@ async fn embedded_tables_are_found_as_postgrest_finds_them() {
             assert!(one.status >= 400 && reply.status == 200, "{} : {} {got}", one.name, reply.status);
             continue;
         }
-        let mut wanted = parsed(&one.answer, false);
-        // The name PostgREST finds near the one of the request is not searched for.
-        if wanted["hint"].as_str().is_some_and(|hint| hint.starts_with("Perhaps you meant")) {
-            wanted["hint"] = Value::Null;
-        }
+        let wanted = parsed(&one.answer, false);
         if reply.status != one.status || parsed(&got, false) != wanted {
             wrong.push(format!(
                 "{} : {}\n  wanted {} {}\n  got    {} {got}",

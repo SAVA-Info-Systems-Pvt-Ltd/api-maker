@@ -67,7 +67,7 @@ pub struct UserPush {
     pub payload: Vec<u8>,
 }
 
-/// Reads a text message of a client : an array of five (2.0.0) or an object (1.0.0). `None` for anything else.
+/// Reads a text message of a client : an array of five or more (2.0.0) or an object (1.0.0). `None` for anything else.
 #[must_use]
 pub fn read_text(text: &str) -> Option<Push> {
     let value: Value = serde_json::from_str(text).ok()?;
@@ -77,7 +77,7 @@ pub fn read_text(text: &str) -> Option<Push> {
         _ => None,
     };
     match value {
-        Value::Array(parts) if parts.len() == 5 => Some(Push {
+        Value::Array(parts) if parts.len() >= 5 => Some(Push {
             join_ref: text_of(parts.first()),
             reference: text_of(parts.get(1)),
             topic: parts.get(2)?.as_str()?.to_owned(),

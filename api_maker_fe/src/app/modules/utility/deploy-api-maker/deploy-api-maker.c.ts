@@ -568,10 +568,11 @@ export class DeployApiMakerC implements OnInit, AfterViewChecked, OnDestroy {
     selectedVersion: IBaseDropdown;
     BE_HOST_PORT = environment.BE_HOST_PORT;
 
-    /** The server runs in a container of an image (Docker Hub, or API Maker Launchpad) : its version is the one of the
-     * image, so the page says how to change it instead of offering an upload. */
+    /** The server runs in a container of an image (Docker Hub, API Maker Launchpad or API Maker Cloud) : its version is
+     * the one of the image, so the page says how it changes instead of offering an upload. */
     get selfUpdateRefusal(): string { return this.authS.backendSettings?.selfUpdateRefusal || ''; }
     get dockerImage(): string { return this.authS.backendSettings?.dockerImage || ''; }
+    get updatedByCloud(): boolean { return this.authS.backendSettings?.selfUpdateBy === 'cloud'; }
     get updatedByLaunchpad(): boolean { return this.authS.backendSettings?.selfUpdateBy === 'launchpad'; }
     readonly dockerUpgradeCommand = 'docker compose pull && docker compose up -d';
     readonly dockerDocs = 'https://docs.apimaker.dev/v4/docs/getting-started/install-with-docker.html#upgrade';

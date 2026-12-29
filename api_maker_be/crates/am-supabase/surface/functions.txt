@@ -1,0 +1,42 @@
+# What an Edge Function of Supabase is asked with and finds around it (`/functions/v1`), and what API Maker does with it.
+#
+# From the documentation of Supabase and its Edge Runtime.
+#
+#   same       it does what it does on Supabase : the comparison (tools/supabase_compat) asks both and finds no difference
+#   different  it is done in another way, on purpose
+#   absent     API Maker has no such thing
+#   open       it is to be done
+
+GET | same
+POST | same
+PUT | same
+PATCH | same
+DELETE | same
+OPTIONS | same
+a path below the function | same
+verify_jwt | same
+verify_jwt = false | same
+a WebSocket | same
+a stream | same
+Deno.serve | same
+export default { fetch } | same
+EdgeRuntime.waitUntil | same
+beforeunload | same
+Supabase.ai.Session | same | Held by the engine's own tests : its model is 67 MB, which a story does not fetch.
+npm: packages | same
+jsr: packages | same
+https: modules | same
+import maps, deno.json | same
+static_files | same
+header x-region | different | There is one region : the server of the project. The header reaches the function.
+header x-sb-error-code | same
+env SUPABASE_URL | same
+env SUPABASE_ANON_KEY | same
+env SUPABASE_SERVICE_ROLE_KEY | same
+env SUPABASE_DB_URL | same
+env SUPABASE_PUBLISHABLE_KEYS | same
+env SUPABASE_SECRET_KEYS | same
+env SUPABASE_JWKS | same
+env SB_REGION | different | It says `local`, unless the project names one of its own (`[edge_runtime.secrets] SB_REGION`). A local Supabase does not set it.
+env SB_EXECUTION_ID | same
+env DENO_DEPLOYMENT_ID | different | The project, the function and which version of its code runs, made here. A local Supabase does not set it.

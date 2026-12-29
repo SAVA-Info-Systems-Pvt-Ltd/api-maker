@@ -584,7 +584,7 @@ async fn handle<const TLS: bool, const ONE: bool>(
     let of_a_website = response.extensions().get::<routes::WebsiteAnswer>().is_some();
     let headers = response.headers_mut();
     if !of_a_website {
-        cors::apply(headers);
+        if uri.path().starts_with("/functions/v1/") { cors::complete(headers) } else { cors::apply(headers) }
     }
     // The answers of the admin panel say what a browser may do with them : the APIs of the accounts are answered
     // as their callers and their code make them.

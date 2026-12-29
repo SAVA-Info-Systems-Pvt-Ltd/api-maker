@@ -161,6 +161,10 @@
 #                              option given which says otherwise, its copy of the sources changed since, and with the
 #                              profile quick the working tree too), a new release starts instead : it can be given
 #                              every time
+#      --no-supabase-check     releases sources the comparison with Supabase did not pass for (scripts/test-all/run.sh
+#                              supabase notes for which ones it did : without the note a release stops before it changes
+#                              anything). For a release which can not wait ; what it answers another way is found by
+#                              whoever moves an app from Supabase then
 #      --no-pgo                Linux without the profiles of its runs : none made, none used, and every platform built
 #                              with the cargo profile quick unless --profile says (above) : a release in minutes, whose
 #                              servers take more of the processor for each request
@@ -206,6 +210,8 @@ sequential=0
 resume=0
 # The profiles of the runs of Linux (scripts/release/pgo.sh) : made and used (1), or neither (0 : --no-pgo).
 pgo=1
+# The comparison with Supabase has to have passed for these sources (1), or not (0 : --no-supabase-check).
+supabase_check=1
 # The Docker image of the release (scripts/release/docker/image.sh) : made (1), or not (0 : --no-docker, a release
 # without Linux).
 docker_image=1
@@ -226,6 +232,7 @@ for argument in "$@"; do
         --check) check=1 ;;
         --version=*) release="${argument#*=}"; fixed="$fixed --version" ;;
         --no-git) git_mode=0; fixed="$fixed --no-git" ;;
+        --no-supabase-check) supabase_check=0 ;;
         --no-pgo) pgo=0; fixed="$fixed --no-pgo" ;;
         --no-docker) docker_image=0 ;;
         --no-clients) clients=0 ;;
@@ -607,6 +614,11 @@ if [ "$git_mode" = 1 ] && [ "$resume" = 0 ]; then
     [ -n "$release" ] || fail "no release number"
     printf '\n\033[36m━━━━ %s\033[0m\n' "The projects of release $release"
     python3 "$projects" check "$release" || fail "nothing changed : fix the projects above, then run the release again"
+    # What a server of this release answers is what Supabase answers : the comparison passed for these sources.
+    if [ "$supabase_check" = 1 ]; then
+        bash "$root/scripts/test-all/supabase-passed.sh" check \
+            || fail "nothing changed : run the comparison with Supabase above (or give --no-supabase-check), then run the release again"
+    fi
     if [ $asked = 1 ]; then
         printf '\nEvery uncommitted change of these projects is committed on their master and pushed to origin now ; once\n'
         printf 'the release is built, the branch %s is made in each and pushed to origin too.  Go on? [y/N] ' "$release"

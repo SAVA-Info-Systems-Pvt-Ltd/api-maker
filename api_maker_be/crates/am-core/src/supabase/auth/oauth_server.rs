@@ -19,9 +19,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::Digest as _;
 
+use super::audit::{self, Actor, Entry};
 use super::external::with_query;
 use super::users::{self, field, ts};
-use super::{AuthError, Result, Settings, address_of, ok, redirect, redirects, sessions};
+use super::{AuthError, Result, Settings, ip_of, no_method, nowhere, ok, redirect, redirects, sessions};
 use crate::supabase::keys::Caller;
 use crate::supabase::{Asked, Context, Reply, SqlError};
 
@@ -86,13 +87,14 @@ pub(super) fn metadata(settings: &Settings, of_oauth: bool) -> Result<Reply> {
     if of_oauth && !server.enabled {
         return Err(disabled());
     }
-    let issuer = &settings.issuer;
+    let issuer = settings.token_issuer.trim_end_matches('/');
     let mut body = json!({
-        "issuer": issuer,
+        "issuer": settings.token_issuer,
         "authorization_endpoint": format!("{issuer}/oauth/authorize"),
         "token_endpoint": format!("{issuer}/oauth/token"),
         "jwks_uri": format!("{issuer}/.well-known/jwks.json"),
         "userinfo_endpoint": format!("{issuer}/oauth/userinfo"),
+        "registration_endpoint": format!("{issuer}/oauth/clients/register"),
         "scopes_supported": SCOPES,
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
@@ -106,8 +108,8 @@ pub(super) fn metadata(settings: &Settings, of_oauth: bool) -> Result<Reply> {
         ],
         "code_challenge_methods_supported": ["S256", "plain"],
     });
-    if server.enabled && server.registration {
-        body["registration_endpoint"] = json!(format!("{issuer}/oauth/clients/register"));
+    if let Some(body) = body.as_object_mut().filter(|_| !server.enabled || !server.registration) {
+        body.shift_remove("registration_endpoint");
     }
     let mut reply = ok(&body);
     reply.headers.push(("cache-control".to_owned(), "public, max-age=600".to_owned()));
@@ -139,15 +141,19 @@ pub(super) async fn route(
             let user = users::signed_in_user(context, &user_token_of(context, asked, now)?).await?;
             decide(context, settings, asked, id, &user).await
         }
-        _ => Err(AuthError::new(404, "not_found", "Not Found")),
+        (
+            _,
+            ["clients", "register"]
+            | ["authorize" | "token" | "userinfo"]
+            | ["authorizations", _]
+            | ["authorizations", _, "consent"],
+        ) => Ok(no_method()),
+        _ => Ok(nowhere(&asked.path)),
     }
 }
 
 /// The caller of a path which takes a user's token alone : a program has no key of the project.
 fn user_token_of(context: &Context, asked: &Asked, now: i64) -> Result<Caller> {
-    if asked.header("authorization").is_none() {
-        return Err(AuthError::new(401, "no_authorization", "This endpoint requires a valid Bearer token"));
-    }
     let mut with_key = Asked { body: Bytes::new(), ..asked.clone() };
     if asked.header("apikey").is_none() {
         with_key.headers.push(("apikey".to_owned(), context.keys.anon_key.clone()));
@@ -345,6 +351,23 @@ fn listed(client: &Value, name: &str) -> Vec<String> {
     field(client, name).into_iter().flat_map(|text| text.split(',')).map(str::to_owned).collect()
 }
 
+/// The fields of a program, as GoTrue has them.
+const PROGRAM: [&str; 13] = [
+    "client_id",
+    "client_secret",
+    "client_type",
+    "redirect_uris",
+    "token_endpoint_auth_method",
+    "grant_types",
+    "response_types",
+    "client_name",
+    "client_uri",
+    "logo_uri",
+    "registration_type",
+    "created_at",
+    "updated_at",
+];
+
 /// A program as GoTrue answers it ; its secret only when it was just made.
 fn present(client: &Value, secret: Option<&str>) -> Value {
     let mut out = client.clone();
@@ -359,6 +382,7 @@ fn present(client: &Value, secret: Option<&str>) -> Value {
         }
     }
     users::go_times(&mut out);
+    users::in_order(&mut out, &PROGRAM);
     out
 }
 
@@ -380,7 +404,7 @@ fn too_many(address: &str, now: Instant) -> bool {
 
 /// `POST /oauth/clients/register` : a program registers itself (RFC 7591).
 async fn register_itself(context: &Context, settings: &Settings, asked: &Asked) -> Result<Reply> {
-    if !settings.local && too_many(&address_of(asked), Instant::now()) {
+    if !settings.local && too_many(&ip_of(asked), Instant::now()) {
         return Err(AuthError::new(429, "over_request_rate_limit", "Request rate limit reached"));
     }
     if !settings.oauth_server.registration {
@@ -953,8 +977,7 @@ async fn token(context: &Context, settings: &Settings, asked: &Asked, now: i64) 
             let why = "refresh_token is required for refresh_token grant";
             return Err(AuthError::oauth("invalid_request", why));
         }
-        let body = Map::from_iter([("refresh_token".to_owned(), json!(refresh))]);
-        let signed = sessions::refresh_grant(context, settings, &body, Some(client_id), now).await?;
+        let signed = sessions::refresh_grant(context, settings, asked, refresh, Some(client_id), now).await?;
         return Ok(for_a_program(signed, None));
     }
     exchange(context, settings, asked, client_id, &fields, now).await
@@ -970,6 +993,7 @@ fn for_a_program(mut signed: Reply, id_token: Option<String>) -> Reply {
     if let Some(id_token) = id_token {
         out.insert("id_token".to_owned(), json!(id_token));
     }
+    out.sort_keys();
     signed.body = Bytes::from(Value::Object(out).to_string());
     signed
 }
@@ -1049,12 +1073,17 @@ async fn exchange(
     }
     let scope = of("scope");
     let signed = sessions::issue_to_program(context, settings, asked, user_id, METHOD, client_id, scope, now).await?;
+    let about = json!({ "client_id": client_id, "provider_type": "oauth_provider_authorization_code" });
+    audit::note(context, settings, &[Entry::of(&Actor::user(&user), audit::LOGIN, about)]).await;
     if !scopes_of(scope).contains(&"openid") {
         return Ok(for_a_program(signed, None));
     }
     let user = users::raw_user(context, user_id).await?.ok_or_else(gone)?;
-    let claims = id_claims(&settings.issuer, &user, client_id, of("nonce"), &scopes_of(scope), now);
-    let id_token = am_crypto::jws::sign_es256(&claims, &context.keys.signing)
+    let claims = id_claims(&settings.token_issuer, &user, client_id, of("nonce"), &scopes_of(scope), now);
+    let id_token = context
+        .keys
+        .signing
+        .sign(&claims)
         .map_err(|error| AuthError::unexpected(format!("Error generating ID token: {error}")))?;
     Ok(for_a_program(signed, Some(id_token)))
 }
@@ -1197,6 +1226,8 @@ pub(super) async fn grants(context: &Context, settings: &Settings, asked: &Asked
     if revoked.rows.is_empty() {
         return Err(AuthError::new(404, "oauth_consent_not_found", "No active grant found for this client"));
     }
+    let about = json!({ "action": "revoke_oauth_grant", "oauth_client_id": client_id });
+    audit::note(context, settings, &[Entry::of(&Actor::user(&user), audit::TOKEN_REVOKED, about)]).await;
     Ok(Reply { status: 204, headers: Vec::new(), body: Bytes::new() })
 }
 

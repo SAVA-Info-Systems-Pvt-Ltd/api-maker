@@ -5,20 +5,22 @@
 //! differs between the databases is asked of the driver ([`SqlDriver`]) : how a table is named, how a part of
 //! the rows is asked for, and what a statement which writes is given on its way. Nothing here names a database.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use am_sql::Built;
 use am_value::js::value::is_empty;
 use bson::{Bson, Document, doc};
 
+use super::flat::both;
 use super::join::is_valid;
-use super::schema;
+use super::{path, schema};
 use crate::app::App;
 use crate::consts::status;
 use crate::engine::Engine;
 use crate::engine::columns::{Doubts, asks_for_columns};
-pub use crate::engine::sql::{Insert, Inserted};
-use crate::engine::sql::{OPTIONS, SqlDriver, Write, built, lists_and_objects_as_json, table};
+pub use crate::engine::sql::{FoundBy, Insert, Inserted};
+use crate::engine::sql::{Made, OPTIONS, SqlDriver, Write, built, lists_and_objects_as_json, table};
 use crate::error::{Outcome, Thrown};
 use crate::request::AmData;
 use crate::rows::Bunches;
@@ -211,11 +213,7 @@ pub async fn find_one(
     let engine = engine_of(am);
     let driver = driver_of(&engine)?;
     let key = key_of_by_id_api(am, primary_key)?;
-    let mut filter = Document::new();
-    filter.insert(key, the_id(id));
-    if let Some(Bson::Document(find)) = query.get("find") {
-        filter.extend(find.clone());
-    }
+    let filter = filter_by_id(&key, the_id(id), query.get("find"));
     let mut object = Document::new();
     object.insert("$columns", select.map_or(Bson::Undefined, Bson::Document));
     object.insert("$from", table(driver, am)?);
@@ -233,6 +231,12 @@ fn the_id(id: Bson) -> Bson {
         Bson::Null => Bson::Document(doc! { "$in": [] }),
         id => id,
     }
+}
+
+/// The conditions of an API which reaches one row by its id : the id, and what a hook (or the owner of the rows) limits the
+/// request to beside it ([`both`]), as for MongoDB ([`super::read::filter_by_id`]).
+fn filter_by_id(key: &str, id: Bson, find: Option<&Bson>) -> Document {
+    both(doc! { key: id }, find.and_then(Bson::as_document))
 }
 
 /// The column the row of a by id API is found with (`getPrimaryKeyOfByIdApi`) : the one the call names, or else
@@ -269,11 +273,7 @@ pub async fn delete_one(
     let engine = engine_of(am);
     let driver = driver_of(&engine)?;
     let key = key_of_by_id_api(am, primary_key)?;
-    let mut filter = Document::new();
-    filter.insert(key.clone(), the_id(id));
-    if let Some(Bson::Document(find)) = find {
-        filter.extend(find.clone());
-    }
+    let filter = filter_by_id(&key, the_id(id), find);
     let mut object = Document::new();
     object.insert("$where", filter);
     object.insert("$from", table(driver, am)?);
@@ -344,18 +344,91 @@ pub async fn insert_rows(app: &App, am: &mut AmData, insert: &Insert, rows: &Bso
     Ok(inserted)
 }
 
-/// The rows with one of the values of the primary key (`generateSelectQuery` after an insert), with what the
-/// request selects.
+/// The rows each of these conditions finds (`generateSelectQuery` after a write), with what the request selects : the rows a
+/// request wrote, by every column of their keys ([`FoundBy`]). `within` : what a row has to meet beside them (the person whose
+/// rows the request may reach).
 ///
 /// # Errors
 ///
 /// What the builder refuses, and what the database answers.
-pub async fn rows_with_ids(app: &App, am: &AmData, mut ids: Vec<Bson>, select: Option<Document>) -> Outcome<Vec<Bson>> {
-    let key = am.schema.as_deref().and_then(schema::primary_key).unwrap_or_default();
-    // A row which was inserted without a value for its key is found by none : `null` is the id of no row.
-    ids.retain(|id| !matches!(id, Bson::Null));
-    let mut query = doc! { "find": { key: { "$in": ids } } };
+pub async fn rows_found_by(
+    app: &App,
+    am: &AmData,
+    found: &[Option<Document>],
+    within: Option<&Document>,
+    select: Option<Document>,
+) -> Outcome<Vec<Bson>> {
+    // Nothing says which rows they are.
+    let Some(find) = any_of(&found.iter().flatten().collect::<Vec<_>>()) else { return Ok(Vec::new()) };
+    let mut query = doc! { "find": both(find, within) };
     find_rows(app, am, &mut query, select, false).await
+}
+
+/// The rows of a save which came with the key of a row which is there, by their keys ([`text_of_key`]) : looked for only in a table
+/// whose triggers can give its rows other keys, and before they are inserted. Such a row can be saved all the same, with a key
+/// nobody tells : the row with the one it came with is somebody else's.
+///
+/// # Errors
+///
+/// What the database answers.
+pub async fn keys_taken(app: &App, am: &AmData, rows: &Bson) -> Outcome<HashSet<String>> {
+    let engine = engine_of(am);
+    let driver = driver_of(&engine)?;
+    let key = am.schema.as_deref().map(schema::key_columns).unwrap_or_default();
+    let made = Made::of(rows, am.schema.as_deref(), &key);
+    let sent: Vec<Option<Document>> = (0..made.len()).map(|at| made.key_sent(at)).collect();
+    if key.is_empty() || sent.iter().all(Option::is_none) || !driver.may_change_keys(app, am).await {
+        return Ok(HashSet::new());
+    }
+    let select: Document = key.iter().map(|column| (column.clone(), Bson::Int32(1))).collect();
+    let there = rows_found_by(app, am, &sent, None, Some(select)).await?;
+    Ok(there.iter().filter_map(|row| text_of_key(row.as_document()?, key.iter())).collect())
+}
+
+/// The values a row has in columns, as one text : the key of a row as it was sent, and as its database tells it (which writes an id
+/// in capitals). `None` for a row without one of the columns.
+#[must_use]
+pub fn text_of_key<'a>(row: &Document, mut columns: impl Iterator<Item = &'a String>) -> Option<String> {
+    let text = |column: &String| row.get(column).map(|value| path::key_of(value).trim_end().to_lowercase());
+    columns.try_fold(String::new(), |joined, column| Some(joined + &text(column)? + "\u{0}"))
+}
+
+/// The rows any of these conditions finds : each names values of the same columns. The values of the column which has the most of
+/// them are one list, for each set of values of the others : `{ team_id: 5, user_id: { $in: [1, 2] } }`.
+#[must_use]
+pub fn any_of(found: &[&Document]) -> Option<Document> {
+    let names: Vec<&String> = found.first()?.keys().collect();
+    let text = |row: &Document, name: &str| row.get(name).map(am_value::json::to_string).unwrap_or_default();
+    let count = |name: &str| found.iter().map(|row| text(row, name)).collect::<HashSet<String>>().len();
+    let listed = names.iter().rev().max_by_key(|name| count(name))?;
+    let mut groups: Vec<(String, Document, Vec<Bson>)> = Vec::new();
+    let mut known: HashMap<String, usize> = HashMap::new();
+    for row in found {
+        let others: Document =
+            row.iter().filter(|(name, _)| name != listed).map(|(name, value)| (name.clone(), value.clone())).collect();
+        let key = am_value::json::document_to_string(&others);
+        let at = *known.entry(key.clone()).or_insert_with(|| {
+            groups.push((key, others, Vec::new()));
+            groups.len() - 1
+        });
+        groups[at].2.extend(row.get(listed.as_str()).cloned());
+    }
+    let mut each: Vec<Document> = groups
+        .into_iter()
+        .map(|(_, mut others, mut values)| {
+            if !others.is_empty() && values.len() == 1 {
+                others.insert(listed.as_str(), values.remove(0));
+            } else {
+                others.insert(listed.as_str(), doc! { "$in": values });
+            }
+            others
+        })
+        .collect();
+    Some(if each.len() == 1 {
+        each.remove(0)
+    } else {
+        doc! { "$or": each }
+    })
 }
 
 /// The statement which changes the row with an id (`generateUpdateQuery`), built before anything is written.
@@ -378,11 +451,7 @@ pub async fn update_statement(
         return Err(Thrown::NotDone(what));
     }
     let key = key_of_by_id_api(am, primary_key)?;
-    let mut filter = Document::new();
-    filter.insert(key.clone(), the_id(id.clone()));
-    if let Some(Bson::Document(find)) = find {
-        filter.extend(find.clone());
-    }
+    let filter = filter_by_id(&key, the_id(id.clone()), find);
     let adapted = adapted(driver, app, am, &Bson::Document(columns.clone())).await?.into_owned();
     let mut set = match adapted {
         Bson::Document(set) => set,
@@ -403,18 +472,20 @@ pub async fn update_statement(
 }
 
 /// Runs a statement made by [`update_statement`], and gives what the driver answers a generated API with :
-/// the rows the statement gave back where the database tells them, nothing for the others.
+/// the rows the statement gave back where the database tells them, nothing for the others. Whether it changed a row
+/// comes with it.
 ///
 /// # Errors
 ///
 /// What the database answers.
-pub async fn update_row(app: &App, am: &mut AmData, statement: &Built) -> Outcome<Bson> {
+pub async fn update_row(app: &App, am: &mut AmData, statement: &Built) -> Outcome<(Bson, bool)> {
     let engine = engine_of(am);
     let driver = driver_of(&engine)?;
     let written = driver.write(app, am, statement, driver.reads_what_it_wrote()).await?;
+    let changed = written.affected > 0;
     let mut answer = driver.answer_of_write(Write::UpdateOne, written);
     read_json_of_answer(driver, app, am, &mut answer).await;
-    Ok(answer)
+    Ok((answer, changed))
 }
 
 /// The rows whose column `key` has a value (`generateSelectQuery` after an update), with what the request
@@ -567,4 +638,56 @@ async fn run(driver: &dyn SqlDriver, app: &App, am: &AmData, object: &mut Docume
         read_json(&mut rows, &texts);
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use bson::bson;
+
+    use super::*;
+
+    /// The rows a request wrote are asked for by every column of their keys, in as few conditions as say it.
+    #[test]
+    fn rows_are_asked_for_by_their_whole_keys() {
+        let of = |rows: &[Document]| any_of(&rows.iter().collect::<Vec<_>>());
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[doc! { "id": 7 }]), Some(doc! { "id": { "$in": [7] } }));
+        assert_eq!(of(&[doc! { "id": 7 }, doc! { "id": 9 }]), Some(doc! { "id": { "$in": [7, 9] } }));
+        let member = |team: i32, user: i32| doc! { "team_id": team, "user_id": user };
+        assert_eq!(of(&[member(5, 1)]), Some(member(5, 1)));
+        // The members of one team, and the teams of one member.
+        let team = doc! { "team_id": 5, "user_id": { "$in": [1, 2, 3] } };
+        assert_eq!(of(&[member(5, 1), member(5, 2), member(5, 3)]), Some(team));
+        let teams = doc! { "user_id": 1, "team_id": { "$in": [5, 6] } };
+        assert_eq!(of(&[member(5, 1), member(6, 1)]), Some(teams));
+        // Both differ : no row of another member, as `team_id in (5, 6) and user_id in (1, 2)` would give one.
+        let each = doc! { "$or": [{ "user_id": 1, "team_id": { "$in": [5, 7] } }, { "user_id": 2, "team_id": 6 }] };
+        assert_eq!(of(&[member(5, 1), member(6, 2), member(7, 1)]), Some(each));
+        // A text and a number are two values.
+        let mixed = of(&[doc! { "a": 1, "b": "1" }, doc! { "a": 1, "b": 1 }]);
+        assert_eq!(mixed, Some(doc! { "a": 1, "b": { "$in": ["1", 1] } }));
+    }
+
+    #[test]
+    fn a_key_has_one_text_as_it_was_sent_and_as_it_is_told() {
+        let key = ["team_id".to_owned(), "code".to_owned()];
+        let text = |row: Document| text_of_key(&row, key.iter());
+        assert_eq!(text(doc! { "team_id": 5, "code": "aB  " }), text(doc! { "code": "AB", "team_id": "5", "more": 1 }));
+        assert_ne!(text(doc! { "team_id": 5, "code": "1" }), text(doc! { "team_id": 51, "code": "" }));
+        assert_eq!(text(doc! { "team_id": 5 }), None);
+    }
+
+    /// What limits a request stands beside the id of the row, also a condition on the key itself : it never takes the place of
+    /// the id, or a person who may reach the row of their own id would change it by the id of anybody.
+    #[test]
+    fn what_limits_a_request_stands_beside_the_id_of_its_row() {
+        let of = |find: Bson| filter_by_id("id", Bson::Int32(3), Some(&find));
+        assert_eq!(filter_by_id("id", Bson::Int32(3), None), doc! { "id": 3 });
+        assert_eq!(of(bson!({})), doc! { "id": 3 });
+        assert_eq!(of(bson!({ "owner_id": 1 })), doc! { "id": 3, "owner_id": 1 });
+        assert_eq!(of(bson!({ "$and": [{ "id": 1 }] })), doc! { "id": 3, "$and": [{ "id": 1 }] });
+        assert_eq!(of(bson!({ "id": 1 })), doc! { "$and": [{ "id": 3 }, { "id": 1 }] });
+        let both = doc! { "$and": [{ "id": 3 }, { "id": { "$gt": 1 }, "status": "open" }] };
+        assert_eq!(of(bson!({ "id": { "$gt": 1 }, "status": "open" })), both);
+    }
 }

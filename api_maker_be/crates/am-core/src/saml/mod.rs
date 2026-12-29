@@ -5,8 +5,10 @@
 //! Generic : Supabase's Auth signs users in with it (`/sso`) ; any sign-in of API Maker can. A response is taken only
 //! when the identity provider signed it, or signed its assertion, with a certificate of its metadata ; when it is for
 //! this service provider (its audience, its recipient, its destination), in answer to its request, and in time. Its
-//! ids are unique, and what is read is what was signed : a document wrapped around a signed one is refused.
+//! ids are unique, and what is read is what was signed : a document wrapped around a signed one is refused. An
+//! assertion may be encrypted for the service provider ([`encryption`]).
 
+mod encryption;
 pub mod signature;
 pub mod xml;
 
@@ -37,6 +39,8 @@ const SUCCESS: &str = "urn:oasis:names:tc:SAML:2.0:status:Success";
 const BEARER: &str = "urn:oasis:names:tc:SAML:2.0:cm:bearer";
 /// How much the clocks may differ, in seconds.
 const SKEW: i64 = 180;
+/// How long after it was made a response may arrive, in seconds.
+const ON_ITS_WAY: i64 = 90;
 
 /// What the metadata of an identity provider says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +55,10 @@ pub struct IdentityProvider {
     pub certificates: Vec<Vec<u8>>,
     /// It wants signed requests.
     pub wants_signed_requests: bool,
+    /// Until when the metadata is good (`validUntil`), in seconds.
+    pub valid_until: Option<i64>,
+    /// How long it may be kept (`cacheDuration`), in seconds.
+    pub kept_for: Option<i64>,
 }
 
 /// Why a document of SAML was refused.
@@ -79,9 +87,14 @@ pub fn identity_provider(metadata: &str) -> Result<IdentityProvider, Refused> {
     } else {
         return Err(refused("the metadata has no EntityDescriptor"));
     };
-    let entity_id = entity.attribute("entityID").filter(|id| !id.is_empty()).ok_or_else(|| refused("no entityID"))?;
+    let entity_id = entity.attribute("entityID").filter(|id| !id.is_empty());
+    let entity_id = entity_id.ok_or_else(|| refused("SAML Metadata does not contain an EntityID"))?;
+    let mut descriptors = entity.children_named(METADATA, "IDPSSODescriptor");
     let descriptor =
-        entity.child(METADATA, "IDPSSODescriptor").ok_or_else(|| refused("the metadata names no identity provider"))?;
+        descriptors.next().ok_or_else(|| refused("SAML Metadata does not contain any IDPSSODescriptor"))?;
+    if descriptors.next().is_some() {
+        return Err(refused("SAML Metadata contains multiple IDPSSODescriptors"));
+    }
     let mut certificates = Vec::new();
     for key in descriptor.children_named(METADATA, "KeyDescriptor") {
         if key.attribute("use").is_some_and(|purpose| purpose != "signing") {
@@ -115,7 +128,37 @@ pub fn identity_provider(metadata: &str) -> Result<IdentityProvider, Refused> {
         post_location,
         certificates,
         wants_signed_requests: descriptor.attribute("WantAuthnRequestsSigned") == Some("true"),
+        valid_until: entity.attribute("validUntil").and_then(seconds_of),
+        kept_for: entity.attribute("cacheDuration").and_then(duration_of),
     })
+}
+
+/// The seconds of a duration as XML writes one (`PT1H`, `P7D`) ; a month is 30 days, a year 365.
+fn duration_of(text: &str) -> Option<i64> {
+    let (mut rest, mut seconds, mut in_time) = (text.trim().strip_prefix('P')?, 0.0, false);
+    if rest.is_empty() {
+        return None;
+    }
+    while !rest.is_empty() {
+        if let Some(time) = rest.strip_prefix('T') {
+            (rest, in_time) = (time, true);
+            continue;
+        }
+        let end = rest.find(|letter: char| !letter.is_ascii_digit() && letter != '.')?;
+        let each = match (&rest[end..=end], in_time) {
+            ("Y", false) => 365.0 * 86400.0,
+            ("M", false) => 30.0 * 86400.0,
+            ("W", false) => 7.0 * 86400.0,
+            ("D", false) => 86400.0,
+            ("H", true) => 3600.0,
+            ("M", true) => 60.0,
+            ("S", true) => 1.0,
+            _ => return None,
+        };
+        seconds += rest[..end].parse::<f64>().ok()? * each;
+        rest = &rest[end + 1..];
+    }
+    Some(seconds as i64)
 }
 
 /// A text for an attribute value or text of XML.
@@ -164,8 +207,38 @@ fn query_escape(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
+/// What signs a request.
+#[derive(Debug, Clone, Copy)]
+pub enum Signer<'a> {
+    /// RSA with SHA-256.
+    Sha256(&'a ring::signature::RsaKeyPair),
+    /// RSA with SHA-1, for an identity provider which takes nothing else.
+    Sha1(&'a am_crypto::saml_key::SamlKey),
+}
+
+impl Signer<'_> {
+    fn algorithm(self) -> &'static str {
+        match self {
+            Self::Sha256(_) => signature::RSA_SHA256,
+            Self::Sha1(_) => signature::RSA_SHA1,
+        }
+    }
+
+    fn sign(self, message: &[u8]) -> Option<Vec<u8>> {
+        match self {
+            Self::Sha256(key) => {
+                let mut signed = vec![0_u8; key.public().modulus_len()];
+                let random = ring::rand::SystemRandom::new();
+                key.sign(&ring::signature::RSA_PKCS1_SHA256, &random, message, &mut signed).ok()?;
+                Some(signed)
+            }
+            Self::Sha1(key) => key.sign_sha1(message),
+        }
+    }
+}
+
 /// Where the browser goes with a request (HTTP-Redirect binding) : the request deflated and in Base64, the relay
-/// state, and with a key, the signature of those (RSA-SHA256).
+/// state, and with a key, the signature of those.
 ///
 /// # Errors
 ///
@@ -174,7 +247,7 @@ pub fn redirect_url(
     destination: &str,
     request: &str,
     relay_state: &str,
-    key: Option<&ring::signature::RsaKeyPair>,
+    signer: Option<Signer<'_>>,
 ) -> Result<String, Refused> {
     use std::io::Write as _;
     let mut deflater = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
@@ -184,39 +257,76 @@ pub fn redirect_url(
     if !relay_state.is_empty() {
         query.push_str(&format!("&RelayState={}", query_escape(relay_state)));
     }
-    if let Some(key) = key {
-        query.push_str(&format!("&SigAlg={}", query_escape(signature::RSA_SHA256)));
-        let mut signed = vec![0_u8; key.public().modulus_len()];
-        key.sign(&ring::signature::RSA_PKCS1_SHA256, &ring::rand::SystemRandom::new(), query.as_bytes(), &mut signed)
-            .map_err(|_| refused("the request could not be signed"))?;
+    if let Some(signer) = signer {
+        query.push_str(&format!("&SigAlg={}", query_escape(signer.algorithm())));
+        let signed = signer.sign(query.as_bytes()).ok_or_else(|| refused("the request could not be signed"))?;
         query.push_str(&format!("&Signature={}", query_escape(&STANDARD.encode(signed))));
     }
     let joiner = if destination.contains('?') { '&' } else { '?' };
     Ok(format!("{destination}{joiner}{query}"))
 }
 
-/// The metadata of a service provider : its entity id, where responses are posted, the certificate it signs requests
-/// with, when it has one.
+/// A service provider, as its metadata names it.
+#[derive(Debug, Clone)]
+pub struct ServiceProvider<'a> {
+    /// Its entity id.
+    pub entity_id: &'a str,
+    /// Where responses are posted.
+    pub acs: &'a str,
+    /// Where a sign-out goes.
+    pub slo: &'a str,
+    /// The certificate it signs requests with, when it has one.
+    pub certificate: Option<&'a [u8]>,
+    /// The one it will sign with next.
+    pub next: Option<&'a [u8]>,
+    /// It takes encrypted assertions.
+    pub decrypts: bool,
+    /// Until when this is good, in seconds : the document, and what it says of the service.
+    pub valid_until: (i64, i64),
+}
+
+/// The metadata of a service provider, as GoTrue writes it.
 #[must_use]
-pub fn service_provider_metadata(entity_id: &str, acs: &str, certificate: Option<&[u8]>, valid_until: i64) -> String {
-    let key = certificate.map_or_else(String::new, |der| {
+pub fn service_provider_metadata(service: &ServiceProvider<'_>) -> String {
+    let dsig = signature::DSIG;
+    let key = |der: &[u8], usage: &str, methods: &str| {
+        let certificate = STANDARD.encode(der);
         format!(
-            "<KeyDescriptor use=\"signing\"><KeyInfo xmlns=\"{}\"><X509Data><X509Certificate>{}</X509Certificate>\
-             </X509Data></KeyInfo></KeyDescriptor>",
-            signature::DSIG,
-            STANDARD.encode(der)
+            "<KeyDescriptor use=\"{usage}\"><KeyInfo xmlns=\"{dsig}\"><X509Data xmlns=\"{dsig}\"><X509Certificate xmlns=\"{dsig}\">\
+             {certificate}</X509Certificate></X509Data></KeyInfo>{methods}</KeyDescriptor>"
         )
-    });
+    };
+    let methods: String = ["aes128-cbc", "aes192-cbc", "aes256-cbc", "rsa-oaep-mgf1p"]
+        .map(|name| {
+            format!("<EncryptionMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#{name}\"></EncryptionMethod>")
+        })
+        .concat();
+    let mut keys = String::new();
+    if let Some(der) = service.certificate {
+        if service.decrypts {
+            keys.push_str(&key(der, "encryption", &methods));
+        }
+        keys.push_str(&key(der, "signing", ""));
+    }
+    if let Some(der) = service.next {
+        keys.push_str(&key(der, "signing", ""));
+        if service.decrypts {
+            keys.push_str(&key(der, "encryption", ""));
+        }
+    }
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<EntityDescriptor xmlns=\"{METADATA}\" validUntil=\"{until}\" \
-         entityID=\"{entity}\"><SPSSODescriptor validUntil=\"{until}\" protocolSupportEnumeration=\"{PROTOCOL}\" \
-         AuthnRequestsSigned=\"{signed}\" WantAssertionsSigned=\"true\">{key}<NameIDFormat>{PERSISTENT}</NameIDFormat>\
-         <AssertionConsumerService Binding=\"{POST_BINDING}\" Location=\"{acs}\" index=\"1\"/></SPSSODescriptor>\
-         </EntityDescriptor>\n",
-        until = instant(valid_until),
-        entity = escape(entity_id),
-        signed = certificate.is_some(),
-        acs = escape(acs),
+        "<EntityDescriptor xmlns=\"{METADATA}\" validUntil=\"{until}\"{kept} entityID=\"{entity}\"><SPSSODescriptor \
+         xmlns=\"{METADATA}\" validUntil=\"{service_until}\" protocolSupportEnumeration=\"{PROTOCOL}\" \
+         WantAssertionsSigned=\"true\">{keys}<SingleLogoutService Binding=\"{POST_BINDING}\" Location=\"{slo}\" \
+         ResponseLocation=\"{slo}\"></SingleLogoutService><NameIDFormat>{EMAIL_ADDRESS}</NameIDFormat>\
+         <NameIDFormat>{PERSISTENT}</NameIDFormat><AssertionConsumerService Binding=\"{POST_BINDING}\" Location=\"{acs}\" \
+         index=\"1\"></AssertionConsumerService></SPSSODescriptor></EntityDescriptor>",
+        until = instant(service.valid_until.0),
+        service_until = instant(service.valid_until.1),
+        kept = if service.next.is_some() { " cacheDuration=\"PT1H\"" } else { "" },
+        entity = escape(service.entity_id),
+        slo = escape(service.slo),
+        acs = escape(service.acs),
     )
 }
 
@@ -244,18 +354,17 @@ pub struct Assertion {
     pub attributes: Vec<SamlAttribute>,
     /// The session at the identity provider.
     pub session_index: Option<String>,
+    /// When it ends there (`SessionNotOnOrAfter`), in seconds.
+    pub session_ends: Option<i64>,
 }
 
 impl Assertion {
-    /// The values of an attribute by its name or its friendly name.
-    #[must_use]
-    pub fn values(&self, name: &str) -> Option<&[String]> {
-        self.attributes
-            .iter()
-            .find(|attribute| {
-                (attribute.name == name || attribute.friendly_name == name) && !attribute.values.is_empty()
-            })
-            .map(|attribute| attribute.values.as_slice())
+    /// The values of every attribute of a name or a friendly name, whatever the size of its letters.
+    pub fn values<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        let is_it = move |attribute: &&SamlAttribute| {
+            attribute.name.eq_ignore_ascii_case(name) || attribute.friendly_name.eq_ignore_ascii_case(name)
+        };
+        self.attributes.iter().filter(is_it).flat_map(|attribute| attribute.values.iter().map(String::as_str))
     }
 }
 
@@ -268,8 +377,12 @@ pub struct Expected<'a> {
     pub acs: &'a str,
     /// The identity provider.
     pub provider: &'a IdentityProvider,
-    /// The id of the request it answers ; none : a response the provider sent unasked.
+    /// The id of the request it answers ; none : a response the provider sent unasked, whatever request it names.
     pub request_id: Option<&'a str>,
+    /// The keys an encrypted assertion may be written for ; none : none is taken.
+    pub keys: &'a [&'a am_crypto::saml_key::SamlKey],
+    /// A response signed with SHA-1 is taken.
+    pub takes_sha1: bool,
     /// Now, in seconds.
     pub now: i64,
 }
@@ -307,12 +420,18 @@ pub fn read_response(encoded: &str, expected: &Expected<'_>) -> Result<Assertion
     {
         return Err(refused(format!("the response is for {destination}")));
     }
-    let answered = response.attribute("InResponseTo");
-    match (expected.request_id, answered) {
-        (Some(asked), Some(answered)) if asked == answered => {}
-        (Some(_), _) => return Err(refused("the response answers another request")),
-        (None, Some(_)) => return Err(refused("the response answers a request this service provider did not make")),
-        (None, None) => {}
+    let answers = |element: &Element| match expected.request_id {
+        Some(asked) => element.attribute("InResponseTo") == Some(asked),
+        None => true,
+    };
+    if !answers(&response) {
+        return Err(refused("the response answers another request"));
+    }
+    let made_long_ago = |element: &Element| {
+        element.attribute("IssueInstant").and_then(seconds_of).is_none_or(|made| made + ON_ITS_WAY < expected.now)
+    };
+    if made_long_ago(&response) {
+        return Err(refused("the response was made too long ago"));
     }
     let status = response
         .child(PROTOCOL, "Status")
@@ -332,19 +451,38 @@ pub fn read_response(encoded: &str, expected: &Expected<'_>) -> Result<Assertion
     {
         return Err(refused(format!("the response is of another issuer ({issuer})")));
     }
-    if response.child(ASSERTION, "EncryptedAssertion").is_some() {
-        return Err(refused("encrypted assertions are not taken : turn assertion encryption off at the provider"));
-    }
+    let encrypted: Vec<&Element> = response.children_named(ASSERTION, "EncryptedAssertion").collect();
     let assertions: Vec<&Element> = response.children_named(ASSERTION, "Assertion").collect();
-    let [assertion] = assertions[..] else { return Err(refused("not one assertion")) };
+    let opened;
+    let assertion = match (&assertions[..], &encrypted[..]) {
+        ([assertion], []) => *assertion,
+        ([], [_]) if expected.keys.is_empty() => {
+            let why = "encrypted assertions are not taken : turn assertion encryption off at the provider, or \
+                       `allow_encrypted_assertions` on";
+            return Err(refused(why));
+        }
+        ([], [encrypted]) => {
+            opened = encryption::assertion_of(encrypted, expected.keys)?;
+            &opened
+        }
+        _ => return Err(refused("not one assertion")),
+    };
+    if !assertion.is(ASSERTION, "Assertion") {
+        return Err(refused("what was encrypted is no assertion"));
+    }
     let certificates = &expected.provider.certificates;
     let mut signed = false;
     if let Some(found) = response.child(signature::DSIG, "Signature") {
-        signature::verify(found, &response, certificates).map_err(|error| refused(error.to_string()))?;
+        signature::verify(found, &response, certificates, expected.takes_sha1)
+            .map_err(|error| refused(error.to_string()))?;
+        if response.attribute("Destination").is_none() {
+            return Err(refused("the signed response does not say where it goes"));
+        }
         signed = true;
     }
     if let Some(found) = assertion.child(signature::DSIG, "Signature") {
-        signature::verify(found, assertion, certificates).map_err(|error| refused(error.to_string()))?;
+        signature::verify(found, assertion, certificates, expected.takes_sha1)
+            .map_err(|error| refused(error.to_string()))?;
         signed = true;
     }
     if !signed {
@@ -353,6 +491,9 @@ pub fn read_response(encoded: &str, expected: &Expected<'_>) -> Result<Assertion
     let issuer = issuer_of(assertion).unwrap_or_default();
     if issuer != expected.provider.entity_id {
         return Err(refused(format!("the assertion is of another issuer ({issuer})")));
+    }
+    if made_long_ago(assertion) {
+        return Err(refused("the assertion was made too long ago"));
     }
     let now = expected.now;
     let subject = assertion.child(ASSERTION, "Subject").ok_or_else(|| refused("the assertion has no subject"))?;
@@ -363,7 +504,7 @@ pub fn read_response(encoded: &str, expected: &Expected<'_>) -> Result<Assertion
             continue;
         }
         let Some(data) = confirmation.child(ASSERTION, "SubjectConfirmationData") else { continue };
-        if data.attribute("Recipient").is_some_and(|recipient| recipient != expected.acs) {
+        if data.attribute("Recipient") != Some(expected.acs) {
             continue;
         }
         if data.attribute("NotOnOrAfter").and_then(seconds_of).is_some_and(|until| until + SKEW <= now) {
@@ -372,9 +513,7 @@ pub fn read_response(encoded: &str, expected: &Expected<'_>) -> Result<Assertion
         if data.attribute("NotBefore").and_then(seconds_of).is_some_and(|from| from - SKEW > now) {
             continue;
         }
-        if let Some(asked) = expected.request_id
-            && data.attribute("InResponseTo").is_some_and(|answered| answered != asked)
-        {
+        if !answers(data) {
             continue;
         }
         confirmed = true;
@@ -413,16 +552,16 @@ pub fn read_response(encoded: &str, expected: &Expected<'_>) -> Result<Assertion
             });
         }
     }
-    let session_index = assertion
-        .child(ASSERTION, "AuthnStatement")
-        .and_then(|statement| statement.attribute("SessionIndex"))
-        .map(str::to_owned);
+    let sessions = || assertion.children_named(ASSERTION, "AuthnStatement");
+    let session_index = sessions().find_map(|statement| statement.attribute("SessionIndex")).map(str::to_owned);
+    let session_ends = sessions().find_map(|statement| statement.attribute("SessionNotOnOrAfter").and_then(seconds_of));
     Ok(Assertion {
         issuer,
         name_id: name.map(|name| name.text().trim().to_owned()).unwrap_or_default(),
         name_id_format: name.and_then(|name| name.attribute("Format")).unwrap_or_default().to_owned(),
         attributes,
         session_index,
+        session_ends,
     })
 }
 
