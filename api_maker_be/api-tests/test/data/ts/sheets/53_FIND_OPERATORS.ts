@@ -773,6 +773,129 @@ const data: ISheetFileFormat = {
             ],
         },
         {
+            id: 'WHAT_A_FILTER_SAYS',
+            tabSettings: {
+                col: 'products',
+                method: 'post',
+            },
+            tests: [
+                {
+                    No: 6691,
+                    Id: '1',
+                    TestName: 'A text is a text, whatever it starts with : never a column, never SQL',
+                    Params: '/query',
+                    Body: { find: { $or: [{ name: '~~name' }, { name: { $eq: '__:name' } }, { name: { $in: ['~~name', '@name'] } }, { owner_id: 2 }] } },
+                    StatusCode: 200,
+                    Validate: finds('r.owner_id === 2'),
+                },
+                {
+                    No: 6692,
+                    Id: '2',
+                    TestName: '$expr compares two columns',
+                    Params: '/query',
+                    Body: { find: { $expr: { $gt: ['$id', '$owner_id'] } } },
+                    StatusCode: 200,
+                    Validate: finds('r.id > r.owner_id', 'id', false),
+                },
+                {
+                    No: 6693,
+                    Id: '3',
+                    TestName: 'A division of whole numbers keeps what is behind the point',
+                    Params: '/query',
+                    Body: { find: { $expr: { $eq: [{ $divide: ['$owner_id', 2] }, 1.5] } } },
+                    StatusCode: 200,
+                    Validate: finds('r.owner_id === 3'),
+                },
+                {
+                    No: 6694,
+                    Id: '4',
+                    TestName: 'A number a column of whole numbers can not hold is a number all the same',
+                    Params: '/query',
+                    Body: { find: { owner_id: { $gt: 1.5, $lt: 3000000000 }, $nor: [{ owner_id: 2.5 }] } },
+                    StatusCode: 200,
+                    Validate: finds('r.owner_id > 1.5'),
+                },
+                {
+                    No: 6695,
+                    Id: '5',
+                    TestName: '$mod does not count what is behind the point',
+                    Params: '/query',
+                    Body: { find: { owner_id: { $mod: [2.9, 1.2] } } },
+                    StatusCode: 200,
+                    Validate: finds('r.owner_id % 2 === 1'),
+                },
+                {
+                    No: 6696,
+                    Id: '6',
+                    TestName: 'Behind a backslash % and _ of $like are themselves',
+                    Params: '/query',
+                    Body: { find: { $or: [{ name: { $like: '100\\%' } }, { name: { $like: '%\\_%' } }, { name: { $like: 'Era' } }] } },
+                    StatusCode: 200,
+                    Validate: finds(`r.name === '100%' || r.name.includes('_') || r.name.toLowerCase() === 'era'`),
+                },
+                {
+                    No: 6697,
+                    Id: '7',
+                    TestName: '$or without a condition finds no row of a table : MongoDB refuses it',
+                    Params: '/query',
+                    Body: { find: { $or: [] } },
+                    Validate: `
+                        if (tab.tabSettings.ins === 'mongodb') expect(resp.success).eql(false);
+                        else {
+                            expect(resp.errors || []).eql([]);
+                            expect(resp.data).eql([]);
+                        }
+                    `,
+                },
+                {
+                    No: 6698,
+                    Id: '8',
+                    TestName: '$and and $nor without a condition leave the rows of a table alone : MongoDB refuses them',
+                    Params: '/query',
+                    Body: { find: { owner_id: 2, $and: [], $nor: [] } },
+                    Validate: `
+                        if (tab.tabSettings.ins === 'mongodb') expect(resp.success).eql(false);
+                        else { ${finds('r.owner_id === 2')} }
+                    `,
+                },
+                {
+                    No: 6699,
+                    Id: '9',
+                    TestName: 'A column without a condition is refused, in words : MongoDB looks for an empty object',
+                    Params: '/query',
+                    Body: { find: { owner_id: {} } },
+                    // language=JavaScript
+                    PreHook: GEN,
+                    Validate: `
+                        if (tab.tabSettings.ins === 'mongodb') expect(resp.data).eql([]);
+                        else {
+                            expect(resp.statusCode).eql(400);
+                            expect(resp.errors[0].message).contains('owner_id');
+                        }
+                    `,
+                },
+                {
+                    No: 6700,
+                    Id: '10',
+                    TestName: 'Nothing is removed by a filter which says nothing',
+                    Params: '/query/delete',
+                    Body: { find: { $and: [{}] } },
+                    StatusCode: 500,
+                    Success: false,
+                    Validate: `expect(resp.errors[0].message).contains("Please provide 'find' property");`,
+                },
+                {
+                    No: 6701,
+                    Id: '11',
+                    TestName: 'Count : nothing found is 0, with the operators which are for a query alone too',
+                    Params: '/count',
+                    Body: { find: { owner_id: { $in: [] } } },
+                    StatusCode: 200,
+                    Validate: 'expect(resp.data).eql(0);',
+                },
+            ],
+        },
+        {
             id: 'FROM_CODE',
             tabSettings: {
                 ins: 'mongodb',

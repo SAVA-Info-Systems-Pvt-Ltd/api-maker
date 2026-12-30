@@ -9,12 +9,12 @@
 // publication of Realtime), as crates/am-library/tests/live.rs says.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createClient } from '../src/index.js'
 import { createG } from '../src/g-node.js'
 import { LIBRARY_FILE, engineOf, libraryPath, readAnswer, writeHead } from '../src/library.js'
@@ -71,15 +71,21 @@ test('the head of a request is written as the library reads it, and an answer re
     assert.deepEqual({ ...readAnswer(streamed), body: null }, { status: 200, headers: [], stream: 42, body: null })
 })
 
-test('the library is the one AM_ENGINE_LIBRARY names, else the one next to AM_ENGINE_PATH ; its absence says what to install', () => {
+test('the library is the one AM_ENGINE_LIBRARY names, else the one next to AM_ENGINE_PATH ; its absence says what to install', async () => {
     const root = folder()
     mkdirSync(path.join(root, 'bin'))
     writeFileSync(path.join(root, 'bin', LIBRARY_FILE), '')
     assert.equal(libraryPath({ AM_ENGINE_LIBRARY: path.join(root, 'bin', LIBRARY_FILE) }), path.join(root, 'bin', LIBRARY_FILE))
     assert.equal(libraryPath({ AM_ENGINE_PATH: path.join(root, 'bin', 'api_maker_be') }, root), path.join(root, 'bin', LIBRARY_FILE))
     assert.throws(() => libraryPath({ AM_ENGINE_LIBRARY: path.join(root, 'none') }), /is not there/)
+    // From a folder of its own : beside this repository's file npm has installed an engine, which would be found.
+    const src = path.join(root, 'src')
+    mkdirSync(src)
+    writeFileSync(path.join(src, 'package.json'), '{ "type": "module" }')
+    for (const file of ['library.js', 'names.js']) copyFileSync(path.join(HERE, '..', 'src', file), path.join(src, file))
+    const alone = await import(pathToFileURL(path.join(src, 'library.js')).href)
     assert.throws(
-        () => libraryPath({}, root),
+        () => alone.libraryPath({}, root),
         error => error.message.includes(`npm install ${ENGINE_PACKAGE}`) && error.message.includes('AM_ENGINE_LIBRARY'),
     )
 })

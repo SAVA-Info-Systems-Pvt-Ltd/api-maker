@@ -130,8 +130,8 @@ const data: ISheetFileFormat = {
                     Params: '/query-stream',
                     Body: {
                         find: {
-                            id: {
-                                $gt: '~~owner_id',
+                            $expr: {
+                                $gt: ['$id', '$owner_id'],
                             },
                         },
                     },
