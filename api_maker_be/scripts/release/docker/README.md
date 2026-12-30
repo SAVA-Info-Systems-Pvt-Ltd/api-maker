@@ -69,7 +69,7 @@ docker compose pull && docker compose up -d
 ```
 
 Your data stays as it is. Before a new version opens it, the SQLite files are copied into
-`/var/lib/api-maker/backups/`. To go back, run the old tag again (`savainfosystems/api-maker:4.8.1`). If that version
+`/var/lib/api-maker/backups/`. To go back, run the old tag again (`savainfosystems/api-maker:4.8.2`). If that version
 cannot read the newer files, copy the files of its backup back into `/var/lib/api-maker/data/`.
 
 The admin panel does not update API Maker in a container : the version is the version of the image.
@@ -78,7 +78,7 @@ The admin panel does not update API Maker in a container : the version is the ve
 
 | Tag | Points at |
 | --- | --- |
-| `4.8.1` | one release, never moved |
+| `4.8.2` | one release, never moved |
 | `4.8` | the newest fix of 4.8 |
 | `4`, `latest` | the newest release of API Maker v4 |
 | `4.9.0-beta.1`, `beta` | prereleases (never `latest`) |

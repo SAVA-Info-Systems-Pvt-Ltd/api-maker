@@ -75,11 +75,11 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "am-agent"
-version = "4.8.1"
+version = "4.8.2"
 
 [[package]]
 name = "am-agent-c"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-embed",
  "parking_lot",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "am-ajv"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-value",
  "bson",
@@ -98,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "am-boxed"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -107,11 +107,11 @@ dependencies = [
 
 [[package]]
 name = "am-build"
-version = "4.8.1"
+version = "4.8.2"
 
 [[package]]
 name = "am-code"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "am-core"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "aes",
  "am-ajv",
@@ -216,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "am-crypto"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "am-ddl"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-value",
  "bson",
@@ -249,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "am-docdb"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "bson",
  "chrono",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "am-door"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-build",
  "libc",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "am-edge"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "chrono",
  "http",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "am-embed"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-build",
  "am-core",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "am-engine"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-library",
  "jni",
@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "am-engine-napi"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "libloading",
  "napi",
@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "am-ffi"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-agent-c",
  "mimalloc",
@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "am-git"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "am-images"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "color_quant",
  "image 0.25.10",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "am-internal-db"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-docdb",
  "am-memory",
@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "am-jslib"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-crypto",
  "foldhash 0.2.0",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "am-library"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-build",
  "am-core",
@@ -417,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "am-memory"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "libc",
  "libmimalloc-sys",
@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "am-meta"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-internal-db",
  "am-value",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "am-models"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-memory",
  "am-packed",
@@ -458,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "am-napi"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-door",
  "napi",
@@ -469,14 +469,14 @@ dependencies = [
 
 [[package]]
 name = "am-packed"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "brotli",
 ]
 
 [[package]]
 name = "am-parse"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-code",
  "am-tsc",
@@ -489,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "am-sandbox"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-agent",
  "am-packed",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "am-server"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-build",
  "am-core",
@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "am-settings"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-crypto",
  "am-value",
@@ -578,11 +578,11 @@ dependencies = [
 
 [[package]]
 name = "am-shared"
-version = "4.8.1"
+version = "4.8.2"
 
 [[package]]
 name = "am-sql"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-value",
  "bson",
@@ -593,7 +593,7 @@ dependencies = [
 
 [[package]]
 name = "am-ssr"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-tsc",
  "foldhash 0.2.0",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "am-supabase"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "hex",
  "json5",
@@ -625,14 +625,14 @@ dependencies = [
 
 [[package]]
 name = "am-tokio"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "am-tools"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-code",
  "am-images",
@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "am-tools-client"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-code",
  "am-images",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "am-tsc"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-code",
  "am-parse",
@@ -688,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "am-value"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "base64 0.22.1",
  "bson",
@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "am-version"
-version = "4.8.1"
+version = "4.8.2"
 
 [[package]]
 name = "android_system_properties"
@@ -726,7 +726,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "api-maker-be"
-version = "4.8.1"
+version = "4.8.2"
 dependencies = [
  "am-build",
  "am-core",
