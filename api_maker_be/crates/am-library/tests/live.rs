@@ -154,8 +154,11 @@ fn the_engine_of_a_project_in_the_process_of_the_app() {
     let as_anon = [("apikey", anon.as_str())];
     let by_anyone = fetch(engine, "GET", "/rest/v1/notes?select=text&limit=1", &as_anon, b"");
     assert_eq!(by_anyone.status, 200, "{}", String::from_utf8_lossy(&by_anyone.body));
-    let no_key = fetch(engine, "GET", "/rest/v1/notes", &[], b"");
-    assert_eq!(no_key.status, 401);
+    // Without a key a local project answers as anybody (`anon`), as a local Supabase does ; a wrong key is refused.
+    let no_key = fetch(engine, "GET", "/rest/v1/notes?select=text&limit=1", &[], b"");
+    assert_eq!(no_key.status, 200, "{}", String::from_utf8_lossy(&no_key.body));
+    let wrong_key = fetch(engine, "GET", "/rest/v1/notes", &[("apikey", "not-a-key")], b"");
+    assert_eq!(wrong_key.status, 401);
     let no_table = fetch(engine, "GET", "/rest/v1/no_such_table", &as_service, b"");
     assert_eq!(no_table.status, 404, "{}", String::from_utf8_lossy(&no_table.body));
     // Any other path : the router of the server.

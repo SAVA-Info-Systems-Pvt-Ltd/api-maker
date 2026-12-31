@@ -85,7 +85,9 @@ class LibraryTest {
                 val id = (Json.parseToJsonElement(inserted.bodyAsText()) as JsonArray)[0].jsonObject["id"]!!.jsonPrimitive.content
                 val read = http.get("http://127.0.0.1:54321/rest/v1/notes?select=text&id=eq.$id") { header("apikey", anon) }
                 assertTrue(read.bodyAsText().contains(text))
-                assertEquals(401, http.get("http://127.0.0.1:54321/rest/v1/notes").status.value)
+                // Without a key a local project answers as anybody (anon), as a local Supabase does ; a wrong key is refused.
+                assertEquals(200, http.get("http://127.0.0.1:54321/rest/v1/notes?select=text&limit=1").status.value)
+                assertEquals(401, http.get("http://127.0.0.1:54321/rest/v1/notes") { header("apikey", "not-a-key") }.status.value)
 
                 val bucket = "kotlin-library-${ProcessHandle.current().pid()}"
                 val made = http.post("http://127.0.0.1:54321/storage/v1/bucket") {

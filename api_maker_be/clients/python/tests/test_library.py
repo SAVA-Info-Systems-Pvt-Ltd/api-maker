@@ -143,7 +143,9 @@ class Live(unittest.TestCase):
             answer = self.engine.fetch("GET", "/rest/v1/notes?select=id&limit=1", [("apikey", self.keys["service_role"])])
             self.assertEqual(answer.status, 200)
             self.assertIsInstance(answer.json(), list)
-            self.assertEqual(self.engine.fetch("GET", "/rest/v1/notes").status, 401)
+            # Without a key a local project answers as anybody (anon), as a local Supabase does ; a wrong key is refused.
+            self.assertEqual(self.engine.fetch("GET", "/rest/v1/notes?select=id&limit=1").status, 200)
+            self.assertEqual(self.engine.fetch("GET", "/rest/v1/notes", [("apikey", "not-a-key")]).status, 401)
             g = create_g(project=str(self.folder), engine="local")
             notes = {"instance": "supabase", "database": "postgres", "collection": "public.notes"}
             rows = g.sys.db.gen.get_all_gen(notes)

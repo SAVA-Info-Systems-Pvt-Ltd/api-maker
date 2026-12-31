@@ -52,7 +52,9 @@ fn the_engine_of_a_project_in_this_process() {
     let read = engine.fetch("GET", &format!("/rest/v1/notes?select=text&id=eq.{id}"), &[("apikey", &anon)], b"");
     assert_eq!(read.json().unwrap()[0]["text"], text.as_str());
     assert!(read.header("Content-Type").is_some_and(|kind| kind.starts_with("application/json")));
-    assert_eq!(engine.fetch("GET", "/rest/v1/notes", &[], b"").status, 401);
+    // Without a key a local project answers as anybody (`anon`), as a local Supabase does ; a wrong key is refused.
+    assert_eq!(engine.fetch("GET", "/rest/v1/notes?select=text&limit=1", &[], b"").status, 200);
+    assert_eq!(engine.fetch("GET", "/rest/v1/notes", &[("apikey", "not-a-key")], b"").status, 401);
 
     // Storage.
     let bucket = format!("rust-library-{}", std::process::id());

@@ -59,6 +59,9 @@ export default async function relations(side) {
   for (const method of ['HEAD', 'OPTIONS']) ask(`${method} of the root`, method, '/'); for (const kind of ['exact', 'planned', 'estimated', 'none']) for (const path of ['/authors?select=id', '/authors?select=id&id=gt.2', '/films?select=id,director!inner(name)', '/parts?select=id&limit=1', '/rpc/many_books?min_pages=1&select=id', '/known_actors?select=name&limit=0']) for (const method of ['GET', 'HEAD']) ask(`count=${kind} ${method} ${path}`, method, path, { Prefer: `count=${kind}` })
   for (const zone of ['Asia/Kolkata', 'x'.repeat(24), 'x'.repeat(25), 'America/Argentina/ComodRivadavia', 'America/Argentina/Buenos_Aires', '', 'a b']) { ask(`the time zone ${zone}`, 'GET', '/rpc/zone', { Prefer: `timezone=${zone}` }); ask(`the time zone ${zone}, strictly`, 'GET', '/rpc/zone', { Prefer: `handling=strict, timezone=${zone}` }) }
 
+  // (A count which is planned is PostgreSQL's guess : the writes of the stories before made the tables longer, and until they are analyzed it
+  // guesses more rows than there are.)
+  await side.sql('analyze probe.authors, probe.books, probe.films, probe.actors, probe.parts')
   // (Many at once : each is alone in its transaction.)
   for (let at = 0; at < asked.length; at += 16) await Promise.all(asked.slice(at, at + 16).map((one) => one()))
 }

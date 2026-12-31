@@ -126,7 +126,9 @@ final class LibraryTest extends TestCase
         $id = $inserted->json()[0]['id'];
         $read = $engine->request('GET', "/rest/v1/notes?select=text&id=eq.$id", ['apikey' => $anon]);
         self::assertSame([['text' => $text]], $read->json());
-        self::assertSame(401, $engine->request('GET', '/rest/v1/notes')->status);
+        // Without a key a local project answers as anybody (anon), as a local Supabase does ; a wrong key is refused.
+        self::assertSame(200, $engine->request('GET', '/rest/v1/notes?select=text&limit=1')->status);
+        self::assertSame(401, $engine->request('GET', '/rest/v1/notes', ['apikey' => 'not-a-key'])->status);
         self::assertSame(404, $engine->request('GET', '/rest/v1/no_such_table', ['apikey' => $service])->status);
 
         // Storage : a file larger than one piece comes back whole.
